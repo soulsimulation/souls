@@ -140,7 +140,8 @@ async function openTakes({ scene, variants, page, follow, dir, software, log }) 
 
 async function endTakes(takes) {
   for (const t of takes) writeFileSync(t.stop, '');
-  await Promise.all(takes.map((t) => Promise.race([t.done, sleep(300_000).then(() => t.child.kill('SIGKILL'))])));
+  // the recorder burns in its timecode once the take ends: minutes on a busy machine
+  await Promise.all(takes.map((t) => Promise.race([t.done, sleep(1_200_000).then(() => t.child.kill('SIGKILL'))])));
 }
 
 /** The scene's steps on the recording's clock: `t` from `startMs`, `after: "prev"` once that Soul's previous step is
