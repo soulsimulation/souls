@@ -182,7 +182,7 @@ export async function runScene(scene, { cat, variants, out, port = 7440, softwar
   const stopAll = async () => { if (takes) for (const t of takes) t.child.kill('SIGTERM'); await old?.stop(); };
   try {
     running.add(stopAll);
-    old = await startOldPage({ template: w.template, facts: factsFor(w), dir: join(dir, 'world'), port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, log: (s) => log(s) });
+    old = await startOldPage({ template: w.template, facts: factsFor(w), dir: join(dir, 'world'), port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, timeoutMs: 600_000, log: (s) => log(s) });
     record.timings.worldS = +((Date.now() - t0) / 1000).toFixed(1);
     const ctx = { seats, things: {}, bodies: {}, vars: {}, log: (c) => record.commands.push({ ms: Date.now() - t0, ...c }) };
     for (const id of scene.souls) {
