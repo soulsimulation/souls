@@ -88,3 +88,41 @@ formulas, each with the subjects it applies to and its starting target:
 Heights are measured from the subject, so stairs, hills and rides do not count as the camera climbing. A rider is
 never "overhead" and has its own band and size. A climb counts as chosen only when the shot says so and the subject
 was in view before it began: a climb that follows a blocked view is forced whatever the shot is called.
+
+## Running the reel
+
+`run.mjs` stages scenes and films them; `montage.mjs` and `sheet.mjs` work on what it wrote. Everything goes under
+`.local/camera-reel/` and is never committed.
+
+```sh
+# one scene, or a whole set, filmed by the old and the new camera at once
+node tools/camera-reel/run.mjs --scene walk-open-hamlet --variants old,new
+node tools/camera-reel/run.mjs --set tuning --variants old,new
+# several scenes' side-by-side clips joined into one file
+node tools/camera-reel/montage.mjs --run .local/camera-reel/runs/<stamp> --scenes walk-open-hamlet,ride-balloon-eden
+# one frame a second per variant, a dense strip (10 a second) of 12–15 s, and a blind pair
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet --dense 12-15
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet --blind
+```
+
+- **Variants** are named query strings: `old` (no flag) and `new` (`camera=new`, C08), or `name=query` for any
+  other (`old,old-b=` films two pages of the old camera). A new variant needs no code.
+- **One live run, several pages.** Each scene gets its own world (`old-page.mjs`, facts exported with the world's
+  map), its Souls paired and joined, `setup` run to its end, then one page per variant opened on the same world and
+  recorded whole by the proof recorder (`.claude/skills/proof/record.mjs`), the interface in the picture. The steps
+  run on the recording's clock; at `length_s` every Soul gets `stop`, the takes end and the world stops. One world at
+  a time, fake minds, ports from `--port` (default 7440) to 19 above it.
+- **Aligned on the world tick.** Each page logs which tick it shows and when (`page-steps.mjs`, from the page's
+  `data-viewer-tick`). The first take is cut where it shows the scene's first tick, every other at the offset where
+  it shows the same ticks (the median over the scene), so the side-by-side clip shows the same world moment across.
+  `scene.json` `align.drift` is what is left: at the same aligned time, how far apart the pages' ticks are (seconds
+  of world time), mostly each page's own frame pacing. Over 0.2 s, the runner says so.
+- **Rides** open their pages before boarding and start `lead_s` before the take-off the boarding answer names.
+- **Staging report.** `report.json` and the printed table list every scene: filmed, or failed and why (a refused
+  setup step, a thing not found, a page that never arrived). A failed scene with a `fallback` is tried once more
+  with it. Scenes are reported, not mended: a catalogue fix is a change to `catalogue.json`.
+- **Needs** a built `apps/web` (`pnpm --filter @souls/web build`), the people's character set (`pnpm build:viewer`),
+  caddy, ffmpeg and the new engine's release programs: `V2_BIN=<folder>` uses programs already built, else they are
+  built once (`old-page.mjs` `releaseBin`). `v2/web` is built once if missing. `--software` records with SwiftShader
+  instead of the GPU.

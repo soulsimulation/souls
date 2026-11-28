@@ -14,6 +14,7 @@ import { publicLinks, publicSoul, type MoveRec, type RunEndRec, type NodeRec, ty
 import { happenedInPart } from './sound-record.ts';
 import { readChanged } from './changed.ts';
 import { skyFields } from './sky-record.ts';
+import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { fieldsOf } from './kinds-state.ts';
 import { courseLeaves, coursePlaces, type CoursePlaces } from '../course-samples.ts';
@@ -126,6 +127,8 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(f.get(16))) rec.line = rows(f.get(16));
   if (f.has(17)) rec.lineWidth = num(f.get(17));
   if (f.has(18)) rec.waterLevel = num(f.get(18));
+  // C06: a doorway's owning end, `[link, kind, x, z, yaw mdeg, width, height]` (import-eden's field 22), for the space map
+  if (Array.isArray(f.get(22))) rec.doorways = (f.get(22) as unknown[]).flatMap((r) => (Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []));
   if (f.has(23)) rec.scale = num(f.get(23));
   if (f.has(24)) rec.tileSize = num(f.get(24));
   if (f.has(25)) rec.tiles = (f.get(25) as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
@@ -147,6 +150,8 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (fields) rec.fields = fields;
   const sky = skyFields(f); // V19: the world node's day, night and weather
   if (sky) rec.sky = sky;
+  const family = defaultFamilyOf(f); // #5068: what the world's default body is made of (the world node's field 146)
+  if (family) rec.family = family;
   return rec;
 }
 

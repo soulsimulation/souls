@@ -1,0 +1,52 @@
+// The reel runner's own parts, without a world: variants, a scene's words, and tick alignment.
+//   node --test tools/camera-reel/reel.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { alignTakes, findKey, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl } from './reel.mjs';
+import { parseRange } from './sheet.mjs';
+
+test('variants are named query strings; new ones need no code', () => {
+  assert.deepEqual(parseVariants('old,new'), [{ name: 'old', query: '' }, { name: 'new', query: 'camera=new' }]);
+  assert.deepEqual(parseVariants('old,old-b='), [{ name: 'old', query: '' }, { name: 'old-b', query: '' }]);
+  assert.deepEqual(parseVariants('wide=camera=new&shot=wide'), [{ name: 'wide', query: 'camera=new&shot=wide' }]);
+  assert.throws(() => parseVariants('old,old'), /each name once/);
+  assert.throws(() => parseVariants('mystery'), /no variant mystery/);
+  const url = variantUrl('http://127.0.0.1:7440/w/hello/', { query: 'camera=new' }, 's_ab12-3');
+  assert.equal(url, 'http://127.0.0.1:7440/w/hello/?camera=new&follow=1#soul/s_ab12-3');
+});
+
+test('a scene\'s words: things, bodies and captured values', () => {
+  const ctx = { things: { bench: 'T1', 'seat-b': 'T2' }, bodies: { b: 'B2' }, vars: { crew: 'C9' } };
+  assert.deepEqual(substitute(['act', 'sit:@seat-b', '--wait'], ctx), ['act', 'sit:T2', '--wait']);
+  assert.deepEqual(substitute(['carry', 'offer', '$b'], ctx), ['carry', 'offer', 'B2']);
+  assert.deepEqual(substitute(['carry', 'lift', '{crew}', '@bench'], ctx), ['carry', 'lift', 'C9', 'T1']);
+  assert.throws(() => substitute(['act', 'sit:@nope'], ctx), /unknown thing/);
+  assert.equal(findKey({ ok: true, events: [{ invite: { conversation: 'cv-1' } }] }, 'conversation'), 'cv-1');
+  assert.equal(takeoffIn({ aboard: 'you are aboard; it takes off in 42 s' }), 42);
+  assert.equal(takeoffIn({ ok: true }), null);
+  assert.deepEqual(matchThing([{ id: 1, name: 'bench', in: 'garden' }, { id: 2, name: 'bench', in: 'cottage, hamlet' }, { id: 3, name: 'bench', kind: 'souls:body' }], { name: 'bench', in: 'cottage' }).map((r) => r.id), [2]);
+});
+
+test('every catalogue scene can be selected; the sets split it', () => {
+  const cat = loadCatalogue();
+  assert.equal(selectScenes(cat, { set: 'tuning' }).length + selectScenes(cat, { set: 'held-out' }).length, cat.scenes.length);
+  assert.deepEqual(selectScenes(cat, { scene: 'walk-jog-hamlet,walk-open-hamlet' }).map((s) => s.n), [10, 1]);
+  assert.throws(() => selectScenes(cat, {}), /--scene/);
+});
+
+test('takes are cut to start on the same tick, and drift is what is left', () => {
+  // two pages of one world: B began recording 1.7 s after A and shows each tick 0.3 s later (its own latency)
+  const log = (lagMs) => Array.from({ length: 160 }, (_, i) => ({ at: lagMs + i * 250, tick: 1000 + i * 5 }));
+  const a = { name: 'a', startedAtMs: 0, durationSec: 40, ticks: log(0) };
+  const b = { name: 'b', startedAtMs: 1700, durationSec: 40, ticks: log(300) };
+  const r = alignTakes([a, b], { startEpochMs: 5000, lengthS: 30 });
+  assert.equal(r.startTick, 1100);
+  assert.equal(r.trims[0].startSec, 5);
+  assert.equal(r.trims[1].startSec, 3.6);
+  assert.equal(r.lengthS, 30);
+  assert.ok(r.drift.maxS < 0.001, JSON.stringify(r.drift));
+  // the same B, but playing 1% slow: 0.3 s apart over 30 s, cut at the median offset, so ±0.15 s at the ends
+  const slow = { ...b, ticks: b.ticks.map((x) => ({ ...x, at: x.at + (x.at - 5300) * 0.01 })) };
+  assert.ok(Math.abs(alignTakes([a, slow], { startEpochMs: 5000, lengthS: 30 }).drift.maxS - 0.15) < 0.02);
+  assert.deepEqual(parseRange('12-15'), { from: 12, to: 15 });
+});

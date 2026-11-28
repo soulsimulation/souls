@@ -7,7 +7,7 @@
 //!   `souls:` verb is refused `order-unknown` before it reaches the world.
 //! - **Parameters.** The target is the place (propose, offer), the activity (join, start, leave, lift, set down) or the
 //!   offer (accept, decline). Propose: 1 the activity's kind. Offer: 1 the kind, 2 the asker's role, 3 the bodies
-//!   asked (ids), 4 for a give the thing the asker holds (0.133 R4: accepting hands it over, `sim::activity::offer`). Join: 1 the role, 2 the revision (default 1). Lift: 1 the thing carried, 2 where its front goes (optional, `[x, y, z]` µm: the way there is swept first, 0.135 C2). Its two carriers are the
+//!   asked (ids), 4 for a give the thing the asker holds (0.133 R4: accepting hands it over, `sim::activity::offer`). Join: 1 the place, a role by name or `souls:any` (#5372), 2 the revision (default 1). Lift: 1 the thing carried, 2 where its front goes (optional, `[x, y, z]` µm: the way there is swept first, 0.135 C2). Its two carriers are the
 //!   activity's first two members, the first in front; each member after them carries beside it, at a grip between
 //!   (0.135 C5: one at each grip, `carry-crew-too-large`; nobody joins while it is lifted, `carry-lifted`). Only a load is lifted, a kind whose entry states its grips
 //!   (`lift-not-a-load`), and only in a carry, an activity whose kind has a slot 1 for a thing (`not-a-carry`, 0.135
@@ -1147,15 +1147,53 @@ impl Engine {
                 )?;
             }
             Verb::Join => {
-                let role = param_name(&a.params, 1, "join-needs-a-role")?;
+                // #5372: a place, or with none `souls:any`.
+                let role = match a.params.get(&1) {
+                    None => Name::new(replica::activity::ANY).expect("a name"),
+                    Some(_) => param_name(&a.params, 1, "join-needs-a-role")?,
+                };
                 let revision = match a.params.get(&2) {
                     Some(Value::Uint(r)) => *r,
                     _ => 1,
                 };
                 let activity = target("join-needs-an-activity")?;
+                // A resent join is answered from the node (#5372), before the checks below.
+                let resent = e
+                    .members(activity)
+                    .is_some_and(|ms| ms.iter().any(|m| m.intent == a.id));
+                // 0.135 C5: nobody joins a crew while its load is lifted; a replacement joins at a set-down.
+                if !resent && self.carries.contains_key(&activity) {
+                    return Err(refusal("carry-lifted", show(activity)));
+                }
+                // #5372: anyone may join an open activity at a place or `any`, standing within its role's distance of
+                // the opener, on one floor, as a dance's accept is checked.
+                if let Some((opener, most)) = e.join_reach(activity, &role, now).filter(|_| !resent)
+                    && opener != a.body
+                {
+                    let at = |b: Id| c.body(b).map(sim::index::place_of);
+                    let apart = match (at(opener), at(a.body)) {
+                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
+                            let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
+                            Some((dx * dx + dz * dz).isqrt())
+                        }
+                        _ => None,
+                    };
+                    if apart.is_none_or(|d| d > i128::from(most)) {
+                        return Err(refusal(
+                            "together.too-far",
+                            format!(
+                                "{}: {} from its opener {}, its places are within {most} µm of it: walk over first",
+                                show(activity),
+                                apart.map_or("not on one floor".into(), |d| format!("{d} µm")),
+                                show(opener),
+                            ),
+                        ));
+                    }
+                }
                 e.join(
                     &mut tree,
                     &mut self.mint,
+                    c,
                     ask,
                     a.body,
                     activity,
