@@ -46,6 +46,8 @@ export type NodeRec = {
   /** A path thing's or a river's line `[x, z]` mm, world (field 16), and its width mm (field 17). */
   line?: number[][];
   lineWidth?: number;
+  /** Doorways it owns `[x, z, yaw mdeg, width, height]` mm in its frame (field 22). */
+  doorways?: number[][];
   /** A water's level, mm (field 18). */
   waterLevel?: number;
   /** Scale in parts per million (field 23). */
