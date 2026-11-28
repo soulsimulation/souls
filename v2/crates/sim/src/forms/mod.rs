@@ -2813,7 +2813,6 @@ pub fn as_bytes(v: Value) -> Value {
     }
 }
 
-/// One entry of run `o` at `at`: `changes`, and one event, `event`, that names them all.
 /// A sit, lie or rise of run `run` as a record for viewers (P4d D6): the `souls:form-move` entry a move writes, with
 /// the run, the body and the move's record `r`, its target the seat's thing.
 fn seat_move(
@@ -2839,6 +2838,7 @@ fn seat_move(
     entry(&o, now, Vec::new(), name(MOVED), fields)
 }
 
+/// One entry of run `o` at `at`: `changes`, and one event, `event`, that names them all.
 fn entry(
     o: &Open,
     at: Micros,
