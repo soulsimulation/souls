@@ -656,6 +656,7 @@ pub const FED_FROM: &str = "it would be fed with the crew's node at";
 /// What a put needs to feed its part over what it rests on (FOR-FABLE 6; the engine's, from the crew's carry and its
 /// ground's fixed geometry). Each check is given `T`, what it reads (the engine's tree as the put has it, so no copy
 /// of it is made for a put that is set in straight).
+#[allow(clippy::type_complexity)]
 pub struct Feed<'a, T> {
     /// How far on the plan a feed may slide its part, µm: its own length and a put's reach.
     pub most: i64,
