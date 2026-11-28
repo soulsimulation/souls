@@ -2227,6 +2227,9 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
     assert_eq!((blocked.kind, blocked.reason.as_str()), (2, "edit.in-use"));
     let rose = send_ended(&mut soul, ask(2, "eden:rise", None)).await;
     assert_eq!(rose.kind, 1, "the Soul rises: {rose:?}");
+    // P4d: the rise's move ends 0.3 s before its step off lands (`sim::slots::STEP_OFF`, 0.6 s from contact); a body
+    // the world still carries is in use (`edit.body-stale`), so the removal waits for the landing.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let (removed, _) = send(
         &mut creator,
         edit_intent(&w, actor, 4, rose.version, remove()),
