@@ -43,8 +43,10 @@ const NONE_LO = 32767, NONE_HI = -32768;
 /** A ray this far under a cell's ground is under it (cell centres sample a slope). */
 const GROUND_SLACK = 0.05;
 
-/** Packs a tile's coordinates into one number key. */
-export const tileKey = (tx: number, tz: number) => (tx + 32768) * 65536 + (tz + 32768);
+/** Packs a tile's coordinates into one number key, a small integer (under 2^28, so V8 keeps it unboxed and a lookup
+ *  allocates nothing): ±8192 tiles each way, ±262 km of 32 m tiles. */
+export const KEY_SPAN = 16384;
+export const tileKey = (tx: number, tz: number) => ((tx + 8192) * KEY_SPAN + (tz + 8192)) | 0;
 
 export type Tile = {
   tx: number; tz: number; base: number;
@@ -95,9 +97,15 @@ export class SpaceMap {
   rooms: Rooms = emptyRooms();
   terrain: Terrain | null = null;
   // the ray of the sight test in hand (fields, so the walk allocates nothing)
-  private ax = 0; private ay = 0; private az = 0; private dx = 0; private dy = 0; private dz = 0; private soft = false;
+  /** The ray: a, then b - a (a typed array: a double written to a plain field may be boxed, which allocates). */
+  private readonly ray = new Float64Array(6);
+  private soft = false;
   // the last tile looked up (neighbouring cells are mostly in the same tile)
   private readonly span = new Float64Array(8);
+  /** Numbers handed to helpers that may not be inlined (a double passed as an argument is boxed, which allocates):
+   *  0, 1 a ray's t span and 2 its lowest height (underTerrain); 3, 4 a height band (hardIn); 5 to 8 a point and a
+   *  radius (blockedNear). */
+  private readonly arg = new Float64Array(9);
   private lastKey = -1; private last: Tile | undefined = undefined;
 
   /** The tile at (tx, tz), or undefined. */
@@ -127,7 +135,7 @@ export class SpaceMap {
   }
 
   groundAt(x: number, z: number): number {
-    const tx = Math.floor(x / TILE), tz = Math.floor(z / TILE), t = this.tileAt(tx, tz);
+    const tx = Math.floor(x / TILE) | 0, tz = Math.floor(z / TILE) | 0, t = this.tileAt(tx, tz);
     if (!t) return terrainAt(this.terrain, x, z);
     const i = Math.min(N - 1, Math.floor((x - tx * TILE) / CELL)), j = Math.min(N - 1, Math.floor((z - tz * TILE) / CELL));
     return t.base + t.ground[j * N + i] / 100;
@@ -137,7 +145,7 @@ export class SpaceMap {
 
   /** Whether a sees b: CLEAR, BLOCKED, or SOFT (only soft cover between them). */
   sight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
-    this.ax = ax; this.ay = ay; this.az = az; this.dx = bx - ax; this.dy = by - ay; this.dz = bz - az; this.soft = false;
+    const r = this.ray; r[0] = ax; r[1] = ay; r[2] = az; r[3] = bx - ax; r[4] = by - ay; r[5] = bz - az; this.soft = false;
     this.span[0] = 0; this.span[1] = 1;
     if (this.walk(0, null) === BLOCKED) return BLOCKED;
     return this.soft ? SOFT : CLEAR;
@@ -147,10 +155,10 @@ export class SpaceMap {
    *  span[2 level] to span[2 level + 1] of the ray. Ray parameters pass through `span` (a Float64Array), never as
    *  arguments, so the recursion boxes no numbers. */
   private walk(level: number, tile: Tile | null): number {
-    const ax = this.ax, az = this.az, dx = this.dx, dz = this.dz, ay = this.ay, dy = this.dy, span = this.span;
+    const r = this.ray, ax = r[0], ay = r[1], az = r[2], dx = r[3], dy = r[4], dz = r[5], span = this.span;
     const s = SIZES[level], t0 = span[2 * level], t1 = span[2 * level + 1], tm = t0 + (t1 - t0) * 1e-6;
-    let ix = Math.floor((ax + dx * tm) / s), iz = Math.floor((az + dz * tm) / s);
-    const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
+    let ix = Math.floor((ax + dx * tm) / s) | 0, iz = Math.floor((az + dz * tm) / s) | 0;
+    const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1; // ix, iz stay small integers (| 0): never boxed
     const ddx = dx !== 0 ? s / Math.abs(dx) : Infinity, ddz = dz !== 0 ? s / Math.abs(dz) : Infinity;
     let nx = dx > 0 ? ((ix + 1) * s - ax) / dx : dx < 0 ? (ix * s - ax) / dx : Infinity;
     let nz = dz > 0 ? ((iz + 1) * s - az) / dz : dz < 0 ? (iz * s - az) / dz : Infinity;
@@ -163,7 +171,7 @@ export class SpaceMap {
       if (level === 0) {
         tl = this.tileAt(ix, iz) ?? null;
         if (tl) down = lo <= tl.c32;
-        else if (this.underTerrain(t, tn, lo)) return BLOCKED;
+        else { const g = this.arg; g[0] = t; g[1] = tn; g[2] = lo; if (this.underTerrain()) return BLOCKED; }
       } else if (level === 1) {
         down = lo <= tl!.c8[clampI(iz - tl!.tz * N8, N8) * N8 + clampI(ix - tl!.tx * N8, N8)];
       } else if (level === 2) {
@@ -182,20 +190,20 @@ export class SpaceMap {
         span[2 * level + 2] = t; span[2 * level + 3] = tn;
         if (this.walk(level + 1, tl) === BLOCKED) return BLOCKED;
       }
-      if (nx < nz) { ix += sx; nx += ddx; } else { iz += sz; nz += ddz; }
+      if (nx < nz) { ix = (ix + sx) | 0; nx += ddx; } else { iz = (iz + sz) | 0; nz += ddz; }
       t = tn;
     }
     return CLEAR;
   }
 
   /** Where no tile stands: whether the ray dips under the terrain between t0 and t1 (sampled each metre). */
-  private underTerrain(t0: number, t1: number, lo: number): boolean {
-    const tr = this.terrain;
+  private underTerrain(): boolean {
+    const tr = this.terrain, t0 = this.arg[0], t1 = this.arg[1], lo = this.arg[2], ray = this.ray;
     if (!tr) return lo < -GROUND_SLACK;
-    const len = Math.hypot(this.dx, this.dz) * (t1 - t0), steps = Math.max(1, Math.ceil(len));
+    const len = Math.hypot(ray[3], ray[5]) * (t1 - t0), steps = Math.max(1, Math.ceil(len));
     const bs = tr.size / TB;
     for (let s = 0; s <= steps; s++) {
-      const t = t0 + ((t1 - t0) * s) / steps, x = this.ax + this.dx * t, z = this.az + this.dz * t, y = this.ay + this.dy * t;
+      const t = t0 + ((t1 - t0) * s) / steps, x = ray[0] + ray[3] * t, z = ray[2] + ray[5] * t, y = ray[1] + ray[4] * t;
       const tx = Math.floor(x / tr.size), tz = Math.floor(z / tr.size), m = tr.max.get(tileKey(tx, tz));
       if (m === undefined) { if (y < -GROUND_SLACK) return true; continue; }
       const bi = Math.min(TB - 1, Math.floor((x - tx * tr.size) / bs)), bj = Math.min(TB - 1, Math.floor((z - tz * tr.size) / bs));
@@ -209,7 +217,7 @@ export class SpaceMap {
 
   /** The room (index into `rooms`, 0 for none) whose outline holds (x, z) and whose floor-to-ceiling holds y. */
   roomAt(x: number, y: number, z: number): number {
-    const tx = Math.floor(x / TILE), tz = Math.floor(z / TILE), t = this.tileAt(tx, tz);
+    const tx = Math.floor(x / TILE) | 0, tz = Math.floor(z / TILE) | 0, t = this.tileAt(tx, tz);
     if (!t || !t.rooms.length) return 0;
     const r = this.rooms;
     let best = 0;
@@ -224,7 +232,8 @@ export class SpaceMap {
   roomId(i: number): string { return this.rooms.ids[i] ?? ''; }
 
   /** Whether the cell holds something hard between ylo and yhi (a span, the ground above ylo, or a roof). */
-  private hardIn(t: Tile, k: number, ylo: number, yhi: number): boolean {
+  private hardIn(t: Tile, k: number): boolean {
+    const ylo = this.arg[3], yhi = this.arg[4];
     const base = t.base;
     if (base + t.ground[k] / 100 > ylo + GROUND_SLACK) return true;
     const b = t.bottom[k], tp = t.top[k];
@@ -240,29 +249,31 @@ export class SpaceMap {
     for (let bz = bz0; bz <= bz1; bz++) for (let bx = bx0; bx <= bx1; bx++) {
       const near = dist(x, z, bx * 2, bz * 2, bx * 2 + 2, bz * 2 + 2);
       if (near >= best) continue;
-      const tx = Math.floor(bx / N2), tz = Math.floor(bz / N2), t = this.tileAt(tx, tz);
+      const tx = Math.floor(bx / N2) | 0, tz = Math.floor(bz / N2) | 0, t = this.tileAt(tx, tz);
       if (!t) { if (terrainAt(this.terrain, bx * 2 + 1, bz * 2 + 1) > y + GROUND_SLACK) best = Math.max(near, 0); continue; }
       if (t.c2[(bz - tz * N2) * N2 + (bx - tx * N2)] < y) continue;
       const i0 = (bx - tx * N2) * 4, j0 = (bz - tz * N2) * 4;
       for (let j = j0; j < j0 + 4; j++) for (let i = i0; i < i0 + 4; i++) {
         const cx = tx * TILE + i * CELL, cz = tz * TILE + j * CELL, d = dist(x, z, cx, cz, cx + CELL, cz + CELL);
-        if (d < best && this.hardIn(t, j * N + i, y, y)) best = d;
+        if (d < best) { this.arg[3] = y; this.arg[4] = y; if (this.hardIn(t, j * N + i)) best = d; }
       }
     }
     return best;
   }
 
   /** Whether anything hard is within `r` of (x, y, z) (a box of side 2r round it, cell-exact). */
-  private blockedNear(x: number, y: number, z: number, r: number): boolean {
+  private blockedNear(): boolean {
+    const x = this.arg[5], y = this.arg[6], z = this.arg[7], r = this.arg[8];
     const ylo = y - r, yhi = y + r;
     const i0 = Math.floor((x - r) / CELL), i1 = Math.floor((x + r) / CELL), j0 = Math.floor((z - r) / CELL), j1 = Math.floor((z + r) / CELL);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const tx = Math.floor(i / N), tz = Math.floor(j / N), t = this.tileAt(tx, tz);
+      const tx = Math.floor(i / N) | 0, tz = Math.floor(j / N) | 0, t = this.tileAt(tx, tz);
       if (!t) { if (terrainAt(this.terrain, (i + 0.5) * CELL, (j + 0.5) * CELL) > ylo + GROUND_SLACK) return true; continue; }
       const li = i - tx * N, lj = j - tz * N, k = lj * N + li;
       if (dist(x, z, i * CELL, j * CELL, (i + 1) * CELL, (j + 1) * CELL) > r) continue;
       if (t.c2[(lj >> 2) * N2 + (li >> 2)] < ylo) continue;
-      if (this.hardIn(t, k, ylo, yhi)) return true;
+      this.arg[3] = ylo; this.arg[4] = yhi;
+      if (this.hardIn(t, k)) return true;
     }
     return false;
   }
@@ -273,12 +284,15 @@ export class SpaceMap {
     for (let p = 0; p + 2 < points.length; p += 3) {
       const x0 = points[p], y0 = points[p + 1], z0 = points[p + 2];
       const last = p + 5 >= points.length;
-      if (last) return !this.blockedNear(x0, y0, z0, radius);
+      const g = this.arg;
+      g[8] = radius;
+      if (last) { g[5] = x0; g[6] = y0; g[7] = z0; return !this.blockedNear(); }
       const x1 = points[p + 3], y1 = points[p + 4], z1 = points[p + 5];
       const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0, z1 - z0) / step));
       for (let s = 0; s < n; s++) {
         const u = s / n;
-        if (this.blockedNear(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, z0 + (z1 - z0) * u, radius)) return false;
+        g[5] = x0 + (x1 - x0) * u; g[6] = y0 + (y1 - y0) * u; g[7] = z0 + (z1 - z0) * u;
+        if (this.blockedNear()) return false;
       }
     }
     return true;

@@ -2,7 +2,7 @@
 // and doorways in world metres. A pure function of its input; `SpaceBuilder` keeps the items by owner (a node id) so an
 // edit redraws only the tiles the owner's old and new items touch.
 
-import { CELL, DOOR, N, ROOFED, SOFT_COVER, TILE, WATER, emptyRooms, terrainAt, tileKey, type Rooms, type Terrain, type Tile, type TileUpdate } from './space-map.ts';
+import { CELL, DOOR, KEY_SPAN, N, ROOFED, SOFT_COVER, TILE, WATER, emptyRooms, terrainAt, tileKey, type Rooms, type Terrain, type Tile, type TileUpdate } from './space-map.ts';
 
 /** An oriented box: centre, half sizes, yaw (about +y, three's sense), height span; `rel`: heights above the terrain at
  *  its centre (a path's or an area's own boxes); `soft`: soft cover (a canopy), which sight sees through as SOFT. */
@@ -214,7 +214,7 @@ export class SpaceBuilder {
     for (const k of dirty) {
       const owners = this.byTile.get(k), items: Item[] = [];
       if (owners) for (const o of owners) for (const it of this.owners.get(o)!.items) items.push(it);
-      const tx = Math.floor(k / 65536) - 32768, tz = (k % 65536) - 32768;
+      const tx = Math.floor(k / KEY_SPAN) - KEY_SPAN / 2, tz = (k % KEY_SPAN) - KEY_SPAN / 2;
       const t = drawTile(tx, tz, items, this.terrain, (id) => this.roomIx.get(id) ?? 0, this.rooms);
       if (t) tiles.push(t); else { gone.push(k); this.byTile.delete(k); }
     }

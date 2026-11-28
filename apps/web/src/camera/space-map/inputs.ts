@@ -31,7 +31,7 @@ export function worldPose(nodes: ReadonlyMap<string, MapNode>, id: string): { p:
     const r = rotate(nq, p);
     p = [n.pos[0] + r[0], n.pos[1] + r[1], n.pos[2] + r[2]]; q = mul(nq, q);
     if (n.parent === null) break;
-    const up = nodes.get(n.parent), s = n.slot != null ? up?.slots?.find((x) => x[0] === n.slot) : undefined;
+    const slot = n.slot, up = nodes.get(n.parent), s = slot != null ? up?.slots?.find((x) => x[0] === slot) : undefined;
     if (s) p = [p[0] + s[1] * 1000, p[1] + s[2] * 1000, p[2] + s[3] * 1000];
     n = up;
   }
