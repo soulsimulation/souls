@@ -6,11 +6,11 @@
 //
 //   node tools/playtest/arena/new-engine/strangers.mjs [--case rack-bay] [--seats 4] [--minutes 20] [--late 120] [--seed 1] [--dir <folder>]
 //
-// The rack bay case: the Mars College camp template (rack-bay/rack-bay.mjs's TEMPLATE, exported with the Mars map),
-// with its creator placing one yard live in one edit: a frame stand holding two frames, four loose beams (two each
-// side of the bay, as the six-Soul yard lays bay 1's) and one empty bay of six slots. Each owner's message is the same
-// line ("Please help build the rack bay."). Pass, from the stream: the bay holds a part in each of its slots, no crew
-// holds a member or a load, within the time bound. The run stops at the pass or the bound.
+// The rack bay case: the Mars College camp template (rack-bay/rack-bay.mjs's TEMPLATE) exported with the Mars map, so
+// its own rack yard is the construction kinds as it stands: a frame stand holding two frames, four loose beams and one
+// empty bay of six slots (content/kinds/construction/rack_bay.json). Nothing is staged or seeded. Each owner's message
+// is the same line ("Please help build the rack bay."). Pass, from the stream: the bay holds a part in each of its
+// slots and no crew holds a member or a load, within the time bound. The run stops at the pass or the bound.
 //
 // Uneven think times: each seat draws each pause from its own range inside 2 to 90 s (THINK), from its own seed. The
 // last seat starts `--late` seconds (default 120) after the others: its process is started then, and it joins then.
@@ -28,28 +28,16 @@ import { startWorld, stopWorld } from './world.mjs';
 import { pairSeat, seatEnv } from './seat.mjs';
 import { mailboxSoul } from './director.mjs';
 import { streamViewer, closeViewers } from '../../observer/new-engine/stream.mjs';
-import { TEMPLATE, MAP, templateFacts, pairCreator, stageLive } from '../../rack-bay/rack-bay.mjs';
+import { TEMPLATE, MAP, templateFacts } from '../../rack-bay/rack-bay.mjs';
 
 export const POLICY = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-policy.mjs');
 /** Each seat's think range (s), uneven, all within the plan's 2 to 90 s: quick, steady, slow, anything. */
 export const THINK = [[2, 10], [5, 40], [20, 90], [2, 90], [10, 60], [2, 30]];
 const NAMES = ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fy'];
 
-/** One yard for one bay, placed by the creator in one edit (`souls-god.mjs batch`): metres on mars-camp's open ground. */
-export const YARD = { stand: [-6, 26], beams: [[-3.6, 26], [-2.8, 26], [9.6, 26], [10.4, 26]], bay: [6, 26] };
-export function yardBatch(ground, at = YARD) {
-  return [
-    { op: 'place', name: 1, kind: 'mars:frame_stand', in: ground, at: [at.stand[0], 0, at.stand[1]], title: 'frame stand' },
-    { op: 'place', name: 2, kind: 'mars:rack_upright', in: 1, slot: 1, title: 'rack frame 1' },
-    { op: 'place', name: 3, kind: 'mars:rack_upright', in: 1, slot: 2, title: 'rack frame 2' },
-    ...at.beams.map((p, k) => ({ op: 'place', name: 4 + k, kind: 'mars:rack_beam', in: ground, at: [p[0], 0, p[1]], title: `rack beam ${k + 1}` })),
-    { op: 'place', name: 8, kind: 'mars:rack_bay', in: ground, at: [at.bay[0], 0, at.bay[1]], title: 'rack bay' },
-  ];
-}
-
 /** The cases: what the creator stages, the owners' one message, and the goal the judge reads from the stream. */
 export const CASES = {
-  'rack-bay': { template: TEMPLATE, map: MAP, batch: yardBatch, message: 'Please help build the rack bay.', goal: { kind: /(^|:)rack_bay(@|$)/, slots: 6 } },
+  'rack-bay': { template: TEMPLATE, map: MAP, message: 'Please help build the rack bay.', goal: { kind: /(^|:)rack_bay(@|$)/, slots: 6 } },
 };
 
 /**
@@ -95,15 +83,25 @@ async function main() {
   const t0 = Date.now(), log = (s) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { case: opt('case', 'rack-bay'), seats: n, minutes, late_s: late, seed, think: THINK.slice(0, n), message: c.message, timeline: [] };
   const save = () => writeFileSync(join(dir, 'strangers.json'), JSON.stringify(out, null, 2));
-  const world = await startWorld({ facts: templateFacts({ template: c.template, out: dir }), dir: join(dir, 'world') });
-  log(`world ${world.page}`);
-  const procs = [], seats = [];
-  let god = null, viewer = null;
+  const procs = [], seats = [], abort = new AbortController();
+  let world = null, viewer = null, stopping = false, cleaned = null;
+  // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
+  const cleanup = () => (cleaned ??= (async () => {
+    for (const p of procs) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
+    if (procs.length) await new Promise((r) => setTimeout(r, 3000));
+    for (const p of procs) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
+    for (const s of seats) await s.stop();
+    out.perSeat = Object.fromEntries(seats.map((s) => [s.label, seatSummary(s.folder)]));
+    save();
+    closeViewers();
+    if (world) await stopWorld(world);
+    log(`out ${join(dir, 'strangers.json')}`);
+  })());
+  const onSignal = (sig) => { if (stopping) return; stopping = true; out.stopped = sig; log(`${sig}: stopping`); abort.abort(Error(sig)); cleanup().finally(() => process.exit(1)); };
+  process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal); process.on('SIGHUP', onSignal);
   try {
-    god = await pairCreator({ world, worldDir: world.dir, dir });
-    const staged = await stageLive(god, log, undefined, (ground) => c.batch(ground));
-    out.staged = { ok: staged.ok, failed: staged.failed ?? null }; save();
-    if (!staged.ok) throw new Error(`staging failed: ${JSON.stringify(staged.failed)}`);
+    world = await startWorld({ facts: templateFacts({ template: c.template, out: dir }), dir: join(dir, 'world'), signal: abort.signal });
+    log(`world ${world.page}`);
     viewer = await streamViewer({ world });
     // each owner pairs its own Soul and sends it one message; the seats never meet but in the world
     for (let k = 0; k < n; k++) {
@@ -128,7 +126,7 @@ async function main() {
     let lateStarted = false;
     const bound = start + (late + minutes * 60) * 1000;
     let last = '';
-    while (Date.now() < bound) {
+    while (Date.now() < bound && !stopping) {
       if (!lateStarted && Date.now() - start >= late * 1000) { startSeat(n - 1, late); lateStarted = true; }
       const j = judgeNodes(viewer.nodes, c.goal), key = JSON.stringify([j.found, j.filled, j.crews]);
       if (key !== last) { out.timeline.push({ s: Math.round((Date.now() - start) / 1000), ...j }); last = key; log(`stream: ${j.filled}/${j.of} filled, ${j.crews.length} crews, ${j.held} holding`); save(); }
@@ -140,18 +138,7 @@ async function main() {
     out.verdict = { ...j, s: Math.round((Date.now() - start) / 1000), boundS: late + minutes * 60 };
     log(`verdict: ${j.pass ? 'PASS' : 'stopped short'}: ${j.filled}/${j.of} filled, ${j.crews.length} crews holding ${j.held}`);
   } catch (e) { out.failed = e.message; log(`failed: ${e.message}`); }
-  finally {
-    for (const p of procs) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
-    await new Promise((r) => setTimeout(r, 3000));
-    for (const p of procs) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
-    for (const s of seats) await s.stop();
-    out.perSeat = Object.fromEntries(seats.map((s) => [s.label, seatSummary(s.folder)]));
-    save();
-    closeViewers();
-    await god?.quit();
-    await stopWorld(world);
-    log(`out ${join(dir, 'strangers.json')}`);
-  }
+  finally { await cleanup(); }
 }
 
 if (isMain(import.meta.url)) main().then(() => process.exit(0), (e) => { console.error(`strangers: ${e.stack ?? e.message}`); process.exit(1); });

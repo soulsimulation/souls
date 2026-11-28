@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { commandIn, wordsOf, toJoin, decide, followUp, live, rng, thinkOf, shared } from './strangers-policy.mjs';
-import { judgeNodes, THINK, CASES, yardBatch } from './strangers.mjs';
+import { judgeNodes, THINK, CASES } from './strangers.mjs';
+import { REPO_ROOT } from '../../../lib/paths.mjs';
+import { join } from 'node:path';
 
 const POLICY_SRC = readFileSync(new URL('./strangers-policy.mjs', import.meta.url), 'utf8');
 const code = POLICY_SRC.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/^\s*\/\/.*$/, '').replace(/\s\/\/ .*$/, '')).join('\n');
@@ -101,11 +103,13 @@ test('T1.4: the judge reads the goal from the stream\'s nodes: slots filled, cre
   assert.equal(judgeNodes(new Map(), goal).found, false);
 });
 
-test('the rack bay case stages one bay with its six parts: two frames in a stand, four loose beams', () => {
-  const ops = yardBatch('g-1');
-  const kinds = ops.map((o) => o.kind);
-  assert.equal(kinds.filter((k) => k === 'mars:rack_upright').length, 2);
-  assert.equal(kinds.filter((k) => k === 'mars:rack_beam').length, 4);
-  assert.equal(kinds.filter((k) => k === 'mars:rack_bay').length, 1);
-  assert.equal(new Set(ops.map((o) => o.name)).size, ops.length);
+test('the rack bay case is the template\'s own yard: one bay of six slots, two frames in a stand, four loose beams', () => {
+  const { template, map } = CASES['rack-bay'];
+  const ops = JSON.parse(readFileSync(join(REPO_ROOT, template), 'utf8')).batches.flatMap((b) => b.ops ?? []);
+  const kindOf = Object.fromEntries(JSON.parse(readFileSync(join(REPO_ROOT, map), 'utf8')).rows.filter((r) => r.kind).map((r) => [r.def, r.kind]));
+  const kinds = ops.map((o) => kindOf[o.def]).filter(Boolean);
+  const count = (k) => kinds.filter((x) => x === k).length;
+  assert.deepEqual([count('mars:frame_stand'), count('mars:rack_upright'), count('mars:rack_beam'), count('mars:rack_bay')], [1, 2, 4, 1]);
+  const bay = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/construction/rack_bay.json'), 'utf8'));
+  assert.equal(Object.keys(bay.slots).length, CASES['rack-bay'].goal.slots);
 });
