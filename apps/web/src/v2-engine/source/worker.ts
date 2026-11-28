@@ -10,7 +10,7 @@ import * as replica from 'replica';
 import { decode } from 'cborg';
 import { encode } from './profile.ts';
 import { sha256Hex } from '@souls/world-compiler';
-import { publicSoul, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
+import { publicLinks, publicSoul, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
 import { readChanged } from './changed.ts';
 import { skyFields } from './sky-record.ts';
@@ -98,6 +98,8 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
     at: moved ? num(moved.get(1)) : null,
     soul: publicSoul(v.get(9)),
   };
+  const links = publicLinks(v.get(9), key); // C05 (#5345): membership and reservations, for the camera
+  if (links) rec.links = links;
   // The importer's fields share numbers with a kind's own state fields (a fridge's `open` is field 1): each is read
   // only in the shape the importer writes it.
   const o = f.get(1);

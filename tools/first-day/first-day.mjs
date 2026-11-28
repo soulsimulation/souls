@@ -287,21 +287,26 @@ export async function firstDay(opts) {
 
       // S7 and the explore phase: one plain ask at a time, watched on the page
       // the picture is settled when the person's Soul has not moved for 3 s and is not walking
+      // and is not aboard a ride (28 Nov: E5 began with the Soul still up in E4's balloon)
+      const riding = (m) => m.activity === 'ride' || /^(aboard|riding)/.test(m.doing ?? '');
       const settled = async (sec) => {
         const t = Date.now(); let prev = null, since = Date.now();
         for (; Date.now() - t < sec * 1000; await sleep(1000)) {
           const m = mine(await pageState(page), soul);
           if (!m?.p) continue;
-          if (prev && (Math.hypot(m.p[0] - prev.p[0], m.p[2] - prev.p[2]) > 0.3 || m.doing === 'walking')) since = Date.now();
+          if (prev && (Math.hypot(m.p[0] - prev.p[0], m.p[2] - prev.p[2]) > 0.3 || m.doing === 'walking' || riding(m))) since = Date.now();
           prev = m;
-          if (Date.now() - since >= 3000 && m.doing !== 'walking') return (Date.now() - t) / 1000;
+          if (Date.now() - since >= 3000 && m.doing !== 'walking' && !riding(m)) return (Date.now() - t) / 1000;
         }
         return null;
       };
+      // a step's own `settleSec` (E4's balloon flies for minutes) holds it and the ask after it
+      let waitBefore = settleSec;
       const ask = async (d) => {
         const sd = { ...d, title: d.title ?? d.ask, shots: [], notes: [] }; n = con.errors.length;
-        const wait = await settled(settleSec);
-        if (wait == null) sd.notes.push(`before this ask the page still showed the previous one playing after ${settleSec} s more`);
+        const stepSettle = d.settleSec ?? settleSec;
+        const wait = await settled(waitBefore);
+        if (wait == null) sd.notes.push(`before this ask the page still showed the previous one playing after ${waitBefore} s more`);
         else if (wait > 5) sd.notes.push(`the page took ${Math.round(wait)} s more to finish showing the previous ask`);
         const before = await pageState(page);
         sd.shots.push(await capture(page, d.id, 'before'));
@@ -313,7 +318,7 @@ export async function firstDay(opts) {
         const trailX = [];
         const minSec = d.watchSec ?? 15;
         for (;;) {
-          await sleep(1000);
+          await sleep(250);   // 28 Nov: looking once a second added up to 1 s to every reaction time
           const x = await pageState(page); trailX.push(x);
           const m = mine(x, soul), elapsed = (Date.now() - t) / 1000;
           const changed = m && last && ((m.p && last.p && Math.hypot(m.p[0] - last.p[0], m.p[2] - last.p[2]) > 0.3) || m.doing !== last.doing || m.activity !== last.activity || m.prop !== last.prop);
@@ -328,7 +333,7 @@ export async function firstDay(opts) {
           }
           last = m ?? last;
           const still = (Date.now() - lastMove) / 1000;
-          if (done && elapsed >= minSec && ((still >= 5 && m?.doing !== 'walking') || Date.now() - done > settleSec * 1000)) break;
+          if (done && elapsed >= minSec && ((still >= 5 && m?.doing !== 'walking' && !(m && riding(m))) || Date.now() - done > stepSettle * 1000)) break;
         }
         await running;
         const lagAfterReply = Math.max(0, (lastMove - done) / 1000);
@@ -338,11 +343,12 @@ export async function firstDay(opts) {
         sd.seconds = reacted != null ? Math.round(reacted * 10) / 10 : 'no visible reaction';
         sd.checks = [...checkStep(d, { before, after, trail: trailX, soul, consoleErrors: con.since(n) }),
           { check: 'reacted-in-time', ok: reacted != null && reacted <= (d.limitSec ?? 15), detail: reacted != null ? `first visible change after ${reacted.toFixed(1)} s` : 'nothing visible changed', severity: 'major' },
-          { check: 'seen-done', ok: !stillGoing && lagAfterReply <= 30, detail: stillGoing ? `the page still showed it moving ${settleSec} s after the agent said it was done` : `the picture settled ${Math.round(lagAfterReply)} s after the agent's reply`, severity: 'major' }];
+          { check: 'seen-done', ok: !stillGoing && lagAfterReply <= 30, detail: stillGoing ? `the page still showed it moving ${stepSettle} s after the agent said it was done` : `the picture settled ${Math.round(lagAfterReply)} s after the agent's reply`, severity: 'major' }];
         sd.consoleErrors = con.since(n);
         sd.agentSaid = rep.turns.at(-1)?.summary.final.slice(0, 400);
         writeFileSync(join(out, 'state', `${d.id}.json`), JSON.stringify({ before, after, trail: trailX.map((x) => ({ at: x.at, me: mine(x, soul), speech: x.speech.filter((w) => w.soul === soul.id), live: x.live, chip: x.chip, ticks: x.ticks })) }));
         steps.push(sd);
+        waitBefore = stepSettle;
       };
       for (const id of ['S7a', 'S7b', 'S7c']) await ask(def(id));
 
