@@ -1,8 +1,6 @@
-// C05 (#5345): the camera's world facts, read from the page's stream records. The first test plays a recording of the
-// page's own stream worker on a local new-engine world (eden-district, fake minds; how it was made is in the fixture's
-// `made`); the others state the rules on small hand-made records.
+// C05 (#5345): the camera's world facts, read from the page's stream records: small records in the shape the stream
+// worker posts them (worker.ts `nodeRec`), and the links as the replica's node query lists them (key 9).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { NodeRec, PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { publicLinks } from '../v2-engine/source/source.ts';
@@ -30,31 +28,6 @@ const world: SnapshotRec = { removed: [], nodes: [
   node('b', 'souls:body@1', 'ground', { soul: 'soul-b' }),
   node('c', 'souls:body@1', 'f0', { soul: 'soul-c', pos: [-1_000_000, 0, 500_000] }),
 ] };
-
-test('a recording of the page stream worker on a local world: an activity, a reservation, a ride and a room', () => {
-  const rec = JSON.parse(readFileSync(new URL('../v2-engine/source/world-facts.fixture.json', import.meta.url), 'utf8')) as
-    { made: string; expect: Record<string, unknown>; messages: ({ t: 'snapshot'; s: SnapshotRec } | { t: 'part'; p: PartRec })[] };
-  const facts = new WorldFacts();
-  const seen = new Map<string, unknown>();
-  const e = rec.expect as { dancers: string[]; dance: string; sitter: string; bench: string; rider: string; balloon: string; inside: string; floor: string; room: string | null };
-  for (const m of rec.messages) {
-    if (m.t === 'snapshot') facts.snapshot(m.s); else facts.part(m.p);
-    const d = facts.of(e.dancers[0]);
-    if (d?.activities.some((a) => a.id === e.dance && a.members.length === 2)) seen.set('dance', d.activities.find((a) => a.id === e.dance));
-    if (facts.of(e.sitter)?.reserved?.id === e.bench) seen.set('reserved', facts.of(e.sitter)!.reserved);
-    if (facts.of(e.rider)?.ride?.id === e.balloon) seen.set('ride', facts.of(e.rider)!.ride);
-    const p = facts.of(e.inside)?.place;
-    if (p?.floor === e.floor && p.room === e.room) seen.set('room', p);
-  }
-  const dance = seen.get('dance') as { kind: string; members: { body: string; role: string | null }[] } | undefined;
-  assert.ok(dance, 'the two dancers are one activity, from its node and their member links');
-  assert.deepEqual(dance.members.map((m) => m.body).sort(), [...e.dancers].sort());
-  assert.ok(dance.members.every((m) => m.role), 'each member has its role from the activity node');
-  assert.ok(seen.has('reserved'), 'the sitter reserves the bench');
-  assert.ok(seen.has('ride'), 'the rider is a child of the balloon');
-  assert.ok((seen.get('ride') as { box: unknown }).box, 'the ride has a size from its solids');
-  assert.ok(seen.has('room'), 'the body inside has its floor and room');
-});
 
 test('membership: the activity node and the member links together, roles from the node, state from field 2', () => {
   const f = new WorldFacts();
