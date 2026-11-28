@@ -12,7 +12,7 @@ use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::world_model::Audience;
 
-use super::{BOOK, PAIR, SEAT, World, family, header, n, part, rules, world};
+use super::{BOOK, CHAIR, PAIR, World, family, header, n, part, rules, world};
 use crate::activity::offer::GIVEN;
 use crate::slots::hands::{hands, transfer};
 
@@ -158,11 +158,11 @@ impl World {
 
     /// Body `who` seated in a new seat standing `x` µm east of the ground's origin, its slot 450 mm up.
     fn seat_at(&mut self, who: usize, x: i64) {
-        let (seat, root) = (self.mint.mint().expect("an id"), self.root);
+        let (chair, root) = (self.mint.mint().expect("an id"), self.root);
         let slots = Value::Array(vec![Value::Array([1, 0, 450, 0].map(Value::Uint).to_vec())]);
         let made = Change::Create {
-            node: seat,
-            kind: n(SEAT),
+            node: chair,
+            kind: n(CHAIR),
             pose: Pose {
                 frame: Frame {
                     node: root,
@@ -187,7 +187,7 @@ impl World {
             }]),
         )]);
         let to = Frame {
-            node: seat,
+            node: chair,
             slot: Some(1),
         };
         let id = self.mint.mint().expect("an id");
@@ -307,7 +307,7 @@ fn a_seated_taker_within_reach_takes_it() {
     assert_eq!(
         w.held_by(w.bodies[1]).1,
         Some(1),
-        "seated in the seat's slot"
+        "seated in the chair's slot"
     );
     let book = w.hold(0, 0);
     let offer = w.give(0, 1, book, 1_000).expect("offered");
