@@ -377,11 +377,14 @@ fn a_rise_glides_off_the_seat_and_stands_facing_the_seats_way() {
     );
 }
 
-/// A walk asked two ticks into a sit takes its legs: the body never jumps (no farther a tick than the sit's glide
-/// while the world carries it, a walk's own step after), is never in the chair, the seat is free from contact on, and
-/// the walk ends done.
+/// A walk that takes the legs two ticks into a sit: the body never jumps (no farther a tick than the sit's glide while
+/// the world carries it, a walk's own step after), is never in the chair, the seat is free from contact on, and a walk
+/// asked once it stands ends done. The gateway refuses a walk asked while a sit holds its seat (`resource-held`), so
+/// the legs are taken here as a walk's claim takes them in the controller (as `sim::slots`' tests do), and the walk is
+/// asked once that claim has stood the body down.
 #[test]
 fn a_walk_that_takes_the_legs_mid_sit_glides_the_body_back_and_walks() {
+    use replica::bodies::{SkillShape, Want};
     let (mut b, mut now) = at_the_chair();
     let from = place(&b);
     let bound = step_bound(dist(from, (seat().x, seat().z)), SIT_START_UP);
@@ -393,22 +396,28 @@ fn a_walk_that_takes_the_legs_mid_sit_glides_the_body_back_and_walks() {
         now += TICK;
         b.step(now);
     }
-    let w = walk(&b, start());
-    ask(&mut b, 3, w, &mut now).expect("the walk starts");
+    let legs = SkillShape {
+        name: Name::new("test:walk").unwrap(),
+        claims: vec![Want::All(Class::Locomotion)],
+        blocks: vec![],
+        cancelled_by: vec![],
+    };
+    let d = b
+        .runner
+        .controller
+        .claim(body(), &legs)
+        .expect("a walk takes the legs");
     let mut was = place(&b);
     let mut walked = None;
+    let mut asked = false;
     for _ in 0..600 {
         now += TICK;
         let ended = b.step(now);
         assert!(!in_chair(&b), "never in the chair (at {now})");
         let here = place(&b);
-        let d = dist(was, here);
-        let most = if b.runner.controller.carried(body()) {
-            bound
-        } else {
-            bound.max(walking)
-        };
-        assert!(d <= most, "{d} µm in the tick to {now}, over {most}");
+        let dd = dist(was, here);
+        let most = if asked { bound.max(walking) } else { bound };
+        assert!(dd <= most, "{dd} µm in the tick to {now}, over {most}");
         was = here;
         if now >= started + SIT_START_UP + TICK {
             assert_eq!(
@@ -416,6 +425,12 @@ fn a_walk_that_takes_the_legs_mid_sit_glides_the_body_back_and_walks() {
                 None,
                 "the seat free from contact on"
             );
+            if !asked && !b.runner.controller.carried(body()) {
+                b.runner.controller.release(body(), d).expect("let go");
+                let w = walk(&b, start());
+                ask(&mut b, 3, w, &mut now).expect("the walk starts");
+                asked = true;
+            }
         }
         if let Some((_, r)) = ended.into_iter().find(|(i, _)| *i == id(103)) {
             walked = Some(r);

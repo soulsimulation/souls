@@ -1536,8 +1536,9 @@ impl Slot {
         }
     }
 
-    /// One step of the glide `g` begun at `from` ([`Glide`]): the body to where the glide has it at `at + dt`, moving
-    /// at the step's displacement over `dt`; at its end, landed on `g.land`'s surface as a track's end lands it, or
+    /// One step of the glide `g` begun at `from` ([`Glide`]): the body to where the glide has it at `at`, the time this
+    /// step brings it to (the runner steps the controller with its tick's end), moving at the step's displacement over
+    /// `dt`; at its end, landed on `g.land`'s surface as a track's end lands it, or
     /// held at `to` with no land. A refused landing ends the glide by that name.
     #[allow(clippy::too_many_arguments)]
     fn glide_one(
@@ -1561,7 +1562,7 @@ impl Slot {
             ));
             return;
         }
-        let end = at.saturating_add(dt);
+        let end = at;
         let p = g.at(from, end);
         let old = self.moved.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
@@ -2240,7 +2241,8 @@ mod class_tests {
         let mut out = Vec::new();
         let mut at = from;
         while at < to {
-            let stepped = c.step(floors, 50_000, at);
+            // Stepped as the runner steps it: with the time the step brings the bodies to.
+            let stepped = c.step(floors, 50_000, at + 50_000);
             assert!(stepped.refused.is_empty(), "{:?}", stepped.refused);
             let b = c.body(id).unwrap();
             out.push((at + 50_000, b.pose.position, b.pose.orientation));

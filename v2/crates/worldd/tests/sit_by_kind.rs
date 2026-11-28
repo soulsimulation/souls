@@ -869,21 +869,39 @@ fn p4d_a_served_sit_is_a_move_record_for_viewers() {
     let Some(Value::Array(ends)) = sit.get(&8) else {
         panic!("phase ends")
     };
+    // The log writes a tick's changes at its end, the record names a tick by its start: one tick apart.
+    let tick = 50_000;
     assert_eq!(
-        int(&ends[0]),
+        int(&ends[0]) + tick,
         into_at,
         "its contact: the tick its parent became the chair's slot"
     );
     let start = int(&sit[&7]);
-    // From its start the body moves toward its seat until it is in it, and before its start it had stopped.
-    let moving: Vec<_> = seen
+    // The tick that starts at the sit's start is the first that moves the body toward its place in the seat, slowly
+    // (the glide's eased start), and each sample after it is nearer that place, until it is in the seat.
+    let before = seen.iter().rfind(|s| s.0 <= start).expect("where it was");
+    let gliding: Vec<_> = seen
         .iter()
-        .filter(|s| s.0 >= start && s.0 < into_at)
+        .filter(|s| s.0 > start && s.0 < into_at)
         .collect();
+    let to = gliding.last().expect("glided").1.unwrap();
+    let away = |p: Option<Vec3>| {
+        let p = p.unwrap();
+        (i128::from(p.x - to.x).pow(2) + i128::from(p.z - to.z).pow(2)).isqrt() as i64
+    };
+    let first = gliding.first().expect("glided");
+    assert_eq!(first.0, start + tick, "the glide's first tick: {gliding:?}");
+    let len = away(before.1);
     assert!(
-        moving
-            .first()
-            .is_some_and(|s| s.0 == start && s.2.is_some()),
-        "it begins gliding at the sit's start {start}: {moving:?}"
+        len - away(first.1) <= 3 * len * tick / (2 * 600_000) + 1_000,
+        "its eased first tick: {gliding:?}"
     );
+    let mut last = len;
+    for s in &gliding {
+        assert!(
+            away(s.1) < last || away(s.1) == 0,
+            "nearer the seat each tick: {gliding:?}"
+        );
+        last = away(s.1);
+    }
 }
