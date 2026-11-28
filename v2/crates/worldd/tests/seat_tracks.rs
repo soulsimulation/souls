@@ -107,7 +107,9 @@ fn world(placed: &Placed, at: i64) -> Result<Bodies, Refusal> {
         node: ground,
         slot: None,
     };
-    let first = town.surfaces[&ground].place(body(), frame, start(), Quat::IDENTITY)?;
+    // Facing west, away from the way the chair faces (+z), so a turn to the seat's way is seen.
+    let west = Quat::from_yaw_mdeg(-90_000).expect("a turn");
+    let first = town.surfaces[&ground].place(body(), frame, start(), west)?;
     let mut b = Bodies::new(town, TICK)?;
     b.add_body_at(humanoid(), first, placed)?;
     let place = Place::from_value(&decode(&fixture_bytes(CHAIR)?).unwrap().value)?;
@@ -190,7 +192,7 @@ fn walk(b: &Bodies, point: Vec3) -> Ask {
     }
 }
 
-/// A world with the body walked to the chair's stand point from the west, facing the way it walked (not the seat's way):
+/// A world with the body walked to the chair's stand point from the west, not facing the seat's way:
 /// the world and the tick it stands there.
 fn at_the_chair() -> (Bodies, i64) {
     let mut b = world(&Placed::new(), 0).expect("the world");
@@ -202,10 +204,11 @@ fn at_the_chair() -> (Bodies, i64) {
     // Standing still a tick, so the walk's last turn is in.
     now += TICK;
     b.step(now);
+    println!("at the chair: {:?}", pose(&b));
     assert_ne!(
         pose(&b).orientation,
         Quat::IDENTITY,
-        "facing the way it walked, not the seat's way"
+        "not facing the seat's way"
     );
     (b, now)
 }

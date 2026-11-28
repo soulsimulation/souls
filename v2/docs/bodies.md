@@ -191,8 +191,18 @@ body to face it first (worldd's `face_to`), near or far; the page draws that tur
 the model geometry, and a point to stand at. Sitting and lying are moves (`sit.diag`, `lie.diag`). At a move's contact
 instant the controller hands the body from the floor into the slot (`Controller::slot_in`, T4's hand-off from mover to
 slot) with the stance the request named. Postures are the controller's stance input: stand, sit, lie. Rising
-(`rise.diag`) is the reverse: at contact the body is handed back onto the floor at the stand point
-(`Controller::stand`).
+(`rise.diag`) is the reverse: at contact the body is handed back onto the floor where it sat (`Controller::stand`).
+
+Neither is a jump (P4d). Over the sit's start-up the world glides the body from where it stands onto its place in the
+seat (`Controller::glide`: a short straight move of the root by a time, eased `u²(3 - 2u)`, with no driver), so
+contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
+long as a sit's lowering), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
+support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
+pushed under a table) the body is handed over at contact as before. A sit (not a lie) turns the body the way the seat
+faces at its start, a form's walk to a sit ends with the body's back to the seat, and a body stood up from a sit
+faces that way too. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
+Each sit, lie and rise is written as a `souls:form-move` record (the move, the seat's thing as its target, its start
+and phase ends), and again with how it ended when it is cut short, so a viewer plays its clip over the world's time.
 
 - **Reserved at commit.** One tick's requests are taken together and ordered by a stable key: the body's id, then the
   seat's. The first takes the seat. Each later request is refused `place-taken`, and the refusal names the holder. The

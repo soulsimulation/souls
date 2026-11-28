@@ -784,3 +784,78 @@ fn i5152_a_seat_on_another_floor_is_measured_from_the_open_ground() {
     let want = 10_000_000_i128.pow(2) + 1_500_000_i128.pow(2);
     assert_eq!(gap, want, "measured in the ground's frame");
 }
+
+/// P4d D6: a served sit is a record for viewers. For the one seated Soul, the log holds a `souls:form-move` whose
+/// record is `souls:sit`, its target the chair, its start the tick its body began gliding toward the seat and its
+/// contact (`ends[0]`) the tick its parent became the chair's slot.
+#[test]
+fn p4d_a_served_sit_is_a_move_record_for_viewers() {
+    let (world, store, initial, path, mut clients) = served("p4d-record", false);
+    sit_by_kind(&mut clients[0]);
+    clients[0].answer().expect("seated");
+    let log = store.0.lock().unwrap().bytes.clone();
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    let mut r = initial.frozen();
+    // The sit's records, and the body's place after each record of the log that moved it: when, where, its motion.
+    let mut sits = Vec::new();
+    let mut seen = Vec::new();
+    let mut into = None;
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if p.effects.is_empty() {
+            continue;
+        }
+        r.apply(&p).expect("the log replays");
+        for e in &p.effects {
+            for v in e.events.iter().flatten() {
+                if v.name.as_str() == "souls:form-move" && v.fields.get(&2) == Some(&w1().to_value()) {
+                    let Some(Value::Map(m)) = v.fields.get(&3) else {
+                        panic!("a record")
+                    };
+                    sits.push(m.clone());
+                }
+            }
+        }
+        let at = p.effects.iter().map(|e| e.envelope.at).max().unwrap_or(0);
+        let t = r.tree();
+        let n = t.node(t.handle(w1()).unwrap()).unwrap();
+        let place = n.place().map(|pl| pl.position);
+        let moved = n.moved().map(|m| m.linear);
+        if seen.last().is_none_or(|(_, p, m, _)| *p != place || *m != moved) {
+            seen.push((at, place, moved, n.parent()));
+        }
+        if into.is_none() && parent(&r, w1()).1 == Some(1) && parent(&r, w1()).0 != Some(ground()) {
+            into = Some((at, parent(&r, w1()).0));
+        }
+    }
+    for s in &seen {
+        println!("p4d record: w1 at {} {:?} moving {:?} under {:?}", s.0, s.1, s.2, s.3.map(show));
+    }
+    println!("p4d record: sits {sits:?}, into {into:?}");
+    let [sit] = &sits[..] else {
+        panic!("one record for the one sit: {sits:?}")
+    };
+    let int = |v: &Value| match v {
+        Value::Uint(n) => *n as i64,
+        v => panic!("not a time: {v:?}"),
+    };
+    assert_eq!(sit.get(&2), Some(&Value::Bytes(b"souls:sit".to_vec())), "a sit");
+    let (into_at, chair) = into.expect("seated in the log");
+    let chair = chair.expect("a chair");
+    assert_eq!(sit.get(&5), Some(&chair.to_value()), "its target the chair it sat in");
+    let Some(Value::Array(ends)) = sit.get(&8) else {
+        panic!("phase ends")
+    };
+    assert_eq!(int(&ends[0]), into_at, "its contact: the tick its parent became the chair's slot");
+    let start = int(&sit[&7]);
+    // From its start the body moves toward its seat until it is in it, and before its start it had stopped.
+    let moving: Vec<_> = seen.iter().filter(|s| s.0 >= start && s.0 < into_at).collect();
+    assert!(
+        moving.first().is_some_and(|s| s.0 == start && s.2.is_some()),
+        "it begins gliding at the sit's start {start}: {moving:?}"
+    );
+}
