@@ -1069,6 +1069,7 @@ fn without_roles(json: &str) -> String {
 /// `support.none`, and the slots named are the empty frame slots. A full bay waits on nothing at all.
 #[test]
 fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
+    let ft8 = rack(2_438, 1);
     let ft12 = rack(3_658, 1);
     let ft19 = rack(5_791, 2);
     let build = |a, b, beams| Build {
@@ -1079,7 +1080,8 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
         ("an empty bay", &ft12, build(LYING, LYING, vec![])),
         ("frame a held, b lying", &ft12, build(1, LYING, vec![])),
         ("both frames held", &ft19, build(2, 2, vec![])),
-        ("both frames, low beams", &ft12, build(0, 0, beams(false))),
+        // An 8 ft frame stands braced by beams at one height; a 12 ft one needs two (or its crew).
+        ("8 ft frames, low beams", &ft8, build(0, 0, beams(false))),
         ("full", &ft12, build(0, 0, beams(true))),
     ];
     for (case, rack, b) in cases {
