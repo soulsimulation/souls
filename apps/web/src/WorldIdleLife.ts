@@ -18,11 +18,13 @@ const RIGID=/walk|run|swim|tread|wade|sleep|lie|prone|climb|carry|ride|dance/;
 /** Hash a Soul id to a stable phase in [0,1). */
 export const phaseOf=(id:string)=>{let h=2166136261;for(let i=0;i<id.length;i++){h^=id.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0)/4294967296;};
 /** Relative head yaw (radians, engine convention: yaw 0 faces +X) toward the nearest Soul within `range`, clamped. */
-export function lookTarget(self:IdleSoul,others:readonly IdleSoul[],range=6,limit=1.05):number{
- let best=Infinity,ang=0;
+export function lookTarget(self:IdleSoul,others:readonly IdleSoul[],range=6,limit=1.05):number{return lookChoice(self,others,range,limit).yaw;}
+/** lookTarget's yaw and the Soul it turns toward (null when none). */
+export function lookChoice(self:IdleSoul,others:readonly IdleSoul[],range=6,limit=1.05):{yaw:number;soul:IdleSoul|null}{
+ let best=Infinity,ang=0,soul:IdleSoul|null=null;
  for(const o of others){if(o.id===self.id||self.attention?.length&&!self.attention.includes(o.id))continue;const dx=o.p[0]-self.p[0],dz=o.p[2]-self.p[2],d=Math.hypot(dx,dz);if(d<.4||d>range||d>=best)continue;
-  let a=Math.atan2(dz,dx)-self.yaw;a=Math.atan2(Math.sin(a),Math.cos(a));if(Math.abs(a)>limit+.6)continue;best=d;ang=Math.max(-limit,Math.min(limit,a));}
- return ang;
+  let a=Math.atan2(dz,dx)-self.yaw;a=Math.atan2(Math.sin(a),Math.cos(a));if(Math.abs(a)>limit+.6)continue;best=d;ang=Math.max(-limit,Math.min(limit,a));soul=o;}
+ return {yaw:ang,soul};
 }
 /** How far a seated Soul lifts its head to look at `o`'s face (radians, 0–0.45; P5e D5): from about its own eyes
  * (1.1 m over its root) to `o`'s (1.5 m standing, 1.1 m seated), less the 0.19 rad the seated pose bows the head. */
@@ -77,9 +79,11 @@ export class WorldIdleLife{
    // Other bodies keep nearest-neighbour attention, except a pointing Soul (it looks where it points); all retain small
    // glances and speaking nods. A seated Soul watching someone lifts its head to that Soul's face (P5e D5).
    if(b.head){this.keep(b.head);const faced=seated&&!s.attention?.length?facedBy(s,souls):null;
-    const want=(s.activity==='point'?0:seated&&!s.attention?.length?(faced?.yaw??0):lookTarget(looking,souls))+(.12*Math.sin(seconds*.37+ph*9)),cur=this.look.get(s.id)??0,next=cur+(want-cur)*k;this.look.set(s.id,next);
+    const pointing=s.activity==='point',chosen=pointing||(seated&&!s.attention?.length)?null:lookChoice(looking,souls);
+    const want=(pointing?0:seated&&!s.attention?.length?(faced?.yaw??0):chosen!.yaw)+(.12*Math.sin(seconds*.37+ph*9)),cur=this.look.get(s.id)??0,next=cur+(want-cur)*k;this.look.set(s.id,next);
     turn(b.head,UP,-next*.8);if(b.torso){turn(b.torso,UP,-next*.2);}
-    const liftWant=!seated?0:faced?faced.lift:target?liftTo(s,target):0,liftCur=this.lift.get(s.id)??0,liftNext=liftCur+(liftWant-liftCur)*k;
+    // the lift follows the Soul the yaw turned to; a pointing Soul looks where it points (humans.ts), unlifted
+    const liftWant=!seated||pointing?0:faced?faced.lift:s.attention?.length&&chosen?.soul?liftTo(s,chosen.soul):0,liftCur=this.lift.get(s.id)??0,liftNext=liftCur+(liftWant-liftCur)*k;
     if(Math.abs(liftNext)>1e-6){this.lift.set(s.id,liftNext);this.axis.set(-Math.sin(s.yaw+next),0,Math.cos(s.yaw+next));turn(b.head,this.axis,liftNext);}else this.lift.delete(s.id);
     if(s.speaking){this.axis.set(-Math.sin(s.yaw),0,Math.cos(s.yaw));turn(b.head,this.axis,.07*amp*Math.sin(seconds*5.3+ph*4));if(b.torso)turn(b.torso,UP,.05*amp*Math.sin(seconds*1.7+ph));}}
   }

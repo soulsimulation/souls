@@ -177,3 +177,17 @@ test('P5e D4/D5: a seated listener playing listen watches a standing speaker on 
   let worst=0;for(const r of [watched,left])for(let f=1;f<r.out.length;f++)worst=Math.max(worst,Math.abs(r.out[f].pitch-r.out[f-1].pitch));
   assert(worst<=.02,'head pitch changes at most 0.02 rad per 1/60 s: '+worst.toFixed(4));
 });
+
+test('P5e D5 (review): the lift follows only the Soul the head turns to, and a pointing Soul is never lifted',()=>{
+  const yaw=Math.PI/2,run=(self:Partial<IdleSoul>,others:IdleSoul[])=>{
+    const life=new WorldIdleLife(),a=body();a.root.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),-yaw);a.root.updateMatrixWorld(true);
+    let pitch=0;for(let f=0;f<180;f++){life.apply([{...soul('listener',[0,0,0],yaw,'sit',a.root),seated:true,...self},...others],f/60,1/60);pitch=pitchOf(a.head);life.restore();}
+    return pitch;
+  };
+  const speaker=soul('speaker',[0,.1,4.5],-Math.PI/2,'idle'),behind=soul('peer',[0,0,-3],Math.PI/2,'idle');
+  for(const [name,self,others] of [['seated and pointing, a speaker in front',{activity:'point'},[speaker]],['conversation peer behind the seat',{activity:'listen',attention:['peer']},[behind]]] as const){
+    const lifted=run(self,[...others]),still=run(self,[]);
+    assert(Math.abs(lifted-still)<.01,name+': head pitch '+(lifted-still).toFixed(3)+' rad from the same Soul alone');
+  }
+  assert(run({activity:'listen',attention:['speaker']},[speaker])-run({activity:'listen',attention:['speaker']},[])>.25,'a conversation peer in front still lifts the head');
+});
