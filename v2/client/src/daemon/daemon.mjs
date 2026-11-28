@@ -2480,7 +2480,7 @@ function suggestionFor(r) {
   if (r.answers.at(-1)?.reason === 'resource-held') {
     const rows = rowsOf(copy), body = [...rows.values()].find((x) => x.soul === ME), on = body?.parent ? rows.get(body.parent) : null;
     const slots = on && on.id !== target ? Object.values(heldKinds()[on.entry ?? on.kind]?.slots ?? {}) : [];
-    if (slots.some((x) => x?.admits === 'body')) return { act: `${NS}:rise`, name: 'rise', checked: 'unknown', then: again, why: `${body.name} is in ${on.name}` };
+    if (slots.some((x) => x?.admits === 'body')) return { act: `${NS}:rise`, name: 'rise', checked: 'unknown', then: again, why: `${body.name} is in ${on.name}`, from: on.name };
   }
   // A thing another Soul's act holds is held for every offer of it (a balloon's `board` is refused as its `ride` is):
   // the same act once it is free, never another offer refused the same way. A seat named that is taken: the same act

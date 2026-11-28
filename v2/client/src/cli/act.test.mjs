@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decode } from '../brief/copy.mjs';
 import { DEFAULT_PKG, request } from '../daemon/client.mjs';
 import { runtimeOf } from '../home/home.mjs';
-import { ACT_WAIT_LONGEST_MS, ACT_WAIT_MS, actEnd, actWaitMs, forSeconds, lookParams, pairingState, requestOf, worldOf } from './souls.mjs';
+import { ACT_WAIT_LONGEST_MS, ACT_WAIT_MS, actEnd, actWaitMs, forSeconds, lookParams, pairingState, requestOf, riseFirst, worldOf } from './souls.mjs';
 import { stopThenRemove } from '../../../tools/teardown/stop.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -158,6 +158,40 @@ test('D1: act --wait returns the final phase, the refusal, or after its window a
   assert.match(still.detail, /still running after 60 s: check with `receipt 7`/);
   const notSent = { ok: false, code: 'stopped-locally', sent: false };
   assert.equal(await actEnd(async () => assert.fail('nothing asked'), notSent), notSent, 'a local refusal is returned as it is');
+});
+
+test('first day: seated, an act --wait rises first by itself, once, and says rose; any other refusal is as it was', async () => {
+  // A daemon: each act gets the next sequence; its receipt is what `ends` says for its verbs.
+  const world = (ends) => {
+    const sent = [];
+    const ask = async (r) => {
+      if (r.op === 'act') { sent.push(r.acts.join(' ')); return { ok: true, sequence: sent.length, sent: true }; }
+      const [answer, extra] = ends(sent[r.sequence - 1], r.sequence);
+      return { ok: true, receipt: { sequence: r.sequence, answers: [answer], ...(r.quiet ? {} : extra) } };
+    };
+    return { sent, ask };
+  };
+  const end = (ask, s, o) => actEnd(ask, s, { ...o, sleep: async () => {} });
+  const req = requestOf(['act', 'eden:walk', 'ab-7', '--wait']).req;
+  const hint = { act: 'eden:rise', name: 'rise', checked: 'unknown', then: 'ab-7', why: 'Wren is in the oak bench', from: 'the oak bench' };
+  const seated = (act, n) => (n === 1 ? [{ answer: 'refused', reason: 'resource-held' }, { try: hint }] : [{ answer: 'receipt' }, {}]);
+  const w = world(seated);
+  const out = await riseFirst(w.ask, req, await end(w.ask, await w.ask(req)), { end });
+  assert.deepEqual(w.sent, ['eden:walk ab-7', 'eden:rise', 'eden:walk ab-7'], 'one call: the walk, its rise, the walk again');
+  assert.deepEqual([out.ok, out.phase, out.sequence, out.rose], [true, 'done', 3, { from: 'the oak bench', sequence: 2 }]);
+  // The rise refused (aboard away from its stop): that refusal is the answer, and the act is not sent again.
+  const away = world((act, n) => (n === 1 ? seated(act, n) : [{ answer: 'refused', reason: 'boarding-frame-away' }, {}]));
+  const refused = await riseFirst(away.ask, req, await end(away.ask, await away.ask(req)), { end });
+  assert.deepEqual([away.sent.length, refused.phase, refused.code], [2, 'refused', 'boarding-frame-away']);
+  // Held by someone else's act (no rise hint): returned unchanged, nothing more sent.
+  const other = world(() => [{ answer: 'refused', reason: 'resource-held' }, { try: { act: 'ab-7', name: 'walk', checked: 'unknown', why: 'held by another Soul\'s act' } }]);
+  const first = await end(other.ask, await other.ask(req));
+  assert.equal(await riseFirst(other.ask, req, first, { end }), first);
+  assert.deepEqual(other.sent, ['eden:walk ab-7']);
+  // Never more than one rise: refused resource-held again after rising, that is the answer.
+  const again = world((act, n) => (n === 2 ? [{ answer: 'receipt' }, {}] : [{ answer: 'refused', reason: 'resource-held' }, { try: hint }]));
+  const last = await riseFirst(again.ask, req, await end(again.ask, await again.ask(req)), { end });
+  assert.deepEqual([again.sent.length, last.phase, last.reason, last.rose?.sequence], [3, 'refused', 'resource-held', 2]);
 });
 
 test('0.135: act --wait waits out a declared for=<seconds> and a margin, so a dance for a minute comes back done', async () => {
