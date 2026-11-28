@@ -381,7 +381,7 @@ impl Glide {
             // Exact while d·s fits; else by a 30-bit fraction of the way.
             let off = d
                 .checked_mul(s)
-                .map_or_else(|| d * ((s << 30) / n3) >> 30, |ds| ds / n3);
+                .map_or_else(|| (d * ((s << 30) / n3)) >> 30, |ds| ds / n3);
             (i128::from(a) + off) as i64
         };
         Vec3::new(
