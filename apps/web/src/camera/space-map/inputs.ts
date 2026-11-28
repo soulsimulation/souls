@@ -5,7 +5,7 @@
 
 import type { NodeRec } from '../../v2-engine/source/source.ts';
 import type { SpatialScene } from '../../../../../mars/viewer/engine/spatial/types.ts';
-import { tileKey, type Terrain } from './space-map.ts';
+import { TB, tileKey, type Terrain } from './space-map.ts';
 import type { Box, Item } from './build.ts';
 
 /** The node fields the map reads (a NodeRec, or a plain copy of one). */
@@ -61,15 +61,21 @@ function ringOf(pts: number[][], pose: { p: [number, number, number]; q: Q4 } | 
 /** The open ground's terrain (fields 24, 25: heights Int32 mm, little-endian, n × n corners per tile), or null. */
 export function terrainOf(ground: MapNode | undefined): Terrain | null {
   if (!ground?.tiles?.length || !ground.tileSize) return null;
-  const size = ground.tileSize / 1000, tiles = new Map<number, Float32Array>(), max = new Map<number, number>();
+  const size = ground.tileSize / 1000, tiles = new Map<number, Float32Array>(), max = new Map<number, Float32Array>();
   let n = 0;
   for (const [tx, tz, bytes] of ground.tiles) {
     const count = bytes.byteLength / 4, side = Math.round(Math.sqrt(count));
     if (side * side !== count || side < 2) continue;
     n = side;
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), h = new Float32Array(count);
-    let m = -Infinity;
-    for (let i = 0; i < count; i++) { h[i] = dv.getInt32(i * 4, true) / 1000; if (h[i] > m) m = h[i]; }
+    for (let i = 0; i < count; i++) h[i] = dv.getInt32(i * 4, true) / 1000;
+    // the highest sample of each block, its edges included
+    const m = new Float32Array(TB * TB).fill(-Infinity), per = (side - 1) / TB;
+    for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
+      const v = h[j * side + i];
+      for (let bj = Math.max(0, Math.ceil(j / per) - 1); bj <= Math.min(TB - 1, Math.floor(j / per)); bj++)
+        for (let bi = Math.max(0, Math.ceil(i / per) - 1); bi <= Math.min(TB - 1, Math.floor(i / per)); bi++) if (v > m[bj * TB + bi]) m[bj * TB + bi] = v;
+    }
     tiles.set(tileKey(tx, tz), h); max.set(tileKey(tx, tz), m);
   }
   return n ? { size, n, tiles, max } : null;

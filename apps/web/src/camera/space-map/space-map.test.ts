@@ -99,3 +99,15 @@ test('a river raises the ground along its line; a place\'s level is not water', 
   assert.equal(map.groundAt(35, 9), 0);
   assert.equal(map.groundAt(5, 25), 0);
 });
+
+test('a hill in the terrain blocks sight where no tile stands', () => {
+  const h = new Int32Array(65 * 65);
+  for (let j = 0; j < 65; j++) for (let i = 0; i < 65; i++) h[j * 65 + i] = Math.max(0, 10000 - Math.abs(i - 32) * 2000);
+  const ground = node('g', 'eden:ground', [0, 0, 0], { tileSize: 64000, tiles: [[0, 0, new Uint8Array(h.buffer), new Uint8Array(65 * 65)]] });
+  const { map } = mapOf(ground);
+  assert.equal(map.tiles.size, 0);
+  assert.equal(map.sight(10, 1.6, 20, 54, 1.6, 20), BLOCKED);
+  assert.equal(map.sight(10, 12, 20, 54, 12, 20), CLEAR);
+  assert.equal(map.sight(2, 1.6, 10, 2, 1.6, 60), CLEAR);
+  assert.ok(Math.abs(map.groundAt(32, 5) - 10) < 0.01);
+});

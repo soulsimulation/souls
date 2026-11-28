@@ -58,7 +58,9 @@ export type Tile = {
 export type Rooms = { y0: Float32Array; y1: Float32Array; roof: Float32Array; rings: Float64Array[]; ids: string[] };
 
 /** The open ground's heights: tiles of `size` m with n × n corner samples (row-major), keyed by `tileKey`. */
-export type Terrain = { size: number; n: number; tiles: Map<number, Float32Array>; max: Map<number, number> };
+/** `max`: per terrain tile, the highest sample in each of its TB × TB blocks (row-major), so sight skips flat ground. */
+export type Terrain = { size: number; n: number; tiles: Map<number, Float32Array>; max: Map<number, Float32Array> };
+export const TB = 8;
 
 /** What a worker sends: tiles drawn (whole), tiles gone, and the room table when it changed. */
 export type TileUpdate = { tiles: Tile[]; gone: number[]; rooms?: Rooms; terrain?: Terrain | null };
@@ -191,12 +193,14 @@ export class SpaceMap {
     const tr = this.terrain;
     if (!tr) return lo < -GROUND_SLACK;
     const len = Math.hypot(this.dx, this.dz) * (t1 - t0), steps = Math.max(1, Math.ceil(len));
+    const bs = tr.size / TB;
     for (let s = 0; s <= steps; s++) {
-      const t = t0 + ((t1 - t0) * s) / steps, x = this.ax + this.dx * t, z = this.az + this.dz * t;
-      const k = tileKey(Math.floor(x / tr.size), Math.floor(z / tr.size)), m = tr.max.get(k);
-      if (m === undefined) { if (this.ay + this.dy * t < -GROUND_SLACK) return true; continue; }
-      if (lo > m) continue;
-      if (this.ay + this.dy * t < terrainAt(tr, x, z) - GROUND_SLACK) return true;
+      const t = t0 + ((t1 - t0) * s) / steps, x = this.ax + this.dx * t, z = this.az + this.dz * t, y = this.ay + this.dy * t;
+      const tx = Math.floor(x / tr.size), tz = Math.floor(z / tr.size), m = tr.max.get(tileKey(tx, tz));
+      if (m === undefined) { if (y < -GROUND_SLACK) return true; continue; }
+      const bi = Math.min(TB - 1, Math.floor((x - tx * tr.size) / bs)), bj = Math.min(TB - 1, Math.floor((z - tz * tr.size) / bs));
+      if (y > m[bj * TB + bi]) continue;
+      if (y < terrainAt(tr, x, z) - GROUND_SLACK) return true;
     }
     return false;
   }
