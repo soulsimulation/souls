@@ -92,6 +92,37 @@ test('#5374 T4.1, T4.4, T4.5: each empty slot states what fits and how many carr
   assert.doesNotMatch(said, /\b(should|next|try|ready|easy|hard|best|first)\b/i);
 });
 
+test('#5374 T4.2, T4.3: each empty slot says it can be seated now or what it waits on, from the world; and the crew bringing a part', () => {
+  const bayEntry = { slots: { upright_a: { admits: 'thing', kinds: ['mars:rack_upright'] }, upright_b: { admits: 'thing', kinds: ['mars:rack_upright'] },
+    beam_low_l: { admits: 'thing', kinds: ['mars:rack_beam'] }, beam_low_r: { admits: 'thing', kinds: ['mars:rack_beam'] } } };
+  // The world's waits (field 147 on the bay, as `../brief/copy.mjs` reads it) and a crew's goal (field 7): not printed.
+  const withFacts = (waits, goal) => {
+    const r = new Map([...rows].map(([k, v]) => [k, { ...v }]));
+    if (waits) Object.defineProperty(r.get(bay), 'waits', { value: new Map(waits) });
+    if (goal) Object.defineProperty(r.get(crew), 'goal', { value: goal });
+    return r;
+  };
+  const slotOf = (n) => (n === id(10) ? 1 : null);
+  // Frame a in upright_a: upright_b can be seated now; each beam waits on upright_b; Bo's crew brings its beam to beam_low_l.
+  const r = withFacts([[2, []], [3, [2]], [4, [2]]], { bay, slot: 3 });
+  const card = slotsCard(r, r.get(bay), bayEntry, slotOf);
+  assert.deepEqual(card.slots.slice(1), [
+    { slot: 'upright_b', empty: true, takes: 'rack upright', can_seat: 'now' },
+    { slot: 'beam_low_l', empty: true, takes: 'rack beam', waits_on: 'upright_b', bringing: `Bo's crew (${crew}) with rack beam 7` },
+    { slot: 'beam_low_r', empty: true, takes: 'rack beam', waits_on: 'upright_b' },
+  ]);
+  assert.deepEqual(card.left, ['upright_b: a rack upright, can be seated now',
+    `beam_low_l: a rack beam, waits on upright_b; being brought by Bo's crew (${crew}) with rack beam 7`, 'beam_low_r: a rack beam, waits on upright_b']);
+  // A slot the world states nothing of, or one whose statement the copy disagrees with (it names a filled slot): no order said.
+  const stale = withFacts([[3, [1, 2]]], null);
+  const s = slotsCard(stale, stale.get(bay), bayEntry, slotOf).slots;
+  assert.deepEqual(s.map((x) => x.can_seat ?? x.waits_on ?? null), [null, null, null, null]);
+  // No field at all (a world before this, a bay a creator just placed): not stated.
+  assert.deepEqual(slotsCard(rows, rows.get(bay), bayEntry, slotOf).slots.map((x) => x.can_seat ?? x.waits_on ?? null), [null, null, null, null]);
+  // Facts only.
+  assert.doesNotMatch(JSON.stringify(card), /\b(should|next|try|ready|easy|hard|best|first)\b/i);
+});
+
 test('one asked is told its offer lapsed, by whom and what, and that nothing is left to accept', () => {
   // The daemon's note: `from` the asker, `word` from the offer it was told of (its node gone from every copy).
   const lapsed = { kind: 'conversation', what: 'lapsed', conversation: id(11), from: boBody, word: 'hug' };
