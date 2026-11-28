@@ -90,3 +90,12 @@ test('queries allocate nothing (a rough heap check)', () => {
   for (let i = 0; i < 2e4; i++) { map.sight(0, 1.5, 0, 30, 1.5, 20); map.clearance(5, 1.5, 3); map.roomAt(1, 1, 1); map.pathClear(pts, 0.4); }
   assert.ok(process.memoryUsage().heapUsed - before < 1e6);
 });
+
+test('a river raises the ground along its line; a place\'s level is not water', () => {
+  const river = node('river', 'eden:river', [0, 0, 0], { line: [[0, 5000], [40000, 5000]], lineWidth: 4000, waterLevel: 300 });
+  const place = node('p', 'eden:place', [0, 0, 0], { outline: [[0, 20000], [10000, 20000], [10000, 30000], [0, 30000]], waterLevel: 9000 });
+  const { map } = mapOf(river, place);
+  assert.ok(Math.abs(map.groundAt(35, 5) - 0.3) < 0.02);
+  assert.equal(map.groundAt(35, 9), 0);
+  assert.equal(map.groundAt(5, 25), 0);
+});

@@ -100,7 +100,8 @@ export function itemsOf(nodes: ReadonlyMap<string, MapNode>, n: MapNode): Item[]
     const h = Number(n.fields?.[9] ?? 0) / 1000 || 2.6;
     out.push({ t: 'room', id: n.id, ring: ringOf(n.outline, pose), y0: pose.p[1], y1: pose.p[1] + h, roof: pose.p[1] + h + ROOF_RISE });
   }
-  if (n.waterLevel !== undefined && kind !== 'room') {
+  // a thing's water (a pond, a river); a place's level (field 18 on a named place) is not water
+  if (n.waterLevel !== undefined && kind !== 'room' && kind !== 'place' && kind !== 'floor') {
     if (n.outline && n.outline.length >= 3) out.push({ t: 'water', level: n.waterLevel / 1000, ring: ringOf(n.outline, null) });
     else if (n.line && n.line.length >= 2) out.push({ t: 'water', level: n.waterLevel / 1000, line: ringOf(n.line, null), width: (n.lineWidth ?? 4000) / 1000 });
   }

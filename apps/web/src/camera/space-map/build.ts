@@ -2,7 +2,7 @@
 // and doorways in world metres. A pure function of its input; `SpaceBuilder` keeps the items by owner (a node id) so an
 // edit redraws only the tiles the owner's old and new items touch.
 
-import { CELL, DOOR, N, ROOFED, SOFT_COVER, TILE, WATER, emptyRooms, inRing, terrainAt, tileKey, type Rooms, type Terrain, type Tile, type TileUpdate } from './space-map.ts';
+import { CELL, DOOR, N, ROOFED, SOFT_COVER, TILE, WATER, emptyRooms, terrainAt, tileKey, type Rooms, type Terrain, type Tile, type TileUpdate } from './space-map.ts';
 
 /** An oriented box: centre, half sizes, yaw (about +y, three's sense), height span; `rel`: heights above the terrain at
  *  its centre (a path's or an area's own boxes); `soft`: soft cover (a canopy), which sight sees through as SOFT. */
@@ -51,6 +51,29 @@ function toLine(l: Float64Array, x: number, z: number): number {
   return best;
 }
 
+
+/** The cells of tile (ox, oz) whose centres a ring holds, as a mask (a scanline fill: one pass over the ring's edges
+ *  per row, never a point-in-ring test per cell). */
+function ringMask(r: Float64Array, ox: number, oz: number, mask: Uint8Array, xs: Float64Array): boolean {
+  mask.fill(0);
+  let any = false;
+  for (let j = 0; j < N; j++) {
+    const z = oz + (j + 0.5) * CELL;
+    let n = 0;
+    for (let a = 0, b = r.length - 2; a < r.length; b = a, a += 2) {
+      const za = r[a + 1], zb = r[b + 1];
+      if ((za > z) !== (zb > z) && n < xs.length) xs[n++] = r[a] + ((z - za) * (r[b] - r[a])) / (zb - za);
+    }
+    if (n < 2) continue;
+    const row = xs.subarray(0, n).sort();
+    for (let q = 0; q + 1 < n; q += 2) {
+      const i0 = Math.max(0, Math.ceil((row[q] - ox) / CELL - 0.5)), i1 = Math.min(N - 1, Math.floor((row[q + 1] - ox) / CELL - 0.5));
+      for (let i = i0; i <= i1; i++) { mask[j * N + i] = 1; any = true; }
+    }
+  }
+  return any;
+}
+
 const cm = (v: number) => Math.max(-32767, Math.min(32766, Math.round(v * 100)));
 
 /** Draws one tile from the items that reach it, or null when none stands there. */
@@ -70,15 +93,26 @@ export function drawTile(tx: number, tz: number, items: readonly Item[], terrain
   const cellRange = (x0: number, z0: number, x1: number, z1: number) => [
     Math.max(0, Math.floor((x0 - ox) / CELL)), Math.max(0, Math.floor((z0 - oz) / CELL)), Math.min(N - 1, Math.floor((x1 - ox) / CELL)), Math.min(N - 1, Math.floor((z1 - oz) / CELL))] as const;
   // waters and floors first: they set the ground the boxes stand on
+  const mask = new Uint8Array(C), xs = new Float64Array(4096);
   for (const it of items) {
-    if (it.t !== 'water' && it.t !== 'floor') continue;
-    const [i0, j0, i1, j1] = cellRange(...boundsOf(it));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const x = ox + (i + 0.5) * CELL, z = oz + (j + 0.5) * CELL, k = j * N + i;
-      if (it.t === 'water') {
-        const inside = it.line ? toLine(it.line, x, z) <= (it.width ?? 0) / 2 : inRing(it.ring!, x, z);
-        if (inside) { flags[k] |= WATER; if (it.level > g[k]) g[k] = it.level; }
-      } else if (it.y <= g[k] + GROUND_FLOOR && it.y > g[k] && inRing(it.ring, x, z)) g[k] = it.y;
+    if (it.t === 'water' && it.line) {
+      // a river: each segment's own cells, within half its width
+      const l = it.line, w = (it.width ?? 0) / 2;
+      for (let q = 0; q + 3 < l.length; q += 2) {
+        const [i0, j0, i1, j1] = cellRange(Math.min(l[q], l[q + 2]) - w, Math.min(l[q + 1], l[q + 3]) - w, Math.max(l[q], l[q + 2]) + w, Math.max(l[q + 1], l[q + 3]) + w);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const k = j * N + i;
+          if (toLine(l.subarray(q, q + 4), ox + (i + 0.5) * CELL, oz + (j + 0.5) * CELL) > w) continue;
+          flags[k] |= WATER; if (it.level > g[k]) g[k] = it.level;
+        }
+      }
+      continue;
+    }
+    if ((it.t !== 'water' && it.t !== 'floor') || !ringMask(it.ring!, ox, oz, mask, xs)) continue;
+    for (let k = 0; k < C; k++) {
+      if (!mask[k]) continue;
+      if (it.t === 'water') { flags[k] |= WATER; if (it.level > g[k]) g[k] = it.level; }
+      else if (it.y <= g[k] + GROUND_FLOOR && it.y > g[k]) g[k] = it.y;
     }
   }
   for (const it of items) {
@@ -103,12 +137,10 @@ export function drawTile(tx: number, tz: number, items: readonly Item[], terrain
       }
     } else if (it.t === 'room') {
       const ri = roomIndex(it.id);
-      if (!ri) continue;
+      if (!ri || !ringMask(it.ring, ox, oz, mask, xs)) continue;
       touching.add(ri);
-      const [i0, j0, i1, j1] = cellRange(...boundsOf(it));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const k = j * N + i;
-        if (it.y0 <= roomFloor[k] || !inRing(it.ring, ox + (i + 0.5) * CELL, oz + (j + 0.5) * CELL)) continue;
+      for (let k = 0; k < C; k++) {
+        if (!mask[k] || it.y0 <= roomFloor[k]) continue;
         roomFloor[k] = it.y0; room[k] = ri; flags[k] |= ROOFED;
       }
     } else if (it.t === 'door') {
