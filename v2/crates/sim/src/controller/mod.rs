@@ -346,6 +346,17 @@ pub struct Track {
     pub hold: bool,
 }
 
+/// How long a line is from `from` through each of `line`'s points, µm.
+fn line_len(from: Vec3, line: &[Vec3]) -> i64 {
+    let mut at = from;
+    let mut len = 0i128;
+    for &p in line {
+        len += dist2(at, p).isqrt();
+        at = p;
+    }
+    i64::try_from(len).unwrap_or(i64::MAX)
+}
+
 fn dist2(a: Vec3, b: Vec3) -> i128 {
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
     d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
@@ -419,6 +430,9 @@ struct Slot {
     /// Whether the input may differ from the one logged: set by every change, so an unchanged body costs no compare.
     touched: bool,
     track: Option<Track>,
+    /// How long its track's line was, µm, from where the body stood when it began (FOR-FABLE 8): how far along a link
+    /// it is ([`Controller::crossing`]).
+    track_len: i64,
     /// Ticks its carry has stood at the last point of its track, held while another body stands where it lands (#4215).
     landing: u32,
     voice: Voice,
@@ -668,6 +682,7 @@ impl Controller {
                 logged: None,
                 touched: true,
                 track: None,
+                track_len: 0,
                 landing: 0,
                 voice: Voice::default(),
                 ground: Ground::Dry,
@@ -966,6 +981,18 @@ impl Controller {
         self.carry(body, track)
     }
 
+    /// The world turns `body` to `facing` by its own rule, with no driver (#5067: a carrier faces where it holds its
+    /// load while it carries, whatever drives its legs). Its facing input only: its velocity and stance stay its
+    /// driver's, and the mover turns it as it turns to any facing input.
+    pub fn face(&mut self, body: Id, facing: Quat) -> R<()> {
+        let s = self.slot(body)?;
+        if s.input.facing != facing {
+            s.input.facing = facing;
+            s.touched = true;
+        }
+        Ok(())
+    }
+
     /// The world carries `body` along `track` from the next step by its own rule, with no driver (N10's walk-out);
     /// its velocity input goes to still. `crossing-under-way` when it is already carried.
     pub fn carry(&mut self, body: Id, track: Track) -> R<()> {
@@ -976,10 +1003,27 @@ impl Controller {
         s.input.velocity = Vec3::ZERO;
         s.touched = true;
         let across = track.link.is_some();
+        s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
         if across {
             self.near.remove_body(body);
         }
+        Ok(())
+    }
+
+    /// [`Controller::carry`], taking the place of a track of the world's own the body is already on (none across a
+    /// link): it goes on from where it is (#5067: a carrier walking beside a part whose set-in is stopped turns back
+    /// with it). `crossing-under-way` when it is being carried across a link.
+    pub fn carry_on(&mut self, body: Id, track: Track) -> R<()> {
+        let s = self.slot(body)?;
+        if s.track.as_ref().is_some_and(|t| t.link.is_some()) || track.link.is_some() {
+            return refuse("crossing-under-way", replica::world_model::show(body));
+        }
+        s.input.velocity = Vec3::ZERO;
+        s.touched = true;
+        s.landing = 0;
+        s.track_len = line_len(s.moved.pose.position, &track.line);
+        s.track = Some(track);
         Ok(())
     }
 
@@ -1053,6 +1097,18 @@ impl Controller {
             .filter(|(_, s)| s.ground != Ground::Dry)
             .map(|(id, s)| (*id, s.ground))
             .collect()
+    }
+
+    /// The link `body` is being carried across and how far along it it is, in millionths of its track's line from
+    /// where it began (FOR-FABLE 8): what its row in the tick's record says while it is on a stair or a ladder.
+    pub fn crossing(&self, body: Id) -> Option<(Id, u32)> {
+        let s = self.bodies.get(&body)?;
+        let t = s.track.as_ref()?;
+        let link = t.link?;
+        let left = i128::from(line_len(s.moved.pose.position, &t.line));
+        let all = i128::from(s.track_len.max(1));
+        let along = ((all - left).clamp(0, all) * 1_000_000 / all) as u32;
+        Some((link, along))
     }
 
     /// The link `body` is being carried across, if any.
