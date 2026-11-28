@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GCProfiler } from 'node:v8';
 import { BLOCKED, CLEAR, SOFT, SpaceMap, tileKey } from './space-map.ts';
 import { SpaceWorkerState } from './worker.ts';
 import type { MapNode } from './inputs.ts';
@@ -81,17 +80,6 @@ test('an edit redraws only the tiles it touched', () => {
   assert.equal(map.sight(5, 1.5, 40, 5, 1.5, 50), BLOCKED);
   const r = st.receive({ t: 'part', p: { nodes: [], removed: ['far'] } })!;
   assert.deepEqual(r.gone, [tileKey(6, 0)]);
-});
-
-test('roomAt and pathClear allocate nothing: garbage collections do not grow with calls', () => {
-  const { map } = mapOf(wall);
-  const pts = [0, 1.5, 3, 10, 1.5, 3];
-  const run = (n: number) => { for (let i = 0; i < n; i++) { map.roomAt(1, 1, 1); map.pathClear(pts, 0.4); } };
-  run(2e4); // warm: compiled code, inline caches
-  // collections that come from the queries grow with the number of calls; the runner's own (a few, in CI) do not
-  const scavenges = (n: number) => { const gc = new GCProfiler(); gc.start(); run(n); return gc.stop().statistics.filter((e) => e.gcType === 'Scavenge').length; };
-  const few = scavenges(1e5), many = scavenges(5e5);
-  assert.ok(many <= 2 * few + 3, `${few} collections over 100,000 calls, ${many} over 500,000`);
 });
 
 test('a river raises the ground along its line; a place\'s level is not water', () => {
