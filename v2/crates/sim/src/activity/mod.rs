@@ -10,7 +10,7 @@
 //!   leave a part of a bay unsupported (B18, [`crate::structure`]). The activity ends (its node is removed) when its
 //!   last member leaves. Every step is one effect whose actor is the Soul and whose cause is its intent, with an event
 //!   naming the step (`souls:activity-proposed`, `-joined`, `-started`, `-left`).
-//! - **Open activities, joined at a place (#5372).** A join names a place: a role, in full or after its namespace, or
+//! - **Open activities, joined at a place (#5372).** A join names a place: a role, by its name, or
 //!   [`ANY`], the first role in the kind's order with a place free. A role has [`ActivityKind::places`] places,
 //!   counted among the activity's own members, and the kind's `most` caps them all; a join at a full role is refused
 //!   `role-taken` naming who holds it and the free places, one at a full activity `activity-full`. An activity is open
@@ -909,7 +909,11 @@ impl Activities {
         body: Id,
         role: &Name,
     ) -> R<Option<Driver>> {
-        let Some(l) = self.live.get(&activity).filter(|l| l.node.state == State::Started) else {
+        let Some(l) = self
+            .live
+            .get(&activity)
+            .filter(|l| l.node.state == State::Started)
+        else {
             return Ok(None);
         };
         if let Some(other) = self.holds_of(&l.kind).get(&body) {
@@ -940,10 +944,10 @@ impl Activities {
         self.to_face.push(activity);
     }
 
-    /// The role a join naming `place` takes in `activity` (live as `l`), of `kind` (#5372): the role of that name (in
-    /// full, or after its namespace) while one of its places is free, or with [`ANY`] the first role in the kind's
+    /// The role a join naming `place` takes in `activity` (live as `l`), of `kind` (#5372): the role of that name while
+    /// one of its places is free, or with [`ANY`] the first role in the kind's
     /// order with a place free. A role has [`ActivityKind::places`] places. `role-unknown`, `role-taken` (who holds it,
-    /// and the free places: `free: back, side (4)`), `activity-full`.
+    /// and the free places by the names a join sends: `free: mars:back, mars:side (4)`), `activity-full`.
     fn place_in(kind: &ActivityKind, activity: Id, l: &Live, place: &Name) -> R<Name> {
         let free = |r: &replica::activity::Role| {
             let held = l.node.members.iter().filter(|m| m.role == r.name).count();
@@ -964,7 +968,7 @@ impl Activities {
                 ),
             };
         }
-        let Some(role) = kind.role_named(place.as_str()) else {
+        let Some(role) = kind.role(place) else {
             return refuse("role-unknown", place.as_str());
         };
         if free(role) > 0 {
@@ -981,12 +985,9 @@ impl Activities {
             .roles
             .iter()
             .filter(|r| free(r) > 0)
-            .map(|r| {
-                let short = r.name.as_str().split_once(':').map_or(r.name.as_str(), |(_, s)| s);
-                match kind.places(r) {
-                    1 => short.to_owned(),
-                    _ => format!("{short} ({})", free(r)),
-                }
+            .map(|r| match kind.places(r) {
+                1 => r.name.as_str().to_owned(),
+                _ => format!("{} ({})", r.name.as_str(), free(r)),
             })
             .collect();
         refuse(
@@ -995,7 +996,11 @@ impl Activities {
                 "{} by {}; free: {}",
                 role.name.as_str(),
                 by.join(", "),
-                if open.is_empty() { "none".to_owned() } else { open.join(", ") }
+                if open.is_empty() {
+                    "none".to_owned()
+                } else {
+                    open.join(", ")
+                }
             ),
         )
     }

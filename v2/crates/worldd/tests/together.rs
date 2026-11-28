@@ -2256,9 +2256,17 @@ fn t2_a_join_at_any_is_taken_from_near_and_refused_from_far() {
     let run = serve("join-any");
     let mut c: Vec<Client> = (1..=3).map(|n| run.client(n)).collect();
     let kind = [(1, Value::Text(name(&full(DANCE_NEAR))))];
-    let open = run.created(&c[0].act("activity:propose", Some(ground()), &kind).expect("proposed"));
-    c[0].act("activity:join", Some(open), &[(1, Value::Text(name("any")))])
-        .expect("the opener joins");
+    let open = run.created(
+        &c[0]
+            .act("activity:propose", Some(ground()), &kind)
+            .expect("proposed"),
+    );
+    c[0].act(
+        "activity:join",
+        Some(open),
+        &[(1, Value::Text(name("souls:any")))],
+    )
+    .expect("the opener joins");
     let r = c[2]
         .act("activity:join", Some(open), &[])
         .expect_err("2.6 m off");

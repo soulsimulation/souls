@@ -9,7 +9,7 @@
 //!   members: for each, its role, its body, its Soul, the membership link and the intent that joined it, so a resent
 //!   join is answered from the node and makes no second membership.
 //! - **A role has places** (#5372): as many as its link's `most` ([`ActivityKind::places`]); a join names one by its
-//!   role or takes [`ANY`] free place.
+//!   role's name or takes [`ANY`] free place.
 //! - **Membership is a link** from the body to the activity, owned by the activity's end (T1: the activity is a node
 //!   with one owner, `v2/docs/zones.md` rule 4), so the node and its links are in the log and survive a restart.
 //!
@@ -57,8 +57,9 @@ pub const F_MEMBERS: u64 = 4;
 /// reader takes these rows from an activity's node only, never as field 15 of any node.
 pub const F_RIDES: u64 = 15;
 
-/// A join's place that takes any free place (#5372): the first role, in the kind's order, with a place left.
-pub const ANY: &str = "any";
+/// A join's place that takes any free place (#5372): the first role, in the kind's order, with a place left. A name, as
+/// an intent's text parameter must be (a text with no namespace is words, `text-not-a-name`).
+pub const ANY: &str = "souls:any";
 
 /// The longest leave a kind may state, µs: ten seconds. A leave is bounded, so nobody is held.
 pub const LEAVE_MOST: Micros = 10_000_000;
@@ -290,15 +291,6 @@ impl ActivityKind {
 
     pub fn role(&self, name: &Name) -> Option<&Role> {
         self.roles.iter().find(|r| r.name == *name)
-    }
-
-    /// The role a join names as its place (#5372): by its full name, or by its name after the namespace (`front` for
-    /// `mars:front`).
-    pub fn role_named(&self, place: &str) -> Option<&Role> {
-        self.roles.iter().find(|r| {
-            let full = r.name.as_str();
-            full == place || full.split_once(':').is_some_and(|(_, short)| short == place)
-        })
     }
 
     /// How many members `role` takes in one activity, its places (#5372): its link's `most` on the entry (a carry's

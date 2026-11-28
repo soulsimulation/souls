@@ -111,13 +111,12 @@ The client splits a pinned name there, preserving its exact revision while keepi
 edit does below. Roles remain names. Ordinary short activity-kind names remain accepted. The client validates its
 completed intent with the same form decoder as the gateway before sending it.
 
-An `activity:join` names a place in parameter 1 (#5372): a role, by its full name or its name after the namespace
-(`front` for `mars:front`), or `any` (also when parameter 1 is absent), the first role in the kind's order with a place
-free. A role has as many places as its entry link's `most` (one without), counted among the activity's members, and
+An `activity:join` names a place in parameter 1 (#5372): a role, by its name (`mars:front`), or `souls:any` (also
+when parameter 1 is absent), the first role in the kind's order with a place free. A role has as many places as its entry link's `most` (one without), counted among the activity's members, and
 the kind's `most` caps them all. An activity is open while it has a free place: proposed and not past its expiry (the
 kind's `proposal_lasts`, unchanged), or started, when the joiner's role claims are taken at once; a crew's activity is
 not joined while its load is lifted (`carry-lifted`). A join at a full role is refused `role-taken` naming who holds
-it and the free places (`free: back, side (4)`), one at a full activity `activity-full`. A joiner stands within its
+it and the free places (`free: mars:back, mars:side (4)`), one at a full activity `activity-full`. A joiner stands within its
 role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
 refused `together.too-far`. A lapsed proposal is gone and is proposed again.
 
