@@ -837,10 +837,10 @@ impl Activities {
                 ),
             );
         }
-        let role = &Self::place_in(&self.kinds[&l.kind], activity, l, place)?;
         if l.node.members.iter().any(|m| m.body == body) {
             return refuse("already-member", show(body));
         }
+        let role = &Self::place_in(&self.kinds[&l.kind], activity, l, place)?;
         let link = minted(mint)?;
         let mut node = l.node.clone();
         let me = Member {
@@ -953,6 +953,9 @@ impl Activities {
             let held = l.node.members.iter().filter(|m| m.role == r.name).count();
             kind.places(r).saturating_sub(held)
         };
+        if place.as_str() != ANY && kind.role(place).is_none() {
+            return refuse("role-unknown", place.as_str());
+        }
         if l.node.members.len() >= kind.most {
             return refuse(
                 "activity-full",
@@ -1008,9 +1011,12 @@ impl Activities {
     /// Who a join naming `place` in `activity` must stand near, and how near, µm (#5372, the kind's distance): its
     /// opener (the first member) and twice the `within` of the role it would take (the largest of its kind's roles'
     /// when that role states none: a lecture's speaker), as a dance's accept is checked. None when it has no member
-    /// yet, its kind states no `within`, or the join is refused anyway.
-    pub fn join_reach(&self, activity: Id, place: &Name) -> Option<(Id, i64)> {
-        let l = self.live.get(&activity)?;
+    /// yet, its kind states no `within`, or the join is refused anyway (a proposal past its expiry at `now` too).
+    pub fn join_reach(&self, activity: Id, place: &Name, now: Micros) -> Option<(Id, i64)> {
+        let l = self
+            .live
+            .get(&activity)
+            .filter(|l| l.node.state == State::Started || now < l.node.expires)?;
         let kind = self.kinds.get(&l.kind)?;
         let opener = l.node.members.first()?.body;
         let role = Self::place_in(kind, activity, l, place).ok()?;

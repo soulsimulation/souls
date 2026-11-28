@@ -1157,16 +1157,17 @@ impl Engine {
                     _ => 1,
                 };
                 let activity = target("join-needs-an-activity")?;
-                // 0.135 C5: nobody joins a crew while its load is lifted; a replacement joins at a set-down.
-                if self.carries.contains_key(&activity) {
-                    return Err(refusal("carry-lifted", show(activity)));
-                }
-                // #5372: anyone may join an open activity at a place or `any`, standing within its role's distance of
-                // the opener, on one floor, as a dance's accept is checked; a resent join is answered from the node.
+                // A resent join is answered from the node (#5372), before the checks below.
                 let resent = e
                     .members(activity)
                     .is_some_and(|ms| ms.iter().any(|m| m.intent == a.id));
-                if let Some((opener, most)) = e.join_reach(activity, &role).filter(|_| !resent)
+                // 0.135 C5: nobody joins a crew while its load is lifted; a replacement joins at a set-down.
+                if !resent && self.carries.contains_key(&activity) {
+                    return Err(refusal("carry-lifted", show(activity)));
+                }
+                // #5372: anyone may join an open activity at a place or `any`, standing within its role's distance of
+                // the opener, on one floor, as a dance's accept is checked.
+                if let Some((opener, most)) = e.join_reach(activity, &role, now).filter(|_| !resent)
                     && opener != a.body
                 {
                     let at = |b: Id| c.body(b).map(sim::index::place_of);
