@@ -177,3 +177,58 @@ fn every_entry_naming_an_eden_kind_resolves_on_eden() {
             && resolved.contains(&"eden:bicycle".to_owned())
     );
 }
+
+/// P4b: a game's state survives the import. A kind whose entry holds `remaining` (int) and `turn` (enum `first`,
+/// `second`, default `first`): a placed thing with nothing captured starts with `turn` at its default, as a name in the
+/// kind's namespace (`eden:first`), as a form's `set` writes it; a captured `second` is kept; a captured value the
+/// entry does not list is dropped and the default seeded. Bool and int seeding is as before (`remaining` from the capture).
+#[test]
+fn an_enum_field_is_seeded_from_the_capture_or_its_default() {
+    const FACTS: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-board@1", "hash": "aa", "name": "core:board", "form": "point"}],
+  "things": [
+    {"id": "e_none", "def": "core-board@1", "ref": "core-board@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000},
+    {"id": "e_second", "def": "core-board@1", "ref": "core-board@1", "parent": null, "pose": [2000, 0, 0, 0],
+     "world": [2000, 0, 0, 0], "scale_ppm": 1000000, "state": {"remaining": 7, "turn": "second"}},
+    {"id": "e_third", "def": "core-board@1", "ref": "core-board@1", "parent": null, "pose": [4000, 0, 0, 0],
+     "world": [4000, 0, 0, 0], "scale_ppm": 1000000, "state": {"remaining": 7, "turn": "third"}}
+  ],
+  "doors": [],
+  "places": [],
+  "ground": {"tileM": 2, "tiles": [{"tx": 0, "tz": 0, "heights": "AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA", "classes": "AAECAw=="}]},
+  "bake": {"things": 3},
+  "byRef": {"core-board@1": 1}
+}"#;
+    const ENTRY: &str = r#"{"kind": "eden:board", "state": {
+  "remaining": {"n": 28, "type": "int"},
+  "turn": {"n": 29, "type": "enum", "values": ["first", "second"], "default": "first"}}}"#;
+    let im = import_eden::load_with(FACTS, &[("board.json".into(), ENTRY.into())])
+        .expect("loads with the entry");
+    let fields = |id: &str| {
+        let n = im.tree.node(im.tree.handle(im.nodes[id]).unwrap()).unwrap();
+        (n.fields().get(&28).cloned(), n.fields().get(&29).cloned())
+    };
+    let text = |v: &str| {
+        Some(replica::encode::Value::Text(
+            replica::encode::Name::new(v).unwrap(),
+        ))
+    };
+    let seven = Some(replica::encode::Value::Uint(7));
+    assert_eq!(
+        fields("e_none"),
+        (None, text("eden:first")),
+        "nothing captured: the default"
+    );
+    assert_eq!(
+        fields("e_second"),
+        (seven.clone(), text("eden:second")),
+        "a captured value it lists"
+    );
+    assert_eq!(
+        fields("e_third"),
+        (seven, text("eden:first")),
+        "a value it does not list: the default"
+    );
+}
