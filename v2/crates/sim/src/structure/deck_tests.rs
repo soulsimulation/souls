@@ -104,6 +104,13 @@ fn deck_builds_sheet_on_joists_on_rails_and_nothing_leaves_from_under_what_rests
     // The frame, as the shade builds it.
     accepted(w.raise(0, "bent_a", 1), "1. bent a raised and held");
     accepted(w.raise(1, "bent_b", 1), "2. bent b raised and held");
+    // #5374: what each empty slot waits on agrees with each put below: a rail now, a joist on both rails, the sheet on
+    // both joists.
+    let said = |w: &World, slot: &str| w.waits().get(slot).cloned();
+    let names = |v: &[&str]| Some(v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert_eq!(said(&w, "rail_l"), names(&[]));
+    assert_eq!(said(&w, "joist_back"), names(&["rail_l", "rail_r"]));
+    assert_eq!(said(&w, "sheet"), names(&["joist_back", "joist_front"]));
     refused(
         w.put(jb, "mars:test_joist", "joist_back", &[]),
         "support.none",
@@ -114,6 +121,7 @@ fn deck_builds_sheet_on_joists_on_rails_and_nothing_leaves_from_under_what_rests
         w.put(rl, "mars:timber_rail", "rail_l", &[a, b]),
         "4. the left rail",
     );
+    assert_eq!(said(&w, "joist_back"), names(&["rail_r"]));
     refused(
         w.put(jb, "mars:test_joist", "joist_back", &[rl]),
         "support.none",
@@ -143,6 +151,8 @@ fn deck_builds_sheet_on_joists_on_rails_and_nothing_leaves_from_under_what_rests
         w.put(jb, "mars:test_joist", "joist_back", &[rl, rr]),
         "11. the back joist across both rails",
     );
+    assert_eq!(said(&w, "joist_front"), names(&[]));
+    assert_eq!(said(&w, "sheet"), names(&["joist_front"]));
     refused(
         w.put(sheet, "mars:test_sheet", "sheet", &[jb]),
         "support.none",
@@ -153,6 +163,7 @@ fn deck_builds_sheet_on_joists_on_rails_and_nothing_leaves_from_under_what_rests
         w.put(jf, "mars:test_joist", "joist_front", &[rl, rr]),
         "13. the front joist across both rails",
     );
+    assert_eq!(said(&w, "sheet"), names(&[]));
     accepted(
         w.put(sheet, "mars:test_sheet", "sheet", &[jb, jf]),
         "14. the sheet on both joists",
