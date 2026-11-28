@@ -401,13 +401,13 @@ fn stepped_off(w: &mut World, b: Id, from: i64) -> replica::pose::Pose {
 }
 
 /// Standing up is a step off the seat, never a jump (PR #4790's finding: ~0.6 m off a mat in one tick): at contact
-/// the body is on its feet where it sat, and the world carries it to the stand point over the rise's recovery, no
-/// tick moving it farther than a brisk step.
+/// the body is on its feet where it sat, and the world glides it to the stand point over [`super::STEP_OFF`], eased
+/// (P4d), no tick moving it farther than the eased curve's peak (1.5 times its mean) and 1 mm.
 #[test]
-fn rising_steps_off_the_seat_over_its_recovery() {
+fn rising_steps_off_the_seat_over_step_off() {
     steps_off(world(chair()));
-    // a step faster than a walk whose length does not divide into whole ticks (500.005 mm) lands by the rise's end
-    // all the same (a tick's reach is rounded down); the reach is the served world's, horizontal
+    // a step whose length does not divide into whole ticks (500.005 mm) lands exactly at the stand point all the
+    // same; the reach is the served world's, horizontal
     let mut place = chair();
     place.stand = [0, 500_000];
     let point = Vec3::new(2_237, place.height, 0);
@@ -435,12 +435,12 @@ fn steps_off(mut w: World) {
             2_000_000,
         )
         .expect("rising");
-    let (contact, end) = {
-        let r = w.moves.record(n).expect("in progress");
-        (r.contact_at(), *r.ends.last().expect("phases"))
-    };
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let end = contact + super::STEP_OFF;
     let at = w.slots.place(w.chair).expect("the chair").clone();
     let stand = at.stand().expect("a point");
+    let len = (i128::from(stand.x - at.point.x).pow(2) + i128::from(stand.z - at.point.z).pow(2)).isqrt() as i64;
+    let bound = 3 * len * 50_000 / (2 * super::STEP_OFF) + 1_000;
     w.run(contact + 1);
     let p = w.c.body(b).expect("a body").pose;
     assert_eq!(
@@ -458,15 +458,21 @@ fn steps_off(mut w: World) {
         t += dt;
         assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
         let q = w.c.body(b).expect("a body").pose.position;
-        let d = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt();
-        assert!(d <= 150_000, "{d} µm in one tick");
+        let d = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt() as i64;
+        assert!(d <= bound, "{d} µm in one tick, over {bound}");
+        assert_eq!(w.c.carried(b), t + dt < end, "carried until it lands at {end}, at {t}");
         last = q;
     }
     let p = w.c.body(b).expect("a body").pose;
     assert_eq!(
         (p.position.x, p.position.z),
         (stand.x, stand.z),
-        "at the stand point by the rise's end"
+        "at the stand point by the step off's end"
+    );
+    assert_eq!(
+        w.c.input(b).expect("a body").facing,
+        at.facing,
+        "facing the way it sat"
     );
     assert!(!w.c.carried(b) && matches!(p.support, Support::Surface { .. }));
 }

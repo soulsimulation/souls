@@ -2147,6 +2147,13 @@ impl Bodies {
                     &self.town,
                     &t,
                 );
+                // A seat move cut short (a walk took its legs) is written again with how it ended, whatever its act
+                // is now: the page cuts its clip there (P4d D6).
+                if let Some((Fired::Cancelled(r), _)) = &fired
+                    && r.ended.as_ref().is_some_and(|e| e.how.as_str() != "done")
+                {
+                    self.wind_log.push(seat_move(at, t.node, r));
+                }
                 let Some(&(id, Live::Place(n))) = self.live.get(&t.node) else {
                     continue;
                 };
@@ -2161,12 +2168,6 @@ impl Bodies {
                     Some((_, Some(Err(r)))) => r.name.to_owned(),
                     _ => "cancelled".into(),
                 };
-                // A seat move cut short is written again with how it ended: the page cuts its clip there (P4d D6).
-                if let Some((Fired::Cancelled(r), _)) = &fired
-                    && how != "done"
-                {
-                    self.wind_log.push(seat_move(at, t.node, r));
-                }
                 self.live.remove(&t.node);
                 out.push((id, if how == "done" { Ok(()) } else { Err(how) }));
             }
