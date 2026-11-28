@@ -66,6 +66,11 @@
 //!     does, to where it started, which every carrier could reach; there its carry goes on, or breaks off when its
 //!     carriers have gone (`crate::engine`).
 //!
+//! - **What a bay's empty slots wait on** (#5374, [`sim::structure::F_WAITS`]): written in the same part as each change
+//!   to its slots, a take, an unseat, a raise into or a lowering out of a slot, a seating ([`Assembly::waits_written`];
+//!   `crate::engine` adds it to a lone holder's lay-down and a retiring holder's set-down), and at the start for every
+//!   bay whose field is absent or differs ([`Assembly::start_waits`]). A creator's edit does not write it.
+//!
 //! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint, more than one bay.
 
 use std::collections::BTreeMap;
