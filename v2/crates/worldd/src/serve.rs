@@ -4480,6 +4480,7 @@ fn serve(args: &[String]) -> R<()> {
     std::thread::Builder::new()
         .name("public-stream".into())
         .spawn(move || {
+            view_out::io::count_here();
             let result = (|| -> Result<(), Refusal> {
                 let recover = || -> Result<_, Refusal> {
                     let start = view_out::PublicStart {
@@ -4599,7 +4600,10 @@ fn serve(args: &[String]) -> R<()> {
                     });
                 }
                 let published = |w: &view_out::PublicWriter<_>| {
-                    stream_floor.store(w.durable_cursor(), std::sync::atomic::Ordering::Relaxed)
+                    stream_floor.store(w.durable_cursor(), std::sync::atomic::Ordering::Relaxed);
+                    if let Some(at) = w.shown_wall_ms() {
+                        measures::STREAM_SHOWN_WALL_MS.store(at, std::sync::atomic::Ordering::Relaxed);
+                    }
                 };
                 published(&writer);
                 stamp("public stream");
@@ -7959,8 +7963,9 @@ mod s10c_lockstep {
         );
     }
 
-    /// The write path: a body carried across a link is not logged while it is carried (its pose then follows the
-    /// line past its floor's edge), so a kill mid-crossing restarts it where it last stood.
+    /// The write path: a body carried across a link is written while it is carried with the link and how far along it
+    /// (FOR-FABLE 8), but its checkpoint keeps where it last stood (its pose then follows the line past its floor's
+    /// edge), so a kill mid-crossing restarts it there.
     #[test]
     fn a_body_crossing_a_link_is_logged_where_it_last_stood() {
         use replica::kinds::sizes::Build;
@@ -8024,7 +8029,23 @@ mod s10c_lockstep {
             "the body moved along the carry"
         );
         assert!(b.runner.controller.carried(body), "still crossing");
-        assert!(b.moved().is_empty(), "nothing logged mid-crossing");
+        // FOR-FABLE 8: its row mid-crossing is its place on the link, naming the link and how far along it.
+        let rows = b.moved();
+        assert_eq!(rows.len(), 1, "one row mid-crossing: {rows:?}");
+        assert_eq!(
+            (rows[0].0, rows[0].1),
+            (body, now),
+            "where it is on the link"
+        );
+        let (on, along) = rows[0].3.expect("the link it is on");
+        assert_eq!(on, link, "the link it crosses");
+        assert!(along > 0 && along < 1_000_000, "part way along: {along}");
+        let written = worldd::bodies::row_on(body, &now, (on, along));
+        assert_eq!(
+            worldd::bodies::read_link(&written),
+            Some((on, along)),
+            "read back"
+        );
         assert_eq!(
             b.placed()[&body].0,
             recorded,
