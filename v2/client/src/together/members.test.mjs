@@ -117,6 +117,9 @@ test('#5374 T4.2, T4.3: each empty slot says it can be seated now or what it wai
   const stale = withFacts([[3, [1, 2]]], null);
   const s = slotsCard(stale, stale.get(bay), bayEntry, slotOf).slots;
   assert.deepEqual(s.map((x) => x.can_seat ?? x.waits_on ?? null), [null, null, null, null]);
+  // A statement naming a slot the copy has filled (written before that part came) says nothing of any slot.
+  const filledSince = withFacts([[1, []], [2, []], [3, [2]]], null);
+  assert.deepEqual(slotsCard(filledSince, filledSince.get(bay), bayEntry, slotOf).slots.map((x) => x.can_seat ?? x.waits_on ?? null), [null, null, null, null]);
   // No field at all (a world before this, a bay a creator just placed): not stated.
   assert.deepEqual(slotsCard(rows, rows.get(bay), bayEntry, slotOf).slots.map((x) => x.can_seat ?? x.waits_on ?? null), [null, null, null, null]);
   // Facts only.

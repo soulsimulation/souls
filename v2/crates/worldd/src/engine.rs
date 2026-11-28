@@ -3154,6 +3154,14 @@ impl Engine {
             )?;
             effects.extend(log.parts.drain(..).flatten());
         }
+        // #5374: the bay's waits, in the same part.
+        let bay = tree
+            .handle(part)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
+        if let Some(asm) = self.asm.as_ref() {
+            effects.extend(asm.waits_written(&mut scratch, now, bay));
+        }
         for e in &mut effects {
             e.envelope.cause = Cause::Intent(by.0);
             e.envelope.actor = Actor::Soul(by.1);
@@ -3724,6 +3732,7 @@ impl Engine {
         if node(activity).and_then(|n| n.parent()) != Some(part) {
             return Err(refusal("part.not-held", show(activity)));
         }
+        let bay = pn.parent();
         let in_bay = pn.parent().and_then(&node).is_some_and(|b| {
             self.asm
                 .as_ref()
@@ -3766,6 +3775,9 @@ impl Engine {
             .asm
             .as_mut()
             .ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;
+        // #5374: the bay's waits, in the same part.
+        let mut effects = effects;
+        effects.extend(asm.waits_written(tree, now, bay));
         asm.ready.push(crate::assembly::Ready {
             intent: by.0,
             soul: by.1,

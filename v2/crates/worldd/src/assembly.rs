@@ -808,11 +808,8 @@ impl Assembly {
         step: Step,
         bay: Option<Id>,
     ) {
-        if let Some(bay) = bay
-            && let Err(r) = self.write_waits(tree, now, bay)
-        {
-            eprintln!("worldd: {}'s waits are not written: {r}", show(bay));
-        }
+        let waits = self.waits_written(tree, now, bay);
+        self.seating.parts.push(waits);
         let effects: Vec<Effect> = self
             .seating
             .parts
@@ -833,17 +830,23 @@ impl Assembly {
         });
     }
 
-    /// What bay `bay`'s empty slots wait on as the tree has it now ([`sim::structure::F_WAITS`], #5374): its entry
-    /// written on `tree` into the seating's parts when it differs from the field held; nothing for a node not a bay.
-    fn write_waits(&mut self, tree: &mut Tree, now: Micros, bay: Id) -> R<()> {
-        let Some(set) = waits_set(tree, &self.seating.structure, bay) else {
-            return Ok(());
+    /// What bay `bay`'s empty slots wait on as `tree` has it now ([`sim::structure::F_WAITS`], #5374), written on
+    /// `tree` where it differs from the field held, its entries returned to go in the same part as the change to the
+    /// bay's slots (a seating, a take, a frame laid down, a retiring holder's set-down). Nothing for a node not a bay; a
+    /// write refused is said and left out.
+    pub fn waits_written(&self, tree: &mut Tree, now: Micros, bay: Option<Id>) -> Vec<Effect> {
+        let Some((bay, set)) =
+            bay.and_then(|b| Some((b, waits_set(tree, &self.seating.structure, b)?)))
+        else {
+            return Vec::new();
         };
-        let audience = tree
+        let Some(audience) = tree
             .handle(bay)
             .and_then(|h| tree.node(h))
             .map(|n| n.audience())
-            .ok_or_else(|| refusal("part-nowhere", show(bay)))?;
+        else {
+            return Vec::new();
+        };
         let body = replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
             change: set,
             rest: replica::effects::Rest::new(),
@@ -853,9 +856,13 @@ impl Assembly {
             self.seating.rules.clone(),
             tree.next(),
         );
-        log.write(tree, now, vec![(bay, audience, body)])?;
-        self.seating.parts.extend(log.parts);
-        Ok(())
+        match log.write(tree, now, vec![(bay, audience, body)]) {
+            Ok(()) => log.parts.into_iter().flatten().collect(),
+            Err(r) => {
+                eprintln!("worldd: {}'s waits are not written: {r}", show(bay));
+                Vec::new()
+            }
+        }
     }
 
     /// At the world's start (#5374): every bay whose [`sim::structure::F_WAITS`] is absent or not what its slots wait

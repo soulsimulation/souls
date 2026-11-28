@@ -172,13 +172,16 @@ export function slotsCard(rows, row, entry, slotOf, entryOf = () => null) {
   if (!names.some((n) => entry.slots[n]?.admits === 'thing')) return null;
   const inside = [...rows.values()].filter((r) => r.parent === row.id);
   const filled = new Set(inside.map((r) => slotOf(r.id)).filter((k) => k != null));
+  // The world's statement is used only while it agrees with the copy: it names no filled slot (one filled since it
+  // was written: a creator's edit, a frame laid down) and each slot it waits on is empty.
+  const stated = row.waits && ![...row.waits.keys()].some((k) => filled.has(k)) ? row.waits : null;
   const crews = [...rows.values()].filter((r) => r.goal?.bay === row.id);
   const slots = names.map((name, k) => {
     const s = entry.slots[name], held = inside.filter((r) => slotOf(r.id) === k + 1);
     if (held.length) return { slot: name, holds: held.map((h) => `${h.name} (${h.id})`).join(', ') };
     const takes = (s.kinds ?? []).map((kd) => local(kd).replace(/_/g, ' '));
     const hands = [...new Set((s.kinds ?? []).map((kd) => entryOf(kd)).filter(Boolean).map(crewNeeds))];
-    const waits = row.waits?.get(k + 1), first = waits?.every((n) => !filled.has(n)) ? waits : null;
+    const waits = stated?.get(k + 1), first = waits?.every((n) => !filled.has(n)) ? waits : null;
     const bringing = crews.filter((c) => c.goal.slot === k + 1).map((c) => {
       const lead = c.members?.find((m) => /:front$/.test(m.role)) ?? c.members?.[0], load = [...rows.values()].find((r) => r.parent === c.id);
       return `${lead ? `${nameIn(rows, lead.body)}'s crew` : 'a crew'} (${c.id})${load ? ` with ${load.name}` : ''}`;

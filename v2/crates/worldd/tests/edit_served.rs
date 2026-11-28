@@ -3203,6 +3203,12 @@ fn a2_parts_rest_at_the_grounds_height() {
     };
     let c = seat(&mut hands, (0, 1), fa, "frame A in");
     wait_on_ground(fa, "frame A laid down at Soul 1's retire");
+    // #5374: the lay-down's commit states the bay's waits again: each beam waits on both frames, not frame B's alone.
+    assert_eq!(
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &[])),
+        "waits after frame A was laid down"
+    );
     let (_, mid, lying) = rest_of(&w, fa, 1_219);
     assert!(lying, "laid down");
     on_ground("laid down beside the bay", mid);
@@ -3240,6 +3246,11 @@ fn a2_parts_rest_at_the_grounds_height() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert_eq!(where_is(&w, fb).0, Some(bay), "frame B still in its slot");
+    assert_eq!(
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &["upright_b"])),
+        "waits with frame B held on"
+    );
     let (base, _, lying) = rest_of(&w, fb, 1_219);
     assert!(
         !lying && (base - RAISE).abs() <= 1_000,
@@ -3280,6 +3291,12 @@ fn a2_parts_rest_at_the_grounds_height() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+    // #5374: the retire's set-down states the bay's waits again, in its own commit.
+    assert_eq!(
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &[])),
+        "waits after frame B was set down"
+    );
 }
 
 /// B20 A1 and A2 (#3356): a world served from N2's test world with its yard and a bay at the site reads the
@@ -3935,6 +3952,42 @@ fn pinned_activity(w: &Seeded, plain: &str) -> Value {
 
 /// What the served world holds now: `id`'s parent and slot, and its place in the open ground's frame (zero in a crew's
 /// slot).
+/// #5374: what bay `bay`'s empty slots wait on, as the served tree holds it ([`sim::structure::F_WAITS`]).
+fn waits_of(w: &Seeded, bay: Id) -> Option<Value> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    t.node(t.handle(bay)?)?
+        .fields()
+        .get(&sim::structure::F_WAITS)
+        .cloned()
+}
+
+/// #5374: a rack bay's waits with the frames in `filled` seated: each empty frame slot nothing, each beam the empty
+/// frame slots (a rack bay's slots by name, `slots`).
+fn rack_waits(slots: &BTreeMap<String, u64>, filled: &[&str]) -> Value {
+    let mut frames: Vec<u64> = ["upright_a", "upright_b"]
+        .iter()
+        .filter(|f| !filled.contains(*f))
+        .map(|f| slots[*f])
+        .collect();
+    frames.sort();
+    let frames: Vec<Value> = frames.into_iter().map(Value::Uint).collect();
+    Value::Map(
+        slots
+            .iter()
+            .filter(|(n, _)| !filled.contains(&n.as_str()))
+            .map(|(n, k)| {
+                let on = if n.starts_with("beam") {
+                    frames.clone()
+                } else {
+                    vec![]
+                };
+                (*k, Value::Array(on))
+            })
+            .collect(),
+    )
+}
+
 fn where_is(w: &Seeded, id: Id) -> (Option<Id>, Option<u64>, Vec3) {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
@@ -5292,52 +5345,17 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
     );
     // #5374: the seating's commit states what each empty slot waits on: upright_b nothing (a frame's crew holds it),
     // each beam upright_b. The seeded site bay, empty, had its own written at the start: each beam both frames.
-    let (copy, _) = served_copy(&w);
-    let waits_of = |b: Id| {
-        let t = copy.tree();
-        t.node(t.handle(b).unwrap())
-            .unwrap()
-            .fields()
-            .get(&sim::structure::F_WAITS)
-            .cloned()
-    };
-    let stated = |filled: &[&str], frames: &[&str]| {
-        let frames: Vec<Value> = frames.iter().map(|f| Value::Uint(slots[*f])).collect();
-        Value::Map(
-            slots
-                .iter()
-                .filter(|(n, _)| !filled.contains(&n.as_str()))
-                .map(|(n, k)| {
-                    (
-                        *k,
-                        Value::Array(if n.starts_with("beam") {
-                            frames.clone()
-                        } else {
-                            vec![]
-                        }),
-                    )
-                })
-                .collect(),
-        )
-    };
     assert_eq!(
-        waits_of(bay),
-        Some(stated(&["upright_a"], &["upright_b"])),
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &["upright_a"])),
         "the bay's waits"
     );
     let site = import_eden::load(&facts).unwrap().nodes["site-bay"];
-    let mut both = vec![slots["upright_a"], slots["upright_b"]];
-    both.sort();
-    let both: Vec<&str> = both
-        .iter()
-        .map(|k| slots.iter().find(|(_, v)| *v == k).unwrap().0.as_str())
-        .collect();
     assert_eq!(
-        waits_of(site),
-        Some(stated(&[], &both)),
+        waits_of(&w, site),
+        Some(rack_waits(&slots, &[])),
         "the seeded bay's waits, from the start"
     );
-    drop(copy);
     assert!(apart_mm(pos, ua) <= 2, "where the slot is: {pos:?} {ua:?}");
     // Held from outside the bay: away from upright_b, which is at the bay's +z of upright_a, so the frame's own -z.
     assert_eq!(held.holds.len(), 2);
