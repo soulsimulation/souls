@@ -2116,6 +2116,10 @@ impl Engine {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
         }
+        // #5374: at the start's first tick, each bay's waits where they are absent or not what its slots wait on.
+        if let Some(asm) = self.asm.as_mut() {
+            self.out.extend(asm.start_waits(live, now));
+        }
         // A ride that flies a loop from its stop and was seeded with no course (Eden's launch balloon on a world seeded
         // before its rides flew) is given its course at the start's first tick: from now, at its home, so it stands
         // there for its boarding minute first and never jumps onto its loop.
