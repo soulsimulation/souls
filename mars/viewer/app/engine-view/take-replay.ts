@@ -56,6 +56,8 @@ function recordedHandFields(state: Readonly<Record<string, unknown>>, time: numb
   for (const [source, field] of HAND_RECORDS) if (state[source]) Object.assign(out, { [field]: state[source], [field + 'Time']: time });
   return out;
 }
+/** Shared hand owners suppress both cosmetic origins and native carry; grip/walk and seated/paired exclusions stay at their own call sites. */
+const hasHandOwner=(p:SampledHuman):boolean=>!!(p.itemPose||p.handActuator||p.transfer||p.watering||p.cup||p.letGo||p.on||p.prop||p.instrument||p.handHold||p.rps||p.hands?.left||p.hands?.right||p.formPress?.length);
 
 export { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 export type TakeManifestEntry = {
@@ -232,6 +234,11 @@ export class TakePeople {
   setViewer(v:HumanViewer|null){this.humans.viewer=v;}
   poseStats(){return this.humans.poseStats;}
   contactDiagnostics(){return this.humans.bones();}
+  private nativeCarry:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>={};
+  /** Native world-space palms sampled by the page at this exact depicted body clock. */
+  private nativeCarryOwner:((id:string,fromSeconds:number,toSeconds:number)=>boolean)|undefined;
+  setNativeCarry(contacts:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>,owner?:((id:string,fromSeconds:number,toSeconds:number)=>boolean)){this.nativeCarry=contacts;this.nativeCarryOwner=owner;}
+
   instrumentOf(id:string){return this.humans.instrumentOf(id);}
   activityAgeOf(id:string){return this.humans.activityAgeOf(id);}
   /** Observed public metadata only; does not establish a drawn hand attachment. */
@@ -485,6 +492,7 @@ export class TakePeople {
     const a=this.acts.get(id);if(!a)return undefined;
     const index=this.runAt(a,tick),newest=a.t[index],boundary=(this.take.startTick+newest)*this.take.dt;
     const age=(tick-newest)*this.take.dt;
+    if(this.nativeCarryOwner?.(id,boundary-CLIP_FADE,(this.take.startTick+tick)*this.take.dt))return undefined;
     // An owner acquired/released during this fade is a different drawn origin. Yield the whole boundary
     // to the existing contact handoff, including after release; random seeks use the same recorded barrier.
     if(this.clipOwnerTicks.get(id)?.some(at=>at>=newest-CLIP_FADE/this.take.dt&&at<=tick))return undefined;
@@ -776,6 +784,14 @@ export class TakePeople {
       const pointAim=pointAimOf(e.state.pointAim);
       if(pointAim){person.pointAim=pointAim;person.pointAimTime=(this.take.startTick+frame.tick)*this.take.dt*1e6;}
       Object.assign(person,this.heldOrigin(id,frame.tick,person));
+      delete e.state.nativeCarryIdentity;
+      delete e.state.nativeCarry; // sampled frames may be reused: ownership must end on release/seek.
+      const nativeCarry=this.nativeCarry[id];
+      if(nativeCarry&&!hasHandOwner(person)&&!person.partner&&!person.shore&&!person.seatHeight&&person.baseActivity!=='sit'&&!/^(sit|sleep|lie|bench-press)(-|$)/.test(person.activity??'')){
+        person.hands=nativeCarry.hands;person.carryWeight=nativeCarry.weight;
+        e.state.nativeCarry=true;
+        if(nativeCarry.crew&&nativeCarry.load)e.state.nativeCarryIdentity={crew:nativeCarry.crew,load:nativeCarry.load,sinceUs:nativeCarry.sinceUs,preparing:!!nativeCarry.preparing};
+      }
       person.seatOrigin=this.seatOrigin(id,frame.tick,person);person.clipOrigin=this.clipOrigin(id,frame.tick,person);people.push(person);
     }
     this.stairs(comps);
