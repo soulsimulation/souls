@@ -463,7 +463,7 @@ fn steps_off(mut w: World) {
         assert!(d <= bound, "{d} µm in one tick, over {bound}");
         assert_eq!(
             w.c.carried(b),
-            t + dt < end,
+            t < end,
             "carried until it lands at {end}, at {t}"
         );
         last = q;

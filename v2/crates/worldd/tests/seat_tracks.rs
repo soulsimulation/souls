@@ -219,7 +219,10 @@ fn at_the_chair() -> (Bodies, i64) {
 
 /// Each `souls:form-move` the world's own log holds (its wind log): the move, its target, start, phase ends and how
 /// it ended, if it has.
-fn records(b: &Bodies) -> Vec<(String, Value, i64, Vec<i64>, Option<String>)> {
+/// A move record as the test reads it: the move, its target, start, phase ends and how it ended.
+type Record = (String, Value, i64, Vec<i64>, Option<String>);
+
+fn records(b: &Bodies) -> Vec<Record> {
     let int = |v: &Value| match v {
         Value::Uint(n) => *n as i64,
         Value::Nint(n) => -1 - *n as i64,
