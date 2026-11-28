@@ -728,7 +728,7 @@ impl Activities {
             dx * dx + dz * dz
         });
         let reach = i128::from(GIVE_REACH) * i128::from(GIVE_REACH);
-        if !apart.is_some_and(|d| d <= reach) {
+        if apart.is_none_or(|d| d > reach) {
             return refuse(
                 "give.too-far",
                 match apart {
