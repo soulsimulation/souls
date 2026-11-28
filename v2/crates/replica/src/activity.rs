@@ -8,6 +8,8 @@
 //! - **The node** holds the activity's revision, its state (proposed or started), when the proposal expires and the
 //!   members: for each, its role, its body, its Soul, the membership link and the intent that joined it, so a resent
 //!   join is answered from the node and makes no second membership.
+//! - **A role has places** (#5372): as many as its link's `most` ([`ActivityKind::places`]); a join names one by its
+//!   role or takes [`ANY`] free place.
 //! - **Membership is a link** from the body to the activity, owned by the activity's end (T1: the activity is a node
 //!   with one owner, `v2/docs/zones.md` rule 4), so the node and its links are in the log and survive a restart.
 //!

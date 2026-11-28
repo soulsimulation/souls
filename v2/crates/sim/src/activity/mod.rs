@@ -10,6 +10,14 @@
 //!   leave a part of a bay unsupported (B18, [`crate::structure`]). The activity ends (its node is removed) when its
 //!   last member leaves. Every step is one effect whose actor is the Soul and whose cause is its intent, with an event
 //!   naming the step (`souls:activity-proposed`, `-joined`, `-started`, `-left`).
+//! - **Open activities, joined at a place (#5372).** A join names a place: a role, in full or after its namespace, or
+//!   [`ANY`], the first role in the kind's order with a place free. A role has [`ActivityKind::places`] places,
+//!   counted among the activity's own members, and the kind's `most` caps them all; a join at a full role is refused
+//!   `role-taken` naming who holds it and the free places, one at a full activity `activity-full`. An activity is open
+//!   while it has a free place: proposed and not past its expiry (its kind's `proposal_lasts`, unchanged; a lapsed one
+//!   is proposed again), or started, when the joiner's role claims are taken at once, as a group offer's later accept's
+//!   are ([`Activities::claim_joiner`]). worldd refuses a joiner farther than its role's distance from the opener
+//!   ([`Activities::join_reach`]).
 //! - **Only the activity aims a move at its members.** [`Activities::aim`] starts a B2 move by one member at
 //!   another's body only when both are members of the same started activity; anything else is refused
 //!   (`target-outside-activity`) and changes nothing. A move whose claims meet the activity's own claim on the actor
