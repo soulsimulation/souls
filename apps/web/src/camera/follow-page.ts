@@ -81,11 +81,21 @@ function world(): Shared {
   takeCameraStream((m, fresh) => {
     if (fresh) { w.facts = new WorldFacts(); w.nodeOf.clear(); }
     const nodes = m.t === 'snapshot' ? (m.s as SnapshotRec).nodes : (m.p as PartRec).nodes;
-    for (const n of nodes) if (n.soul) w.nodeOf.set(entityOf(n.id), n.id);
+    for (const n of nodes) if (n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0])) w.nodeOf.set(entityOf(n.id), n.id);
     if (m.t === 'snapshot') w.facts.snapshot(m.s as SnapshotRec); else w.facts.part(m.p as PartRec);
     w.space.feed(m);
   });
   return w;
+}
+
+/** A body's node id from its entity id on the page: `entityOf(node)`, with a letter added when the page gave the body
+ *  a default look (take-bodies.ts entityWithLook). */
+const nodeFor = (w: Shared, entity: string) => w.nodeOf.get(entity) ?? w.nodeOf.get(entity.replace(/_[abc]$/, '')) ?? null;
+/** The entity the page draws for a body's node, among those drawn this frame. */
+function entityFor(entities: Record<string, Entity | undefined>, node: string): string | null {
+  const base = entityOf(node);
+  for (const id of [base, `${base}_a`, `${base}_b`, `${base}_c`]) if (entities[id]) return id;
+  return null;
 }
 
 export class NewFollow {
@@ -121,12 +131,12 @@ export class NewFollow {
     if (!me) return null;
     const lead: MemberIn = { id: f.id, p: [me.p[0], me.p[1], me.p[2]], facing: me.yaw ?? null, future: futureOf(f.chunks, f.id, f.tick, f.dt) };
     const members: MemberIn[] = [lead], things: ThingIn[] = [];
-    const w = this.world, node = w.nodeOf.get(f.id), facts = node ? w.facts.of(node) : null;
+    const w = this.world, node = nodeFor(w, f.id), facts = node ? w.facts.of(node) : null;
     let kind: SubjectIn['kind'] = 'soul';
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
-        const id = entityOf(other), e = f.entities[id];
-        if (!e) continue;
+        const id = entityFor(f.entities, other), e = id ? f.entities[id] : null;
+        if (!id || !e) continue;
         const d = Math.hypot(e.p[0] - me.p[0], e.p[2] - me.p[2]), weight = Math.max(0, Math.min(1, (FAR - d) / (FAR - NEAR)));
         if (weight > 0) members.push({ id, p: [e.p[0], e.p[1], e.p[2]], weight, future: futureOf(f.chunks, id, f.tick, f.dt) });
       }
@@ -143,7 +153,7 @@ export class NewFollow {
 
   /** For a check or a proof: the running shot, what changed it so far, and what the world says of the followed body. */
   readout(): Record<string, unknown> {
-    const w = this.world, node = w.nodeOf.get(this.id), facts = node ? w.facts.of(node) : null, p = this.planner, eye = this.pose?.eye;
+    const w = this.world, node = nodeFor(w, this.id), facts = node ? w.facts.of(node) : null, p = this.planner, eye = this.pose?.eye;
     return {
       shot: this.pose?.shot ?? null, reason: this.pose?.reason ?? null, successor: !!p.next, changes: { ...p.stats.changes }, scored: p.stats.scored, decisions: p.stats.decisions,
       frameMs: this.frames ? this.spent / this.frames : 0, worstMs: this.worst, probes: this.visibility.work,
