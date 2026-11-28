@@ -3481,7 +3481,8 @@ fn a_form_that_only_waits_at_a_thing_holds_nothing() {
 /// P4d D4: a walk right before a `sit` into a slot of the thing it walks to ends with the body's back to the seat,
 /// facing the way the seat faces, though the stand point (`yaw_mdeg` 180, facing the chair) says otherwise (before:
 /// facing the chair, the seat's opposite). A `lie` there, and a walk to that point with no sit after, keep the stand
-/// point's way.
+/// point's way. Another body already sits in the chair, so the sit step after the walk is refused `place-taken` and
+/// its own turn (D3) never runs: the facing read is the walk's end alone.
 #[test]
 fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
     use skills::form_runner::Step;
@@ -3502,6 +3503,28 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
             .place(body, frame, from, Quat::IDENTITY)
             .expect("placed");
         b.c.add(family(), placed).expect("added");
+        let other = b.mint.mint().expect("id");
+        let away = b.surfaces[&fixture(1)]
+            .place(
+                other,
+                frame,
+                Vec3::new(-2_000_000, 0, 2_000_000),
+                Quat::IDENTITY,
+            )
+            .expect("placed");
+        b.c.add(family(), away).expect("added");
+        b.slots
+            .as_mut()
+            .expect("slots")
+            .restore(
+                &mut b.c,
+                other,
+                (chair, Some(slot)),
+                None,
+                crate::controller::Stance::Sit,
+                0,
+            )
+            .expect("another body sits in the chair");
         let walk = Step::WalkTo {
             point: Name::new("stand").expect("a name"),
             at: stand,
@@ -3529,7 +3552,7 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
         while b.forms.at(body) == Some(0) && b.now < 8_000_000 {
             b.tick();
         }
-        assert_eq!(b.forms.at(body), Some(1), "{then}: the walk is done");
+        assert_ne!(b.forms.at(body), Some(0), "{then}: the walk is done");
         let facing = b.c.input(body).expect("the body").facing;
         println!("then {then}: faces {facing:?}");
         facings.push(facing);
