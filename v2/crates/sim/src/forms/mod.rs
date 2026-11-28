@@ -228,7 +228,11 @@ fn seat_reach<'b, R: Reach>(
             (replica::pose::Support::Slot, Some(p)) => {
                 (at(p).unwrap_or(b.pose.position), Some(p.floor))
             }
-            _ => (b.pose.position, Some(crate::walk::node_of(b))),
+            // A body the world glides onto its seat is measured from where it stood (P4d).
+            _ => (
+                slots.sit_from(body).unwrap_or(b.pose.position),
+                Some(crate::walk::node_of(b)),
+            ),
         }
     });
     SeatReach {

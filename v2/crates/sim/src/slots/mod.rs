@@ -1217,6 +1217,20 @@ impl Slots {
             .collect()
     }
 
+    /// Where `body` stood when the world began gliding it onto the seat its sit holds (P4d), while it has not reached
+    /// contact: a sit's reach is measured from there, as before the glide, since the world carries the body the rest
+    /// of the way.
+    pub fn sit_from(&self, body: Id) -> Option<Vec3> {
+        match self.held.get(self.by_body.get(&body)?)?.state {
+            State::Lowering {
+                in_slot: false,
+                from,
+                ..
+            } => from,
+            _ => None,
+        }
+    }
+
     /// The stance `body` holds its seat in, whether it is lowering, seated or rising: what a checkpoint keeps of a body
     /// in a slot.
     pub fn stance(&self, body: Id) -> Option<Stance> {

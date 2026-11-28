@@ -1430,7 +1430,8 @@ impl Bodies {
                     Ok(p) => p,
                     Err(_) => continue,
                 },
-                _ => p.position,
+                // A body the world glides onto its seat is measured from where it stood (P4d).
+                _ => self.slots.sit_from(body).unwrap_or(p.position),
             };
             for s in self.slots.places_of(thing) {
                 let Ok(stand) = s.stand() else { continue };
