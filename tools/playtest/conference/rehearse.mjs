@@ -335,6 +335,7 @@ async function pairServedSeat({ world, page, directory, folder, index, record })
     body: JSON.stringify({ code: pairing.code, confirm: true, test_person: `conference-owner-${index}` }),
   });
   assert.equal(response.status, 200, 'test owner approves the requested Soul');
+  await seat.cli('start'); // N13 (#5335): pair returns at once; start waits for the approval, keeps the token, starts the client
   for (let until = Date.now() + 30000; Date.now() < until;) {
     const status = await seat.cli('status');
     if (status.connected && !status.syncing && status.body) { seat.body = status.body; record({ person: seat.label, status }); return seat; }
