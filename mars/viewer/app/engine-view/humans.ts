@@ -84,15 +84,16 @@ import {PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
 import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './bicycle.ts';
 
 type Hands = { left?: Vec3; right?: Vec3 };
-/** Cosmetic point bearing, never a native hand endpoint. Coordinates are world metres; times are world µs. */
-export type PointAim = { target: string; at: [number, number]; hand: 'left' | 'right'; start: number; ends: number[]; cut?: number; contact?: string; run?: string };
+/** Cosmetic point bearing, never a native hand endpoint. Coordinates are world metres ([x, z] or [x, z, the height aimed
+ *  at]; an older chunk's two numbers aim level); times are world µs. */
+export type PointAim = { target: string; at: [number, number] | [number, number, number]; hand: 'left' | 'right'; start: number; ends: number[]; cut?: number; contact?: string; run?: string };
 export function pointAimOf(value: unknown): PointAim | undefined {
   const p = value as PointAim | null;
   if (!p || typeof p.target !== 'string' || !p.target || !['left','right'].includes(p.hand)
-    || !Array.isArray(p.at) || p.at.length !== 2 || !p.at.every(Number.isFinite) || !Number.isFinite(p.start)
+    || !Array.isArray(p.at) || (p.at.length !== 2 && p.at.length !== 3) || !p.at.every(Number.isFinite) || !Number.isFinite(p.start)
     || !Array.isArray(p.ends) || !p.ends.length || !p.ends.every((n,i) => Number.isFinite(n) && n > (i ? p.ends[i-1] : p.start))
     || p.cut !== undefined && (!Number.isFinite(p.cut) || p.cut < p.start || p.cut > p.ends.at(-1)!)) return undefined;
-  return { target:p.target, at:[...p.at], hand:p.hand, start:p.start, ends:[...p.ends], ...(p.cut === undefined ? {} : {cut:p.cut}),
+  return { target:p.target, at:[...p.at] as PointAim['at'], hand:p.hand, start:p.start, ends:[...p.ends], ...(p.cut === undefined ? {} : {cut:p.cut}),
     ...(typeof p.contact === 'string' ? {contact:p.contact} : {}), ...(typeof p.run === 'string' ? {run:p.run} : {}) };
 }
 type Snap = { p: [number, number, number]; yaw: number; walkW: number; walkT: number; idleT: number; sitW: number; warmW: number; expressionT: number; pose: Posture; hands: Hands; pr: ProneState | null };
@@ -1223,6 +1224,13 @@ export class HumanViews {
       && ['point','idle','sit'].includes(v.activity);
     const pointFrame = pointOwned ? activityFrame('point',v.base,tSec,h.name,{since:(pointNow-point.start)/1e6,
       ...(pointNow >= pointEnd ? {released:(pointNow-pointEnd)/1e6,priorAge:(pointEnd-point.start)/1e6} : {})}) : null;
+    // P5e D2: while the point is out the head turns toward its target (up to 1.0 rad either way) with the arm's own
+    // envelope and return; the chest keeps facing where the body faces.
+    const pointHand = pointFrame?.hands?.[1];
+    if (pointFrame && pointHand) {
+      const turnTo = Math.atan2(point!.at[1] - h.position.z, point!.at[0] - h.position.x), d = Math.atan2(Math.sin(yaw - turnTo), Math.cos(yaw - turnTo));
+      pointFrame.lookYaw = Math.max(-1, Math.min(1, d)) * Math.max(0, Math.min(1, (pointHand[2] + 0.6) / 0.62)) * (pointFrame.handW?.[1] ?? 1);
+    }
     const act0: ActivityFrame | null = !(recordedPress && v.activity === 'operate') && freeBody && !engineHands && w < 0.5 && !waveClip && !interactClip && !clipBody && !lib.sleep && lib.rise === undefined
       ? letGo ? activityFrame('sing', 'idle', tSec, pairPhase, { since: 9, released: v.since, accompanist: null })
       : fluteRelease ? activityFrame('play-music','idle',tSec-v.since!,pairPhase,{instrument:'flute',actorId:h.name,released:v.since,priorAge:v.prevDuration})
@@ -1708,8 +1716,14 @@ export class HumanViews {
         const t = r ? V().copy(h.position).addScaledVector(_fwd, r[0]).addScaledVector(_right, (left ? -1 : 1) * r[1]).addScaledVector(UP, r[2])
           : V().copy(_s).addScaledVector(_fwd, q![0]).addScaledVector(_right, (left ? -1 : 1) * q![1]).addScaledVector(UP, q![2]);
         if (aimedPoint && q) {
-          const direction = V().set(point!.at[0]-_s.x,0,point!.at[1]-_s.z);
-          if (direction.lengthSq() > 1e-12) t.copy(_s).addScaledVector(direction.normalize(),Math.hypot(q[0],q[1])).addScaledVector(UP,q[2]);
+          const direction = V().set(point!.at[0]-_s.x,0,point!.at[1]-_s.z), level = direction.length(), reach = Math.hypot(q[0],q[1]);
+          // P5e D1: aimed in three dimensions, the pitch to the height aimed at clamped to ±0.6 rad, eased in with the
+          // arm's own envelope (k: 0 hanging, 1 fully out; a target at shoulder height is aimed as before); two numbers
+          // (an older chunk) keep the level aim.
+          if (level > 1e-6 && point!.at.length === 3) {
+            const pitch = Math.max(-0.6, Math.min(0.6, Math.atan2(point!.at[2]-_s.y, level))), k = (q[2]+0.6)/0.62;
+            t.copy(_s).addScaledVector(direction.normalize(),reach*Math.cos(pitch)).addScaledVector(UP,q[2]+k*reach*Math.sin(pitch));
+          } else if (level > 1e-6) t.copy(_s).addScaledVector(direction.normalize(),reach).addScaledVector(UP,q[2]);
         }
         if(act.flute){
           const head=v.spine?.head?.getWorldPosition(V())??V().copy(h.position).addScaledVector(UP,1.525);
@@ -1829,10 +1843,10 @@ export class HumanViews {
       const axis=_right.clone().applyQuaternion(head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert());
       head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis,-(v.readingGaze.prev+(v.readingGaze.cur-v.readingGaze.prev)*alpha)));
     }
-    if (act && v.spine?.head && act.look && !act.lying && !(v.readingGaze && sitW > .9 && v.readingGaze.cur > 0)) {
-      const head = v.spine.head;
-      const axis = _right.clone().applyQuaternion(head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert());
-      head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, -act.look));
+    if (act && v.spine?.head && (act.look || act.lookYaw) && !act.lying && !(v.readingGaze && sitW > .9 && v.readingGaze.cur > 0)) {
+      const head = v.spine.head, parentQ = head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+      if (act.look) head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(_right.clone().applyQuaternion(parentQ), -act.look));
+      if (act.lookYaw) head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(UP.clone().applyQuaternion(parentQ), act.lookYaw));
       h.updateMatrixWorld(true);
     }
     if (canonicalHeld && v.prop) v.prop.obj.visible = false;
