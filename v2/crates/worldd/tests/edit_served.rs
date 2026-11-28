@@ -3248,8 +3248,8 @@ fn a2_parts_rest_at_the_grounds_height() {
     assert_eq!(where_is(&w, fb).0, Some(bay), "frame B still in its slot");
     assert_eq!(
         waits_of(&w, bay),
-        Some(rack_waits(&slots, &["upright_b"])),
-        "waits with frame B held on"
+        Some(rack_waits(&slots, &["upright_a"])),
+        "waits with frame B held on in upright_a"
     );
     let (base, _, lying) = rest_of(&w, fb, 1_219);
     assert!(
