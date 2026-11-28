@@ -31,7 +31,8 @@
 //!   it moves that thing from the asker's hand to a free hand of the one who accepts (T1's leave and arrive, one part),
 //!   then ends the offer with [`GIVEN`]. A give makes no activity node: its offer is the `souls:offer` event alone
 //!   (field 6 the thing), so nothing but the event and the thing's move reaches the world's stream. At the accept the world checks again: the asker still holds it
-//!   (`give.not-held`), the two stand on the same floor within [`GIVE_REACH`] (`give.too-far`), and the one who accepts
+//!   (`give.not-held`), the two stand on the same floor within [`GIVE_REACH`], or the one who accepts sits in a thing
+//!   on the floor the asker stands on within it (`give.too-far`, saying how far they are), and the one who accepts
 //!   has a free hand, two for a two-handed thing (`give.no-free-hand`). A refused accept leaves the offer open: free a
 //!   hand or come closer, and accept again. A decline or a lapse is any offer's.
 //!
@@ -694,24 +695,40 @@ impl Activities {
                 format!("{} no longer holds {}", show(o.asker), show(thing)),
             );
         }
-        let near = match (standing(tree, o.asker), standing(tree, body)) {
-            (Some((fa, pa)), Some((fb, pb))) => {
-                let (dx, dz) = (pa.x - pb.x, pa.z - pb.z);
-                fa == fb
-                    && dx.saturating_mul(dx).saturating_add(dz.saturating_mul(dz))
-                        <= GIVE_REACH * GIVE_REACH
+        // The square of the distance between the two on the ground plane, µm²: on one floor, or the taker seated in a
+        // slot of a thing on the floor the giver stands on (its place carried down by the poses between).
+        let apart = match (standing(tree, o.asker), standing(tree, body)) {
+            (Some((fa, pa)), Some((fb, pb))) if fa == fb => Some((pa, pb)),
+            (Some((fa, pa)), Some((thing, _))) if seated(tree, body) && !seated(tree, o.asker) => {
+                standing(tree, thing)
+                    .filter(|(floor, _)| *floor == fa && !seated(tree, thing))
+                    .and_then(|_| on_floor(tree, body, fa))
+                    .map(|pb| (pa, pb))
             }
-            _ => false,
-        };
-        if !near {
+            _ => None,
+        }
+        .map(|(pa, pb)| {
+            let (dx, dz) = (i128::from(pa.x - pb.x), i128::from(pa.z - pb.z));
+            dx * dx + dz * dz
+        });
+        let reach = i128::from(GIVE_REACH) * i128::from(GIVE_REACH);
+        if apart.is_none_or(|d| d > reach) {
             return refuse(
                 "give.too-far",
-                format!(
-                    "{} and {} are not within {} m on one floor",
-                    show(o.asker),
-                    show(body),
-                    GIVE_REACH / 1_000_000
-                ),
+                match apart {
+                    Some(d) => format!(
+                        "{} is {} m away; a give reaches {} m",
+                        show(body),
+                        metres(d),
+                        metres(reach)
+                    ),
+                    None => format!(
+                        "{} is not on the floor {} stands on; a give reaches {} m",
+                        show(body),
+                        show(o.asker),
+                        metres(reach)
+                    ),
+                },
             );
         }
         let all = c
@@ -1018,6 +1035,27 @@ fn holder(tree: &Tree, thing: Id) -> Option<Id> {
         .and_then(|h| tree.node(h))
         .filter(|n| n.slot().is_some())
         .and_then(|n| n.parent())
+}
+
+/// Whether `body` (a body, or a thing) is in a slot of a thing (seated or lying, or held), not standing on a floor.
+fn seated(tree: &Tree, body: Id) -> bool {
+    tree.handle(body)
+        .and_then(|h| tree.node(h))
+        .is_some_and(|n| n.slot().is_some())
+}
+
+/// Where `body` is in the frame of `floor`, an ancestor of it: the poses between carried down, a slot's point included
+/// (`ground::scene::xform_to`, as sight carries a seated body). `None` when `floor` is not above it. A give reads it
+/// only for a seat standing right on the giver's floor, never one on a floor above or below it.
+fn on_floor(tree: &Tree, body: Id, floor: Id) -> Option<replica::pose::Vec3> {
+    let x = crate::ground::scene::xform_to(tree, tree.handle(body)?, tree.handle(floor)?).ok()?;
+    x.point(replica::pose::Vec3::ZERO).ok()
+}
+
+/// A distance from its square in µm², in metres to one decimal (`1.9`), by whole numbers.
+fn metres(square: i128) -> String {
+    let dm = (u128::try_from(square).unwrap_or(0).isqrt() + 50_000) / 100_000;
+    format!("{}.{}", dm / 10, dm % 10)
 }
 
 /// The floor (its parent) a body stands on, and where on it.

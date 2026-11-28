@@ -40,6 +40,9 @@ const TALK: &str =
     "souls:conversation@12200000000000000000000000000000000000000000000000000000000000000005";
 /// A book a walker holds in one hand (0.133 R4's give).
 const BOOK: &str = "test:book@12200000000000000000000000000000000000000000000000000000000000000004";
+/// A chair whose one slot takes a body (P4b: a give to a seated taker).
+const CHAIR: &str =
+    "test:chair@12200000000000000000000000000000000000000000000000000000000000000006";
 /// The pair's bound on a leave, µs: shorter than some phases of the fixture moves and longer than others.
 const LEAVE_WITHIN: Micros = 400_000;
 
@@ -123,7 +126,7 @@ fn talk() -> ActivityKind {
 }
 
 fn header(zone: Id) -> Header {
-    let kinds = [GROUND, WALKER, PAIR, BOOK, TALK]
+    let kinds = [GROUND, WALKER, PAIR, BOOK, TALK, CHAIR]
         .iter()
         .map(|k| Value::Text(n(k)))
         .collect();
@@ -159,16 +162,22 @@ fn rules(souls: &[Id]) -> Rules {
     }
     let mut book = kind("thing", &[]);
     book.hands = Some(1);
+    let mut chair = kind("thing", &["thing"]);
+    chair.slots.insert(1, BTreeSet::from(["body".to_owned()]));
     Rules {
         kinds: BTreeMap::from([
             (
                 GROUND.to_owned(),
-                kind("place", &["body", "test:pair", "souls:conversation"]),
+                kind(
+                    "place",
+                    &["body", "thing", "test:pair", "souls:conversation"],
+                ),
             ),
             (WALKER.to_owned(), walker),
             (PAIR.to_owned(), kind("activity", &[])),
             (TALK.to_owned(), kind("activity", &[])),
             (BOOK.to_owned(), book),
+            (CHAIR.to_owned(), chair),
         ]),
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),
