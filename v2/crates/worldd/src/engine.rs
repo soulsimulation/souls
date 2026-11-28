@@ -691,8 +691,27 @@ fn way_is_ground(
     })
 }
 
+/// The holds said for a part being fed in or on its way back (FOR-FABLE 6): of `full`, its holds at the put, each of a
+/// member of the crew still (`members`) who has not let go where the part is now (`let_go`), and is said now or
+/// `reaches` its hold from where it stands (one coming back to its hold takes it only within reach).
+fn fed_said(
+    full: &Holds,
+    said: &Holds,
+    let_go: &[Id],
+    members: &[Id],
+    reaches: &dyn Fn(Id) -> bool,
+) -> Vec<grips::Hold> {
+    full.holds
+        .iter()
+        .filter(|h| members.contains(&h.body) && !let_go.contains(&h.body))
+        .filter(|h| said.holds.iter().any(|s| s.body == h.body) || reaches(h.body))
+        .cloned()
+        .collect()
+}
+
 /// What a part fed into bay `bay` must not meet (FOR-FABLE 6): `ground`'s fixed geometry, and every other part
-/// seated in the bay by its kind's bounds as `loads` has them, each with the heights it spans above the ground. A
+/// seated in the bay by its kind's bounds as `loads` has them, each with the heights it spans above `floor` (the
+/// crew's feet, µm in the ground's frame, as [`sim::activity::carry::node_way`] reads them). A
 /// beam or a joist is too low to be cut out of a walker's ground where it lies, so the ground's own geometry leaves
 /// it out; seated at knee or head height it is still there to a part slid past it. The crew's own node is not read.
 fn bay_fixed(
@@ -701,6 +720,7 @@ fn bay_fixed(
     ground: Id,
     bay: Id,
     but: Id,
+    floor: i64,
 ) -> Option<Fixed> {
     let fixed = Fixed::of(tree, ground).ok()?;
     let (mut quads, mut heights) = (fixed.quads, fixed.heights);
@@ -728,7 +748,7 @@ fn bay_fixed(
         ];
         let y = x.point(m).ok()?.y;
         quads.push(q);
-        heights.push([y - h.y, y + h.y]);
+        heights.push([y - h.y - floor, y + h.y - floor]);
     }
     Some(Fixed::with_heights(quads, heights))
 }
@@ -1496,8 +1516,9 @@ impl Engine {
                     let fixed = std::cell::OnceCell::new();
                     let swept = tree.frozen();
                     let loads = &self.loads;
-                    let geometry =
-                        || fixed.get_or_init(|| bay_fixed(&swept, loads, ground, to, activity));
+                    let geometry = || {
+                        fixed.get_or_init(|| bay_fixed(&swept, loads, ground, to, activity, floor))
+                    };
                     let clear = |a: (Vec3, replica::pose::Quat), b: (Vec3, replica::pose::Quat)| {
                         match geometry() {
                             Some(fx) => sim::activity::carry::node_way(fx, &load, floor, a, b),
@@ -2139,9 +2160,21 @@ impl Engine {
         slots: &Slots,
         activity: Id,
     ) -> Vec<crate::assembly::Carrier> {
-        let Some(h) = holds_on(tree, activity) else {
-            return Vec::new();
-        };
+        match holds_on(tree, activity) {
+            Some(h) => self.reaches_of(tree, c, slots, activity, &h),
+            None => Vec::new(),
+        }
+    }
+
+    /// [`Engine::reaches`] for holds `h` of crew `activity`, said or not (FOR-FABLE 6: a fed part's carrier who let go).
+    fn reaches_of(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        slots: &Slots,
+        activity: Id,
+        h: &Holds,
+    ) -> Vec<crate::assembly::Carrier> {
         let Some(at) = tree
             .handle(h.load)
             .and_then(|n| tree.node(n))
@@ -2681,16 +2714,25 @@ impl Engine {
             for (activity, node, holding, let_go, back, by) in tracks {
                 // FOR-FABLE 6: a fed part's holds are said without a carrier who has let go, and with it again when
                 // the part is back within its reach.
+                // Review of #5386: one who let go is said again only where it reaches its hold from where it stands
+                // now, and one who has left the crew meanwhile never.
                 if let (Some(full), Some(mut said)) =
                     (self.fed_holds.get(&activity), holds_on(tr, activity))
                 {
-                    let holds: Vec<_> = full
-                        .holds
-                        .iter()
-                        .filter(|h| !let_go.contains(&h.body))
-                        .cloned()
-                        .collect();
-                    if holds.len() != said.holds.len() {
+                    let members: Vec<Id> = self
+                        .activities
+                        .members(activity)
+                        .map(|m| m.iter().map(|m| m.body).collect())
+                        .unwrap_or_default();
+                    let near = self.reaches_of(tr, c, slots, activity, full);
+                    let reaches = |body: Id| {
+                        near.iter().any(|k| {
+                            k.body == body && crate::assembly::out_of_reach(&[*k], node).is_ok()
+                        })
+                    };
+                    let holds = fed_said(full, &said, &let_go, &members, &reaches);
+                    let bodies = |h: &[grips::Hold]| h.iter().map(|x| x.body).collect::<Vec<_>>();
+                    if bodies(&holds) != bodies(&said.holds) {
                         said.holds = holds;
                         said.since = now;
                         self.activities.next = tr.next();
@@ -2748,7 +2790,15 @@ impl Engine {
                 );
                 continue;
             }
-            // One still walking on (a set-in stopped mid-track) turns back from where it is.
+            // One still walking on (a set-in stopped mid-track) turns back from where it is. Beside a fed part it goes
+            // back at the part's pace, from where it is, over what is left of the slide (review of #5386).
+            let mut w = w;
+            if let (Some(span), Some(at)) = (
+                self.asm.as_ref().and_then(|s| s.slide_back(activity, now)),
+                here,
+            ) {
+                w.speed = crate::assembly::pace(at, w.to, span);
+            }
             if let Err(r) = c.carry_on(w.body, walk_track(ground, &w)) {
                 eprintln!(
                     "worldd: {} did not walk back beside its part: {r}",
@@ -4830,5 +4880,58 @@ mod feet_tests {
         assert_eq!(to, from);
         // With no entry for the bench its seat is not found: the old measure, from the bench's origin, 9.5 m off.
         assert_eq!(feet_of(tree, &Json::Null, &seated), (bench, [0, 0]));
+    }
+}
+
+#[cfg(test)]
+mod fed_tests {
+    use super::*;
+
+    /// Review of #5386: a fed part's holds are said without the carrier who let go; on the way back it is said again
+    /// only once it reaches its hold from where it stands, and a carrier who has left the crew is never said again.
+    #[test]
+    fn a_carrier_who_let_go_is_said_again_only_within_reach_and_only_while_a_member() {
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let hold = |n| grips::Hold {
+            body: id(n),
+            grip: format!("g{n}"),
+            at: Vec3::ZERO,
+            hands: [Vec3::ZERO; 2],
+        };
+        let holds = |hs: Vec<grips::Hold>| Holds {
+            load: id(9),
+            phase: grips::CARRY.to_owned(),
+            since: 0,
+            until: None,
+            holds: hs,
+        };
+        let full = holds(vec![hold(1), hold(2)]);
+        let said = holds(vec![hold(1)]);
+        let both = [id(1), id(2)];
+        let bodies = |h: Vec<grips::Hold>| h.into_iter().map(|h| h.body).collect::<Vec<_>>();
+        // On the slide, where it has let go: not said, though it reaches.
+        assert_eq!(
+            bodies(fed_said(&full, &said, &[id(2)], &both, &|_| true)),
+            [id(1)]
+        );
+        // Back before where it let go: said again only where it reaches its hold.
+        assert_eq!(
+            bodies(fed_said(&full, &said, &[], &both, &|_| false)),
+            [id(1)]
+        );
+        assert_eq!(
+            bodies(fed_said(&full, &said, &[], &both, &|_| true)),
+            [id(1), id(2)]
+        );
+        // One who left the crew meanwhile is not said again, within reach or not.
+        assert_eq!(
+            bodies(fed_said(&full, &said, &[], &[id(1)], &|_| true)),
+            [id(1)]
+        );
+        let said = holds(vec![hold(2)]);
+        assert_eq!(
+            bodies(fed_said(&full, &said, &[], &[id(2)], &|_| true)),
+            [id(2)]
+        );
     }
 }

@@ -79,7 +79,9 @@
 //!   admitted only when from then on the part rests on a fixed part under it and another carrier holds it to the end:
 //!   it is held, or borne and held, at every sample. Refused, the put says why and where it would be fed from
 //!   ([`FED_FROM`]). A fed set-in that is stopped goes back the way it came, at the pace it came, and a carrier who
-//!   let go takes its hold again where it left it.
+//!   let go takes its hold again where it left it if it still reaches it there (`crate::engine`). Any resting part
+//!   is fed so, not only a joist: a sheet or a beam slid onto what bears it, from up to its length and a put's reach
+//!   off in any direction, bounded by the sweep and the support rule, not by its kind.
 //!
 //! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint, more than one bay; a straight
 //! set-in is not swept (a sheet raised from under its joists passes through them: it waits for the hand-up).
@@ -334,7 +336,7 @@ impl Walk {
 }
 
 /// The pace, µm a second, that takes a body from `a` to `b` on the plan [`WALK_EARLY`] before `span` µs are over.
-fn pace(a: Vec3, b: Vec3, span: Micros) -> i64 {
+pub(crate) fn pace(a: Vec3, b: Vec3, span: Micros) -> i64 {
     let far = (i128::from(b.x - a.x).pow(2) + i128::from(b.z - a.z).pow(2)).isqrt();
     let time = i128::from((span - WALK_EARLY).max(WALK_EARLY));
     // Rounded up: never a step late.
@@ -2024,6 +2026,16 @@ mod tests {
         assert_eq!(
             r.name, "part.feed-unborne",
             "the one behind would let go off the beam"
+        );
+        // Both would let go where the part rests, and nobody would hold it to its slot.
+        let unheld = Feed {
+            walk: &|_, _, _| false,
+            bears: &|_| true,
+            ..Feed { ..feed }
+        };
+        assert_eq!(
+            fed(&crew, from, to, &unheld).map_err(|r| r.name).err(),
+            Some("part.feed-unheld")
         );
         // The way blocked: the sweep's refusal is the feed's.
         let shut = Feed {

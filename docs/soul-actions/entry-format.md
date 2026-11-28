@@ -215,8 +215,11 @@ standing reach above its feet. No carrier is exempt, at any step:
   slot's line is not swung in (`part.feed-turned`), and a feed slides at most the part's length and 1 m. A put that
   can be neither set in nor fed keeps the straight set-in's name; its detail starts with where it would work, then why
   not from here: `it would be fed with the crew's node at x=<mm> z=<mm> mm, its crew's front|back toward its slot`.
-  A fed set-in that is stopped goes back the way it came, and the carrier who let go takes its hold again. Not fed
-  yet: a part that needs someone on the far side to receive it (a sheet, a beam into a closed bay).
+  A fed set-in that is stopped goes back the way it came, and the carrier who let go takes its hold again once it
+  reaches it from where it stands (one who walked off does not, and the carry breaks off where the part comes back).
+  The feed is not limited to joists: any part that rests on others (a sheet, a beam) is fed the same way wherever
+  both legs are clear and the support rule holds, from up to its length and 1 m off in any direction. A part that
+  needs someone on the far side to receive it is refused by the same rules (nobody behind it holds it to the end).
 - Not checked yet: where the part is before a take. It still goes to its carriers' middle in one change of parent.
 
 While it is carried (0.135 C7), with or without a destination named, every step is checked: a step that would take the
