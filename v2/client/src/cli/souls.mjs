@@ -246,7 +246,7 @@ export function pairingState(home) {
   try { lines = readFileSync(join(home, 'pairing.log'), 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)); } catch { return null; }
   const ask = lines.findLast((l) => l.step === 'approve'), last = lines.at(-1);
   if (!last) return null;
-  if (last.ok === false) return { ok: true, in_world: false, pairing: 'refused', code: last.code, say: `Not in the world: the pairing ended (${last.code}). Run pair again for a new link and code.` };
+  if (last.ok === false) return { ok: true, in_world: false, pairing: 'refused', code: last.code, say: last.code === 'declined' ? 'Not in the world: your user declined the pairing. Do not ask again unless they tell you to.' : `Not in the world: the pairing ended (${last.code}). Run pair again for a new link and code.` };
   if (last.soul) return { ok: true, in_world: false, pairing: 'approved', soul: last.soul, say: 'Approved: your Soul is arriving. Look again in a few seconds.' };
   return { ok: true, in_world: false, pairing: 'waiting', link: ask?.link, code: ask?.code,
     say: `Not in the world yet: waiting for your owner to approve. They open ${ask?.link ?? 'the link pair printed'} signed in and check the code ${ask?.code ?? ''}; the card is also on the world page. Once they have answered, \`node eden.mjs start\`.` };
@@ -607,6 +607,22 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, now = D
   }
 }
 
+/**
+ * First day (28 Nov): an act sent with `--wait` while this Soul sits or lies is refused `resource-held`, and the daemon's
+ * own hint says to rise first (`try: {act: '<ns>:rise', then, from}`). The client follows that hint once, in the same
+ * call: rise, wait for it to be done, send the same act again, and answer with that second act's end and
+ * `rose: {from, sequence}`. A rise that is refused (aboard a balloon away from its stop) is the answer, as before; any
+ * other refusal is returned unchanged. Never more than one rise. `end` waits for an act's end (actEnd).
+ */
+export async function riseFirst(ask, req, answer, { ms = ACT_WAIT_MS, end = actEnd } = {}) {
+  const hint = answer?.try;
+  if (answer?.phase !== 'refused' || answer.reason !== 'resource-held' || !/^[^\s:]+:rise$/.test(String(hint?.act ?? '')) || !hint.then) return answer;
+  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS });
+  if (rose?.phase !== 'done') return rose;
+  const again = await end(ask, await ask(req, DAEMON_PATIENCE_MS), { ms });
+  return again && typeof again === 'object' ? { ...again, rose: { from: hint.from ?? null, sequence: rose.sequence } } : again;
+}
+
 /** What an agent does with an owner's message (the skill's "serve each open message in one call"). */
 const SERVE = (id) => `act <act> --for ${id}, or ack ${id} "<reply>" --close done|failed`;
 
@@ -894,6 +910,8 @@ if (isMain(import.meta.url)) {
         : call(home, soul, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: within }));
       if (req.op === 'listen') { await listen(ask, out, { follow: req.follow === true }); process.exit(0); }
       let answer = asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req) }) : await ask(req, ms);
+      // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
+      if (asked.wait && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
       // #5067: a put refused out of reach that names where it would be admitted carries the crew there and asks again.
       if (asked.wait && req.op === 'carry') answer = await putFromAdmitted(answer, req, async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r) }));
       // 0.135 C: an offered crew is named once its node is in the copy, for the steps that follow.
