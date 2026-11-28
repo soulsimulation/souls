@@ -340,7 +340,7 @@ pub fn route(
                 return Some(refuse(400, "request"));
             };
             match p.decline(&account, &code, now()) {
-                Ok(Declined::Declined) => json(200, json!({"declined": true}), note),
+                Ok(Declined::Done) => json(200, json!({"declined": true}), note),
                 Ok(Declined::Refused(r)) => {
                     json(200, json!({"declined": false, "refused": r}), note)
                 }

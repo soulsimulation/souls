@@ -87,7 +87,7 @@ pub enum Poll {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Declined {
     /// Declined, now or before.
-    Declined,
+    Done,
     /// Refused before for another reason: its name.
     Refused(String),
     /// Approved before (its token may have been handed over): left as it is.
@@ -420,7 +420,7 @@ impl Pairing {
         match row {
             None => Err(self.wrong(account, now)),
             Some((state, refusal)) if state == "refused" => match refusal {
-                Some(r) if r == "declined" => Ok(Declined::Declined),
+                Some(r) if r == "declined" => Ok(Declined::Done),
                 r => Ok(Declined::Refused(r.unwrap_or_default())),
             },
             Some(_) => Ok(Declined::Approved),
