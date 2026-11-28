@@ -111,6 +111,21 @@ test('past its bound start says to run it again, and waits for the same request;
   assert.equal(new Set(d.state.polls).size, 1);
 });
 
+test('declined on the page, start ends at once: step declined, exit 1, and the agent is told not to ask again', async () => {
+  const d = await directory(), home = join(dir, 'declined', '.souls');
+  assert.equal((await cli(home, ['pair', d.url, '--name', 'Fern'])).status, 0);
+  d.state.answer = 'declined';
+  const began = Date.now(), r = await cli(home, ['start', '--within', '90']);
+  // Ended at the first poll that saw it, not at its 90 s bound (wall time here depends on the machine's load).
+  assert.deepEqual([d.state.polls.length, Date.now() - began < 60_000], [1, true]);
+  assert.equal(r.status, 1, r.err);
+  assert.deepEqual([r.lines[0].step, r.lines[0].code], ['declined', 'declined']);
+  assert.equal(r.lines[0].say, 'Your user declined this request on the page: nothing joined the world and nothing is running. Do not ask again unless they tell you to.');
+  assert.ok(!existsSync(join(home, 'pairing.json')) && !existsSync(join(home, 'credentials.json')));
+  assert.match((await cli(home, ['look'])).lines[0].say, /declined the pairing\. Do not ask again unless they tell you to/);
+  assert.deepEqual(running(home), []);
+});
+
 test('start with no request waiting and no Soul is refused pairing-none', async () => {
   const none = await cli(join(dir, 'none', '.souls'), ['start']);
   assert.deepEqual([none.status, none.lines[0].code], [1, 'pairing-none']);
