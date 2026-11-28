@@ -548,7 +548,10 @@ fn b10_a_refused_join_through_join_of_a_started_game_claims_nothing() {
     w.acts
         .start(&mut w.tree, &mut w.c, ask, game)
         .expect("started");
-    for (place, refused) in [("test:second", "role-taken"), ("souls:any", "activity-full")] {
+    for (place, refused) in [
+        ("test:second", "role-taken"),
+        ("souls:any", "activity-full"),
+    ] {
         let ask = w.ask(2, 2_500);
         let r = w
             .acts

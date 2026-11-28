@@ -182,11 +182,17 @@ fn t2_4_a_lapsed_proposal_is_gone_and_its_opener_opens_it_again() {
     let ended = w.acts.expire(&mut w.tree, 1_000 + LASTS);
     assert_eq!(ended, vec![act]);
     assert_eq!(
-        w.join_at(1, act, "souls:any", 1_000 + LASTS).expect_err("gone").0,
+        w.join_at(1, act, "souls:any", 1_000 + LASTS)
+            .expect_err("gone")
+            .0,
         "activity-missing"
     );
     // Opened again by its opener: a new proposal, joined as before.
     let again = w.propose(0, 2 * LASTS);
-    w.join_at(0, again, "souls:any", 2 * LASTS).expect("the opener");
-    assert_eq!(w.join_at(1, again, "souls:any", 2 * LASTS), Ok(n("test:second")));
+    w.join_at(0, again, "souls:any", 2 * LASTS)
+        .expect("the opener");
+    assert_eq!(
+        w.join_at(1, again, "souls:any", 2 * LASTS),
+        Ok(n("test:second"))
+    );
 }
