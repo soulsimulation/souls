@@ -249,9 +249,10 @@ export async function firstDay(opts) {
     t0 = Date.now();
     const told = approvedBy ? turn('S6', 'I approved it.', { live: true }) : null;
     let arrived = null, trail = [];
+    const freshSoul = (x) => x.souls.find((y) => !baseline.has(y.id) && (!y.name || y.name.toLowerCase() === SOUL_NAME.toLowerCase())) ?? x.souls.find((y) => !baseline.has(y.id));
     for (; approvedBy && Date.now() - t0 < s.limitSec * 1000; await sleep(1000)) {
       st = await pageState(page); trail.push(st);
-      const fresh = st.souls.find((x) => !baseline.has(x.id) && (!x.name || x.name.toLowerCase() === SOUL_NAME.toLowerCase())) ?? st.souls.find((x) => !baseline.has(x.id));
+      const fresh = freshSoul(st);
       if (fresh && !arrived) { arrived = (Date.now() - t0) / 1000; soul = { id: fresh.id, name: fresh.name }; log(`S6: ${fresh.name} (${fresh.id}) is in the picture after ${arrived} s`); }
       if (soul && arrivalChecks(st, soul).every((c) => c.ok)) break;
     }
@@ -262,6 +263,9 @@ export async function firstDay(opts) {
     s.checks.push({ check: 'approve-on-page-or-link', ok: !!approvedBy && !/directory/.test(approvedBy), detail: approvedBy ?? 'not approved', severity: 'blocker' });
     s.consoleErrors = con.since(n); steps.push(s);
     if (told) await told;
+    // a Soul that came after S6's mark (28 Nov: on a loaded machine the agent started its client at 103 s) fails S6 but
+    // is still the person's Soul: the rest of the day goes on with it instead of skipping every later step
+    if (approvedBy && !soul) { const late = freshSoul(await pageState(page)); if (late) { soul = { id: late.id, name: late.name }; s.notes.push(`${late.name ?? late.id} came after the ${s.limitSec} s mark`); } }
     if (soul && !soul.name) soul.name = mine(await pageState(page), soul)?.name ?? null;
 
     if (soul) {
