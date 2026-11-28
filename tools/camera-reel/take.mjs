@@ -28,12 +28,13 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
   rmSync(framesDir, { recursive: true, force: true });
   mkdirSync(framesDir, { recursive: true });
   const frames = [], drains = [], writes = [];
-  let browser = null, page = null, cdp = null, origin = null, timer = null, gl = null;
+  let browser = null, page = null, cdp = null, origin = null, timer = null, gl = null, killed = false;
   const drain = async () => { drains.push(await page.evaluate(() => window.__soulsCameraLog?.drain() ?? null).catch(() => null)); };
   const ready = (async () => {
     const pw = resolvePlaywright({ serverRoot: REPO_ROOT });
     if (!pw) throw Error('Playwright not found: run `pnpm install --frozen-lockfile`');
     browser = await pw.chromium.launch({ headless: true, args: software ? SOFTWARE : GPU });
+    if (killed) { await browser.close(); throw Error('the take was ended before its page opened'); }
     page = await (await browser.newContext({ ...vp })).newPage();
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: arrivalMs });
     await page.waitForFunction(worldArrived, null, { timeout: arrivalMs });
@@ -70,7 +71,7 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
   })();
   /** The world tick the page shows now (its tick attribute), or null. */
   const tick = () => page?.evaluate(() => window.__reelTicks?.at(-1)?.tick ?? null).catch(() => null) ?? null;
-  const kill = async () => { clearInterval(timer); await browser?.close().catch(() => {}); };
+  const kill = async () => { killed = true; clearInterval(timer); await browser?.close().catch(() => {}); };
   const stop = async () => {
     clearInterval(timer);
     await cdp?.send('Page.stopScreencast').catch(() => {});

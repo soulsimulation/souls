@@ -119,13 +119,16 @@ async function setupStep(step, ctx, poll = true) {
   return answer;
 }
 
-/** Opens one take per variant (take.mjs) and waits until every one is capturing. */
-async function openTakes({ scene, variants, page, follow, dir, software, log }) {
+/** Opens one take per variant (take.mjs); `takesReady` waits until every one is capturing. */
+function openTakes({ scene, variants, page, follow, dir, software }) {
   const viewport = scene.shape === 'portrait' ? 'phone' : 'desktop', hour = loadCatalogue().conventions.light[scene.light] ?? '13:00';
-  const takes = variants.map((v) => {
+  return variants.map((v) => {
     const url = variantUrl(page, { query: [v.query, `hour=${hour}`, 'camera-log=1'].filter(Boolean).join('&') }, follow);
     return { variant: v, url, ...openTake({ url, name: v.name, dir, viewport, follow, software }) };
   });
+}
+
+async function takesReady(takes, log) {
   const until = sleep(240_000).then(() => { throw new StageError('a page did not arrive in 240 s'); });
   try { await Promise.race([Promise.all(takes.map((t) => t.ready)), until]); }
   catch (e) { await Promise.all(takes.map((t) => t.kill())); failStage(e instanceof StageError ? e.message : `a page did not open: ${String(e?.message ?? e).slice(0, 300)}`); }
@@ -238,11 +241,13 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     const ride = scene.record?.start === 'takeoff', setup = scene.setup ?? [];
     const before = ride ? setup.slice(0, -1) : setup;
     const s0 = Date.now();
-    for (const step of before) await setupStep(step, sctx);
+    // the pages open (a minute or more on a busy machine) while the setup places the Souls
     const follow = scene.camera?.mode === 'follow' ? seats[scene.camera.subject].soul : null;
-    const s1 = Date.now();
-    takes = await openTakes({ scene, variants, page: world.old.page, follow, dir, software, log });
-    const takesAt = Date.now();
+    takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software });
+    const opened = takesReady(takes, log).then(() => Date.now());
+    opened.catch(() => {});
+    for (const step of before) await setupStep(step, sctx);
+    const setupAt = Date.now(), takesAt = await opened;
     await sleep(PREROLL_MS);
     let startMs = Date.now();
     if (ride) {
@@ -258,7 +263,8 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
       await sleep(Math.max(0, startMs - Date.now()));
     }
     record.timings.setupS = +((startMs - s0) / 1000).toFixed(1);
-    record.timings.pagesS = +((takesAt - s1) / 1000).toFixed(1);
+    record.timings.pagesS = +((takesAt - s0) / 1000).toFixed(1);
+    record.timings.placeS = +((setupAt - s0) / 1000).toFixed(1);
     record.staged = true; record.startMs = startMs;
     log(`staged; ${scene.length_s} s on the clock`);
     const endMs = startMs + scene.length_s * 1000;
@@ -275,7 +281,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     await Promise.race([playing, sleep(5000)]);
   } catch (e) {
     record.reason = e instanceof StageError ? e.message : `error: ${String(e?.message ?? e).slice(0, 400)}`;
-    if (takes) await endTakes(takes).catch(() => {});
+    if (takes) await Promise.all(takes.map((t) => t.kill()));
   } finally {
     running.delete(stopTakes);
     save();
