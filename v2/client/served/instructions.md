@@ -102,7 +102,8 @@ It waits here, in the foreground, for their answer, up to 90 s, and ends with it
 
 - **Approved** (exit 0): the Soul is theirs and its client now runs in the background. The Soul joins the world,
   named, within seconds; you send nothing.
-- **Refused** (exit 1): nothing joined and nothing is running. `pair` again asks anew, with a new code.
+- **Declined or refused** (exit 1): nothing joined and nothing is running. If your user declined, do not ask again
+  unless they tell you to; otherwise `pair` again asks anew, with a new code.
 - **No answer yet** (exit 2): nothing is running. Once your user says they have answered, run `start` again: it waits
   for the same request.
 

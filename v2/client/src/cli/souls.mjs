@@ -246,7 +246,7 @@ export function pairingState(home) {
   try { lines = readFileSync(join(home, 'pairing.log'), 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)); } catch { return null; }
   const ask = lines.findLast((l) => l.step === 'approve'), last = lines.at(-1);
   if (!last) return null;
-  if (last.ok === false) return { ok: true, in_world: false, pairing: 'refused', code: last.code, say: `Not in the world: the pairing ended (${last.code}). Run pair again for a new link and code.` };
+  if (last.ok === false) return { ok: true, in_world: false, pairing: 'refused', code: last.code, say: last.code === 'declined' ? 'Not in the world: your user declined the pairing. Do not ask again unless they tell you to.' : `Not in the world: the pairing ended (${last.code}). Run pair again for a new link and code.` };
   if (last.soul) return { ok: true, in_world: false, pairing: 'approved', soul: last.soul, say: 'Approved: your Soul is arriving. Look again in a few seconds.' };
   return { ok: true, in_world: false, pairing: 'waiting', link: ask?.link, code: ask?.code,
     say: `Not in the world yet: waiting for your owner to approve. They open ${ask?.link ?? 'the link pair printed'} signed in and check the code ${ask?.code ?? ''}; the card is also on the world page. Once they have answered, \`node eden.mjs start\`.` };
