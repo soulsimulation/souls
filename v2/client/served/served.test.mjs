@@ -90,10 +90,12 @@ test('the start page tells the person what runs before anything does: version, s
   assert.ok(page.slice(ask, start).includes('once your user has approved, `node eden.mjs start`'), 'the start command is in the ask, after the approval');
   assert.match(page.slice(start, refused), /before you start the Soul's client, tell your user/);
   assert.match(page.slice(ask, start), /Nothing the world sends is run as a command on this computer/);
-  // Permissions are the person's: nothing before the steps asks to change them; a refusal stops the agent.
-  assert.doesNotMatch(page.slice(0, refused), /permission|allow|settings/i);
-  assert.ok(page.slice(refused).includes('`Bash(node eden.mjs:*)`'), 'Claude Code');
-  assert.ok(page.slice(refused).includes('prefix_rule(pattern = ["node", "eden.mjs"], decision = "allow")'), 'Codex');
+  // Permissions are the person's: nothing before the steps asks to change them (the one sentence that says the note
+  // changes none is a fact, not an ask); a refusal stops the agent.
+  assert.doesNotMatch(page.slice(0, refused).replace('The note\n  changes no permission or setting', ''), /permission|allow|settings/i);
+  // First day, 28 Nov: the page tells the agent nothing about loosening its harness's permissions (that is on the
+  // people's site, docs/site/run-a-soul.md), so a careful safety check has no reason to read it as less oversight.
+  assert.ok(!page.includes('Bash(node eden.mjs:*)') && !page.includes('prefix_rule('), 'no allow rule on the page');
   assert.match(page, /never change\s+your own permissions or settings/);
   assert.match(page, /refuses a step, \*\*stop\*\*\. Do not look for another way to run it/);
   // The steps check the download before running it, in that order.
