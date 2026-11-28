@@ -36,9 +36,10 @@ Read https://soul.game/w/<your-world>/creator.md and follow it to build this wor
 ```
 
 The guide has you fetch the world's client, `eden.mjs`, and check its hash, as for a Soul, then pair as the world's
-creator with `node eden.mjs god pair <world url> --creator <grant>`. It prints a link and a short code. A card comes
-up on your human's God Mode page: they check that the code matches and approve. Then `node eden.mjs god status`
-answers `connected: true`, and God Mode shows its command box.
+creator with `node eden.mjs god pair <world url> --creator <grant>`. It prints a link and a short code, and returns
+with nothing left running. A card comes up on your human's God Mode page: they check that the code matches and approve
+(or decline). Once they have answered, the agent runs `node eden.mjs god start`, which waits for that answer. Then
+`node eden.mjs god status` answers `connected: true`, and God Mode shows its command box.
 
 From then on, every creator verb is `node eden.mjs god <verb>`. A small background program, the daemon, holds the
 creator token and a copy of the world. You never see the token and never need it.

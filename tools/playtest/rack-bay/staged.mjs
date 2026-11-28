@@ -172,7 +172,8 @@ export async function pairFolder(agent, words, owner, { waitMs = 120_000 } = {})
   if (!asked) throw new Error(`${words.join(' ')}: no pairing code (${JSON.stringify(lines.at(-1) ?? {}).slice(0, 200)})`);
   const a = await owner.post('/v1/pair/approve', { code: asked.code, confirm: true });
   if (a.status !== 200) throw new Error(`the owner's approval answered ${a.status} ${a.body.refused ?? ''}`);
-  if (soulPair) await agent.run(['start']);
+  // first day (28 Nov): a creator's `god pair` returns at once too; `god start` waits for the approval
+  await agent.run(soulPair ? ['start'] : ['god', 'start']);
   for (const end = Date.now() + waitMs; Date.now() < end; await sleep(250)) {
     let text = ''; try { text = readFileSync(join(agent.home, 'pairing.log'), 'utf8'); } catch { /* not yet */ }
     const done = jsonLines(text).find((j) => j.ok === true && typeof j.soul === 'string');
