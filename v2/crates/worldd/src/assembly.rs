@@ -654,8 +654,9 @@ pub struct OnTrack<'a> {
 pub const FED_FROM: &str = "it would be fed with the crew's node at";
 
 /// What a put needs to feed its part over what it rests on (FOR-FABLE 6; the engine's, from the crew's carry and its
-/// ground's fixed geometry).
-pub struct Feed<'a> {
+/// ground's fixed geometry). Each check is given `T`, what it reads (the engine's tree as the put has it, so no copy
+/// of it is made for a put that is set in straight).
+pub struct Feed<'a, T> {
     /// How far on the plan a feed may slide its part, µm: its own length and a put's reach.
     pub most: i64,
     /// Half the part's length and how far beyond its middle its leading carrier stands, µm: for where it would be fed
@@ -663,11 +664,11 @@ pub struct Feed<'a> {
     pub half_length: i64,
     pub place: i64,
     /// Whether the part's node may go from one pose to another without meeting anything (`part.way-blocked`).
-    pub clear: &'a dyn Fn((Vec3, Quat), (Vec3, Quat)) -> R<()>,
+    pub clear: &'a dyn Fn(&T, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
     /// Whether the part, its node there, rests on a fixed part under it.
-    pub bears: &'a dyn Fn((Vec3, Quat)) -> bool,
+    pub bears: &'a dyn Fn(&T, (Vec3, Quat)) -> bool,
     /// Whether a carrier may walk the straight way beside the part: ground it stands on, through no part of the bay.
-    pub walk: &'a dyn Fn(Id, Vec3, Vec3) -> bool,
+    pub walk: &'a dyn Fn(&T, Id, Vec3, Vec3) -> bool,
 }
 
 /// A fed set-in, admitted: its turn (the node raised, and how long that takes), how long its slide takes, who walks
@@ -691,8 +692,14 @@ const FEED_COS: i128 = 966;
 /// height, then slid level. Each leg swept by `feed.clear`; every carrier reaches its hold through the rise; on the
 /// slide each stands within reach, or walks beside the part (`feed.walk`), or lets go where its reach ends, the part
 /// borne from then on (`feed.bears`) and another carrier holding it to the end. Else refused by name, saying why.
-pub fn fed(carriers: &[Carrier], from: (Vec3, Quat), to: (Vec3, Quat), feed: &Feed) -> R<Fed> {
-    let walkable = feed.walk;
+pub fn fed<T>(
+    t: &T,
+    carriers: &[Carrier],
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    feed: &Feed<T>,
+) -> R<Fed> {
+    let walkable = |body, a, b| (feed.walk)(t, body, a, b);
     let (dx, dz) = (to.0.x - from.0.x, to.0.z - from.0.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     if far > i128::from(feed.most) {
@@ -718,8 +725,8 @@ pub fn fed(carriers: &[Carrier], from: (Vec3, Quat), to: (Vec3, Quat), feed: &Fe
     let via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
     out_of_reach(carriers, from)?;
     out_of_reach(carriers, via)?;
-    (feed.clear)(from, via)?;
-    (feed.clear)(via, to)?;
+    (feed.clear)(t, from, via)?;
+    (feed.clear)(t, via, to)?;
     let rise = match (via.0.y - from.0.y).abs() {
         0 => 0,
         up => set_in_time(up),
@@ -753,7 +760,7 @@ pub fn fed(carriers: &[Carrier], from: (Vec3, Quat), to: (Vec3, Quat), feed: &Fe
             continue;
         }
         for j in k..=n {
-            if !(feed.bears)(at(j)?) {
+            if !(feed.bears)(t, at(j)?) {
                 let p = at(j)?.0;
                 return Err(refusal(
                     "part.feed-unborne",
@@ -787,7 +794,7 @@ pub fn fed(carriers: &[Carrier], from: (Vec3, Quat), to: (Vec3, Quat), feed: &Fe
 /// `to` then, at height `y` as it is carried): from either end, every [`ADMIT_STEP`] out to `feed.most`, the first
 /// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
 /// the crew's front is toward the slot there.
-pub fn fed_from(to: (Vec3, Quat), y: i64, feed: &Feed) -> Option<(Vec3, bool)> {
+pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
     let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
     let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
         .isqrt()
@@ -799,7 +806,7 @@ pub fn fed_from(to: (Vec3, Quat), y: i64, feed: &Feed) -> Option<(Vec3, bool)> {
             let k = |v: i64| (side * i128::from(v) * i128::from(d) / l) as i64;
             let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
             let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
-            if (feed.clear)((p, to.1), via).is_ok() && (feed.clear)(via, to).is_ok() {
+            if (feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok() {
                 // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
                 return Some((p, side < 0));
             }
@@ -1390,7 +1397,7 @@ impl Assembly {
         apart: i64,
         carriers: &[Carrier],
         walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
-        feed: Option<&Feed>,
+        feed: Option<&Feed<Tree>>,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
         let part = *self
             .held
@@ -1502,7 +1509,7 @@ impl Assembly {
         let mut feeding = None;
         let mut walks = match (straight, feed.filter(|_| rests)) {
             (Ok(w), _) => w,
-            (Err(mut r), Some(feed)) => match fed(carriers, from, end, feed) {
+            (Err(mut r), Some(feed)) => match fed(&*tree, carriers, from, end, feed) {
                 Ok(f) => {
                     let w = f.walks.clone();
                     feeding = Some(f);
@@ -1523,7 +1530,7 @@ impl Assembly {
                         return Err(r);
                     }
                     // Where it would work comes first: a refusal's detail is cut short where it is long.
-                    let whence = match fed_from(end, from.0.y, feed) {
+                    let whence = match fed_from(&*tree, end, from.0.y, feed) {
                         Some((p, front)) => format!(
                             "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
                             p.x / 1000,
@@ -1986,9 +1993,9 @@ mod tests {
         let to = (Vec3::new(0, 1_946_000, 0), Quat::IDENTITY);
         let crew = [c(1, 3_282_000, 732_000), c(2, 1_118_000, -732_000)];
         // Ground east of the bay only; the part rests on the beam once its west end is over it (x = 0.6 m).
-        let ground = |_: Id, _: Vec3, b: Vec3| b.x > 900_000;
-        let clear = |_: (Vec3, Quat), _: (Vec3, Quat)| Ok(());
-        let borne = |(p, _): (Vec3, Quat)| p.x - 914_000 < 600_000 && p.y == 1_946_000;
+        let ground = |_: &(), _: Id, _: Vec3, b: Vec3| b.x > 900_000;
+        let clear = |_: &(), _: (Vec3, Quat), _: (Vec3, Quat)| Ok(());
+        let borne = |_: &(), (p, _): (Vec3, Quat)| p.x - 914_000 < 600_000 && p.y == 1_946_000;
         let feed = Feed {
             most: 2_829_000,
             half_length: 914_000,
@@ -1997,7 +2004,7 @@ mod tests {
             bears: &borne,
             walk: &ground,
         };
-        let f = fed(&crew, from, to, &feed).expect("fed");
+        let f = fed(&(), &crew, from, to, &feed).expect("fed");
         assert_eq!(f.via, (Vec3::new(2_200_000, 1_946_000, 0), Quat::IDENTITY));
         assert_eq!((f.rise, f.slide), (2_250_000, 5_500_000));
         assert_eq!(f.walks.iter().map(|w| w.body).collect::<Vec<_>>(), [id(1)]);
@@ -2011,68 +2018,72 @@ mod tests {
         assert!((1_100_000..1_160_000).contains(&there.x), "{there:?}");
         // Nothing under it where the carrier by the bay would let go.
         let bare = Feed {
-            bears: &|_| false,
+            bears: &|_, _| false,
             ..Feed { ..feed }
         };
-        let r = fed(&crew, from, to, &bare).expect_err("unborne");
+        let r = fed(&(), &crew, from, to, &bare).expect_err("unborne");
         assert_eq!(r.name, "part.feed-unborne");
         assert!(r.detail.contains(&show(id(2))), "{}", r.detail);
         // Nobody behind it: both by the bay.
         let nowhere = Feed {
-            walk: &|_, _, _| false,
+            walk: &|_, _, _, _| false,
             ..Feed { ..feed }
         };
-        let r = fed(&crew, from, to, &nowhere).expect_err("unheld");
+        let r = fed(&(), &crew, from, to, &nowhere).expect_err("unheld");
         assert_eq!(
             r.name, "part.feed-unborne",
             "the one behind would let go off the beam"
         );
         // Both would let go where the part rests, and nobody would hold it to its slot.
         let unheld = Feed {
-            walk: &|_, _, _| false,
-            bears: &|_| true,
+            walk: &|_, _, _, _| false,
+            bears: &|_, _| true,
             ..Feed { ..feed }
         };
         assert_eq!(
-            fed(&crew, from, to, &unheld).map_err(|r| r.name).err(),
+            fed(&(), &crew, from, to, &unheld).map_err(|r| r.name).err(),
             Some("part.feed-unheld")
         );
         // The way blocked: the sweep's refusal is the feed's.
         let shut = Feed {
-            clear: &|_, _| Err(refusal("part.way-blocked", "a post")),
+            clear: &|_, _, _| Err(refusal("part.way-blocked", "a post")),
             ..Feed { ..feed }
         };
         assert_eq!(
-            fed(&crew, from, to, &shut).map_err(|r| r.name).err(),
+            fed(&(), &crew, from, to, &shut).map_err(|r| r.name).err(),
             Some("part.way-blocked")
         );
         // Too far to slide, and held across its slot's line.
         let far = (Vec3::new(3_000_000, HEIGHT, 0), Quat::IDENTITY);
         let far_crew = [c(1, 4_082_000, 732_000), c(2, 1_918_000, -732_000)];
         assert_eq!(
-            fed(&far_crew, far, to, &feed).map_err(|r| r.name).err(),
+            fed(&(), &far_crew, far, to, &feed)
+                .map_err(|r| r.name)
+                .err(),
             Some("part.out-of-reach")
         );
         let across = (to.0, Quat::from_yaw_mdeg(90_000).unwrap());
         assert_eq!(
-            fed(&crew, from, across, &feed).map_err(|r| r.name).err(),
+            fed(&(), &crew, from, across, &feed)
+                .map_err(|r| r.name)
+                .err(),
             Some("part.feed-turned")
         );
         // Where from: on the line of its length, its leading carrier 0.2 m clear of its end; with the east side shut,
         // from the west, the crew's front toward the slot.
         assert_eq!(
-            fed_from(to, HEIGHT, &feed),
+            fed_from(&(), to, HEIGHT, &feed),
             Some((Vec3::new(2_196_000, HEIGHT, 0), false))
         );
         let west = Feed {
-            clear: &|a, _| match a.0.x > 0 {
+            clear: &|_, a, _| match a.0.x > 0 {
                 true => Err(refusal("part.way-blocked", "a stair")),
                 false => Ok(()),
             },
             ..Feed { ..feed }
         };
         assert_eq!(
-            fed_from(to, HEIGHT, &west),
+            fed_from(&(), to, HEIGHT, &west),
             Some((Vec3::new(-2_196_000, HEIGHT, 0), true))
         );
     }

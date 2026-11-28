@@ -1514,26 +1514,27 @@ impl Engine {
                     let load = carry.load;
                     let floor = from.0.y - load.carried;
                     let fixed = std::cell::OnceCell::new();
-                    let swept = tree.frozen();
                     let loads = &self.loads;
-                    let geometry = || {
-                        fixed.get_or_init(|| bay_fixed(&swept, loads, ground, to, activity, floor))
+                    let geometry = |t: &Tree| {
+                        fixed.get_or_init(|| bay_fixed(t, loads, ground, to, activity, floor))
                     };
-                    let clear = |a: (Vec3, replica::pose::Quat), b: (Vec3, replica::pose::Quat)| {
-                        match geometry() {
+                    let clear = |t: &Tree,
+                                 a: (Vec3, replica::pose::Quat),
+                                 b: (Vec3, replica::pose::Quat)| {
+                        match geometry(t) {
                             Some(fx) => sim::activity::carry::node_way(fx, &load, floor, a, b),
                             None => Err(refusal("carry-geometry", show(ground))),
                         }
                     };
-                    let bears = |at: (Vec3, replica::pose::Quat)| {
-                        geometry().as_ref().is_some_and(|fx| {
+                    let bears = |t: &Tree, at: (Vec3, replica::pose::Quat)| {
+                        geometry(t).as_ref().is_some_and(|fx| {
                             sim::activity::carry::node_bears(fx, &load, floor, at).unwrap_or(false)
                         })
                     };
                     // A carrier walks beside a fed part over ground, and through no part of the bay at a body's height.
-                    let walk = |body: Id, a: Vec3, b: Vec3| {
+                    let walk = |t: &Tree, body: Id, a: Vec3, b: Vec3| {
                         walkable(body, a, b)
-                            && geometry().as_ref().is_some_and(|fx| {
+                            && geometry(t).as_ref().is_some_and(|fx| {
                                 let r = sim::ground::HUMAN_RADIUS * 1000;
                                 let n = (apart(a, b) / WALK_STEP).max(1);
                                 (0..=n).all(|k| {
