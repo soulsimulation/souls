@@ -53,6 +53,8 @@ export const TUNING = {
   wait: 1.5,
   /** A better successor takes over only by this much score, held for `steady` seconds, from a shot this old. */
   margin: 0.04, steady: 0.9, age: 4,
+  /** Behind the subject: more than `back` off its front, for `behind` seconds. */
+  back: 120 * DEG, behind: 4,
   /** Ease: within this bearing and share of the distance, at the same height. Re-plan: within this bearing. */
   ease: 35 * DEG, easeDist: 0.25, replan: 100 * DEG,
   /** Cuts (§4.8): seconds apart, most in a minute, least change of bearing. */
@@ -156,6 +158,7 @@ export class FollowPlanner {
   private decideAt = -Infinity; private since = 0; private failAt = Infinity;
   private threatened: number | null = null; private waiting = false;
   private betterSince: number | null = null;
+  private behindSince: number | null = null;
   private cuts: number[] = [];
   private unconfirmed = 0;
   private distrust: Distrust[] = [];
@@ -166,7 +169,7 @@ export class FollowPlanner {
 
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
-    this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.unconfirmed = 0; this.distrust = [];
+    this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = [];
   }
 
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
@@ -311,11 +314,22 @@ export class FollowPlanner {
     }
     // a clearly better shot, for long enough, from a shot that has had its time. Here nearness only breaks ties: what
     // counts is the shot itself, so a camera left behind its subject's back comes round in its own time.
+    // A view from behind is for a moment (§4.4: trail, sparingly): once the camera has been behind its subject for
+    // `behind` seconds, any shot that shows more of the face is better enough, and where no move leads to one (a
+    // corridor: the way round is through the walls) a cut does.
+    const off = (c: Shot) => Math.abs(wrap(Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0]) - s.front));
+    const behind = Math.abs(wrap(bearing - s.front)) > T.back;
+    this.behindSince = behind ? this.behindSince ?? t : null;
+    const tired = behind && t - this.behindSince! >= T.behind, margin = tired ? 0.01 : T.margin;
     let better: { shot: Shot; v: Verdict } | null = null;
-    for (const c of reach) if (c.v.quality > cur.quality + T.margin && (!better || c.v.quality + 0.15 * c.v.parts.near > better.v.quality + 0.15 * better.v.parts.near)) better = c;
+    for (const c of reach) if (c.v.quality > cur.quality + margin && (!tired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.15 * c.v.parts.near > better.v.quality + 0.15 * better.v.parts.near)) better = c;
+    if (!better && tired && this.mayCut(t)) {
+      const cut = this.confirmed(t, s, list, (c) => c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= cur.lasts);
+      if (cut) return this.take(t, cut.shot, 'cut');
+    }
     if (!better) { this.betterSince = null; return; }
     this.betterSince ??= t;
-    if (t - this.betterSince >= T.steady && t - this.since >= T.age) {
+    if (t - this.betterSince >= T.steady && t - this.since >= (tired ? 2 : T.age)) {
       const c = this.confirmed(t, s, [better]);
       if (c) this.take(t, c.shot, 'better');
     }
