@@ -2227,19 +2227,24 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
     assert_eq!((blocked.kind, blocked.reason.as_str()), (2, "edit.in-use"));
     let rose = send_ended(&mut soul, ask(2, "eden:rise", None)).await;
     assert_eq!(rose.kind, 1, "the Soul rises: {rose:?}");
-    // P4d: the rise's move ends 0.3 s before its step off lands (`sim::slots::STEP_OFF`, 0.6 s from contact); a body
-    // the world still carries is in use (`edit.body-stale`), so the removal waits for the landing.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // P4d: the rise's move ends 0.3 s before its step off lands (`sim::slots::STEP_OFF`, 0.6 s from contact), and a
+    // body the world still carries is in use (`edit.body-stale`). A walk asked now waits for the landing, so its
+    // receipt is the world's word that the body stands on the floor again: the removal follows it.
+    let landed = send_ended(&mut soul, ask(3, "eden:walk", Some(chair))).await;
+    assert_eq!(
+        landed.kind, 1,
+        "stood on the floor, the Soul walks: {landed:?}"
+    );
     let (removed, _) = send(
         &mut creator,
-        edit_intent(&w, actor, 4, rose.version, remove()),
+        edit_intent(&w, actor, 4, landed.version, remove()),
     )
     .await;
     assert_eq!(
         removed.kind, 1,
         "unoccupied seat removal commits: {removed:?}"
     );
-    let gone = send_ended(&mut soul, ask(3, "eden:sit", Some(chair))).await;
+    let gone = send_ended(&mut soul, ask(4, "eden:sit", Some(chair))).await;
     assert_eq!(gone.kind, 2, "a retired seat cannot take a body: {gone:?}");
     println!(
         "G1f occupied removal: {}; rise receipt {:?}; removal receipt {:?}; retired seat: {}",
