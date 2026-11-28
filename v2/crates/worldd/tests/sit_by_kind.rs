@@ -979,7 +979,7 @@ fn a_list_whose_head_is_not_a_sit_is_read_as_before() {
     let (world, store, initial, path, mut clients) = served("ranked-walk-head", false);
     ranked(
         &mut clients[0],
-        "souls:walk",
+        "eden:walk",
         &[Seat::Named(id(131)), Seat::Kind(CHAIR)],
     );
     let answer = clients[0].answer();
