@@ -83,15 +83,18 @@ export function drawTile(tx: number, tz: number, items: readonly Item[], terrain
   }
   for (const it of items) {
     if (it.t === 'box') {
-      // conservative: a cell is in the box when it overlaps it along the box's own axes
+      // a cell is in the box when its centre is; a box thinner than a cell is widened to a cell's projected width
+      // along that axis, so a thin wall stays a closed line of cells a ray cannot slip through (growing every box
+      // instead made the map block 0.3 m short of every wall: measured in Eden, #5346)
       const c = Math.cos(it.yaw), s = Math.sin(it.yaw), grow = (CELL / 2) * (Math.abs(c) + Math.abs(s));
+      const hu = it.hx > grow ? it.hx : grow, hv = it.hz > grow ? it.hz : grow;
       const [i0, j0, i1, j1] = cellRange(...boundsOf(it));
       const lift = it.rel ? terrainAt(terrain, it.x, it.z) : 0, y0 = it.y0 + lift, y1 = it.y1 + lift;
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const px = ox + (i + 0.5) * CELL - it.x, pz = oz + (j + 0.5) * CELL - it.z;
         // the point in the box's frame (three's yaw: x' = x cos + z sin, z' = -x sin + z cos turns local to world)
         const u = px * c - pz * s, v = px * s + pz * c;
-        if (Math.abs(u) > it.hx + grow || Math.abs(v) > it.hz + grow) continue;
+        if (Math.abs(u) > hu || Math.abs(v) > hv) continue;
         const k = j * N + i;
         any[k] = 1;
         if (y0 < lo[k]) lo[k] = y0;
