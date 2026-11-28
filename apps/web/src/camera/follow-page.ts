@@ -105,7 +105,7 @@ export class NewFollow {
   pose: Pose | null = null;
   private readonly visibility = new WorldRenderedVisibility();
   private roots: readonly THREE.Object3D[] = [];
-  private prepared = false;
+  private preparedAt = -Infinity; private preparedRoots = -1;
   private t = 0;
   private live = false;
   private id = '';
@@ -115,7 +115,8 @@ export class NewFollow {
   constructor() {
     this.planner = new FollowPlanner(this.world.space.map, (ax, ay, az, bx, by, bz) => {
       try {
-        if (!this.prepared) { this.visibility.prepare(this.roots); this.prepared = true; }
+        // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
+        if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; }
         return this.visibility.reach([ax, ay, az], [bx, by, bz]) === Infinity;
       } catch { return true; }
     });
@@ -166,7 +167,7 @@ export class NewFollow {
   frame(f: FollowFrame): boolean {
     const input = this.subject(f);
     if (!input) { this.release(); return false; }
-    this.roots = f.roots; this.prepared = false;
+    this.roots = f.roots;
     this.t += f.step; this.live = true;
     const eye = f.camera.position, look = f.target;
     this.id = f.id;
