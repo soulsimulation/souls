@@ -543,10 +543,15 @@ impl Seat {
 
 /// `eden:sit` on each of `ranks` in order: the first the head, the rest its fallbacks.
 fn sit_ranked(c: &mut Client, ranks: &[Seat]) {
+    ranked(c, "eden:sit", ranks);
+}
+
+/// `head` on the first of `ranks`, then `eden:sit` on each of the rest, its fallbacks.
+fn ranked(c: &mut Client, head: &str, ranks: &[Seat]) {
     c.2 += 1;
     let i = Intent {
         actor: Actor::Soul(c.1),
-        verb: name("eden:sit"),
+        verb: name(head),
         target: Some(ranks[0].target()),
         parameters: BTreeMap::new(),
         sequence: c.2,
@@ -966,3 +971,24 @@ fn none_free_at_any_rank_is_named() {
     stool_sat.expect("the world keeps running");
     assert_eq!(parent(&r, w1()), (Some(stool().0), Some(1)));
 }
+
+/// A list whose head is not a sit (here a walk to chair 131) with a sit by kind as its fallback is read as before
+/// (the moves' reader, which refuses a fallback unlike its head), never as a sit list: the Soul does not sit.
+#[test]
+fn a_list_whose_head_is_not_a_sit_is_read_as_before() {
+    let (world, store, initial, path, mut clients) = served("ranked-walk-head", false);
+    ranked(
+        &mut clients[0],
+        "souls:walk",
+        &[Seat::Named(id(131)), Seat::Kind(CHAIR)],
+    );
+    let answer = clients[0].answer();
+    let detail = clients[0].detail();
+    let r = replayed(&store, &initial);
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    println!("ranked, a walk head: {answer:?} {detail:?}");
+    assert_eq!(answer, Err(WALK_HEAD_REFUSED.to_owned()));
+    assert_eq!(parent(&r, w1()), (Some(ground()), None), "still standing");
+}
+const WALK_HEAD_REFUSED: &str = "TBD";

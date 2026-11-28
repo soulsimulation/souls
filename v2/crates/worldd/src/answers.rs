@@ -2156,9 +2156,10 @@ enum Rank {
 }
 
 /// A sit by kind (#3178) at any rank: a sit (`eden:sit`) aimed at I5's free-slot selector (selector 1, any free slot
-/// of a kind in a node), as the head or a fallback. `None` when no rank is one, else every rank in order, the head
-/// first: a selector, or a form on a node as [`act_of`] reads it; or the first rank's refusal by name
-/// (`selector-not-a-record`, ..., `intent.not-a-form-on-a-node`).
+/// of a kind in a node), as the head or a fallback of a sit. `None` when no rank is one, or the head is not a sit (a
+/// walk, an engine act, another form: read as before), else every rank in order, the head first: a selector, or a
+/// form on a node as [`act_of`] reads it; or the first rank's refusal by name (`selector-not-a-record`, ...,
+/// `intent.not-a-form-on-a-node`). A selector's seat is then bound for the head's own sit form.
 fn kind_sit(intent: &Intent) -> Option<Result<Vec<Rank>, &'static str>> {
     let ranks = std::iter::once((&intent.verb, &intent.target))
         .chain(intent.fallbacks.iter().map(|f| (&f.verb, &f.target)));
@@ -2169,7 +2170,8 @@ fn kind_sit(intent: &Intent) -> Option<Result<Vec<Rank>, &'static str>> {
         }
         _ => None,
     };
-    if !ranks.clone().any(|(v, t)| kind(v, t).is_some()) {
+    let sits = matches!(intent.verb.as_str().split_once(':'), Some((ns, "sit")) if ns != "souls");
+    if !sits || !ranks.clone().any(|(v, t)| kind(v, t).is_some()) {
         return None;
     }
     Some(
