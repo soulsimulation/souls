@@ -910,6 +910,7 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
         acts.join(
             &mut tree,
             &mut mint,
+            &mut c,
             ask(k, 2_000),
             bodies[k],
             act,

@@ -557,20 +557,8 @@ impl Activities {
             .role_link(tree, mint, &o.kind, o.place, &me)?
             .into_iter()
             .collect();
-        let driver = match l.node.state {
-            State::Started => {
-                if let Some(other) = self.holds_of(&o.kind).get(&body) {
-                    return refuse(
-                        "body-in-activity",
-                        format!("{} is held by {}", show(body), show(*other)),
-                    );
-                }
-                let role = k.role(&me.role).expect("the joiner's role");
-                Some(c.claim(body, &super::shape_of(k, role, l.bound))?)
-            }
-            State::Proposed => None,
-        };
         let mut node = l.node.clone();
+        let driver = self.claim_joiner(c, offer, body, &me.role)?;
         node.members.push(me);
         let mut changes = vec![
             Change::Link {
@@ -620,16 +608,9 @@ impl Activities {
         }
         if let Some(l) = self.live.get_mut(&offer) {
             l.node = node;
-            if let Some(d) = driver {
-                l.drivers.insert(body, d);
-                self.hold(&o.kind, body, offer);
-            }
         }
         // 0.135 G3: one who joins a started activity takes its place too; #423: its members face their new middle.
-        if driver.is_some() {
-            self.mark_places(offer, Some(body));
-            self.to_face.push(offer);
-        }
+        self.seat_joiner(offer, body, driver);
         if let Some(open) = self.offers.open.get_mut(&offer) {
             open.answered.insert(body);
         }

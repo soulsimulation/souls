@@ -55,6 +55,9 @@ pub const F_MEMBERS: u64 = 4;
 /// reader takes these rows from an activity's node only, never as field 15 of any node.
 pub const F_RIDES: u64 = 15;
 
+/// A join's place that takes any free place (#5372): the first role, in the kind's order, with a place left.
+pub const ANY: &str = "any";
+
 /// The longest leave a kind may state, µs: ten seconds. A leave is bounded, so nobody is held.
 pub const LEAVE_MOST: Micros = 10_000_000;
 
@@ -285,6 +288,26 @@ impl ActivityKind {
 
     pub fn role(&self, name: &Name) -> Option<&Role> {
         self.roles.iter().find(|r| r.name == *name)
+    }
+
+    /// The role a join names as its place (#5372): by its full name, or by its name after the namespace (`front` for
+    /// `mars:front`).
+    pub fn role_named(&self, place: &str) -> Option<&Role> {
+        self.roles.iter().find(|r| {
+            let full = r.name.as_str();
+            full == place || full.split_once(':').is_some_and(|(_, short)| short == place)
+        })
+    }
+
+    /// How many members `role` takes in one activity, its places (#5372): its link's `most` on the entry (a carry's
+    /// sides four, a dance's others seven); a crew's several role (a kind of three roles that takes more than three,
+    /// 0.135 C5) with no link, what the other two leave of the kind's `most`; else one.
+    pub fn places(&self, role: &Role) -> usize {
+        if let Some(most) = role.link.as_ref().and_then(|l| l.most) {
+            return usize::try_from(most).unwrap_or(usize::MAX).max(1);
+        }
+        let several = self.roles.len() == 3 && self.most > 3 && self.roles[2].name == role.name;
+        if several { self.most - 2 } else { 1 }
     }
 
     /// The claim role `role` makes on its body, as a skill's shape (T9 rule 3): it blocks and gives way to nothing.

@@ -330,7 +330,7 @@ impl World {
             let ask = self.ask(who, at);
             let body = self.bodies[who];
             self.acts
-                .join(&mut self.tree, &mut self.mint, ask, body, act, &n(role), 1)
+                .join(&mut self.tree, &mut self.mint, &mut self.c, ask, body, act, &n(role), 1)
                 .expect("joined");
         }
         let ask = self.ask(a, at);
@@ -429,7 +429,7 @@ fn a1_two_souls_propose_join_start_and_leave_each_step_theirs() {
     let j0 = w.ask(0, 2_000);
     let l0 = w
         .acts
-        .join(&mut w.tree, &mut w.mint, j0, b0, act, &n("test:first"), 1)
+        .join(&mut w.tree, &mut w.mint, &mut w.c, j0, b0, act, &n("test:first"), 1)
         .expect("joined");
     let stale = w.ask(1, 2_500);
     assert_eq!(
@@ -437,6 +437,7 @@ fn a1_two_souls_propose_join_start_and_leave_each_step_theirs() {
             .join(
                 &mut w.tree,
                 &mut w.mint,
+                &mut w.c,
                 stale,
                 b1,
                 act,
@@ -458,13 +459,13 @@ fn a1_two_souls_propose_join_start_and_leave_each_step_theirs() {
     let j1 = w.ask(1, 3_000);
     let l1 = w
         .acts
-        .join(&mut w.tree, &mut w.mint, j1, b1, act, &n("test:second"), 1)
+        .join(&mut w.tree, &mut w.mint, &mut w.c, j1, b1, act, &n("test:second"), 1)
         .expect("joined");
     // A resent join (the same intent) makes no second membership and writes nothing.
     let written = w.acts.stream.len();
     let again = w
         .acts
-        .join(&mut w.tree, &mut w.mint, j1, b1, act, &n("test:second"), 1)
+        .join(&mut w.tree, &mut w.mint, &mut w.c, j1, b1, act, &n("test:second"), 1)
         .expect("answered");
     assert_eq!((again, w.acts.stream.len()), (l1, written));
     assert_eq!(w.memberships(b0), vec![(l0, act)]);
@@ -489,7 +490,7 @@ fn a1_two_souls_propose_join_start_and_leave_each_step_theirs() {
         let ask = w.ask(who, 4_600);
         let body = w.bodies[who];
         w.acts
-            .join(&mut w.tree, &mut w.mint, ask, body, second, &n(role), 1)
+            .join(&mut w.tree, &mut w.mint, &mut w.c, ask, body, second, &n(role), 1)
             .expect("joined");
     }
     let ask = w.ask(2, 4_700);
@@ -553,6 +554,7 @@ fn a2_a_thousand_moves_at_a_body_outside_the_actors_activity_change_nothing() {
         .join(
             &mut w.tree,
             &mut w.mint,
+            &mut w.c,
             ask,
             b4,
             proposed,
@@ -810,5 +812,6 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
 mod call;
 mod give;
 mod offers;
+mod places;
 mod roles;
 mod together;
