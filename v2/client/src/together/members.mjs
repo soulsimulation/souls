@@ -9,7 +9,7 @@
 // "why":"partner-left"}`.
 
 import { touchOf } from './together.mjs';
-import { isCrew } from '../carry/carry.mjs';
+import { crewNeeds, isCrew } from '../carry/carry.mjs';
 import { decode, idText } from '../brief/copy.mjs';
 
 /** The member events, by name: what each means for a member. */
@@ -160,18 +160,23 @@ export function activityCard(rows, row, mine) {
 
 /**
  * `inspect` of a thing whose entry has slots for things (a rack bay): each slot, what fills it (by name and id) or
- * what it takes, and how many are left to fill. `slotOf(id)`: a node's slot number (from 1, as the entry lists them).
- * Null for a thing with no such slots.
+ * what it takes and how many carry that (`crewNeeds` of the part's entry, as the world reads it), and how many are
+ * left to fill; with every slot filled, `status: "built"`. `slotOf(id)`: a node's slot number (from 1, as the entry
+ * lists them); `entryOf(kind)`: a kind's entry on this machine (none: its hands are not said). Null for a thing with
+ * no such slots.
  */
-export function slotsCard(rows, row, entry, slotOf) {
+export function slotsCard(rows, row, entry, slotOf, entryOf = () => null) {
   const names = Object.keys(entry?.slots ?? {});
   if (!names.some((n) => entry.slots[n]?.admits === 'thing')) return null;
   const inside = [...rows.values()].filter((r) => r.parent === row.id);
   const slots = names.map((name, k) => {
     const s = entry.slots[name], held = inside.filter((r) => slotOf(r.id) === k + 1);
+    if (held.length) return { slot: name, holds: held.map((h) => `${h.name} (${h.id})`).join(', ') };
     const takes = (s.kinds ?? []).map((kd) => local(kd).replace(/_/g, ' '));
-    return { slot: name, ...(held.length ? { holds: held.map((h) => `${h.name} (${h.id})`).join(', ') } : { empty: true, ...(takes.length ? { takes: takes.join(' or ') } : {}) }) };
+    const hands = [...new Set((s.kinds ?? []).map((kd) => entryOf(kd)).filter(Boolean).map(crewNeeds))];
+    return { slot: name, empty: true, ...(takes.length ? { takes: takes.join(' or ') } : {}), ...(hands.length ? { hands: hands.length === 1 ? hands[0] : hands.join(' or ') } : {}) };
   });
   const left = slots.filter((s) => s.empty);
-  return { slots, built: `${slots.length - left.length} of ${slots.length} slots filled`, ...(left.length ? { left: left.map((s) => `${s.slot}${s.takes ? `: a ${s.takes}` : ''}`) } : {}) };
+  const line = (s) => `${s.slot}${s.takes ? `: a ${s.takes}` : ''}${s.hands ? `, ${s.hands} hands` : ''}`;
+  return { slots, built: `${slots.length - left.length} of ${slots.length} slots filled`, ...(left.length ? { left: left.map(line) } : { status: 'built' }) };
 }
