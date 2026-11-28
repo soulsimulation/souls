@@ -1,8 +1,10 @@
 // The camera reel's shared parts (camera tranche C02, #5342): the catalogue, camera variants, the scene's words,
-// tick alignment of several takes of one live world, and the ffmpeg graphs. run.mjs, montage.mjs and sheet.mjs use them.
+// tick alignment of several takes of one live world (per frame from the camera log, and the older single offset), and
+// the ffmpeg graphs. run.mjs, montage.mjs and sheet.mjs use them.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { labelGraph, stillInput } from './labels.mjs';
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 export const CATALOGUE = join(HERE, 'catalogue.json');
@@ -132,25 +134,108 @@ export function alignTakes(takes, { startEpochMs, lengthS }) {
   };
 }
 
+// ---- Per-frame alignment (the camera log's drawn ticks) ------------------------------------------------------------
+
+/** A page's drawn frames from its camera log (take.mjs): [[epochMs, tick]…] in drawn order. */
+export function logRows(camLog) {
+  const it = camLog.frame.indexOf('t'), ik = camLog.frame.indexOf('tick');
+  if (it < 0 || ik < 0 || !Number.isFinite(camLog.origin_ms)) throw Error('the camera log has no t, tick or origin_ms');
+  return camLog.rows.map((r) => [camLog.origin_ms + r[it], r[ik]]).filter(([, k]) => k > 0);
+}
+
+/** The tick a page showed at epoch ms `at`: the last drawn frame's at or before it (null before its first). */
+function shownTick(rows, at) {
+  let lo = 0, hi = rows.length - 1, k = null;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (rows[m][0] <= at) { k = rows[m][1]; lo = m + 1; } else hi = m - 1; }
+  return k;
+}
+
+/** Aligns takes of one world frame by frame on the tick each captured frame showed. `takes`: [{name, frames: [{f, at}]
+ *  (take.mjs, capture epoch ms), rows: [[epochMs, tick]…] (logRows)}]; the scene starts at epoch `startEpochMs` and
+ *  lasts `lengthS`. Each captured frame shows the page's last drawn frame, so its world time is (that frame's tick −
+ *  the start tick) × 50 ms; each output frame (`fps` a second) of each take is the last captured frame whose world time
+ *  is at or before it (half a frame's grace), so every take shows the same world moment and a page that stalls holds
+ *  its last frame. Residual: at each output frame, how far the world time each take shows is from the first take's.
+ *  → {startTick, lengthS, takes: [{name, pick: [frame file per output frame], stallS, captured}], residual} */
+export function alignFrames(takes, { startEpochMs, lengthS, fps = 25 }) {
+  const r3 = (x) => +x.toFixed(3);
+  const startTick = Math.max(shownTick(takes[0].rows, startEpochMs) ?? -Infinity, ...takes.map((t) => t.rows[0]?.[1] ?? Infinity));
+  if (!Number.isFinite(startTick)) throw Error(`a take's camera log has no frames: ${takes.filter((t) => !t.rows.length).map((t) => t.name).join(', ')}`);
+  const timed = takes.map((t) => {
+    let top = -Infinity;   // a page never shows the world going back
+    const list = t.frames.map((x) => { const k = shownTick(t.rows, x.at); if (k !== null) top = Math.max(top, (k - startTick) * TICK_S); return { ...x, w: k === null ? null : top }; }).filter((x) => x.w !== null);
+    if (!list.length) throw Error(`the ${t.name} take captured no frame the camera log covers`);
+    return list;
+  });
+  lengthS = Math.min(lengthS, ...timed.map((l) => l.at(-1).w));
+  if (!(lengthS > 0)) throw Error('a take ends before the scene starts');
+  const slots = Math.floor(lengthS * fps), half = 0.5 / fps;
+  const out = timed.map((list, ti) => {
+    const pick = [], shown = [];
+    let i = 0;
+    for (let k = 0; k < slots; k++) {
+      while (i + 1 < list.length && list[i + 1].w <= k / fps + half) i++;
+      pick.push(list[i].f); shown.push(list[i].w);
+    }
+    let stall = 0;
+    const rows = takes[ti].rows;
+    for (let r = 1; r < rows.length; r++) if (rows[r][1] >= startTick && rows[r][1] <= startTick + lengthS / TICK_S) stall = Math.max(stall, (rows[r][0] - rows[r - 1][0]) / 1000);
+    return { name: takes[ti].name, pick, shown, stallS: r3(stall), captured: list.length };
+  });
+  const diffs = [];
+  for (let i = 1; i < out.length; i++) out[i].shown.forEach((w, k) => diffs.push(Math.abs(w - out[0].shown[k])));
+  const lag = out.flatMap((t) => t.shown.map((w, k) => Math.abs(w - k / fps))).sort((a, b) => a - b);
+  diffs.sort((a, b) => a - b);
+  const stats = (d) => (d.length ? { maxS: r3(d.at(-1)), p95S: r3(d[Math.floor(d.length * 0.95)] ?? d.at(-1)), meanS: r3(d.reduce((a, b) => a + b, 0) / d.length), samples: d.length } : null);
+  return {
+    startTick: +startTick.toFixed(2), lengthS: r3(slots / fps),
+    takes: out.map(({ shown: _s, ...t }) => t),
+    residual: stats(diffs),
+    behindWorld: stats(lag),
+  };
+}
+
+/** An ffconcat list showing `files` (in `dir`) one output frame each, at `fps`. */
+export function pickList(files, fps = 25) {
+  const lines = ['ffconcat version 1.0'];
+  for (const f of files) lines.push(`file '${f}'`, `duration ${(1 / fps).toFixed(6)}`);
+  if (files.length) lines.push(`file '${files.at(-1)}'`);   // the demuxer reads the last duration only with a following file
+  return lines.join('\n') + '\n';
+}
+
 // ---- ffmpeg -------------------------------------------------------------------------------------------------------
 
 const ENC = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-movflags', '+faststart', '-an'];
+const ENC_FAST = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-crf', '17', '-an'];
 
-/** One take cut to its aligned span. */
-export const trimArgs = (src, { startSec, durationSec }, out) => ['-y', '-loglevel', 'error', '-i', src,
-  '-filter_complex', `[0:v]trim=start=${startSec}:duration=${durationSec},setpts=PTS-STARTPTS,fps=25[v]`, '-map', '[v]', ...ENC, out];
+/** One take's picked frames (an ffconcat list, pickList) as a clip at 25 frames a second (encoded fast: the side-by-side
+ *  and the sheets are made from it). */
+export const pickArgs = (list, out) => ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list,
+  '-vf', 'fps=25,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1', ...ENC_FAST, out];
 
-/** Aligned takes of one scene side by side, in the order given (left to right). */
-export const sideArgs = (files, out) => ['-y', '-loglevel', 'error', ...files.flatMap((f) => ['-i', f]),
-  '-filter_complex', `${files.map((_, i) => `[${i}:v]setsar=1[v${i}]`).join(';')};${files.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${files.length}:shortest=1[v]`,
-  '-map', '[v]', ...ENC, out];
+/** Aligned takes of one scene side by side, in the order given (left to right), each with its variant's chip at the
+ *  top left and the scene's timecode at the bottom left (labels.mjs: `chips` one image per take, `glyphs` the strip,
+ *  `widths` each take's width in px). Without `glyphs`, no labels. */
+export const sideArgs = (files, out, { chips = [], glyphs = null, widths = [] } = {}) => {
+  const n = files.length, stack = n === 1 ? '[0:v]setsar=1' : `${files.map((_, i) => `[${i}:v]setsar=1[v${i}]`).join(';')};${files.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${n}:shortest=1`;
+  if (!glyphs) return ['-y', '-loglevel', 'error', ...files.flatMap((f) => ['-i', f]), '-filter_complex', `${stack}[v]`, '-map', '[v]', ...ENC, out];
+  const at = (i) => widths.slice(0, i).reduce((a, b) => a + b, 0) + 12;
+  const graph = [`${stack}[s]`, ...labelGraph('[s]', { chips: chips.map((_, i) => ({ input: n + i, x: at(i), y: 12 })), glyphs: n + chips.length, out: 'v' })];
+  return ['-y', '-loglevel', 'error', ...files.flatMap((f) => ['-i', f]), ...chips.flatMap((f) => ['-i', f]), ...stillInput(glyphs),
+    '-filter_complex', graph.join(';'), '-map', '[v]', ...ENC, out];
+};
 
 /** Side-by-side clips of several scenes joined into one file, each scaled to `height` and centred on a `width` canvas. */
 export const montageArgs = (files, out, { width = 1920, height = 720 } = {}) => ['-y', '-loglevel', 'error', ...files.flatMap((f) => ['-i', f]),
   '-filter_complex', files.map((_, i) => `[${i}:v]scale=w=${width}:h=${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25[v${i}]`).join(';')
     + `;${files.map((_, i) => `[v${i}]`).join('')}concat=n=${files.length}:v=1:a=0[v]`, '-map', '[v]', ...ENC, out];
 
-/** A contact sheet: `fps` frames a second from [from, to) of a take, `cols` across, each `cellW` wide. */
-export const sheetArgs = (src, out, { fps = 1, from = 0, to = null, cols = 6, cellW = 320, frames }) => ['-y', '-loglevel', 'error',
-  '-ss', String(from), ...(to != null ? ['-t', String(+(to - from).toFixed(3))] : []), '-i', src,
-  '-vf', `fps=${fps},scale=${cellW}:-2,tile=${cols}x${Math.max(1, Math.ceil(frames / cols))}:padding=4:margin=4`, '-frames:v', '1', '-update', '1', out];
+/** A contact sheet: `fps` frames a second from [from, to) of a take, `cols` across, each `cellW` wide; with `chip` and
+ *  `glyphs` (labels.mjs) each frame carries the chip and its scene time. */
+export const sheetArgs = (src, out, { fps = 1, from = 0, to = null, cols = 6, cellW = 320, frames, chip = null, glyphs = null }) => {
+  const tile = `fps=${fps},scale=${cellW}:-2,tile=${cols}x${Math.max(1, Math.ceil(frames / cols))}:padding=4:margin=4`;
+  const input = ['-ss', String(from), ...(to != null ? ['-t', String(+(to - from).toFixed(3))] : []), '-i', src];
+  if (!glyphs) return ['-y', '-loglevel', 'error', ...input, '-vf', tile, '-frames:v', '1', '-update', '1', out];
+  const graph = [...labelGraph('[0:v]', { chips: chip ? [{ input: 1, x: 12, y: 12 }] : [], glyphs: chip ? 2 : 1, offset: from, out: 'l' }), `[l]${tile}[v]`];
+  return ['-y', '-loglevel', 'error', ...input, ...(chip ? ['-i', chip] : []), ...stillInput(glyphs), '-filter_complex', graph.join(';'), '-map', '[v]', '-frames:v', '1', '-update', '1', out];
+};

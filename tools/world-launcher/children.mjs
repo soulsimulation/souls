@@ -20,6 +20,9 @@ export const STANDBY_MARK = '[standby] ready';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** `p`, or undefined after `ms` (the timer does not outlive it). */
 const within = (p, ms) => { let t; return Promise.race([p, new Promise((r) => { t = setTimeout(r, ms); })]).finally(() => clearTimeout(t)); };
+/** How long ensure() waits for a world to answer unless its caller says (90 s). SIM_ENSURE_WAIT_MS raises it for a test
+ *  launcher whose worlds start slowly (the camera reel's Eden 2026 on a busy machine, #5342). */
+const ENSURE_WAIT_MS = Number(process.env.SIM_ENSURE_WAIT_MS) > 0 ? Number(process.env.SIM_ENSURE_WAIT_MS) : 90_000;
 /** Restart wait after the n-th failure in a row: full jitter, 1 s base, 5 min cap (guard.mjs). */
 /** The exit code of a world that asks to be restarted (apps/server main.ts: black for 60 s, snapshot saved): no backoff. */
 export const PLANNED_EXIT = 75;
@@ -406,7 +409,7 @@ export class ChildPool {
   }
 
   /** Start (or join the start of) a world; resolves with its port once /healthz answers. */
-  ensure(world, { timeoutMs = 90_000, passive = false, reason = 'visitor', why = null } = {}) {
+  ensure(world, { timeoutMs = ENSURE_WAIT_MS, passive = false, reason = 'visitor', why = null } = {}) {
     if (this.fenced) { const e = new Error(`world ${world.slug} is served by a newer launcher`); e.code = 'handed-over'; return Promise.reject(e); }
     // closing (closeAll): nothing boots again, e.g. a long-poll's GET retried after its world was stopped under it would
     // otherwise start a world no one stops (lane srv-shed, found with 100 listens open at close)
