@@ -97,9 +97,16 @@ pub const RISE_STEP: i64 = 10_000;
 /// stands there, else the first point out from it along the seat's exit (from the slot to the stand point), every
 /// [`RISE_STEP`], whose support and clearance hold, no farther from the stand point than the body's own clearance
 /// radius for its class ([`rise_bound`]: a rise is a step off the seat, never a move). A chair whose stand point lies
-/// in its own collider's clearance (Eden's `e_3403bec8`, 19 mm in) is risen from just past it. Bounded (at most
+/// in its own collider's clearance (Eden's `e_3403bec8`, 19 mm in) is risen from just past it. A point `taken` calls
+/// taken (a body stands there, P4e R2) is passed over for the next one out, within the same bound. Bounded (at most
 /// radius / step + 1 points), the same for the same inputs. `None`: nowhere within that bound.
-pub fn rise_point(floor: &Surface, at: &PlaceAt, body: Id, build: Build) -> R<Option<Vec3>> {
+pub fn rise_point(
+    floor: &Surface,
+    at: &PlaceAt,
+    body: Id,
+    build: Build,
+    taken: &dyn Fn(Vec3) -> bool,
+) -> R<Option<Vec3>> {
     let frame = Frame {
         node: at.floor,
         slot: None,
@@ -131,7 +138,7 @@ pub fn rise_point(floor: &Surface, at: &PlaceAt, body: Id, build: Build) -> R<Op
             0,
             stand.z + dir[1] * k * RISE_STEP / 1_000_000,
         );
-        if floor.place_built(body, frame, p, at.facing, build).is_ok() {
+        if !taken(p) && floor.place_built(body, frame, p, at.facing, build).is_ok() {
             return Ok(Some(p));
         }
         k += 1;
@@ -334,7 +341,7 @@ pub fn climb_point<'a>(
         build,
     };
     for o in others.filter(|o| o.floor == at.floor && o.place.slot != at.place.slot) {
-        if let Some(p) = rise_point(floor, o, body, build)?
+        if let Some(p) = rise_point(floor, o, body, build, &|_| false)?
             && cl.near(p)
             && let Some(l) = cl.landing(p)
             && cl.open(l)
@@ -1165,7 +1172,7 @@ impl Slots {
             detail: show(r.body),
         })?;
         if let Some(floor) = floors.for_build(build).and_then(|f| f.get(&at.floor))
-            && rise_point(floor, at, r.body, build)?.is_none()
+            && rise_point(floor, at, r.body, build, &|_| false)?.is_none()
         {
             return refuse(
                 "place-no-stand-point",
@@ -1174,6 +1181,14 @@ impl Slots {
                     show(r.thing),
                     rise_bound(build)
                 ),
+            );
+        }
+        // A sit whose way is taken is refused (P4e R1): a body standing on the seat's floor within LANDING_ROOM of the
+        // line from where this one stands to its place in the seat. Nothing is reserved and no move starts.
+        if let Some(by) = way_taken(c, at, spot, r.body) {
+            return refuse(
+                "seat-way-taken",
+                format!("{}: {} stands in the way", show(r.thing), show(by)),
             );
         }
         let instance = moves.start(c, due, mint, geo, r.body, r.mv, r.thing, now)?;
@@ -1714,7 +1729,15 @@ impl Slots {
             here.point.x += d.x;
             here.point.z += d.z;
         }
-        if let Some(p) = rise_point(floor, at, body, build)? {
+        // A rise never lands on a standing body (P4e R2): a point another stands within LANDING_ROOM of is taken, for the
+        // rise as for the climb out.
+        let near = c.near();
+        let taken = |p: Vec3| {
+            near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
+                .iter()
+                .any(|(o, _)| *o != body)
+        };
+        if let Some(p) = rise_point(floor, at, body, build, &taken)? {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
             // never through another cut (a table in front of the chair); else it stands at the stand point at once.
@@ -1762,12 +1785,6 @@ impl Slots {
             )?;
             return Ok(h);
         }
-        let near = c.near();
-        let taken = |p: Vec3| {
-            near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
-                .iter()
-                .any(|(o, _)| *o != body)
-        };
         let own = self
             .footprints
             .get(&at.thing)
@@ -1867,6 +1884,51 @@ fn back(r: &Run, now: Micros) -> String {
 
 fn lit(s: &'static str) -> Name {
     Name::new(s).unwrap_or_else(|| unreachable!("a literal name"))
+}
+
+/// The body that stands in the way of `body`'s sit into place `spot` of seat `at` (P4e R1): of the other bodies
+/// standing on the seat's floor's frame (not one in a slot), those whose centre is within
+/// [`crate::controller::LANDING_ROOM`] of the segment, x and z, from where `body` stands to its place in the seat, the
+/// lowest id. None when `body` does not stand on that floor's frame.
+fn way_taken(c: &Controller, at: &PlaceAt, spot: u32, body: Id) -> Option<Id> {
+    let floor = Frame {
+        node: at.floor,
+        slot: None,
+    };
+    let me = c.body(body)?.pose;
+    if me.frame != floor {
+        return None;
+    }
+    let d = at.facing.rotate(at.spot(spot)).ok()?;
+    let (a, b) = (
+        [me.position.x, me.position.z],
+        [at.point.x + d.x, at.point.z + d.z],
+    );
+    let (ux, uz) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+    let len2 = ux * ux + uz * uz;
+    let len = len2.isqrt() as i64;
+    let mid = [a[0] + (b[0] - a[0]) / 2, a[1] + (b[1] - a[1]) / 2];
+    let room = i128::from(crate::controller::LANDING_ROOM);
+    c.near()
+        .bodies_within(at.floor, mid, crate::controller::LANDING_ROOM + len / 2 + 1)
+        .into_iter()
+        .filter(|(o, _)| *o != body)
+        .filter_map(|(o, _)| {
+            let q = c.body(o)?.pose;
+            (q.frame == floor).then_some((o, q.position))
+        })
+        .find(|(_, q)| {
+            // The distance², x and z, from `q` to the segment a–b: to its nearest point, clamped to the ends.
+            let (wx, wz) = (i128::from(q.x - a[0]), i128::from(q.z - a[1]));
+            let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
+            let (ex, ez) = if len2 == 0 {
+                (wx, wz)
+            } else {
+                (wx - ux * t / len2, wz - uz * t / len2)
+            };
+            ex * ex + ez * ez < room * room
+        })
+        .map(|(o, _)| o)
 }
 
 /// The nearest point to `from` (µm, x and z) on `floor` at least `apart` µm from every point of `taken`, searched on

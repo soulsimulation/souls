@@ -212,6 +212,10 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
     fn seen(&self, body: Id, thing: Id) -> bool {
         self.inner.seen(body, thing)
     }
+
+    fn side(&self, body: Id, target: Id, point: &Name) -> Option<crate::moves::Side> {
+        self.inner.side(body, target, point)
+    }
 }
 
 /// [`SeatReach`] for `body` and the seat `place` of `slots`, over `inner`.
