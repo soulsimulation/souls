@@ -20,8 +20,9 @@ export const PLAYBOOK = [
 export const EXPLORE = [
   { id: 'E1', ask: 'Walk to the fountain.', expect: 'The Soul walks to the stone fountain in the campus quad and stands next to it, facing it.', near: [-12, -97], checks: ['moved', 'near', 'facing'] },
   { id: 'E2', ask: 'Go to the fire and sit by it.', expect: 'The Soul walks to the campfire and sits on a bench or log beside it.', near: [24, -7], checks: ['moved', 'near', 'seated'] },
-  { id: 'E3', ask: 'Put out the campfire.', expect: 'The campfire\'s flames go out: no fire, only the ring of stones or embers.', near: [24, -7], checks: ['near'] },
-  { id: 'E4', ask: 'Ride a hot air balloon.', expect: 'The Soul gets into a hot air balloon basket and the balloon rises with it.', checks: ['moved', 'rose'] },
+  { id: 'E3', ask: 'Light the campfire, wait until it burns, then put it out.', expect: 'Flames appear, then go out.', near: [24, -7], checks: ['near'] },
+  // the balloon flies for minutes after the agent's reply: E4 and the ask after it wait up to 5 min for it to settle
+  { id: 'E4', ask: 'Ride a hot air balloon.', expect: 'The Soul gets into a hot air balloon basket and the balloon rises with it.', checks: ['moved', 'rose'], settleSec: 300 },
   { id: 'E5', ask: 'Take a book and read it.', expect: 'The Soul holds a book in its hand and reads it (looking at the open book).', checks: ['held'] },
   { id: 'E6', ask: 'Sit in an armchair.', expect: 'The Soul is sitting in an armchair (seated, in the chair).', checks: ['moved', 'seated'] },
   { id: 'E7', ask: 'Dance for a minute.', expect: 'The Soul dances (moving its body to a rhythm) and keeps dancing for about a minute.', checks: ['activity'], watchSec: 70 },
