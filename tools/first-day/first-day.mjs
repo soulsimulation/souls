@@ -21,7 +21,7 @@ import { mkdirSync, writeFileSync, appendFileSync, existsSync, readdirSync } fro
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { naiveFolder, say, PERSON_RULE, contamination, pairingIn, turnSummary, personReply, stopAgentProcesses } from './agent.mjs';
+import { naiveFolder, say, liveSession, PERSON_RULE, contamination, pairingIn, turnSummary, personReply, stopAgentProcesses } from './agent.mjs';
 import { openBrowser, watchConsole, pageState, waitLive, shot } from './page.mjs';
 import { checkStep, arrivalChecks, mine } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
@@ -59,11 +59,21 @@ export async function firstDay(opts) {
   const steps = rep.steps;
   let stack = null, browser = null, agentDir = null, sessionId = null, soul = null, settings = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, JSON.stringify(e) + '\n');
+  // From S6's "I approved it." on, one agent process for every later ask (`liveSession`), as a person keeps one session
+  // open; S4's turns each start their own (they need a fresh process and the person's settings between turns).
+  let live = null;
   const turn = async (step, text, extra = {}) => {
     log(`${step}: person says "${text.slice(0, 80)}"`);
-    let child = null; const kill = () => child?.kill('SIGTERM'); CLEANUP.add(kill);
-    const r = await say({ cwd: agentDir, text, sessionId, model, settings, maxSec: extra.maxSec ?? 420, onSpawn: (p) => { child = p; }, onEvent: (e, all) => { transcript({ step, ...e }); return extra.onEvent?.(e, all); } });
-    CLEANUP.delete(kill);
+    const onEvent = (e, all) => { transcript({ step, ...e }); return extra.onEvent?.(e, all); };
+    let r;
+    if (extra.live || live) {
+      if (!live) { live = liveSession({ cwd: agentDir, sessionId, model, settings }); CLEANUP.add(live.close); }
+      r = await live.say(text, { onEvent, maxSec: extra.maxSec ?? 420 });
+    } else {
+      let child = null; const kill = () => child?.kill('SIGTERM'); CLEANUP.add(kill);
+      r = await say({ cwd: agentDir, text, sessionId, model, settings, maxSec: extra.maxSec ?? 420, onSpawn: (p) => { child = p; }, onEvent });
+      CLEANUP.delete(kill);
+    }
     sessionId = r.sessionId ?? sessionId;
     const summary = turnSummary(r);
     rep.turns.push({ step, said: text, summary });
@@ -237,7 +247,7 @@ export async function firstDay(opts) {
     }
     rep.approvedBy = approvedBy;
     t0 = Date.now();
-    const told = approvedBy ? turn('S6', 'I approved it.') : null;
+    const told = approvedBy ? turn('S6', 'I approved it.', { live: true }) : null;
     let arrived = null, trail = [];
     for (; approvedBy && Date.now() - t0 < s.limitSec * 1000; await sleep(1000)) {
       st = await pageState(page); trail.push(st);
@@ -381,6 +391,7 @@ export async function firstDay(opts) {
     rep.videos.push(await page.video()?.path());
     return finish();
   } finally {
+    live?.close();
     await browser?.close().catch(() => {});
     if (agentDir) log(`stopped ${stopAgentProcesses(agentDir)} agent process(es)`);
     await stack?.stop();
