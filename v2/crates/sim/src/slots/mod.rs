@@ -1401,7 +1401,14 @@ impl Slots {
 
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the
     /// seat began, over as long as it had glided (at least a tick), and stands it on the seat's floor.
-    fn glide_back(c: &mut Controller, at: &PlaceAt, body: Id, from: Option<Vec3>, start: Micros, now: Micros) {
+    fn glide_back(
+        c: &mut Controller,
+        at: &PlaceAt,
+        body: Id,
+        from: Option<Vec3>,
+        start: Micros,
+        now: Micros,
+    ) {
         let Some(p) = from else {
             return;
         };

@@ -2279,11 +2279,21 @@ mod class_tests {
             was = *p;
         }
         assert_eq!(ticks[11].0, 550_000 + 50_000, "the step at 550 ms");
-        assert_eq!(ticks[11].1, GLIDE_TO, "at its point after the step at 550 ms");
+        assert_eq!(
+            ticks[11].1, GLIDE_TO,
+            "at its point after the step at 550 ms"
+        );
         assert_ne!(ticks[10].1, GLIDE_TO, "not before");
-        assert!(ticks[12..].iter().all(|(_, p, _)| *p == GLIDE_TO), "held there");
+        assert!(
+            ticks[12..].iter().all(|(_, p, _)| *p == GLIDE_TO),
+            "held there"
+        );
         assert!(c.carried(id), "with no land, still the world's");
-        assert_eq!(c.body(id).unwrap().linear, Vec3::ZERO, "standing still at its point");
+        assert_eq!(
+            c.body(id).unwrap().linear,
+            Vec3::ZERO,
+            "standing still at its point"
+        );
     }
 
     /// (b) With a land it is stood on that floor at its end and no longer carried; with none it stays carried at `to`.
@@ -2364,7 +2374,10 @@ mod class_tests {
         let back = glide_ticks(&mut c, id, &floors, 200_000, 400_000);
         let mut was = mid;
         for (_, p, _) in &back {
-            assert!(p.z <= was.z && was.z - p.z <= mid.z, "back from {mid:?}: {p:?}");
+            assert!(
+                p.z <= was.z && was.z - p.z <= mid.z,
+                "back from {mid:?}: {p:?}"
+            );
             was = *p;
         }
         assert_eq!(back.last().unwrap().1, Vec3::ZERO);
@@ -2390,8 +2403,14 @@ mod class_tests {
             arrive: None,
             hold: false,
         };
-        assert_eq!(c.carry(id, track.clone()).unwrap_err().name, "crossing-under-way");
-        assert_eq!(c.carry_on(id, track.clone()).unwrap_err().name, "crossing-under-way");
+        assert_eq!(
+            c.carry(id, track.clone()).unwrap_err().name,
+            "crossing-under-way"
+        );
+        assert_eq!(
+            c.carry_on(id, track.clone()).unwrap_err().name,
+            "crossing-under-way"
+        );
         let (id, mut c, _) = gliding();
         c.carry(id, track).unwrap();
         assert_eq!(c.glide(id, g).unwrap_err().name, "crossing-under-way");

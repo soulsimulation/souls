@@ -200,7 +200,11 @@ fn at_the_chair() -> (Bodies, i64) {
     b.step(now);
     let w = walk(&b, stand());
     ask(&mut b, 1, w, &mut now).expect("the walk starts");
-    assert_eq!(until_ended(&mut b, 1, &mut now), Ok(()), "walked to the chair");
+    assert_eq!(
+        until_ended(&mut b, 1, &mut now),
+        Ok(()),
+        "walked to the chair"
+    );
     // Standing still a tick, so the walk's last turn is in.
     now += TICK;
     b.step(now);
@@ -276,7 +280,11 @@ fn a_sit_glides_onto_the_seat_over_its_start_up() {
         b.step(now);
         let here = (place(&b), pose(&b).orientation);
         let d = dist(was.0, here.0);
-        println!("sit t+{} ms: {:?} moved {d} µm", (now - started) / 1000, here.0);
+        println!(
+            "sit t+{} ms: {:?} moved {d} µm",
+            (now - started) / 1000,
+            here.0
+        );
         assert!(d <= bound, "{d} µm in the tick to {now}, over {bound}");
         match facing {
             // The sit's first tick turns the body the seat's way; no tick after it turns it.
@@ -289,7 +297,11 @@ fn a_sit_glides_onto_the_seat_over_its_start_up() {
         was = here;
         assert!(now < started + 2_000_000, "never in the chair");
     }
-    assert_eq!(facing, Some(Quat::IDENTITY), "facing the way the seat faces");
+    assert_eq!(
+        facing,
+        Some(Quat::IDENTITY),
+        "facing the way the seat faces"
+    );
     let contact = contact.unwrap();
     assert!(
         (contact - started - SIT_START_UP).abs() <= TICK,
@@ -358,7 +370,11 @@ fn a_rise_glides_off_the_seat_and_stands_facing_the_seats_way() {
     );
     let p = pose(&b);
     assert!(matches!(p.support, Support::Surface { .. }), "on its feet");
-    assert_eq!((p.position.x, p.position.z), (stand().x, stand().z), "at the stand point");
+    assert_eq!(
+        (p.position.x, p.position.z),
+        (stand().x, stand().z),
+        "at the stand point"
+    );
 }
 
 /// A walk asked two ticks into a sit takes its legs: the body never jumps (no farther a tick than the sit's glide
@@ -395,7 +411,11 @@ fn a_walk_that_takes_the_legs_mid_sit_glides_the_body_back_and_walks() {
         assert!(d <= most, "{d} µm in the tick to {now}, over {most}");
         was = here;
         if now >= started + SIT_START_UP + TICK {
-            assert_eq!(b.slots.holder(chair()), None, "the seat free from contact on");
+            assert_eq!(
+                b.slots.holder(chair()),
+                None,
+                "the seat free from contact on"
+            );
         }
         if let Some((_, r)) = ended.into_iter().find(|(i, _)| *i == id(103)) {
             walked = Some(r);
@@ -448,7 +468,11 @@ fn a_bare_sit_and_rise_are_records_in_the_worlds_log() {
         assert_eq!(r.4, None, "written when it began");
     }
     assert_eq!(rs[0].2, sat_at, "the sit's start");
-    assert_eq!(Some(rs[0].3[0]), into, "the sit's contact: the tick it went into the chair");
+    assert_eq!(
+        Some(rs[0].3[0]),
+        into,
+        "the sit's contact: the tick it went into the chair"
+    );
     assert_eq!(rs[1].2, rose_at, "the rise's start");
 }
 
@@ -492,7 +516,11 @@ fn restarts_and_walks(what: &str, placed: &Placed, at: i64) {
         logged.position, p.position, p.support, r.resumed
     );
     assert!(!in_chair(&r), "not seated by the restart");
-    let named = r.resumed.iter().find(|(b, _)| *b == body()).map(|(_, h)| *h);
+    let named = r
+        .resumed
+        .iter()
+        .find(|(b, _)| *b == body())
+        .map(|(_, h)| *h);
     match named {
         Some(h) => assert!(h.starts_with("resume-") || h == "climb-out", "{h}"),
         None => {
@@ -510,5 +538,9 @@ fn restarts_and_walks(what: &str, placed: &Placed, at: i64) {
     }
     let w = walk(&r, start());
     ask(&mut r, 9, w, &mut now).expect("a walk starts");
-    assert_eq!(until_ended(&mut r, 9, &mut now), Ok(()), "{what}: the walk ends done");
+    assert_eq!(
+        until_ended(&mut r, 9, &mut now),
+        Ok(()),
+        "{what}: the walk ends done"
+    );
 }

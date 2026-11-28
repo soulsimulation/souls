@@ -3518,7 +3518,13 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
                 on: None,
             },
         };
-        let started = b.steps(body, chair, vec![walk, next], intent(body, 0), Limits::default());
+        let started = b.steps(
+            body,
+            chair,
+            vec![walk, next],
+            intent(body, 0),
+            Limits::default(),
+        );
         assert!(matches!(started, Ok(Asked::Started(_))), "{started:?}");
         while b.forms.at(body) == Some(0) && b.now < 8_000_000 {
             b.tick();
@@ -3529,10 +3535,16 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
         facings.push(facing);
         b.run(30_000_000);
     }
-    let seat = Quat::IDENTITY;
+    let sits_facing = Quat::IDENTITY;
     let stand_way = crate::controller::facing_toward(Vec3::ZERO, face).expect("a way");
-    assert_ne!(stand_way, seat, "the stand point faces the chair, the seat's opposite");
-    assert_eq!(facings[0], seat, "a sit: its back to the seat");
+    assert_ne!(
+        stand_way, sits_facing,
+        "the stand point faces the chair, opposite the way it sits"
+    );
+    assert_eq!(facings[0], sits_facing, "a sit: its back to the chair");
     assert_eq!(facings[1], stand_way, "a lie keeps the stand point's way");
-    assert_eq!(facings[2], stand_way, "a walk with no sit keeps the stand point's way");
+    assert_eq!(
+        facings[2], stand_way,
+        "a walk with no sit keeps the stand point's way"
+    );
 }

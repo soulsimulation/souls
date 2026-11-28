@@ -439,7 +439,8 @@ fn steps_off(mut w: World) {
     let end = contact + super::STEP_OFF;
     let at = w.slots.place(w.chair).expect("the chair").clone();
     let stand = at.stand().expect("a point");
-    let len = (i128::from(stand.x - at.point.x).pow(2) + i128::from(stand.z - at.point.z).pow(2)).isqrt() as i64;
+    let len = (i128::from(stand.x - at.point.x).pow(2) + i128::from(stand.z - at.point.z).pow(2))
+        .isqrt() as i64;
     let bound = 3 * len * 50_000 / (2 * super::STEP_OFF) + 1_000;
     w.run(contact + 1);
     let p = w.c.body(b).expect("a body").pose;
@@ -460,7 +461,11 @@ fn steps_off(mut w: World) {
         let q = w.c.body(b).expect("a body").pose.position;
         let d = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt() as i64;
         assert!(d <= bound, "{d} µm in one tick, over {bound}");
-        assert_eq!(w.c.carried(b), t + dt < end, "carried until it lands at {end}, at {t}");
+        assert_eq!(
+            w.c.carried(b),
+            t + dt < end,
+            "carried until it lands at {end}, at {t}"
+        );
         last = q;
     }
     let p = w.c.body(b).expect("a body").pose;

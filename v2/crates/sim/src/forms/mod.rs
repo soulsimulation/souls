@@ -491,12 +491,12 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
         on: place,
     }) = fr.runner.next_step()
         && place == on
-        && let Some(seat) = w
+        && let Some(place_at) = w
             .places
             .as_ref()
             .and_then(|p| p.slots.place_in(place.unwrap_or(fr.node), *slot))
     {
-        return Some(seat.facing);
+        return Some(place_at.facing);
     }
     let node = on.unwrap_or(fr.node);
     let (parent, origin) = match w.geometry.read(node) {
