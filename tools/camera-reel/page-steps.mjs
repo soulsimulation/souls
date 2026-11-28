@@ -24,9 +24,14 @@ export default async function reelSteps(page, { mark }) {
     read();
     new MutationObserver(read).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-viewer-tick'] });
   });
-  // the recorder starts at arrival, which can come while the world's title card still covers it on a busy machine: the
-  // take is ready once the page draws the world moving (two ticks shown); the frames before are cut by run.mjs
-  await page.waitForFunction(() => window.__reelTicks.length >= 2, null, { timeout: 180_000, polling: 100 });
+  // the recorder starts at arrival, which can come while the world's title card still covers it, or while the page is
+  // still catching up with the world, on a busy machine: the take is ready once the page plays steadily, its lag behind
+  // the world (a tick is a world moment, 50 ms) changing by under 0.5 s over 2 s; the frames before are cut by run.mjs
+  await page.waitForFunction(() => {
+    const log = window.__reelTicks, last = log.at(-1), now = performance.timeOrigin + performance.now();
+    const back = log.findLast((r) => r.at <= now - 2000);
+    return !!last && !!back && last.at - back.at >= 1500 && Math.abs((last.at - last.tick * 50) - (back.at - back.tick * 50)) < 500;
+  }, null, { timeout: 180_000, polling: 250 });
   if (follow) await page.evaluate((id) => window.dispatchEvent(new CustomEvent('sim:follow-soul', { detail: { soulId: id } })), follow);
   mark('reel-ready');
   writeFileSync(ready, String(Date.now()));
