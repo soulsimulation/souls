@@ -1589,7 +1589,14 @@ impl Assembly {
             });
             match done {
                 Ok(()) => {
-                    self.drain(tree, s.due, s.by, activity, Step::Seated, Some(s.target.to.node));
+                    self.drain(
+                        tree,
+                        s.due,
+                        s.by,
+                        activity,
+                        Step::Seated,
+                        Some(s.target.to.node),
+                    );
                     self.committing.insert(activity, s);
                 }
                 Err(r) => {

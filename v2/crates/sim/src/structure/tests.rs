@@ -1099,10 +1099,20 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
         };
         let joins = |pk: &str, _k: u64| seated(pk);
         let waits = rack.structure.waits(tree, bay.bay, &joins).expect("a bay");
-        let name = |k: u64| rack.slots.iter().find(|(_, n)| **n == k).map(|(s, _)| s.clone());
+        let name = |k: u64| {
+            rack.slots
+                .iter()
+                .find(|(_, n)| **n == k)
+                .map(|(s, _)| s.clone())
+        };
         let shown: BTreeMap<String, Vec<String>> = waits
             .iter()
-            .map(|(k, v)| (name(*k).unwrap(), v.iter().filter_map(|n| name(*n)).collect()))
+            .map(|(k, v)| {
+                (
+                    name(*k).unwrap(),
+                    v.iter().filter_map(|n| name(*n)).collect(),
+                )
+            })
             .collect();
         println!("{case}: {shown:?}");
         let filled: Vec<u64> = tree
@@ -1111,12 +1121,21 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
             .iter()
             .filter_map(|h| tree.node(*h)?.slot())
             .collect();
-        let empty: Vec<u64> = rack.slots.values().copied().filter(|k| !filled.contains(k)).collect();
-        assert_eq!(waits.keys().copied().collect::<Vec<_>>(), {
-            let mut e = empty.clone();
-            e.sort();
-            e
-        }, "{case}: every empty slot is stated, no filled one");
+        let empty: Vec<u64> = rack
+            .slots
+            .values()
+            .copied()
+            .filter(|k| !filled.contains(k))
+            .collect();
+        assert_eq!(
+            waits.keys().copied().collect::<Vec<_>>(),
+            {
+                let mut e = empty.clone();
+                e.sort();
+                e
+            },
+            "{case}: every empty slot is stated, no filled one"
+        );
         for k in empty {
             let slot = name(k).unwrap();
             let standing = slot.starts_with("upright");
@@ -1167,7 +1186,9 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                 (Err(r), false) => {
                     assert_eq!(r.name, "support.none", "{case}, {slot}");
                     assert!(
-                        wait.iter().all(|w| !filled.contains(w) && name(*w).unwrap().starts_with("upright")),
+                        wait.iter().all(
+                            |w| !filled.contains(w) && name(*w).unwrap().starts_with("upright")
+                        ),
                         "{case}, {slot}: waits on empty frame slots: {wait:?}"
                     );
                 }
@@ -1187,5 +1208,10 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
         Structure::waits_value(&BTreeMap::new()),
         Value::Map(BTreeMap::new())
     );
-    assert_eq!(ft12.structure.waits(live.tree(), bay.root, &|_, _| Vec::new()), None, "no bay");
+    assert_eq!(
+        ft12.structure
+            .waits(live.tree(), bay.root, &|_, _| Vec::new()),
+        None,
+        "no bay"
+    );
 }

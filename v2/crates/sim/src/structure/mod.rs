@@ -714,7 +714,8 @@ impl Structure {
             let mut b = base.clone();
             b.parts.insert(p, (role, Some(slot)));
             for (i, j) in joins(pk, slot).into_iter().enumerate() {
-                if let (Some(pair), Some(link)) = (b.joint(&self.on, p, j), unminted(1 + i as u64)) {
+                if let (Some(pair), Some(link)) = (b.joint(&self.on, p, j), unminted(1 + i as u64))
+                {
                     b.joints.insert(link, pair);
                 }
             }
@@ -744,7 +745,12 @@ impl Structure {
         Value::Map(
             waits
                 .iter()
-                .map(|(k, v)| (*k, Value::Array(v.iter().map(|n| Value::Uint(*n)).collect())))
+                .map(|(k, v)| {
+                    (
+                        *k,
+                        Value::Array(v.iter().map(|n| Value::Uint(*n)).collect()),
+                    )
+                })
                 .collect(),
         )
     }

@@ -5295,7 +5295,11 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
     let (copy, _) = served_copy(&w);
     let waits_of = |b: Id| {
         let t = copy.tree();
-        t.node(t.handle(b).unwrap()).unwrap().fields().get(&sim::structure::F_WAITS).cloned()
+        t.node(t.handle(b).unwrap())
+            .unwrap()
+            .fields()
+            .get(&sim::structure::F_WAITS)
+            .cloned()
     };
     let stated = |filled: &[&str], frames: &[&str]| {
         let frames: Vec<Value> = frames.iter().map(|f| Value::Uint(slots[*f])).collect();
@@ -5303,16 +5307,36 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
             slots
                 .iter()
                 .filter(|(n, _)| !filled.contains(&n.as_str()))
-                .map(|(n, k)| (*k, Value::Array(if n.starts_with("beam") { frames.clone() } else { vec![] })))
+                .map(|(n, k)| {
+                    (
+                        *k,
+                        Value::Array(if n.starts_with("beam") {
+                            frames.clone()
+                        } else {
+                            vec![]
+                        }),
+                    )
+                })
                 .collect(),
         )
     };
-    assert_eq!(waits_of(bay), Some(stated(&["upright_a"], &["upright_b"])), "the bay's waits");
+    assert_eq!(
+        waits_of(bay),
+        Some(stated(&["upright_a"], &["upright_b"])),
+        "the bay's waits"
+    );
     let site = import_eden::load(&facts).unwrap().nodes["site-bay"];
     let mut both = vec![slots["upright_a"], slots["upright_b"]];
     both.sort();
-    let both: Vec<&str> = both.iter().map(|k| slots.iter().find(|(_, v)| *v == k).unwrap().0.as_str()).collect();
-    assert_eq!(waits_of(site), Some(stated(&[], &both)), "the seeded bay's waits, from the start");
+    let both: Vec<&str> = both
+        .iter()
+        .map(|k| slots.iter().find(|(_, v)| *v == k).unwrap().0.as_str())
+        .collect();
+    assert_eq!(
+        waits_of(site),
+        Some(stated(&[], &both)),
+        "the seeded bay's waits, from the start"
+    );
     drop(copy);
     assert!(apart_mm(pos, ua) <= 2, "where the slot is: {pos:?} {ua:?}");
     // Held from outside the bay: away from upright_b, which is at the bay's +z of upright_a, so the frame's own -z.
