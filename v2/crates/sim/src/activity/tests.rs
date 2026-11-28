@@ -162,7 +162,7 @@ fn rules(souls: &[Id]) -> Rules {
     }
     let mut book = kind("thing", &[]);
     book.hands = Some(1);
-    let mut chair = kind("thing", &[]);
+    let mut chair = kind("thing", &["thing"]);
     chair.slots.insert(1, BTreeSet::from(["body".to_owned()]));
     Rules {
         kinds: BTreeMap::from([

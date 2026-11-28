@@ -156,36 +156,15 @@ impl World {
         )]);
     }
 
-    /// Body `who` seated in a new seat standing `x` µm east of the ground's origin, its slot 450 mm up.
-    fn seat_at(&mut self, who: usize, x: i64) {
-        let (chair, root) = (self.mint.mint().expect("an id"), self.root);
-        let slots = Value::Array(vec![Value::Array([1, 0, 450, 0].map(Value::Uint).to_vec())]);
-        let made = Change::Create {
-            node: chair,
-            kind: n(CHAIR),
-            pose: Pose {
-                frame: Frame {
-                    node: root,
-                    slot: None,
-                },
-                position: Vec3::new(x, 0, 0),
-                orientation: Quat::IDENTITY,
-                support: Support::Surface {
-                    surface: root,
-                    height: 0,
-                },
-            },
-            audience: Audience::Everyone,
-            fields: BTreeMap::from([(crate::ground::scene::F_SLOTS, slots)]),
+    /// Body `who` seated in a new chair standing `x` µm east of the ground's origin, or, when `deeper`, in a chair
+    /// standing in another chair there (a floor above the ground's).
+    fn seat_at(&mut self, who: usize, x: i64, deeper: bool) {
+        let chair = if deeper {
+            let under = self.chair(self.root, x);
+            self.chair(under, 0)
+        } else {
+            self.chair(self.root, x)
         };
-        self.commit(vec![(
-            root,
-            Audience::Everyone,
-            Body::Changes(vec![ChangeRec {
-                change: made,
-                rest: Rest::new(),
-            }]),
-        )]);
         let to = Frame {
             node: chair,
             slot: Some(1),
@@ -194,6 +173,41 @@ impl World {
         let header = header(self.root);
         let moved = transfer(&header, self.bodies[who], Audience::Everyone, to, id);
         self.commit(moved.to_vec());
+    }
+
+    /// A new chair standing on `on`, `x` µm east of its origin: its slot 450 mm up and 200 mm east of its middle.
+    fn chair(&mut self, on: Id, x: i64) -> Id {
+        let chair = self.mint.mint().expect("an id");
+        let slots = Value::Array(vec![Value::Array(
+            [1, 200, 450, 0].map(Value::Uint).to_vec(),
+        )]);
+        let made = Change::Create {
+            node: chair,
+            kind: n(CHAIR),
+            pose: Pose {
+                frame: Frame {
+                    node: on,
+                    slot: None,
+                },
+                position: Vec3::new(x, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: on,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(crate::ground::scene::F_SLOTS, slots)]),
+        };
+        self.commit(vec![(
+            on,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: made,
+                rest: Rest::new(),
+            }]),
+        )]);
+        chair
     }
 
     /// The body and slot that hold `thing`.
@@ -298,12 +312,13 @@ fn too_far_says_how_far() {
     );
 }
 
-/// P4b: a taker seated in a seat on the giver's floor is measured where it sits: 1.0 m away it takes the book, 1.6 m
-/// away it is refused, saying so.
+/// P4b: a taker seated in a chair on the giver's floor is measured where it sits (its slot's point included): 1.0 m
+/// away it takes the book, 1.6 m away it is refused, saying so; 1.0 m away in a chair standing in another chair (a
+/// floor above the giver's), it is refused.
 #[test]
 fn a_seated_taker_within_reach_takes_it() {
     let mut w = world(2, 46);
-    w.seat_at(1, 1_000_000);
+    w.seat_at(1, 800_000, false);
     assert_eq!(
         w.held_by(w.bodies[1]).1,
         Some(1),
@@ -319,11 +334,18 @@ fn a_seated_taker_within_reach_takes_it() {
         "in the seated taker's hand"
     );
     let mut w = world(2, 47);
-    w.seat_at(1, 1_600_000);
+    w.seat_at(1, 1_400_000, false);
     let book = w.hold(0, 0);
     let offer = w.give(0, 1, book, 1_000).expect("offered");
     let r = w.take(1, offer, 2_000).expect_err("too far");
     assert_eq!(r.name, "give.too-far");
     assert!(r.detail.contains("is 1.6 m away"), "{}", r.detail);
     assert_eq!(w.held_by(book).0, Some(w.bodies[0]), "still the giver's");
+    let mut w = world(2, 48);
+    w.seat_at(1, 800_000, true);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    let r = w.take(1, offer, 2_000).expect_err("another floor");
+    assert_eq!(r.name, "give.too-far");
+    assert!(r.detail.contains("is not on the floor"), "{}", r.detail);
 }

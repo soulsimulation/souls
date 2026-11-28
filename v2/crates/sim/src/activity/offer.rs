@@ -718,8 +718,11 @@ impl Activities {
         // slot of a thing on the floor the giver stands on (its place carried down by the poses between).
         let apart = match (standing(tree, o.asker), standing(tree, body)) {
             (Some((fa, pa)), Some((fb, pb))) if fa == fb => Some((pa, pb)),
-            (Some((fa, pa)), Some(_)) if seated(tree, body) && !seated(tree, o.asker) => {
-                on_floor(tree, body, fa).map(|pb| (pa, pb))
+            (Some((fa, pa)), Some((thing, _))) if seated(tree, body) && !seated(tree, o.asker) => {
+                standing(tree, thing)
+                    .filter(|(floor, _)| *floor == fa && !seated(tree, thing))
+                    .and_then(|_| on_floor(tree, body, fa))
+                    .map(|pb| (pa, pb))
             }
             _ => None,
         }
@@ -1053,7 +1056,7 @@ fn holder(tree: &Tree, thing: Id) -> Option<Id> {
         .and_then(|n| n.parent())
 }
 
-/// Whether `body` is in a slot of a thing (seated or lying), not standing on a floor.
+/// Whether `body` (a body, or a thing) is in a slot of a thing (seated or lying, or held), not standing on a floor.
 fn seated(tree: &Tree, body: Id) -> bool {
     tree.handle(body)
         .and_then(|h| tree.node(h))
@@ -1061,7 +1064,8 @@ fn seated(tree: &Tree, body: Id) -> bool {
 }
 
 /// Where `body` is in the frame of `floor`, an ancestor of it: the poses between carried down, a slot's point included
-/// (`ground::scene::xform_to`, as sight carries a seated body). `None` when `floor` is not above it.
+/// (`ground::scene::xform_to`, as sight carries a seated body). `None` when `floor` is not above it. A give reads it
+/// only for a seat standing right on the giver's floor, never one on a floor above or below it.
 fn on_floor(tree: &Tree, body: Id, floor: Id) -> Option<replica::pose::Vec3> {
     let x = crate::ground::scene::xform_to(tree, tree.handle(body)?, tree.handle(floor)?).ok()?;
     x.point(replica::pose::Vec3::ZERO).ok()
