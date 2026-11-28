@@ -973,7 +973,7 @@ fn none_free_at_any_rank_is_named() {
 }
 
 /// A list whose head is not a sit (here a walk to chair 131) with a sit by kind as its fallback is read as before
-/// (the moves' reader, which refuses a fallback unlike its head), never as a sit list: the Soul does not sit.
+/// by the moves' reader, as on main (the same refusal), never as a sit list: the Soul does not sit.
 #[test]
 fn a_list_whose_head_is_not_a_sit_is_read_as_before() {
     let (world, store, initial, path, mut clients) = served("ranked-walk-head", false);
@@ -991,4 +991,5 @@ fn a_list_whose_head_is_not_a_sit_is_read_as_before() {
     assert_eq!(answer, Err(WALK_HEAD_REFUSED.to_owned()));
     assert_eq!(parent(&r, w1()), (Some(ground()), None), "still standing");
 }
-const WALK_HEAD_REFUSED: &str = "TBD";
+/// What main answers for that list: the moves' reader finds no target it can walk to in the kind's fallback.
+const WALK_HEAD_REFUSED: &str = "move.no-target";
