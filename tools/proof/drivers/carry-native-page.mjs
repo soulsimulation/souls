@@ -64,6 +64,20 @@ const SCENES = {
       joists: { names: ['two-by-four-1', 'two-by-four-2', 'two-by-four-3', 'two-by-four-4', 'two-by-four-5'], slots: ['j1', 'j2', 'j3', 'j4', 'j5'],
         turnAt: ['-26.5,22.2', '-26.5,22.8', '-26.5,23.37', '-26.5,23.95', '-26.5,24.55'], turn: '90', under: ['-24,22.2', '-24,22.8', '-24,23.37', '-24,23.95', '-24,24.55'],
         crews: [['ada', 'bo', [0, 3]], ['di', 'cy', [1, 4]], ['ed', 'fi', [2]]] } } },
+  // The joists fed into the standing bay (P7c; CARRY_SCENE=deckfeed; #5386): the 12 ft bay built as in attempt 21 (frames
+  // carried lying, turned and raised into deck_bay, four deck beams, the holders let go), no joists laid under it; then
+  // one joist at a time, by its crew, from the pile to the bay's west side on its slot's line, headed east; a put asked
+  // there names where the crew's node feeds it from, the crew is carried there along x and the put is asked again. The
+  // next crew walks to its joist's ends while one feeds. Seen from the south-west, low, along the bay's length.
+  deckfeed: { who: ['ada', 'bo', 'cy', 'di', 'ed', 'fi'], kind: 'mars:rack_upright_12ft', entry: 'content/kinds/construction/rack_upright_12ft.json',
+    view: 'post=0&hour=12:00&eye=-30.5,5.2,31&at=-24,1.8,22.2',
+    third: { bay: 'deck-bay', frames: [['deck-frame-1', 'ada', 'bo', ['to -26,17', 'turn -90', 'to -24,20.095'], null, 'upright_a'],
+      ['deck-frame-2', 'di', 'cy', ['to -26,30', 'turn 90', 'to -24,26.649'], null, 'upright_b']],
+      beam: ['deck-beam-1', 'ed', 'fi', '-25.022,23.372', 'beam_low_l'], more: [['deck-beam-2', ['-27,17', '-22.978,17', '-22.978,23.372'], 'beam_low_r'],
+        ['deck-beam-3', ['-25.022,23.372'], 'beam_high_l'], ['deck-beam-4', ['-27,17', '-22.978,17', '-22.978,23.372'], 'beam_high_r']],
+      joists: { names: ['two-by-four-1', 'two-by-four-2', 'two-by-four-3', 'two-by-four-4', 'two-by-four-5'], slots: ['j1', 'j2', 'j3', 'j4', 'j5'],
+        feed: { z: [22.2, 22.8, 23.37, 23.95, 24.55], stage: -29.5, heading: '0', bayX: -24,
+          order: [[0, 'ada', 'bo'], [1, 'di', 'cy'], [2, 'ed', 'fi'], [3, 'ada', 'bo'], [4, 'di', 'cy']] } } } },
   // The climb (B5, attempt 23; CARRY_SCENE=climb; #5281's ways): the 12 ft bay built as in attempt 21 (frames carried,
   // turned and raised into deck_bay, four deck beams, the holders let go), then Bo reads `object <deck-frame-1>` and
   // climbs by its first `climb to` offer's name (`object <frame> climb to <name>`), stands there, and comes back down
@@ -669,8 +683,9 @@ async function firstThird({ state, page, paths, signal, check, arm, root }) {
         await wait(3000); await shot('holders-let-go'); await wait(3000); await shot('bay-stands');
         if (T.teardown && leaves.every(l => l.ok === true)) state.takeDown = await takeDown({ state, page, T, bay, frames, bc, wait, shot });
         if (T.climb && leaves.every(l => l.ok === true)) state.climbs = [await climbed(state, page, T.climb.who, frames.find(f => f.name === T.climb.frame).id, bay, 'climb')];
+        if (T.joists?.feed && leaves.every(l => l.ok === true)) state.feeds = await fedJoists({ state, page, T, bay, bc, back, wait, shot, putAsked });
         // the joists across the high beams, by three crews at once, each a few seconds behind the one before
-        if (T.joists && leaves.every(l => l.ok === true)) {
+        if (T.joists && !T.joists.feed && leaves.every(l => l.ok === true)) {
           if (!js.length) for (const name of T.joists.names) js.push(await find(state, name));
           await Promise.all(T.joists.crews.map(async ([a, b, idx], n) => {
             await wait(n * 3000);
@@ -692,8 +707,52 @@ async function firstThird({ state, page, paths, signal, check, arm, root }) {
     check('no-page-errors', state.pageErrors.length === 0, state.pageErrors.join('\n'));
     const observer = await page.evaluate(() => { const o = window.__carryContactObserver; return o ? { counts: o.counts, failures: o.failures.length, failedWitnesses: o.failedWitnesses.length } : null; });
     save(state, 'survey-measurement.json', { note: 'The contact oracle on the first frame\'s crew, and the beam put\'s answer: measurements, not checks of this scene.', observer, watch: state.watch ?? null, beamPut: { ok: put.ok === true, code: put.code ?? null, detail: put.detail ?? null },
-      shortWalks: state.shortWalks ?? [], puts, joistPuts: state.joistPuts ?? [], beam2Put: put2 && { ok: put2.ok === true, code: put2.code ?? null, detail: put2.detail ?? null }, leaves: leaves.map(l => ({ who: l.who, ok: l.ok === true, code: l.code ?? null, detail: l.detail ?? null })), raises: state.raises ?? [], climbs: state.climbs ?? [], takeDown: state.takeDown ?? null });
+      shortWalks: state.shortWalks ?? [], puts, joistPuts: state.joistPuts ?? [], beam2Put: put2 && { ok: put2.ok === true, code: put2.code ?? null, detail: put2.detail ?? null }, leaves: leaves.map(l => ({ who: l.who, ok: l.ok === true, code: l.code ?? null, detail: l.detail ?? null })), raises: state.raises ?? [], climbs: state.climbs ?? [], takeDown: state.takeDown ?? null, feeds: state.feeds ?? null });
   } finally { save(state, 'carry-phases.json', { survey: true, steps: state.steps ?? [], phases: state.phases ?? [] }); }
+}
+/** The joists fed over the near beam into the standing bay (#5386; CARRY_SCENE=deckfeed), one at a time in `order`, each
+ *  by its crew: taken from the pile, carried to the bay's west side on its slot's line headed east (`carry to <crew>
+ *  x,z <heading>`); a put asked there is refused with the place the crew's node feeds it from (`it would be fed with the
+ *  crew's node at x=<mm> z=<mm> mm, its crew's front|back toward its slot`); carried there along x, the put is asked
+ *  again and the feed is shot every 0.7 s. A place named east of the bay is answered by turning the load half round and
+ *  asking once more. The next crew walks to its joist's ends while one feeds. The first answer that is not a feed stops
+ *  the feeds; every answer is kept. */
+async function fedJoists({ state, page, T, bay, bc, back, wait, shot, putAsked }) {
+  const J = T.joists, F = J.feed, out = [], js = [], crews = {};
+  for (const name of J.names) js.push(await find(state, name));
+  const brief = a => ({ ok: a.ok === true, code: a.code ?? null, detail: a.detail ?? null });
+  const named = a => { const m = /it would be fed with the crew's node at x=(-?\d+) z=(-?\d+) mm, its crew's (front|back) toward its slot/.exec(a?.detail ?? ''); return m && { x: Number(m[1]) / 1000, z: Number(m[2]) / 1000, toward: m[3] }; };
+  const ends = n => F.order[n] ? gripEnds(state, js[F.order[n][0]].id, F.order[n][1], F.order[n][2]).then(() => null, e => String(e.message ?? e)) : Promise.resolve(null);
+  let next = ends(0);
+  for (const [n, [i, a, b]] of F.order.entries()) {
+    const slot = J.slots[i], z = F.z[i], tag = `joist-${i + 1}`, rec = { joist: J.names[i], slot, crew: [a, b] }; out.push(rec);
+    const missed = await next; if (missed) { rec.end = 'ends not reached: ' + missed; break; }
+    const jc = crews[a] ??= a === back ? bc : await crewOf(state, a, b);
+    await retried(state, a, 'part', 'take', jc, js[i].id); await wait(1500);
+    next = ends(n + 1);
+    await retried(state, a, 'carry', 'to', jc, `${F.stage},${z}`, F.heading); await wait(8000); await shot(`${tag}-on-its-slot-line`);
+    rec.first = brief(await putAsked(a, 'part', 'put', jc, bay, slot));
+    let at = named(rec.first);
+    if (at && at.x > F.bayX) {
+      await retried(state, a, 'carry', 'turn', jc, '180'); await wait(5000);
+      rec.turned = brief(await putAsked(a, 'part', 'put', jc, bay, slot)); at = named(rec.turned);
+    }
+    rec.feedFrom = at;
+    if (rec.first.ok === true) { rec.end = 'admitted from the slot line'; break; }
+    if (!at || at.x > F.bayX) { rec.end = at ? 'fed only from the east side' : 'no feed place named'; break; }
+    await retried(state, a, 'carry', 'to', jc, `${at.x},${at.z}`, F.heading); await wait(6000);
+    await shot(`${tag}-1-level-beside-the-bay`); await phase(state, page, `${tag}-beside-the-bay`);
+    const put = await putAsked(a, 'part', 'put', jc, bay, slot); rec.put = brief(put);
+    for (let k = 1; k <= 20; k++) { await wait(700); await shot(`${tag}-feed-${String(k).padStart(2, '0')}`); }
+    let seated = null;
+    for (let k = 0; k < 40 && put.ok === true && !seated; k++) { const o = await asked(state, a, 'object', js[i].id); if (String(o.in ?? '').startsWith(T.bay)) seated = o.in; else await wait(500); }
+    rec.in = seated; await shot(`${tag}-seated`); await phase(state, page, `${tag}-fed`);
+    if (put.ok !== true || !seated) { rec.end = put.ok === true ? 'not seated after 20 s' : 'feed refused'; break; }
+    rec.end = 'seated';
+  }
+  await next;
+  await wait(2500); await shot('joists-seated');
+  return out;
 }
 /** `who` walks to `target` (`act <id> --wait`), four shots on the way, its drawn position sampled; where it ends. */
 async function walked(state, page, who, target, tag) {
