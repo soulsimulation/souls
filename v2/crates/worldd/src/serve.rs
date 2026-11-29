@@ -507,6 +507,8 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 /// by `serve` from the world as its log leaves it, once (#3672).
 pub(crate) struct Built {
     header: replica::effects::Header,
+    /// The import encoded as the log's first part: only `seed` writes it (and tests read it), so a build `serve`
+    /// starts from leaves it empty (M16, #5515): 16.8 MB of an Eden-content world, held for the world's life unread.
     part: Vec<u8>,
     ground: Id,
     root: Id,
@@ -987,21 +989,24 @@ fn thing_slots(
 }
 
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
-    build_stocked(facts, entries, None)
+    build_stocked(facts, entries, None, true)
 }
 
 /// [`build`] with the world's stock (#4837, `worldd::stock`): its containers' piles worked out from the facts, and
-/// each placed copy of a yielded kind given its row's fields in the import.
+/// each placed copy of a yielded kind given its row's fields in the import. `part`: the import encoded as
+/// [`Built::part`] (`seed`'s first record), or left empty (`serve`, which never reads it).
 fn build_stocked(
     facts: &str,
     entries: &[(String, Json)],
     stock: Option<&worldd::stock::Data>,
+    part: bool,
 ) -> R<Built> {
     build_from(
         COURSES_CACHE.get().map(PathBuf::as_path),
         facts,
         entries,
         stock,
+        part,
     )
 }
 
@@ -1011,7 +1016,7 @@ pub(crate) fn build_with(
     facts: &str,
     entries: &[(String, Json)],
 ) -> R<Built> {
-    build_from(cache, facts, entries, None)
+    build_from(cache, facts, entries, None, true)
 }
 
 fn build_from(
@@ -1019,6 +1024,7 @@ fn build_from(
     facts: &str,
     entries: &[(String, Json)],
     stock: Option<&worldd::stock::Data>,
+    part: bool,
 ) -> R<Built> {
     let (prepared, kept) = courses_cached(cache, facts, entries)?;
     stamp("facts: courses");
@@ -1140,17 +1146,20 @@ fn build_from(
         _ => return Err("the facts have no world or no ground".into()),
     };
     let header = import_eden::header(root, &im.rules)?;
-    let part = encode(&Value::Map(
-        [
-            (1, Value::Bytes(header.hash().to_bytes())),
-            (
-                2,
-                Value::Array(im.effects.iter().map(Effect::to_value).collect()),
-            ),
-        ]
-        .into(),
-    ))
-    .map_err(|e| e.to_string())?;
+    let part = match part {
+        true => encode(&Value::Map(
+            [
+                (1, Value::Bytes(header.hash().to_bytes())),
+                (
+                    2,
+                    Value::Array(im.effects.iter().map(Effect::to_value).collect()),
+                ),
+            ]
+            .into(),
+        ))
+        .map_err(|e| e.to_string())?,
+        false => Vec::new(),
+    };
     let rules = im.rules;
     Ok(Built {
         header,
@@ -1758,7 +1767,7 @@ fn seed_in(args: &[String]) -> R<String> {
     let stock = arg(args, "--stock")
         .map(|p| worldd::stock::Data::load(Path::new(p)))
         .transpose()?;
-    let built = build_stocked(&text, &found, stock.as_ref())?;
+    let built = build_stocked(&text, &found, stock.as_ref(), true)?;
     // The place Souls arrive at (`--arrival`), checked against the facts now: a seed never names one they lack.
     let arrival_field = match arg(args, "--arrival") {
         Some(place) => {
@@ -3787,6 +3796,7 @@ fn serve(args: &[String]) -> R<()> {
         &std::fs::read_to_string(&facts).map_err(io(&facts))?,
         &kinds,
         stock.as_ref(),
+        false,
     )?;
     if stock.is_some() {
         println!(
