@@ -110,17 +110,12 @@ function stanceAt(u: Entity, ref: NonNullable<ReturnType<typeof parseStance>>): 
 }
 
 /**
- * E205: a new-engine ladder as the take's `on` names it (apps/web/src/v2-engine/takes.ts), self-contained because a
- * new-engine take carries no climb links: `ladder:<link>|ax,az,hx,hz,ground,top,ex,ez`, metres, world. `ax, az` is the
- * foot (the climb axis), `hx, hz` the face it is climbed against (the world's link row's last rung point), `ground`
- * and `top` the heights the body rises between at the foot, `ex, ez` the furthest point across it went at the top.
+ * E205: a new-engine ladder as the take's `on` names it (written by apps/web/src/v2-engine/takes.ts `ladderOn`),
+ * self-contained because a new-engine take carries no climb links: `ladder:<link>|ax,az,hx,hz,ground,top,ex,ez`,
+ * metres, world. `ax, az` is the foot (the climb axis), `hx, hz` the face it is climbed against (the world's link row's
+ * last rung point), `ground` and `top` the heights the body rises between at the foot, `ex, ez` where it steps off.
+ * The ladder it names, or null: the hold is its face, the direction foot to face.
  */
-export function ladderOn(link: string, l: Pick<Ladder, 'axis' | 'hold' | 'ground' | 'top' | 'exit'>): string {
-  const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
-  return `ladder:${link}|${[...l.axis, ...l.hold, l.ground, l.top, ...l.exit].map(f).join(',')}`;
-}
-
-/** The ladder a `ladderOn` names, or null: the hold is its face, the direction foot to face. */
 export function ladderOf(on: string | undefined): Ladder | null {
   const m = /^ladder:[^|]*\|(.+)$/.exec(on ?? '');
   const v = m ? m[1].split(',').map(Number) : [];

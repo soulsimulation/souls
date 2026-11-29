@@ -11,7 +11,6 @@ import { heldAt, heldEntriesAt, postureOf, type Held, type Seat } from './take-b
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { LOOPS, RISE_GLIDE, SEATED_GESTURES, consumeAt, glideOf, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
 import { markOf, type Talk } from './take-speech.ts';
-import { ladderOn } from '../../../../mars/viewer/app/engine-view/frame-gait.ts';
 
 /** Seconds a tick, as the old engine's takes. */
 export const DT = 0.05;
@@ -84,6 +83,13 @@ export type RecordedChunk = { fromTick: number; toTick: number; take: Record<str
  *  mm: its link, its foot (x, z), the face it is climbed against (x, z, its last point) and its bottom and top heights.
  *  The world carries a climber straight up at the foot, then across to the face and onto the floor there. */
 export type Ladder = { link: string; foot: [number, number]; face: [number, number]; y0: number; y1: number };
+
+/** E205: the take's `on` for a climb (mars/viewer/app/engine-view/frame-gait.ts `ladderOf` reads it; kept here so the
+ *  take's chunk does not load the renderer's pose code): `ladder:<link>|ax,az,hx,hz,ground,top,ex,ez`, metres, world. */
+export function ladderOn(link: string, l: { axis: [number, number]; hold: [number, number]; ground: number; top: number; exit: [number, number] }): string {
+  const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
+  return `ladder:${link}|${[...l.axis, ...l.hold, l.ground, l.top, ...l.exit].map(f).join(',')}`;
+}
 
 /** How far (mm) a body's place may be from a ladder's line and still be on it: the world writes its place on the line. */
 const ON_LINE = 60;
