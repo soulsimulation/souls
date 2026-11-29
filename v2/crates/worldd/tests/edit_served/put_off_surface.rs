@@ -1,4 +1,4 @@
-//! #5547 diagnostic sweep: a crew's put of a frame from stands around upright_a.
+//! #5547 diagnostic: a Soul not in the crew walks into where the frame's west column goes while the frame is set in.
 use super::*;
 
 fn slot_at(c: &StandCrew, name: &str) -> Vec3 {
@@ -13,63 +13,59 @@ fn slot_at(c: &StandCrew, name: &str) -> Vec3 {
         .1
 }
 
-fn sweep(tag: &str, dx: i64, dz: i64) {
-    let mut c = stand_crew_in(tag, 2, Some((60, -24)));
+fn race(tag: &str, from: i64, short: i64) {
+    let mut c = stand_crew_in(tag, 3, Some((60, -24)));
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let ua = slot_at(&c, "upright_a");
-    let x = ua.x + FRAME_FROM + dx;
+    let g = c.g;
     for to in [
         v3(f0.x, 0, f0.z - FRAME_OUT),
-        v3(x, 0, ua.z - FRAME_OUT),
-        v3(x, 0, ua.z + dz),
+        v3(ua.x + FRAME_FROM, 0, ua.z - FRAME_OUT),
+        v3(ua.x + FRAME_FROM, 0, ua.z - short),
     ] {
         let (end, _) = c.led(to, span);
-        println!("SWEEP {dx} {dz}: walk to {to:?}: {} {}", end.kind, end.reason);
+        println!("RACE {from} {short}: walk to {to:?}: {} {}", end.kind, end.reason);
     }
     still(&c.w, c.w.souls[1]);
-    let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    c.hands[2].walk_to(g, v3(ua.x - 450_000, 0, ua.z + from));
+    let got = socket_end(&mut c.hands[2].s);
+    println!("RACE {from} {short}: Soul 3 in the bay: {} {}", got.kind, got.reason);
     let p = BTreeMap::from([
         (1, c.bay.unwrap().to_value()),
         (2, Value::Uint(c.slots["upright_a"])),
     ]);
     let crew = c.crew;
-    let got = c.hands[0].act("part:put", crew, p);
+    c.hands[0].send("part:put", crew, p);
+    c.hands[2].walk_to(g, v3(ua.x - 450_000, 0, ua.z));
+    let put = socket_end(&mut c.hands[0].s);
+    let walk = socket_end(&mut c.hands[2].s);
+    let third = body_at(&c.w, body_of(&c.w, c.w.souls[2]));
     println!(
-        "SWEEP {dx} {dz}: slot ({}, {}) front ({}, {}) back ({}, {}): put {} {} {}",
-        ua.x, ua.z, f.x, f.z, b.x, b.z, got.kind, got.reason, got.detail
+        "RACE {from} {short}: put {} {} [{}]; walk {} {} [{}]; Soul 3 at {third:?}; frame in {:?}",
+        put.kind,
+        put.reason,
+        put.detail,
+        walk.kind,
+        walk.reason,
+        walk.detail,
+        where_is(&c.w, c.fa)
     );
 }
 
 #[test]
-fn sweep_put_m400() {
-    sweep("s5547a", -400_000, 0);
+fn race_put_a() {
+    race("r5547a", 1_200_000, 500_000);
 }
 #[test]
-fn sweep_put_m250() {
-    sweep("s5547b", -250_000, 0);
+fn race_put_b() {
+    race("r5547b", 2_000_000, 500_000);
 }
 #[test]
-fn sweep_put_m100() {
-    sweep("s5547c", -100_000, 0);
+fn race_put_c() {
+    race("r5547c", 3_000_000, 500_000);
 }
 #[test]
-fn sweep_put_p250() {
-    sweep("s5547d", 250_000, 0);
-}
-#[test]
-fn sweep_put_p400() {
-    sweep("s5547e", 400_000, 0);
-}
-#[test]
-fn sweep_put_z_m300() {
-    sweep("s5547f", 0, -300_000);
-}
-#[test]
-fn sweep_put_z_p300() {
-    sweep("s5547g", 0, 300_000);
-}
-#[test]
-fn sweep_put_z_p600() {
-    sweep("s5547h", 0, 600_000);
+fn race_put_d() {
+    race("r5547d", 2_000_000, 0);
 }
