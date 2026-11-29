@@ -123,11 +123,9 @@ fn tick(b: &mut Bodies, now: &mut i64) {
     assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
     let _ = b.step(*now);
 }
-/// The bodies whose takes the orders logged, in order; a take offered again after it waited (P4e) once.
+/// The bodies whose takes the orders logged, in order.
 fn takes(b: &Bodies) -> Vec<Id> {
-    let mut v: Vec<Id> = logged(b, sim::orders::TAKE);
-    v.dedup();
-    v
+    logged(b, sim::orders::TAKE)
 }
 /// The bodies of the orders' entries named `name`, in order.
 fn logged(b: &Bodies, name: &str) -> Vec<Id> {
@@ -243,12 +241,12 @@ fn obstructed_queue(heads: usize) {
         }
         eprintln!("head {i}: (s, x mm, z mm) {path:?}");
         assert_eq!(b.slots.holder_in(chair, 1), Some(who), "FIFO head {i}");
-        // P4e: a head the one before it stands in the way of, risen onto the stand point and still until it walks
-        // off, is refused `place-way-taken`; its order waits at the head of the line, offered the chair again each
-        // tick, and it sits once the way is clear (before: the refusal dropped the take for good).
+        // P4e: a head the one before it stands in the way of (risen onto the stand point, still until it walks off)
+        // waits at the head of the line, its order's reason logged (`souls:order-waits`), and is offered the chair
+        // once the way is clear (before: its take was refused `place-way-taken` and dropped for good).
         let waits = logged(&b, sim::orders::WAITS);
         eprintln!(
-            "head {i}: its take refused for the way {} times",
+            "head {i}: waited for the way, {} reasons logged",
             waits.iter().filter(|w| **w == who).count()
         );
         assert_eq!(

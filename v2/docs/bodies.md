@@ -235,9 +235,10 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   name. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
 within it behind or beside the seat's place is in the way too. No timeout is added. A sit beyond the move's reach is refused
   `out-of-reach` by the move, never for its way, and boarding a cabin at its stop is never judged for the way. A
-  queue's take refused for its way (the head before it just risen onto the stand point) is not dropped: the order
-  claims the legs again and waits at its line's head, offered the seat again each tick, and logs `souls:order-waits`
-  with the refusal, its last reason; the order ends `souls:done` once the world takes the sit (`sim::orders::took`).
+  queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
+  risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
+  when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
+  (`Slots::way_refused`).
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.

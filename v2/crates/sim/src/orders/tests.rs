@@ -365,20 +365,7 @@ impl World {
             }],
             w.now,
         );
-        let r = r.into_iter().next().expect("one answer").1;
-        // The world's answer goes back to the order whose take it was (P4e), as worldd's `orders::answered` does.
-        let at = W {
-            floor: w.floor,
-            slots: &w.slots,
-            gone: w.gone,
-        };
-        match &r {
-            Err(e) if super::IN_THE_WAY.contains(&e.name) => {
-                w.orders.take_refused(&mut w.c, &at, body, e, w.now)
-            }
-            _ => w.orders.took(&mut w.c, &at, body, w.now),
-        }
-        r
+        r.into_iter().next().expect("one answer").1
     }
 
     fn rise(&mut self, body: Id) {

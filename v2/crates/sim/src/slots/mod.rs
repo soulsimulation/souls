@@ -999,6 +999,22 @@ impl Slots {
         self.free_unless(c, body, thing, &|_| false)
     }
 
+    /// What a sit of `body` into `thing`'s free slot nearest it would be refused for its way now (P4e R1), as
+    /// [`Slots::commit`] would refuse it (`place-way-taken` or [`WAY_CROSSING`]), for a caller that waits instead of
+    /// asking: a queue's head, offered its seat only once the way is clear (main, 29 Nov). None when the way is clear
+    /// or there is no free slot (the sit answers that itself).
+    pub fn way_refused(&self, c: &Controller, body: Id, thing: Id) -> Option<Refusal> {
+        let slot = self.free(c, body, thing)?;
+        // Boarding a seat that moves with its cabin is never judged for the way (main, 28 Nov).
+        if self.runs.contains_key(&(thing, slot)) {
+            return None;
+        }
+        let key = (thing, slot);
+        let at = self.places.get(&key)?;
+        let spot = self.free_spot(key)?;
+        way_taken(c, at, spot, body).map(|w| way_refusal(thing, w))
+    }
+
     /// [`Slots::free`], skipping each slot `taken` says is taken (#4575: every place of it reserved by other runs).
     pub fn free_unless(
         &self,
@@ -1210,27 +1226,11 @@ impl Slots {
             .distance(r.body, &r.mv.effector, None, r.thing, &r.mv.contact)
             .is_some_and(|d| d > r.mv.reach);
         let boarding = self.runs.contains_key(&(r.thing, slot));
-        match (!beyond && !boarding)
+        if let Some(w) = (!beyond && !boarding)
             .then(|| way_taken(c, at, spot, r.body))
             .flatten()
         {
-            Some((by, false)) => {
-                return refuse(
-                    "place-way-taken",
-                    format!(
-                        "{}: {} stands in the way; ask again once it has moved, or ask it to move",
-                        show(r.thing),
-                        show(by)
-                    ),
-                );
-            }
-            Some((by, true)) => {
-                return refuse(
-                    WAY_CROSSING,
-                    format!("{}: {} crosses the way", show(r.thing), show(by)),
-                );
-            }
-            None => {}
+            return Err(way_refusal(r.thing, w));
         }
         let instance = moves.start(c, due, mint, geo, r.body, r.mv, r.thing, now)?;
         // A sit begins facing the way the seat faces (P4d D3): the world turns it at once, the page eases it.
@@ -1962,6 +1962,25 @@ fn lit(s: &'static str) -> Name {
 /// A sit's refusal while a body moving across its way (a walk, a glide or a carry in progress) is in it (P4e R1, main's
 /// decision of 28 Nov): the caller holds the sit and asks again the next tick, so it waits in place; never answered.
 pub const WAY_CROSSING: &str = "place-way-crossing";
+
+/// The refusal of a sit into `thing` whose way [`way_taken`] found taken by `by`, still (`place-way-taken`) or moving
+/// across it ([`WAY_CROSSING`]).
+fn way_refusal(thing: Id, (by, moving): (Id, bool)) -> Refusal {
+    if moving {
+        return Refusal {
+            name: WAY_CROSSING,
+            detail: format!("{}: {} crosses the way", show(thing), show(by)),
+        };
+    }
+    Refusal {
+        name: "place-way-taken",
+        detail: format!(
+            "{}: {} stands in the way; ask again once it has moved, or ask it to move",
+            show(thing),
+            show(by)
+        ),
+    }
+}
 
 /// The body in the way of `body`'s sit into place `spot` of seat `at` (P4e R1): of the other bodies on the seat's
 /// floor's frame (not one in a slot) nearer that place than `body` (x and z; at the same distance, a lower id: main,
