@@ -325,6 +325,13 @@ async fn e202_a_side_holds_the_grip_it_stands_beside_whichever_end_the_lift_is_o
         .copied()
         .find(|id| kind_of(*id).is_some_and(|(k, _)| k == "mars:generator"))
         .unwrap_or_else(|| panic!("no generator: its key names {:?}", kind_of(im.nodes["e202-generator"])));
+    println!(
+        "generator {} {:?}; its key {} {:?}",
+        replica::world_model::show(generator),
+        kind_of(generator),
+        replica::world_model::show(im.nodes["e202-generator"]),
+        kind_of(im.nodes["e202-generator"])
+    );
     let lineage = im.nodes["world"].scope();
     let (url, tokens) = gateway(&socket, &ids).await;
     let mut souls = Vec::new();
