@@ -25,9 +25,11 @@ fn generator_at() -> Vec3 {
     Vec3::new(10 * M, 0, -26 * M)
 }
 
-/// [`world`] with a plywood sheet, a 2x4, a stair flight and the generator on its square, and a 2.4 m frame lying
-/// along +x, its face up (38 mm above the ground at its origin, its foot).
-fn height_world(d: &Path) -> String {
+/// [`world`] with a 2x4, the generator and a plywood sheet on its square, and a 2.4 m frame lying along +x, its face
+/// up (38 mm above the ground at its origin, its foot); or, `stair`, a stair flight alone. A sheet or a stair flight
+/// brings the floors its kind declares (#5284), nodes the import here does not mint, so a thing after it would have
+/// another id in the served world: each is the last.
+fn height_world(d: &Path, stair: bool) -> String {
     let mut f = json::parse(&world(d)).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
@@ -39,8 +41,7 @@ fn height_world(d: &Path) -> String {
         ("e210-stair@1", "mars:stair_flight"),
         ("e210-generator@1", "mars:generator"),
     ];
-    let things = [
-        ("e210-sheet", "e210-sheet@1", sheet_at(), 0, false),
+    let mut things = vec![
         (
             "e210-two-by-four",
             "e210-two-by-four@1",
@@ -48,7 +49,6 @@ fn height_world(d: &Path) -> String {
             0,
             false,
         ),
-        ("e210-stair", "e210-stair@1", stair_at(), 0, false),
         (
             "e210-generator",
             "e210-generator@1",
@@ -63,7 +63,11 @@ fn height_world(d: &Path) -> String {
             38,
             true,
         ),
+        ("e210-sheet", "e210-sheet@1", sheet_at(), 0, false),
     ];
+    if stair {
+        things = vec![("e210-stair", "e210-stair@1", stair_at(), 0, false)];
+    }
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", json::Value::Arr(a)) => {
@@ -80,7 +84,7 @@ fn height_world(d: &Path) -> String {
                 }
             }
             ("things", json::Value::Arr(a)) => {
-                for (id, r, at, y, lying) in things {
+                for &(id, r, at, y, lying) in &things {
                     let mut t = vec![
                         ("id".into(), json::Value::s(id)),
                         ("def".into(), json::Value::s(r)),
@@ -170,12 +174,23 @@ pub(super) fn lifted_heights(dir: &Path, activity: Id, load: Id, holds: &Holds) 
 
 /// E210.2: each load lifted by its crew from where it lies (`carry:lift`), and the 2.4 m frame also taken lying
 /// (`part:take`): its node is carried at its own height (`Load::carried`, the issue's values within 1 mm) and every
-/// carrier's two hands are at 1.05 m within 1 mm, but the stair flight's, which keeps its node at 1.05 m and its hands
-/// at 0.06 m (its top would be 3.03 m). The generator's hands were at 0.56 m, its carriers crouched: they are at 1.05 m.
+/// carrier's two hands are at 1.05 m within 1 mm. The generator's hands were at 0.56 m, its carriers crouched: they are
+/// at 1.05 m.
 #[tokio::test(flavor = "multi_thread")]
 async fn e210_each_load_is_carried_with_its_grips_at_1_05_m_the_generator_upright() {
-    let d = scratch("e210h");
-    let facts = height_world(&d);
+    carry_each(false).await;
+}
+
+/// E210.2: the stair flight keeps its node at 1.05 m and its hands at 0.06 m (its top would be 3.03 m by its grips).
+#[tokio::test(flavor = "multi_thread")]
+async fn e210_the_stair_flight_is_carried_by_its_middle_as_before() {
+    carry_each(true).await;
+}
+
+/// Each load of [`height_world`] (`stair`) and the yard's beam lifted, checked and set down in turn.
+async fn carry_each(stair: bool) {
+    let d = scratch(if stair { "e210s" } else { "e210h" });
+    let facts = height_world(&d, stair);
     let socket = d.join("s");
     let (dir, ids, served) = seed_and_serve(&d, &facts, (0, -18), &socket, 4);
     served.line("listening ", 180);
@@ -275,6 +290,9 @@ async fn e210_each_load_is_carried_with_its_grips_at_1_05_m_the_generator_uprigh
         ),
     ];
     for (what, id, file, mid, along_x, verb, node_at, hands_at) in cases {
+        if (id == "e210-stair") != stair || (stair && id == "yard-beam-4") {
+            continue;
+        }
         let load = im.nodes[id];
         let l = Load::of(&construction(file)).unwrap();
         let [back, front] = l.places();
