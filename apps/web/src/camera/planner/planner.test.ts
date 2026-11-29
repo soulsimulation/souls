@@ -175,12 +175,15 @@ test('the ladder under a cut view takes no higher camera', () => {
   // a wall drops between the camera and a still subject (the drawn scene says so; the map does not know)
   const space = mapOf();
   let blocked = false;
-  const planner = new FollowPlanner(space, (ax, _ay, az) => !(blocked && az > 0 && ax > -3 && ax < 3));
+  // (C15: the camera comes round to the subject's front first, so the wall drops wherever it has come to stand)
+  let at: Vec3 = [0, 0, 0];
+  const cutOff = (x: number, z: number) => Math.hypot(x - at[0], z - at[2]) < 2.5;
+  const planner = new FollowPlanner(space, (ax, _ay, az) => !(blocked && cutOff(ax, az)));
   const stand: Walk = () => [0, 0, 0];
   const first = run(space, stand, 8, { eye: [0, 2, 6], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, planner).frames;
   const before = first.at(-1)!;
   assert.equal(before.shot, 'hold');
-  blocked = true;
+  blocked = true; at = before.eye;
   const frames: Frame[] = [];
   let view: View = { eye: before.eye, look: before.look, fov: 45, aspect: 16 / 9 };
   for (let i = 0; i < 60 * 12; i++) {
@@ -188,7 +191,7 @@ test('the ladder under a cut view takes no higher camera', () => {
     frames.push({ ...pose, t, p: [0, 0, 0] }); view = { ...view, eye: pose.eye, look: pose.look };
   }
   const end = frames.at(-1)!;
-  assert.ok(!(end.eye[2] > 0 && end.eye[0] > -3 && end.eye[0] < 3), `it left the cut view: ${end.eye}`);
+  assert.ok(!cutOff(end.eye[0], end.eye[2]), `it left the cut view: ${end.eye}`);
   assert.ok(Math.max(...frames.map(heightOver)) <= heightOver(before) + 0.06, 'never higher than it was');
   assert.ok(frames.some((f) => f.reason === 'wait'), 'it waited first');
   const c = planner.stats.changes;

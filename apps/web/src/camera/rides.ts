@@ -12,6 +12,7 @@
 // - the camera's clock on a ride (`RideClock`): the world's time as the page plays it.
 //
 // Plain data: no page, no three.js.
+import { DIRS, type ViewRoses } from './space-map/rose.ts';
 import { keepPlaces, placeAt, seatKey } from '../v2-engine/course-samples.ts';
 import { rotate } from './space-map/inputs.ts';
 import { BLOCKED, CLEAR, SOFT } from './space-map/space-map.ts';
@@ -182,7 +183,18 @@ const THIN = 0.3;
 export class OwnSpace implements Space {
   own: readonly Own[] = [];
   private readonly space: Space;
-  constructor(space: Space) { this.space = space; }
+  /** The view rose (C15), when the page has one: the background of a shot and the room beside a path. */
+  private readonly roses: ViewRoses | null;
+  constructor(space: Space, roses: ViewRoses | null = null) { this.space = space; this.roses = roses; }
+  backdrop(x: number, z: number, bearing: number, out: number[]): boolean {
+    const r = this.roses;
+    if (!r) return false;
+    // the rose's directions go clockwise from north (-z); a bearing is atan2(z, x)
+    const h = r.rose(x, z), d = ((Math.round(Math.atan2(Math.cos(bearing), -Math.sin(bearing)) / ((2 * Math.PI) / DIRS)) % DIRS) + DIRS) % DIRS;
+    out[0] = r.back(h, d); out[1] = r.deep(h, d); out[2] = r.sky(h, d);
+    return true;
+  }
+  trackRoom(path: ArrayLike<number>, side: 'left' | 'right', distance: number): number { return this.roses ? this.roses.trackRoom(path, side, distance) : Infinity; }
   groundAt(x: number, z: number): number { return this.space.groundAt(x, z); }
   roomAt(x: number, y: number, z: number): number { return this.space.roomAt(x, y, z); }
   clearance(x: number, y: number, z: number, most = 8): number {
