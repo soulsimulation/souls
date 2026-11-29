@@ -75,8 +75,8 @@ export const MOTION = {
   /** Lead room (C15, §3): a subject that travels across the frame sits this share of the safe area's half width
    *  back from its middle, on the side it comes from, in full at `leadSpeed` m/s across; eased over `leadEase` s. */
   lead: 0.2, leadSpeed: 1, leadEase: 1.2,
-  /** A shot's own slow move (`Shot.over`: an arc, a push, the way down from a high wide) may rise or sink this fast
-   *  at its peak (m/s): it is slow because it is long, and a move down from a wide is no climb. */
+  /** A shot's own slow move (`Shot.over`: an arc, a push, the way down from a high wide) may sink this fast at its
+   *  peak (m/s): a move down from a wide is no climb. Up, it keeps `rise`. */
   overRise: 1.6,
   /** The look: spring period (s), most speed (rad/s) and acceleration (rad/s²). */
   lookPeriod: 0.8, lookSpeed: 90 * DEG, lookAccel: 150 * DEG,
@@ -225,7 +225,7 @@ export class Rig {
       clear = space.sight(e[0], e[1], e[2], to[0], to[1], to[2]) !== 1 && space.clearance((e[0] + to[0]) / 2, (e[1] + to[1]) / 2, (e[2] + to[2]) / 2, 1) >= ROOM;
     } else {
       const mid = Math.max(1, (d0 + d1) / 2);
-      slow = Math.max(needs(db, Math.min(M.turn, M.arc / mid), Math.min(M.turnAccel, M.arcAccel / mid)), needs(d1 - d0, aboard ? M.aboard : M.reach, M.reachAccel), needs(h1 - h0, M.overRise, M.riseAccel));
+      slow = Math.max(needs(db, Math.min(M.turn, M.arc / mid), Math.min(M.turnAccel, M.arcAccel / mid)), needs(d1 - d0, aboard ? M.aboard : M.reach, M.reachAccel), needs(h1 - h0, h1 < h0 ? M.overRise : M.rise, M.riseAccel));
       T = Math.max(slow, needs(h1 - h0, M.rise, M.riseAccel));
       // the way: the arc the blend rides, at four places, each with room and in sight of the one before
       let px = e[0], py = e[1], pz = e[2];

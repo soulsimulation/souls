@@ -98,7 +98,7 @@ export const WIDE = { fill: 0.15, down: 21 * DEG, near: 9, far: 22, bearings: 8 
  *  (`sky` degrees at most) and a deep background (`deep` metres at least). */
 export const VISTA = { fill: 0.21, height: 1.5, drop: -0.42, sky: 6, deep: 40, bearings: 12 };
 /** A known destination (the reserved thing, a ride) is shown from behind once it is this near, and ahead within `cone`. */
-export const GOAL = { near: 8, cone: 50 * DEG };
+export const GOAL = { near: 8, cone: 35 * DEG };
 
 /** What the planner knows at a decision beyond the subject (C15): what scores the terms that are not the subject's own. */
 export type Scene = {
@@ -115,6 +115,9 @@ export type Scene = {
   side?: number;
   /** The seeded favourite side (1 or -1): breaks a tie between mirror shots the same way every time for a seed. */
   favour?: number;
+  /** The subject is walking up to a destination the world named (`arriving`), and has not been for long: the
+   *  planner's word, since only it knows for how long. */
+  arriving?: boolean;
   /** Metres of the path ahead with room for a camera beside it, left and right, and the path's length. */
   room?: { left: number; right: number; length: number } | null;
 };
@@ -407,7 +410,7 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   // behind, the owner's note: behind when a known destination is near and worth showing)
   let thing: number | null = null, faceW = profile.face, thingW = profile.thing;
   if (s.roam) faceW *= 0.4; // (its front turns about: where its face is now says little about the next seconds)
-  if (arriving(s)) { thing = Math.min(1, Math.max(0, (Math.abs(wrap(bearing - Math.atan2(s.goal![2] - s.centre[2], s.goal![0] - s.centre[0]))) - 70 * DEG) / (70 * DEG))); faceW *= 0.3; }
+  if (ctx.arriving && s.goal) { thing = Math.min(1, Math.max(0, (Math.abs(wrap(bearing - Math.atan2(s.goal![2] - s.centre[2], s.goal![0] - s.centre[0]))) - 70 * DEG) / (70 * DEG))); faceW *= 0.3; }
   else if (s.props.length && !s.moving) {
     let sum = 0;
     for (let i = 0; i < s.props.length; i += 3) sum += besideOf(Math.atan2(eye[2] - s.faces[1], eye[0] - s.faces[0]) - Math.atan2(s.props[i + 1] - s.faces[1], s.props[i] - s.faces[0]));
