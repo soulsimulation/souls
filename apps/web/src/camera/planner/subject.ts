@@ -29,7 +29,12 @@ export type MemberIn = {
 export type ThingIn = { id: string; p: Vec3; radius: number; height: number };
 export type SubjectKind = 'soul' | 'group' | 'ride';
 /** The first member is the one followed; the rest are its partners. */
-export type SubjectIn = { kind: SubjectKind; members: readonly MemberIn[]; things?: readonly ThingIn[] };
+export type SubjectIn = {
+  kind: SubjectKind; members: readonly MemberIn[]; things?: readonly ThingIn[];
+  /** A ride that carries the members (C10): the subject's centre is the ride's own (its base, with its future from its
+   *  course), so the camera frames the ride and travels as it does, whatever its riders do aboard. */
+  carrier?: { p: Vec3; future?: ArrayLike<number> };
+};
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
 export const STEP = 0.25, HORIZON = 4, SAMPLES = HORIZON / STEP + 1;
@@ -38,6 +43,9 @@ const WINDOW = 0.4, KEEP = 1.2;
 const MOVING_ON = 0.45, MOVING_OFF = 0.25;
 /** A raw centre that moves this far in one update was moved, not walked (a seek, a new Soul): a discontinuity. */
 const JUMP = 6;
+/** A ride is framed whole up to this height and half this across (metres); a larger one is framed as if it were this. */
+export const RIDE_MOST = 14;
+const AIM_RATE = 0.6;
 
 export type Subject = {
   kind: SubjectKind;
@@ -48,6 +56,9 @@ export type Subject = {
   /** Radius round the centre that holds every member and thing, and the tallest of them (metres). */
   radius: number;
   height: number;
+  /** A ride's look point over its centre's base, metres (its middle; rising to it at AIM_RATE after boarding, as the
+   *  camera draws back, so the rider is never pushed to the frame's edge). Unset for other subjects. */
+  aim?: number;
   /** Things in use reach this far from the centre: sight tests stop that short of it, so a thing in use is no wall. */
   shell: number;
   /** The way it travels when moving, the way it faces when still. */
@@ -65,7 +76,7 @@ export type Subject = {
 };
 
 /** Where a member is `s` seconds from now (its future, held at the last sample; before now, where it is). */
-function memberAt(m: MemberIn, s: number, out: Vec3): Vec3 {
+function memberAt(m: Pick<MemberIn, 'p' | 'future'>, s: number, out: Vec3): Vec3 {
   const f = m.future;
   let ps = 0, px = m.p[0], py = m.p[1], pz = m.p[2];
   if (f && s > 0) {
@@ -93,11 +104,12 @@ export class SubjectModel {
   private id = '';
   /** Who the members were, and what is left of the step in the centre when they last changed (it eases away). */
   private who = '';
+  private aim: number | null = null; private wasRide = false; private seen = false;
   private readonly shift: Vec3 = [0, 0, 0];
   private readonly tmp: Vec3 = [0, 0, 0];
   private readonly raw = new Float64Array(3);
 
-  reset(): void { this.past.length = 0; this.hasFront = false; this.moving = false; this.ground = null; this.id = ''; this.who = ''; this.shift.fill(0); }
+  reset(): void { this.past.length = 0; this.hasFront = false; this.moving = false; this.ground = null; this.id = ''; this.who = ''; this.shift.fill(0); this.aim = null; this.wasRide = false; this.seen = false; }
 
   /** The raw centre `s` seconds from now (s may be negative, into the kept past): the followed member counts double. */
   private rawAt(input: SubjectIn, t: number, s: number): Float64Array {
@@ -112,6 +124,7 @@ export class SubjectModel {
       return out;
     }
     let x = 0, y = 0, z = 0, w = 0;
+    if (input.carrier) { const q = memberAt(input.carrier, s, this.tmp); out[0] = q[0] + this.shift[0]; out[1] = q[1] + this.shift[1]; out[2] = q[2] + this.shift[2]; return out; }
     for (let k = 0; k < input.members.length; k++) {
       const q = memberAt(input.members[k], s, this.tmp), wk = k === 0 ? 2 : Math.max(0, Math.min(1, input.members[k].weight ?? 1));
       x += q[0] * wk; y += q[1] * wk; z += q[2] * wk; w += wk;
@@ -133,7 +146,7 @@ export class SubjectModel {
   /** `t`: seconds on any steady clock (the caller's); `dt`: seconds since the last update. */
   update(t: number, dt: number, input: SubjectIn): Subject {
     const lead = input.members[0], p = this.past;
-    const n = p.length, who = input.members.map((m) => m.id).join(' '), decay = Math.exp(-dt / 0.6);
+    const n = p.length, ride = input.kind === 'ride', who = (input.carrier ? 'carried ' : '') + input.members.map((m) => m.id).join(' '), decay = Math.exp(-dt / 0.6);
     for (let i = 0; i < 3; i++) this.shift[i] *= decay;
     let now = this.rawAt(input, t, 0);
     // a partner joined or left: the centre does not step, it eases over from where it was
@@ -146,7 +159,7 @@ export class SubjectModel {
     while (p.length > 8 && p[4] < t - KEEP) p.splice(0, 4);
     const back = t - p[0];
     let known = 0;
-    for (const m of input.members) { const f = m.future; if (f && f.length >= 4) known = Math.max(known, f[f.length - 4]); }
+    for (const m of input.carrier ? [input.carrier] : input.members) { const f = m.future; if (f && f.length >= 4) known = Math.max(known, f[f.length - 4]); }
     known = Math.min(known, HORIZON);
 
     const path = new Float64Array(SAMPLES * 3);
@@ -163,26 +176,29 @@ export class SubjectModel {
     const sb = -Math.min(WINDOW, back), sa = Math.min(0.8, solid);
     this.smoothAt(input, t, sb, known, back, a, 0); this.smoothAt(input, t, sa, known, back, b, 0);
     const span = sa - sb;
-    let vx = 0, vz = 0;
-    if (span > 0.1) { vx = (b[0] - a[0]) / span; vz = (b[2] - a[2]) / span; }
+    let vx = 0, vy = 0, vz = 0;
+    if (span > 0.1) { vx = (b[0] - a[0]) / span; vy = (b[1] - a[1]) / span; vz = (b[2] - a[2]) / span; }
     const speed = Math.hypot(vx, vz);
-    this.moving = speed > (this.moving ? MOVING_OFF : MOVING_ON);
+    // a ride also travels when it only rises (a balloon taking off, a wheel's cabin at its side)
+    this.moving = (ride ? Math.hypot(speed, vy) : speed) > (this.moving ? MOVING_OFF : MOVING_ON);
     // the velocity at the end of what is known carries the forecast on (a walker about to stop is already slowing there)
-    let ex = vx, ez = vz;
+    let ex = vx, ey = ride ? vy : 0, ez = vz;
     if (last > 0 && solid > 0.3) {
       const k = last * 3, s0 = Math.max(0, last - 2), d = (last - s0) * STEP;
-      if (d > 0) { ex = (path[k] - path[s0 * 3]) / d; ez = (path[k + 2] - path[s0 * 3 + 2]) / d; }
+      if (d > 0) { ex = (path[k] - path[s0 * 3]) / d; ez = (path[k + 2] - path[s0 * 3 + 2]) / d; if (ride) ey = (path[k + 1] - path[s0 * 3 + 1]) / d; }
     }
-    if (!this.moving) ex = ez = 0;
+    if (!this.moving) ex = ey = ez = 0;
     for (let i = last + 1; i < SAMPLES; i++) {
       const k = i * 3, d = (i - last) * STEP;
-      path[k] = path[last * 3] + ex * d; path[k + 1] = path[last * 3 + 1]; path[k + 2] = path[last * 3 + 2] + ez * d;
+      path[k] = path[last * 3] + ex * d; path[k + 1] = path[last * 3 + 1] + ey * d; path[k + 2] = path[last * 3 + 2] + ez * d;
     }
     // the ground height eases (a step, a kerb): the camera rides on it
     const gy = path[1];
     this.ground = this.ground === null ? gy : this.ground + (gy - this.ground) * (1 - Math.exp(-dt / 0.35));
 
-    if (this.moving) { this.front = Math.atan2(vz, vx); this.hasFront = true; }
+    // a ride's front is its line of travel over the ground, kept while it only rises or waits (its riders' facing is theirs)
+    if (ride) { if (speed > MOVING_ON) { this.front = Math.atan2(vz, vx); this.hasFront = true; } else if (!this.hasFront) this.front = 0; }
+    else if (this.moving) { this.front = Math.atan2(vz, vx); this.hasFront = true; }
     else if (typeof lead.facing === 'number' && Number.isFinite(lead.facing)) { this.front = lead.facing; this.hasFront = true; }
     else if (!this.hasFront) { this.front = 0; }
 
@@ -191,10 +207,17 @@ export class SubjectModel {
     input.members.forEach((m, k) => { radius = Math.max(radius, (Math.hypot(m.p[0] - cx, m.p[2] - cz) + 0.45) * (k ? Math.max(0, Math.min(1, m.weight ?? 1)) : 1)); height = Math.max(height, m.height ?? 1.75); });
     for (const th of input.things ?? []) {
       const reach = Math.hypot(th.p[0] - cx, th.p[2] - cz) + th.radius;
-      radius = Math.max(radius, reach); shell = Math.max(shell, reach + 0.3); height = Math.max(height, Math.min(th.height, 6));
+      radius = Math.max(radius, reach); shell = Math.max(shell, reach + 0.3); height = Math.max(height, Math.min(th.height, ride ? RIDE_MOST : 6));
     }
+    if (ride) {
+      radius = Math.min(radius, RIDE_MOST / 2); shell = Math.min(shell, RIDE_MOST / 2 + 0.3);
+      const goal = 0.5 * height;
+      if (this.aim === null) this.aim = this.seen && !this.wasRide ? Math.min(goal, 0.62 * 1.75) : goal;
+      this.aim += Math.max(-AIM_RATE * dt, Math.min(AIM_RATE * dt, goal - this.aim));
+    } else this.aim = null;
+    this.wasRide = ride; this.seen = true;
     return {
-      kind: input.kind, id: lead.id, centre: [cx, this.ground, cz], radius, height, shell, front: this.front,
+      kind: input.kind, id: lead.id, centre: [cx, this.ground, cz], radius, height, ...(this.aim !== null ? { aim: this.aim } : {}), shell, front: this.front,
       speed, vel: [vx, vz], moving: this.moving, known, path, jumped,
     };
   }
