@@ -193,8 +193,9 @@ export class RoomPlans {
       for (const off of [I.highOff, I.highOff * 0.7]) {
         const x = target[0] + Math.cos(f + turn) * off, z = target[2] + Math.sin(f + turn) * off;
         if (!inRing(p.ring, x, z)) continue;
-        // the roof and the ceiling over the camera are not drawn: the map's look from just under the ceiling stands in
-        if (sees(m, [x, p.y1 - 0.1, z], target[0], target[1] + 0.9, target[2])) return hold([x, y, z], target, I.doorFill, 'high');
+        // the roof and the ceiling over the camera are not drawn: the map's look from just under the ceiling stands in (to a
+        // seated head: lower, a chair's own cell blocks the line)
+        if (sees(m, [x, p.y1 - 0.1, z], target[0], target[1] + 1.3, target[2])) return hold([x, y, z], target, I.doorFill, 'high');
       }
     }
     return null;
