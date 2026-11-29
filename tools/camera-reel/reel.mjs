@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { labelGraph, stillInput } from './labels.mjs';
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
-export const CATALOGUE = join(HERE, 'catalogue.json');
+/** (`CAMERA_REEL_CATALOGUE`: another catalogue file, for a scene staged outside the tree.) */
+export const CATALOGUE = process.env.CAMERA_REEL_CATALOGUE || join(HERE, 'catalogue.json');
 /** One world tick, seconds (the engine's fixed tick: 50 ms). */
 export const TICK_S = 0.05;
 
