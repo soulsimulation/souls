@@ -296,8 +296,10 @@ export class RoomPlans {
       if (d < I.nearMin || !this.stands(p, x, y, z)) continue;
       const b = Math.atan2(z - target[2], x - target[0]);
       let score = Math.min(d, 2.5) / 2.5 - (central ? 0.5 * Math.hypot(x - p.cx, z - p.cz) : 0);
-      if (way !== null && Math.hypot(target[0] - entry![0], target[2] - entry![2]) > 0.5) score += 0.4 * Math.cos(b - way);
-      else if (front !== null) score += 0.4 * Math.cos(b - front);
+      // (far counts for more than dead ahead: the Soul goes on past where its forecast ends, and a place that was ahead
+      // of it and 1.2 m off stood 0.8 m behind its head once it sat down)
+      if (way !== null && Math.hypot(target[0] - entry![0], target[2] - entry![2]) > 0.5) score += 0.15 * Math.cos(b - way);
+      else if (front !== null) score += 0.15 * Math.cos(b - front);
       list.push({ e: [x, y, z], score });
     }
     list.sort((a, b) => b.score - a.score);
