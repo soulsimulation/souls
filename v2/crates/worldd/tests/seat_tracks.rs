@@ -713,33 +713,23 @@ fn a_sit_waits_while_a_body_walks_across_its_way_then_seats() {
     assert!(in_chair(&b));
 }
 
-/// P4e R2: a body seated, a second walks to its stand point and stands there (20 mm out from it: a walk keeps 315 mm
-/// from the seated body's centre); the first rises. It climbs out (handed
-/// onto the floor at the seat's point and carried in a straight line), lands at least `LANDING_ROOM` from the second,
-/// and from the hand-out on no tick brings the two centres nearer than they were at the hand-out. Before: it landed on
-/// the stand point, on the second.
+/// P4e R2: a body seated, a second standing on its stand point (a walk there is refused `spot-none-near` while the
+/// seat is held, so the world is restarted from the seated one's checkpoint with the second placed there); the first
+/// rises. It climbs out (handed onto the floor at the seat's point and carried in a straight line), lands at least
+/// `LANDING_ROOM` from the second, and from the hand-out on no tick brings the two centres nearer than they were at the
+/// hand-out. Before: it landed on the stand point, on the second.
 #[test]
 fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
     let room = sim::controller::LANDING_ROOM;
-    let east = Vec3::new(seat().x + 2_000_000, 0, stand().z);
-    let mut b = world_of(&Placed::new(), 0, start(), &[(other(), east)], false).expect("the world");
-    let mut now = 4 * TICK;
+    let (sat, at) = seated();
+    let placed = sat.placed();
+    let mut b = world_of(&placed, at, start(), &[(other(), stand())], false).expect("the world");
+    let mut now = at + TICK;
     b.step(now);
-    let w = walk(&b, stand());
-    ask(&mut b, 1, w, &mut now).expect("the walk starts");
-    assert_eq!(until_ended(&mut b, 1, &mut now), Ok(()), "walked to the chair");
-    ask(&mut b, 2, Ask::Sit { thing: chair() }, &mut now).expect("the sit starts");
-    assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()), "seated");
-    let to_stand = Ask::Walk {
-        node: pose(&b).frame.node,
-        point: Some(Vec3::new(stand().x, 0, stand().z + 20_000)),
-        gait: None,
-    };
-    ask_by(&mut b, other(), 3, to_stand, &mut now).expect("the second walks there");
-    assert_eq!(until_ended(&mut b, 3, &mut now), Ok(()), "the second stands there");
+    assert!(in_chair(&b), "seated again");
     let there = place_of(&b, other());
     println!("the second stands at {there:?}, the stand point {:?}", (stand().x, stand().z));
-    assert!(dist(there, (stand().x, stand().z)) < 100_000, "at the stand point");
+    assert!(dist(there, (stand().x, stand().z)) < 10_000, "at the stand point");
     ask(&mut b, 4, Ask::Rise, &mut now).expect("the rise starts");
     while in_chair(&b) {
         now += TICK;
