@@ -39,6 +39,25 @@ fn off_place(c: &StandCrew, span: i64) -> i64 {
     apart_mm(v3(f.x - span, 0, f.z), b) * 1000
 }
 
+/// [`off_place`] once the back has settled: the same, to the millimetre, over a whole second (or after 20 s). Not
+/// [`still`]: the back closes its last 0.1 m at about 40 mm/s of world time, slower on a loaded machine, so two samples
+/// 0.3 s apart could be within 10 mm while it was still closing (#5533: the full suite failed here twice, the back
+/// 70 mm off and closing).
+fn settled_off(c: &StandCrew, span: i64) -> i64 {
+    let t0 = Instant::now();
+    let mut seen: Vec<i64> = Vec::new();
+    loop {
+        let off = off_place(c, span);
+        seen.push(off);
+        let last = &seen[seen.len().saturating_sub(5)..];
+        let settled = last.len() == 5 && last.iter().max() == last.iter().min();
+        if settled || t0.elapsed() > Duration::from_secs(20) {
+            return off;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 /// Case 2 (no hold-up): the crew steps out of the stand and its front walks it to upright_a, its walk ending 0.2 m
 /// east of the front's place (a crew walk ends within 0.3 m of its goal), so the back stands where the frame goes.
 /// The put is not refused `site.occupied` for the crew's own back: the back is walked to its place and the frame is
@@ -104,8 +123,7 @@ fn put_holders_a_held_up_back_is_on_its_place_at_the_next_crew_walks_end() {
         "the step aside's end: the back {} µm off its place",
         off_place(&c, span)
     );
-    still(&c.w, c.w.souls[1]);
-    let off = off_place(&c, span);
+    let off = settled_off(&c, span);
     println!("after the step aside: the back {off} µm off its place");
     assert!(off <= 50_000, "back on its place: {off} µm");
     let ua = slot_at(&c, "upright_a");
@@ -118,8 +136,7 @@ fn put_holders_a_held_up_back_is_on_its_place_at_the_next_crew_walks_end() {
         assert_eq!(end.kind, 1, "{end:?}");
         println!("its end: the back {} µm off its place", off_place(&c, span));
     }
-    still(&c.w, c.w.souls[1]);
-    let off = off_place(&c, span);
+    let off = settled_off(&c, span);
     println!("at upright_a: the back {off} µm off its place");
     assert!(off <= 50_000, "back on its place: {off} µm");
     let got = put(&mut c, 0, "upright_a");
