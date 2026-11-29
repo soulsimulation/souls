@@ -153,7 +153,7 @@ export class FollowPlanner {
     else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
       this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0;
-      this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true;
+      this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true; I.took(t);
     } else if (!want && !wait && t >= this.decideAt) {
       this.decideAt = t + TUNING.decide;
       const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye));
@@ -193,6 +193,13 @@ export class FollowPlanner {
     this.betterSince = null; this.threatened = null; this.waiting = false; this.unconfirmed = 0; this.pending = null;
     if (reason === 'cut' || reason === 'exit') this.pendingCut = true;
     this.count(reason);
+  }
+
+  /** Whether the forecast has the subject in a room within a second and a half (with rooms to go into: C11). */
+  private entering(s: Subject): boolean {
+    if (!this.interior) return false;
+    for (const i of [2, 4, 6]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) !== 0) return true;
+    return false;
   }
 
   private mayCut(t: number): boolean {
@@ -304,7 +311,8 @@ export class FollowPlanner {
     if (cur.lasts <= T.ahead) {
       const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1);
       if (smooth) return this.take(t, smooth.shot, 'ahead');
-      if (this.mayCut(t)) {
+      // (C12: not when the Soul is about to go into a room: the cut inside is coming, and this one fell 1.2 s before it)
+      if (this.mayCut(t) && !this.entering(s)) {
         const cut = this.confirmed(t, s, best, (c) => c.v.lasts > cur.lasts + 1 && turnTo(c.shot) >= T.cutAngle);
         if (cut) return this.take(t, cut.shot, 'cut');
       }

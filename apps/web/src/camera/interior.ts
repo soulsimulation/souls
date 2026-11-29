@@ -93,10 +93,14 @@ export class Interior {
   room = 0;
   private readonly map: RoomMap;
   private at = -Infinity; private outSince: number | null = null; private lostSince: number | null = null; private tried = -Infinity;
+  /** Whether the camera stands at `held` yet (C12: the planner may make it wait its turn at the cut limiter). */
+  private used = false;
 
   constructor(map: RoomMap) { this.map = map; }
 
-  reset(): void { this.held = null; this.room = 0; this.at = this.tried = -Infinity; this.outSince = this.lostSince = null; }
+  reset(): void { this.held = null; this.room = 0; this.at = this.tried = -Infinity; this.outSince = this.lostSince = null; this.used = false; }
+  /** The planner set the camera down at `held`. */
+  took(t: number): void { this.used = true; this.at = t; }
   /** The planner took an outdoor shot. */
   left(): void { this.held = null; this.room = 0; this.outSince = this.lostSince = null; }
 
@@ -114,6 +118,7 @@ export class Interior {
       return t - this.outSince < I.out ? this.held : null;
     }
     this.outSince = null;
+    if (this.held && want === this.room && !this.used) return this.held;
     if (this.held && want === this.room) {
       // the same room: set down again only when the Soul is far off, too near or out of sight, and a cut is to be had
       const e = this.held.anchor!, flat = Math.hypot(e[0] - c[0], e[2] - c[2]);
@@ -127,13 +132,13 @@ export class Interior {
       return this.held;
     }
     // another room (or the first): its vantage for the place the Soul comes in by
-    if (this.held && t - this.at < I.gap) return this.held;
+    if (this.held && this.used && t - this.at < I.gap) return this.held;
     if (t - this.tried < I.retry) return this.held && now === this.room ? this.held : null;
     let door: Vec3 = [c[0], c[1], c[2]];
     if (now !== want) for (let k = 3; k <= k2; k += 3) if (m.roomAt(p[k], p[k + 1] + 1, p[k + 2]) === want) { door = [p[k], p[k + 1], p[k + 2]]; break; }
     const shot = vantage(space, m.rooms, want, door, fov);
     if (!shot) { this.tried = t; return this.held && now === this.room ? this.held : null; }
-    this.held = shot; this.room = want; this.at = t; this.lostSince = null;
+    this.held = shot; this.room = want; this.at = t; this.lostSince = null; this.used = false;
     return shot;
   }
 }
