@@ -2589,10 +2589,9 @@ impl Engine {
                     apart.push(*activity);
                     // #5441: who is off its place, how far, and what is in its way.
                     let lead = self.led.get(activity).map(|l| l.front);
-                    if let Some(o) = off_place(carry, [(fb, f), (kb, k)], &sides, lead) {
-                        let thing = in_the_way(tr, carry.ground, *activity, o.at);
-                        offs.insert(*activity, (o, thing));
-                    }
+                    let o = off_place((carry.span, &carry.sides), [(fb, f), (kb, k)], &sides, lead);
+                    let thing = in_the_way(tr, carry.ground, *activity, o.at);
+                    offs.insert(*activity, (o, thing));
                 } else {
                     step.push((*activity, f, k));
                 }
@@ -5068,11 +5067,17 @@ impl Engine {
         let (f, k) = (stands(c, fb).ok()?.1, stands(c, kb).ok()?.1);
         let at = |b: &Id| Some((*b, stands(c, *b).ok()?.1));
         let sides = carry.sides.iter().filter_map(|(b, _)| at(b)).collect();
-        off_place(carry, [(fb, f), (kb, k)], &sides, lead)
+        Some(off_place(
+            (carry.span, &carry.sides),
+            [(fb, f), (kb, k)],
+            &sides,
+            lead,
+        ))
     }
 
     /// The led carries held up (#5441): its leader's walk going (`moving`, a body's move now), a carrier more than
-    /// [`HELD_UP`] off its place and further off than as that walk began (it presses on something, or has fallen behind).
+    /// [`HELD_UP`] off its place and [`HELD_SLACK`] further off than as that walk began (it presses on something, or has
+    /// fallen behind).
     /// Each: the carry, its leader's walk, and the words of the walk's refusal (`souls:crew-held-up`). Nothing is set
     /// down: the crew keeps holding its load, its carriers free to walk it another way or leave.
     pub fn held_up(
@@ -5093,7 +5098,7 @@ impl Engine {
             let Some(o) = self.off(c, *a, Some(led.front)) else {
                 continue;
             };
-            if moving(led.front) != Some(led.walk) || o.over <= HELD_UP.max(led.from) {
+            if moving(led.front) != Some(led.walk) || o.over <= HELD_UP.max(led.from + HELD_SLACK) {
                 continue;
             }
             let thing = in_the_way(tree, carry.ground, *a, o.at);
@@ -5160,6 +5165,10 @@ impl Engine {
 /// How far a carrier of a led carry may be off its place before its leader's walk is stopped, the crew left holding
 /// its load (#5441): half the break's ([`sim::activity::carry::STRETCH`]).
 pub const HELD_UP: i64 = sim::activity::carry::STRETCH / 2;
+/// How much further off its place than as its walk began a carrier may fall before that walk is held up (#5441): a
+/// crew that starts a walk already off (held up, say, and now stepping aside) is stopped only if it falls further
+/// behind, not by its first tick's lag.
+pub const HELD_SLACK: i64 = 100_000;
 
 /// A carrier of a carry off its place (#5441): its body, how far off (µm: an end, its distance from the other end
 /// against the span at the lift or take, as [`Carry::stretched`] reads it; a side, from its place then, as
@@ -5172,25 +5181,26 @@ pub struct Off {
     pub place: Vec3,
 }
 
-/// The carrier of `carry` furthest off its place: the end that does not lead (`lead`; the back when none does), or a
-/// side; its ends `(body, where it stands)`, its sides where they stand.
+/// The carrier of a carry furthest off its place: the end that does not lead (`lead`; the back when none does), or a
+/// side; `span` and `placed` the carry's span and its sides' places at the lift or take ([`Carry::sides`]), its ends
+/// `(body, where it stands)`, its sides where they stand.
 fn off_place(
-    carry: &Carry,
+    (span, placed): (i64, &[(Id, [i64; 2])]),
     [(fb, f), (kb, k)]: [(Id, Vec3); 2],
     sides: &BTreeMap<Id, Vec3>,
     lead: Option<Id>,
-) -> Option<Off> {
+) -> Off {
     let d = apart(f, k);
     let ((who, at), from) = if lead == Some(kb) {
         ((fb, f), k)
     } else {
         ((kb, k), f)
     };
-    let s = |v: i64| v.saturating_mul(carry.span) / d.max(1);
+    let s = |v: i64| v.saturating_mul(span) / d.max(1);
     let place = Vec3::new(from.x + s(at.x - from.x), at.y, from.z + s(at.z - from.z));
     let end = Off {
         who,
-        over: (d - carry.span).abs(),
+        over: (d - span).abs(),
         at,
         place,
     };
@@ -5207,8 +5217,8 @@ fn off_place(
             place: Vec3::new(mid[0] + o[0], at.y, mid[1] + o[1]),
         })
     };
-    let worst = carry.sides.iter().filter_map(side).max_by_key(|o| o.over);
-    Some(worst.filter(|o| o.over > end.over).unwrap_or(end))
+    let worst = placed.iter().filter_map(side).max_by_key(|o| o.over);
+    worst.filter(|o| o.over > end.over).unwrap_or(end)
 }
 
 /// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a walking body meets within a
@@ -5335,6 +5345,56 @@ fn slot_courses(live: &Tree, slots: &Slots, changed: &BTreeSet<Id>, now: Micros)
         }
     }
     out
+}
+
+#[cfg(test)]
+mod off_tests {
+    use super::*;
+
+    /// #5441: a back 1.1 m further from its front than the 2 m span at the lift is the carrier off its place, its place
+    /// 2 m behind the front on their line; a side 1.2 m off its place is worse; the set-down's fields name the worst.
+    #[test]
+    fn a_carrier_off_its_place_is_named_with_how_far_and_its_place() {
+        let mut mint = Minter::new(Scope([7; 16]));
+        let mut id = || mint.mint().unwrap();
+        let (front, back, side, stand) = (id(), id(), id(), id());
+        let (f, k) = (Vec3::new(3_100_000, 0, 0), Vec3::ZERO);
+        let o = off_place(
+            (2_000_000, &[]),
+            [(front, f), (back, k)],
+            &BTreeMap::new(),
+            Some(front),
+        );
+        assert_eq!(
+            (o.who, o.over, o.at, o.place),
+            (back, 1_100_000, k, Vec3::new(1_100_000, 0, 0))
+        );
+        let fields = off_fields(&o, Some(stand));
+        assert_eq!(
+            fields,
+            BTreeMap::from([
+                (4, back.to_value()),
+                (5, Value::Uint(1_100_000)),
+                (6, stand.to_value())
+            ])
+        );
+        assert!(
+            !off_fields(&o, None).contains_key(&6),
+            "nothing in its way: no field 6"
+        );
+        // A side placed 0.6 m across the line at the lift, now 1.8 m across: 1.2 m off, worse than the back.
+        let at = BTreeMap::from([(side, Vec3::new(1_550_000, 0, 1_800_000))]);
+        let o = off_place(
+            (2_000_000, &[(side, [0, 600_000])]),
+            [(front, f), (back, k)],
+            &at,
+            Some(front),
+        );
+        assert_eq!(
+            (o.who, o.over, o.place),
+            (side, 1_200_000, Vec3::new(1_550_000, 0, 600_000))
+        );
+    }
 }
 
 #[cfg(test)]
