@@ -88,3 +88,54 @@ formulas, each with the subjects it applies to and its starting target:
 Heights are measured from the subject, so stairs, hills and rides do not count as the camera climbing. A rider is
 never "overhead" and has its own band and size. A climb counts as chosen only when the shot says so and the subject
 was in view before it began: a climb that follows a blocked view is forced whatever the shot is called.
+
+## Running the reel
+
+`run.mjs` stages scenes and films them; `montage.mjs` and `sheet.mjs` work on what it wrote. Everything goes under
+`.local/camera-reel/` and is never committed.
+
+```sh
+# one scene, or a whole set, filmed by the old and the new camera at once
+node tools/camera-reel/run.mjs --scene walk-open-hamlet --variants old,new
+node tools/camera-reel/run.mjs --set tuning --variants old,new
+# several scenes' side-by-side clips joined into one file
+node tools/camera-reel/montage.mjs --run .local/camera-reel/runs/<stamp> --scenes walk-open-hamlet,ride-balloon-eden
+# one frame a second per variant, a dense strip (10 a second) of 12–15 s, and a blind pair
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet --dense 12-15
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet --blind
+```
+
+- **Variants** are named query strings: `old` (no flag) and `new` (`camera=new`, C08), or `name=query` for any
+  other (`old,old-b=` films two pages of the old camera). A new variant needs no code.
+- **One world per template, several pages.** A run starts each world template once (`old-page.mjs`, facts exported
+  with the world's map) and runs that world's scenes back to back on it, with the same seats (paired and joined when a
+  scene first needs them; a seat an earlier scene used is sent `stop` and `act rise` first). Each scene's `setup` runs
+  to its end, then one page per variant opens on the world, each in its own headless Chromium (`take.mjs`), and is
+  captured whole, the interface in the picture, as the frames Chromium composites (JPEG, each with its capture time):
+  nothing is encoded while the world runs. The steps run on the recording's clock; at `length_s` every Soul gets
+  `stop` and the takes end. A world that does not start is tried once more; if it still does not, its
+  scenes are reported not staged and the run goes on. The launcher waits up to 9 minutes for a world's page shell
+  (`shellWaitMs`, its own default 90 s), as Eden 2026 is slow to start on a busy machine. One world at a time, fake
+  minds, ports from `--port` (default 7440) to 19 above it.
+- **Aligned frame by frame on the world tick.** Every page is opened with `?camera-log=1`; `take.mjs` drains the
+  page's camera log (`window.__soulsCameraLog`, C03) every 20 s and at the end into `<variant>.camera-log.json` (with
+  `scene`, `variant` and `bodies_by_seat`, ready for `score.mjs`). Each row's `t` and `tick` say which world moment
+  each drawn frame showed and when, so each captured frame's world moment is known; each output frame (25 a second
+  from the scene's start) of each take is the last captured frame at or before that moment, so every take shows the
+  same world moment and a page that stalls holds its last frame. `scene.json` `align.residual` is what is left: at
+  each output frame, how far apart in world time the frames the takes show are (a stall shows as its own length);
+  `align.oneOffset` is the older single-offset cut's drift on the same takes, for comparison. Over 0.2 s, the runner
+  says so.
+- **Labels only where clips are joined.** The variant's name and the scene's timecode (m:ss.d from the scene's start)
+  are burned into the side-by-side and each sheet frame (`labels.mjs`: Chromium draws the chips and a strip of
+  glyphs once, ffmpeg crops the digits per frame), never into a take.
+- **Rides** open their pages before boarding and start `lead_s` before the take-off the boarding answer names.
+- **Staging report.** `report.json` and the printed table list every world (start time, attempts, load average, cost
+  a scene) and every scene: filmed, or failed and why (a refused
+  setup step, a thing not found, a page that never arrived). A failed scene with a `fallback` is tried once more
+  with it. Scenes are reported, not mended: a catalogue fix is a change to `catalogue.json`.
+- **Needs** a built `apps/web` (`pnpm --filter @souls/web build`), the people's character set (`pnpm build:viewer`),
+  Playwright's Chromium, caddy, ffmpeg and the new engine's release programs: `V2_BIN=<folder>` uses programs already built, else they are
+  built once (`old-page.mjs` `releaseBin`). `v2/web` is built once if missing. `--software` records with SwiftShader
+  instead of the GPU. A take of a 30–40 s scene is 2–50 MB of JPEG frames under `.local/` (as many frames as the page draws).
