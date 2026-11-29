@@ -132,9 +132,7 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
             node: floor,
             slot: None,
         };
-        let placed = surface
-            .place(id, frame, p, Quat::IDENTITY)
-            .expect("placed");
+        let placed = surface.place(id, frame, p, Quat::IDENTITY).expect("placed");
         c.add(family(), placed).expect("added");
         bodies.push(id);
     }

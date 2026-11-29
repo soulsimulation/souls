@@ -3651,7 +3651,8 @@ fn a_point_takes_the_hand_on_its_things_side() {
     for part in logged(&w) {
         for e in &part.effects {
             for v in e.events.iter().flatten() {
-                if v.name.as_str() != "souls:form-move" || v.fields.get(&2) != Some(&body.to_value())
+                if v.name.as_str() != "souls:form-move"
+                    || v.fields.get(&2) != Some(&body.to_value())
                 {
                     continue;
                 }

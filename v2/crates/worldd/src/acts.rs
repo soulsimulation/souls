@@ -1454,7 +1454,12 @@ impl Reach for Sight<'_> {
         let mut ahead = me.pose;
         ahead.position = ahead
             .position
-            .plus(me.pose.orientation.rotate(Vec3::new(1_000_000, 0, 0)).ok()?)
+            .plus(
+                me.pose
+                    .orientation
+                    .rotate(Vec3::new(1_000_000, 0, 0))
+                    .ok()?,
+            )
             .ok()?;
         let (_, a2) = on(&ahead)?;
         let b = match self.bodies.get(&target) {

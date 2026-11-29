@@ -640,8 +640,8 @@ fn to_segment(q: (i64, i64), a: (i64, i64), b: (i64, i64)) -> i64 {
 #[test]
 fn a_sit_through_a_body_standing_in_the_way_is_refused_by_name() {
     let between = Vec3::new(seat().x, 0, seat().z + 200_000);
-    let mut b = world_of(&Placed::new(), 0, stand(), &[(other(), between)], false)
-        .expect("the world");
+    let mut b =
+        world_of(&Placed::new(), 0, stand(), &[(other(), between)], false).expect("the world");
     let mut now = 4 * TICK;
     b.step(now);
     let was = place(&b);
@@ -678,8 +678,7 @@ fn a_sit_through_a_body_standing_in_the_way_is_refused_by_name() {
 fn a_sit_waits_while_a_body_walks_across_its_way_then_seats() {
     let room = sim::controller::LANDING_ROOM;
     let from = Vec3::new(seat().x - 1_500_000, 0, seat().z - 100_000);
-    let mut b =
-        world_of(&Placed::new(), 0, stand(), &[(other(), from)], false).expect("the world");
+    let mut b = world_of(&Placed::new(), 0, stand(), &[(other(), from)], false).expect("the world");
     let mut now = 4 * TICK;
     b.step(now);
     let line = ((stand().x, stand().z), (seat().x, seat().z));
@@ -728,8 +727,14 @@ fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
     b.step(now);
     assert!(in_chair(&b), "seated again");
     let there = place_of(&b, other());
-    println!("the second stands at {there:?}, the stand point {:?}", (stand().x, stand().z));
-    assert!(dist(there, (stand().x, stand().z)) < 10_000, "at the stand point");
+    println!(
+        "the second stands at {there:?}, the stand point {:?}",
+        (stand().x, stand().z)
+    );
+    assert!(
+        dist(there, (stand().x, stand().z)) < 10_000,
+        "at the stand point"
+    );
     ask(&mut b, 4, Ask::Rise, &mut now).expect("the rise starts");
     while in_chair(&b) {
         now += TICK;
@@ -739,7 +744,11 @@ fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
     let handed = place(&b);
     let at_hand_out = dist(handed, place_of(&b, other()));
     println!("handed out at {handed:?}, {at_hand_out} µm from the second");
-    assert_eq!(handed, (seat().x, seat().z), "handed onto the floor at the seat's point");
+    assert_eq!(
+        handed,
+        (seat().x, seat().z),
+        "handed onto the floor at the seat's point"
+    );
     let mut path = vec![handed];
     let mut landed = None;
     for _ in 0..200 {
@@ -747,7 +756,10 @@ fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
         b.step(now);
         let here = place(&b);
         let d = dist(here, place_of(&b, other()));
-        assert!(d >= at_hand_out, "{d} µm at {now}, nearer than {at_hand_out} at the hand-out");
+        assert!(
+            d >= at_hand_out,
+            "{d} µm at {now}, nearer than {at_hand_out} at the hand-out"
+        );
         path.push(here);
         if landed.is_none() && !b.runner.controller.carried(body()) {
             landed = Some(here);
@@ -763,7 +775,10 @@ fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
     assert_ne!(to, (stand().x, stand().z), "not on the stand point");
     // A straight line from the seat's point: every point of the path on the line to the landing, within 1 mm.
     for p in &path {
-        assert!(to_segment(*p, handed, to) <= 1_000, "{p:?} off the line to {to:?}");
+        assert!(
+            to_segment(*p, handed, to) <= 1_000,
+            "{p:?} off the line to {to:?}"
+        );
     }
 }
 
@@ -775,8 +790,14 @@ fn two_bodies_sit_at_once_on_a_two_seat_bench_from_its_stand_points() {
         let s = bench_seat(slot);
         Vec3::new(s.x, 0, s.z + STAND)
     };
-    let mut b = world_of(&Placed::new(), 0, stand_of(1), &[(other(), stand_of(2))], true)
-        .expect("the world");
+    let mut b = world_of(
+        &Placed::new(),
+        0,
+        stand_of(1),
+        &[(other(), stand_of(2))],
+        true,
+    )
+    .expect("the world");
     let mut now = 4 * TICK;
     b.step(now);
     let sit = |who: Id, n: u64| {
