@@ -1208,6 +1208,8 @@ function shownOf(rows, e) {
     const led = rows.get(shownE.activity), g = led?.goal, slotsNow = g && posesOf(copy);
     if (g && isCrew(led.kind) && mineIn(rows).includes(led.members?.[0]?.body) && ![...rows.values()].some((r) => r.parent === led.id && !r.soul)
       && [...rows.values()].some((r) => r.parent === g.bay && slotsNow.get(r.id)?.slot === g.slot)) next = `the slot this crew was for is filled: nothing is left for it: \`carry leave ${led.id}\``;
+    // #5377: and one this Soul is in whose part is seated (its goal cleared, its slot filled), lead or not
+    else if (led?.members?.some((m) => mineIn(rows).includes(m.body)) && doneCrew(rows, led, posesOf(copy))) next = `the part this crew carried is seated and it holds nothing now: let go: \`carry leave ${led.id}\``;
     if (next) shownE.next = next;
   }
   return shownE;
@@ -1280,13 +1282,25 @@ function soulsAround(rows, metres) {
     .map((r) => ({ id: r.id, name: r.name, m: metres(r) })).filter((b) => Number.isFinite(b.m)).sort((a, b) => a.m - b.m);
 }
 
-/** #5377: the part each crew this Soul is in was last seen holding (crew id → part id), for its let-go once seated. */
-const carriedBy = new Map();
+/** #5377: each crew's goal as this Soul last saw it (crew id → {bay, slot}): the world clears a goal when its part is
+ *  seated or set down, and a seated beam leaves its crew on the ground holding nothing. */
+const goalsSeen = new Map();
+function seeGoals(rows) {
+  for (const r of rows.values()) if (r.goal && isCrew(r.kind)) { goalsSeen.delete(r.id); goalsSeen.set(r.id, r.goal); }
+  while (goalsSeen.size > 64) goalsSeen.delete(goalsSeen.keys().next().value);
+}
+/** A crew on its ground that holds nothing and has no goal now, whose goal slot as seen before is filled: its bay row. */
+function doneCrew(rows, crew, poses) {
+  const g = !crew.goal && isCrew(crew.kind) && groundIn(rows) === crew.parent && goalsSeen.get(crew.id);
+  if (!g || !rows.has(g.bay) || [...rows.values()].some((r) => r.parent === crew.id && !r.soul)) return null;
+  return [...rows.values()].some((r) => r.parent === g.bay && poses.get(r.id)?.slot === g.slot) ? rows.get(g.bay) : null;
+}
 /** #5375: `look`'s `to_join` (`../together/join.mjs`): each open activity near this Soul and each wanted step, a line
  *  each ending in its command. */
 function toJoinOf(rows, metres) {
   if (!metres) return [];
   const mine = mineIn(rows), kinds = heldKinds(), served = activitiesServed(home, seat.world), poses = posesOf(copy);
+  seeGoals(rows);
   // In an activity already (its `in` line says which): nothing else to join or open until it is done or left.
   const busy = busyIn(rows, mine);
   if (busy) {
@@ -1305,12 +1319,10 @@ function toJoinOf(rows, metres) {
     // and the right of the structure (its slots' x), as the rack bay's how-to says. The world refuses a leave it would
     // not stand by (`support.holders`), naming what it still needs.
     const entry = (r) => kinds[r?.entry ?? r?.kind], bears = (r) => Object.values(entry(r)?.links ?? {}).some((l) => l?.from);
-    // #5377: a crew on its ground that holds nothing now, whose part (`carriedBy`, seen while it held it) is seated: a
-    // seated beam leaves its crew, so the crew is done
-    const held = [...rows.values()].find((r) => r.parent === busy.id && !r.soul);
-    if (held) carriedBy.set(busy.id, held.id);
-    const was = !held && isCrew(busy.kind) && groundIn(rows) === busy.parent ? rows.get(carriedBy.get(busy.id)) : null, wasIn = was && poses.get(was.id)?.slot != null ? rows.get(was.parent) : null;
-    if (wasIn && entry(wasIn)?.slots) return [`${wasIn.name ?? 'the structure'} (${wasIn.id}): ${was.name ?? 'the part'} your crew (${busy.id}) carried is seated in it and rests on what it joins; the crew holds nothing now: let go: \`carry leave ${busy.id}\``];
+    // #5377: a crew whose goal slot, as this Soul saw it, is filled now that its goal is cleared: its part is seated (a
+    // seated beam leaves its crew on the ground), so nothing is left for it
+    const done = doneCrew(rows, busy, poses);
+    if (done) return [`${done.name ?? 'the structure'} (${done.id}) has the slot your crew (${busy.id}) was bringing a part to filled; the crew holds nothing now: let go: \`carry leave ${busy.id}\``];
     if (names.length && bears(part)) return [`${site.name ?? 'the structure'} (${site.id}): ${part.name ?? 'the part'} your crew holds is seated and rests on what it joins, so nobody needs to hold it: let go: \`carry leave ${busy.id}\``];
     const sides = new Set([...rows.values()].filter((r) => r.parent === site?.id && poses.get(r.id)?.slot != null && bears(r))
       .map((r) => Math.sign(entry(site).slots[names[poses.get(r.id).slot - 1]]?.at_mm?.[0] ?? 0)).filter(Boolean));
@@ -1319,7 +1331,7 @@ function toJoinOf(rows, metres) {
   const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
   const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
   // #5377: a crew whose goal slot has been filled since (another crew seated its part) wants no hands
-  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf, at }).filter((a) => !a.slot || ![...rows.values()].some((r) => r.parent === a.slot.bay && poses.get(r.id)?.slot === a.slot.n));
+  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf, at }).filter((a) => (!a.slot || ![...rows.values()].some((r) => r.parent === a.slot.bay && poses.get(r.id)?.slot === a.slot.n)) && !doneCrew(rows, rows.get(a.id), poses));
   // The structures near that the world states waits for (sim `structure::F_WAITS`, #5374), each read as `inspect` does.
   const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
     .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
@@ -2855,9 +2867,7 @@ async function carry(req) {
   const rows = rowsOf(copy), all = [...rows.values()], kinds = heldKinds(), poses = posesOf(copy);
   const me = all.find((r) => r.soul === ME)?.id ?? null;
   const crews = crewsIn(rows), mine = mineIn(rows);
-  // #5377: what the crew holds as it is asked (a put's crew holds its part until the seating): its let-go, `toJoinOf`
-  const holds = req.crew && all.find((r) => r.parent === req.crew && !r.soul);
-  if (holds) { carriedBy.set(req.crew, holds.id); if (carriedBy.size > 16) carriedBy.delete(carriedBy.keys().next().value); }
+  seeGoals(rows); // #5377
   // A Soul named by its name (a body's name in the copy), as `together offer` takes it; `anyone` asks every Soul near.
   if (req.do === 'offer' && Array.isArray(req.to)) {
     if (req.to.length === 1 && NEAR_WORDS.has(String(req.to[0]).toLowerCase())) {
