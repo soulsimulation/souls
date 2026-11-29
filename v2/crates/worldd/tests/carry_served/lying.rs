@@ -31,7 +31,16 @@ fn lying_world(d: &Path) -> String {
         ("e202-rack-upright-12ft@1", "mars:rack_upright_12ft"),
         ("e202-generator@1", "mars:generator"),
     ];
+    // The 12 ft frame last: a creator's part brings the ladder its kind declares (#5284), nodes the import here does
+    // not mint, so a thing after it would have another id in the served world.
     let things = [
+        (
+            "e202-generator",
+            "e202-generator@1",
+            generator_at(),
+            0,
+            false,
+        ),
         (
             "lying-frame",
             "testworld-rack-upright@1",
@@ -45,13 +54,6 @@ fn lying_world(d: &Path) -> String {
             tall_at(),
             38,
             true,
-        ),
-        (
-            "e202-generator",
-            "e202-generator@1",
-            generator_at(),
-            0,
-            false,
         ),
     ];
     for (k, v) in top.iter_mut() {
@@ -313,25 +315,7 @@ async fn e202_a_side_holds_the_grip_it_stands_beside_whichever_end_the_lift_is_o
     let (dir, ids, served) = seed_and_serve(&d, &facts, (0, -18), &socket, 4);
     served.line("listening ", 180);
     let im = import_eden::load(&facts).unwrap();
-    // The generator by its kind (its own key names the floor on its top, its walkable deck).
-    let ground = im.nodes["ground"];
-    let kind_of = |id: Id| {
-        let t = &im.tree;
-        t.handle(id).and_then(|h| t.node(h)).map(|n| (plain(n.kind().as_str()).to_owned(), n.parent()))
-    };
-    let generator = im
-        .nodes
-        .values()
-        .copied()
-        .find(|id| kind_of(*id).is_some_and(|(k, _)| k == "mars:generator"))
-        .unwrap_or_else(|| panic!("no generator: its key names {:?}", kind_of(im.nodes["e202-generator"])));
-    println!(
-        "generator {} {:?}; its key {} {:?}",
-        replica::world_model::show(generator),
-        kind_of(generator),
-        replica::world_model::show(im.nodes["e202-generator"]),
-        kind_of(im.nodes["e202-generator"])
-    );
+    let (ground, generator) = (im.nodes["ground"], im.nodes["e202-generator"]);
     let lineage = im.nodes["world"].scope();
     let (url, tokens) = gateway(&socket, &ids).await;
     let mut souls = Vec::new();
