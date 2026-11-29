@@ -61,6 +61,9 @@ export const MOTION = {
   cutQuiet: 30, cutAngle: 30 * DEG, cutSize: 1.3,
   /** The carrier's spring period, seconds: how softly the camera's place follows the subject's. */
   carry: 1.0, // (C12: 0.7 copied a walker's every sidestep into the camera's path: the reversals the scorecard counts)
+  /** …and on a ride (C12): the camera moves as the ride does. With the soft spring it fell 2 m under a climbing balloon
+   *  and caught up when the climb ended, and swayed against its rider all the way. */
+  carryRide: 0.3,
   /** Slack: the share of the safe area's half width and half height the subject may drift from its middle. */
   slackX: 0.14, slackY: 0.1,
   /** The whole body is kept this far inside the safe area where it fits (the head where it does not); the head is
@@ -151,7 +154,7 @@ export class Rig {
 
   /** The carrier where it rides in a steady walk: behind the centre by the spring's lag. */
   private settle(s: Subject): void {
-    const lag = MOTION.carry / Math.PI, c = s.centre;
+    const lag = (s.kind === 'ride' ? MOTION.carryRide : MOTION.carry) / Math.PI, c = s.centre;
     this.k = [c[0] - s.vel[0] * lag, c[1], c[2] - s.vel[1] * lag]; this.kv = [s.vel[0], 0, s.vel[1]]; this.hasK = true;
   }
 
@@ -228,7 +231,7 @@ export class Rig {
   step(t: number, dt: number, shot: Shot, s: Subject, space: Space, lens: Lens, head: Vec3, feet: Vec3): { eye: Vec3; look: Vec3; change: Change | null } {
     const c = s.centre, M = MOTION;
     if (!this.hasK) this.settle(s);
-    else for (let i = 0; i < 3; i++) { const r = springStep(this.k[i], this.kv[i], c[i], M.carry, dt); this.k[i] = r.x; this.kv[i] = r.v; }
+    else for (let i = 0; i < 3; i++) { const r = springStep(this.k[i], this.kv[i], c[i], s.kind === 'ride' ? M.carryRide : M.carry, dt); this.k[i] = r.x; this.kv[i] = r.v; }
     const change = shot !== this.running ? this.change(t, dt, shot, s, space) : null;
     const before: Vec3 = [this.eye[0], this.eye[1], this.eye[2]], k = this.k;
     if (this.mode === 'hold') {
