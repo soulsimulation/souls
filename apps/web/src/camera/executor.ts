@@ -131,6 +131,8 @@ class Eased {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+/** A head's radius, metres (the scorecard's). */
+const HEAD = 0.13;
 const tmp: Vec3 = [0, 0, 0];
 
 /** The rig: where the camera is and where it looks, and how both get to where the shot wants them. */
@@ -322,7 +324,10 @@ export class Rig {
     // the head is never outside: where the eased look leaves it nearer the edge than `edge`, the look goes at once
     const now = this.shows(head, tx, ty, hd);
     if (!Number.isNaN(now[0])) {
-      const kx = clamp(now[0], safe.left + M.edge, safe.right - M.edge), ky = clamp(now[1], safe.bottom + M.edge, safe.top - M.edge);
+      // (C15: the edge is kept from the head's rim, not its middle: in an upright frame a head 5 m off is a seventh of
+      // the half width across, and with its middle 0.03 inside the edge it was half out of the picture)
+      const hz = Math.hypot(head[0] - e[0], head[1] - e[1], head[2] - e[2]) || 1, rx = Math.min(0.3, HEAD / (hz * tx)), ry = Math.min(0.3, HEAD / (hz * ty));
+      const kx = clamp(now[0], Math.min(mx, safe.left + M.edge + rx), Math.max(mx, safe.right - M.edge - rx)), ky = clamp(now[1], Math.min(my, safe.bottom + M.edge + ry), Math.max(my, safe.top - M.edge - ry));
       if (kx !== now[0] || ky !== now[1]) { this.yaw += Math.atan(now[0] * tx) - Math.atan(kx * tx); this.pitch += Math.atan(now[1] * ty) - Math.atan(ky * ty); if (!fresh) this.counts.headKept++; }
     }
     this.pitch = clamp(this.pitch, -1.5, 1.5); this.yaw = wrap(this.yaw);
