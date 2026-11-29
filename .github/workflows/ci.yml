@@ -286,7 +286,9 @@ jobs:
               node tools/assets/mars-web.mjs --check
               ;;
             packages)
-              pnpm -r --filter '!mars-campus-viewer' --filter '!@souls/server' test
+              # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
+              # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
+              pnpm -r --no-bail --filter '!mars-campus-viewer' --filter '!@souls/server' test
               ;;
             native)
               pnpm test:mars
