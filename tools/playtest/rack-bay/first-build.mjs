@@ -57,9 +57,9 @@ const MOUTH = 0.45;
 /** A beam's carriers from its middle along it, m (E302's BEAM_END: inside its end grips, clear of the frames' holders). */
 const BEAM_FROM = '0.76';
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
-/** The wide camera (both bays, the piles and the crews, from the south-east) and the closer one on bay 1 and the stair
- *  for stills; the old page's eye and at, metres. */
-export const CAMERAS = { wide: ['12,6.5,20', '0,1.2,10'], close: ['-5.5,3.4,2.5', '-0.3,1.3,8.5'] };
+/** The wide camera (both bays, the piles and the crews, from the south-east) and the closer one on bay 1 from the
+ *  north-east, the stair beyond it, for stills; the old page's eye and at, metres. */
+export const CAMERAS = { wide: ['12,6.5,20', '0,1.2,10'], close: ['6,3.6,5.5', '-0.5,1.4,9'] };
 /** E305.2: what the driver had to know from outside `look`, `next` and `try` (each answer's own words). */
 export const OUTSIDE = [
   'where the creator lays each part (beams 2.4 and 3 m outside the row level with their places, 2x4s 4.7 m east, the flight 0.8 m west and 2.4 m south of its place): the plan names places, not piles',
@@ -87,8 +87,9 @@ export function partsBatch(ground) {
   for (const n of [...named('mars:deck_beam'), ...named('mars:two_by_four'), 'stair']) ops.push({ op: 'place', name: ops.length + 1, kind: P[n].kind, in: ground, at: at3(pileOf(n)), title: title(n) });
   return ops;
 }
-/** A frame laid lying with its foot at its place, its top toward `dir`. */
-export const frameBatch = (ground, name, dir) => [{ op: 'place', name: 1, kind: P[name].kind, in: ground, at: at3([P[name].at[0], P[name].at[1] + dir * FOOT_OFF]), yaw: lieYaw(dir), title: title(name) }];
+/** A frame laid lying with its foot at its place, its top toward `dir`: the creator lays a loose frame by its middle,
+ *  half its height from its foot (a first run laid its middle there: the raise was refused, its foot 1769 mm off). */
+export const frameBatch = (ground, name, dir) => [{ op: 'place', name: 1, kind: P[name].kind, in: ground, at: at3([P[name].at[0], P[name].at[1] + dir * (FOOT_OFF + HEIGHT / 2)]), yaw: lieYaw(dir), title: title(name) }];
 export const sheetsBatch = (ground) => named('mars:plywood_sheet').map((n, k) => ({ op: 'place', name: k + 1, kind: P[n].kind, in: ground, at: at3(pileOf(n)), title: title(n) }));
 
 /** One driver over six seats: `step(who, ...words)` asks again on a passing refusal, throws on any other. */
