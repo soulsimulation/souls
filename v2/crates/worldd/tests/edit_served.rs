@@ -1312,13 +1312,19 @@ async fn row14_a_creators_edit_and_its_undo_reach_the_public_event_index() {
         let mut files = Vec::new();
         for day in std::fs::read_dir(&events).into_iter().flatten().flatten() {
             let p = day.path();
+            // A `.tmp` is an index being written (`view_out::write_whole`), renamed over its key once whole: the
+            // origin never serves it, and reading it beside its key reads each row twice.
+            if p.extension().is_some_and(|x| x == "tmp") {
+                continue;
+            }
             if p.is_dir() {
                 files.extend(
                     std::fs::read_dir(&p)
                         .into_iter()
                         .flatten()
                         .flatten()
-                        .map(|h| h.path()),
+                        .map(|h| h.path())
+                        .filter(|h| h.extension().is_none_or(|x| x != "tmp")),
                 );
             } else {
                 files.push(p);
@@ -10028,15 +10034,6 @@ fn a_gesture_added_by_the_upgrade_starts_with(
     souls
         .set_read_timeout(Some(Duration::from_secs(120)))
         .unwrap();
-    // The definitions follow the world's history; nothing before them changed, and the whole log replays (served_copy
-    // applies every part from empty, under the header the world keeps).
-    let after = log_records(&w);
-    assert!(after.len() > before.len(), "the definitions are logged");
-    assert_eq!(
-        after[..before.len()],
-        before[..],
-        "the log before the upgrade is unchanged, record for record"
-    );
     let body_b = body_of(&w, b);
     let offered = intent_on(
         &mut souls,
@@ -10053,6 +10050,17 @@ fn a_gesture_added_by_the_upgrade_starts_with(
     );
     println!("offer: {offered:?}");
     assert_eq!(offered.kind, 1, "offered: {offered:?}");
+    // The definitions follow the world's history; nothing before them changed, and the whole log replays (served_copy
+    // applies every part from empty, under the header the world keeps). "kinds defined" is said as the first tick is
+    // built, before its record is on the disk; an answer leaves only once its tick and every earlier one are there
+    // (`answers::answer_loop`), so the log is read after the offer's receipt.
+    let after = log_records(&w);
+    assert!(after.len() > before.len(), "the definitions are logged");
+    assert_eq!(
+        after[..before.len()],
+        before[..],
+        "the log before the upgrade is unchanged, record for record"
+    );
     let gesture = created_by(&w, &offered.entries, &format!("{activity}@"));
     let accepted = intent_on(
         &mut souls,
