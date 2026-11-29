@@ -53,3 +53,17 @@ test('an exported world keeps each own def as stored: its body hashes to the has
    assert.equal(hashOf(body),stored.hash,`${row.ref}: body hashes to its stored hash`);if(kinds.has(row.ref))assert.equal(kinds.get(row.ref),stored.hash,row.ref);}
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+test('every world template boots through the appearance check: its exported facts are read and every kind passes stored-def (Eden-2026 is 12 MB)',async()=>{
+ const {execFileSync}=await import('node:child_process'),{mkdtempSync,rmSync,readdirSync}=await import('node:fs'),{tmpdir}=await import('node:os');
+ const {readSource}=await import('./canonical-appearance.mjs');
+ const root=new URL('../../',import.meta.url).pathname,dir=mkdtempSync(join(tmpdir(),'appearance-templates-')),f=appearanceFixture();
+ const names=readdirSync(join(root,'worlds/templates')).filter(n=>n.endsWith('.json')&&JSON.parse(readFileSync(join(root,'worlds/templates',n),'utf8')).schema==='genesis/1');
+ assert.ok(names.includes('eden-2026.json')&&names.includes('mars-camp.json'),names.join(' '));
+ try{for(const n of names){
+  const out=join(dir,n);execFileSync(process.execPath,['v2/tools/import-eden/export/export.ts','--template',join('worlds/templates',n),'--out',out],{cwd:root,timeout:120000,stdio:'pipe'});
+  const facts=readSource(out).toString(),named=JSON.stringify({[KIND]:{admits:['thing'],slots:{}}});
+  // the native decoder names the fixture's kind, so the check walks every kind of the world's facts (stored-def on each)
+  const p=canonicalAppearance({...f.input,world:'w',stream:'/s/w/',facts,kinds:'kinds',editKinds:t=>t==='kinds'?named:'{}'});
+  assert.equal(p.sources.facts,sha(facts),n);
+ }}finally{rmSync(dir,{recursive:true,force:true});}
+});
