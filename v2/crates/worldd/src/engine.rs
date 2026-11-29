@@ -309,6 +309,9 @@ pub struct Engine {
     held: BTreeMap<Id, Vec<Act>>,
     /// Held acts whose track has ended, to be run again.
     rerun: Vec<Act>,
+    /// The crews whose load came to rest this tick (#5533): its move out of the crew's slot is not yet in the tree the
+    /// tick's acts read. Cleared as each tick begins.
+    landed: BTreeSet<Id>,
     /// Each crew's set-down on its way down, by the carry: its intent, answered when the load rests (#5067).
     answering: BTreeMap<Id, Id>,
     /// Set-downs whose load rests (or whose carry is gone), to be answered with their receipts.
@@ -963,6 +966,7 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             rerun: Vec::new(),
+            landed: BTreeSet::new(),
             answering: BTreeMap::new(),
             answered: Vec::new(),
             goals: BTreeMap::new(),
@@ -1729,10 +1733,25 @@ impl Engine {
                     }
                 } else {
                     let part = param_id(&a.params, 1, "take-needs-a-part")?;
+                    // #5533: asked while the crew's part is on its way down (a carry broken off), it waits until the
+                    // part rests, then takes it (before, it was answered already done and the part came to rest out of
+                    // the crew's hands).
+                    if self.carries.get(&activity).is_some_and(Carry::lowering) {
+                        // [`Engine::hold`], by its field: the crew's assembly is borrowed here.
+                        self.held.entry(activity).or_default().push(a.clone());
+                        return Ok(());
+                    }
+                    let in_hands =
+                        crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
+                            == Some(part);
+                    // #5533: the part still in the crew's slot came to rest this tick ([`Engine::landed`]), its move to
+                    // the ground not yet in the tree the act reads: run again next tick, once (it is cleared then).
+                    if in_hands && self.landed.contains(&activity) {
+                        self.rerun.push(a.clone());
+                        return Ok(());
+                    }
                     // #5373: the part already in the crew's hands (taken, or on its way there) is already done.
-                    if crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
-                        == Some(part)
-                    {
+                    if in_hands {
                         let step = if a.verb == Verb::Unseat {
                             "part:unseat"
                         } else {
@@ -2335,6 +2354,7 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
@@ -2648,9 +2668,12 @@ impl Engine {
                 };
                 if let Some(e) = unread.get(&carry.ground) {
                     eprintln!("worldd: the carry {} stopped: {e}", show(activity));
-                    blocked.push(activity);
+                    let said = format!("its ground's geometry could not be read ({e})");
+                    blocked.push((activity, said, None));
                     continue;
                 }
+                // #5533: where its carriers had it, and where this step would take it.
+                let from = carry.ends().ok().flatten();
                 let lifting = carry.hoist.filter(|_| carry.lifting());
                 let done = match self.fixed.get(&carry.ground) {
                     Some((_, _, g)) => carry.step(tr, now, f, k, g),
@@ -2689,18 +2712,44 @@ impl Engine {
                     Ok(()) => {}
                     Err(r) if r.name == "carry-load-blocked" || r.name == "carry-geometry" => {
                         eprintln!("worldd: the carry {} stopped: {r}", show(activity));
-                        blocked.push(activity);
+                        let to = ([f.x, f.z], [k.x, k.z]);
+                        let way = from.map(|from| (from, to, f.y));
+                        blocked.push((activity, r.detail, way));
                     }
                     Err(r) => eprintln!("worldd: a carry's sample was not written: {r}"),
                 }
             }
-            for a in blocked {
+            for (a, said, way) in blocked {
                 let Some(mut carry) = self.carries.remove(&a) else {
                     continue;
                 };
-                match self.broke_off(&mut carry, tr, now, None, "souls:carry-blocked", None) {
+                // #5533: what the load meets, and a way a metre or two aside that is clear, for its leader.
+                let lead = self
+                    .led
+                    .get(&a)
+                    .and_then(|l| stands(c, l.front).ok())
+                    .map(|(_, at)| (at, crew_at(&self.activities, c, a)));
+                let g = self.fixed.get(&carry.ground).map(|(_, _, g)| g);
+                let (thing, aside) = match (way, g) {
+                    (Some(w), Some(g)) => blocked_by(tr, g, &carry, w, lead.as_ref()),
+                    _ => (None, Vec::new()),
+                };
+                let more =
+                    thing.map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
+                match self.broke_off_with(
+                    &mut carry,
+                    tr,
+                    now,
+                    None,
+                    "souls:carry-blocked",
+                    None,
+                    more,
+                ) {
                     // A crew's part set down is no longer its own (0.135 A2).
                     Ok(()) => {
+                        let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
+                        self.broke_said
+                            .insert(a, blocked_words(&carry, thing, &said, rest, &aside));
                         if carry.lowering() {
                             self.carries.insert(a, carry);
                         }
@@ -2743,6 +2792,7 @@ impl Engine {
                     Ok(false) => {}
                     Ok(true) => {
                         self.carries.remove(&a);
+                        self.landed.insert(a);
                         self.unhold(a);
                         let Some(h) = h else { continue };
                         self.activities.next = tr.next();
@@ -5387,21 +5437,28 @@ impl Engine {
             let (Ok((_, l)), Ok(Some((f, b)))) = (stands(c, led.front), carry.ends()) else {
                 continue;
             };
-            // A metre square to the load either side of where its leader stands.
+            // A metre square to the load either side of where its leader stands; #5533: only those (or one further
+            // aside or back) whose way keeps the load clear of every box, when its ground's geometry is read.
             let (dx, dz) = (f[0] - b[0], f[1] - b[1]);
             let n = apart(Vec3::new(dx, 0, dz), Vec3::ZERO).max(1);
             let (sx, sz) = (-dz * 1_000_000 / n, dx * 1_000_000 / n);
+            let aside = self
+                .fixed
+                .get(&carry.ground)
+                .map(|(_, _, g)| {
+                    let bodies = crew_at(&self.activities, c, *a);
+                    clear_aside(g, carry, (f, b), [dx, dz], (l, &bodies))
+                })
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| vec![[l.x + sx, l.z + sz], [l.x - sx, l.z - sz]]);
             out.push((
                 *a,
                 led.walk,
                 format!(
-                    "{}; still held; next: carry to {} {},{} or {},{}, then on",
+                    "{}; still held; next: carry to {} {}, then on",
                     off_words(&o, thing),
                     show(*a),
-                    metres(l.x + sx),
-                    metres(l.z + sz),
-                    metres(l.x - sx),
-                    metres(l.z - sz)
+                    points(&aside)
                 ),
             ));
         }
@@ -5566,6 +5623,145 @@ fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3, place: Vec3) -> Option
         let band = [STEP_OVER, sim::ground::BODY_HIGH * 1000];
         (id != but && g.hit_but(&probe, band, &[]).is_some()).then_some(id)
     })
+}
+
+/// A carry's two ends on the plan, `(front, back)` µm.
+type Ends = ([i64; 2], [i64; 2]);
+
+/// What a carry stopped by fixed geometry meets (#5533): the thing on its ground (not the carry itself) whose boxes the
+/// load's way from carriers at `from` to `to` meets, as [`sim::activity::carry::way`] checks it, `floor` the carriers'
+/// feet; and the leader's points (`lead`, where it stands) a metre, then two, either side of that way or back along it,
+/// whose way the load, carried from where it was set down, keeps clear of every box: at most two, nearest first.
+fn blocked_by(
+    tree: &Tree,
+    fixed: &Fixed,
+    carry: &Carry,
+    (from, to, floor): (Ends, Ends, i64),
+    lead: Option<&(Vec3, Vec<[i64; 2]>)>,
+) -> (Option<Id>, Vec<[i64; 2]>) {
+    use sim::activity::carry::way;
+    let but = carry.began_in.clone().unwrap_or_default();
+    let thing = tree.handle(carry.ground).and_then(|gh| {
+        tree.children(gh)?.iter().find_map(|h| {
+            let id = tree.node(*h)?.id();
+            let solids = sim::ground::scene::solids_under(tree, *h, gh).ok()?;
+            let heights = solids
+                .iter()
+                .map(|s| [s.y0 - floor, s.y1 - floor])
+                .collect();
+            let g = Fixed::with_heights(solids.iter().map(|s| s.ring).collect(), heights);
+            (id != carry.activity && way(&g, &carry.load, from, to, &but).is_err()).then_some(id)
+        })
+    });
+    let Some((l, bodies)) = lead else {
+        return (thing, Vec::new());
+    };
+    // The way the load was going (its heading when it did not move).
+    let mid = |e: Ends| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
+    let (m0, m1) = (mid(from), mid(to));
+    let mut u = [m1[0] - m0[0], m1[1] - m0[1]];
+    if u == [0, 0] {
+        u = [from.0[0] - from.1[0], from.0[1] - from.1[1]];
+    }
+    (thing, clear_aside(fixed, carry, from, u, (*l, bodies)))
+}
+
+/// Where each of crew `activity`'s carriers stands, on the plan (µm).
+fn crew_at(acts: &Activities, c: &Controller, activity: Id) -> Vec<[i64; 2]> {
+    acts.members(activity)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|m| stands(c, m.body).ok())
+        .map(|(_, p)| [p.x, p.z])
+        .collect()
+}
+
+/// The leader's points (it stands at `l`) a metre, then two, either side of `u` (a way on the plan) or back along it,
+/// whose way the load, its carriers at `from` moved with it, keeps clear of `fixed` but what it began in, as
+/// [`sim::activity::carry::way`] checks it, and each of its carriers (standing at `bodies`) walks clear of every box a
+/// body meets (#5533): at most two, nearest first.
+fn clear_aside(
+    fixed: &Fixed,
+    carry: &Carry,
+    from: Ends,
+    u: [i64; 2],
+    (l, bodies): (Vec3, &[[i64; 2]]),
+) -> Vec<[i64; 2]> {
+    let but = carry.began_in.clone().unwrap_or_default();
+    let n = apart(Vec3::new(u[0], 0, u[1]), Vec3::ZERO).max(1);
+    let u = [u[0] * 1_000_000 / n, u[1] * 1_000_000 / n];
+    let mut aside = Vec::new();
+    for m in [1, 2] {
+        for d in [[-u[1], u[0]], [u[1], -u[0]], [-u[0], -u[1]]] {
+            let d = [d[0] * m, d[1] * m];
+            let shifted = (
+                [from.0[0] + d[0], from.0[1] + d[1]],
+                [from.1[0] + d[0], from.1[1] + d[1]],
+            );
+            // A body's way: its square swept from where it stands to `d` on (a hair inside its radius, so a body
+            // that stands against a box is not held to meet it).
+            let r = sim::ground::HUMAN_RADIUS * 1000 - 10_000;
+            let (v, w) = (
+                [d[0] * r / (m * 1_000_000), d[1] * r / (m * 1_000_000)],
+                [-d[1] * r / (m * 1_000_000), d[0] * r / (m * 1_000_000)],
+            );
+            let walks = |p: &[i64; 2]| {
+                let (a, b) = (*p, [p[0] + d[0], p[1] + d[1]]);
+                let q = [
+                    [a[0] - v[0] - w[0], a[1] - v[1] - w[1]],
+                    [b[0] + v[0] - w[0], b[1] + v[1] - w[1]],
+                    [b[0] + v[0] + w[0], b[1] + v[1] + w[1]],
+                    [a[0] - v[0] + w[0], a[1] - v[1] + w[1]],
+                ];
+                fixed.hit(&q).is_none()
+            };
+            if aside.len() < 2
+                && bodies.iter().all(walks)
+                && sim::activity::carry::way(fixed, &carry.load, from, shifted, &but).is_ok()
+            {
+                aside.push([l.x + d[0], l.z + d[1]]);
+            }
+        }
+    }
+    aside
+}
+
+/// Points on the plan as a next names them: `x,z or x,z` (metres).
+fn points(p: &[[i64; 2]]) -> String {
+    p.iter()
+        .map(|p| format!("{},{}", metres(p[0]), metres(p[1])))
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+/// The words of a carry stopped by fixed geometry (#5533): what it met and where the load stopped, where it was set down
+/// and the crew's next: take it again, then carry it to a point whose way is clear ([`blocked_by`]).
+fn blocked_words(
+    carry: &Carry,
+    thing: Option<Id>,
+    said: &str,
+    rest: Vec3,
+    aside: &[[i64; 2]],
+) -> String {
+    let what = thing.map_or_else(
+        || format!("the load met fixed geometry ({said})"),
+        |t| format!("the load met {} ({said})", show(t)),
+    );
+    let again = format!("part take {} {}", show(carry.activity), show(carry.board));
+    let then = match aside {
+        [] => " (no point a metre or two aside is clear of it: take it, then carry it another way)"
+            .to_owned(),
+        _ => format!(
+            ", then carry to {} {}, then on",
+            show(carry.activity),
+            points(aside)
+        ),
+    };
+    format!(
+        "{what}; set down at {},{} m; next: {again}{then}",
+        metres(rest.x),
+        metres(rest.z)
+    )
 }
 
 /// µm as metres, to the mm: `-6.951`.
