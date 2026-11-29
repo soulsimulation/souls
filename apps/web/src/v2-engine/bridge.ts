@@ -382,11 +382,11 @@ export class V2Bridge {
 
   /** The world frame of a node: its parents' places and turns composed (positions µm, turns `[w, x, y, z]`); null when
    *  its chain of frames is not all public in the copy (as the v2 page: a missing frame is never the world's). */
-  /** An aimed move's target, where it stands now: world x and z, mm (the takes' units); null when it is none or the copy
-   *  cannot place it. */
-  private toward(target: string | null | undefined): [number, number] | null {
-    const w = target ? this.world(target) : null;
-    return w ? [w.p[0] / 1000, w.p[2] / 1000] : null;
+  /** An aimed move's target, where it stands now: world x, z and the height aimed at (1.4 m above a body's root, 1.0 m
+   *  above a thing's base), mm (the takes' units); null when it is none or the copy cannot place it. */
+  private toward(target: string | null | undefined): [number, number, number] | null {
+    const n = target ? this.nodes.get(target) : undefined, w = target ? this.world(target) : null;
+    return w ? [w.p[0] / 1000, w.p[2] / 1000, w.p[1] / 1000 + (n && isBody(n) ? 1400 : 1000)] : null;
   }
 
   /** `t` (world time µs): a node on a course is where its course has it then (K4); without, where it was placed. */

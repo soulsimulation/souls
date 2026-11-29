@@ -181,6 +181,49 @@ fn stamp(stage: &str) {
         crate::progress();
     }
 }
+/// M2 (#5482): how long after a world first listens it gives its start-up memory back.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const GIVE_BACK_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// M2 (#5482): a world gives back, once, the memory its start-up freed. glibc keeps memory a thread frees in that
+/// thread's arena; a world's start frees about half of what it allocated, and an idle world held it for ever (farm box,
+/// Eden content: 517-526 MB in use, 1,044-1,227 MB held). One `malloc_trim(0)` on its own thread, a little after the
+/// world serves, returns those free pages to the system. It changes no world state and never runs on the clock's
+/// thread, but while it walks an arena the clock's allocations in that arena wait for it, once: 36-48 ms on an idle
+/// Eden on the farm box, longer for a bigger heap, which the clock's catch-up pays back. It says what the world held
+/// before and after. Linux with glibc only; elsewhere it does nothing.
+fn give_back_start_up_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Err(e) = std::thread::Builder::new()
+        .name("give-back".into())
+        .spawn(|| {
+            fn anon_kb() -> u64 {
+                std::fs::read_to_string("/proc/self/status")
+                    .ok()
+                    .and_then(|s| {
+                        s.lines()
+                            .find_map(|l| l.strip_prefix("RssAnon:"))
+                            .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+                    })
+                    .unwrap_or(0)
+            }
+            std::thread::sleep(GIVE_BACK_AFTER);
+            let before = anon_kb();
+            let t = std::time::Instant::now();
+            // SAFETY: malloc_trim takes glibc's own arena locks and only returns free pages; it reads no Rust state.
+            unsafe { libc::malloc_trim(0) };
+            println!(
+                "memory: start-up memory given back: anonymous {} MB before, {} MB after, in {} ms",
+                before / 1024,
+                anon_kb() / 1024,
+                t.elapsed().as_millis()
+            );
+        })
+    {
+        eprintln!("memory: start-up memory not given back: no thread: {e}");
+    }
+}
+
 /// O10 (#2806): the room a start needs on its world's disk beyond a checkpoint (the largest one's size): the files it
 /// writes before it listens and the log's first ticks.
 const START_ROOM: u64 = 4 << 20;
@@ -4126,8 +4169,10 @@ fn serve(args: &[String]) -> R<()> {
         &built.activities,
         &worldd::moves::library().map_err(refusal)?,
     );
+    // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
+    // keep this copy, never their own.
     let rules = Rules {
-        kinds: Json::Obj(kinds),
+        kinds: Arc::new(Json::Obj(kinds)),
         moves,
     };
     // The joined-part rule the world checks every write on (B18, B20 #3356), read from its entries.
@@ -4740,6 +4785,7 @@ fn serve(args: &[String]) -> R<()> {
     stamp("listening");
     println!("listening {}", socket.display());
     crate::ready();
+    give_back_start_up_memory();
     // O2 (0.133 S3b): asleep when still and nothing is due for a minute (`sleep.rs`).
     if let Some(alarms) = arg(args, "--sleep") {
         let name = arg(args, "--world-name").cloned().unwrap_or_else(|| {
@@ -7429,7 +7475,7 @@ mod s10c_lockstep {
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
-                kinds: Json::Obj(kinds),
+                kinds: Arc::new(Json::Obj(kinds)),
                 moves: Json::Obj(Vec::new()),
             };
             let mut cfg = Config::new(built.header.lineage, EPOCH);
@@ -7544,6 +7590,21 @@ mod s10c_lockstep {
                 "eden:walk",
                 Some(g),
                 BTreeMap::from([(1, Value::Array(vec![int(at.x), int(0), int(at.z)]))]),
+            )
+        }
+
+        /// A loaded carrier's walk (#5373): it names its crew ([`worldd::engine::CREW_WALK`]) and leads the whole
+        /// crew, the world keeping each other carrier in its place.
+        fn crew_walk(&mut self, soul: Id, at: Vec3, crew: Id) -> Receiver<Vec<u8>> {
+            let g = self.built.ground;
+            self.soul(
+                soul,
+                "eden:walk",
+                Some(g),
+                BTreeMap::from([
+                    (1, Value::Array(vec![int(at.x), int(0), int(at.z)])),
+                    (worldd::engine::CREW_WALK, crew.to_value()),
+                ]),
             )
         }
 
@@ -7715,9 +7776,10 @@ mod s10c_lockstep {
             assert_eq!(got.kind, 1, "taken: {got:?}");
         }
         // The crew carries frame A 2 m south first, clear of the stand and of beam 3 (#5067: they stand beside its
-        // edges, in file along x, so straight east from the stand the load meets it).
-        let (p, q) = ends(v3(at_a.x, at_a.z - 2_000_000));
-        let walks = vec![w.walk(souls[0], p), w.walk(souls[1], q)];
+        // edges, in file along x, so straight east from the stand the load meets it). Its front leads it (#5373: a
+        // loaded carrier's walk names its crew, and the world keeps the back in its place).
+        let (p, _) = ends(v3(at_a.x, at_a.z - 2_000_000));
+        let walks = vec![w.crew_walk(souls[0], p, crew)];
         for got in w.answers(walks) {
             assert_eq!(got.kind, 1, "carried clear: {got:?}");
         }
@@ -7732,7 +7794,7 @@ mod s10c_lockstep {
                 .unwrap()
                 .1
         };
-        let (p, q) = ends(ua);
+        let (p, _) = ends(ua);
         let upright = w
             .built
             .rules
@@ -7760,8 +7822,7 @@ mod s10c_lockstep {
         let planned = w.replay().version();
         // Body-reading jobs in consecutive ticks (the set-down, then two edits): each reads its own tick's bodies.
         let mut rxs = vec![
-            w.walk(souls[0], p),
-            w.walk(souls[1], q),
+            w.crew_walk(souls[0], p, crew),
             w.soul(
                 souls[2],
                 "hands:set-down",

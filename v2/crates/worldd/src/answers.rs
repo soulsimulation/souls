@@ -1416,10 +1416,6 @@ struct Clock {
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
     /// rule 3), by intent: read when it starts, if it leads a carry.
     headings: BTreeMap<Id, [i64; 2]>,
-    /// Carriers that walked their own way during their front's walk, by (the front's walk, carrier): each keeps its
-    /// own legs until the front walks again, so it stays where its own walk ended (a scripted crew's place), and no
-    /// turn of that walk moves it.
-    carry_own: BTreeSet<(Id, Id)>,
     /// Whether the open `souls:follow` orders beside a leader (0.135 R1) were checked against the holds after the
     /// world opened: one whose hold a restart ended is cancelled.
     besides_checked: bool,
@@ -1957,6 +1953,10 @@ pub const MOVE_ENDED: &str = "souls:move-ended";
 pub const TIMED_OUT: &str = "act.timed-out";
 /// How an act its own Soul stopped ends (#3705, a `souls:cancel` naming it), and the walk it drove with it.
 pub const STOPPED: &str = "act.stopped";
+/// How a crew's walk ends when one of its carriers is held up off its place (#5441, `Engine::held_up`): the walk
+/// stops, the crew keeps holding its load, and the refusal names the carrier, how far, its place, what is in its way
+/// and the next step.
+pub const CREW_HELD_UP: &str = "souls:crew-held-up";
 /// How a walk ends `done` short of its goal, as near as the crowd there allows (0.133 A2-4): the receipt is a done. Its
 /// end says how far from its point it stood (field 7, mm) and the other body nearest that point there (field 11).
 pub const DONE_SHORT: &str = "done.as-near-as-the-crowd-allows";
@@ -2622,6 +2622,29 @@ impl Clock {
                 (vec![reply], stamps),
             );
         }
+        // #5373: bound while loaded, a carrier's walk that does not name its crew, its own standing order, and any
+        // act not the crew's own are refused `in-a-crew` (`Engine::bound`); a cancel is always taken. An edit drives
+        // no body.
+        let at = match &intent.target {
+            Some(Target::Node(n)) => Some(*n),
+            _ => None,
+        };
+        if intent.verb.as_str() != "souls:cancel"
+            && !matches!(intent.kind(), Ok(Kind::Edit))
+            && let Ok(body) = self.body_of(&intent)
+            && let Some(r) = self.engine.as_ref().and_then(|e| {
+                e.bound(
+                    self.replica.tree(),
+                    body,
+                    intent.verb.as_str(),
+                    at,
+                    &intent.parameters,
+                )
+            })
+        {
+            let a = self.refused(actor, sequence, &r);
+            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+        }
         // Standing orders are accepted once and recorded now; their later inputs and named ends are logged.
         if matches!(intent.kind(), Ok(Kind::Order)) || intent.verb.as_str() == "souls:cancel" {
             let result = self
@@ -2843,6 +2866,10 @@ impl Clock {
                 stamps,
             },
         );
+        // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
+        if let (Taken::Move(m), Some(e)) = (&taken, self.engine.as_mut()) {
+            e.mark_walk(id, m.body, &intent.parameters);
+        }
         // Moving-group rule 3: a walk's parameter 3, a carry's heading at its goal (`[x, z]`), kept until it starts.
         if let (Taken::Move(_), Some(Value::Array(h))) = (&taken, intent.parameters.get(&3))
             && let [Some(x), Some(z)] = [
@@ -5625,7 +5652,8 @@ impl Clock {
         }
     }
 
-    /// Carrying together (`v2/docs/moving-group.md` rule 3): while a lifted carry's front walks, each other carrier
+    /// Carrying together (`v2/docs/moving-group.md` rule 3): while a lifted carry's leader walks (#5373: whoever sent
+    /// the walk that names the crew; here "the front" is that leader), each other carrier
     /// that is not moving on its own (no move of its own, no order of its own) walks with it by its own `souls:follow`
     /// order, keeping its place in the carry's frame ([`engine::Keeps`]: the back its span behind the front, a side
     /// where it stood at the lift) as an offset from the front on the plan (parameter 4, `[x, z]` µm). When the front's
@@ -5633,11 +5661,8 @@ impl Clock {
     /// names the goal and the offset there too (parameter 5): the place swings with the front, so one walk turns the
     /// load square. When that walk ends, wherever the front stood (a spot short of its goal), the order is replaced by
     /// one that turns from the load's heading then to the turned one, its goal where the front stands, so the turn is
-    /// finished there (as a pivot, at the skill's swing pace). A carrier's own act ends its order (B2: it claims the
-    /// legs), and the carrier stays in the carry, walking its own way, as every carrier did before: a late carrier's own
-    /// `carry to` does not fight the group, and once its own walk ends while the front's still goes, it stays where it
-    /// chose (a scripted crew's carrier arriving first is not dragged on past its place), turned by none of that walk;
-    /// it takes a place again at the front's next walk, where the frame has it then, turned as the frame is. A new walk
+    /// finished there (as a pivot, at the skill's swing pace). A loaded carrier never walks its own way (#5373: another
+    /// walk is refused `in-a-crew`, or answered already done while the crew walks, `Engine::bound`). A new walk
     /// of the front replaces the orders when it or the walk before turns the crew. An order is cancelled when its
     /// carrier is no longer in the carry, or the carry is over. A carry that broke off (`souls:partner-left`,
     /// `souls:carriers-apart`, `souls:carry-blocked`) stops its front's walk too, ended by that reason: the whole
@@ -5647,13 +5672,47 @@ impl Clock {
             return;
         };
         let over = e.led_over();
+        // #5441: a crew held up (a carrier half a metre off its place and further off than as the walk began) stops
+        // its leader's walk, refused `souls:crew-held-up`, and its carriers' orders, before the carry would break off;
+        // the crew keeps holding its load.
+        let held = e.held_up(&b.runner.controller, self.replica.tree(), |x| b.moving(x));
+        let mut cancel: Vec<sim::orders::Order> = Vec::new();
+        let mut held_walks = Vec::new();
+        for (a, walk, said) in held {
+            if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
+                held_walks.push((walk, said));
+            }
+            let crew: Vec<(Id, Id)> = self
+                .carry_follows
+                .keys()
+                .filter(|k| k.0 == a)
+                .copied()
+                .collect();
+            for k in crew {
+                let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+                    continue;
+                };
+                if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
+                    cancel.push(o.clone());
+                }
+            }
+        }
         let running = e.carry_follows();
-        if running.is_empty() && self.carry_follows.is_empty() && over.is_empty() {
-            self.carry_own.clear();
+        if running.is_empty()
+            && self.carry_follows.is_empty()
+            && over.is_empty()
+            && cancel.is_empty()
+        {
+            for (walk, detail) in held_walks {
+                let said = Refusal {
+                    name: CREW_HELD_UP,
+                    detail,
+                };
+                self.settle_with(walk, Err(CREW_HELD_UP.to_owned()), Some(&said), now);
+            }
             return;
         }
         let keep: BTreeSet<(Id, Id)> = running.iter().map(|r| (r.activity, r.walker)).collect();
-        let mut cancel: Vec<sim::orders::Order> = Vec::new();
         let gone: Vec<(Id, Id)> = self
             .carry_follows
             .keys()
@@ -5672,12 +5731,6 @@ impl Clock {
         // its carrier is still in the carry.
         self.carry_follows
             .retain(|(_, f), (order, _, _)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
-        // Walking its own way lasts as long as the front's walk it began during.
-        self.carry_own.retain(|(walk, _)| {
-            running
-                .iter()
-                .any(|k| k.led.walk == *walk && b.moving(k.front) == Some(*walk))
-        });
         let basis = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -5692,15 +5745,6 @@ impl Clock {
         for k in running {
             let (a, walker, walk) = (k.activity, k.walker, k.led.walk);
             let going = b.moving(k.front) == Some(walk);
-            // A carrier walking its own way during the front's walk keeps its own legs for the rest of that walk: no
-            // order, and no turn of that walk moves it; it rejoins at the front's next walk.
-            if going && b.moving(walker).is_some() {
-                self.carry_own.insert((walk, walker));
-                continue;
-            }
-            if self.carry_own.contains(&(walk, walker)) {
-                continue;
-            }
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
                 // The walk that turns the crew has ended, wherever the front stood (a spot short of its goal, say):
                 // the turn is finished there, each place its turned one.
@@ -5708,7 +5752,12 @@ impl Clock {
                 Some((_, made_for, _)) if made_for == walk => continue,
                 // The front's new walk: a turn either way takes the places again; a straight one keeps them.
                 Some((order, _, turned)) => {
-                    if !going || (!turned && k.led.turn.is_none()) {
+                    // #5373: an order that follows another member (the crew's last leader) is taken again from this
+                    // walk's leader.
+                    let same = b.orders.open(walker).is_some_and(|o| {
+                        o.intent == order && o.source.target == Some(Target::Node(k.front))
+                    });
+                    if same && (!going || (!turned && k.led.turn.is_none())) {
                         if going {
                             self.carry_follows.insert((a, walker), (order, walk, false));
                         }
@@ -5798,13 +5847,22 @@ impl Clock {
         }
         // The front's walk stops where it is, ended by why its carry broke off.
         let mut stopped = Vec::new();
-        for (_, walk, why) in over {
+        for (_, walk, why, said) in over {
             if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
-                stopped.push((walk, why));
+                stopped.push((walk, why, said));
             }
         }
-        for (walk, why) in stopped {
-            self.settle(walk, Err(why.to_owned()), now);
+        // #5441: a carriers-apart stop names who was off its place, how far, and what was in its way.
+        for (walk, why, said) in stopped {
+            let said = said.map(|detail| Refusal { name: why, detail });
+            self.settle_with(walk, Err(why.to_owned()), said.as_ref(), now);
+        }
+        for (walk, detail) in held_walks {
+            let said = Refusal {
+                name: CREW_HELD_UP,
+                detail,
+            };
+            self.settle_with(walk, Err(CREW_HELD_UP.to_owned()), Some(&said), now);
         }
     }
 
@@ -5867,6 +5925,22 @@ impl Clock {
                 _ => None,
             })
             .collect();
+        // #5373: a walk naming a crew another member's walk already leads is answered "already done" and not started.
+        if let Some(e) = self.engine.as_mut() {
+            let who: Vec<(Id, Id, Id)> = asks
+                .iter()
+                .filter_map(|(id, a)| match self.open.get(id)?.actor {
+                    Actor::Soul(s) => Some((*id, a.body, s)),
+                    _ => None,
+                })
+                .collect();
+            let done = e.crew_walks(self.replica.tree(), &who, |w| b.moving(w), now);
+            asks.retain(|(id, _)| !done.contains(id));
+            for id in &done {
+                self.headings.remove(id);
+            }
+            self.engine_done.extend(done);
+        }
         let mut headings = BTreeMap::new();
         for (id, _) in &asks {
             if let Some(h) = self.headings.remove(id) {
@@ -6781,7 +6855,7 @@ fn timeline(
 /// durable place (K4b) and only the records after it replayed ([`World::restart`] says how many).
 pub fn start<S: Storage + 'static>(
     mut world: Replica,
-    rules: Rules,
+    mut rules: Rules,
     storage: S,
     mut cfg: Config,
 ) -> R<World> {
@@ -7146,10 +7220,16 @@ pub fn start<S: Storage + 'static>(
         world.version(),
     )?;
     let publisher = Arc::new(Publisher::new(&world));
-    let (kinds, library) = (rules.kinds.clone(), acts::library()?);
-    let engine_entries = rules.kinds.clone();
     let structure = Arc::new(sim::structure::Structure::from_entries(&rules.kinds));
     let (header, engine_header) = (world.header().clone(), world.header().clone());
+    // The world holds its kind library once (M13, #5512): a form's `create` pinned here as the header pins it, as the
+    // forms make things (#3703; no other reader of the entries reads it), and every holder keeps the one parsed copy.
+    rules.kinds = Arc::new(acts::pin_made(
+        Arc::unwrap_or_clone(rules.kinds),
+        &header.kinds,
+    ));
+    let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
+    let engine_entries = Arc::clone(&rules.kinds);
     // The ids the forms and the engine mint (links, transfers, things made): a scope of their own for each start,
     // from the zone and the version the world starts at, so ids minted before a restart are never minted again.
     let scope = |purpose: &str| {
@@ -7221,7 +7301,7 @@ pub fn start<S: Storage + 'static>(
                 Arc::clone(&publisher),
                 Arc::clone(&m),
                 events.clone(),
-                rules.kinds.clone(),
+                Arc::clone(&rules.kinds),
                 // Lockstep waits for the bodies with no deadline (S10c); a free-running clock at most FRESH_WAIT.
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
@@ -7353,7 +7433,6 @@ pub fn start<S: Storage + 'static>(
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),
         headings: BTreeMap::new(),
-        carry_own: BTreeSet::new(),
         besides_checked: false,
         overdue: BTreeSet::new(),
         away_next: None,
@@ -7374,7 +7453,7 @@ pub fn start<S: Storage + 'static>(
         undone: Vec::new(),
         walkers,
         forms: {
-            let mut acts = Acts::new(kinds, library, header, forms_scope);
+            let mut acts = Acts::pinned(kinds, library, header, forms_scope);
             acts.stocks(Arc::clone(&cfg.stocks));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
             let _ = acts.hatches(&hatches);
@@ -7800,7 +7879,7 @@ fn edit_checker(
     publisher: Arc<Publisher>,
     walkers: Arc<buildsafe::Moving>,
     events: Sender<Event>,
-    entries: replica::rules::json::Value,
+    entries: Arc<replica::rules::json::Value>,
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
 ) -> R<Sender<(u64, CheckJob)>> {
@@ -8111,6 +8190,7 @@ fn edit_checker(
                             buildsafe::with_buildings(&mut e, &entries, &world.kinds)
                                 .and_then(|parts| {
                                     buildsafe::stand_as_kinds(&mut e, &entries, &structure, &parts);
+                                    buildsafe::rest_as_kinds(&mut e, &entries, copy.tree(), &parts);
                                     crate::assembly::turned_into_slots(
                                         &mut e,
                                         &entries,

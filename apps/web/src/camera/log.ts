@@ -26,9 +26,12 @@
  *     sampled frame, the escape hatch of #5343. `blocked` is the segment from the previous sampled eye to this one.
  *   - sky and blocked cast against the camera's render roots without wide flat ground (sky meets the ground through
  *     cameraGround's height march): a ray through the 500,000 triangles of a terrain mesh costs 15 ms or more.
- *   - indoors is 1 when something solid lies within 40 m over the body's middle (a roof; a tree's crown counts too),
- *     tested at most every 0.5 s; riding is the page's own ride test (a ride activity or inside a carrier). Neither
- *     reads the world's tree, which the page does not hold yet (C05).
+ *   - riding and indoors come from the world's tree where the page holds it (world-facts.ts, C05, kept by the new
+ *     Follow's stream reader, `?camera=new`): riding is 1 when the body is a child of a thing on a course or with
+ *     moving seats (`facts.of(body).ride.moving`; a bench's seat is not a ride), indoors is 1 when a room holds it
+ *     (`place.room`). Where the tree does not know the body, riding is the page's own ride test (a ride activity or
+ *     inside a carrier). Otherwise indoors is 1 when something solid lies within 40 m over the body's middle (a roof; a
+ *     tree's crown counts too), tested at most every 0.5 s.
  *   - head and torso are the body's Head and Torso bones, else 1.62 m and 1.1 m over its root; front is its travel when
  *     faster than 0.2 m/s, else the body's facing (+x of its drawn object, checked against its travel on arrival).
  *   - user is 1 while a pointer is down on the canvas or for 0.5 s after a wheel turn, and while a pulled-out Follow
@@ -42,6 +45,10 @@
 import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../WorldRenderedVisibility.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
+import { entityOf } from '../v2-engine/bridge.ts';
+import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { logTakesStream, takeCameraStream } from './stream-tap.ts';
+import { WorldFacts } from './world-facts.ts';
 
 export const LOG_FORMAT = 'camera-reel-log/1';
 export const FRAME_FIELDS = ['t', 'dt', 'tick', 'ex', 'ey', 'ez', 'lx', 'ly', 'lz', 'fov', 'aspect', 'mode', 'user', 'shot', 'reason', 'high', 'cut', 'cost', 'sky', 'blocked', 'n'] as const;
@@ -78,6 +85,31 @@ export type CameraLogSource = {
   riding(id: string, p: Vec): number;
   roots(): readonly THREE.Object3D[];
 };
+
+/** The world's tree as the new Follow keeps it (follow-page.ts): its facts, and each body's node by its entity id. */
+export type Tree = { facts: WorldFacts; nodeOf: ReadonlyMap<string, string> };
+/** On the old camera the log keeps its own tree from the stream (C12), the way follow-page.ts `world()` builds one. */
+let own: { facts: WorldFacts; nodeOf: Map<string, string> } | null = null;
+function ownTree(): Tree | null {
+  if (own || !logTakesStream()) return own;
+  const w = own = { facts: new WorldFacts(), nodeOf: new Map<string, string>() };
+  takeCameraStream((m, fresh) => {
+    if (fresh) { w.facts = new WorldFacts(); w.nodeOf.clear(); }
+    if (m.t === 'pointer') return;
+    const nodes = m.t === 'snapshot' ? (m.s as SnapshotRec).nodes : (m.p as PartRec).nodes;
+    for (const n of nodes) if (n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0])) w.nodeOf.set(entityOf(n.id), n.id);
+    if (m.t === 'snapshot') w.facts.snapshot(m.s as SnapshotRec); else w.facts.part(m.p as PartRec);
+  });
+  return w;
+}
+const treeOfPage = (): Tree | null => (window as unknown as { __soulsNewFollow?: { world?: Tree } }).__soulsNewFollow?.world ?? ownTree();
+/** What the tree says of the body the page draws as `entity` (with or without a look letter); null when it does not
+ *  know the body. */
+export function treeFacts(tree: Tree | null, entity: string): { riding: 0 | 1; room: boolean } | null {
+  const node = tree ? tree.nodeOf.get(entity) ?? tree.nodeOf.get(entity.replace(/_[abc]$/, '')) : undefined;
+  const f = node ? tree!.facts.of(node) : null;
+  return f ? { riding: f.ride?.moving ? 1 : 0, room: !!f.place.room } : null;
+}
 
 type Bones = { head: THREE.Object3D | null; torso: THREE.Object3D | null };
 const round = (v: number, k = 1000) => Math.round(v * k) / k;
@@ -164,7 +196,7 @@ export class CameraLog {
       this.index(this.table.shots, mark?.shot ?? own.shot), this.index(this.table.reasons, mark?.reason ?? own.reason), mark?.high ? 1 : 0, mark?.cut ? 1 : 0, round(this.cost), sky, blocked, ids.length];
     this.cost = 0;
     const pose = { position: eye.toArray() as [number, number, number], target: look.toArray() as [number, number, number], fov: cam.fov };
-    const cover = sampled && started - this.coverAt >= 500, seconds = tick * 0.05;
+    const cover = sampled && started - this.coverAt >= 500, seconds = tick * 0.05, tree = treeOfPage();
     for (const id of ids) {
       const p = where.get(id)!, o = s.object(id), bones = o ? this.bonesOf(o) : { head: null, torso: null };
       const head = bones.head ? bones.head.getWorldPosition(this.v.a) : this.v.a.set(p[0], p[1] + 1.62, p[2]);
@@ -179,8 +211,9 @@ export class CameraLog {
         th = this.visibility.seen(pose, ['s'], { s: { p: [p[0], p[1], p[2]], yaw: 0, points: [torso.toArray()] } }) < 1 ? 1 : 0;
         hidden += performance.now() - at;
       }
-      if (cover) indoors = this.meets(this.v.c.set(p[0], p[1] + 1.0, p[2]), UP, 40, true) ? 1 : 0;
-      row.push(this.index(this.table.bodies, id), round(p[0]), round(p[1]), round(p[2]), fx, fz, hx, hy, hd, tx, ty, td, bx, by, hh, th, s.riding(id, p), indoors);
+      const known = treeFacts(tree, id);
+      if (cover) indoors = known?.room || this.meets(this.v.c.set(p[0], p[1] + 1.0, p[2]), UP, 40, true) ? 1 : 0;
+      row.push(this.index(this.table.bodies, id), round(p[0]), round(p[1]), round(p[2]), fx, fz, hx, hy, hd, tx, ty, td, bx, by, hh, th, known ? known.riding : s.riding(id, p), indoors);
     }
     if (cover) this.coverAt = started;
     if (this.rows.length < CAPACITY) this.rows.push(row); else { this.rows[this.head] = row; this.head = (this.head + 1) % CAPACITY; this.dropped++; }

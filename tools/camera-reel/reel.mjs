@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { labelGraph, stillInput } from './labels.mjs';
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
-export const CATALOGUE = join(HERE, 'catalogue.json');
+/** (`CAMERA_REEL_CATALOGUE`: another catalogue file, for a scene staged outside the tree.) */
+export const CATALOGUE = process.env.CAMERA_REEL_CATALOGUE || join(HERE, 'catalogue.json');
 /** One world tick, seconds (the engine's fixed tick: 50 ms). */
 export const TICK_S = 0.05;
 
@@ -23,9 +24,9 @@ export function selectScenes(cat, { scene = null, set = null } = {}) {
   return String(scene).split(',').map((id) => cat.scenes.find((s) => s.id === id) ?? (() => { throw Error(`no scene ${id} in the catalogue`); })());
 }
 
-/** Named camera variants: the query string each one's page is opened with. `old` is today's page as it is; `new` the
- *  new camera behind its flag (C08). Any other variant is given inline as `name=query` (`--variants old,wide=camera=new&shot=wide`). */
-export const VARIANTS = { old: '', new: 'camera=new' };
+/** Named camera variants: the query string each one's page is opened with. `old` is the old Follow behind its flag
+ *  (`camera=old`); `new` the page as it is, whose default is the new Follow (C13). Any other variant is given inline as `name=query` (`--variants old,wide=camera=new&shot=wide`). */
+export const VARIANTS = { old: 'camera=old', new: '' };
 export function parseVariants(text = 'old,new') {
   const out = String(text).split(',').filter(Boolean).map((v) => {
     const i = v.indexOf('=');
@@ -82,7 +83,7 @@ export function receiptState(reply) {
 /** The catalogue's things that match `spec` among `find` rows: the exact name, not a body, and with `in`, inside it. */
 export function matchThing(rows, spec) {
   return (rows ?? []).filter((r) => r.name === spec.name && !String(r.kind ?? '').startsWith('souls:body')
-    && (!spec.in || String(r.in ?? '').split(', ').includes(spec.in)));
+    && (!spec.in || String(r.in ?? '').split(', ').includes(spec.in)) && (!spec.kind || r.kind === spec.kind));
 }
 
 // ---- Tick alignment -----------------------------------------------------------------------------------------------
@@ -141,6 +142,17 @@ export function logRows(camLog) {
   const it = camLog.frame.indexOf('t'), ik = camLog.frame.indexOf('tick');
   if (it < 0 || ik < 0 || !Number.isFinite(camLog.origin_ms)) throw Error('the camera log has no t, tick or origin_ms');
   return camLog.rows.map((r) => [camLog.origin_ms + r[it], r[ik]]).filter(([, k]) => k > 0);
+}
+
+/** How fast a page drew during [fromMs, toMs) (epoch ms), from its camera log's drawn frames (`logRows`): the median
+ *  frame rate and the 5th-percentile one (the rate of the slowest twentieth of frames), from the gaps between
+ *  consecutive drawn frames. → {frames, medianFps, p5Fps} (rates null under 2 frames) */
+export function drawnFps(rows, { fromMs = -Infinity, toMs = Infinity } = {}) {
+  const at = rows.map((r) => r[0]).filter((t) => t >= fromMs && t < toMs);
+  const gaps = at.slice(1).map((t, i) => t - at[i]).filter((g) => g > 0).sort((a, b) => a - b);
+  if (!gaps.length) return { frames: at.length, medianFps: null, p5Fps: null };
+  const q = (p) => gaps[Math.min(gaps.length - 1, Math.floor(p * gaps.length))];
+  return { frames: at.length, medianFps: +(1000 / q(0.5)).toFixed(1), p5Fps: +(1000 / q(0.95)).toFixed(1) };
 }
 
 /** The tick a page showed at epoch ms `at`: the last drawn frame's at or before it (null before its first). */

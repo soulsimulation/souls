@@ -474,7 +474,7 @@ fn serve_at(
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
@@ -1056,7 +1056,7 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let store = Mem::with(Vec::new());
@@ -1336,3 +1336,7 @@ fn g2_a_souls_own_look_writes_field_33_once_and_is_refused_by_name_otherwise() {
 
 #[path = "join/base_forms.rs"]
 mod base_forms;
+
+/// E106 (#5420): a member in a seat or a standing slot counts as on its floor for a join.
+#[path = "join/in_slot.rs"]
+mod in_slot;

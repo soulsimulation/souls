@@ -63,6 +63,14 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
   Renderers, pose adapters and cameras observe state and never own a second movement path.
 - A local failure never stops the clock, the UI or unrelated actors; invariant corruption stays visible and contained.
 - Skipped, `FIXME` and `TODO` checks count as unproved. Golden baselines change only with proof of an intended change.
+- **No mechanism for one family.** Engine code names no kind and no part's role; what a kind needs, its entry says.
+  A mechanism only racks could use is sent back in review. CI fails on a kind name in engine source.
+- **General names.** A new fact, field, record or refusal is named for what it is (assembly, place, join point, open
+  joins, holder, contact), never bay, beam or joist. Old names change when their code is touched.
+- **Drawing follows the world's contacts.** Where the world says a hand or foot touches, the page puts it there. Each
+  new visible action publishes its contacts. A page-side offset is a listed stand-in and never contradicts a world fact.
+- **Racks first, never racks only.** Each design names one assembly that is not a rack and checks its rule on it.
+- **Agents build from facts.** Every step is a published fact with its command; one only a test driver knows is a defect.
 - Contract: [docs/architecture/engine-contract.md](docs/architecture/engine-contract.md).
 
 ## Checks

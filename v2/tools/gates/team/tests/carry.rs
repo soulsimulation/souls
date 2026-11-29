@@ -522,6 +522,9 @@ struct Soul {
     ws: Ws,
     id: Id,
     sequence: u64,
+    /// The crew this Soul last acted in (#5373): each of its walks names it (walk parameter 4), as the client's
+    /// `carry to` does, so a loaded carrier's walk walks its crew. Its leave forgets it.
+    crew: Option<Id>,
 }
 
 impl Soul {
@@ -545,10 +548,27 @@ impl Soul {
             ws,
             id,
             sequence: 0,
+            crew: None,
         }
     }
 
-    async fn send(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+    async fn send(&mut self, verb: &str, target: Option<Id>, mut parameters: BTreeMap<u64, Value>) {
+        match (verb, target) {
+            ("activity:leave", _) => self.crew = None,
+            (v, Some(t))
+                if v.starts_with("carry:")
+                    || v.starts_with("part:")
+                    || matches!(v, "activity:accept" | "activity:join" | "activity:start") =>
+            {
+                self.crew = Some(t)
+            }
+            (v, _) if v.ends_with(":walk") => {
+                if let Some(c) = self.crew {
+                    parameters.entry(4).or_insert(c.to_value());
+                }
+            }
+            _ => {}
+        }
         self.sequence += 1;
         let i = Intent {
             actor: Actor::Soul(self.id),
@@ -809,7 +829,7 @@ fn start_world_of(
         watch(&mut cfg);
     }
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let served =
@@ -1442,13 +1462,13 @@ fn side_drift(logged: &Logged, front: Id, back: Id, sides: &[Id]) -> i64 {
 /// takes four lies 3 m north of the crate:
 /// - with six in the carry, the lift is refused `carry-crew-too-large` (one carrier per grip); the sixth leaves;
 /// - with the fifth not yet beside its grip, refused `carry-grip-out-of-reach` (every member is checked);
-/// - five lift it and carry it 25 m east, each walking its own way, the front leading; the sixth's accept mid-carry
+/// - five lift it and carry it 25 m east, each walk naming the crew, the first to start leading; the sixth's accept mid-carry
 ///   is refused `carry-lifted` (nobody joins mid-carry);
 /// - a side carrier leaves and the carry goes on with four (`souls:carry-going-on`, `souls:carrier-left`), 3 m more;
 ///   a second leaves, below four, and the plank is set down where it is (`souls:partner-left`);
-/// - in a new carry of four, a side who walks its own way while the others walk on breaks it off
-///   (`souls:carriers-apart`), and the front's walk ends with it; one who sends nothing would be walked with the crew
-///   (`v2/docs/moving-group.md` rule 3), so staying behind is a walk of its own.
+/// - in a new carry of four, a side who asks to walk its own way while the others walk on is refused `in-a-crew`
+///   (#5373, bound while loaded) and is walked with the crew in its place (`v2/docs/moving-group.md` rule 3);
+///   nothing breaks off.
 ///
 /// Every id is conserved and the log replays to the state hash it holds.
 #[tokio::test(flavor = "multi_thread")]
@@ -1527,7 +1547,7 @@ async fn rung_3_five_souls_carry_a_plank_with_a_carrier_at_every_grip() {
     );
     let mut steps = vec!["five lifted the plank"];
 
-    // All five carry it 25 m east, each walking its own way.
+    // All five carry it 25 m east, each walk naming the crew: the first to start walks it, the others are already done (#5373).
     for (s, p) in crew[..5].iter_mut().zip(&at) {
         s.send("eden:walk", Some(g), point(east(*p, CARRIED))).await;
     }
@@ -1596,9 +1616,8 @@ async fn rung_3_five_souls_carry_a_plank_with_a_carrier_at_every_grip() {
     }
     steps.push("a second side left and it was set down");
 
-    // A new carry of four: a side who walks its own way while the others walk on drifts from its place and breaks it
-    // off. (One who sends nothing keeps its place and is walked with the crew, moving-group rule 3, so it steps 3 m
-    // away from the plank instead of standing.)
+    // A new carry of four: a side who asks to walk its own way, 3 m off the plank, while the others walk on, is refused
+    // `in-a-crew` (#5373, bound while loaded) and is walked with the crew in its place; nothing breaks off.
     let at = crew_places(&store);
     for (s, p) in crew[..4].iter_mut().zip(&at) {
         s.send("eden:walk", Some(g), point(*p)).await;
@@ -1632,6 +1651,8 @@ async fn rung_3_five_souls_carry_a_plank_with_a_carrier_at_every_grip() {
     } else {
         -3 * M
     };
+    // A walk of its own: one that does not name the crew (the test Soul names its crew on every walk otherwise).
+    let own = crew[3].crew.take();
     crew[3]
         .send(
             "eden:walk",
@@ -1639,29 +1660,31 @@ async fn rung_3_five_souls_carry_a_plank_with_a_carrier_at_every_grip() {
             point(Vec3::new(at[3].x, 0, at[3].z + away)),
         )
         .await;
+    crew[3].crew = own;
     assert_eq!(
-        crew[0].answer().await,
-        Err("souls:carriers-apart".to_owned()),
-        "the front's walk ends with its carry"
+        crew[3].answer().await,
+        Err("in-a-crew".to_owned()),
+        "a side's walk of its own is refused while loaded"
     );
+    crew[0]
+        .answer()
+        .await
+        .expect("the front's walk walks the crew");
     for s in &mut crew[1..3] {
-        s.answer().await.expect("walks on");
+        s.answer().await.expect("already done: the crew walks");
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         Logged::read(&store).set_downs(),
-        vec![
-            "souls:partner-left".to_owned(),
-            "souls:carriers-apart".to_owned()
-        ],
-        "a side who walks its own way breaks the carry off"
+        vec!["souls:partner-left".to_owned()],
+        "nothing broke off"
     );
     for s in &mut crew[..4] {
         s.act("activity:leave", Some(again), none())
             .await
             .expect("a leave is always accepted");
     }
-    steps.push("a side walked its own way and it was set down");
+    steps.push("a side's walk of its own was refused in-a-crew");
     tokio::time::sleep(Duration::from_millis(300)).await;
     served.stop();
 
@@ -1669,7 +1692,7 @@ async fn rung_3_five_souls_carry_a_plank_with_a_carrier_at_every_grip() {
     let drift = side_drift(&logged, soul(1), soul(2), &[soul(3), soul(4), soul(5)]);
     assert!(
         drift < sim::activity::carry::STRETCH,
-        "the sides keep their places by their own walks: {drift} µm"
+        "the sides keep their places, walked with the crew: {drift} µm"
     );
     let (replayed, hash, held) = logged.replay_of(CREW_SOULS);
     assert_eq!(
@@ -1685,8 +1708,8 @@ async fn rung_3_five_souls_carry_a_plank_with_a_carrier_at_every_grip() {
     println!(
         "team gate: rung 3 reached ({}); six for five grips refused carry-crew-too-large; a side not at its grip \
          refused carry-grip-out-of-reach; a join mid-carry refused carry-lifted; a side's leave went on \
-         (souls:carrier-left), a second set it down (souls:partner-left); a side walking its own way broke it off \
-         (souls:carriers-apart); the sides drifted at most {} mm from their places over 25 m; ids conserved; the log \
+         (souls:carrier-left), a second set it down (souls:partner-left); a side's walk of its own was refused \
+         in-a-crew; the sides drifted at most {} mm from their places over 25 m; ids conserved; the log \
          replays to its state hash",
         steps.join(", "),
         drift / 1000

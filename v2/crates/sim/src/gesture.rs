@@ -243,6 +243,10 @@ impl<G: Reach> Reach for Own<'_, G> {
     fn seen(&self, body: Id, thing: Id) -> bool {
         self.geo.seen(body, thing)
     }
+
+    fn side(&self, body: Id, target: Id, point: &Name) -> Option<crate::moves::Side> {
+        self.geo.side(body, target, point)
+    }
 }
 
 struct Said {

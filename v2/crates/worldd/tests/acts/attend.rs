@@ -272,7 +272,7 @@ fn hall_on(
     let world = answers::start(
         initial.frozen(),
         Rules {
-            kinds,
+            kinds: kinds.into(),
             moves: Json::Obj(Vec::new()),
         },
         store.clone(),

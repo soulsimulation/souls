@@ -2,9 +2,10 @@
 // stream's nodes. No world runs here: strangers.mjs is the run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { commandIn, wordsOf, toJoin, decide, followUp, live, rng, thinkOf, shared } from './strangers-policy.mjs';
-import { judgeNodes, THINK, CASES } from './strangers.mjs';
+import { judgeNodes, seatSummary, THINK, CASES } from './strangers.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { join } from 'node:path';
 
@@ -112,4 +113,13 @@ test('the rack bay case is the template\'s own yard: one bay of six slots, two f
   assert.deepEqual([count('mars:frame_stand'), count('mars:rack_upright'), count('mars:rack_beam'), count('mars:rack_bay')], [1, 2, 4, 1]);
   const bay = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/construction/rack_bay.json'), 'utf8'));
   assert.equal(Object.keys(bay.slots).length, CASES['rack-bay'].goal.slots);
+});
+
+test('#5412: a seat\'s summary reads each crew\'s ready its client showed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'strangers-ready-'));
+  try {
+    const wait = { words: ['wait', '30'], answer: { ok: true, events: [{ kind: 'carry', what: 'ready', activity: 'c-1', load: 'rack beam 7', load_id: 'b-7', step: 'part:take' }, { kind: 'carry', what: 'joined' }] } };
+    writeFileSync(join(dir, 'commands.jsonl'), [JSON.stringify({ words: ['look'], answer: { ok: true } }), JSON.stringify(wait)].join('\n') + '\n');
+    assert.deepEqual(seatSummary(dir).ready, [{ activity: 'c-1', load: 'b-7', step: 'part:take' }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
