@@ -1735,8 +1735,13 @@ impl Assembly {
                 j.feet = s;
             }
         }
-        let mut walks = match ways_turning(&judged, ends, from.0, end.0, (from.1, end.1), walkable)
-        {
+        // Those walked to their places are not asked to stand or to walk beside the part from where they stand.
+        let rest: Vec<Carrier> = carriers
+            .iter()
+            .filter(|c| !off.iter().any(|o| o.body == c.body))
+            .copied()
+            .collect();
+        let mut walks = match ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable) {
             Ok(w) => w,
             // #5067: refused, it says where the crew's node would be admitted from, nearest where it is: the same
             // admission (`ways`) with the whole crew there, so a client carries it there and asks again.

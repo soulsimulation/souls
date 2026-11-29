@@ -176,11 +176,11 @@ fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
     assert_eq!(where_is(&c.w, c.fa).0, c.bay, "frame A in the bay");
 }
 
-/// The strangers' reach refusals (T7: "would stand 707 mm from its grip; at most 700"): the crew carries frame A to
-/// the front's crew walk east is sent into the stand again until the back is held up more than 0.72 m off its span,
-/// each end then 0.36 m beyond its place and out of reach of its grip. A put that lays the frame 0.9 m to its outer
-/// side is not refused `part.grip-out-of-reach`: each end is judged at its place, walked there as the frame is set
-/// down, and the frame lies there.
+/// The strangers' reach refusals (T7: "would stand 707 mm from its grip; at most 700"): the front's crew walk east is
+/// sent into the stand again until the back is held up more than 0.72 m off its span, each end then 0.36 m beyond its
+/// place and out of reach of its grip. A put that lays the frame 0.8 m to its outer side and 0.55 m west (so the back
+/// walks clear of the stand) is not refused `part.grip-out-of-reach`: each end is judged at its place, walked there as
+/// the frame is set down, and the frame lies there.
 #[test]
 fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
     let mut c = stand_crew("p5528d");
@@ -200,7 +200,7 @@ fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
     println!("held up {s} µm over its span");
     assert!(s >= 720_000, "out of reach: {s} µm");
     let node = where_is(&c.w, c.crew).2;
-    let to = v3(node.x, 0, node.z - 900_000);
+    let to = v3(node.x - 550_000, 0, node.z - 800_000);
     let (g, crew) = (c.g, c.crew);
     let got = c.hands[0].act(
         "part:put",
@@ -210,7 +210,7 @@ fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
             (3, Value::Array(vec![int(to.x), int(0), int(to.z)])),
         ]),
     );
-    println!("the front lays frame A 0.9 m out: {got:?}");
+    println!("the front lays frame A out: {got:?}");
     assert_eq!(got.kind, 1, "laid: {got:?}");
     assert_eq!(where_is(&c.w, c.fa).0, Some(g), "frame A on the ground");
     let s = stretch(&c);

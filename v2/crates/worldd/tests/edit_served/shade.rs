@@ -760,9 +760,10 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
 }
 
 /// #5528, the same rule on an assembly that is not a rack: a crew of two takes bent 1 (its posts' boxes on), sets it
-/// down 3 m south and takes it again, and its front walks the crew back to bent_a, 0.3 m east along the bent's line,
-/// so as the bent goes into bent_a its back would stand 0.19 m inside the west post's clearance. The put is not refused `site.occupied` for the crew's own back:
-/// the back is walked to its place as the bent is set in, and the bent is seated.
+/// down 3 m south and takes it again, and its front walks the crew back to bent_a, 0.45 m east along the bent's line,
+/// so as the bent goes into bent_a its back would stand inside the west post's clearance. The put is not refused
+/// `site.occupied` for the crew's own back: the back is walked to its place as the bent is set in, and the bent is
+/// seated.
 #[test]
 fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated() {
     let d = scratch("shade5528");
@@ -813,18 +814,25 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
     hands[0].send(
         "eden:walk",
         g,
-        heading_walk(at(1_650, -1_500), at(-1_050, -1_500)),
+        heading_walk(at(1_800, -1_500), at(-900, -1_500)),
     );
     done(
         socket_end(&mut hands[0].s),
-        "the front walks the crew back, 0.3 m east of bent_a",
+        "the front walks the crew back, 0.45 m east of bent_a",
     );
     still(&w, w.souls[1]);
     let back = body_of(&w, w.souls[1]);
     let b = body_at(&w, back);
-    println!("the back at {b:?}");
+    // From the west post's box where bent_a has it (100 mm square, 850 mm west of the slot's middle), µm.
+    let post = at(-850, -1_500);
+    let (dx, dz) = (
+        ((b.x - post.x).abs() - 50_000).max(0),
+        ((b.z - post.z).abs() - 50_000).max(0),
+    );
+    let off = ((dx as f64).hypot(dz as f64)) as i64;
+    println!("the back at {b:?}, {off} µm from the west post's box");
     assert!(
-        (b.x - at(0, 0).x).abs() < 850_000 + 50_000 + 340_000,
+        off < 340_000,
         "the back would stand at the west post: {b:?}"
     );
     done(
@@ -839,7 +847,7 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
     let b = body_at(&w, back);
     println!("the back after: {b:?}");
     assert!(
-        (b.x - at(-1_350, 0).x).abs() <= 50_000,
+        apart_mm(b, at(-1_350, -1_500)) <= 50,
         "the back on its place: {b:?}"
     );
 }
