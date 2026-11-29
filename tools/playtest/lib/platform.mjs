@@ -39,12 +39,14 @@ export function resolvePlaywright(opts = {}) {
   return null;
 }
 
-/** PLAYWRIGHT_BROWSERS_PATH: keep a set value; else the macOS cache or /opt/pw-browsers when they exist. Returns the value. */
+/** PLAYWRIGHT_BROWSERS_PATH: keep a set value; else the macOS cache, /opt/pw-browsers or (Linux) Playwright's default
+ *  ~/.cache/ms-playwright when they exist. Returns the value. */
 export function browsersPath({ env = process.env, platform = process.platform, exists = existsSync, home = homedir() } = {}) {
   if (env.PLAYWRIGHT_BROWSERS_PATH) return env.PLAYWRIGHT_BROWSERS_PATH;
-  const mac = join(home, 'Library/Caches/ms-playwright');
+  const mac = join(home, 'Library/Caches/ms-playwright'), linux = join(home, '.cache/ms-playwright');
   if (platform === 'darwin' && exists(mac)) return (env.PLAYWRIGHT_BROWSERS_PATH = mac);
   if (exists('/opt/pw-browsers')) return (env.PLAYWRIGHT_BROWSERS_PATH = '/opt/pw-browsers');
+  if (platform === 'linux' && exists(linux)) return (env.PLAYWRIGHT_BROWSERS_PATH = linux);
   return null;
 }
 
@@ -53,10 +55,15 @@ const DARWIN_GPU = {
   swiftshader: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 };
 const LINUX_ARGS = ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
-/** Chromium args by platform. darwin: the scenario's gpu (metal default). linux: headless with SwiftShader GL whatever
- *  the scenario asks (no GPU in the box; root needs --no-sandbox). → {args, gpu} where gpu is what is actually used. */
-export function launchArgs({ gpu = 'metal', platform = process.platform } = {}) {
-  if (platform === 'linux') return { args: LINUX_ARGS, gpu: 'swiftshader' };
+// A graphics card on Linux (the farm machine's NVIDIA cards): ANGLE over EGL, headless, drawing on the card.
+const LINUX_CARD_ARGS = ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'];
+/** Whether this Linux machine has a graphics card a browser can draw on: NVIDIA's device nodes. */
+export const linuxCard = (exists = existsSync) => exists('/dev/nvidiactl') && exists('/dev/nvidia0');
+/** Chromium args by platform. darwin: the scenario's gpu (metal default). linux: headless (root needs --no-sandbox), on
+ *  the graphics card through ANGLE over EGL when one is found, else SwiftShader; a scenario that asks for swiftshader
+ *  keeps SwiftShader. → {args, gpu} where gpu is what is actually used ('metal', 'swiftshader' or 'gl-egl'). */
+export function launchArgs({ gpu = 'metal', platform = process.platform, card = linuxCard } = {}) {
+  if (platform === 'linux') return gpu !== 'swiftshader' && card() ? { args: LINUX_CARD_ARGS, gpu: 'gl-egl' } : { args: LINUX_ARGS, gpu: 'swiftshader' };
   const g = DARWIN_GPU[gpu] ? gpu : 'metal';
   return { args: DARWIN_GPU[g], gpu: g };
 }
