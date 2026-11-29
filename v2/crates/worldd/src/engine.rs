@@ -305,6 +305,9 @@ pub struct Engine {
     held: BTreeMap<Id, Vec<Act>>,
     /// Held acts whose track has ended, to be run again.
     rerun: Vec<Act>,
+    /// The crews whose load came to rest this tick (#5533): its move out of the crew's slot is not yet in the tree the
+    /// tick's acts read. Cleared as each tick begins.
+    landed: BTreeSet<Id>,
     /// Each crew's set-down on its way down, by the carry: its intent, answered when the load rests (#5067).
     answering: BTreeMap<Id, Id>,
     /// Set-downs whose load rests (or whose carry is gone), to be answered with their receipts.
@@ -986,6 +989,7 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             rerun: Vec::new(),
+            landed: BTreeSet::new(),
             answering: BTreeMap::new(),
             answered: Vec::new(),
             goals: BTreeMap::new(),
@@ -1763,9 +1767,9 @@ impl Engine {
                     let in_hands =
                         crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
                             == Some(part);
-                    // #5533: the part still in the crew's slot with no carry has come to rest this tick, its move to
-                    // the ground not yet in the tree the act reads: run again next tick.
-                    if in_hands && !self.carries.contains_key(&activity) {
+                    // #5533: the part still in the crew's slot came to rest this tick ([`Engine::landed`]), its move to
+                    // the ground not yet in the tree the act reads: run again next tick, once (it is cleared then).
+                    if in_hands && self.landed.contains(&activity) {
                         self.rerun.push(a.clone());
                         return Ok(());
                     }
@@ -2373,6 +2377,7 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
@@ -2806,6 +2811,7 @@ impl Engine {
                     Ok(false) => {}
                     Ok(true) => {
                         self.carries.remove(&a);
+                        self.landed.insert(a);
                         self.unhold(a);
                         let Some(h) = h else { continue };
                         self.activities.next = tr.next();
