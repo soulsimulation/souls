@@ -51,9 +51,11 @@ export const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export type Prefs = { az: number; down: number; fill: number };
 export const PREFS: Record<SubjectKind, Prefs> = {
   soul: { az: 40 * DEG, down: 6 * DEG, fill: 0.36 },
-  group: { az: 30 * DEG, down: 10 * DEG, fill: 0.3 },
+  // (C12: 0.3 put a carry crew 12 m off, its Souls a tenth of the frame's height)
+  group: { az: 30 * DEG, down: 10 * DEG, fill: 0.44 },
   // C10: a ride is seen from its side, a little from above so the ground under it is in the picture, and whole
-  ride: { az: 70 * DEG, down: 12 * DEG, fill: 0.55 },
+  // (C12: fill 0.55 stood 15 m from a sailboat, its sailor a tenth of the frame; 0.7 is 12 m)
+  ride: { az: 70 * DEG, down: 12 * DEG, fill: 0.7 },
 };
 /** The ride profile (C10, §4.10, §10): the eye-level band does not apply. A ride's shots stand level with its middle
  *  or above it, looking down by one of `downs`; at one of `fills` times the preferred share of the frame. */
@@ -64,7 +66,13 @@ const LEFT = 0.75;
 /** The point of the subject the camera looks at: over its centre, a little above half its height. */
 export const aimHeight = (s: Pick<Subject, 'height' | 'aim'>) => s.aim ?? 0.62 * Math.min(s.height, 2.6);
 /** What the frame must hold, metres: the subject's height, or its width when that is the tighter fit. */
-const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * s.radius) / Math.max(0.4, aspect) + 0.6);
+/** One Soul with a thing in use is framed for the Soul: the thing (a bench) counts for this much of the width at most
+ *  (C12: a Soul on a bench was filmed from 24 to 37 m in an upright frame, a twentieth of its height). */
+const SOLO_WIDE = 0.7;
+const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * (s.kind === 'soul' ? Math.min(s.radius, SOLO_WIDE) : s.radius)) / Math.max(0.4, aspect) + 0.6);
+/** In an upright frame the subject takes this much more of the part that shows (C12: under a phone's Soul card the
+ *  part that shows is short, and a lead stood 10 to 15 m off). */
+const UPRIGHT = 1.25;
 /** The distance at which the subject takes `fill` of the frame's height. */
 export const distanceFor = (s: Subject, fill: number, fov: number, aspect: number) => sizeOf(s, aspect) / (2 * Math.tan((fov * DEG) / 2) * fill);
 
@@ -93,7 +101,7 @@ export function candidates(s: Subject, fov: number, aspect: number): Shot[] {
   const out: Shot[] = [], pref = PREFS[s.kind], aim = aimHeight(s), [cx, cy, cz] = s.centre;
   const ride = s.kind === 'ride';
   // a ride is framed from outside it: never nearer than its own reach
-  const dists = (ride ? RIDE.fills : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f, fov, aspect)));
+  const dists = (ride ? RIDE.fills : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f * (aspect < 1 && !ride ? UPRIGHT : 1), fov, aspect)));
   const heights = (d: number) => ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : HEIGHTS.map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
   for (let i = 0; i < BEARINGS; i++) {
     const az = wrap((i * 2 * Math.PI) / BEARINGS);
