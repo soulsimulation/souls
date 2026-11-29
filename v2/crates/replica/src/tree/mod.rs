@@ -472,7 +472,8 @@ impl Tree {
     }
 
     /// A whole copy for readers on other threads (K8, #2671; `sim::frozen`): everything but the undo of a part being
-    /// applied (none between parts) and the read counters, which a copy does not keep.
+    /// applied (none between parts) and the read counters, which a copy does not keep. The nodes' fields are shared
+    /// with it, not copied (#5513): a node's are copied when one side writes them while the other still holds them.
     pub fn frozen(&self) -> Tree {
         Tree {
             root: self.root,
