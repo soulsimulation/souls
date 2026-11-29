@@ -1621,7 +1621,7 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
     push(&mut a, made);
     for i in 0..240u64 {
         let at = 60_500_000 + i as i64 * 1_500_000;
-        let x = (i % 9) as u32;
+        let x = (i % 9) as i64;
         let effects = match i % 4 {
             0 => vec![
                 (at, cup, Audience::Everyone, motion(at, x)),
