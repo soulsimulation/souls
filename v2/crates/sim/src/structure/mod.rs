@@ -77,6 +77,12 @@ const STARTED: u64 = 2;
 /// its part down would have left another hanging. The hold is kept until another crew holds the part; 0 or absent is
 /// none.
 pub const F_KEPT: u64 = 5;
+/// A bay's field (#5374, T4 of #5269): what each of its empty slots waits on, by this rule ([`Structure::waits`]): a
+/// map of each empty slot's number to the empty slots' numbers it waits on, sorted. An empty list: a part that fits
+/// would be held up there now. A filled slot is not in it; a full bay holds the empty map. Written by the world with
+/// each seating and take in the bay (worldd's assembly) and at its start; a creator's edit of a bay does not write it
+/// (stale or absent until that bay's next seating or take, or a restart). Absent: not stated.
+pub const F_WAITS: u64 = 147;
 
 type R<T> = Result<T, Refusal>;
 
@@ -123,6 +129,8 @@ pub struct Structure {
     connectors: BTreeMap<String, BTreeSet<(String, String)>>,
     /// The kinds a standing part admits among its children, by plain name: its crews (B19's holders, 0.135 A2).
     crews: BTreeSet<String>,
+    /// Each bay kind's slots and the part kinds each admits, by plain name, in its entry's order (#5374).
+    fits: BTreeMap<String, BTreeMap<u64, Vec<String>>>,
     checks: AtomicU64,
 }
 
@@ -371,6 +379,20 @@ impl Structure {
                 })
                 .collect();
             s.bays.insert(plain(k.name.as_str()).to_owned(), spots);
+            let fits = k
+                .slots
+                .iter()
+                .map(|(n, sl)| {
+                    let parts = sl
+                        .admits
+                        .iter()
+                        .map(|a| plain(a.as_str()).to_owned())
+                        .filter(|a| s.roles.contains_key(a))
+                        .collect();
+                    (*n, parts)
+                })
+                .collect();
+            s.fits.insert(plain(k.name.as_str()).to_owned(), fits);
         }
         s
     }
@@ -652,6 +674,89 @@ impl Structure {
         }
     }
 
+    /// What each empty slot of bay `bay` waits on, as [`F_WAITS`] holds it (#5374): for the first kind its slot admits
+    /// that the rule reads, a part of it put there with the joins a put makes by default (`joins(kind, slot)`: worldd's
+    /// `assembly::default_joins`) judged by this rule as a seating is. A standing kind waits on nothing (its crew holds
+    /// it). A part that would not be held up waits on the empty slots that admit a kind it rests on (a resting part's at
+    /// its own level: the highest at or under its slot, as its joins are); a slot that would not be held up and waits
+    /// on no empty slot is left out (not stated). Every part in a bay is held up, so this changes only when its slots
+    /// do. None when `bay` is not a bay in `tree`.
+    pub fn waits(
+        &self,
+        tree: &Tree,
+        bay: Id,
+        joins: &dyn Fn(&str, u64) -> Vec<Id>,
+    ) -> Option<BTreeMap<u64, Vec<u64>>> {
+        let th = tree.handle(bay)?;
+        let kind = plain(tree.node(th)?.kind().as_str()).to_owned();
+        let (spots, fits) = (self.bays.get(&kind)?, self.fits.get(&kind)?);
+        let filled: BTreeSet<u64> = tree
+            .children(th)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|h| tree.node(*h)?.slot())
+            .collect();
+        let base = self.read(tree, bay);
+        // The would-be part and its joints: ids no writer mints (the top counters of the zero scope).
+        let unminted = |k: u64| Id::new(replica::ids::Scope([0; 16]), (1 << 53) - 1 - k);
+        let mut out = BTreeMap::new();
+        for (&slot, kinds) in fits.iter().filter(|(n, _)| !filled.contains(*n)) {
+            let Some((pk, role)) = kinds
+                .iter()
+                .find_map(|k| self.roles.get(k).map(|r| (k.as_str(), *r)))
+            else {
+                continue;
+            };
+            if let How::Standing { .. } = role.how {
+                out.insert(slot, Vec::new());
+                continue;
+            }
+            // No would-be id: not stated, never a silent "waits on nothing".
+            let Some(p) = unminted(0) else { continue };
+            let mut b = base.clone();
+            b.parts.insert(p, (role, Some(slot)));
+            for (i, j) in joins(pk, slot).into_iter().enumerate() {
+                if let (Some(pair), Some(link)) = (b.joint(&self.on, p, j), unminted(1 + i as u64))
+                {
+                    b.joints.insert(link, pair);
+                }
+            }
+            if b.held_up(spots).0.contains(&p) {
+                out.insert(slot, Vec::new());
+                continue;
+            }
+            let under: Vec<u64> = fits
+                .iter()
+                .filter(|(n, ks)| **n != slot && ks.iter().any(|k| self.rests_on(pk, k)))
+                .map(|(n, _)| *n)
+                .collect();
+            let under = match self.rests(pk) {
+                true => at_level(spots, slot, under),
+                false => under,
+            };
+            let wait: Vec<u64> = under.into_iter().filter(|n| !filled.contains(n)).collect();
+            if !wait.is_empty() {
+                out.insert(slot, wait);
+            }
+        }
+        Some(out)
+    }
+
+    /// [`F_WAITS`] as a field's value: each slot's number to the list of numbers.
+    pub fn waits_value(waits: &BTreeMap<u64, Vec<u64>>) -> Value {
+        Value::Map(
+            waits
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        *k,
+                        Value::Array(v.iter().map(|n| Value::Uint(*n)).collect()),
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// Whether `kind` (a plain or full name) is a crew: a kind a standing part admits as its holders.
     pub fn is_crew(&self, kind: &str) -> bool {
         self.crews.contains(plain(kind))
@@ -802,6 +907,21 @@ impl Structure {
     }
 }
 
+/// Of `slots` of a bay, those at the level under slot `own` (as worldd's `assembly::at_level` picks a resting part's
+/// joins): whose heights are the highest at or under its own, within 10 mm. All of them when none is under it.
+fn at_level(spots: &BTreeMap<u64, Spot>, own: u64, slots: Vec<u64>) -> Vec<u64> {
+    let y = |n: &u64| spots.get(n).map(|s| s.height);
+    let Some(top) = y(&own) else { return slots };
+    let under = slots.iter().filter_map(y).filter(|h| *h <= top + 10).max();
+    match under {
+        Some(u) => slots
+            .into_iter()
+            .filter(|n| y(n).is_some_and(|h| (h - u).abs() <= 10))
+            .collect(),
+        None => slots,
+    }
+}
+
 impl Bay {
     /// `(a part, the part it is joined down to)` when `x` and `y` are parts of the bay and the kind of one names the
     /// kind of the other (`on`: [`Structure::rests_on`]): a beam and a frame, a cloth and a rail, a sheet and a joist.
@@ -870,6 +990,72 @@ impl Bay {
     /// A part left unsupported, refused (see the module's notes): of those, one the change named first (`named`, with
     /// its parent, so an activity stands for the part it holds).
     fn verdict(&self, spots: &BTreeMap<u64, Spot>, named: &BTreeSet<Id>) -> R<()> {
+        let (held_up, standing_failed) = self.held_up(spots);
+        let mut failed: Vec<(u8, Refusal)> = standing_failed
+            .into_iter()
+            .map(|(u, r)| (if named.contains(&u) { 1 } else { 3 }, r))
+            .collect();
+        for (tier, p, ends) in self.borne() {
+            if held_up.contains(&p) {
+                continue;
+            }
+            let joined = self.ends(p);
+            let list: Vec<String> = joined.iter().map(|s| show(*s)).collect();
+            let detail = if tier == 1 {
+                let by = if joined.is_empty() {
+                    "nothing".to_owned()
+                } else {
+                    format!(
+                        "its joint{} to {}",
+                        if joined.len() > 1 { "s" } else { "" },
+                        list.join(" and ")
+                    )
+                };
+                format!(
+                    "{} would hang by {by}; it needs {ends} joined to parts that stand",
+                    show(p)
+                )
+            } else {
+                // A resting part (a cloth, a joist, a sheet) rests on as many parts as its link allows, each held up.
+                let on = joined.iter().filter(|b| held_up.contains(*b)).count();
+                let by = if list.is_empty() {
+                    "nothing".to_owned()
+                } else {
+                    list.join(" and ")
+                };
+                format!(
+                    "{} would rest on {by}, {on} held up; it needs {ends} joined to parts that are held up",
+                    show(p)
+                )
+            };
+            let refusal = Refusal {
+                name: "support.none",
+                detail,
+            };
+            failed.push((if named.contains(&p) { 0 } else { 2 }, refusal));
+        }
+        // The part the change named comes first, a borne part (the shallowest first) before a standing one; then the
+        // rest, in id order.
+        failed.sort_by_key(|(rank, _)| *rank);
+        failed.into_iter().next().map_or(Ok(()), |(_, r)| Err(r))
+    }
+
+    /// The bay's borne parts, the shallowest first: (tier, part, ends it needs).
+    fn borne(&self) -> Vec<(u16, Id, usize)> {
+        let mut borne: Vec<(u16, Id, usize)> = self
+            .parts
+            .iter()
+            .filter_map(|(id, (role, _))| match role.how {
+                How::Borne { ends, tier } => Some((tier, *id, ends)),
+                How::Standing { .. } => None,
+            })
+            .collect();
+        borne.sort();
+        borne
+    }
+
+    /// The bay's parts that are held up (see the module's notes), and each standing part that is not, with why.
+    fn held_up(&self, spots: &BTreeMap<u64, Spot>) -> (BTreeSet<Id>, Vec<(Id, Refusal)>) {
         let standing: Vec<Id> = self
             .parts
             .iter()
@@ -877,7 +1063,7 @@ impl Bay {
             .map(|(id, _)| *id)
             .collect();
         let mut up = BTreeSet::new();
-        let mut failed: Vec<(u8, Refusal)> = Vec::new();
+        let mut failed: Vec<(Id, Refusal)> = Vec::new();
         for u in &standing {
             let Some((
                 Role {
@@ -927,19 +1113,15 @@ impl Bay {
                     detail: format!("{} would stand held by nobody, {braced}", show(*u)),
                 }
             };
-            failed.push((if named.contains(u) { 1 } else { 3 }, r));
+            failed.push((*u, r));
         }
         // Every other part, the shallowest first: held by its crew, or joined down to enough parts that are held up.
         // Parts are added until none is: one pass for kinds in tiers, and a ring of kinds starts from nothing.
-        let mut borne: Vec<(u16, Id, u64, usize)> = self
-            .parts
-            .iter()
-            .filter_map(|(id, (role, _))| match role.how {
-                How::Borne { ends, tier } => Some((tier, *id, role.crew, ends)),
-                How::Standing { .. } => None,
-            })
+        let borne: Vec<(u16, Id, u64, usize)> = self
+            .borne()
+            .into_iter()
+            .map(|(tier, p, ends)| (tier, p, self.parts.get(&p).map_or(0, |r| r.0.crew), ends))
             .collect();
-        borne.sort();
         let mut held_up = up;
         loop {
             let before = held_up.len();
@@ -960,48 +1142,6 @@ impl Bay {
                 break;
             }
         }
-        for (tier, p, _, ends) in borne {
-            if held_up.contains(&p) {
-                continue;
-            }
-            let joined = self.ends(p);
-            let list: Vec<String> = joined.iter().map(|s| show(*s)).collect();
-            let detail = if tier == 1 {
-                let by = if joined.is_empty() {
-                    "nothing".to_owned()
-                } else {
-                    format!(
-                        "its joint{} to {}",
-                        if joined.len() > 1 { "s" } else { "" },
-                        list.join(" and ")
-                    )
-                };
-                format!(
-                    "{} would hang by {by}; it needs {ends} joined to parts that stand",
-                    show(p)
-                )
-            } else {
-                // A resting part (a cloth, a joist, a sheet) rests on as many parts as its link allows, each held up.
-                let on = joined.iter().filter(|b| held_up.contains(*b)).count();
-                let by = if list.is_empty() {
-                    "nothing".to_owned()
-                } else {
-                    list.join(" and ")
-                };
-                format!(
-                    "{} would rest on {by}, {on} held up; it needs {ends} joined to parts that are held up",
-                    show(p)
-                )
-            };
-            let refusal = Refusal {
-                name: "support.none",
-                detail,
-            };
-            failed.push((if named.contains(&p) { 0 } else { 2 }, refusal));
-        }
-        // The part the change named comes first, a borne part (the shallowest first) before a standing one; then the
-        // rest, in id order.
-        failed.sort_by_key(|(rank, _)| *rank);
-        failed.into_iter().next().map_or(Ok(()), |(_, r)| Err(r))
+        (held_up, failed)
     }
 }

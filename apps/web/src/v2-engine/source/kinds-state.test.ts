@@ -48,3 +48,10 @@ test('#3726: a list field keeps its records, named by the entry (the chess table
   assert.deepEqual(listOf(undefined, pieces), []);
   assert.equal('pieces' in kindState(fields, { pieces }), false);
 });
+
+test('P4b: an enum held in its kind\'s namespace (as a form\'s set and the import write it) reads as its plain value', () => {
+  const turn = { n: 29, type: 'enum', values: ['first', 'second'], default: 'first' } as StateDef;
+  assert.deepEqual(kindState({ 29: 'eden:second' }, { turn }), { turn: 'second' });
+  assert.deepEqual(kindState({ 29: 'second' }, { turn }), { turn: 'second' }, 'a plain value as before');
+  assert.deepEqual(kindState(undefined, { turn }), { turn: 'first' }, 'nothing held: the default');
+});
