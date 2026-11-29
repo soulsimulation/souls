@@ -182,16 +182,19 @@ fn stamp(stage: &str) {
     }
 }
 /// M2 (#5482): how long after a world first listens it gives its start-up memory back.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 const GIVE_BACK_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// M2 (#5482): a world gives back, once, the memory its start-up freed. glibc keeps memory a thread frees in that
 /// thread's arena; a world's start frees about half of what it allocated, and an idle world held it for ever (farm box,
 /// Eden content: 517-526 MB in use, 1,044-1,227 MB held). One `malloc_trim(0)` on its own thread, a little after the
 /// world serves, returns those free pages to the system. It changes no world state and never runs on the clock's
-/// thread; it says what the world held before and after. Linux with glibc only; elsewhere it does nothing.
+/// thread, but while it walks an arena the clock's allocations in that arena wait for it, once: 36-48 ms on an idle
+/// Eden on the farm box, longer for a bigger heap, which the clock's catch-up pays back. It says what the world held
+/// before and after. Linux with glibc only; elsewhere it does nothing.
 fn give_back_start_up_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    let _ = std::thread::Builder::new()
+    if let Err(e) = std::thread::Builder::new()
         .name("give-back".into())
         .spawn(|| {
             fn anon_kb() -> u64 {
@@ -215,7 +218,10 @@ fn give_back_start_up_memory() {
                 anon_kb() / 1024,
                 t.elapsed().as_millis()
             );
-        });
+        })
+    {
+        eprintln!("memory: start-up memory not given back: no thread: {e}");
+    }
 }
 
 /// O10 (#2806): the room a start needs on its world's disk beyond a checkpoint (the largest one's size): the files it
