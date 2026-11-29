@@ -1760,10 +1760,16 @@ impl Engine {
                         self.held.entry(activity).or_default().push(a.clone());
                         return Ok(());
                     }
+                    let in_hands = crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
+                        == Some(part);
+                    // #5533: the part still in the crew's slot with no carry has come to rest this tick, its move to
+                    // the ground not yet in the tree the act reads: run again next tick.
+                    if in_hands && !self.carries.contains_key(&activity) {
+                        self.rerun.push(a.clone());
+                        return Ok(());
+                    }
                     // #5373: the part already in the crew's hands (taken, or on its way there) is already done.
-                    if crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
-                        == Some(part)
-                    {
+                    if in_hands {
                         let step = if a.verb == Verb::Unseat {
                             "part:unseat"
                         } else {
