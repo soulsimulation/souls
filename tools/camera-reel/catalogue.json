@@ -614,7 +614,7 @@
    "camera": {"mode": "follow", "subject": "a"},
    "shape": "portrait",
    "light": "night",
-   "length_s": 50,
+   "length_s": 40,
    "space": "mixed",
    "provokes": ["wall-pass", "cropped-head"],
    "why": "Into the 3.2 by 3.2 m bedroom wing of house 1 and yoga there, at night.",
@@ -1368,7 +1368,7 @@
    "length_s": 50,
    "space": "mixed",
    "provokes": ["wall-pass", "forced-climb", "cropped-head"],
-   "why": "In at the Wooden Garden House's door (eden-house-3-door-1 at 32.2, 25.1), up its inside stair one flight (two floors of 2.8 m) to the lamp of the second upstairs bedroom, 6 s there, then down and out again. No building in this world has more than two floors. 50 s, as the way back from the far bedroom to the door needs it.",
+   "why": "In at the Wooden Garden House's door (eden-house-3-door-1 at 32.2, 25.1), up its inside stair one flight (2.8 m to the upper floor) to the lamp of the second upstairs bedroom, 6 s there, then down and out again. No building in this world has more than two floors. 50 s, as the way back from the far bedroom to the door needs it.",
    "things": {"room": {"name": "bedroom-2-lamp", "in": "eden-house-3"}},
    "setup": [
     {"who": "a", "cmd": ["act", "walk:32.2,21", "gait=run", "--wait"]}
