@@ -1336,3 +1336,7 @@ fn g2_a_souls_own_look_writes_field_33_once_and_is_refused_by_name_otherwise() {
 
 #[path = "join/base_forms.rs"]
 mod base_forms;
+
+/// E106 (#5420): a member in a seat or a standing slot counts as on its floor for a join.
+#[path = "join/in_slot.rs"]
+mod in_slot;

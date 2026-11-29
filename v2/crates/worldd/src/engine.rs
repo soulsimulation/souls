@@ -782,6 +782,34 @@ fn kept_of(tree: &Tree, activity: Id) -> u64 {
         .unwrap_or(0)
 }
 
+/// Where `body` is for a join's reach (E106): the floor it is on and its point there (x, z µm). One standing is where it
+/// stands (`sim::index::place_of`); one held in a seat or a standing slot is at its seat's slot point, on the floor that
+/// seat stands on, carried up the world's tree to the first floor the walkers' `town` has when the seat stands in a
+/// place on it (a bandstand on the open ground).
+fn join_place(
+    c: &Controller,
+    slots: &Slots,
+    tree: &Tree,
+    town: &sim::walk::town::Town,
+    body: Id,
+) -> Option<(Id, [i64; 2])> {
+    let m = c.body(body)?;
+    let Some(held) = slots.held_place(body) else {
+        return Some(sim::index::place_of(m));
+    };
+    let floors = c.build(body).and_then(|b| town.surfaces_for(b.size));
+    let (mut on, mut at) = (held.floor, held.point);
+    for _ in 0..64 {
+        if floors.is_none_or(|f| f.contains_key(&on)) {
+            break;
+        }
+        let up = tree.node(tree.handle(on)?)?.parent()?;
+        at = replica::select::point_in(tree, on, at, up).ok()?;
+        on = up;
+    }
+    Some((on, [at.x, at.z]))
+}
+
 fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
     c.body(body)
         .map(|m| (sim::index::place_of(m).0, m.pose.position))
@@ -1173,7 +1201,9 @@ impl Engine {
                 if let Some((opener, most)) = e.join_reach(activity, &role, now).filter(|_| !resent)
                     && opener != a.body
                 {
-                    let at = |b: Id| c.body(b).map(sim::index::place_of);
+                    // E106: one in a seat or a standing slot (a lecture's speaker at its lectern) is on the floor its
+                    // seat stands on.
+                    let at = |b: Id| join_place(&*c, &*slots, &tree, town, b);
                     let apart = match (at(opener), at(a.body)) {
                         (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
                             let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
