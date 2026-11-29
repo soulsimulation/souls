@@ -1494,5 +1494,6 @@ mod cut_round_tests {
             "{off} points off the cut ground, the face's cut to {last} quarter mm; the old circle missed {missed}"
         );
         assert!(off > 0 && last > 1_200, "the sweep reaches the cut");
+        assert!(missed > 0, "the old circle missed the cut's edge");
     }
 }
