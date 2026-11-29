@@ -1,0 +1,273 @@
+//! #5580 on a served world, by Souls' own intents through a real gateway: a crew place is within reach of its grip,
+//! for every carryable kind in the library (`content/kinds`, each a load by `Load::of`), and a carrier sent to the place
+//! a refusal names takes the part from there, wherever the rest of its crew stands.
+//!
+//! N2's test world with, on its square, one of each such kind as a creator places it (one whose length is its height
+//! laid flat along +x, its foot at its spot), and one more rack beam for T7c's r14 case.
+
+use super::grips::{crew_at, said};
+use super::lying::{next_place, walk_all};
+use super::*;
+
+/// Every carryable kind in the library: its entry's file, its kind, and its entry.
+fn library() -> Vec<(PathBuf, String, json::Value)> {
+    fn files(d: &Path, out: &mut Vec<PathBuf>) {
+        for f in std::fs::read_dir(d).unwrap() {
+            let p = f.unwrap().path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "json") {
+                out.push(p);
+            }
+        }
+    }
+    let mut all = Vec::new();
+    files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
+        &mut all,
+    );
+    all.sort();
+    let mut out: Vec<(PathBuf, String, json::Value)> = all
+        .into_iter()
+        .filter_map(|p| {
+            let e = json::parse(&std::fs::read_to_string(&p).ok()?).ok()?;
+            Load::of(&e).ok()?;
+            let kind = e.get("kind").and_then(json::Value::str)?.to_owned();
+            Some((p, kind, e))
+        })
+        .collect();
+    // A kind that brings nodes of its own (the 12 ft frame's ladder, #5284) last, so every thing before it has the id
+    // the import gives it.
+    out.sort_by_key(|(_, k, _)| k.ends_with("rack_upright_12ft"));
+    out
+}
+
+/// Where the `k`-th kind lies on N2's square: its foot or its middle, four to a row, 14 m apart, rows 12 m apart.
+fn spot_of(k: usize) -> Vec3 {
+    let (col, row) = ((k % 4) as i64, (k / 4) as i64);
+    Vec3::new((col * 14 - 24) * M, 0, (row * 12 - 26) * M)
+}
+
+/// The rack beam for r14, along z.
+fn r14_at() -> Vec3 {
+    Vec3::new(-24 * M, 0, 24 * M)
+}
+
+/// [`world`] with every carryable kind's entry, one of each placed at [`spot_of`] (laid flat when its length is its
+/// height) and a rack beam at [`r14_at`]; their ids by thing.
+fn library_world(d: &Path) -> String {
+    let mut f = json::parse(&world(d)).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let num = |v: i64| json::Value::Int(i128::from(v));
+    let kinds = library();
+    for (p, _, _) in &kinds {
+        std::fs::copy(p, d.join("entries").join(p.file_name().unwrap())).unwrap();
+    }
+    let reference = |kind: &str| format!("p5580-{}@1", plain(kind).replace('_', "-"));
+    let mut things = vec![(
+        "r14-beam".to_owned(),
+        reference("mars:rack_beam"),
+        r14_at(),
+        0,
+        false,
+    )];
+    for (k, (_, kind, e)) in kinds.iter().enumerate() {
+        let b = e
+            .get("geometry")
+            .and_then(|g| g.get("bounds_mm"))
+            .and_then(json::Value::arr)
+            .unwrap();
+        let side = |i: usize| match b[i] {
+            json::Value::Int(n) => n as i64,
+            _ => 0,
+        };
+        let upright = side(1) > side(0) && side(1) > side(2);
+        let y = if upright { side(2) / 2 } else { 0 };
+        things.push((
+            plain(kind).to_owned(),
+            reference(kind),
+            spot_of(k),
+            y,
+            upright,
+        ));
+    }
+    // The beam first: the library's own 12 ft frame stays last.
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", json::Value::Arr(a)) => {
+                for (_, kind, _) in &kinds {
+                    let r = reference(kind);
+                    let hash = replica::encode::to_hex(&replica::ids::sha256(
+                        format!("souls/testworld/{r}").as_bytes(),
+                    ));
+                    a.push(json::Value::Obj(vec![
+                        ("ref".into(), json::Value::s(&r)),
+                        ("hash".into(), json::Value::s(&hash)),
+                        ("name".into(), json::Value::s(kind)),
+                        ("form".into(), json::Value::s("point")),
+                    ]));
+                }
+            }
+            ("things", json::Value::Arr(a)) => {
+                for (id, r, at, y, lying) in &things {
+                    let mut t = vec![
+                        ("id".into(), json::Value::s(id)),
+                        ("def".into(), json::Value::s(r)),
+                        ("ref".into(), json::Value::s(r)),
+                        ("parent".into(), json::Value::Null),
+                        (
+                            "pose".into(),
+                            json::Value::Arr([at.x / 1000, *y, at.z / 1000, 0].map(num).to_vec()),
+                        ),
+                        ("scale_ppm".into(), num(1_000_000)),
+                        ("name".into(), json::Value::s(id)),
+                    ];
+                    if *lying {
+                        t.push(("lying".into(), json::Value::Bool(true)));
+                    }
+                    a.push(json::Value::Obj(t));
+                }
+            }
+            _ => {}
+        }
+    }
+    f.to_json()
+}
+
+/// The place `[along, across]` (the load's frame, from its middle) of a load whose middle is `mid`, lying along `axis`
+/// on the plan (its + end that way).
+fn at_place(mid: Vec3, axis: [i64; 2], place: [i64; 2]) -> Vec3 {
+    let o = worldd::engine::on_plan(place, axis);
+    Vec3::new(mid.x + o[0], 0, mid.z + o[1])
+}
+
+/// Every carryable kind in the library, lying on the open ground as a creator places it, is taken (a part, with
+/// `part:take`) or lifted (`carry:lift`) by a crew of its own size, each carrier 0.1 m further out than the place the
+/// world gives it (`Load::places`, `Load::side_places`): within reach of its grip, so admitted, and set down. Then
+/// T7c's r14: a rack beam's front stands 0.25 m beyond its place and its back 0.2 m beyond its own, so the crew,
+/// holding the beam between them, leaves the front 0.74 m from its grip: the take is refused `part.grip-out-of-reach`,
+/// naming the front and a place reckoned from where its back stands; it walks there and the take is admitted.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place_takes_from_there()
+{
+    let d = scratch("p5580");
+    let facts = library_world(&d);
+    let socket = d.join("s");
+    let (dir, ids, served) = seed_and_serve(&d, &facts, (0, 0), &socket, 4);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let ground = im.nodes["ground"];
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &ids).await;
+    let mut souls = Vec::new();
+    for (s, t) in ids.iter().zip(&tokens) {
+        souls.push(Soul::connect(&url, *s, lineage, t).await);
+    }
+    for (j, s) in souls.iter_mut().enumerate() {
+        s.act(
+            "eden:walk",
+            ground,
+            point(Vec3::new((2 * j as i64) * M, 0, 0)),
+        )
+        .await
+        .expect("born");
+    }
+    let bodies: Vec<Id> = ids.iter().map(|s| body_of(&dir, *s)).collect();
+    let mut taken = Vec::new();
+    for (k, (_, kind, e)) in library().iter().enumerate() {
+        let l = Load::of(e).unwrap();
+        let thing = im.nodes[plain(kind)];
+        // Its long axis on the plan and its middle: laid flat, along +x from its foot; else its own longest side.
+        let b = l.half;
+        let (axis, mid) = if b.y > b.x && b.y > b.z {
+            (
+                [1, 0],
+                Vec3::new(spot_of(k).x + l.half_length, 0, spot_of(k).z),
+            )
+        } else if b.x >= b.z {
+            ([1, 0], spot_of(k))
+        } else {
+            ([0, 1], spot_of(k))
+        };
+        let [back, front] = l.places();
+        let out = 100_000;
+        let crew = l.crew as usize;
+        let mut places = vec![
+            at_place(mid, axis, [front + out, 0]),
+            at_place(mid, axis, [back - out, 0]),
+        ];
+        for [along, across] in l.side_places().into_iter().take(crew - 2) {
+            places.push(at_place(mid, axis, [along, across + across.signum() * out]));
+        }
+        let who: Vec<usize> = (0..crew).collect();
+        let carry = crew_at(&mut souls, &dir, ground, &bodies, &who, &places).await;
+        let target = BTreeMap::from([(1, thing.to_value())]);
+        let verb = match souls[0].act_why("part:take", carry, target.clone()).await {
+            Ok(()) => "part:take",
+            Err((name, _)) if name == "part.not-a-part" => {
+                let got = souls[0].act_why("carry:lift", carry, target).await;
+                said(&served);
+                got.unwrap_or_else(|r| panic!("{kind} lifted from 0.1 m beyond its places: {r:?}"));
+                "carry:lift"
+            }
+            Err(r) => {
+                said(&served);
+                panic!("{kind} taken from 0.1 m beyond its places: {r:?}")
+            }
+        };
+        println!(
+            "{kind}: {verb} from 0.1 m beyond its places {back} µm and {front} µm, a crew of {crew}"
+        );
+        taken.push(kind.clone());
+        souls[1]
+            .act("carry:set-down", carry, BTreeMap::new())
+            .await
+            .expect("set down");
+        for s in souls.iter_mut().take(crew) {
+            s.act("activity:leave", carry, BTreeMap::new())
+                .await
+                .expect("a leave is always accepted");
+        }
+    }
+    assert!(
+        taken.len() >= 16,
+        "the library's carryable kinds: {taken:?}"
+    );
+
+    // r14: the beam along z, its front north.
+    let beam = im.nodes["r14-beam"];
+    let l = Load::of(&construction("rack_beam.json")).unwrap();
+    let [back, front] = l.places();
+    let (f, k) = (
+        at_place(r14_at(), [0, 1], [front + 250_000, -30_000]),
+        at_place(r14_at(), [0, 1], [back - 200_000, 0]),
+    );
+    let carry = crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &[f, k]).await;
+    let target = BTreeMap::from([(1, beam.to_value())]);
+    let got = souls[0].act_why("part:take", carry, target.clone()).await;
+    said(&served);
+    println!("r14: the front 0.25 m beyond its place, the back 0.2 m beyond its own: {got:?}");
+    let (name, detail) = got.expect_err("the front out of reach");
+    assert_eq!(name, "part.grip-out-of-reach");
+    assert!(detail.starts_with("the front stands "), "{detail}");
+    let to = next_place(&detail);
+    // Reckoned from where the back stands: about 0.2 m short of its place off the beam's middle (as near as the back's
+    // walk ended).
+    let want = at_place(r14_at(), [0, 1], [front - 200_000, 0]);
+    assert!(
+        (to.x - want.x).abs() <= 300_000 && (to.z - want.z).abs() <= 300_000,
+        "the place reckoned from the back: {to:?}, near {want:?}: {detail}"
+    );
+    walk_all(&mut souls, &dir, ground, &bodies, &[0], &[to]).await;
+    souls[0]
+        .act_why("part:take", carry, target)
+        .await
+        .unwrap_or_else(|r| panic!("r14: taken from the place the front was named: {r:?}"));
+    souls[1]
+        .act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("set down");
+    drop(served);
+}

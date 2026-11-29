@@ -198,9 +198,14 @@ stands where a part joining its faces goes. A load is carried with its end grips
 underside) is carried that much higher, as before. An end carrier stands 0.35 m beyond its end grip
 for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
-load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
-rack beam: 1.711 m from its middle; a lying 2.4 m rack frame: 1.559 m; a lying 12 ft frame: 2.169 m). So a load's
-end grips lie within 0.36 m of its ends, or its end carriers could not reach them (0.7 m). Every carrier must be within reach of its
+load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes; but
+never farther from the load's middle than 0.55 m beyond the hold nearer it (#5580: the 0.7 m reach less 0.15 m, so a
+carrier a walk's end off its place still reaches its hold), and both ends as far from its middle, where the crew holds
+it. Where the two disagree the reach wins (a rack beam: 1.711 m from its middle; a lying 2.4 m rack frame: 1.45 m; a
+lying 12 ft frame: 2.06 m, its carriers' edge 5 cm over its ends). So a load's end grips lie within 0.36 m of its
+ends, or its end carriers could not reach them (0.7 m). A place a refusal names (`next: stand at`) is reckoned from
+where the rest of the crew stands: an end the crew's span from the other end along the load, a side beside its grip
+from the middle of the front and the back, where the load is held. Every carrier must be within reach of its
 own hold, measured from its feet to the middle of its two hands as they are said: at most 0.7 m on the plan, and its
 standing reach above its feet. No carrier is exempt, at any step:
 

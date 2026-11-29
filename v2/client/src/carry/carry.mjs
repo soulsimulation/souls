@@ -139,7 +139,11 @@ export function loadOf(entry) {
   // lies), as near as 0.25 m, never nearer than END_CLEAR beyond that end of the load, so no part of the body is on it
   const up = (axis === 1 ? b[2] : b[1]) * 1000, half = b[axis] * 500;
   const low = up > 0 && up <= 220_000, end = (over) => (low ? Math.max(over + END_CLEAR, 250_000) : REACH);
-  const reach = [end(half + along[0]), end(half - along.at(-1))];
+  // and never farther from its middle than 0.55 m beyond the hold nearer it (#5580: GRIP_REACH less PLACE_SLACK), each
+  // hold the middle of its hands 0.1 m either side of its grip, kept within its length
+  const held = (a) => (Math.min(Math.max(a - 100_000, -half), half) + Math.min(Math.max(a + 100_000, -half), half)) / 2;
+  const near = Math.min(held(along.at(-1)), -held(along[0])) + 550_000;
+  const reach = [Math.min(end(half + along[0]), near + along[0]), Math.min(end(half - along.at(-1)), near - along.at(-1))];
   return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]], carried: carriedOf(b, axis, grips[0].at, grips.at(-1).at) };
 }
 

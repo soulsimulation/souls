@@ -114,11 +114,11 @@ test('#5067: a standing frame is approached where both part:take and carry:lift 
 
 test('E202: a lying frame is taken from off its ends: carry grip front|back stands each beyond its own end, never on it', () => {
   // Each lying along world +z (its own y turned onto z, a quarter turn about x), its foot at (5, 0.038, -3) m: its
-  // middle half its length along +z from there. The places from its middle (E103 D2, its body's 0.34 m clear of each
-  // end): the 2.4 m frame's 1.559 m each way, the 12 ft frame's 2.169 m.
+  // middle half its length along +z from there. The places from its middle (E103 D2, its body off each end; #5580,
+  // within 0.55 m of the hold 0.319 m in from its foot): the 2.4 m frame's 1.45 m each way, the 12 ft frame's 2.06 m.
   const H = Math.round(Math.SQRT1_2 * ONE), lying = { pos: [5e6, 38_000, -3e6], rot: [H, H, 0, 0] };
   const twelve = entry('construction', 'rack_upright_12ft.json');
-  for (const [e, half, back, front] of [[kinds['mars:rack_upright'], 1_219_000, 1_559_000, 1_559_000], [twelve, 1_829_000, 2_169_000, 2_169_000]]) {
+  for (const [e, half, back, front] of [[kinds['mars:rack_upright'], 1_219_000, 1_450_000, 1_450_000], [twelve, 1_829_000, 2_060_000, 2_060_000]]) {
     const c = { ...ctx, kinds: { ...kinds, [e.kind]: e }, placeOf: (n) => (n === id(30) ? lying : at(n)), kindOf: (n) => (n === id(30) ? e.kind : rows.get(n)?.kind) };
     const walk = (end) => carryIntents({ do: 'grip', thing: id(30), end }, c)[0].params[1];
     const mid = -3e6 + half;

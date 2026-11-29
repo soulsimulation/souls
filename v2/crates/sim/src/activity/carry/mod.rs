@@ -144,6 +144,12 @@ pub const TOP_CLEAR: i64 = 2_100_000;
 /// E103 D2): a body's radius and the clearance kept beyond it ([`crate::ground::HUMAN_RADIUS`],
 /// [`crate::ground::MARGIN`]), 0.34 m, so its whole footprint is clear of the part's outline ([`Load::reach`]).
 pub const END_CLEAR: i64 = (crate::ground::HUMAN_RADIUS + crate::ground::MARGIN) * 1000;
+/// How much nearer than [`GRIP_REACH`] an end carrier's place is to its hold at most, µm (#5580): a carrier counts as at
+/// its place within 0.15 m of it (worldd's `assembly::PLACED`), and the crew holds its load centred between its front
+/// and its back, so with each end that far off its place each end's hold is at most that much farther; and a carrier
+/// sent to a place reckoned from where the rest of its crew stands ends its walk within 0.3 m of it, which moves the
+/// crew's middle, and so its hold, half as far. Either way a carrier at its place reaches its hold ([`Load::places`]).
+pub const PLACE_SLACK: i64 = 150_000;
 /// The sweep's step along the route, µm.
 pub const SWEEP_STEP: i64 = 50_000;
 /// The activity kind's slot the board rides in.
@@ -590,15 +596,30 @@ impl Load {
     /// upright, but never nearer that end of the load than [`END_CLEAR`] beyond it, so no part of its body stands on
     /// the load's outline (the load is not carried through its carrier, nor taken from on top of it: a lying frame's
     /// grips are 0.13 m and 0.32 m in from its ends). B9's board, of no entry, keeps [`REACH`].
+    ///
+    /// #5580: but never farther from its middle than [`GRIP_REACH`] less [`PLACE_SLACK`] beyond the hold nearer it.
+    /// The crew holds the load centred between its front and its back, so each end's hold is measured from that middle,
+    /// and a carrier at its place, or [`PLACE_SLACK`] off it, reaches its hold. Where that is nearer than [`END_CLEAR`]
+    /// beyond the end (a lying frame's grips 0.32 m in from its ends: its end carriers 0.23 m beyond them, their bodies'
+    /// edge 0.05 m over them), the reach wins; both ends stay as far from its middle, so it is held between them as its
+    /// places have it.
     pub fn reach(&self) -> [i64; 2] {
         let low = self.rest > 0 && 2 * self.rest <= crate::ground::BODY_LOW * 1000;
-        if !low {
-            return [REACH; 2];
-        }
-        let end = |over: i64| (over + END_CLEAR).max(REACH_NEAR);
+        let end = |over: i64| {
+            if low {
+                (over + END_CLEAR).max(REACH_NEAR)
+            } else {
+                REACH
+            }
+        };
+        let near = self
+            .hold_along(self.grips[1])
+            .min(-self.hold_along(self.grips[0]))
+            + GRIP_REACH
+            - PLACE_SLACK;
         [
-            end(self.half_length + self.grips[0]),
-            end(self.half_length - self.grips[1]),
+            end(self.half_length + self.grips[0]).min(near + self.grips[0]),
+            end(self.half_length - self.grips[1]).min(near - self.grips[1]),
         ]
     }
 
