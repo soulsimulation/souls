@@ -161,7 +161,7 @@ export class NewFollow {
     const lead: MemberIn = { id: f.id, p: [me.p[0], me.p[1], me.p[2]], facing: me.yaw ?? null, future: futureOf(f.chunks, f.id, f.tick, f.dt) };
     const members: MemberIn[] = [lead], things: ThingIn[] = [];
     const w = this.world, node = nodeFor(w, f.id), facts = node ? w.facts.of(node) : null;
-    let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'];
+    let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'], rider = false;
     this.own = []; this.through = [];
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
@@ -188,7 +188,7 @@ export class NewFollow {
           }
         } else this.rideOf = '';
         // at rest the subject is the rider, a Soul with its place on the ride as the thing it uses
-        if (!r.rest) kind = 'ride';
+        if (r.rest) rider = true; else kind = 'ride';
         carrier = r.carrier; this.own = r.own; this.through = r.near ?? r.own; things.push(...(r.things ?? []));
       } else {
         const box = facts.ride?.box ?? (still ? facts.reserved?.box : null) ?? null;
@@ -196,7 +196,7 @@ export class NewFollow {
       }
     }
     this.space.own = this.own;
-    return { kind, members, things, ...(carrier ? { carrier } : {}) };
+    return { kind, members, things, ...(carrier ? { carrier } : {}), ...(rider ? { rider } : {}) };
   }
 
   /** For a check or a proof: the running shot, what changed it so far, and what the world says of the followed body. */

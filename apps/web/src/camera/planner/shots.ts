@@ -101,7 +101,9 @@ export function candidates(s: Subject, fov: number, aspect: number): Shot[] {
   const out: Shot[] = [], pref = PREFS[s.kind], aim = aimHeight(s), [cx, cy, cz] = s.centre;
   const ride = s.kind === 'ride';
   // a ride is framed from outside it: never nearer than its own reach
-  const dists = (ride ? RIDE.fills : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f * (aspect < 1 && !ride ? UPRIGHT : 1), fov, aspect)));
+  // (a rider on a ride at rest is framed to be read: on the reel the widest framing stood 11 m from a moored boat,
+  // its sailor a seventh of the frame's height in a cockpit, the next boat larger in the picture)
+  const dists = (ride ? RIDE.fills : s.rider ? FILLS.slice(0, 2) : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f * (aspect < 1 && !ride ? UPRIGHT : 1), fov, aspect)));
   const heights = (d: number) => ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : HEIGHTS.map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
   for (let i = 0; i < BEARINGS; i++) {
     const az = wrap((i * 2 * Math.PI) / BEARINGS);

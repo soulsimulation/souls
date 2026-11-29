@@ -145,7 +145,7 @@ function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; boar
     space.own = [];
     if (now >= (o.board ?? 0)) {
       const r = rideSubject(o.facts, places.held, now * 1e6, p, carried.update(o.facts.id, now, p, future));
-      space.own = r.own; input = { kind: r.rest ? 'soul' : 'ride', members: input.members, things: r.things, ...(r.carrier ? { carrier: r.carrier } : {}) };
+      space.own = r.own; input = { kind: r.rest ? 'soul' : 'ride', members: input.members, things: r.things, ...(r.carrier ? { carrier: r.carrier } : {}), ...(r.rest ? { rider: true } : {}) };
     }
     const step = input.kind === 'ride' && !o.real ? played : dt;
     t += step;
@@ -221,7 +221,8 @@ test('a ride at rest is framed for its rider: near, from a side that shows the r
     if (f.t >= 10) assert.ok(Math.abs(Math.atan2(f.eye[2] - f.p[2], f.eye[0] - f.p[0])) <= 120 * DEG, `not from behind the rider at ${f.t.toFixed(1)} s`);
     assert.ok(f.eye[1] - f.p[1] <= BAND.high + 0.01 && !f.high, 'at eye level');
   }
-  assert.ok(Math.min(...moored.map((f) => size(f))) > 0.18, `near enough to read (${Math.min(...moored.map((f) => size(f))).toFixed(2)})`);
+  // (the view Follow began from is 18 m off: the widest framing, 9.8 m, would be the nearest to it)
+  assert.ok(Math.min(...moored.map((f) => size(f))) > 0.25, `near enough to read (${Math.min(...moored.map((f) => size(f))).toFixed(2)})`);
   for (const f of away) assert.ok(Math.hypot(f.eye[0] - f.c[0], f.eye[2] - f.c[2]) > 4 + 0.9, `under way it is framed whole, from outside it, at ${f.t.toFixed(1)} s`);
   assert.ok(climb(frames) < 2, `leaving is no forced climb (${climb(frames).toFixed(2)} m in 2 s)`);
 });

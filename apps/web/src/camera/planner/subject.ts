@@ -34,6 +34,8 @@ export type SubjectIn = {
   /** A ride that carries the members (C10): the subject's centre is the ride's own (its base, with its future from its
    *  course), so the camera frames the ride and travels as it does, whatever its riders do aboard. */
   carrier?: { p: Vec3; future?: ArrayLike<number> };
+  /** A Soul aboard a ride at rest (rides.ts): framed for the rider, so the widest framing is left out. */
+  rider?: boolean;
 };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
@@ -76,6 +78,8 @@ export type Subject = {
   path: Float64Array;
   /** True on the update that found the subject somewhere else entirely. */
   jumped: boolean;
+  /** A Soul aboard a ride at rest (`SubjectIn.rider`). */
+  rider?: boolean;
 };
 
 /** Where a member is `s` seconds from now (its future, held at the last sample; before now, where it is). */
@@ -223,7 +227,7 @@ export class SubjectModel {
     this.wasRide = ride; this.seen = true;
     return {
       kind: input.kind, id: lead.id, centre: [cx, this.ground, cz], radius, height, ...(this.aim !== null ? { aim: this.aim } : {}), shell, front: this.front,
-      speed, vel: [vx, vz], moving: this.moving, known, path, jumped,
+      speed, vel: [vx, vz], moving: this.moving, known, path, jumped, ...(input.rider ? { rider: true } : {}),
     };
   }
 }
