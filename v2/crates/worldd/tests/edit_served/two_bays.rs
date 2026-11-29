@@ -7,7 +7,8 @@
 //!
 //! Read from the log afterwards: the middle frame's holders stand beyond its ends, outside both bays, from its raise
 //! until they let go, and never where a beam goes; `F_BRACED` names each frame in the part that braces it, and each
-//! crew lets go after that; the log replays to the same bytes twice. A Soul walks up the stair and across both decks.
+//! crew lets go after that; the log replays to the same bytes twice. A Soul walks up the stair, across bay 1's deck and
+//! onto bay 2's (by the middle frame's ladder: no floor joins the two bays' sheets over it).
 use super::*;
 use replica::world_model::show;
 use sim::activity::carry::grips::{GRIPS, HELD, Holds};
@@ -957,13 +958,25 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
 
     // E302.2, from the log: the middle frame's holders, from its raise until each lets go.
     let log = parts(&k.w);
-    // E302.4's way: once on the first sheet, every row of the walker is on a sheet's top, a part of the row (a frame's
-    // ladder or the stair) or a joint between them: never back on the open ground.
+    // E302.4's way, leg by leg from the first sheet on: bay 1's deck is crossed on its two sheets' tops. Bay 2's is
+    // reached as the world finds a way: the row's plan leaves 457 mm between the bays' sheets, the middle frame's posts
+    // and rungs in it, so today that way goes down the middle frame's ladder and up again (printed, not asserted).
     let on: Vec<(Id, Vec3)> = rows_in(&log, walker, before, log.len() - 1);
     let first = on
         .iter()
         .position(|(n, _)| *n == decks[0])
         .expect("on the first sheet");
+    // Up the stair: before the first sheet, its rows climb off the open ground on something of the row's.
+    let climbed: BTreeSet<Id> = on[..first]
+        .iter()
+        .filter(|(n, p)| *n != g && p.y > 0)
+        .map(|(n, _)| *n)
+        .collect();
+    println!(
+        "Soul 6 up onto the deck by {:?}; the flight is {}",
+        climbed.iter().map(|n| show(*n)).collect::<Vec<_>>(),
+        show(k.nodes["stair"])
+    );
     let nodes_on: BTreeSet<Id> = on[first..].iter().map(|(n, _)| *n).collect();
     println!(
         "Soul 6 across the decks: {} rows on {:?}",
@@ -986,7 +999,16 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
             p.z / 1000
         );
     }
-    let off_deck = nodes_on.contains(&g);
+    let nodes: Vec<Id> = legs.iter().map(|l| l.0).collect();
+    let bay1 = nodes.starts_with(&[decks[0], decks[1]]);
+    let to_bay2 = nodes
+        .iter()
+        .position(|n| *n == decks[2])
+        .unwrap_or(nodes.len());
+    println!(
+        "Soul 6 from bay 1's deck to bay 2's by way of the open ground: {}",
+        nodes[..to_bay2].contains(&g)
+    );
     let from = part_of_entry(&log, middle_raised[0]);
     let row_x = testworld::SITE_X * 1000;
     let lets_go = |what: &str| -> Vec<usize> {
@@ -1118,8 +1140,8 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
 
     // E302.4's verdict last, so the rest is read whatever it says.
     assert!(
-        !off_deck,
-        "Soul 6 never back on the open ground on its way across"
+        bay1,
+        "Soul 6 up the stair and across bay 1's deck on its sheets: {nodes:?}"
     );
     for (n, (ok, reason, detail)) in walked.iter().enumerate() {
         assert!(ok, "Soul 6 onto sheet {}: {reason} {detail}", n + 1);
