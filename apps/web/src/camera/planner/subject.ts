@@ -76,7 +76,7 @@ export type Subject = {
 };
 
 /** Where a member is `s` seconds from now (its future, held at the last sample; before now, where it is). */
-function memberAt(m: Pick<MemberIn, 'p' | 'future'>, s: number, out: Vec3): Vec3 {
+export function memberAt(m: Pick<MemberIn, 'p' | 'future'>, s: number, out: Vec3): Vec3 {
   const f = m.future;
   let ps = 0, px = m.p[0], py = m.p[1], pz = m.p[2];
   if (f && s > 0) {

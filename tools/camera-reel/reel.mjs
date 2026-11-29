@@ -143,6 +143,17 @@ export function logRows(camLog) {
   return camLog.rows.map((r) => [camLog.origin_ms + r[it], r[ik]]).filter(([, k]) => k > 0);
 }
 
+/** How fast a page drew during [fromMs, toMs) (epoch ms), from its camera log's drawn frames (`logRows`): the median
+ *  frame rate and the 5th-percentile one (the rate of the slowest twentieth of frames), from the gaps between
+ *  consecutive drawn frames. → {frames, medianFps, p5Fps} (rates null under 2 frames) */
+export function drawnFps(rows, { fromMs = -Infinity, toMs = Infinity } = {}) {
+  const at = rows.map((r) => r[0]).filter((t) => t >= fromMs && t < toMs);
+  const gaps = at.slice(1).map((t, i) => t - at[i]).filter((g) => g > 0).sort((a, b) => a - b);
+  if (!gaps.length) return { frames: at.length, medianFps: null, p5Fps: null };
+  const q = (p) => gaps[Math.min(gaps.length - 1, Math.floor(p * gaps.length))];
+  return { frames: at.length, medianFps: +(1000 / q(0.5)).toFixed(1), p5Fps: +(1000 / q(0.95)).toFixed(1) };
+}
+
 /** The tick a page showed at epoch ms `at`: the last drawn frame's at or before it (null before its first). */
 function shownTick(rows, at) {
   let lo = 0, hi = rows.length - 1, k = null;
