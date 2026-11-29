@@ -1436,7 +1436,7 @@ mod cut_round_tests {
     use replica::pose::Frame;
 
     /// #5547: a floor 6 m square with a 76 mm post in its middle (a rack frame's post, 2.4 m high), cut for the
-    /// standard body. Every point of a millimetre sweep out from the post, straight out from a face and out from a
+    /// standard body. Every point of a quarter-millimetre sweep out from the post, straight out from a face and out from a
     /// corner, that the cut floor leaves no place on is one [`cut_round`] counts in; straight out from a face it counts
     /// in none 5 mm beyond the cut. The circle a put judged its crew by before (the radius and the margin) missed some.
     #[test]
@@ -1466,8 +1466,11 @@ mod cut_round_tests {
         let frame = Frame { node, slot: None };
         let (mut off, mut missed, mut last) = (0, 0, 0);
         for (corner, (dx, dz)) in [(false, (1_000, 0)), (true, (707, 707))] {
-            for k in 250..=450 {
-                let p = [38_000 + dx * k, if corner { 38_000 } else { 0 } + dz * k];
+            for k in 1_000..=1_800 {
+                let p = [
+                    38_000 + dx * k / 4,
+                    if corner { 38_000 } else { 0 } + dz * k / 4,
+                ];
                 let at = Vec3::new(p[0], 0, p[1]);
                 let cut = floor.place(node, frame, at, Quat::IDENTITY).is_err();
                 let counted = cut_round(&post, p, HUMAN_RADIUS);
@@ -1481,15 +1484,15 @@ mod cut_round_tests {
                 }
                 if !corner && counted {
                     assert!(
-                        k <= last + 5,
-                        "counted in 5 mm beyond the cut: {k} mm, cut to {last} mm"
+                        k <= last + 20,
+                        "counted in 5 mm beyond the cut: {k} quarter mm, cut to {last}"
                     );
                 }
             }
         }
         println!(
-            "{off} points off the cut ground, the face's cut to {last} mm; the old circle missed {missed}"
+            "{off} points off the cut ground, the face's cut to {last} quarter mm; the old circle missed {missed}"
         );
-        assert!(off > 0 && last > 300, "the sweep reaches the cut");
+        assert!(off > 0 && last > 1_200, "the sweep reaches the cut");
     }
 }
