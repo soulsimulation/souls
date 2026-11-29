@@ -725,6 +725,27 @@ impl Crew<'_> {
     }
 }
 
+impl Setting {
+    /// Where its node is on its way in at `at`: on the straight track, or a fed part's two legs.
+    fn on(&self, at: Micros) -> (Vec3, Quat) {
+        let way = match self.via {
+            Some((via, tm)) if at <= tm => between(self.start, via, (self.t0, tm), at),
+            Some((via, tm)) => between(via, self.end, (tm, self.due), at),
+            None => between(self.start, self.end, (self.t0, self.due), at),
+        };
+        way.unwrap_or(self.end)
+    }
+
+    /// The carriers of a fed part who have let go by `at` on its way in.
+    fn let_go(&self, at: Micros) -> Vec<Id> {
+        self.fed
+            .iter()
+            .filter(|(_, t)| *t <= at)
+            .map(|(b, _)| *b)
+            .collect()
+    }
+}
+
 impl Crew<'_> {
     /// [`out_of_reach`] for the crew's carriers ([`Crew::carriers`]), the load held at `held` with the crew's node at
     /// `node`, its refusal in E103 D3's words (E202, #5424): the carrier by its role, its grip by its point name, how far
@@ -855,27 +876,6 @@ impl Crew<'_> {
 /// How far a carrier may stand off the place a refusal gives it and still count as standing there, µm (E202): a
 /// walk ends within a body's width of where it was sent.
 pub const PLACED: i64 = 150_000;
-
-impl Setting {
-    /// Where its node is on its way in at `at`: on the straight track, or a fed part's two legs.
-    fn on(&self, at: Micros) -> (Vec3, Quat) {
-        let way = match self.via {
-            Some((via, tm)) if at <= tm => between(self.start, via, (self.t0, tm), at),
-            Some((via, tm)) => between(via, self.end, (tm, self.due), at),
-            None => between(self.start, self.end, (self.t0, self.due), at),
-        };
-        way.unwrap_or(self.end)
-    }
-
-    /// The carriers of a fed part who have let go by `at` on its way in.
-    fn let_go(&self, at: Micros) -> Vec<Id> {
-        self.fed
-            .iter()
-            .filter(|(_, t)| *t <= at)
-            .map(|(b, _)| *b)
-            .collect()
-    }
-}
 
 /// A crew's node on its set-in track or its way back (#5067 item 3, [`Assembly::tracks`]): its crew, where the node is
 /// on its ground (µm), when the track ends, whether it is the way back, and its carriers, held to their reach on it.
@@ -2178,6 +2178,12 @@ impl Assembly {
             Some([f, b, ..]) => [f.body, b.body],
             _ => return Err(refusal("crew.size", show(activity))),
         };
+        // Joins named by the put are its own (`--joins`): never filtered. Else the default ([`default_joins`]).
+        let joins = match (joins, slot) {
+            (Some(j), _) => j,
+            (None, Some(k)) if bay => default_joins(tree, s, th, k, &|_| true),
+            (None, _) => Vec::new(),
+        };
         // #5528: a carrier's place on the crew's ground with the crew's node at `node` (`places`, as a crew walk keeps
         // it), on the plan at its feet's height.
         let spot = |c: &Carrier, (p, q): (Vec3, Quat)| -> R<Option<Vec3>> {
@@ -2210,17 +2216,12 @@ impl Assembly {
             .filter(|c| !off.iter().any(|o| o.body == c.body))
             .copied()
             .collect();
-        // Joins named by the put are its own (`--joins`): never filtered. Else the default ([`default_joins`]).
-        let joins = match (joins, slot) {
-            (Some(j), _) => j,
-            (None, Some(k)) if bay => default_joins(tree, s, th, k, &|_| true),
-            (None, _) => Vec::new(),
-        };
         let straight = match far_off {
             Some(r) => Err(r),
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
         };
-        // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be.
+        // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be
+        // (judged where its carriers stand: a feed walks nobody to a place first).
         let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
         let mut feeding = None;
         let mut walks = match (straight, feed.filter(|_| rests)) {
@@ -2277,7 +2278,7 @@ impl Assembly {
             }
             (Err(r), None) => return Err(r),
         };
-        // A fed part's walks are its feed's own ([`fed`]): none is walked to a place beside a straight track.
+        // #5528: those off their places walk to them on a straight set-in (a fed one judged them where they stand).
         for c in off.iter().filter(|_| feeding.is_none()) {
             match spot(c, end)? {
                 Some(to)

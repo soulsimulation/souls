@@ -107,6 +107,15 @@ test('renames: a listed rename is satisfied only when every replacement ran and 
   const stale = pairRenamed([{ name: 'old name' }], [{ name: 'old name' }, { name: 'new name' }], renamesOf(rename('old name', 'new name')));
   assert.equal(stale.status, 'pass'); assert.deepEqual(stale.renamed, []);
 });
+test('renames: a recorded removal (removed: true, its reason and PR) retires the id without blocking; only that id (#5539)', () => {
+  const retire = renamesOf({ step: 'V4-web', from: 'old name', removed: true, reason: 'Fixture: tests code nothing live runs', pr: '#2' });
+  const r = pairRenamed([{ name: 'keep' }, { name: 'old name' }], [{ name: 'keep' }], retire);
+  assert.equal(r.status, 'pass', r.blockers.join('\n')); assert.deepEqual(r.removed, []); assert.deepEqual(r.renamed, []);
+  assert.deepEqual(r.retired, [{ step: 'V4-web', id: 'old name', reason: 'Fixture: tests code nothing live runs', pr: '#2' }]);
+  assert.equal(pairRenamed([{ name: 'other' }], [], retire).status, 'blocked', 'an unrecorded removal still blocks');
+  for (const bad of [{ reason: '' }, { removed: false }, { to: 'x' }]) assert.throws(() => renamesOf({ step: 'V4-web', from: 'a', removed: true, reason: 'r', pr: '#2', ...bad }), /recorded removal needs/);
+  assert.throws(() => renamesOf({ step: 'V4-web', from: 'a', removed: true, reason: 'r' }), /pr must be/);
+});
 test('renames: the list is strict about its fields, steps, PR and duplicates', () => {
   assert.throws(() => validateRenames({ entries: [] }), /schemaVersion 1/);
   for (const bad of [{ reason: ' ' }, { to: [] }, { to: ['ok', ''] }, { from: undefined }]) assert.throws(() => renamesOf(rename('a', 'b', bad)), /step, from, to/);
