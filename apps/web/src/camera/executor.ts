@@ -159,6 +159,9 @@ export class Rig {
   private lead = 0;
   /** The line of action (the planner sets it each frame): a cut the executor chooses itself does not cross it. */
   line: number | null = null;
+  /** Set by the planner while a cut is about to come from elsewhere (a room's, a beat's): the executor makes none of
+   *  its own meanwhile, and moves slowly instead. */
+  calm = false;
 
   reset(): void { this.mode = 'none'; this.running = null; this.hasK = false; this.looking = false; this.lift = this.vlift = 0; this.lead = 0; }
 
@@ -245,7 +248,7 @@ export class Rig {
     if (T <= M.blendMax && clear) { this.begin(shot, Math.max(M.blendMin, T), dt); this.counts.blend++; return 'blend'; }
     const size = d0 > 1e-3 ? Math.max(d1 / d0, d0 / Math.max(d1, 1e-3)) : Infinity;
     // (C15: a cut of the executor's own keeps to its side of the line of action; across it the camera moves, slowly)
-    if ((Math.abs(db) >= M.cutAngle || size >= M.cutSize) && (!this.running || (this.cuts.available(t, M.cutQuiet) && !crosses))) { this.cut(t, shot, s); return 'cut'; }
+    if ((Math.abs(db) >= M.cutAngle || size >= M.cutSize) && (!this.running || (this.cuts.available(t, M.cutQuiet) && !crosses && !this.calm))) { this.cut(t, shot, s); return 'cut'; }
     // the way is not clear on the map and the limiter has no cut to give: a cut all the same, once the spacing allows
     // (C12: the slow move went through buildings in Eden's streets)
     if (!clear && this.running && this.cuts.urgent(t)) { this.cut(t, shot, s); return 'cut'; }

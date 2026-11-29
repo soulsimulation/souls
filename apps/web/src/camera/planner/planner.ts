@@ -68,6 +68,9 @@ export const TUNING = {
   stillGap: 8,
   /** After a turn-back the camera is behind its subject at once: it tires of that this soon. */
   turned: 1.5,
+  /** A cut from behind to the face is worth it for a view that lasts this long (C15: in a street with turns no view
+   *  from in front lasts the whole forecast, and the camera stayed behind for 8 s with a cut to give). */
+  faceLasts: 2.5,
   /** The body covered in the drawn scene for this long is tired of as a view from behind is; a shot taken for that
    *  has `coveredAge` seconds before the next is (where nothing shows the body, the camera does not hunt). */
   covered: 1.5, coveredAge: 5,
@@ -184,6 +187,9 @@ export class FollowPlanner {
     if (indoors) return indoors;
     if (!this.shot || s.jumped || changed) this.pending = null;
     this.rig.line = s.line;
+    // (C15: no cut of the executor's own with the Soul about to go into a room, or walking up to its destination: the
+    // cut inside, or the beat, is coming, and two cuts fell 1.2 s apart at a church door)
+    this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
     else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
     else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
@@ -275,10 +281,11 @@ export class FollowPlanner {
     this.count(reason);
   }
 
-  /** Whether the forecast has the subject in a room within a second and a half (with rooms to go into: C11). */
-  private entering(s: Subject): boolean {
+  /** Whether the forecast has the subject in a room within a second and a half (with rooms to go into: C11); `soon`:
+   *  within three seconds. */
+  private entering(s: Subject, soon = false): boolean {
     if (!this.interior) return false;
-    for (const i of [2, 4, 6]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) !== 0) return true;
+    for (const i of soon ? [2, 4, 6, 8, 10, 12] : [2, 4, 6]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) !== 0) return true;
     return false;
   }
 
@@ -477,7 +484,7 @@ export class FollowPlanner {
     for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + margin && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
     if (!better && behindTired && this.mayCut(t)) {
       // (this cut is the camera's own choice, so it never crosses the line; straight behind, the camera is on it)
-      const cut = this.confirmed(t, s, best, (c) => fit(c) && c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= cur.lasts && stays(c.shot));
+      const cut = this.confirmed(t, s, best, (c) => fit(c) && c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= Math.min(cur.lasts, T.faceLasts) && stays(c.shot));
       if (cut) return this.take(t, cut.shot, 'cut');
     }
     if (!better) { this.betterSince = null; return; }
