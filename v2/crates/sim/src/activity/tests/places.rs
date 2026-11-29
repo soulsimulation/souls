@@ -237,5 +237,7 @@ fn t8_2_a_restart_keeps_open_activities_and_their_members() {
         Ok(n("test:second"))
     );
     assert_eq!(w.acts.holder(w.bodies[5]), Some(started));
-    println!("t8.2: two activities and four members kept over a restart; two later arrivals joined after it");
+    println!(
+        "t8.2: two activities and four members kept over a restart; two later arrivals joined after it"
+    );
 }
