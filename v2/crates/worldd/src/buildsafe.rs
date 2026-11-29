@@ -46,7 +46,7 @@ use replica::tree::Rules;
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
-use sim::ground::scene::{F_SLOTS, F_SOLIDS, GROUND};
+use sim::ground::scene::{F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND};
 use sim::links::Doors;
 use sim::walk::town::{Basis, Rebuilt, Town};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -125,6 +125,11 @@ pub fn stand_as_kinds(
         }
         if let Some(s) = slots {
             fields.entry(F_SLOTS).or_insert(s);
+        }
+        if replica::kinds::defined::under_open(entry) {
+            fields
+                .entry(F_UNDER_OPEN)
+                .or_insert(replica::encode::Value::Uint(1));
         }
     }
 }

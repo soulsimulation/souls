@@ -138,6 +138,14 @@ test('A5: a form owned by the body\'s family and one owned by a kind of ground b
   assert.throws(() => F.hashKinds([sand, loop]), /circle: eden:sand -> eden:sandcastle -> eden:sand/);
 });
 
+test('E107: a kind says whether the ground under its slots is blocked, "boxed" (the default) or "open"; nothing else', () => {
+  const stand = load('content/kinds/construction/frame_stand.json');
+  assert.equal(stand.geometry.under, 'open');
+  assert.deepEqual(F.validateEntry(stand), []);
+  const bad = copy(stand); bad.geometry.under = 'never';
+  refused(bad, 'geometry.under', 'open');
+});
+
 const row0 = kinds => kinds.get('mars:deck_row_2');
 test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accepted; bad joins are refused by name', () => {
   const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));

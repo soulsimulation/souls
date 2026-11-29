@@ -646,3 +646,72 @@ test('a ledger moved to another machine keeps its records, reads them at the new
   await assert.rejects(f.runner(f.o), /ledger-move-hash|passing-scenario-rerun/);
   delete f.o.ledgerMove; await assert.rejects(f.runner(f.o), /passing-scenario-rerun/);
 });
+
+// E206: a survey step restarts the world server with the page open; the step is in the report, a failure is named.
+async function restartSample(t, { restart = async () => {}, journey }) {
+  const services = [], ctx = {};
+  const browser = async (o, paths, base) => {
+    let url = base; const page = Object.assign(new EventEmitter(), { url: () => url, screenshot: async () => Buffer.from('PNG'), locator: () => ({ ariaSnapshot: async () => '- world' }), goto: async v => { url = v; } });
+    return { page, close: async () => {} };
+  };
+  const f = setup(t, { browser, restart: (...a) => restart({ ...ctx, services }, ...a), boot: async o => {
+    for (let i = 0; i < 3; i++) { const c = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }); services.push(c); o.onSpawn(c, { processGroup: true }); }
+    return { child: services[0], children: services, base: `https://example.com:${o.port}`, viewer: `https://example.com:${o.port}/w/fixture/`, dataDir: o.data, recipe: { verify() {} } };
+  } });
+  f.o.world.kind = 'native-page';
+  f.o.journey = async c => { ctx.page = c.page; ctx.origin = new URL(c.base).origin; await journey(c); c.check('observed', true); };
+  const report = await f.runner(f.o);
+  return { report, network: JSON.parse(readFileSync(join(report.paths.dir, 'network.json'))), console: JSON.parse(readFileSync(join(report.paths.dir, 'console.json'))) };
+}
+const reset = (origin, path) => ({ method: () => 'GET', url: () => origin + path, failure: () => ({ errorText: 'net::ERR_CONNECTION_RESET' }) });
+const reconnectErrors = async ({ page, origin }) => {
+  page.emit('requestfailed', reset(origin, '/w/fixture/v1/bootstrap')); page.emit('response', { status: () => 502, url: () => origin + '/w/fixture/v1/live' });
+  page.emit('console', { type: () => 'error', text: () => 'WebSocket connection closed', location: () => null });
+};
+test('a restart step keeps the page open, records the step and treats its own reconnect errors as the restart\'s', async t => {
+  let answer, reconnected = 0;
+  const { report, network, console } = await restartSample(t, { restart: reconnectErrors, journey: async c => {
+    answer = await c.restartWorld('world-restarted', { reconnected: async () => { reconnected++; } }); } });
+  assert.equal(report.status, 'PASS', report.error); assert.equal(reconnected, 1);
+  assert.equal(report.restarts.length, 1); assert.equal(report.restarts[0].step, 'world-restarted'); assert.equal(report.restarts[0].ok, true);
+  assert.ok(report.restarts[0].restartedAt && report.restarts[0].reconnectedAt); assert.equal(answer.ok, true);
+  assert.deepEqual(network.map(e => [e.duringRestart, e.expected]), [['world-restarted', true], ['world-restarted', true]]);
+  assert.equal(console[0].duringRestart, 'world-restarted');
+});
+test('outside a restart the same errors fail the run, and a page error during one still fails it', async t => {
+  const outside = await restartSample(t, { journey: async c => reconnectErrors({ page: c.page, origin: new URL(c.base).origin }) });
+  assert.equal(outside.report.status, 'FAIL'); assert.match(outside.report.error, /unexpected-network-error/);
+  const crashed = await restartSample(t, { restart: async ({ page }) => page.emit('pageerror', Error('page broke on reconnect')),
+    journey: c => c.restartWorld('world-restarted', { reconnected: async () => {} }) });
+  assert.equal(crashed.report.status, 'FAIL'); assert.match(crashed.report.error, /unexpected-console-error/);
+});
+test('a restart that fails, a world that ends during one and a page that never reconnects end the run by name', async t => {
+  const refused = await restartSample(t, { restart: async () => { throw Error('worldd: no such folder'); },
+    journey: c => c.restartWorld('world-restarted', { reconnected: async () => {} }) });
+  assert.equal(refused.report.status, 'FAIL'); assert.equal(refused.report.assertion, 'proof.world-restart-failed');
+  assert.match(refused.report.error, /world-restarted: worldd: no such folder/); assert.equal(refused.report.restarts[0].ok, false);
+  const ended = await restartSample(t, { restart: ({ services }) => new Promise(() => { services[0].exitCode = 1; services[0].emit('exit', 1); }),
+    journey: c => c.restartWorld('world-restarted', { reconnected: async () => {} }) });
+  assert.equal(ended.report.status, 'FAIL'); assert.equal(ended.report.assertion, 'proof.world-restart-failed');
+  const stuck = await restartSample(t, { journey: c => c.restartWorld('world-restarted', { reconnected: async () => { throw Error('carry-proof.page-still-arriving'); } }) });
+  assert.equal(stuck.report.status, 'FAIL'); assert.equal(stuck.report.assertion, 'proof.page-reconnect-failed');
+  assert.ok(stuck.report.restarts[0].restartedAt); assert.equal(stuck.report.restarts[0].ok, false);
+  const notPage = setup(t); notPage.o.journey = c => c.restartWorld('world-restarted', { reconnected: async () => {} });
+  const r = await notPage.runner(notPage.o); assert.equal(r.status, 'FAIL'); assert.match(r.error, /restart-invalid/);
+});
+test('run.sh\'s restart answers: restarted, restart-failed, ended; a child that is not run.sh is refused', async () => {
+  const { spawn } = await import('node:child_process'), { restartRunShWorld } = await import('./owned-attempt.mjs');
+  const dir = mkdtempSync(join(parent, 'run-sh-')), script = join(dir, 'v2/tools/dev/run.sh'); mkdirSync(join(dir, 'v2/tools/dev'), { recursive: true });
+  try {
+    const answer = async line => {
+      writeFileSync(script, `trap '${line}' USR1\necho up\nwhile sleep 0.05; do :; done\n`);
+      const child = spawn('bash', [script], { stdio: ['ignore', 'pipe', 'ignore'] });
+      await new Promise(ok => child.stdout.once('data', ok));
+      try { return await restartRunShWorld(child, { timeoutMs: 3000 }).then(() => 'restarted', e => e.message); } finally { child.kill(); }
+    };
+    assert.equal(await answer('echo "restarted worldd"'), 'restarted');
+    assert.equal(await answer('echo "restart-failed worldd: no socket"; exit 1'), 'worldd: no socket');
+    assert.equal(await answer('exit 1'), 'run.sh ended');
+    assert.throws(() => restartRunShWorld(Object.assign(new EventEmitter(), { pid: 1, stdout: new EventEmitter(), spawnargs: ['bash', 'other.sh'] })), /restart-unavailable/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
