@@ -1953,6 +1953,10 @@ pub const MOVE_ENDED: &str = "souls:move-ended";
 pub const TIMED_OUT: &str = "act.timed-out";
 /// How an act its own Soul stopped ends (#3705, a `souls:cancel` naming it), and the walk it drove with it.
 pub const STOPPED: &str = "act.stopped";
+/// How a crew's walk ends when one of its carriers is held up off its place (#5441, `Engine::held_up`): the walk
+/// stops, the crew keeps holding its load, and the refusal names the carrier, how far, its place, what is in its way
+/// and the next step.
+pub const CREW_HELD_UP: &str = "souls:crew-held-up";
 /// How a walk ends `done` short of its goal, as near as the crowd there allows (0.133 A2-4): the receipt is a done. Its
 /// end says how far from its point it stood (field 7, mm) and the other body nearest that point there (field 11).
 pub const DONE_SHORT: &str = "done.as-near-as-the-crowd-allows";
@@ -5660,12 +5664,47 @@ impl Clock {
             return;
         };
         let over = e.led_over();
+        // #5441: a crew held up (a carrier half a metre off its place and further off than as the walk began) stops
+        // its leader's walk, refused `souls:crew-held-up`, and its carriers' orders, before the carry would break off;
+        // the crew keeps holding its load.
+        let held = e.held_up(&b.runner.controller, self.replica.tree(), |x| b.moving(x));
+        let mut cancel: Vec<sim::orders::Order> = Vec::new();
+        let mut held_walks = Vec::new();
+        for (a, walk, said) in held {
+            if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
+                held_walks.push((walk, said));
+            }
+            let crew: Vec<(Id, Id)> = self
+                .carry_follows
+                .keys()
+                .filter(|k| k.0 == a)
+                .copied()
+                .collect();
+            for k in crew {
+                let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+                    continue;
+                };
+                if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
+                    cancel.push(o.clone());
+                }
+            }
+        }
         let running = e.carry_follows();
-        if running.is_empty() && self.carry_follows.is_empty() && over.is_empty() {
+        if running.is_empty()
+            && self.carry_follows.is_empty()
+            && over.is_empty()
+            && cancel.is_empty()
+        {
+            for (walk, detail) in held_walks {
+                let said = Refusal {
+                    name: CREW_HELD_UP,
+                    detail,
+                };
+                self.settle_with(walk, Err(CREW_HELD_UP.to_owned()), Some(&said), now);
+            }
             return;
         }
         let keep: BTreeSet<(Id, Id)> = running.iter().map(|r| (r.activity, r.walker)).collect();
-        let mut cancel: Vec<sim::orders::Order> = Vec::new();
         let gone: Vec<(Id, Id)> = self
             .carry_follows
             .keys()
@@ -5805,10 +5844,17 @@ impl Clock {
                 stopped.push((walk, why, said));
             }
         }
-        // #5441: a carriers-apart stop names who drifted and how far.
+        // #5441: a carriers-apart stop names who was off its place, how far, and what was in its way.
         for (walk, why, said) in stopped {
             let said = said.map(|detail| Refusal { name: why, detail });
             self.settle_with(walk, Err(why.to_owned()), said.as_ref(), now);
+        }
+        for (walk, detail) in held_walks {
+            let said = Refusal {
+                name: CREW_HELD_UP,
+                detail,
+            };
+            self.settle_with(walk, Err(CREW_HELD_UP.to_owned()), Some(&said), now);
         }
     }
 

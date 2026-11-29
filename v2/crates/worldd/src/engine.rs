@@ -277,7 +277,8 @@ pub struct Engine {
     led: BTreeMap<Id, Led>,
     /// Why each led carry broke off (its load set down by the world), until [`Engine::led_over`] reads it.
     broke: BTreeMap<Id, &'static str>,
-    /// What each carry that broke off `souls:carriers-apart` says of it (#5441, [`apart_said`]), for its front's walk.
+    /// What each led carry that broke off `souls:carriers-apart` says of it (#5441: who was off its place, how far, what
+    /// was in its way, where the load was set down, the next step), for its front's walk.
     broke_said: BTreeMap<Id, String>,
     /// Why and when each crew's carry last broke off, its part set down (#5067): a put by a crew that holds nothing
     /// says so, never a bare `part.not-held`.
@@ -312,6 +313,8 @@ pub struct Led {
     pub front: Id,
     pub walk: Id,
     pub turn: Option<([i64; 2], [i64; 2])>,
+    /// How far its carrier furthest off its place was as this walk began, µm (#5441, [`Engine::held_up`]).
+    pub from: i64,
 }
 
 /// A carrier keeping its place in a led carry (moving-group rule 3): the carry, its front, the carrier's body and
@@ -494,6 +497,7 @@ fn let_go(activities: &mut Activities, tree: &mut Tree, activity: Id, by: (Micro
 /// entries are stamped with `by`'s intent and Soul, or the world's, and go in the activities' stream, so every entry
 /// leaves the engine in the order it was written.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn break_off(
     carry: &mut Carry,
     activities: &mut Activities,
@@ -502,6 +506,7 @@ fn break_off(
     here: Option<((Vec3, replica::pose::Quat), Option<i64>)>,
     why: &'static str,
     by: Option<(Id, Id)>,
+    more: BTreeMap<u64, Value>,
 ) -> R<()> {
     if carry.lowering() {
         return Ok(());
@@ -538,7 +543,7 @@ fn break_off(
         let w = (now, actor, cause);
         activities.carry_track(tree, a, load, "souls:set-down", t, Some(why), w)?;
     }
-    activities.carry_set_down(tree, a, load, why, (now, actor, cause))?;
+    activities.carry_set_down_with(tree, a, load, why, (now, actor, cause), more)?;
     // #5067: its carriers let go of their grips when the load rests: now when it is set down at once, else at the end
     // of its set-down's track ([`let_go`]).
     if !carry.lowering() {
@@ -846,7 +851,22 @@ impl Engine {
         why: &'static str,
         by: Option<(Id, Id)>,
     ) -> R<()> {
-        break_off(carry, &mut self.activities, tree, now, here, why, by)?;
+        self.broke_off_with(carry, tree, now, here, why, by, BTreeMap::new())
+    }
+
+    /// [`Engine::broke_off`], its `souls:carry-set-down` with the fields `more` too (#5441: who was off its place).
+    #[allow(clippy::too_many_arguments)]
+    fn broke_off_with(
+        &mut self,
+        carry: &mut Carry,
+        tree: &mut Tree,
+        now: Micros,
+        here: Option<((Vec3, replica::pose::Quat), Option<i64>)>,
+        why: &'static str,
+        by: Option<(Id, Id)>,
+        more: BTreeMap<u64, Value>,
+    ) -> R<()> {
+        break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
         self.set_down_why.insert(carry.activity, (why, now));
         Ok(())
     }
@@ -2527,6 +2547,7 @@ impl Engine {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let mut gone = Vec::new();
             let mut apart = Vec::new();
+            let mut offs = BTreeMap::new();
             let mut step = Vec::new();
             let mut lower = Vec::new();
             for (activity, carry) in &self.carries {
@@ -2567,11 +2588,12 @@ impl Engine {
                 // drifted from its place.
                 if carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some() {
                     apart.push(*activity);
-                    // #5441: the refusal names who drifted, how far, and whether something fixed stands beside it.
+                    // #5441: who is off its place, how far, and what is in its way.
                     let lead = self.led.get(activity).map(|l| l.front);
-                    let g = self.fixed.get(&carry.ground).map(|(_, _, g)| g);
-                    let said = apart_said(carry, [(fb, f), (kb, k)], &sides, lead, g);
-                    self.broke_said.insert(*activity, said);
+                    if let Some(o) = off_place(carry, [(fb, f), (kb, k)], &sides, lead) {
+                        let thing = in_the_way(tr, carry.ground, *activity, o.at, o.place);
+                        offs.insert(*activity, (o, thing));
+                    }
                 } else {
                     step.push((*activity, f, k));
                 }
@@ -2584,9 +2606,24 @@ impl Engine {
                     let Some(mut carry) = self.carries.remove(&a) else {
                         continue;
                     };
-                    match self.broke_off(&mut carry, tr, now, None, why, None) {
+                    let off = offs.remove(&a);
+                    let more = off.map_or_else(BTreeMap::new, |(o, t)| off_fields(&o, t));
+                    match self.broke_off_with(&mut carry, tr, now, None, why, None, more) {
                         // A crew's part set down is no longer its own (0.135 A2).
                         Ok(()) => {
+                            if let Some((o, t)) = off {
+                                let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
+                                let next = format!(
+                                    "its load was set down at x={} z={} m; next: part take {} {}, every carrier at \
+                                     its grip",
+                                    metres(rest.x),
+                                    metres(rest.z),
+                                    show(a),
+                                    show(carry.board)
+                                );
+                                self.broke_said
+                                    .insert(a, format!("{}; {next}", off_words(&o, t)));
+                            }
                             if carry.lowering() {
                                 self.carries.insert(a, carry);
                             }
@@ -4758,12 +4795,14 @@ impl Engine {
         });
         if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
             let turn = self.turn_of(a, goal, heading);
+            let from = self.off(&*c, a, Some(body)).map_or(0, |o| o.over);
             self.led.insert(
                 a,
                 Led {
                     front: body,
                     walk: intent,
                     turn,
+                    from,
                 },
             );
             return;
@@ -5023,6 +5062,70 @@ impl Engine {
         out
     }
 
+    /// The carrier of carry `activity` furthest off its place as `c` has its carriers stand, `lead` leading (#5441).
+    fn off(&self, c: &Controller, activity: Id, lead: Option<Id>) -> Option<Off> {
+        let carry = self.carries.get(&activity)?;
+        let m = self.activities.members(activity)?;
+        let (fb, kb) = (m.first()?.body, m.get(1)?.body);
+        let (f, k) = (stands(c, fb).ok()?.1, stands(c, kb).ok()?.1);
+        let at = |b: &Id| Some((*b, stands(c, *b).ok()?.1));
+        let sides = carry.sides.iter().filter_map(|(b, _)| at(b)).collect();
+        off_place(carry, [(fb, f), (kb, k)], &sides, lead)
+    }
+
+    /// The led carries held up (#5441): its leader's walk going (`moving`, a body's move now), a carrier more than
+    /// [`HELD_UP`] off its place and further off than as that walk began (it presses on something, or has fallen behind).
+    /// Each: the carry, its leader's walk, and the words of the walk's refusal (`souls:crew-held-up`). Nothing is set
+    /// down: the crew keeps holding its load, its carriers free to walk it another way or leave.
+    pub fn held_up(
+        &self,
+        c: &Controller,
+        tree: &Tree,
+        moving: impl Fn(Id) -> Option<Id>,
+    ) -> Vec<(Id, Id, String)> {
+        let mut out = Vec::new();
+        for (a, led) in &self.led {
+            let Some(carry) = self
+                .carries
+                .get(a)
+                .filter(|c| !c.lowering() && !c.lifting())
+            else {
+                continue;
+            };
+            let Some(o) = self.off(c, *a, Some(led.front)) else {
+                continue;
+            };
+            if moving(led.front) != Some(led.walk) || o.over <= HELD_UP.max(led.from) {
+                continue;
+            }
+            let thing = in_the_way(tree, carry.ground, *a, o.at, o.place);
+            let (Ok((_, l)), Ok(Some((f, b)))) = (stands(c, led.front), carry.ends()) else {
+                continue;
+            };
+            // A metre square to the load either side of where its leader stands.
+            let (dx, dz) = (f[0] - b[0], f[1] - b[1]);
+            let n = apart(Vec3::new(dx, 0, dz), Vec3::ZERO).max(1);
+            let (sx, sz) = (-dz * 1_000_000 / n, dx * 1_000_000 / n);
+            let clear = thing.map_or("it".to_owned(), show);
+            out.push((
+                *a,
+                led.walk,
+                format!(
+                    "{}; the crew still holds {}; next: carry to {} {},{} or {},{} (a metre square to the load), \
+                     clear of {clear}, then on",
+                    off_words(&o, thing),
+                    show(carry.board),
+                    show(*a),
+                    metres(l.x + sx),
+                    metres(l.z + sz),
+                    metres(l.x - sx),
+                    metres(l.z - sz)
+                ),
+            ));
+        }
+        out
+    }
+
     /// The led carries that are over (set down, put, or broken off) since the last call, forgotten here: for each that
     /// broke off, its front's body, its walk and why (`souls:partner-left`, `souls:carriers-apart`,
     /// `souls:carry-blocked`), so the whole group stops with that one reason.
@@ -5059,33 +5162,121 @@ impl Engine {
     }
 }
 
-/// What a carry that broke off `souls:carriers-apart` says (#5441): the carrier off its place (a side drifted from its
-/// place at the lift, else the end that does not lead), how far, and whether a fixed outline a walker meets stands
-/// within 0.4 m of it (`fixed`, the walkers' geometry the carry's steps were last checked against).
-fn apart_said(
+/// How far a carrier of a led carry may be off its place before its leader's walk is stopped, the crew left holding
+/// its load (#5441): half the break's ([`sim::activity::carry::STRETCH`]).
+pub const HELD_UP: i64 = sim::activity::carry::STRETCH / 2;
+
+/// A carrier of a carry off its place (#5441): its body, how far off (µm: an end, its distance from the other end
+/// against the span at the lift or take, as [`Carry::stretched`] reads it; a side, from its place then, as
+/// [`Carry::side_apart`]), where it stands and where its place is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Off {
+    pub who: Id,
+    pub over: i64,
+    pub at: Vec3,
+    pub place: Vec3,
+}
+
+/// The carrier of `carry` furthest off its place: the end that does not lead (`lead`; the back when none does), or a
+/// side; its ends `(body, where it stands)`, its sides where they stand.
+fn off_place(
     carry: &Carry,
     [(fb, f), (kb, k)]: [(Id, Vec3); 2],
     sides: &BTreeMap<Id, Vec3>,
     lead: Option<Id>,
-    fixed: Option<&Fixed>,
-) -> String {
-    let (who, at, how) = match carry.side_apart(f, k, sides) {
-        Some(s) => (s, sides[&s], "drifted over 1 m from its place".to_owned()),
-        None if lead == Some(kb) => (fb, f, format!("is {} µm from the other end", apart(f, k))),
-        None => (kb, k, format!("is {} µm from the other end", apart(f, k))),
+) -> Option<Off> {
+    let d = apart(f, k);
+    let ((who, at), from) = if lead == Some(kb) {
+        ((fb, f), k)
+    } else {
+        ((kb, k), f)
     };
-    let r = 400_000;
-    let near = fixed.map_or(0, |g| {
-        g.within([at.x - r, at.z - r, at.x + r, at.z + r]).len()
+    let s = |v: i64| v.saturating_mul(carry.span) / d.max(1);
+    let place = Vec3::new(from.x + s(at.x - from.x), at.y, from.z + s(at.z - from.z));
+    let end = Off {
+        who,
+        over: (d - carry.span).abs(),
+        at,
+        place,
+    };
+    let mid = [(f.x + k.x) / 2, (f.z + k.z) / 2];
+    let side = |(b, was): &(Id, [i64; 2])| {
+        let at = *sides.get(b)?;
+        let now = Carry::place_of(f, k, at);
+        let o = on_plan(*was, [f.x - k.x, f.z - k.z]);
+        let over = apart(Vec3::new(now[0], 0, now[1]), Vec3::new(was[0], 0, was[1]));
+        Some(Off {
+            who: *b,
+            over,
+            at,
+            place: Vec3::new(mid[0] + o[0], at.y, mid[1] + o[1]),
+        })
+    };
+    let worst = carry.sides.iter().filter_map(side).max_by_key(|o| o.over);
+    Some(worst.filter(|o| o.over > end.over).unwrap_or(end))
+}
+
+/// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a walking body meets a body's
+/// radius and 0.1 m ahead of `at`, toward `place` (#5441): what holds a carrier off its place, when it is fixed.
+fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3, place: Vec3) -> Option<Id> {
+    let gh = tree.handle(ground)?;
+    let (d, r) = (
+        apart(at, place).max(1),
+        sim::ground::HUMAN_RADIUS * 1000 + 100_000,
+    );
+    let (x, z) = (
+        at.x + (place.x - at.x) * r / d,
+        at.z + (place.z - at.z) * r / d,
+    );
+    let q = 25_000;
+    let probe = [
+        [x - q, z - q],
+        [x + q, z - q],
+        [x + q, z + q],
+        [x - q, z + q],
+    ];
+    tree.children(gh)?.iter().find_map(|h| {
+        let id = tree.node(*h)?.id();
+        let solids = sim::ground::scene::solids_under(tree, *h, gh).ok()?;
+        let heights = solids.iter().map(|s| [s.y0, s.y1]).collect();
+        let g = Fixed::with_heights(solids.iter().map(|s| s.ring).collect(), heights);
+        (id != but && g.hit(&probe).is_some()).then_some(id)
+    })
+}
+
+/// µm as metres, to the mm: `-6.951`.
+fn metres(v: i64) -> String {
+    let (sign, mm) = (if v < 0 { "-" } else { "" }, v.unsigned_abs() / 1000);
+    format!("{sign}{}.{:03}", mm / 1000, mm % 1000)
+}
+
+/// What a carrier off its place says (#5441): who, how far, where it stands and its place, and what is in its way.
+fn off_words(o: &Off, thing: Option<Id>) -> String {
+    let way = thing.map_or("nothing in its way".to_owned(), |t| {
+        format!("in its way: {}", show(t))
     });
     format!(
-        "{} at x={} z={} µm {how}, {} at the lift (1 m either way is kept); fixed outlines a walker meets \
-         within 0.4 m of it: {near}",
-        show(who),
-        at.x,
-        at.z,
-        carry.span
+        "{} is {} mm off its place: it stands at x={} z={} m, its place x={} z={} m; {way}",
+        show(o.who),
+        o.over / 1000,
+        metres(o.at.x),
+        metres(o.at.z),
+        metres(o.place.x),
+        metres(o.place.z)
     )
+}
+
+/// The fields a carry broken off by a carrier off its place adds to its `souls:carry-set-down` (#5441): 4 the carrier,
+/// 5 how far off its place (µm), 6 the thing in its way (absent when none).
+fn off_fields(o: &Off, thing: Option<Id>) -> BTreeMap<u64, Value> {
+    let mut f = BTreeMap::from([
+        (4, o.who.to_value()),
+        (5, Value::Uint(o.over.unsigned_abs())),
+    ]);
+    if let Some(t) = thing {
+        f.insert(6, t.to_value());
+    }
+    f
 }
 
 /// The entry that sets ride `thing`'s fields `ends` back (N14, a trip's end): those that hold another value; none when

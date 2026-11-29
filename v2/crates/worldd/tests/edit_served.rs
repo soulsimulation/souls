@@ -5845,13 +5845,15 @@ fn a_crew_takes_a_frame_off_a_live_placed_stand_and_seats_it_in_a_live_placed_ba
 }
 
 /// #5441 E311.5 (the strangers' stop, PR #5494): a crew of two takes a frame from its stand, the front east of it and
-/// the back west of it, past the stand's end. The front's crew walk goes straight east, along the frame's line: the
-/// back's way to its place runs through the stand (1.42 m long, 0.3 m high), so it is held against the stand's west
-/// face while the front walks on, and 1 m over its span the carry breaks off `souls:carriers-apart`. The refusal names
-/// the back, how far apart they stand, and the fixed outlines beside it. The served tests step a crew out of the
-/// frame's plane first ([`frame_legs`]).
+/// the back west of it, past the stand's end, with no step out of the frame's plane ([`frame_legs`]' `FRAME_OUT`).
+/// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place runs through the
+/// stand (1.42 m long, 0.3 m high), so it is held against the stand's west face. Half a metre off its place the walk
+/// stops, refused `souls:crew-held-up` naming the back and the stand, and the crew keeps holding the frame (before,
+/// the front walked on and 1 m over its span the carry broke off `souls:carriers-apart`, the frame set down). The front
+/// then walks the crew a metre square to the frame on its outer side and 3 m east: both done, the frame held, the
+/// back within 0.3 m of its span from the end of the step aside on.
 #[test]
-fn e311_a_crew_walk_straight_through_its_frames_stand_breaks_off_at_the_back() {
+fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     let d = scratch("e311st");
     let (facts, _) = yard_world(&d);
     let w = seed_entries(&d, &facts, 2, (52, -20), Some(&d.join("entries")));
@@ -5930,59 +5932,108 @@ fn e311_a_crew_walk_straight_through_its_frames_stand_breaks_off_at_the_back() {
     assert_eq!(where_is(&w, fa).0, Some(crew), "frame A rides its crew");
     still(&w, w.souls[1]);
 
-    // The front's crew walk, 6 m straight east along the frame's line, the load's heading east.
-    let mark = logged(&w).len();
-    let (f0, b0) = (body_at(&w, fb), body_at(&w, bb));
-    let to = v3(f0.x + 6 * M, 0, f0.z);
-    hands[0].send(
-        "eden:walk",
-        g,
-        heading_walk(to, v3(to.x - (f0.x - b0.x), 0, to.z)),
-    );
-    let end = socket_end(&mut hands[0].s);
-    println!("the front's crew walk east: {end:?}");
-    // Both carriers' places, each tick from the walk's start: the back held at the stand, the front walking on.
-    let (mut fx, mut bx) = (vec![f0.x], vec![b0.x]);
-    for p in &logged(&w)[mark..] {
-        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
-            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                let at = pose.position;
-                if b == fb || b == bb {
-                    println!(
-                        "tick {:?}: {} x={} z={}",
-                        p.effects.first().map(|e| e.envelope.at),
-                        if b == fb { "front" } else { "back" },
-                        at.x,
-                        at.z
-                    );
-                }
-                match b {
-                    b if b == fb => fx.push(at.x),
-                    b if b == bb => bx.push(at.x),
-                    _ => {}
+    // Both carriers each tick from `from` in the log: (front, back), as the log's body rows have them.
+    let rows = |from: usize| {
+        let (mut f, mut b) = (body_at(&w, fb), body_at(&w, bb));
+        let mut out = Vec::new();
+        for p in &logged(&w)[from..] {
+            if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
+                for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
+                    match id {
+                        id if id == fb => f = pose.position,
+                        id if id == bb => b = pose.position,
+                        _ => continue,
+                    }
+                    out.push((f, b));
                 }
             }
         }
+        out
+    };
+    let (f0, b0) = (body_at(&w, fb), body_at(&w, bb));
+    let span = apart_mm(f0, b0) * 1000;
+    let led = |hand: &mut Hand, to: Vec3| {
+        let mark = logged(&w).len();
+        let t0 = Instant::now();
+        hand.send("eden:walk", g, heading_walk(to, v3(to.x - span, 0, to.z)));
+        let end = socket_end(&mut hand.s);
+        (end, t0.elapsed(), mark)
+    };
+    // The front's crew walk, 3 m straight east along the frame's line, the load's heading east.
+    let (end, took, mark) = led(&mut hands[0], v3(f0.x + 3 * M, 0, f0.z));
+    println!("the front's crew walk east, after {took:?}: {end:?}");
+    let ticks = rows(mark);
+    for (f, b) in &ticks {
+        println!(
+            "front x={} z={}  back x={} z={}  apart {} mm",
+            f.x,
+            f.z,
+            b.x,
+            b.z,
+            apart_mm(*f, *b)
+        );
     }
     assert_eq!(
         (end.kind, end.reason.as_str()),
-        (2, "souls:carriers-apart"),
+        (2, "souls:crew-held-up"),
         "{end:?}"
     );
-    let (walked, held) = (
-        fx.iter().max().unwrap() - f0.x,
-        bx.iter().max().unwrap() - b0.x,
-    );
-    println!("the front walked {walked} µm east, the back {held} µm");
-    assert!(
-        walked > 900_000 && held < 100_000,
-        "front {walked} µm, back {held} µm"
-    );
+    assert!(took < Duration::from_secs(2), "held up at once: {took:?}");
     let who = replica::world_model::show(bb);
     assert!(
-        end.detail.starts_with(&who) && !end.detail.ends_with("within 0.4 m of it: 0"),
-        "the refusal names the back ({who}) and the stand beside it: {}",
+        end.detail.starts_with(&who)
+            && end.detail.contains(&format!(
+                "in its way: {}",
+                replica::world_model::show(stand)
+            )),
+        "the refusal names the back ({who}) and the stand: {}",
         end.detail
+    );
+    let most = ticks
+        .iter()
+        .map(|(f, b)| (apart_mm(*f, *b) * 1000 - span).abs())
+        .max()
+        .unwrap_or(0);
+    println!("most off its span: {most} µm");
+    assert!(most <= 700_000, "within 0.7 m of its span: {most} µm");
+    let set_down = logged(&w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:carry-set-down"
+                && ev.fields.get(&1) == Some(&crew.to_value())
+        })
+        .count();
+    assert_eq!(set_down, 0, "nothing set down");
+    assert_eq!(
+        where_is(&w, fa).0,
+        Some(crew),
+        "the crew still holds frame A"
+    );
+
+    // A metre square to the frame on its outer side (away from the stand's middle), then 3 m east.
+    let f1 = body_at(&w, fb);
+    let (end, _, _) = led(&mut hands[0], v3(f1.x, 0, f1.z - M));
+    assert_eq!(end.kind, 1, "the step aside: {end:?}");
+    still(&w, w.souls[1]);
+    let (f2, b2) = (body_at(&w, fb), body_at(&w, bb));
+    let closed = (apart_mm(f2, b2) * 1000 - span).abs();
+    println!("after the step aside: {closed} µm off its span");
+    assert!(closed <= 300_000, "closed up: {closed} µm");
+    let (end, _, mark) = led(&mut hands[0], v3(f2.x + 3 * M, 0, f2.z));
+    assert_eq!(end.kind, 1, "3 m east: {end:?}");
+    let most = rows(mark)
+        .iter()
+        .map(|(f, b)| (apart_mm(*f, *b) * 1000 - span).abs())
+        .max()
+        .unwrap_or(0);
+    println!("3 m east: most {most} µm off its span");
+    assert!(most <= 300_000, "within 0.3 m of its span: {most} µm");
+    assert_eq!(
+        where_is(&w, fa).0,
+        Some(crew),
+        "the crew still holds frame A"
     );
 }
 
