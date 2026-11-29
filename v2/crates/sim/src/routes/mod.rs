@@ -1217,15 +1217,13 @@ impl Map {
         (self.pieces.len(), self.portals.len(), self.links.len())
     }
 
-    /// How many of its pieces this map holds as one copy with `other` (M15's tests).
+    /// The node of each of its pieces this map does not hold as one copy with `other` (M15's tests).
     #[cfg(test)]
-    pub(crate) fn pieces_shared_with(&self, other: &Map) -> usize {
-        let one = |(a, b): (&Arc<PieceRec>, &Arc<PieceRec>)| Arc::ptr_eq(a, b);
-        self.pieces
-            .iter()
-            .zip(&other.pieces)
-            .filter(|e| one(*e))
-            .count()
+    pub(crate) fn pieces_not_shared_with(&self, other: &Map) -> Vec<Id> {
+        let one =
+            |q: usize, a: &Arc<PieceRec>| other.pieces.get(q).is_some_and(|b| Arc::ptr_eq(a, b));
+        let apart = self.pieces.iter().enumerate().filter(|(q, a)| !one(*q, a));
+        apart.map(|(_, a)| a.at.node).collect()
     }
 
     /// The patch a piece belongs to.

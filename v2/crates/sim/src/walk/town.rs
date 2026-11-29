@@ -4624,13 +4624,12 @@ mod shared_ground_tests {
             Town::with_planner_on(imported.tree, ground, doors, 1).unwrap();
         let mut check = town.duplicate();
         let all: BTreeSet<Id> = town.surfaces.keys().copied().collect();
-        let pieces = town.map.counts().0;
         assert!(all.len() > 1, "the test world has floors");
         for other in [&planner, &check] {
             assert_eq!(shared(&town, other), all, "every node's surface is one cut");
             assert_eq!(
-                town.map.pieces_shared_with(&other.map),
-                pieces,
+                town.map.pieces_not_shared_with(&other.map),
+                Vec::<Id>::new(),
                 "the map's pieces are one copy"
             );
             let (t, o) = (&town.basis.open.terrain, &other.basis.open.terrain);
@@ -4732,12 +4731,23 @@ mod shared_ground_tests {
                 show(*n)
             );
         }
+        // The map's pieces each town holds apart: the re-cut floors' own (each map puts them on itself), and the open
+        // ground's pieces whose doorways onto the building the edit wrote. Nothing on any other node.
+        let apart = town.map.pieces_not_shared_with(&planner.map);
+        assert_eq!(apart, town.map.pieces_not_shared_with(&check.map));
         let pieces = town.map.counts().0;
-        let copied = pieces - town.map.pieces_shared_with(&planner.map);
+        let on_ground = apart.iter().filter(|&&n| n == ground).count();
         assert!(
-            copied > 0 && copied * 20 < pieces,
-            "{copied} of {pieces} pieces copied by the edit"
+            apart.iter().all(|n| *n == ground || cut.contains(n)),
+            "only the re-cut floors' and the open ground's pieces are copied"
         );
-        assert_eq!(copied, pieces - town.map.pieces_shared_with(&check.map));
+        assert!(
+            on_ground * 20 < pieces,
+            "{on_ground} of {pieces} open ground pieces copied"
+        );
+        println!(
+            "M15: {} of {pieces} pieces held apart after the edit ({on_ground} on the open ground)",
+            apart.len()
+        );
     }
 }
