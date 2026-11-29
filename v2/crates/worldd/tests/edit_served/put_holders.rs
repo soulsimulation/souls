@@ -61,7 +61,10 @@ fn put_holders_a_back_where_the_frame_goes_is_walked_to_its_place_and_the_frame_
     }
     still(&c.w, c.w.souls[1]);
     let b = body_at(&c.w, c.bb);
-    println!("the back at {b:?}, {} mm from the slot's middle along the frame", (b.x - ua.x) / 1000);
+    println!(
+        "the back at {b:?}, {} mm from the slot's middle along the frame",
+        (b.x - ua.x) / 1000
+    );
     assert!(
         (b.x - ua.x).abs() < INSIDE,
         "the back stands where the frame goes: {b:?}"
@@ -93,6 +96,10 @@ fn put_holders_a_held_up_back_is_on_its_place_at_the_next_crew_walks_end() {
     let f1 = body_at(&c.w, c.fb);
     let (end, _) = c.led(v3(f1.x, 0, f1.z - M), span);
     assert_eq!(end.kind, 1, "the step aside: {end:?}");
+    println!(
+        "the step aside's end: the back {} µm off its place",
+        off_place(&c, span)
+    );
     still(&c.w, c.w.souls[1]);
     let off = off_place(&c, span);
     println!("after the step aside: the back {off} µm off its place");
@@ -105,6 +112,7 @@ fn put_holders_a_held_up_back_is_on_its_place_at_the_next_crew_walks_end() {
         let (end, _) = c.led(to, span);
         println!("the front's crew walk to {to:?}: {end:?}");
         assert_eq!(end.kind, 1, "{end:?}");
+        println!("its end: the back {} µm off its place", off_place(&c, span));
     }
     still(&c.w, c.w.souls[1]);
     let off = off_place(&c, span);
@@ -126,10 +134,6 @@ fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
     let span = apart_mm(f0, b0) * 1000;
     let ua = slot_at(&c, "upright_a");
     let g = c.g;
-    c.hands[2].walk_to(g, ua);
-    let got = socket_end(&mut c.hands[2].s);
-    println!("Soul 3 to upright_a's middle: {got:?}");
-    assert_eq!(got.kind, 1, "{got:?}");
     for to in [
         v3(f0.x, 0, f0.z - FRAME_OUT),
         v3(ua.x + FRAME_FROM, 0, ua.z - FRAME_OUT),
@@ -140,6 +144,14 @@ fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
         assert_eq!(end.kind, 1, "{end:?}");
     }
     still(&c.w, c.w.souls[1]);
+    // Soul 3 walks in from the bay's middle to upright_a's, 0.45 m in from the frame the crew holds.
+    c.hands[2].walk_to(g, v3(ua.x, 0, ua.z + 2 * M));
+    assert_eq!(socket_end(&mut c.hands[2].s).kind, 1, "Soul 3 in the bay");
+    c.hands[2].walk_to(g, ua);
+    let got = socket_end(&mut c.hands[2].s);
+    let third_at = body_at(&c.w, body_of(&c.w, c.w.souls[2]));
+    println!("Soul 3 to upright_a's middle: {got:?}, at {third_at:?}");
+    assert_eq!(got.kind, 1, "{got:?}");
     let got = put(&mut c, 0, "upright_a");
     println!("the front puts frame A in upright_a: {got:?}");
     let third = body_of(&c.w, c.w.souls[2]);
@@ -162,4 +174,55 @@ fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
     println!("the next step: {got:?}");
     assert_eq!(got.kind, 1, "seated: {got:?}");
     assert_eq!(where_is(&c.w, c.fa).0, c.bay, "frame A in the bay");
+}
+
+/// The strangers' reach refusals (T7: "would stand 707 mm from its grip; at most 700"): the crew carries frame A to
+/// upright_a and its back then walks itself 0.8 m on along the frame's line, so each end stands 0.4 m beyond its place
+/// and out of reach of its grip where the set-in would start. The put is not refused `part.grip-out-of-reach`: each
+/// is judged at its place, walked there as the frame is set in, and the frame is seated.
+#[test]
+fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
+    let mut c = stand_crew_in("p5528d", 2, Some((60, -24)));
+    let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let span = apart_mm(f0, b0) * 1000;
+    let ua = slot_at(&c, "upright_a");
+    for to in [
+        v3(f0.x, 0, f0.z - FRAME_OUT),
+        v3(ua.x + FRAME_FROM, 0, ua.z - FRAME_OUT),
+        v3(ua.x + FRAME_FROM, 0, ua.z),
+    ] {
+        let (end, _) = c.led(to, span);
+        println!("the front's crew walk to {to:?}: {end:?}");
+        assert_eq!(end.kind, 1, "{end:?}");
+    }
+    still(&c.w, c.w.souls[1]);
+    let b = body_at(&c.w, c.bb);
+    let g = c.g;
+    c.hands[1].walk_to(g, v3(b.x - 800_000, 0, b.z));
+    let got = socket_end(&mut c.hands[1].s);
+    println!("the back walks 0.8 m on: {got:?}");
+    assert_eq!(got.kind, 1, "{got:?}");
+    still(&c.w, c.w.souls[1]);
+    let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    println!(
+        "the ends {} mm apart, span {} mm",
+        apart_mm(f, b),
+        span / 1000
+    );
+    assert!(
+        apart_mm(f, b) * 1000 - span >= 700_000,
+        "stretched: {f:?} {b:?}"
+    );
+    let got = put(&mut c, 0, "upright_a");
+    println!("the front puts frame A in upright_a: {got:?}");
+    assert_eq!(got.kind, 1, "seated: {got:?}");
+    assert_eq!(where_is(&c.w, c.fa).0, c.bay, "frame A in the bay");
+    let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    println!("after: front {f:?} back {b:?}");
+    for (who, at, x) in [("front", f, ua.x + span / 2), ("back", b, ua.x - span / 2)] {
+        assert!(
+            (at.x - x).abs() <= 50_000,
+            "the {who} on its place at the slot: {at:?}, place x {x}"
+        );
+    }
 }

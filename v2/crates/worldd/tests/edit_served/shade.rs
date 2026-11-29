@@ -758,3 +758,72 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     let set_down = set_downs(&w);
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
 }
+
+/// #5528, the same rule on an assembly that is not a rack: a crew of two takes bent 1 (its posts' boxes on) where it
+/// stands, and its front walks the crew 0.3 m east along the bent's line, so as the bent goes back into bent_a its back
+/// would stand 0.19 m inside the west post's clearance. The put is not refused `site.occupied` for the crew's own back:
+/// the back is walked to its place as the bent is set in, and the bent is seated.
+#[test]
+fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated() {
+    let d = scratch("shade5528");
+    let (facts, slots) = shade_world(&d, true);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        2,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let (site, bent) = (im.nodes["shade-site"], im.nodes["timber-bent-1"]);
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
+        "the crew beside bent 1's edges",
+    );
+    let c = crew_of_all(&w, &mut hands, 0, &[1]);
+    done(
+        hands[0].act("part:take", c, BTreeMap::from([(1, bent.to_value())])),
+        "the crew takes bent 1",
+    );
+    hands[0].send(
+        "eden:walk",
+        g,
+        heading_walk(at(1_650, -1_500), at(-1_050, -1_500)),
+    );
+    done(
+        socket_end(&mut hands[0].s),
+        "the front walks the crew 0.3 m east",
+    );
+    still(&w, w.souls[1]);
+    let back = body_of(&w, w.souls[1]);
+    let b = body_at(&w, back);
+    println!("the back at {b:?}");
+    assert!(
+        (b.x - at(0, 0).x).abs() < 850_000 + 50_000 + 340_000,
+        "the back would stand at the west post: {b:?}"
+    );
+    done(
+        hands[0].act(
+            "part:put",
+            c,
+            BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots["bent_a"]))]),
+        ),
+        "bent 1 in bent_a",
+    );
+    assert_eq!(where_is(&w, bent).0, Some(site), "bent 1 in the site");
+    let b = body_at(&w, back);
+    println!("the back after: {b:?}");
+    assert!(
+        (b.x - at(-1_350, 0).x).abs() <= 50_000,
+        "the back on its place: {b:?}"
+    );
+}
