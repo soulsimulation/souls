@@ -638,12 +638,14 @@ function intentsOf(req, ctx) {
       if (!carry) return no('carry-kind-unknown', 'no carry entry among the kinds this machine holds (`kinds/`)');
       return [{ verb: 'activity:propose', target: ground, params: { 1: crewPin(carry, ctx.served) } }];
     }
-    // #5373's goal, from the crew's opener: the bay and its slot's number (field 148 on the crew's node).
+    // #5373's goal, from the crew's opener: the bay and its slot's number (field 148 on the crew's node). With its
+    // load (#5412's parameter 3, `carry open`'s), the world writes the load on the crew's node (field 149), so every
+    // Soul near reads which load the crew is for (#5377: two frames on one stand are otherwise the same distance off).
     case 'goal': {
       if (!id(req.crew) || !id(req.into)) return usage;
       const at = placeOf(req.into), s = at && slotPoint(at, kinds[kindOf(req.into)], req.slot);
       if (!s) return no('part-slot-unknown', `${req.into} has no slot ${req.slot ?? '(none named)'} in its entry here`);
-      return [{ verb: 'carry:goal', target: req.crew, params: { 1: req.into, 2: s.n } }];
+      return [{ verb: 'carry:goal', target: req.crew, params: { 1: req.into, 2: s.n, ...(id(req.load) ? { 3: req.load } : {}) } }];
     }
     case 'accept': case 'decline': case 'leave':
       return id(req.crew) ? [{ verb: `activity:${req.do}`, target: req.crew }] : usage;
