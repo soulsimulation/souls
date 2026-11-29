@@ -14,13 +14,14 @@ const wall = (id: string, x: number, z: number, hx: number, hz: number) => node(
 /** A room 6 m by 5 m, x 0..6 and z 0..5, walled, its door in the west wall at z 1 to 2 (with `kitchen`, a room
  *  2.4 m by 2 m beyond its east wall, x 6.2..8.6, z 0..2, through a door at z 0.5 to 1.5; `table`, a box in its
  *  north-east corner). */
-function house(kitchen = false, table = false): SpaceMap {
+function house(kitchen = false, table = false, upstairs = false): SpaceMap {
   const st = new SpaceWorkerState(), map = new SpaceMap(), east = kitchen ? [wall('e1', 6.1, 0.15, 0.1, 0.35), wall('e2', 6.1, 3.35, 0.1, 1.85)] : [wall('e', 6.1, 2.5, 0.1, 2.7)];
   const more = kitchen ? [node('k', 'eden:room', [0, 0, 0], { outline: [[6200, 0], [8600, 0], [8600, 2000], [6200, 2000]], fields: { 9: 2600 } }),
     wall('kn', 7.4, -0.1, 1.3, 0.1), wall('ks', 7.4, 2.1, 1.3, 0.1), wall('ke', 8.7, 1, 0.1, 1.2)] : [];
   const u = st.receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]),
     node('r', 'eden:room', [0, 0, 0], { outline: [[0, 0], [6000, 0], [6000, 5000], [0, 5000]], fields: { 9: 2600 } }),
     node('doors', 'eden:house', [0, 0, 0], { doorways: [[0, 1500, 90000, 1000, 2100], ...(kitchen ? [[6100, 1000, 90000, 1000, 2100]] : [])] }),
+    ...(upstairs ? [node('up', 'eden:room', [0, 2.8, 0], { outline: [[6200, 0], [8600, 0], [8600, 2000], [6200, 2000]], fields: { 9: 2600 } })] : []),
     ...(table ? [node('table', 'eden:table', [5.2, 0, 0.8], { solids: [[0, 0, 600, 600, 0, 0, 900, 1, 0]] })] : []),
     wall('n', 3, -0.1, 3.2, 0.1), wall('s', 3, 5.1, 3.2, 0.1), ...east, wall('w1', -0.1, 0.5, 0.1, 0.5), wall('w2', -0.1, 3.5, 0.1, 1.5), ...more], removed: [] } });
   if (u) map.apply(u);
@@ -81,6 +82,9 @@ test('a tiny room has no corner vantage; its fallbacks are the view through its 
   assert.ok(h.shot.anchor![1] > 2.6 && h.shot.anchor![1] < map.rooms.roof[k] && map.roomAt(h.shot.anchor![0], 1, h.shot.anchor![2]) === k, `${h.shot.anchor}`);
   assert.equal(plans.fallback(k, seat, null, ['high', 'doorway'])!.kind, 'high');
   assert.equal(plans.fallback(k, seat, null)!.kind, INTERIOR.small[0]);
+  // under another storey a high view would film that floor's underside: none
+  const two = house(true, false, true);
+  assert.equal(new RoomPlans(two).highView(two.roomAt(7.4, 1, 1), seat, Math.PI), null);
 });
 
 test('the close view stands on the face side at eye level, about 2 m off, clear of the table', () => {

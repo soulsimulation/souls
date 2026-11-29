@@ -30,7 +30,8 @@
 //   `doorwayView`, from just outside the door the Soul is nearest, standing back as little as sees it, with a tighter
 //   lens than a corner's; or `highView`, from inside the building's footprint just over the room's ceiling and under
 //   its roof, looking down at about 55° (the page hides a generated building's roof and the storeys over the camera when
-//   the camera is in its footprint, gen-mesh/building.mesh.ts; an imported model's roof is not hidden there).
+//   the camera is in its footprint, gen-mesh/building.mesh.ts; an imported model's roof is not hidden there), only where
+//   no storey stands over the room (there it would film that floor's underside).
 //   Where neither stands, the camera stays where it is until an ordinary shot sees the Soul.
 //
 // Which room: the room that holds the subject's centre on the map (space-map.ts `roomAt`, the rooms' own outlines: so
@@ -192,13 +193,25 @@ export class RoomPlans {
     for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI]) {
       for (const off of [I.highOff, I.highOff * 0.7]) {
         const x = target[0] + Math.cos(f + turn) * off, z = target[2] + Math.sin(f + turn) * off;
-        if (!inRing(p.ring, x, z)) continue;
+        if (!inRing(p.ring, x, z) || storeyOver(m, i, x, z)) continue;
         // the roof and the ceiling over the camera are not drawn: the map's look from just under the ceiling stands in
         if (sees(m, [x, p.y1 - 0.1, z], target[0], target[1] + 0.9, target[2])) return hold([x, y, z], target, I.doorFill, 'high');
       }
     }
     return null;
   }
+}
+
+/** Whether another room stands over room `i` at (x, z), up to its roof: a high view there would look at its floor's
+ *  underside (the page hides the roof, not a storey over the camera's own: the tower on the reel). */
+function storeyOver(m: RoomMap, i: number, x: number, z: number): boolean {
+  const t = m.tileAt(Math.floor(x / TILE), Math.floor(z / TILE));
+  if (!t) return false;
+  for (let n = 0; n < t.rooms.length; n++) {
+    const j = t.rooms[n];
+    if (j !== i && m.rooms.y0[j] > m.rooms.y0[i] + 0.5 && m.rooms.y0[j] < m.rooms.roof[i] + 0.5 && inRing(m.rooms.rings[j], x, z)) return true;
+  }
+  return false;
 }
 
 /** A close, steady view of a Soul at `feet` in room `i` facing `front`: about 2 m off, at eye level, on its face side,
