@@ -1,6 +1,7 @@
 // The naive agent: a fresh Claude Code session in an empty folder outside this checkout, as a person's own agent would
 // be on their first day. It gets only what the person types: the page's prompt, then plain answers and asks. Each later
-// line resumes the same session (`--resume <id>`). `--bare` is not used: it skips the subscription login.
+// line resumes the same session (`--resume <id>`); once the Soul has arrived, one process stays open for every later
+// line (`liveSession`), as a person's own session does. `--bare` is not used: it skips the subscription login.
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -114,6 +115,54 @@ export function say({ cwd, text, sessionId = null, model = null, settings = null
       ok({ sessionId: result?.session_id ?? init?.session_id ?? sessionId, events, init, result, final: String(reply?.result ?? ''), ms: reply?._at ?? Date.now() - t0, exit, timedOut: timedOut && !reply, answered, stopped, stderr: err.slice(-2000) });
     });
   });
+}
+
+/**
+ * One agent process kept for every later line, as a person keeps one session open (first day, 28 Nov): a turn per line
+ * did not, and each fresh process lost its folder and the listener it had started, so every ask began by redoing
+ * `cd`, `pwd` and `listen --follow`. `claude -p --input-format stream-json` reads each line as one user message on its
+ * stdin; a turn ends at that turn's `result` event. `sessionId` resumes the session the earlier turns made.
+ * → {say(text, {onEvent, maxSec}) → the shape `say` gives, with `_at` from the moment the line was written; close()}
+ */
+export function liveSession({ cwd, sessionId = null, model = null, settings = null, onSpawn = () => {}, bin = 'claude' }) {
+  const args = ['-p', '--input-format', 'stream-json', ...AGENT_FLAGS, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
+  const p = spawn(bin, args, { cwd, env: personEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+  onSpawn(p);
+  let buf = '', err = '', current = null, init = null, closed = false;
+  const endTurn = (extra = {}) => {
+    const t = current; if (!t) return;
+    current = null; clearTimeout(t.timer);
+    const reply = t.events.findLast((e) => e.type === 'result' && String(e.result ?? '').trim()) ?? null;
+    const result = reply ?? t.events.findLast((e) => e.type === 'result') ?? null;
+    t.ok({ sessionId: result?.session_id ?? init?.session_id ?? sessionId, events: t.events, init, result, final: String(reply?.result ?? ''), ms: reply?._at ?? Date.now() - t.t0,
+      exit: null, timedOut: false, answered: !!reply, stopped: false, stderr: err.slice(-2000), ...extra });
+  };
+  p.stdout.on('data', (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf('\n')) >= 0;) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      if (e.type === 'system' && e.subtype === 'init') init ??= e;
+      if (!current) continue;   // between turns: a background task's notice, not the person's ask
+      e._at = Date.now() - current.t0; current.events.push(e);
+      let r; try { r = current.onEvent(e, current.events); } catch { /* the watcher's own failure never stops the agent */ }
+      if (r === 'stop') { endTurn({ stopped: true }); continue; }
+      // the turn is over at its reply; an empty result (a stale task notice) is not one
+      if (e.type === 'result' && String(e.result ?? '').trim()) endTurn();
+    }
+  });
+  p.stderr.on('data', (d) => { err += d; });
+  p.on('close', (exit) => { closed = true; endTurn({ exit, stderr: err.slice(-2000) }); });
+  return {
+    say: (text, { onEvent = () => {}, maxSec = 600 } = {}) => new Promise((ok) => {
+      if (closed) return ok({ sessionId, events: [], init, result: null, final: '', ms: 0, exit: p.exitCode, timedOut: false, answered: false, stopped: false, stderr: err.slice(-2000) });
+      current = { ok, onEvent, events: [], t0: Date.now() };
+      current.timer = setTimeout(() => endTurn({ timedOut: true }), maxSec * 1000);
+      p.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
+    }),
+    close: () => { if (!closed) { p.stdin.end(); p.kill('SIGTERM'); } },
+  };
 }
 
 /** What a turn shows about the agent's experience: its tool calls, the commands it ran, what was refused (by its

@@ -139,6 +139,12 @@ pub const END_CLEAR: i64 = 75_000;
 pub const SWEEP_STEP: i64 = 50_000;
 /// The activity kind's slot the board rides in.
 pub const SLOT: u64 = 1;
+/// A crew's goal (#5373, T3 of #5269), a field of its activity node: `[bay id, slot number]`, the slot its load is
+/// carried to, set by its opener (`carry:goal`, worldd's engine) and set to `[]` when a part is seated there or the
+/// load is set down. Only on the node, so it goes with its crew. Not 7: a crew's node is a child of its ground, where 7
+/// is a door's link (`crate::ground::scene::F_OPEN_DOOR_LINK`), read on every child; 148 is the next free after
+/// `structure::F_WAITS` (147, #5374).
+pub const F_GOAL: u64 = 148;
 /// How far off its load's side a side carrier's place is, µm (0.135 C5; #5067): 0.11 m more than the room a body's
 /// ground keeps from a part at its height (`crate::ground`: its radius, 0.28 m, and 0.06 m), so a side carrier who
 /// walks a few centimetres off its place still stands on ground when the part is seated beside it (at [`REACH`],

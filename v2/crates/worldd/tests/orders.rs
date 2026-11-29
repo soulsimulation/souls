@@ -123,16 +123,16 @@ fn tick(b: &mut Bodies, now: &mut i64) {
     assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
     let _ = b.step(*now);
 }
+/// The bodies whose takes the orders logged, in order.
 fn takes(b: &Bodies) -> Vec<Id> {
+    logged(b, sim::orders::TAKE)
+}
+/// The bodies of the orders' entries named `name`, in order.
+fn logged(b: &Bodies, name: &str) -> Vec<Id> {
     b.orders
         .log
         .iter()
-        .filter(|e| {
-            e.events
-                .iter()
-                .flatten()
-                .any(|v| v.name.as_str() == sim::orders::TAKE)
-        })
+        .filter(|e| e.events.iter().flatten().any(|v| v.name.as_str() == name))
         .map(|e| e.envelope.node)
         .collect()
 }
@@ -241,6 +241,14 @@ fn obstructed_queue(heads: usize) {
         }
         eprintln!("head {i}: (s, x mm, z mm) {path:?}");
         assert_eq!(b.slots.holder_in(chair, 1), Some(who), "FIFO head {i}");
+        // P4e: a head the one before it stands in the way of (risen onto the stand point, still until it walks off)
+        // waits at the head of the line, its order's reason logged (`souls:order-waits`), and is offered the chair
+        // once the way is clear (before: its take was refused `place-way-taken` and dropped for good).
+        let waits = logged(&b, sim::orders::WAITS);
+        eprintln!(
+            "head {i}: waited for the way, {} reasons logged",
+            waits.iter().filter(|w| **w == who).count()
+        );
         assert_eq!(
             b.runner.controller.body(who).unwrap().pose.support,
             Support::Slot
@@ -276,6 +284,13 @@ fn obstructed_queue(heads: usize) {
                 },
             );
         }
+    }
+    if heads == 3 {
+        let waits = logged(&b, sim::orders::WAITS);
+        assert!(
+            waits.contains(&id(3)),
+            "the third head waited for the second, risen in its way: {waits:?}"
+        );
     }
     if heads == 1 {
         for _ in 0..40 {

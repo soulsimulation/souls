@@ -976,6 +976,12 @@ fn named_place(detail: &str, words: &str) -> (i64, i64) {
 fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
     let mut k = Bay::serve_fed("deck-bay-fed", 4);
     k.frame();
+    // The frame's builders, Souls 1 and 2, stand off west of the bay: the feed's walk beside a part reads the ground
+    // and the bay's parts, not bystanders (Soul 1 stood at a 1.8 m beam's end, 0.37 m from where j1's walker ends).
+    k.walk(
+        &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
+        "Souls 1 and 2 off west of the bay",
+    );
     let (high, fed) = (k.high, k.fed.clone());
     // A 2x4's carriers stand 1.082 m from its middle, in line with it.
     const PLACE: i64 = 1_082;
@@ -1023,14 +1029,68 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             "the 2x4 carried to where it is fed from",
         );
         let by_bay = body_on(&k.w, body_of(&k.w, k.w.souls[3])).1;
+        let (walker, stepper) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
+        let since = body_ticks(&k.w, walker)
+            .into_iter()
+            .chain(body_ticks(&k.w, stepper))
+            .map(|(t, _, _)| t)
+            .max()
+            .unwrap_or(0);
         let got = k.put(2, c, slot, Some(&high));
         k.ok(got, slot);
         assert_eq!(joints_at(&k.w, j), 2, "{slot} rests on both 1.8 m beams");
+        // Through the whole set-in, tick by tick: the two carriers never within a body's width of each other, and the
+        // one by the bay moving at most a walk's tick at a time (a track, never a jump).
+        let width = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
+        let rows = |b: Id| -> BTreeMap<u64, Vec3> {
+            body_ticks(&k.w, b)
+                .into_iter()
+                .filter(|(t, _, _)| *t > since)
+                .map(|(t, _, p)| (t, p))
+                .collect()
+        };
+        let (wr, sr) = (rows(walker), rows(stepper));
+        let ticks: std::collections::BTreeSet<u64> = wr.keys().chain(sr.keys()).copied().collect();
+        let (mut w_at, mut s_at, mut least) = (None, None, i128::MAX);
+        let mut prev: Option<(u64, Vec3)> = None;
+        for t in &ticks {
+            w_at = wr.get(t).copied().or(w_at);
+            if let Some(p) = sr.get(t) {
+                if let Some((t0, q)) = prev {
+                    let moved =
+                        (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+                    assert!(
+                        moved <= 75_000 * i128::from(t - t0),
+                        "{slot}: the carrier by the bay moved {} mm in {} ticks",
+                        moved / 1000,
+                        t - t0
+                    );
+                }
+                prev = Some((*t, *p));
+                s_at = Some(*p);
+            }
+            if let (Some(a), Some(b)) = (w_at, s_at) {
+                least = least
+                    .min((i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt());
+            }
+        }
+        println!(
+            "{slot}: the carriers at least {} mm apart over {} ticks",
+            least / 1000,
+            ticks.len()
+        );
+        assert!(
+            least > i128::from(width),
+            "{slot}: the carriers came {} mm apart",
+            least / 1000
+        );
+        // E102 (found on #5386): the carrier by the bay fed it from where it stood, then, once it let go, stepped
+        // 0.6 m off the 2x4's line (along z: the slot lies along x) before the one behind came near.
         let after = body_on(&k.w, body_of(&k.w, k.w.souls[3])).1;
-        assert_eq!(
-            (after.x, after.z),
-            (by_bay.x, by_bay.z),
-            "{slot}: the carrier by the bay fed it from where it stood"
+        let aside = (after.z - by_bay.z).abs();
+        assert!(
+            (after.x - by_bay.x).abs() <= 20_000 && (560_000..=640_000).contains(&aside),
+            "{slot}: the carrier by the bay stepped 0.6 m off the line from where it stood: {after:?} from {by_bay:?}"
         );
         let behind = body_on(&k.w, body_of(&k.w, k.w.souls[2])).1;
         let want = Bay::at(PLACE, hz);
@@ -1038,6 +1098,25 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             (behind.x - want.x).abs() <= 60_000 && (behind.z - want.z).abs() <= 60_000,
             "{slot}: the carrier behind walked it in to its end: {behind:?}"
         );
+        // No two bodies end within a body's width of each other (a standard body: 280 mm radius).
+        let width = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
+        let at: Vec<Vec3> =
+            k.w.souls
+                .iter()
+                .map(|s| body_on(&k.w, body_of(&k.w, *s)).1)
+                .collect();
+        for (i, a) in at.iter().enumerate() {
+            for (j, b) in at.iter().enumerate().skip(i + 1) {
+                let apart = (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
+                assert!(
+                    apart > i128::from(width),
+                    "{slot}: Souls {} and {} end {} mm apart",
+                    i + 1,
+                    j + 1,
+                    apart / 1000
+                );
+            }
+        }
         k.leave(2, c);
         k.leave(3, c);
     }
@@ -1062,15 +1141,15 @@ fn node_samples(w: &Seeded, node: Id) -> Vec<Vec3> {
         .collect()
 }
 
-/// FOR-FABLE 6, review of #5386: a fed set-in stopped on its slide goes back the way it came.
+/// FOR-FABLE 6, review of #5386, bound while loaded (#5373): a carrier by the bay cannot walk off a fed set-in.
 ///
 /// - the bay stands; two carry the first 2x4 to where the world says it is fed from and put it;
-/// - once the 2x4 is sliding over the near beam, the carrier by the bay walks off before it would let go: the put is
-///   refused `part.grip-out-of-reach`;
-/// - the crew's node comes back along the same two legs (level at the slot's height, then straight down), never
-///   across them; the carrier behind, who walked it in, walks back to where it stood.
+/// - once the 2x4 is sliding over the near beam, the carrier by the bay asks to walk off: refused `in-a-crew` (before
+///   #5373 the walk was taken and stopped the set-in by name, `part.grip-out-of-reach`; a stop now comes only from a
+///   carrier the world finds out of reach, and its way back is the engine's, `crate::assembly`);
+/// - the 2x4 is seated, its node's samples on the rise's vertical line or level at the slot's height, never across.
 #[test]
-fn deck_bay_a_fed_joist_stopped_on_its_slide_comes_back_the_way_it_came() {
+fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
     let mut k = Bay::serve_fed("deck-bay-fed-stop", 4);
     k.frame();
     let (high, j, dz) = (k.high, k.fed[0], FED_Z[0]);
@@ -1100,8 +1179,6 @@ fn deck_bay_a_fed_joist_stopped_on_its_slide_comes_back_the_way_it_came() {
         &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
         "the 2x4 carried to where it is fed from",
     );
-    let walker = body_of(&k.w, k.w.souls[2]);
-    let stood = body_on(&k.w, walker).1;
     let n0 = node_samples(&k.w, c).len();
     let p = BTreeMap::from([
         (1, k.bay.to_value()),
@@ -1122,23 +1199,11 @@ fn deck_bay_a_fed_joist_stopped_on_its_slide_comes_back_the_way_it_came() {
         std::thread::sleep(Duration::from_millis(50));
     }
     k.hands[3].walk_to(k.w.ground, Bay::at(hx - PLACE + 600, hz - 2_000));
+    let off = socket_end(&mut k.hands[3].s);
+    refused_as(&off, "in-a-crew", "the carrier by the bay asks to walk off");
     let got = socket_end(&mut k.hands[2].s);
-    refused_as(
-        &got,
-        "part.grip-out-of-reach",
-        "the carrier by the bay walked off",
-    );
-    println!("its walk: {:?}", socket_end(&mut k.hands[3].s));
-    // The way back is over once the last word of its holds is no longer the way back's.
-    let t0 = std::time::Instant::now();
-    loop {
-        let (phase, _) = grips_said(&k.w, c, |_, _| true);
-        if phase != sim::activity::carry::grips::RETURN {
-            break;
-        }
-        assert!(t0.elapsed() < Duration::from_secs(30), "the 2x4 comes back");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    k.ok(got, "j1 fed in");
+    assert_eq!(joints_at(&k.w, j), 2, "j1 rests on both 1.8 m beams");
     let s = node_samples(&k.w, c)[n0..].to_vec();
     let (start, top) = (s[0], s.iter().map(|p| p.y).max().unwrap());
     let off = |p: &Vec3| (p.x - start.x).abs().max((p.z - start.z).abs());
@@ -1149,22 +1214,13 @@ fn deck_bay_a_fed_joist_stopped_on_its_slide_comes_back_the_way_it_came() {
         s.iter().map(off).max().unwrap() / 1000,
         top / 1000
     );
-    assert!(slid > 0, "stopped on its slide");
+    assert!(slid > 0, "slid");
     for p in &s {
         assert!(
             off(p) <= 1_000 || (p.y - top).abs() <= 1_000,
-            "on the way in or back, the node is on its rise's line or level at the slot's height: {p:?}"
+            "the node is on its rise's line or level at the slot's height: {p:?}"
         );
     }
-    assert!(
-        s.last().is_some_and(|p| off(p) <= 1_000),
-        "back where its rise began"
-    );
-    let back = body_on(&k.w, walker).1;
-    assert!(
-        (back.x - stood.x).abs() <= 60_000 && (back.z - stood.z).abs() <= 60_000,
-        "the carrier behind walked back to where it stood: {back:?} from {stood:?}"
-    );
 }
 
 /// Racks T9, the brief's task 3, in a served world by Souls' intents, each on its own connection:

@@ -461,6 +461,7 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         acts.join(
             &mut s.town.tree,
             &mut s.mint,
+            &mut crate::controller::Controller::new(),
             a,
             s.bodies[k],
             activity,

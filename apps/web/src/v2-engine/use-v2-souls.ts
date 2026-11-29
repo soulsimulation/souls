@@ -8,11 +8,12 @@ import { Connection } from '@souls/client';
 import type { PublicSoul } from '@souls/protocol';
 import { apiPath } from '../world-path.ts';
 import type { Souls } from '../useSouls.ts';
+import { watchCameraStream } from '../camera/stream-tap.ts'; // C08: the new camera reads the same stream (?camera=new)
 import type { V2Bridge } from './bridge.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
 import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
-import { CreatorKinds } from './creator-kinds.ts';
-import { setBuildNodes } from './creator-build.ts';
+import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
+import { setBuildNodes, watchHeader } from './creator-build.ts';
 import { entryLooks, SceneFromStream } from './source/stream-scene.ts';
 import { oldViews } from './source/scene-offer.ts';
 import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_STATE_URL } from './source/kind-bounds.ts';
@@ -56,6 +57,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     let said: readonly unknown[] = [], seenSpeech: unknown = null, seenTurns: unknown = null;
     // 0.133 V1: a creator's kinds that exist only in the new format, drawn by the entity layer from their records
     const kinds = new CreatorKinds((h) => apiPath(`/v2/uploads/${h}`), setAssetSource); // K3: the world's own uploads, through the front door
+    const releaseHeldKinds = setHeldKinds(kinds);
     setBuildNodes(() => kinds.seen); // 0.133 item 6: the creator panel's Build places, moves and removes from what the stream shows
     // K1 (0.135): a carried load moves with its carry's samples; construction parts draw from their own entries
     // W2: every content kind's bounds, for a placed thing no library def draws (stream-scene.ts entryLooks)
@@ -107,19 +109,24 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2');
       // #4159: the live stream from the CDN when the launcher names it (stream-cdn.ts), else from this page's origin
       // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one
+      // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)
       const read = streamReadUrl(stream, PAGE_CONFIG, location.search);
-      bridge.start(read, () => fromStream.watch(parts.watch(kinds.watch(world.watch((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica))))));
+      bridge.start(read, () => watchHeader(fromStream.watch(parts.watch(kinds.watch(world.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica)))))), new URL(read, location.href).href));
       members = (await import('./member-turns.ts')).memberTurns((h) => bridge?.heard(h), (grants) => bridge?.bodiesOf(grants) ?? []); // R3b: private turns, to their members
       if (stopped) members.stop();
       // read-only, for checks and proof: what the stream gave (parts played, newest time, the reader's last error)
       (window as unknown as { __soulsV2?: unknown }).__soulsV2 = bridge.view;
       // The world's body catalogue, where its config (or `?bodies=`, as on the v2 page) names the v2 body assets: each
       // body is then drawn in the look the v2 world gives it (take-bodies.ts); without it, body kinds stay default people.
-      const { bodiesUrl, catalogueOf } = await import('./take-bodies.ts');
+      const { bodiesUrl, catalogueOf, loadBodyResources } = await import('./take-bodies.ts');
       const cfg = PAGE_CONFIG?.v2Bodies;
       const url = bodiesUrl(new URLSearchParams(location.search).get('bodies') ?? cfg);
       const rows = url ? catalogueOf(await fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)) : null;
-      if (rows && !stopped) bridge.looks(rows);
+      if (rows && url && !stopped) {
+        bridge.looks(rows);
+        const resolved = await loadBodyResources(rows, url.slice(0, url.lastIndexOf('/') + 1));
+        if (!stopped) bridge.looks(resolved);
+      }
      } catch (e) { failed = true; console.warn('v2 stream:', e); }
     })();
     const get = (path: string) => fetch(apiPath(path)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -164,7 +171,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching });
       force((n) => n + 1);
     }, 200);
-    return () => { stopped = true; clearInterval(t); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); };
+    return () => { stopped = true; clearInterval(t); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); releaseHeldKinds(); };
   }, [stream]);
   return s.current;
 }

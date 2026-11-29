@@ -326,6 +326,13 @@ fn near(p: [i64; 3], q: Vec3, within: i64) -> bool {
     (p[0] - q.x).abs() <= within && (p[2] - q.z).abs() <= within
 }
 
+/// P4d: a rise's move ends before its step off does (`sim::slots::STEP_OFF`, 0.6 s from contact), so at the rise's end
+/// the body is on the straight line from its place in the seat, `from`, to the stand point, past neither.
+fn stepping_off(p: [i64; 3], from: Vec3, stand: Vec3) -> bool {
+    let (lo, hi) = (from.z.min(stand.z), from.z.max(stand.z));
+    (p[0] - stand.x).abs() <= 1_000 && (p[0] - from.x).abs() <= 1_000 && lo < p[2] && p[2] < hi
+}
+
 /// A3, with A2's receipts and names: walk to the chair, sit, a walk refused while seated, rise, and a walk replaced.
 #[test]
 fn a3_a_scripted_client_walks_sits_and_rises_over_the_socket() {
@@ -428,7 +435,11 @@ fn a3_a_scripted_client_walks_sits_and_rises_over_the_socket() {
     assert_eq!(s.3, thing(), "seated: in the chair's slot");
     let r = end(&rise.0);
     assert_eq!(r.3, ground, "standing on the ground again");
-    assert!(near(r.4, stand, 1_000), "on the stand point: {:?}", r.4);
+    assert!(
+        stepping_off(r.4, seat_at(), stand),
+        "stepping off toward the stand point: {:?}",
+        r.4
+    );
 }
 
 /// E2's follow-up (#2709): a walk aimed at a described spot (selector 2) goes through the world's answer path. A
@@ -619,8 +630,8 @@ fn c4_a2_a_lie_on_a_bed_gets_receipts_like_a_sit() {
     let stand = Vec3::new(bed_at().x, 0, bed_at().z + 300_000);
     let r = log[&rise.0].last().cloned().unwrap();
     assert!(
-        near(r.4, stand, 1_000),
-        "standing on the bed's stand point: {:?}",
+        stepping_off(r.4, bed_at(), stand),
+        "stepping off toward the bed's stand point: {:?}",
         r.4
     );
 }
@@ -1671,7 +1682,15 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
             "the old order ends before the replacement's admission; its in-flight reply is stale"
         );
     }
-    let started = b.start(Vec::new());
+    let mut started = b.start(Vec::new());
+    // P4e: the far request's way crosses the first body gliding onto the near slot, so it is held in place until
+    // that body is in its seat, then answered.
+    let mut t = 50_000;
+    while first_is_near && started.len() < 2 && t < 1_000_000 {
+        t += 50_000;
+        assert!(b.step(t).iter().all(|(_, r)| r.is_ok()));
+        started.extend(b.start(Vec::new()));
+    }
     assert_eq!(started[0].0, soul(41_000));
     assert!(
         started[0].1.is_ok(),
@@ -1890,7 +1909,11 @@ fn a_seat_one_metre_up_is_walked_to_sat_in_and_risen_from_through_the_gateway() 
     assert_eq!(end(&sit.0).3, thing(), "seated: in the stool's slot");
     let r = end(&rise.0);
     assert_eq!(r.3, w.3, "standing on the ground again");
-    assert!(near(r.4, stand, 1_000), "on the stand point: {:?}", r.4);
+    assert!(
+        stepping_off(r.4, seat, stand),
+        "stepping off toward the stand point: {:?}",
+        r.4
+    );
 }
 
 /// #3700 review: a private thing is its owner's alone on the served path too. A bare lie at a bed private to another

@@ -1416,10 +1416,6 @@ struct Clock {
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
     /// rule 3), by intent: read when it starts, if it leads a carry.
     headings: BTreeMap<Id, [i64; 2]>,
-    /// Carriers that walked their own way during their front's walk, by (the front's walk, carrier): each keeps its
-    /// own legs until the front walks again, so it stays where its own walk ended (a scripted crew's place), and no
-    /// turn of that walk moves it.
-    carry_own: BTreeSet<(Id, Id)>,
     /// Whether the open `souls:follow` orders beside a leader (0.135 R1) were checked against the holds after the
     /// world opened: one whose hold a restart ended is cancelled.
     besides_checked: bool,
@@ -1464,8 +1460,9 @@ struct Clock {
     /// the next through the form runner when the world has bodies.
     forms: Acts,
     forming: Vec<(Id, Act, sim::forms::Intent, acts::Args)>,
-    /// The sits by kind among them (#3178): each one's selector and its intent, bound to a seat when its form starts.
-    by_kind: BTreeMap<Id, (Selector, Intent)>,
+    /// The sits by kind among them (#3178): each one's ranks and its intent, a selector's seat bound at its turn as
+    /// the form starts.
+    by_kind: BTreeMap<Id, (Vec<Rank>, Intent)>,
     /// Each sit by kind bound on the open ground to a seat in a place there: the words its end writes (field 8), which
     /// name that place and how far it was ([`Clock::seat_by_kind`]).
     sat_in: BTreeMap<Id, String>,
@@ -1506,6 +1503,8 @@ struct Clock {
     sky: Option<Heavens>,
     /// The kinds this start defines at its first tick ([`Config::define`]), and the minter of their nodes' ids.
     define: Option<(Definitions, Minter)>,
+    /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
+    family_put: bool,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -2085,17 +2084,20 @@ fn body_of(intent: &Intent) -> Result<Id, &'static str> {
     }
 }
 
+/// One rank of an intent read as a form's act: its verb's form on its target node.
+fn candidate(verb: &Name, target: &Option<Target>) -> Result<Candidate, &'static str> {
+    match (verb.as_str().split_once(':'), target) {
+        (Some((ns, form)), Some(Target::Node(this))) if ns != "souls" => Ok(Candidate {
+            this: *this,
+            form: form.to_owned(),
+        }),
+        _ => Err("intent.not-a-form-on-a-node"),
+    }
+}
+
 /// The act the checkers take for an intent: its verb's form on its target, then each fallback's, in rank order.
 /// A walk, a sit or a rise goes to the bodies instead ([`crate::bodies`], I4b); orders are B7's.
 fn act_of(intent: &Intent, body: Id, id: u64, cause: Cause) -> Result<Act, &'static str> {
-    let candidate =
-        |verb: &Name, target: &Option<Target>| match (verb.as_str().split_once(':'), target) {
-            (Some((ns, form)), Some(Target::Node(this))) if ns != "souls" => Ok(Candidate {
-                this: *this,
-                form: form.to_owned(),
-            }),
-            _ => Err("intent.not-a-form-on-a-node"),
-        };
     let mut candidates = vec![candidate(&intent.verb, &intent.target)?];
     for f in &intent.fallbacks {
         candidates.push(candidate(&f.verb, &f.target)?);
@@ -2144,16 +2146,40 @@ fn spot_of(
     }))
 }
 
-/// A sit by kind (#3178): a sit (`eden:sit`) aimed at I5's free-slot selector (selector 1, any free slot of a kind in
-/// a node). `None` for any other intent, else the selector or its refusal by name (`selector-not-a-record`, ...).
-fn kind_sit(intent: &Intent) -> Option<Result<Selector, &'static str>> {
-    let target @ Target::Selector(FREE_SLOT, _) = intent.target.as_ref()? else {
-        return None;
-    };
-    match intent.verb.as_str().split_once(':') {
-        Some((ns, "sit")) if ns != "souls" => Some(Selector::read(target).map_err(|r| r.name)),
+/// One rank of a sit list that holds a sit by kind (#3178): a form on a node, or the kind's selector, whose seat is
+/// bound at its turn ([`Clock::start_ranked`]).
+enum Rank {
+    Named(Id, String),
+    Kind(Selector),
+}
+
+/// A sit by kind (#3178) at any rank: a sit (`eden:sit`) aimed at I5's free-slot selector (selector 1, any free slot
+/// of a kind in a node), as the head or a fallback of a sit. `None` when no rank is one, or the head is not a sit (a
+/// walk, an engine act, another form: read as before), else every rank in order, the head first: a selector, or a
+/// form on a node as [`act_of`] reads it; or the first rank's refusal by name (`selector-not-a-record`, ...,
+/// `intent.not-a-form-on-a-node`). A selector's seat is then bound for the head's own sit form.
+fn kind_sit(intent: &Intent) -> Option<Result<Vec<Rank>, &'static str>> {
+    let ranks = std::iter::once((&intent.verb, &intent.target))
+        .chain(intent.fallbacks.iter().map(|f| (&f.verb, &f.target)));
+    let kind = |verb: &Name, target: &Option<Target>| match (verb.as_str().split_once(':'), target)
+    {
+        (Some((ns, "sit")), Some(t @ Target::Selector(FREE_SLOT, _))) if ns != "souls" => {
+            Some(Selector::read(t).map_err(|r| r.name))
+        }
         _ => None,
+    };
+    let sits = matches!(intent.verb.as_str().split_once(':'), Some((ns, "sit")) if ns != "souls");
+    if !sits || !ranks.clone().any(|(v, t)| kind(v, t).is_some()) {
+        return None;
     }
+    Some(
+        ranks
+            .map(|(v, t)| match kind(v, t) {
+                Some(s) => s.map(Rank::Kind),
+                None => candidate(v, t).map(|c| Rank::Named(c.this, c.form)),
+            })
+            .collect(),
+    )
 }
 
 /// Binds a resolved spot once, at commit (`sim::commit::spot`): a slot is sat in (or walked to), a thing or a point
@@ -2592,6 +2618,29 @@ impl Clock {
                 (vec![reply], stamps),
             );
         }
+        // #5373: bound while loaded, a carrier's walk that does not name its crew, its own standing order, and any
+        // act not the crew's own are refused `in-a-crew` (`Engine::bound`); a cancel is always taken. An edit drives
+        // no body.
+        let at = match &intent.target {
+            Some(Target::Node(n)) => Some(*n),
+            _ => None,
+        };
+        if intent.verb.as_str() != "souls:cancel"
+            && !matches!(intent.kind(), Ok(Kind::Edit))
+            && let Ok(body) = self.body_of(&intent)
+            && let Some(r) = self.engine.as_ref().and_then(|e| {
+                e.bound(
+                    self.replica.tree(),
+                    body,
+                    intent.verb.as_str(),
+                    at,
+                    &intent.parameters,
+                )
+            })
+        {
+            let a = self.refused(actor, sequence, &r);
+            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+        }
         // Standing orders are accepted once and recorded now; their later inputs and named ends are logged.
         if matches!(intent.kind(), Ok(Kind::Order)) || intent.verb.as_str() == "souls:cancel" {
             let result = self
@@ -2813,6 +2862,10 @@ impl Clock {
                 stamps,
             },
         );
+        // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
+        if let (Taken::Move(m), Some(e)) = (&taken, self.engine.as_mut()) {
+            e.mark_walk(id, m.body, &intent.parameters);
+        }
         // Moving-group rule 3: a walk's parameter 3, a carry's heading at its goal (`[x, z]`), kept until it starts.
         if let (Taken::Move(_), Some(Value::Array(h))) = (&taken, intent.parameters.get(&3))
             && let [Some(x), Some(z)] = [
@@ -2835,8 +2888,8 @@ impl Clock {
             Taken::Move(m) => self.moving.push((id, m)),
             // With bodies, a form's act goes to the form runner at the next tick (C2), not to the checkers.
             Taken::Form(act) => {
-                if let Some(Ok(selector)) = by_kind.take() {
-                    self.by_kind.insert(id, (selector, intent.clone()));
+                if let Some(Ok(ranks)) = by_kind.take() {
+                    self.by_kind.insert(id, (ranks, intent.clone()));
                 }
                 let i = acts::intent(id, intent.expiry, actor, bytes);
                 self.forming.push((id, act, i, form_args));
@@ -3096,7 +3149,9 @@ impl Clock {
             let done = checked.and_then(|pm| {
                 let maps = pm.map(|pm| pm.maps);
                 let (replica, structure) = (&mut self.replica, &self.structure);
-                let mut effects = r.effects.clone();
+                // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
+                let mut effects =
+                    crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
                 for (k, e) in effects.iter_mut().enumerate() {
                     e.envelope.sequence = replica.version() + k as u64;
                 }
@@ -4706,6 +4761,39 @@ impl Clock {
         println!("kinds defined: {} [{}]", written.len(), written.join(", "));
     }
 
+    /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
+    /// ([`replica::bodies::F_DEFAULT_FAMILY`]): the kind and the family this start gives a joining Soul's body
+    /// ([`Join`]), so a view reads which slot is which hand from the world. Written only when the root does not hold
+    /// exactly that, so a restart of an unchanged world writes nothing; a world that births no bodies writes none.
+    fn put_family(&mut self, now: Micros) {
+        if std::mem::replace(&mut self.family_put, true) {
+            return;
+        }
+        let Some(l) = self.life.as_ref() else { return };
+        let to = replica::bodies::default_family(&l.kind, &l.family);
+        let tree = self.replica.tree();
+        let Some(root) = tree.node(tree.root()) else {
+            return;
+        };
+        let field = replica::bodies::F_DEFAULT_FAMILY;
+        if root.fields().get(&field) == Some(&to) {
+            return;
+        }
+        let world = root.id();
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field,
+                to,
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        self.write_own(vec![set], "the default body's family");
+    }
+
     /// Step 1 for the world node's sky (E6, #3369): a first start's settings and first light, date and weather at
     /// world time `now`; then each of its timers due before the next tick's start, fired at its due time against what
     /// the node announces then, in K9's order. Nothing runs between changes, so a world that catches up 48 hours
@@ -5018,6 +5106,73 @@ impl Clock {
         )
     }
 
+    /// A sit list holding a sit by kind (#3178), started rank by rank as its form starts: a run of named ranks with
+    /// the caller's arguments, as any act's candidates; a selector's seat bound then ([`Clock::seat_by_kind`]), with
+    /// no arguments, its form's own pick taking the chosen thing's free slot. The first that starts is the act, and
+    /// only a selector's seat has its place named in the act's end; none, the first rank's refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn start_ranked(
+        &mut self,
+        id: Id,
+        ranks: &[Rank],
+        asked: &Intent,
+        body: Id,
+        args: &acts::Args,
+        intent: sim::forms::Intent,
+        tick: u64,
+        now: Micros,
+    ) -> Result<sim::forms::Asked, Refusal> {
+        let none = acts::Args::default();
+        let mut first = None;
+        let mut at = 0;
+        while at < ranks.len() {
+            let (candidates, args, place) = match &ranks[at] {
+                Rank::Kind(selector) => {
+                    at += 1;
+                    match self.seat_by_kind(selector, asked, body, now) {
+                        Ok((c, place)) => (vec![c], &none, place),
+                        Err(r) => {
+                            first.get_or_insert(r);
+                            continue;
+                        }
+                    }
+                }
+                Rank::Named(..) => {
+                    let mut run = Vec::new();
+                    while let Some(Rank::Named(t, form)) = ranks.get(at) {
+                        run.push((*t, form.clone()));
+                        at += 1;
+                    }
+                    (run, args, None)
+                }
+            };
+            match self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                &candidates,
+                args,
+                intent,
+                tick,
+                now,
+            ) {
+                Ok(a) => {
+                    if let Some(p) = place {
+                        self.sat_in.insert(id, p);
+                    }
+                    return Ok(a);
+                }
+                Err(r) => {
+                    first.get_or_insert(r);
+                }
+            }
+        }
+        Err(first.unwrap_or_else(|| Refusal {
+            name: "no_candidate",
+            detail: String::new(),
+        }))
+    }
+
     /// Hands the form acts taken since the last tick to the form runner (C2): each starts its run, joins the one
     /// going for its intent, gets its first receipt again, or is refused by name.
     fn start_forms(&mut self, now: Micros) {
@@ -5034,41 +5189,26 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
                 continue;
             }
-            let mut candidates: Vec<(Id, String)> = act
+            let candidates: Vec<(Id, String)> = act
                 .candidates
                 .iter()
                 .map(|c| (c.this, c.form.clone()))
                 .collect();
-            // A sit by kind names no seat by its arguments: its form's own pick takes the chosen thing's free slot.
-            let args = if by_kind.is_some() {
-                acts::Args::default()
-            } else {
-                args
-            };
-            if let Some((selector, asked)) = by_kind {
-                match self.seat_by_kind(&selector, &asked, act.body, now) {
-                    Ok((c, place)) => {
-                        candidates = vec![c];
-                        if let Some(p) = place {
-                            self.sat_in.insert(id, p);
-                        }
-                    }
-                    Err(r) => {
-                        self.end(id, |c| c.refused(actor, sequence, &r));
-                        continue;
-                    }
+            let r = match by_kind {
+                Some((ranks, asked)) => {
+                    self.start_ranked(id, &ranks, &asked, act.body, &args, intent, tick, now)
                 }
-            }
-            let r = self.forms.start(
-                self.replica.tree(),
-                self.bodies.as_mut(),
-                act.body,
-                &candidates,
-                &args,
-                intent,
-                tick,
-                now,
-            );
+                None => self.forms.start(
+                    self.replica.tree(),
+                    self.bodies.as_mut(),
+                    act.body,
+                    &candidates,
+                    &args,
+                    intent,
+                    tick,
+                    now,
+                ),
+            };
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => self.form_ended(id, "done".into(), None, now),
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
@@ -5223,6 +5363,20 @@ impl Clock {
                     );
                 }
                 self.end(id, |c| c.refused(actor, sequence, &r));
+            }
+        }
+        // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
+        let waits = self
+            .engine
+            .as_mut()
+            .map(Engine::start_waits)
+            .unwrap_or_default();
+        for w in waits {
+            let w = crate::assembly::waits_at_commit(&self.replica, &self.structure, vec![w]);
+            if !w.is_empty()
+                && let Err(r) = self.commit_forms(w)
+            {
+                eprintln!("worldd: a bay's waits were not written: {r}");
             }
         }
         for id in std::mem::take(&mut self.engine_done) {
@@ -5486,7 +5640,8 @@ impl Clock {
         }
     }
 
-    /// Carrying together (`v2/docs/moving-group.md` rule 3): while a lifted carry's front walks, each other carrier
+    /// Carrying together (`v2/docs/moving-group.md` rule 3): while a lifted carry's leader walks (#5373: whoever sent
+    /// the walk that names the crew; here "the front" is that leader), each other carrier
     /// that is not moving on its own (no move of its own, no order of its own) walks with it by its own `souls:follow`
     /// order, keeping its place in the carry's frame ([`engine::Keeps`]: the back its span behind the front, a side
     /// where it stood at the lift) as an offset from the front on the plan (parameter 4, `[x, z]` µm). When the front's
@@ -5494,11 +5649,8 @@ impl Clock {
     /// names the goal and the offset there too (parameter 5): the place swings with the front, so one walk turns the
     /// load square. When that walk ends, wherever the front stood (a spot short of its goal), the order is replaced by
     /// one that turns from the load's heading then to the turned one, its goal where the front stands, so the turn is
-    /// finished there (as a pivot, at the skill's swing pace). A carrier's own act ends its order (B2: it claims the
-    /// legs), and the carrier stays in the carry, walking its own way, as every carrier did before: a late carrier's own
-    /// `carry to` does not fight the group, and once its own walk ends while the front's still goes, it stays where it
-    /// chose (a scripted crew's carrier arriving first is not dragged on past its place), turned by none of that walk;
-    /// it takes a place again at the front's next walk, where the frame has it then, turned as the frame is. A new walk
+    /// finished there (as a pivot, at the skill's swing pace). A loaded carrier never walks its own way (#5373: another
+    /// walk is refused `in-a-crew`, or answered already done while the crew walks, `Engine::bound`). A new walk
     /// of the front replaces the orders when it or the walk before turns the crew. An order is cancelled when its
     /// carrier is no longer in the carry, or the carry is over. A carry that broke off (`souls:partner-left`,
     /// `souls:carriers-apart`, `souls:carry-blocked`) stops its front's walk too, ended by that reason: the whole
@@ -5510,7 +5662,6 @@ impl Clock {
         let over = e.led_over();
         let running = e.carry_follows();
         if running.is_empty() && self.carry_follows.is_empty() && over.is_empty() {
-            self.carry_own.clear();
             return;
         }
         let keep: BTreeSet<(Id, Id)> = running.iter().map(|r| (r.activity, r.walker)).collect();
@@ -5533,12 +5684,6 @@ impl Clock {
         // its carrier is still in the carry.
         self.carry_follows
             .retain(|(_, f), (order, _, _)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
-        // Walking its own way lasts as long as the front's walk it began during.
-        self.carry_own.retain(|(walk, _)| {
-            running
-                .iter()
-                .any(|k| k.led.walk == *walk && b.moving(k.front) == Some(*walk))
-        });
         let basis = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -5553,15 +5698,6 @@ impl Clock {
         for k in running {
             let (a, walker, walk) = (k.activity, k.walker, k.led.walk);
             let going = b.moving(k.front) == Some(walk);
-            // A carrier walking its own way during the front's walk keeps its own legs for the rest of that walk: no
-            // order, and no turn of that walk moves it; it rejoins at the front's next walk.
-            if going && b.moving(walker).is_some() {
-                self.carry_own.insert((walk, walker));
-                continue;
-            }
-            if self.carry_own.contains(&(walk, walker)) {
-                continue;
-            }
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
                 // The walk that turns the crew has ended, wherever the front stood (a spot short of its goal, say):
                 // the turn is finished there, each place its turned one.
@@ -5569,7 +5705,12 @@ impl Clock {
                 Some((_, made_for, _)) if made_for == walk => continue,
                 // The front's new walk: a turn either way takes the places again; a straight one keeps them.
                 Some((order, _, turned)) => {
-                    if !going || (!turned && k.led.turn.is_none()) {
+                    // #5373: an order that follows another member (the crew's last leader) is taken again from this
+                    // walk's leader.
+                    let same = b.orders.open(walker).is_some_and(|o| {
+                        o.intent == order && o.source.target == Some(Target::Node(k.front))
+                    });
+                    if same && (!going || (!turned && k.led.turn.is_none())) {
                         if going {
                             self.carry_follows.insert((a, walker), (order, walk, false));
                         }
@@ -5728,6 +5869,22 @@ impl Clock {
                 _ => None,
             })
             .collect();
+        // #5373: a walk naming a crew another member's walk already leads is answered "already done" and not started.
+        if let Some(e) = self.engine.as_mut() {
+            let who: Vec<(Id, Id, Id)> = asks
+                .iter()
+                .filter_map(|(id, a)| match self.open.get(id)?.actor {
+                    Actor::Soul(s) => Some((*id, a.body, s)),
+                    _ => None,
+                })
+                .collect();
+            let done = e.crew_walks(self.replica.tree(), &who, |w| b.moving(w), now);
+            asks.retain(|(id, _)| !done.contains(id));
+            for id in &done {
+                self.headings.remove(id);
+            }
+            self.engine_done.extend(done);
+        }
         let mut headings = BTreeMap::new();
         for (id, _) in &asks {
             if let Some(h) = self.headings.remove(id) {
@@ -5991,6 +6148,8 @@ impl Clock {
         self.fire_sky(now);
         // 1. The kinds the release added since the world's header, defined at this start's first tick (#4954).
         self.put_kinds(now);
+        // 1. What the default body is made of, on the world's root, when this start's differs (#5068).
+        self.put_family(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
         at[3] = mark();
@@ -7212,7 +7371,6 @@ pub fn start<S: Storage + 'static>(
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),
         headings: BTreeMap::new(),
-        carry_own: BTreeSet::new(),
         besides_checked: false,
         overdue: BTreeSet::new(),
         away_next: None,
@@ -7271,6 +7429,7 @@ pub fn start<S: Storage + 'static>(
         measures: clock_measures,
         sky,
         define,
+        family_put: false,
         tick_us,
         text,
         put_off: BTreeMap::new(),
@@ -7969,6 +8128,7 @@ fn edit_checker(
                             buildsafe::with_buildings(&mut e, &entries, &world.kinds)
                                 .and_then(|parts| {
                                     buildsafe::stand_as_kinds(&mut e, &entries, &structure, &parts);
+                                    buildsafe::rest_as_kinds(&mut e, &entries, copy.tree(), &parts);
                                     crate::assembly::turned_into_slots(
                                         &mut e,
                                         &entries,

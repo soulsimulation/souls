@@ -21,12 +21,13 @@ import { mkdirSync, writeFileSync, appendFileSync, existsSync, readdirSync } fro
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { naiveFolder, say, PERSON_RULE, contamination, pairingIn, turnSummary, personReply, stopAgentProcesses } from './agent.mjs';
+import { naiveFolder, say, liveSession, PERSON_RULE, contamination, pairingIn, turnSummary, personReply, stopAgentProcesses } from './agent.mjs';
 import { openBrowser, watchConsole, pageState, waitLive, shot } from './page.mjs';
 import { checkStep, arrivalChecks, mine } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
 import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON } from './script.mjs';
+import { seenWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
 const CLEANUP = new Set();
@@ -57,13 +58,23 @@ export async function firstDay(opts) {
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, browser = null, agentDir = null, sessionId = null, soul = null, settings = null;
+  let stack = null, browser = null, agentDir = null, sessionId = null, soul = null, settings = null, archiveMade = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, JSON.stringify(e) + '\n');
+  // From S6's "I approved it." on, one agent process for every later ask (`liveSession`), as a person keeps one session
+  // open; S4's turns each start their own (they need a fresh process and the person's settings between turns).
+  let live = null;
   const turn = async (step, text, extra = {}) => {
     log(`${step}: person says "${text.slice(0, 80)}"`);
-    let child = null; const kill = () => child?.kill('SIGTERM'); CLEANUP.add(kill);
-    const r = await say({ cwd: agentDir, text, sessionId, model, settings, maxSec: extra.maxSec ?? 420, onSpawn: (p) => { child = p; }, onEvent: (e, all) => { transcript({ step, ...e }); return extra.onEvent?.(e, all); } });
-    CLEANUP.delete(kill);
+    const onEvent = (e, all) => { transcript({ step, ...e }); return extra.onEvent?.(e, all); };
+    let r;
+    if (extra.live || live) {
+      if (!live) { live = liveSession({ cwd: agentDir, sessionId, model, settings }); CLEANUP.add(live.close); }
+      r = await live.say(text, { onEvent, maxSec: extra.maxSec ?? 420 });
+    } else {
+      let child = null; const kill = () => child?.kill('SIGTERM'); CLEANUP.add(kill);
+      r = await say({ cwd: agentDir, text, sessionId, model, settings, maxSec: extra.maxSec ?? 420, onSpawn: (p) => { child = p; }, onEvent });
+      CLEANUP.delete(kill);
+    }
     sessionId = r.sessionId ?? sessionId;
     const summary = turnSummary(r);
     rep.turns.push({ step, said: text, summary });
@@ -81,6 +92,24 @@ export async function firstDay(opts) {
     browser = await openBrowser({ out, headed, profile: target.profile ?? null });
     const page = await browser.context.newPage(), con = watchConsole(page);
     const home = target.site ? new URL('/', target.site).href : new URL('/', worldPage).href;
+    // memory M1 (#5481): on the live site, every world the run's account makes is archived at the end, also when the run
+    // stops half way (a signal runs CLEANUP); a world left running holds about 1.9 GB for ever (fd-god-a, 27 Nov)
+    if (target.site) {
+      const keeper = await browser.context.newPage();
+      await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+      // signed out, the account can make no world (the run stops at its sign-in check below)
+      const before = await seenWorlds(keeper).catch((e) => { log(`worlds before the run: ${e.message}`); return null; });
+      if (before) {
+        archiveMade = async () => {
+          CLEANUP.delete(archiveMade); archiveMade = null;
+          await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+          rep.archived = await archiveMadeSince(keeper, before);
+          if (rep.archived.length) log(`archived the worlds this run made: ${JSON.stringify(rep.archived)}`);
+          if (!allArchived(rep.archived)) { rep.aborted ??= 'a world this run made is still running'; log(rep.aborted); }
+        };
+        CLEANUP.add(archiveMade);
+      }
+    }
 
     // S1 home page
     let s = def('S1'), n = con.errors.length, t0 = Date.now();
@@ -237,11 +266,12 @@ export async function firstDay(opts) {
     }
     rep.approvedBy = approvedBy;
     t0 = Date.now();
-    const told = approvedBy ? turn('S6', 'I approved it.') : null;
+    const told = approvedBy ? turn('S6', 'I approved it.', { live: true }) : null;
     let arrived = null, trail = [];
+    const freshSoul = (x) => x.souls.find((y) => !baseline.has(y.id) && (!y.name || y.name.toLowerCase() === SOUL_NAME.toLowerCase())) ?? x.souls.find((y) => !baseline.has(y.id));
     for (; approvedBy && Date.now() - t0 < s.limitSec * 1000; await sleep(1000)) {
       st = await pageState(page); trail.push(st);
-      const fresh = st.souls.find((x) => !baseline.has(x.id) && (!x.name || x.name.toLowerCase() === SOUL_NAME.toLowerCase())) ?? st.souls.find((x) => !baseline.has(x.id));
+      const fresh = freshSoul(st);
       if (fresh && !arrived) { arrived = (Date.now() - t0) / 1000; soul = { id: fresh.id, name: fresh.name }; log(`S6: ${fresh.name} (${fresh.id}) is in the picture after ${arrived} s`); }
       if (soul && arrivalChecks(st, soul).every((c) => c.ok)) break;
     }
@@ -252,6 +282,9 @@ export async function firstDay(opts) {
     s.checks.push({ check: 'approve-on-page-or-link', ok: !!approvedBy && !/directory/.test(approvedBy), detail: approvedBy ?? 'not approved', severity: 'blocker' });
     s.consoleErrors = con.since(n); steps.push(s);
     if (told) await told;
+    // a Soul that came after S6's mark (28 Nov: on a loaded machine the agent started its client at 103 s) fails S6 but
+    // is still the person's Soul: the rest of the day goes on with it instead of skipping every later step
+    if (approvedBy && !soul) { const late = freshSoul(await pageState(page)); if (late) { soul = { id: late.id, name: late.name }; s.notes.push(`${late.name ?? late.id} came after the ${s.limitSec} s mark`); } }
     if (soul && !soul.name) soul.name = mine(await pageState(page), soul)?.name ?? null;
 
     if (soul) {
@@ -287,21 +320,26 @@ export async function firstDay(opts) {
 
       // S7 and the explore phase: one plain ask at a time, watched on the page
       // the picture is settled when the person's Soul has not moved for 3 s and is not walking
+      // and is not aboard a ride (28 Nov: E5 began with the Soul still up in E4's balloon)
+      const riding = (m) => m.activity === 'ride' || /^(aboard|riding)/.test(m.doing ?? '');
       const settled = async (sec) => {
         const t = Date.now(); let prev = null, since = Date.now();
         for (; Date.now() - t < sec * 1000; await sleep(1000)) {
           const m = mine(await pageState(page), soul);
           if (!m?.p) continue;
-          if (prev && (Math.hypot(m.p[0] - prev.p[0], m.p[2] - prev.p[2]) > 0.3 || m.doing === 'walking')) since = Date.now();
+          if (prev && (Math.hypot(m.p[0] - prev.p[0], m.p[2] - prev.p[2]) > 0.3 || m.doing === 'walking' || riding(m))) since = Date.now();
           prev = m;
-          if (Date.now() - since >= 3000 && m.doing !== 'walking') return (Date.now() - t) / 1000;
+          if (Date.now() - since >= 3000 && m.doing !== 'walking' && !riding(m)) return (Date.now() - t) / 1000;
         }
         return null;
       };
+      // a step's own `settleSec` (E4's balloon flies for minutes) holds it and the ask after it
+      let waitBefore = settleSec;
       const ask = async (d) => {
         const sd = { ...d, title: d.title ?? d.ask, shots: [], notes: [] }; n = con.errors.length;
-        const wait = await settled(settleSec);
-        if (wait == null) sd.notes.push(`before this ask the page still showed the previous one playing after ${settleSec} s more`);
+        const stepSettle = d.settleSec ?? settleSec;
+        const wait = await settled(waitBefore);
+        if (wait == null) sd.notes.push(`before this ask the page still showed the previous one playing after ${waitBefore} s more`);
         else if (wait > 5) sd.notes.push(`the page took ${Math.round(wait)} s more to finish showing the previous ask`);
         const before = await pageState(page);
         sd.shots.push(await capture(page, d.id, 'before'));
@@ -313,7 +351,7 @@ export async function firstDay(opts) {
         const trailX = [];
         const minSec = d.watchSec ?? 15;
         for (;;) {
-          await sleep(1000);
+          await sleep(250);   // 28 Nov: looking once a second added up to 1 s to every reaction time
           const x = await pageState(page); trailX.push(x);
           const m = mine(x, soul), elapsed = (Date.now() - t) / 1000;
           const changed = m && last && ((m.p && last.p && Math.hypot(m.p[0] - last.p[0], m.p[2] - last.p[2]) > 0.3) || m.doing !== last.doing || m.activity !== last.activity || m.prop !== last.prop);
@@ -328,7 +366,7 @@ export async function firstDay(opts) {
           }
           last = m ?? last;
           const still = (Date.now() - lastMove) / 1000;
-          if (done && elapsed >= minSec && ((still >= 5 && m?.doing !== 'walking') || Date.now() - done > settleSec * 1000)) break;
+          if (done && elapsed >= minSec && ((still >= 5 && m?.doing !== 'walking' && !(m && riding(m))) || Date.now() - done > stepSettle * 1000)) break;
         }
         await running;
         const lagAfterReply = Math.max(0, (lastMove - done) / 1000);
@@ -338,11 +376,12 @@ export async function firstDay(opts) {
         sd.seconds = reacted != null ? Math.round(reacted * 10) / 10 : 'no visible reaction';
         sd.checks = [...checkStep(d, { before, after, trail: trailX, soul, consoleErrors: con.since(n) }),
           { check: 'reacted-in-time', ok: reacted != null && reacted <= (d.limitSec ?? 15), detail: reacted != null ? `first visible change after ${reacted.toFixed(1)} s` : 'nothing visible changed', severity: 'major' },
-          { check: 'seen-done', ok: !stillGoing && lagAfterReply <= 30, detail: stillGoing ? `the page still showed it moving ${settleSec} s after the agent said it was done` : `the picture settled ${Math.round(lagAfterReply)} s after the agent's reply`, severity: 'major' }];
+          { check: 'seen-done', ok: !stillGoing && lagAfterReply <= 30, detail: stillGoing ? `the page still showed it moving ${stepSettle} s after the agent said it was done` : `the picture settled ${Math.round(lagAfterReply)} s after the agent's reply`, severity: 'major' }];
         sd.consoleErrors = con.since(n);
         sd.agentSaid = rep.turns.at(-1)?.summary.final.slice(0, 400);
         writeFileSync(join(out, 'state', `${d.id}.json`), JSON.stringify({ before, after, trail: trailX.map((x) => ({ at: x.at, me: mine(x, soul), speech: x.speech.filter((w) => w.soul === soul.id), live: x.live, chip: x.chip, ticks: x.ticks })) }));
         steps.push(sd);
+        waitBefore = stepSettle;
       };
       for (const id of ['S7a', 'S7b', 'S7c']) await ask(def(id));
 
@@ -375,12 +414,19 @@ export async function firstDay(opts) {
     rep.videos.push(await page.video()?.path());
     return finish();
   } finally {
+    live?.close();
+    await archiveNow();
     await browser?.close().catch(() => {});
     if (agentDir) log(`stopped ${stopAgentProcesses(agentDir)} agent process(es)`);
     await stack?.stop();
   }
 
+  async function archiveNow() {
+    await archiveMade?.().catch((e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; log(rep.aborted); });
+  }
+
   async function finish() {
+    await archiveNow();
     rep.endedAt = new Date().toISOString();
     rep.soul = soul;
     const toJudge = steps.filter((x) => x.judged !== false && !x.skipped && x.shots?.length);

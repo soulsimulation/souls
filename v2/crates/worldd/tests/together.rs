@@ -2249,6 +2249,34 @@ fn trial_a_far_member_is_refused_a_dance_until_it_walks_over() {
     run.stop();
 }
 
+/// #5372: anyone near joins an open activity at `any`, or naming no place at all; one farther than twice its role's
+/// `within` of the opener (2.6 m here, the role 1 m) is refused `together.too-far` and joins nothing.
+#[test]
+fn t2_a_join_at_any_is_taken_from_near_and_refused_from_far() {
+    let run = serve("join-any");
+    let mut c: Vec<Client> = (1..=3).map(|n| run.client(n)).collect();
+    let kind = [(1, Value::Text(name(&full(DANCE_NEAR))))];
+    let open = run.created(
+        &c[0]
+            .act("activity:propose", Some(ground()), &kind)
+            .expect("proposed"),
+    );
+    c[0].act(
+        "activity:join",
+        Some(open),
+        &[(1, Value::Text(name("souls:any")))],
+    )
+    .expect("the opener joins");
+    let r = c[2]
+        .act("activity:join", Some(open), &[])
+        .expect_err("2.6 m off");
+    println!("t2: from 2.6 m: {r}");
+    assert!(r.contains("together.too-far"), "{r}");
+    c[1].act("activity:join", Some(open), &[])
+        .expect("from 0.6 m, naming no place");
+    run.stop();
+}
+
 /// Trial of 25 Nov: partners in a paired activity faced different ways. Two who begin an activity of two whose roles
 /// say nowhere to stand (a conversation, a handshake here) turn to face each other: Soul 1 faces Soul 2, 0.6 m west
 /// of it, and Soul 2 faces Soul 1.

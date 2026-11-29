@@ -322,9 +322,20 @@ fn onto(frame: [i64; 4], p: [i64; 3]) -> R<[i64; 4]> {
     ])
 }
 
-/// Each entry's state fields a captured look seeds (#4784): `(name, n, type, max)` for its bool and int fields
-/// numbered in the entries' block (28 up: below it the import's own fields share numbers), keyed by the kind.
-type StateDefs = BTreeMap<String, Vec<(String, u64, String, Option<i64>)>>;
+/// Each entry's state fields a captured look seeds (#4784): `(name, n, type, max, values, default)` for its bool, int
+/// and enum fields numbered in the entries' block (28 up: below it the import's own fields share numbers), keyed by the
+/// kind; an enum's listed values and its default (P4b).
+type StateDefs = BTreeMap<
+    String,
+    Vec<(
+        String,
+        u64,
+        String,
+        Option<i64>,
+        Vec<String>,
+        Option<String>,
+    )>,
+>;
 fn entry_states(entries: &[(String, String)]) -> StateDefs {
     use replica::rules::json::Value as J;
     let mut out = StateDefs::new();
@@ -347,8 +358,18 @@ fn entry_states(entries: &[(String, String)]) -> StateDefs {
                 let ty = f
                     .get("type")
                     .and_then(J::str)
-                    .filter(|t| matches!(*t, "bool" | "int"))?;
-                Some((name.clone(), n, ty.to_owned(), int(f.get("max"))))
+                    .filter(|t| matches!(*t, "bool" | "int" | "enum"))?;
+                let values = f.get("values").and_then(J::arr).unwrap_or(&[]);
+                let values = values.iter().filter_map(J::str).map(str::to_owned);
+                let default = f.get("default").and_then(J::str).map(str::to_owned);
+                Some((
+                    name.clone(),
+                    n,
+                    ty.to_owned(),
+                    int(f.get("max")),
+                    values.collect(),
+                    default,
+                ))
             })
             .collect::<Vec<_>>();
         if !defs.is_empty() {
@@ -360,8 +381,16 @@ fn entry_states(entries: &[(String, String)]) -> StateDefs {
 
 /// A captured state value (today's entity state over its def's defaults: the facts' `state`) as the entry's field of
 /// that meaning: the same name; a burning or running bool by either name (`on`, `lit`); a lamp's `level` from `on`
-/// (on is the entry's top level, off 0). None when the capture says nothing of it.
-fn captured(state: &Json, name: &str, ty: &str, max: Option<i64>) -> Option<Value> {
+/// (on is the entry's top level, off 0); an enum's value when the entry lists it, as a name in the kind's namespace `ns`
+/// (`eden:second`), as a form's `set` stores it. None when the capture says nothing of it, or nothing the entry lists.
+fn captured(
+    state: &Json,
+    name: &str,
+    ty: &str,
+    max: Option<i64>,
+    values: &[String],
+    ns: &str,
+) -> Option<Value> {
     const POWER: [&str; 4] = ["on", "lit", "playing", "running"];
     let same = state.get(name);
     let power = || POWER.iter().find_map(|k| state.get(k).and_then(Json::bool));
@@ -375,8 +404,17 @@ fn captured(state: &Json, name: &str, ty: &str, max: Option<i64>) -> Option<Valu
             None if name == "level" => power().map(|on| i(if on { max.unwrap_or(1) } else { 0 })),
             None => None,
         },
+        "enum" => same
+            .and_then(Json::str)
+            .filter(|v| values.iter().any(|x| x == v))
+            .and_then(|v| enum_value(ns, v)),
         _ => None,
     }
+}
+
+/// An enum field's value `v` as the log holds it: a name in the kind's namespace `ns` (`eden:second`).
+fn enum_value(ns: &str, v: &str) -> Option<Value> {
+    Name::new(&format!("{ns}:{v}")).map(Value::Text)
 }
 
 /// Each entry's points (`points.*.at_mm`, its thing's frame), keyed by the kind the entry is for.
@@ -1398,10 +1436,19 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             fields.insert(F_PARAMS, Value::Bytes(p.as_bytes().to_vec()));
         }
         // #4784: the world starts as today's page drew it (a lamp captured on is on, a fire burning is lit): each state
-        // field its entry has, from the captured state, where it says something of it
-        if let (Some(st), Some(defs)) = (t.get("state"), states.get(entry_name(&kind, &fields))) {
-            for (name, n, ty, max) in defs {
-                if let Some(v) = captured(st, name, ty, *max) {
+        // field its entry has, from the captured state, where it says something of it; an enum field it does not give
+        // starts at the entry's default (P4b), so a game's turn is held from the first move
+        if let Some((entry, defs)) = states.get_key_value(entry_name(&kind, &fields)) {
+            let ns = entry.split_once(':').map_or("souls", |(ns, _)| ns);
+            for (name, n, ty, max, values, default) in defs {
+                let given = t
+                    .get("state")
+                    .and_then(|st| captured(st, name, ty, *max, values, ns));
+                let v = given.or_else(|| match (ty.as_str(), default) {
+                    ("enum", Some(d)) => enum_value(ns, d),
+                    _ => None,
+                });
+                if let Some(v) = v {
                     fields.entry(*n).or_insert(v);
                 }
             }
@@ -2712,7 +2759,7 @@ mod captured_state {
             let j = json::parse(capture).unwrap();
             st[kind]
                 .iter()
-                .map(|(n, f, t, max)| (*f, captured(&j, n, t, *max)))
+                .map(|(n, f, t, max, values, _)| (*f, captured(&j, n, t, *max, values, "eden")))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -2734,6 +2781,43 @@ mod captured_state {
         assert_eq!(
             seed("eden:floor_lamp", r#"{"broken":false}"#),
             vec![(28, None)]
+        );
+    }
+
+    /// P4b: an enum field's captured value is kept as a name in the kind's namespace, as a form's `set` writes it, when
+    /// the entry lists it; any other value says nothing (the default is seeded at the placing, `load_with`).
+    #[test]
+    fn an_enum_capture_is_kept_as_a_name_when_the_entry_lists_it() {
+        let entries = [(
+            "x".to_owned(),
+            r#"{"kind":"eden:board","state":{"remaining":{"n":28,"type":"int"},"turn":{"n":29,"type":"enum","values":["first","second"],"default":"first"}}}"#.to_owned(),
+        )];
+        let st = entry_states(&entries);
+        let turn = st["eden:board"].iter().find(|d| d.0 == "turn").unwrap();
+        assert_eq!(
+            (turn.1, turn.4.clone(), turn.5.clone()),
+            (
+                29,
+                vec!["first".to_owned(), "second".to_owned()],
+                Some("first".to_owned())
+            )
+        );
+        let seed = |capture: &str| {
+            let j = json::parse(capture).unwrap();
+            st["eden:board"]
+                .iter()
+                .map(|(n, f, t, max, values, _)| (*f, captured(&j, n, t, *max, values, "eden")))
+                .collect::<Vec<_>>()
+        };
+        let second = Value::Text(Name::new("eden:second").unwrap());
+        assert_eq!(
+            seed(r#"{"remaining":7,"turn":"second"}"#),
+            vec![(28, Some(i(7))), (29, Some(second))]
+        );
+        assert_eq!(
+            seed(r#"{"remaining":7,"turn":"third"}"#),
+            vec![(28, Some(i(7))), (29, None)],
+            "a value the entry does not list is dropped"
         );
     }
 }

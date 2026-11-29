@@ -256,6 +256,36 @@ impl World {
         self.mint.mint().expect("an id")
     }
 
+    /// #5374: what each empty slot of the site waits on ([`Structure::waits`]), by slot name, a part joining the
+    /// seated parts of the kinds it rests on (a put's default joins).
+    pub(super) fn waits(&self) -> BTreeMap<String, Vec<String>> {
+        let tree = self.live.tree();
+        let th = tree.handle(self.site).expect("the site");
+        let joins = |pk: &str, _: u64| -> Vec<Id> {
+            tree.children(th)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|h| tree.node(*h))
+                .filter(|n| n.slot().is_some() && self.s.structure.rests_on(pk, n.kind().as_str()))
+                .map(|n| n.id())
+                .collect()
+        };
+        let name = |k: u64| {
+            self.s
+                .slots
+                .iter()
+                .find(|(_, v)| **v == k)
+                .map_or_else(|| k.to_string(), |(s, _)| s.clone())
+        };
+        self.s
+            .structure
+            .waits(tree, self.site, &joins)
+            .expect("a bay")
+            .into_iter()
+            .map(|(k, v)| (name(k), v.into_iter().map(name).collect()))
+            .collect()
+    }
+
     /// Commits `changes` through the rule (`write_guarded`); a refusal changes nothing.
     pub(super) fn write(&mut self, node: Id, changes: Vec<Change>) -> Result<(), (String, String)> {
         self.write_all(vec![(node, changes)])

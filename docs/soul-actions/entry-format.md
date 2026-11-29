@@ -109,9 +109,15 @@ its last row off the link has it.
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
 (`support.none`). The rows are in the kind's hash (section 7's keys 4 to 6).
 
-A how-to is read by the agent's client from its copy of the entry (`how "<words>"`): the steps become acts on the nearest real
-thing of this kind, at most six, each checked with `can`. A form that starts a timer is a wait, and the client continues the
-chain with a wake entry of its own; the world never waits for a time or a condition.
+`howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. The served v2 client has no
+`how` command and does not automatically execute these chains or create waits and wakes from them. Agents use `look`
+or `find <words>` to discover actual things, then `inspect <id>` for their current offers, argument descriptions and
+act strings. Send a chosen offer with `act <offered-act> [<argument-id> ...] --wait`, or use
+`object <id> <offer> [<name>=<value> ...]`. For a composition, choose the participants and arguments and execute each
+step explicitly, checking its receipt before dependent work; if `--wait` reports it still running, use the reported
+sequence with `receipt <sequence>`. Declaring a recipe does not make its full text or chain visible in these replies.
+`can` is an advisory local check: `unknown` means it cannot decide locally, not that the world refused the act.
+The chosen act's authoritative receipt or refusal determines what actually happened.
 
 Not defined yet, and refused with the name of the task that adds it: `reactions` (SA-F15, section 12).
 
@@ -146,6 +152,10 @@ never turned back for it; past that the raise stops held where it stands: `souls
 (`souls:lower` why `souls:lower-asked`). Another slot named is refused `raise.not-at-slot`, a holder out of reach
 `part.grip-out-of-reach`; a leave is refused `raise.under-way` until it is seated or laid down; a world started again
 lays it down (`souls:world-restarted`), as any raise part way. A put's set-in waits the same 30 s, then is refused.
+A part raised about its foot cannot stand loose: a creator's place of one on a surface, not into a slot and with a turn
+about the vertical (or none), lies as a crew's set-down leaves it (`Load::resting`; worldd's `buildsafe::rest_as_kinds`,
+E203): its middle over the place's point, its lowest side at that point's height, its front face up, its top along the
+turn's +x. A place into a slot stands as the slot says; a place whose turn already lies or leans is kept as stated.
 
 Carried together (Engine v2 B9, 0.135 C2), a load is what its entry states: its longest side is carried lengthways, its
 width is the larger of its other two sides, its two outermost `grip` points along its length are where its two carriers
@@ -214,12 +224,15 @@ standing reach above its feet. No carrier is exempt, at any step:
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
   carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
   (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
-  then on and another carrier holds it to the end (`part.feed-unborne`, `part.feed-unheld`). A part held across its
+  then on and another carrier holds it to the end (`part.feed-unborne`, `part.feed-unheld`). Once it lets go, the
+  world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
+  that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
+  is no time). A part held across its
   slot's line is not swung in (`part.feed-turned`), and a feed slides at most the part's length and 1 m. A put that
   can be neither set in nor fed keeps the straight set-in's name; its detail starts with where it would work, then why
   not from here: `it would be fed with the crew's node at x=<mm> z=<mm> mm, its crew's front|back toward its slot`.
-  A fed set-in that is stopped goes back the way it came, and the carrier who let go takes its hold again once it
-  reaches it from where it stands (one who walked off does not, and the carry breaks off where the part comes back).
+  A fed set-in that is stopped goes back the way it came; the carrier who let go steps back onto the line as the
+  part comes back, and takes its hold again once it reaches it from where it stands (one who walked off does not, and the carry breaks off where the part comes back).
   The feed is not limited to joists: any part that rests on others (a sheet, a beam) is fed the same way wherever
   both legs are clear and the support rule holds, from up to its length and 1 m off in any direction. A part that
   needs someone on the far side to receive it is refused by the same rules (nobody behind it holds it to the end).
