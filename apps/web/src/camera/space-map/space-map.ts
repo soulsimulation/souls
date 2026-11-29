@@ -28,6 +28,8 @@
 //   pathClear(points, radius)        whether a body of `radius` passes along the polyline `points` (flat x, y, z …)
 //   groundAt(x, z)                   the ground height there
 //
+// The view rose (C14) is in rose.ts: per spot and compass direction, room for a camera, background depth, skyline.
+//
 // Known limits: one span per cell, so a table under a lamp reads as one block from the table's foot to the lamp's top,
 // and arches and bridges only roughly (§4.3). Roofs are estimated from their rooms (the stream publishes no roof).
 
@@ -107,6 +109,8 @@ export class SpaceMap {
    *  radius (blockedNear). */
   private readonly arg = new Float64Array(9);
   private lastKey = -1; private last: Tile | undefined = undefined;
+  /** Called with each update after it is applied (the view roses drop what an edit can change, rose.ts). */
+  readonly watchers: ((u: TileUpdate) => void)[] = [];
 
   /** The tile at (tx, tz), or undefined. */
   tileAt(tx: number, tz: number): Tile | undefined {
@@ -122,6 +126,7 @@ export class SpaceMap {
     for (const t of u.tiles) this.tiles.set(tileKey(t.tx, t.tz), t);
     if (u.rooms) this.rooms = u.rooms;
     if (u.terrain !== undefined) this.terrain = u.terrain;
+    for (const w of this.watchers) w(u);
   }
 
   /** Bytes held by the tiles, the room table and the terrain copy. */
