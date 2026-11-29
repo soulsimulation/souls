@@ -41,13 +41,18 @@ function expectedAbort(event, report, base) {
   if (url.origin !== new URL(base).origin || url.search || url.hash) return false;
   return event.inFlightAtDriverNavigation === true || report.network.some(e => e.url === event.url && expectedHttp(e, report, base));
 }
-const expectedNetwork = (event, report, base) => expectedHttp(event, report, base) || expectedAbort(event, report, base);
+// A request that fails, or a server error, at the owned origin while the driver's declared world restart is under way
+// (from its request until the page has reconnected) is that restart's, and is recorded with its step.
+function expectedDuringRestart(event, base) {
+  return !!event.duringRestart && (event.kind === 'requestfailed' || event.kind === 'http' && event.status >= 500) && new URL(event.url).origin === new URL(base).origin;
+}
+const expectedNetwork = (event, report, base) => expectedHttp(event, report, base) || expectedAbort(event, report, base) || expectedDuringRestart(event, base);
 function expectedResourceError(event, report, base) {
   if (event.kind !== 'error' || event.text !== 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)' || !event.location?.url) return false;
   return report.network.some(response => response.status === 503 && response.url === event.location.url && expectedHttp(response, report, base));
 }
 function unexpectedConsole(report, base) {
-  return report.console.some(event => event.kind === 'pageerror' || (event.kind === 'error' && !expectedResourceError(event, report, base)));
+  return report.console.some(event => event.kind === 'pageerror' || (event.kind === 'error' && !event.duringRestart && !expectedResourceError(event, report, base)));
 }
 async function bounded(work, signal, ms, phase, onTimeout) {
   let timer, abort;
@@ -102,6 +107,20 @@ function verifyRecords(state) {
     const report = json(moved(state, attempt.report, i));
     for (const e of report.evidence) requireThat(digest(readFileSync(moved(state, e.file, i))) === e.hash, 'evidence-changed');
   }
+}
+/** run.sh's restart (its SIGUSR1): worldd stopped and started again on its folder and socket, every other program left
+ *  running. Resolves on run.sh's `restarted worldd`; rejects on its `restart-failed`, its end, the timeout or an abort. */
+export function restartRunShWorld(child, { timeoutMs = 60000, signal } = {}) {
+  requireThat(child?.pid && child.stdout && (child.spawnargs ?? []).some(a => String(a).endsWith('v2/tools/dev/run.sh')), 'restart-unavailable');
+  return new Promise((ok, no) => {
+    let text = '';
+    const done = error => { clearTimeout(timer); child.stdout.off('data', data); child.off('exit', exit); signal?.removeEventListener('abort', abort); error ? no(error) : ok(); };
+    const data = bytes => { text += bytes; const failed = /^restart-failed (.*)$/m.exec(text); if (failed) done(new Error(failed[1])); else if (/^restarted worldd$/m.test(text)) done(); };
+    const exit = () => done(new Error('run.sh ended')), abort = () => done(signal.reason);
+    const timer = setTimeout(() => done(new Error(`no answer in ${timeoutMs} ms`)), timeoutMs);
+    child.stdout.on('data', data); child.once('exit', exit); signal?.addEventListener('abort', abort, { once: true });
+    process.kill(child.pid, 'SIGUSR1');
+  });
 }
 export async function stopOwnedChild(child, { processGroup = false } = {}) {
   if (processGroup && child?.pid) {
@@ -163,7 +182,7 @@ async function openBrowser(o, paths, base) {
 
 const production = { source, changed: (root, from, to) => git(root, 'diff', '--name-only', from, to).split('\n'),
   lineChanged: (root, from, to, path, line) => [...git(root, 'diff', '--unified=0', from, to, '--', path).matchAll(/^@@ .*\+(\d+)(?:,(\d+))? @@/gm)].some(m => line >= Number(m[1]) && line < Number(m[1]) + Number(m[2] ?? 1)),
-  boot: o => o.kind === 'native-page' ? startNativePageFixture(o) : o.kind === 'v2-bodies' ? startV2BodyFixture(o) : o.kind === 'v2-account' ? startV2AccountFixture(o) : (requireThat(o.kind === undefined, 'unknown-fixture-kind'), startWorld(o)), browser: openBrowser, stop: stopOwnedChild, portFree, now: () => Date.now(), test: false };
+  boot: o => o.kind === 'native-page' ? startNativePageFixture(o) : o.kind === 'v2-bodies' ? startV2BodyFixture(o) : o.kind === 'v2-account' ? startV2AccountFixture(o) : (requireThat(o.kind === undefined, 'unknown-fixture-kind'), startWorld(o)), browser: openBrowser, stop: stopOwnedChild, restart: restartRunShWorld, portFree, now: () => Date.now(), test: false };
 
 /** The journey's cap, and its video's: 90 s, or 600 s for a survey cycle (an id starting `survey-`), which records where
  * a long build stands rather than passing or failing one step. 600 s: the bay's lower build through its joists is one
@@ -182,7 +201,7 @@ async function run(o, d) {
   requireThat(o.world?.kind === undefined || (o.world.kind === 'v2-account' || o.world.kind === 'v2-bodies' || o.world.kind === 'native-page'), 'unknown-fixture-kind');
   requireThat(o.owner?.trim() && o.cycle?.id && o.cycle.plan?.length && o.ledger, 'plan-and-agent-identity-required');
   requireThat(!('url' in o) && !('runDir' in o) && !('dataDir' in o) && !('profileDir' in o), 'existing-resource-override');
-  for (const [value, max] of [[o.phaseTimeoutMs ?? 30000, 30000], [o.cleanupTimeoutMs ?? 8000, 8000], [o.journeyTimeoutMs ?? 90000, journeyCap(o)], [o.navigationTimeoutMs ?? 30000, 30000], [o.world?.timeoutMs ?? 180000, 180000]]) requireThat(Number.isSafeInteger(value) && value > 0 && value <= max, 'timeout-out-of-bounds');
+  for (const [value, max] of [[o.phaseTimeoutMs ?? 30000, 30000], [o.cleanupTimeoutMs ?? 8000, 8000], [o.journeyTimeoutMs ?? 90000, journeyCap(o)], [o.navigationTimeoutMs ?? 30000, 30000], [o.restartTimeoutMs ?? 60000, 60000], [o.world?.timeoutMs ?? 180000, 180000]]) requireThat(Number.isSafeInteger(value) && value > 0 && value <= max, 'timeout-out-of-bounds');
   if (o.world.kind === 'v2-bodies') requireThat((o.world.timeoutMs ?? 30000) <= 30000, 'body-boot-timeout-out-of-bounds');
   if (!d.test) requireThat(!o.journey && o.driver?.root && o.driver?.path, 'committed-driver-required');
   const ledger = resolve(o.ledger), toolRoot = resolve(o.toolRoot ?? TOOL_ROOT), lock = ledger + '.lock';
@@ -195,7 +214,7 @@ async function run(o, d) {
   const children = [], transients = new Set(), processGroups = new Set();
   const native = o.world.kind === 'v2-account' || o.world.kind === 'v2-bodies' || o.world.kind === 'native-page';
   const healthy = () => children.every(c => transients.has(c) ? c.signalCode === null && (c.exitCode === null || c.exitCode === 0) : c.exitCode === null && c.signalCode === null);
-  let state, report, paths, browser, child, childError, worldDeath, observationStop, closing = false, cleanupFailed = false, finalized = false, timedOut = false, browserCleanupStarted = false;
+  let state, report, paths, browser, child, childError, worldDeath, observationStop, restarting = null, closing = false, cleanupFailed = false, finalized = false, timedOut = false, browserCleanupStarted = false;
   const controller = new AbortController(), onAbort = () => controller.abort(o.signal?.reason ?? new Error('proof.interrupted'));
   const timeout = error => { timedOut = true; controller.abort(error); };
   const onSignal = () => controller.abort(new Error('proof.interrupted'));
@@ -311,7 +330,8 @@ async function run(o, d) {
         requireThat(!children.includes(c) && (native || !child), 'multiple-world-children');
         requireThat(!mode.transient || (o.world.kind === 'v2-bodies' || o.world.kind === 'native-page'), 'transient-fixture-kind');
         children.push(c); if (mode.processGroup) processGroups.add(c); if (mode.transient) transients.add(c); else child ??= c;
-        const died = e => { if (!closing) { worldDeath = e; controller.abort(e); } };
+        // a world that ends while a declared restart is under way (or after one failed) ends the run by the restart's name
+        const died = e => { if (!closing) { worldDeath = restarting ? Object.assign(new Error(`proof.world-restart-failed: ${restarting.step}: ${String(e?.message ?? e)}`), { assertion: 'proof.world-restart-failed' }) : e; controller.abort(worldDeath); } };
         c.once('error', e => { childError = e; died(e); }); c.once('exit', () => { if (!transients.has(c) || c.signalCode !== null || c.exitCode !== 0) died(new Error('proof.owned-world-exited')); }); } });
     requireThat(child && world.child === child && healthy() && !childError, 'boot-not-owned');
     if (o.world.kind === 'v2-account') requireThat(world.children?.length === 4 && world.children.every((c, i) => children[i] === c), 'fixture-children-mismatch');
@@ -358,18 +378,34 @@ async function run(o, d) {
     report.browserStarted = true; markObservation();
     report.browserProvenance = browser.provenance ?? null;
     const page = browser.page;
-    page.on('console', m => report.console.push({ kind: m.type(), text: m.text(), location: m.location?.() ?? null }));
-    page.on('pageerror', e => report.console.push({ kind: 'pageerror', text: String(e) }));
+    const during = () => restarting ? { duringRestart: restarting.step } : {};
+    page.on('console', m => report.console.push({ kind: m.type(), text: m.text(), location: m.location?.() ?? null, ...during() }));
+    page.on('pageerror', e => report.console.push({ kind: 'pageerror', text: String(e), ...during() }));
     const navigation = { epoch: 0 }, requested = new WeakMap();
     page.on('request', request => requested.set(request, navigation.epoch));
     page.on('requestfailed', request => { const at = requested.get(request);
-      report.network.push({ kind: 'requestfailed', method: request.method(), url: request.url(), error: request.failure()?.errorText ?? 'unknown', inFlightAtDriverNavigation: at !== undefined && navigation.epoch > at }); });
-    page.on('response', response => { if (response.status() >= 400) report.network.push({ kind: 'http', status: response.status(), url: response.url() }); });
+      report.network.push({ kind: 'requestfailed', method: request.method(), url: request.url(), error: request.failure()?.errorText ?? 'unknown', inFlightAtDriverNavigation: at !== undefined && navigation.epoch > at, ...during() }); });
+    page.on('response', response => { if (response.status() >= 400) report.network.push({ kind: 'http', status: response.status(), url: response.url(), ...during() }); });
     observationStop = await bounded(() => driver.beforeNavigation?.({ page, base: world.base, paths, signal: controller.signal }), controller.signal, o.phaseTimeoutMs ?? 30000, 'before-navigation', timeout);
     await bounded(() => page.goto((o.world.kind === 'v2-bodies' || o.world.kind === 'native-page') ? world.viewer : o.world.kind === 'v2-account' ? new URL('/src/account/', world.base).href : world.base + '?dev=1', { waitUntil: 'domcontentloaded', timeout: o.navigationTimeoutMs ?? 30000 }), controller.signal, o.navigationTimeoutMs ?? 30000, 'navigation', timeout);
     // From here on, a goto or reload is the driver's: requests in flight when one starts may be aborted by it.
     for (const name of ['goto', 'reload']) if (typeof page[name] === 'function') { const call = page[name].bind(page); page[name] = (...args) => { navigation.epoch++; return call(...args); }; }
     await bounded(() => driver.default({ page, base: world.base, paths, signal: controller.signal, fixture, arm: slot.arm, repeat: slot.repeat,
+      // A survey step: the world server stopped and started again on the same data, the page left open; `reconnected`
+      // is the driver's wait for the page to draw the world again. Recorded in the report's `restarts`; a restart or a
+      // reconnect that fails ends the run by its name.
+      async restartWorld(step, { reconnected } = {}) {
+        requireThat(o.world.kind === 'native-page' && typeof step === 'string' && step.trim() && typeof reconnected === 'function' && !restarting, 'restart-invalid');
+        const entry = { step, requestedAt: new Date(d.now()).toISOString(), ok: false }, started = d.now(); (report.restarts ??= []).push(entry); restarting = entry;
+        let name = 'proof.world-restart-failed';
+        try {
+          await d.restart(child, { timeoutMs: o.restartTimeoutMs ?? 60000, signal: controller.signal });
+          entry.restartedAt = new Date(d.now()).toISOString(); entry.restartMs = d.now() - started; name = 'proof.page-reconnect-failed';
+          await bounded(reconnected, controller.signal, o.phaseTimeoutMs ?? 30000, 'page-reconnect');
+          entry.reconnectedAt = new Date(d.now()).toISOString(); entry.ok = true; restarting = null;
+          return { ...entry };
+        } catch (error) { entry.error = String(error?.message ?? error); throw Object.assign(new Error(`${name}: ${step}: ${entry.error}`), { assertion: name }); }
+      },
       expectHttp(path, status, reason) { requireThat(native && path.startsWith('/') && Number.isSafeInteger(status) && status >= 400 && reason?.trim(), 'expected-http-invalid'); report.expectedHttp.push({ path, status, reason }); },
       check(key, ok, detail = '') { report.assertions.push({ key, ok: !!ok, detail }); if (!ok) throw Object.assign(new Error(detail || key), { assertion: key }); } }), controller.signal, o.journeyTimeoutMs ?? 90000, 'journey', timeout);
     requireThat(report.assertions.length && report.assertions.every(a => a.ok), 'no-passing-assertions');
