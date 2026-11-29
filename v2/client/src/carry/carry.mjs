@@ -45,6 +45,9 @@ const ID = /^[0-9a-f]{32}-\d+$/;
 const M = 1_000_000;
 /** sim::activity::carry::REACH: a carrier stands this far beyond its grip, µm. */
 export const REACH = 350_000;
+/** sim::activity::carry::END_CLEAR: an end carrier of a low load stands at least this far beyond its end, µm: a body's
+ * radius (0.28 m) and the clearance kept beyond it (0.06 m), so its whole footprint is off the load (E202). */
+export const END_CLEAR = 340_000;
 /** sim::activity::carry::SIDE_REACH: a side carrier stands this far off its load's side, µm (#5067: room to stand on
  * when the part is seated beside it). */
 export const SIDE_REACH = 450_000;
@@ -95,13 +98,19 @@ export function carryEntryOf(kinds) {
   return Object.entries(kinds ?? {}).find(([, e]) => e?.roles?.front && e.roles.back && Object.values(e.slots ?? {}).some((s) => s?.admits === 'thing')) ?? null;
 }
 
+/** The name the world serves the crew's activity by (its `souls-activities/1` record); worked out from its entry only
+ *  for a world serving none. `carry`: `carryEntryOf`'s [kind, entry]. */
+export function crewPin(carry, served) {
+  return served?.activities?.find((a) => a?.kind === carry[0] && typeof a.name === 'string')?.name ?? activityPin(...carry);
+}
+
 /** Whether a row's kind is a carry's activity (its plain name `<carry entry>_activity`). */
 export const isCrew = (kind) => /(^|:)carry_activity$/.test(String(kind ?? '').split('@')[0]);
 
 /**
  * A load as `sim::activity::carry::Load::of` reads its entry: its long axis (the longest side), its middle above its
- * origin, and where its back and front carriers stand along that axis from its middle (µm, REACH beyond its outermost
- * grips). Null when the entry states no bounds or fewer than two grips apart.
+ * origin, and where its back and front carriers stand along that axis from its middle (µm, `reach` beyond its
+ * outermost grips, each end by itself). Null when the entry states no bounds or fewer than two grips apart.
  */
 export function loadOf(entry) {
   const b = entry?.geometry?.bounds_mm;
@@ -121,12 +130,13 @@ export function loadOf(entry) {
   // grips::assign: a frame's post, a bent's); and whether it is a part crews seat (it has joints)
   const hold = b[wide] * 500;
   const joins = Object.values(entry.points ?? {}).some((p) => p?.role === 'joint');
-  // how far beyond its end grip an end carrier stands (sim's Load::reach): REACH for a load that blocks a walker where
-  // it is set down; for one too low to (220 mm or less as it lies), as near as 0.25 m, never nearer than 75 mm beyond
-  // the load's end
-  const up = (axis === 1 ? b[2] : b[1]) * 1000, over = b[axis] * 500 - Math.max(-along[0], along.at(-1));
-  const reach = up > 0 && up <= 220_000 ? Math.min(Math.max(over + 75_000, 250_000), REACH) : REACH;
-  return { axis, long, halfLength: b[axis] * 500, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach, along.at(-1) + reach] };
+  // how far beyond its end grip each end carrier stands, the back's then the front's (sim's Load::reach, E202: each end
+  // by itself): REACH for a load that blocks a walker where it is set down; for one too low to (220 mm or less as it
+  // lies), as near as 0.25 m, never nearer than END_CLEAR beyond that end of the load, so no part of the body is on it
+  const up = (axis === 1 ? b[2] : b[1]) * 1000, half = b[axis] * 500;
+  const low = up > 0 && up <= 220_000, end = (over) => (low ? Math.max(over + END_CLEAR, 250_000) : REACH);
+  const reach = [end(half + along[0]), end(half - along.at(-1))];
+  return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]] };
 }
 
 /** `v` turned by the quaternion `q` ([w, x, y, z], any scale), as the copy's poses hold it. */
@@ -407,10 +417,23 @@ function intentsOf(req, ctx) {
       if (!to.length || to.length > 5 || !to.every(id) || (req.on !== undefined && !id(req.on))) return usage;
       const carry = carryEntryOf(kinds);
       if (!carry) return no('carry-kind-unknown', 'no carry entry among the kinds this machine holds (`kinds/`)');
-      // The name the world serves the crew's activity by; worked out from its entry only for a world serving none.
-      const pin = ctx.served?.activities?.find((a) => a?.kind === carry[0] && typeof a.name === 'string')?.name ?? activityPin(...carry);
       const front = `${carry[0].split(':')[0]}:front`;
-      return [{ verb: 'activity:offer', target: req.on ?? ground, params: { 1: pin, 2: front, 3: to } }];
+      return [{ verb: 'activity:offer', target: req.on ?? ground, params: { 1: crewPin(carry, ctx.served), 2: front, 3: to } }];
+    }
+    // #5375 (T5 of #5269): `carry open <load> --to <bay> <slot>`'s second step, a crew proposed on the open ground with
+    // nobody asked: anyone near joins it at a place (`join <crew>`). Its opener joins it at the front, then names its
+    // goal (`goal`). A crew under the part would be a hold crew, so it goes on the ground, as an offer's does.
+    case 'open': {
+      const carry = carryEntryOf(kinds);
+      if (!carry) return no('carry-kind-unknown', 'no carry entry among the kinds this machine holds (`kinds/`)');
+      return [{ verb: 'activity:propose', target: ground, params: { 1: crewPin(carry, ctx.served) } }];
+    }
+    // #5373's goal, from the crew's opener: the bay and its slot's number (field 148 on the crew's node).
+    case 'goal': {
+      if (!id(req.crew) || !id(req.into)) return usage;
+      const at = placeOf(req.into), s = at && slotPoint(at, kinds[kindOf(req.into)], req.slot);
+      if (!s) return no('part-slot-unknown', `${req.into} has no slot ${req.slot ?? '(none named)'} in its entry here`);
+      return [{ verb: 'carry:goal', target: req.crew, params: { 1: req.into, 2: s.n } }];
     }
     case 'accept': case 'decline': case 'leave':
       return id(req.crew) ? [{ verb: `activity:${req.do}`, target: req.crew }] : usage;
@@ -569,7 +592,8 @@ export async function putFromAdmitted(answer, req, ask) {
   if (!at) return answer;
   const held = crewHolds(await ask({ op: 'carry', do: 'list' }), req.crew);
   const walked = await ask({ op: 'carry', do: 'to', crew: req.crew, where: `${at[0]},${at[1]}` });
-  if (walked?.ok !== true) return answer;
+  // #5375: a walk there that is refused moves nothing: the crew is as it was, and the answer says so.
+  if (walked?.ok !== true) return { ...answer, retried: `could not move to ${at[0]},${at[1]} (${walked?.code ?? 'no answer'}): nothing moved; ${held === false ? 'set down' : 'still holding'} as before` };
   const again = await ask(req);
   if (again?.ok === true) return { ...again, moved: PUT_MOVED, from: at };
   let state = 'still holding';
@@ -778,20 +802,28 @@ export function workLines({ crews, rows, mine, offers, nameOf, metres, needs, ne
 }
 
 /** What a step's answer says to do next, plainly (the `next` of `carry` and `part` answers). `req`: the request sent;
- *  `load`: the name of what the crew holds; `bay`: `slotsCard` of the thing a part was put into, when it was. */
-export function nextStep(req, { load = null, bay = null } = {}) {
+ *  `load`: the name of what the crew holds; `bay`: `slotsCard` of the thing a part was put into, when it was; `goal`:
+ *  the crew's goal as the copy holds it (#5373's field 148), `{bay, slot}` with the slot by name. With a goal, each
+ *  step's next is the one command of the step after it (#5375: one command per step). */
+export function nextStep(req, { load = null, bay = null, goal = null } = {}) {
   const c = req.crew ?? '<crew id>';
-  switch (req.kind === 'part' ? `part ${req.do}` : req.do) {
+  const step = req.kind === 'part' ? `part ${req.do}` : req.do;
+  if (goal && req.crew) {
+    if (step === 'lift' || step === 'part take' || step === 'part unseat') return `${load ?? 'it'} is up: the crew walks it to its goal, each in its place: \`carry to ${c} ${goal.bay} ${goal.slot}\``;
+    if (step === 'to') return `at its goal: seat it: \`part put ${c} ${goal.bay} ${goal.slot}\``;
+  }
+  switch (step) {
     case 'grip': return 'you are at your end: the one who leads offers the crew (carry offer <name>); each other accepts (carry accept <their name>)';
     case 'offer': return `wait for an accept (\`wait\` shows joined); then take or lift it (part take ${c} <part> | carry lift ${c} <load>) and say where it goes`;
     case 'accept': return `you are in the crew: be at your end (carry grip <load> back) before it is taken; when one of you walks it (carry to ${c} <where>), the whole crew walks, each in its place`;
     case 'lift': case 'part take': case 'part unseat': return `${load ?? 'it'} is up: say where it goes; any of you sends carry to ${c} <x,z | bay id> [<slot>] and the crew walks with it, each in its place (into a slot, it turns the load square too)`;
     case 'to': return `when every carrier has arrived, one of you seats it (part put ${c} <bay id> <slot>) or sets it down (carry set-down ${c})`;
+    // #5375: each says its one command in backquotes, so no other words read as one.
     case 'part put':
-      if (bay?.left?.length) return `seated: ${bay.built}; still to fill: ${bay.left.join(', ')}. A seated frame stays held while one of you stays in its crew; the others: carry leave ${c}`;
-      if (bay) return `seated: ${bay.built}, so it is built: everyone in its crews can let go (carry leave <crew id>)`;
-      return `laid down: carry leave ${c} when you are done`;
-    case 'set-down': return `set down: lift it again, or let go (carry leave ${c})`;
+      if (bay?.left?.length) return `seated: ${bay.built}; still to fill: ${bay.left.join(', ')}. A seated frame stays held while one of you stays in its crew (another may let go with carry leave ${c}); you hold \`wait\``;
+      if (bay) return `seated: ${bay.built}, so it is built: everyone in its crews lets go: \`carry leave ${c}\``;
+      return `laid down: when you are done, let go: \`carry leave ${c}\``;
+    case 'set-down': return `set down: lift it again (carry lift ${c} and the load), or let go: \`carry leave ${c}\``;
     case 'leave': return 'you let go: `look` shows the crews near that still want hands';
     default: return null;
   }

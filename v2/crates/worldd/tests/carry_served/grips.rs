@@ -120,7 +120,7 @@ fn field(dir: &Path, activity: Id) -> Option<Holds> {
 }
 
 /// The grips `holds` name, by body.
-fn by_body(h: &Holds) -> BTreeMap<String, String> {
+pub(super) fn by_body(h: &Holds) -> BTreeMap<String, String> {
     h.holds
         .iter()
         .map(|h| (replica::world_model::show(h.body), h.grip.clone()))
@@ -141,7 +141,7 @@ fn places_north(at: Vec3, load: &Load, n: usize) -> Vec<Vec3> {
 
 /// The crew of `crew` (indices into `souls`) walked to `places` and made a carry: the first offers in front, the rest
 /// accept in turn (the back, then its sides in join order).
-async fn crew_at(
+pub(super) async fn crew_at(
     souls: &mut [Soul],
     dir: &Path,
     ground: Id,
@@ -181,7 +181,7 @@ async fn crew_at(
 }
 
 /// Prints what the served world has said on its own lines so far about grips, refusals and entries not written.
-fn said(served: &Served) {
+pub(super) fn said(served: &Served) {
     while let Ok(l) = served.lines.try_recv() {
         if l.contains("grip") || l.contains("not written") || l.contains("refus") {
             println!("served: {l}");
@@ -190,7 +190,12 @@ fn said(served: &Served) {
 }
 
 /// The last word for `carry` within 20 s that `ok` takes.
-async fn word_that(dir: &Path, carry: Id, what: &str, ok: impl Fn(&Holds) -> bool) -> Holds {
+pub(super) async fn word_that(
+    dir: &Path,
+    carry: Id,
+    what: &str,
+    ok: impl Fn(&Holds) -> bool,
+) -> Holds {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(h) = words(dir, carry).into_iter().rev().find(|h| ok(h)) {
@@ -558,6 +563,13 @@ async fn grips_a_seating_track_never_takes_the_part_out_of_a_carriers_reach() {
     souls[0]
         .send("part:put", carry, here(Vec3::new(at.x + 500_000, 0, at.z)))
         .await;
+    // Only once the world says the set-in (`souls:fit`): a walk the engine takes before the put starts it is the
+    // lifted crew's own walk, rightly taken.
+    let end = Instant::now() + Duration::from_secs(20);
+    while said_at(&dir, carry, "souls:fit").0.is_none() {
+        assert!(Instant::now() < end, "the set-in is said");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let back = stood(&dir)[&bodies[1]];
     let off = souls[1]
         .act(

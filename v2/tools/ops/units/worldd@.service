@@ -37,6 +37,10 @@ RestartMaxDelaySec=29s
 # Memory: MemoryMax ends a world whose anonymous memory (what a leak grows) passes it; file cache from log writes is
 # reclaimed first and never ends one. MemoryHigh stays off: below MemoryMax with no swap it throttles a leaking world
 # to a crawl that never reaches the limit, a world held slow instead of restarted (O1's leak run measured it). No swap.
+# Two allocator arenas (M2, #5482): glibc otherwise makes one per thread (30 to 35 in a world), each keeping what its
+# threads free; the soak and limits runs always ran with two (soak.sh). The world also gives back, once, what its
+# start-up freed (`memory: start-up memory given back` in its log).
+Environment=MALLOC_ARENA_MAX=2
 MemoryHigh=infinity
 MemoryMax=2G
 MemorySwapMax=0
