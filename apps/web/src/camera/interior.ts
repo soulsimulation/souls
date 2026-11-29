@@ -41,9 +41,10 @@
 //   where the page gives one, and against the map only away from the walls.
 //
 // **Storeys.** The map holds no floor between storeys (a cell has one span), so a look up a stairwell reads clear on
-// it. A room's floor between the camera and the Soul hides it here (`floorBetween`). The Soul's room is the one its
-// head is in: going up, the floor above is cut to as its head comes through that floor (not as the flight starts:
-// the camera then stood upstairs for seconds with nobody in sight), and going down as its head goes under it.
+// it. A room's floor between the camera and the Soul hides it here (`floorBetween`). On a flight the Soul's room is
+// the lower one until it is two thirds up (`mid`), then the upper: the floor above is cut to as the Soul comes up
+// through it (not as the flight starts: the camera then stood upstairs for seconds with nobody in sight), and the
+// floor below as it goes down under it.
 //
 // Which room: the room that holds the subject's centre on the map (space-map.ts `roomAt`, the rooms' own outlines: so
 // imported buildings with room data are covered as generated ones are), and, a little before it is in, the room its
@@ -79,8 +80,10 @@ export const INTERIOR = {
   /** A room that gave no vantage is tried again after this long. */
   retry: 0.5,
   /** Stairs: a forecast that rises or falls `climb` m in `stay` seconds is on a flight (no cut ahead of it then). The
-   *  Soul's room is the one that holds its head, `head` m over its feet. */
-  climb: 0.4, head: 1.3,
+   *  Soul's room is the one that holds the point `mid` m over its feet: on a flight between two storeys of 2.8 m that
+   *  is the upper one from 1.85 m up, where its middle is as near the eye level of a camera upstairs as of one below
+   *  (earlier, the camera upstairs looked down at its own floor for seconds; later, the one below up at a ceiling). */
+  climb: 0.4, mid: 0.65,
   /** Settled: still `settle` s within `uses` m of the thing it has reserved (it sits, it uses it), or still `idle` s
    *  without one. The close view is cut to once then (keeping the limiter's spacing). It stands about `closeDists[0]` m
    *  from the Soul (tried in `closeDists`, nearer in a small room), at `closeTurns` from its front (profile only as a
@@ -165,7 +168,7 @@ export class RoomPlans {
     if (!p) return null;
     const I = INTERIOR, m = this.map, most = Math.min(I.height, p.y1 - p.y0 - I.under);
     const least = p.short < I.smallSide ? I.leastSmall : I.least, ideal = Math.max(least, Math.min(I.ideal, 0.6 * Math.hypot(p.short, p.area / Math.max(1, p.short))));
-    const list: { e: Vec3; score: number }[] = [];
+    const list: { e: Vec3; score: number; seen: boolean }[] = [];
     for (const s of p.spots) {
       if (s.kind !== 'corner') continue;
       let x = s.x, z = s.z;
@@ -174,13 +177,16 @@ export class RoomPlans {
       const d = Math.min(d0, I.far);
       if (d < least || !inRing(p.ring, x, z)) continue;
       const e: Vec3 = [x, p.y0 + Math.max(I.low, Math.min(most, I.aim + Math.tan(I.down) * d)), z];
-      if (m.clearance(e[0], e[1], e[2], 1) < I.room || !sees(m, e, target[0], target[1] + 1.5, target[2])) continue;
+      // (the map's word on the line to the Soul's head; where the page gives the drawn scene's, that decides below: a
+      // stair's or a lamp's cell, one span from floor to top, closes lines on the map that are open)
+      const seen = sees(m, e, target[0], target[1] + 1.5, target[2]);
+      if (m.clearance(e[0], e[1], e[2], 1) < I.room || (!seen && !this.look)) continue;
       let score = s.floor + (sees(m, e, target[0], target[1] + 0.8, target[2]) ? 0.3 : 0) - 0.12 * Math.abs(d - ideal);
       if (entry) score += sees(m, e, entry[0], entry[1] + 1.5, entry[2]) ? 0.6 : 0;
       if (front !== null) score += 0.5 * Math.cos(Math.atan2(z - target[2], x - target[0]) - front);
       if (s.leaf < I.leaf) score -= 0.6;
       if (s.clear < I.clutter) score -= 0.4;
-      list.push({ e, score });
+      list.push({ e, score, seen });
     }
     if (!list.length) return null;
     list.sort((a, b) => b.score - a.score);
@@ -188,8 +194,8 @@ export class RoomPlans {
     // one stood before a corner's lens and hid a Soul for 3 s); where it agrees with none, the map's best
     const dx = (e: Vec3) => target[0] - e[0], dz = (e: Vec3) => target[2] - e[2];
     const clear = (e: Vec3) => { const u = Math.max(0.1, 1 - 0.3 / (Math.hypot(dx(e), dz(e)) || 1)); return this.look!(e[0], e[1], e[2], e[0] + dx(e) * u, e[1] + (target[1] + 1.5 - e[1]) * u, e[2] + dz(e) * u); };
-    const pick = (this.look ? list.slice(0, 4).find((c) => clear(c.e)) : null) ?? list[0];
-    return hold(pick.e, target, I.fill, 'corner');
+    const pick = (this.look ? list.slice(0, 6).find((c) => clear(c.e)) : null) ?? list.find((c) => c.seen);
+    return pick ? hold(pick.e, target, I.fill, 'corner') : null;
   }
 
   /** Whether a room's floor lies between the camera at `e` and the point (x, y, z): another storey's, which the map
@@ -521,7 +527,7 @@ export class Interior {
   private target(s: Subject, want: number, door: Vec3): Vec3 {
     const m = this.map, g = this.goal, p = s.path;
     if (g && m.roomAt(g[0], g[1] + 1, g[2]) === want) return [g[0], m.rooms.y0[want], g[2]];
-    for (let k = Math.round(Math.min(s.known, 4) / STEP) * 3; k > 0; k -= 3) if (m.roomAt(p[k], p[k + 1] + INTERIOR.head, p[k + 2]) === want) return [p[k], Math.max(p[k + 1], m.rooms.y0[want]), p[k + 2]];
+    for (let k = Math.round(Math.min(s.known, 4) / STEP) * 3; k > 0; k -= 3) if (m.roomAt(p[k], p[k + 1] + INTERIOR.mid, p[k + 2]) === want) return [p[k], Math.max(p[k + 1], m.rooms.y0[want]), p[k + 2]];
     return door;
   }
 
@@ -531,14 +537,14 @@ export class Interior {
   update(t: number, s: Subject, space: Space, _fov: number, free: boolean, spaced = free): Shot | null {
     const I = INTERIOR, m = this.map, P = this.plans, c = s.centre, p = s.path;
     if (s.kind === 'ride') return null;
-    // the Soul's room is the one its head is in: on a flight up, the floor above from when its head comes through
-    const now = m.roomAt(c[0], c[1] + I.head, c[2]);
+    // the Soul's room, by a point at its hips: on a flight, the floor above from two thirds of the way up
+    const now = m.roomAt(c[0], c[1] + I.mid, c[2]);
     const k1 = Math.round(I.lead / STEP) * 3, k2 = Math.round(I.stay / STEP) * 3;
     // ahead of it: the room its forecast has it in at `stay`, once it has left this one at `lead` (a room it only
     // crosses on the way between is passed over: one cut, to where it will be). Not on a flight of stairs: the floor it
     // goes to is cut to when its head is through, never before (the camera stood there with nobody in sight)
     const flight = s.known >= I.lead && Math.abs(p[k2 + 1] - c[1]) >= I.climb;
-    const a1 = m.roomAt(p[k1], p[k1 + 1] + I.head, p[k1 + 2]), a2 = m.roomAt(p[k2], p[k2 + 1] + I.head, p[k2 + 2]);
+    const a1 = m.roomAt(p[k1], p[k1 + 1] + I.mid, p[k1 + 2]), a2 = m.roomAt(p[k2], p[k2 + 1] + I.mid, p[k2 + 2]);
     const ahead = !flight && a1 && a2 && s.known >= I.lead && (a1 === a2 || a1 !== now) ? a2 : 0;
     const want = ahead || now;
     this.stillSince = s.moving ? null : this.stillSince ?? t;
@@ -559,8 +565,10 @@ export class Interior {
       const flat = off(e), near = this.kind === 'near', small = near || this.kind === 'doorway' || this.kind === 'high';
       // what the camera sees of it from there: in a small room the drawn scene's word, asked now and then (the map's
       // cells close most lines there); else the map's, and never through another storey's floor
-      if (small && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = P.shows(e, feet, [uses ? 1.2 : 1.5]); }
-      const hidden = small && P.look ? !this.seen : space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED || P.floorBetween(e, c[0], c[1] + 1.5, c[2]);
+      // (elsewhere the map's; where it says hidden, the drawn scene is asked too: a stair's cell closes open lines)
+      const blocked = !small && (space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED || P.floorBetween(e, c[0], c[1] + 1.5, c[2]));
+      if ((small || blocked) && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = P.shows(e, feet, [uses ? 1.2 : 1.5]); }
+      const hidden = P.look ? (small || blocked) && !this.seen : blocked;
       const b = Math.atan2(e[2] - c[2], e[0] - c[0]) - s.front, face = Math.abs(Math.atan2(Math.sin(b), Math.cos(b)));
       // settled: once, a close steady view from the face side (when the limiter's spacing has a cut, or the Soul is hidden)
       if (still && !this.settled && (spaced || hidden) && t - this.at >= I.gap) {
@@ -596,7 +604,7 @@ export class Interior {
     let door: Vec3 = [c[0], Math.abs(c[1] - y0) > 0.3 ? y0 : c[1], c[2]];
     const storey = Math.abs(c[1] - y0) > 0.3;
     // the forecast's first place in the room
-    if (now !== want) { door = [p[k2], y0, p[k2 + 2]]; for (let k = 3; k <= k2; k += 3) if (m.roomAt(p[k], p[k + 1] + I.head, p[k + 2]) === want) { door = [p[k], Math.max(p[k + 1], y0), p[k + 2]]; break; } }
+    if (now !== want) { door = [p[k2], y0, p[k2 + 2]]; for (let k = 3; k <= k2; k += 3) if (m.roomAt(p[k], p[k + 1] + I.mid, p[k + 2]) === want) { door = [p[k], Math.max(p[k + 1], y0), p[k + 2]]; break; } }
     const target = this.target(s, want, door), entry = now !== want ? door : null;
     // (on a floor it comes up or down to, only a corner that sees where it comes: the room's middle is no guide there)
     let v = storey ? P.choose(want, target, entry, null) : P.corner(want, target, entry, null), once = false;
