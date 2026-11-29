@@ -151,7 +151,7 @@ test('a Soul that walks into a small room and stops is held at eye level from it
   if (inKitchen.length === 2) assert.ok(inKitchen[1].t - inKitchen[0].t >= 8 - 1e-6, JSON.stringify(cuts));
   const e = last!.eye, d = Math.hypot(e[0] - 7.2, e[2] - 1);
   assert.equal(last!.shot, 'room-near');
-  assert.ok(e[0] > 7.2 && e[1] > 1.3 && e[1] < 1.6 && d >= INTERIOR.nearMin - 1e-6 && d <= 2, `${e}`);
+  assert.ok(e[0] > 7.2 && e[1] > 1.3 && e[1] <= 1.75 && d >= INTERIOR.nearMin - 1e-6 && d <= 2, `${e}`);
   assert.ok(last!.fov < 70 && last!.fov >= 45, `${last!.fov}`);
 });
 

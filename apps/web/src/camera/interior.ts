@@ -260,16 +260,19 @@ export class RoomPlans {
 
   /** A close, steady hold at eye level on a Soul settled at `feet` facing `front` in room `i`: on its face side
    *  (three-quarter front first, profile last), as far as the room gives between the last and the first of `nearDists`.
-   *  `seated`: its head is a seated one. Null where no such place shows it. */
-  nearView(i: number, feet: Vec3, front: number, seated = false): Vantage | null {
+   *  `seated`: its head is a seated one. `from`: where the camera is now: of two like places, the one on its side of
+   *  the Soul's front (a cut that stays on one side of the way it faces; and a Soul sat by a table turns its head to
+   *  it, which the camera that watched it sit down is likelier to be on the side of). Null where no such place shows it. */
+  nearView(i: number, feet: Vec3, front: number, seated = false, from: Vec3 | null = null): Vantage | null {
     const p = this.of(i), I = INTERIOR;
     if (!p) return null;
     const y = Math.min(feet[1] + I.closeEye, p.y1 - 0.25), list: { e: Vec3; score: number }[] = [];
+    const side = from ? Math.sin(Math.atan2(from[2] - feet[2], from[0] - feet[0]) - front) : 0;
     for (const turn of I.nearTurns) for (const d of I.nearDists) {
       const x = feet[0] + Math.cos(front + turn) * d, z = feet[2] + Math.sin(front + turn) * d;
       if (!this.stands(p, x, y, z)) continue;
       const off = Math.abs(turn);
-      list.push({ e: [x, y, z], score: -1.2 * Math.abs(off - I.nearTurns[0]) - 0.6 * Math.max(0, off - 50 * DEG) - 0.6 * Math.abs(d - I.nearDists[0]) + 0.3 * Math.min(0.6, toEdge(p.ring, x, z).d) });
+      list.push({ e: [x, y, z], score: -1.2 * Math.abs(off - I.nearTurns[0]) - 0.6 * Math.max(0, off - 50 * DEG) - 0.6 * Math.abs(d - I.nearDists[0]) + 0.3 * Math.min(0.6, toEdge(p.ring, x, z).d) + (side * turn > 0 ? 0.15 : 0) });
     }
     list.sort((a, b) => b.score - a.score);
     for (const c of list.slice(0, 14)) if (this.shows(c.e, feet, seated ? [1.2, 0.95] : [1.5, 1.15])) return hold(c.e, feet, I.nearFill, 'near', I.nearFov);
@@ -320,7 +323,8 @@ export class RoomPlans {
         const x = d.x + ux * out, z = d.z + uz * out;
         if (inRing(p.ring, x, z)) continue;
         const r = m.roomAt(x, p.y0 + 1, z), g = r ? m.rooms.y0[r] : m.groundAt(x, z), e: Vec3 = [x, g + I.doorEye, z];
-        if (m.clearance(e[0], e[1], e[2], 1) < I.room) continue;
+        // (a doorway is marked on the map through every storey: only where the ground outside is at this room's floor)
+        if (Math.abs(g - p.y0) > 0.6 || m.clearance(e[0], e[1], e[2], 1) < I.room) continue;
         // (the drawn scene's word where there is one: a door the page draws shut, or its open leaf, is not on the map)
         if (this.shows(e, target, [1.5, 0.9])) return hold(e, target, I.doorFill, 'doorway');
       }
@@ -542,7 +546,7 @@ export class Interior {
     const k1 = Math.round(I.lead / STEP) * 3, k2 = Math.round(I.stay / STEP) * 3;
     // ahead of it: the room its forecast has it in at `stay`, once it has left this one at `lead` (a room it only
     // crosses on the way between is passed over: one cut, to where it will be). Not on a flight of stairs: the floor it
-    // goes to is cut to when its head is through, never before (the camera stood there with nobody in sight)
+    // goes to is cut to when it is two thirds up, never before (the camera stood there with nobody in sight)
     const flight = s.known >= I.lead && Math.abs(p[k2 + 1] - c[1]) >= I.climb;
     const a1 = m.roomAt(p[k1], p[k1 + 1] + I.mid, p[k1 + 2]), a2 = m.roomAt(p[k2], p[k2 + 1] + I.mid, p[k2 + 2]);
     const ahead = !flight && a1 && a2 && s.known >= I.lead && (a1 === a2 || a1 !== now) ? a2 : 0;
@@ -564,8 +568,8 @@ export class Interior {
       const e = this.held.anchor!, off = (q: Vec3) => this.kind === 'high' ? Math.hypot(q[0] - c[0], q[1] - c[1] - 1.5, q[2] - c[2]) : Math.hypot(q[0] - c[0], q[2] - c[2]);
       const flat = off(e), near = this.kind === 'near', small = near || this.kind === 'doorway' || this.kind === 'high';
       // what the camera sees of it from there: in a small room the drawn scene's word, asked now and then (the map's
-      // cells close most lines there); else the map's, and never through another storey's floor
-      // (elsewhere the map's; where it says hidden, the drawn scene is asked too: a stair's cell closes open lines)
+      // cells close most lines there); elsewhere the map's, never through another storey's floor, and where the map
+      // says hidden the drawn scene is asked too (a stair's cell, one span, closes open lines)
       const blocked = !small && (space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED || P.floorBetween(e, c[0], c[1] + 1.5, c[2]));
       if ((small || blocked) && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = P.shows(e, feet, [uses ? 1.2 : 1.5]); }
       const hidden = P.look ? (small || blocked) && !this.seen : blocked;
@@ -575,8 +579,12 @@ export class Interior {
         this.settled = true;
         // (a hold that is already close on its face side stays: no cut for a like view. A room with a corner vantage
         // gets the close view about 2 m off; where that has no place, the nearer hold)
-        const v = small ? (near && !hidden && flat >= I.nearMin && flat <= 2 && face <= 75 * DEG ? null : P.nearView(want, feet, s.front, uses)) : closeView(m, want, feet, s.front, P.of(want)?.doors) ?? (P.of(want)?.size === 'tiny' ? P.nearView(want, feet, s.front, uses) : null);
-        if (v && Math.hypot(v.shot.anchor![0] - e[0], v.shot.anchor![2] - e[2]) > (small ? 0.4 : 0.8)) { this.set(v, true); this.at = t; this.lostSince = null; return this.held; }
+        const v = small ? (near && !hidden && flat >= I.nearMin && flat <= 2 && face <= 75 * DEG ? null : P.nearView(want, feet, s.front, uses, e)) : closeView(m, want, feet, s.front, P.of(want)?.doors) ?? (P.of(want)?.size === 'tiny' ? P.nearView(want, feet, s.front, uses, e) : null);
+        // (where the near hold would stand beside the camera, at about its height: no cut, the hold in hand is it, and
+        // its lens closes)
+        const beside = !!v && Math.hypot(v.shot.anchor![0] - e[0], v.shot.anchor![2] - e[2]) <= (small ? 0.4 : 0.8);
+        if (v && beside && v.kind === 'near' && !near && e[1] - c[1] <= 1.75) { this.kind = 'near'; this.wide = I.nearFov; return this.held; }
+        if (v && (!beside || v.kind === 'near' && !near)) { this.set(v, true); this.at = t; this.lostSince = null; return this.held; }
       }
       if (s.moving && this.stillSince === null) this.settled = this.settled && flat < I.away && (this.kind === 'close' || near);
       // a small room's hold closes its lens on a settled Soul, slowly, and opens it again when the Soul moves off
@@ -584,12 +592,13 @@ export class Interior {
       // the same room: set down again only when the Soul is far off, too near or out of sight, and a cut is to be had
       const poor = flat > I.away || flat < (near ? I.nearMin : I.near) || hidden;
       this.lostSince = poor ? this.lostSince ?? t : null;
-      if (this.lostSince !== null && t - this.lostSince >= I.lost && t - this.at >= (free ? I.gap : I.again)) {
+      // (not on a flight of stairs: the Soul is leaving by it, and the floor it goes to is cut to in a moment)
+      if (this.lostSince !== null && t - this.lostSince >= I.lost && t - this.at >= (free ? I.gap : I.again) && !flight) {
         this.lostSince = null;
         // a hall hands over to the ordinary shots
         if (P.of(want)?.size === 'hall') { this.released = want; this.set(null); return null; }
         const front = s.moving ? null : s.front;
-        const again = P.choose(want, feet, null, front) ?? (!s.moving ? P.nearView(want, feet, s.front, uses) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
+        const again = P.choose(want, feet, null, front) ?? (!s.moving ? P.nearView(want, feet, s.front, uses, e) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
         if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > (small ? 0.4 : 1) && (hidden || flat >= I.near || near || off(again.shot.anchor!) >= flat + I.step)) { this.set(again, true); this.at = t; this.settled = !s.moving && again.kind === 'near'; }
       }
       return this.held;
@@ -600,20 +609,19 @@ export class Interior {
     const keep = () => { if (this.held && !this.used && now !== this.room) { this.set(null); this.room = 0; } return this.held; };
     if (t - this.tried < I.retry) return keep();
     const y0 = m.rooms.y0[want];
-    // where it is, on that room's floor (on a flight its feet are still under the floor its head has come through)
+    // where it is, on that room's floor (on a flight its feet are still under, or over, the floor it goes to)
     let door: Vec3 = [c[0], Math.abs(c[1] - y0) > 0.3 ? y0 : c[1], c[2]];
     const storey = Math.abs(c[1] - y0) > 0.3;
     // the forecast's first place in the room
     if (now !== want) { door = [p[k2], y0, p[k2 + 2]]; for (let k = 3; k <= k2; k += 3) if (m.roomAt(p[k], p[k + 1] + I.mid, p[k + 2]) === want) { door = [p[k], Math.max(p[k + 1], y0), p[k + 2]]; break; } }
     const target = this.target(s, want, door), entry = now !== want ? door : null;
-    // (on a floor it comes up or down to, only a corner that sees where it comes: the room's middle is no guide there)
-    let v = storey ? P.choose(want, target, entry, null) : P.corner(want, target, entry, null), once = false;
+    let v = P.corner(want, target, entry, null), once = false;
     if (!v) {
       // a small room (no corner vantage). Settled there: the close hold on its face side. Headed for a thing in it: no
       // cut on the way in, one when it has settled (while the camera has a view to keep). Else a view on the move.
       once = true;
       const inRoom = !!g && m.roomAt(g[0], g[1] + 1, g[2]) === want;
-      if (still && !storey) v = P.nearView(want, feet, s.front, uses);
+      if (still && !storey) v = P.nearView(want, feet, s.front, uses, this.held && this.used ? this.held.anchor! : null);
       else if (inRoom && t - this.wantedAt < I.settleWait) return keep();
       v ??= P.small(want, target, entry, s.front, this.small, storey, now === want ? feet : null);
     }
