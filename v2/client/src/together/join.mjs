@@ -208,11 +208,14 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
 }
 
 /**
- * The load a crew that holds nothing yet is for: among the things near its opener (6 m) a part its goal slot takes
+ * The load a crew that holds nothing yet is for: the load its node names (#5412's field), else among the things near its opener (6 m) a part its goal slot takes
  * (#5373's goal), else any thing that is carried (`loadOf` of its entry), the one whose middle is nearest the opener
  * (who stands at its front). Null when none.
  */
 export function crewLoad(rows, crew, { at, entryOf }) {
+  // #5377: the load the world writes on the crew (#5412's field, from its goal) is the one; two frames stacked on one
+  // stand are the same distance from the opener, so the nearest is a guess
+  if (crew.load && rows.has(crew.load) && !isCrew(rows.get(rows.get(crew.load).parent)?.kind)) return { id: crew.load, d: 0 };
   const lead = crew.members?.[0] && at(crew.members[0].body);
   if (!lead) return null;
   const slot = goalSlot(rows, crew, entryOf), takes = slot ? new Set(slot.kinds.map(plainKind)) : null;

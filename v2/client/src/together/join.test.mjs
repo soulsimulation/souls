@@ -14,7 +14,7 @@ const commandIn = (line) => {
   return cmd && !/[<>|]/.test(cmd) && /^[a-z][a-z-]*( |$)/.test(cmd) ? cmd : null;
 };
 import { slotsCard } from './members.mjs';
-import { HOLD_WAIT, busyIn, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
+import { HOLD_WAIT, busyIn, crewLoad, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
 
 const ROOT = join(import.meta.dirname, '../../../../content/kinds');
 const read = (f) => JSON.parse(readFileSync(join(ROOT, 'construction', `${f}.json`), 'utf8'));
@@ -193,4 +193,13 @@ test('T5.5: a member who does not lead holds wait; the opener waits for its hand
   const near = { served, kinds, mine: [id(103), bo], metres: metresOf(seated), entryOf, at: atOf(seated) };
   assert.deepEqual(openNear(seated, near), []);
   assert.equal(joinPlan(seated, { activity: crew }, { ...near, me: bo }).code, 'carry-holding');
+});
+
+test('#5377: a crew whose node names its load is for that load, not the nearest one to its opener', () => {
+  const near = { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ body: ada, role: 'mars:front' }] };
+  const rows = rowsOf([[crew, near]]);
+  // with no load named, the nearest to its opener (the frame on the stand, 2 m off Ada)
+  assert.equal(crewLoad(rows, rows.get(crew), { at: atOf(rows), entryOf })?.id, frame);
+  Object.defineProperty(near, 'load', { value: frame2 });
+  assert.equal(crewLoad(rows, rows.get(crew), { at: atOf(rows), entryOf })?.id, frame2);
 });
