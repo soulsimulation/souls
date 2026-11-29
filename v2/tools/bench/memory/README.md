@@ -48,7 +48,8 @@ SEED=./worldd-count ./tools/bench/memory/run.sh ./worldd-profile ../worlds/templ
 - `owners.py <label>.dhat.json eb --rules owners.txt`: bytes in use when the profile was written, by owner, with the
   share of the total, then the largest sites no rule names (`(unassigned)`). `gb` gives the peak instead.
 - Compare its total with the count build's `in_use_B` on its last `settled` line: the profile's sum should be within
-  10 % of the counters (dhat counts the same bytes; the two runs differ only by what each start did).
+  10 % of the counters (dhat counts the same bytes; the two runs differ only by what each start did). The readers'
+  MB are 2^20 bytes, so divide `in_use_B` by 1,048,576 to compare: on the farm box the two agree within 1 %.
 - `owners.txt`: one owner a line, `owner<TAB>regex [&& regex]`; the first rule whose every regex matches a frame of the
   stack wins, so the more specific rules come first. When a change moves code, an owner falls into `(unassigned)`:
   add or fix its rule so that every owner over 1 % of an Eden-content world is named and `(unassigned)` stays under 2 %.
