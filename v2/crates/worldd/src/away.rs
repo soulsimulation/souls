@@ -189,8 +189,8 @@ impl Away {
     }
 
     fn left(&mut self, soul: Id, now: Micros) {
-        if !self.since.contains_key(&soul) {
-            self.since.insert(soul, now);
+        if let std::collections::btree_map::Entry::Vacant(e) = self.since.entry(soul) {
+            e.insert(now);
             self.due.insert((now + self.after, soul));
         }
     }
