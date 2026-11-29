@@ -6767,6 +6767,27 @@ fn raise_beside_a_walking_crew(busy: bool) {
         !words(crew).iter().any(|s| s.contains("raise-refused")),
         "never turned back"
     );
+    if busy {
+        return;
+    }
+    // #5581: the world restarts with frame A held in its slot: after it, A is where it was and its crew still holds
+    // it, the same holds; nothing is let go.
+    let held = grips_of(crew);
+    let before = words(crew).len();
+    drop(s);
+    let socket2 = d.join("s2");
+    let s = serve_env(&w, &socket2, None, &[]);
+    s.line("listening ", 120);
+    std::thread::sleep(Duration::from_secs(3));
+    let (again, slot_again, pos_again) = where_is(&w, frame);
+    println!(
+        "after the restart: frame A {again:?} slot {slot_again:?} at {pos_again:?}; crew A's words since {:?}",
+        &words(crew)[before..]
+    );
+    assert_eq!((again, slot_again), (parent, slot), "still in upright_a");
+    assert!(apart_mm(pos_again, pos) <= 1, "not moved: {pos_again:?}");
+    assert_eq!(grips_of(crew), held, "still held by its crew, the same holds");
+    drop(s);
 }
 
 /// #5067 (a part the same either way, `symmetry` `front_back`): a creator places a deck bay and a 12 ft frame lying at
