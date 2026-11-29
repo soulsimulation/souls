@@ -270,3 +270,27 @@ fn slot(n: &str, s: &Value) -> Result<String, String> {
         (3, Some(name(n)?)),
     ]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::entry_to_kind;
+
+    fn kind(under: &str) -> Result<String, String> {
+        entry_to_kind(&format!(
+            r#"{{"format": "souls-entry/1", "kind": "x:stand", "owner": "thing",
+                "geometry": {{"bounds_mm": [600, 300, 600]{under}}}}}"#
+        ))
+    }
+
+    /// E107: `geometry.under` is meaning only when it is `"open"`; `"boxed"` reads as no word, and any other is refused.
+    #[test]
+    fn under_open_is_section_7_key_7_and_boxed_is_the_default() {
+        let none = kind("").unwrap();
+        assert_eq!(kind(r#", "under": "boxed""#).unwrap(), none);
+        let open = kind(r#", "under": "open""#).unwrap();
+        assert!(open.contains(r#"7: "open""#), "{open}");
+        assert_ne!(open, none);
+        let bad = kind(r#", "under": "never""#).unwrap_err();
+        assert!(bad.starts_with("entry-value: geometry.under"), "{bad}");
+    }
+}

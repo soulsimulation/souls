@@ -41,13 +41,21 @@ library_kinds() {
   plain=$(node -e 'const fs = require("fs"), d = process.argv[1];
     for (const f of fs.readdirSync(d)) console.log(JSON.parse(fs.readFileSync(`${d}/${f}`, "utf8")).kind.split(":")[1]);' \
     ../content/kinds/construction | paste -sd'|' -)
-  find crates/*/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' | sort |
+  find crates/*/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' | sort |
     xargs awk -v pat="\"(mars|eden):|\"($plain)\"" -v own="$ENGINE_OWN" '
       FNR == 1 { skip = 0 }
-      /^[[:space:]]*#\[cfg\(test\)\]/ { skip = 1; depth = 0; open = 0; sub(/#\[cfg\(test\)\]/, "") }
+      # A `#[cfg(test)]` item, as rustfmt lays it out: one line ending `;`, `,` (a field) or `}`, or a block closed by
+      # the first line at the attribute'"'"'s own indent that starts with `}`, `)` or `]` and opens no new block (not
+      # `) -> T {`). Braces in strings never count.
+      /^[[:space:]]*#\[cfg\(test\)\]/ { match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH); skip = 1; begun = 0; next }
+      skip && !begun {
+        if (/^[[:space:]]*#\[/) next
+        begun = 1
+        if (/[;,}][[:space:]]*$/) skip = 0
+        next
+      }
       skip {
-        o = gsub(/\{/, "{"); c = gsub(/\}/, "}"); depth += o - c; if (o) open = 1
-        if ((open && depth <= 0) || (!open && /;[[:space:]]*$/)) skip = 0
+        if (index($0, ind) == 1 && substr($0, length(ind) + 1, 1) ~ /[]})]/ && !/\{[[:space:]]*$/) skip = 0
         next
       }
       /^[[:space:]]*\/\// || /include_str!/ { next }
