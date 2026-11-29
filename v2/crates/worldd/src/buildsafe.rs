@@ -129,6 +129,60 @@ pub fn stand_as_kinds(
     }
 }
 
+/// A thing placed loose rests as its kind says (E203, #5425; E103's D1, #5417): a kind raised about its foot to stand
+/// (`sim::activity::carry::raise::Spec::of`: its entry names a `foot` at its origin and its height is its longest
+/// side) cannot stand loose, so a creator's place of one on a surface lies as a crew's set-down leaves it
+/// (`Load::resting`): its middle over the place's point, its lowest side at that point's height, its front face up,
+/// its top along the place's turn's +x. Its support is the parent's surface at height 0 when the parent is on `tree`.
+///
+/// Left as stated: a place into a slot (it stands as the slot says), a placed building's own part, a place whose turn
+/// already lies or leans (any turn but one about the vertical), a kind with no foot or no load (`Load::of`: a beam, a
+/// 2x4 and a sheet lie as drawn), and every move.
+pub fn rest_as_kinds(
+    edit: &mut replica::edit::Edit,
+    entries: &Json,
+    tree: &replica::tree::Tree,
+    parts: &BTreeSet<u64>,
+) {
+    use sim::activity::carry::{Load, raise::Spec};
+    for op in &mut edit.ops {
+        let replica::edit::Op::Place {
+            name,
+            kind,
+            parent,
+            at,
+            fields,
+            ..
+        } = op
+        else {
+            continue;
+        };
+        // An upright turn turns +y to +y: its quaternion's x and z are none.
+        let [_, qx, _, qz] = at.orientation.parts();
+        if at.slot.is_some() || parts.contains(name) || qx != 0 || qz != 0 {
+            continue;
+        }
+        let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
+            continue;
+        };
+        let Some(load) = Spec::of(entry).and_then(|_| Load::of(entry).ok()) else {
+            continue;
+        };
+        let Ok((position, orientation)) = load.resting(at.position, at.orientation) else {
+            continue;
+        };
+        (at.position, at.orientation) = (position, orientation);
+        if let replica::edit::Ref::Node(p) = parent
+            && tree.handle(*p).is_some()
+        {
+            at.support = Support::Surface {
+                surface: *p,
+                height: 0,
+            };
+        }
+    }
+}
+
 /// A building placed new brings its rooms (#5006, row 20): each place of a kind whose entry keeps a `building` section
 /// (`import_eden::placed`) gets, in the same batch, its walls, floors, rooms, windows, doors, doorways and stairs, as
 /// a template's building has them, so a Soul can walk in, up and out of one a creator placed. A place of a kind whose
