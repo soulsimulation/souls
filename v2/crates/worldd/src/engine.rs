@@ -5858,7 +5858,8 @@ impl Engine {
                         .members(*a)
                         .and_then(|m| m.first())
                         .and_then(|m| goal_ends(carry, led, m.body, (f, b)));
-                    clear_aside(g, carry, (f, b), [dx, dz], (l, &bodies), to)
+                    let but = carry.began_in.clone().unwrap_or_default();
+                    clear_aside(g, (&carry.load, &but), (f, b), [dx, dz], (l, &bodies), to)
                 })
                 .filter(|p| !p.is_empty())
                 .unwrap_or_else(|| vec![[l.x + sx, l.z + sz], [l.x - sx, l.z - sz]]);
@@ -6105,7 +6106,7 @@ fn blocked_by(
     }
     (
         thing,
-        clear_aside(fixed, carry, from, u, (*l, bodies), goal),
+        clear_aside(fixed, (&carry.load, &but), from, u, (*l, bodies), goal),
     )
 }
 
@@ -6129,13 +6130,12 @@ fn crew_at(acts: &Activities, c: &Controller, activity: Id) -> Vec<[i64; 2]> {
 /// the points whose step alone is clear, as before.
 fn clear_aside(
     fixed: &Fixed,
-    carry: &Carry,
+    (load, but): (&Load, &[sim::activity::carry::Quad]),
     from: Ends,
     u: [i64; 2],
     (l, bodies): (Vec3, &[[i64; 2]]),
     to: Option<(Ends, bool)>,
 ) -> Vec<[i64; 2]> {
-    let but = carry.began_in.clone().unwrap_or_default();
     let unit = |u: [i64; 2]| {
         let n = apart(Vec3::new(u[0], 0, u[1]), Vec3::ZERO).max(1);
         [u[0] * 1_000_000 / n, u[1] * 1_000_000 / n]
@@ -6180,7 +6180,7 @@ fn clear_aside(
             fixed.hit(&q).is_none()
         };
         (bodies.iter().all(walks)
-            && sim::activity::carry::way(fixed, &carry.load, from, shifted, &but).is_ok())
+            && sim::activity::carry::way(fixed, load, from, shifted, but).is_ok())
         .then_some(shifted)
     };
     let aside = |on: bool| {
@@ -6193,7 +6193,7 @@ fn clear_aside(
                 continue;
             };
             let on_ok = match to {
-                Some((goal, front)) if on => swing_clear(fixed, carry, shifted, goal, front, &but),
+                Some((goal, front)) if on => swing_clear(fixed, load, shifted, goal, front, but),
                 _ => true,
             };
             if on_ok {
@@ -6218,7 +6218,7 @@ fn clear_aside(
 /// [`sim::activity::carry::way`] checks a step.
 fn swing_clear(
     fixed: &Fixed,
-    carry: &Carry,
+    load: &Load,
     from: Ends,
     to: Ends,
     front: bool,
@@ -6251,7 +6251,7 @@ fn swing_clear(
             ([p[0] + v[0], p[1] + v[1]], p)
         }
     };
-    (0..n).all(|k| sim::activity::carry::way(fixed, &carry.load, at(k), at(k + 1), but).is_ok())
+    (0..n).all(|k| sim::activity::carry::way(fixed, load, at(k), at(k + 1), but).is_ok())
 }
 
 /// Where led carry `carry`'s carriers stand when its leader's walk reaches its goal (#5571), `(front, back)` on the
@@ -6649,5 +6649,55 @@ mod fed_tests {
             bodies(fed_said(&full, &said, &[], &[id(2)], &|_| true)),
             [id(2)]
         );
+    }
+}
+
+#[cfg(test)]
+mod aside_tests {
+    use super::*;
+
+    /// #5571: a crew carrying a 2 m board east is stopped before a wall (x 0.6 m to 1.0 m, z -0.5 m to 1.6 m) on its
+    /// way to a goal 6 m east. A metre north clears the step aside, but the way on from there to the goal meets the
+    /// wall; a metre south clears both. With the goal, the first point named is the one south, and every point named
+    /// leaves the way on clear; without it (as before), the first is the one north.
+    #[test]
+    fn the_points_named_leave_the_way_on_to_the_goal_clear() {
+        let load = Load::board();
+        let span = sim::activity::carry::SPAN;
+        let m = 1_000_000;
+        let wall = [
+            [600_000, -500_000],
+            [1_000_000, -500_000],
+            [1_000_000, 1_600_000],
+            [600_000, 1_600_000],
+        ];
+        let fixed = Fixed::new(vec![wall]);
+        let from: Ends = ([0, 0], [-span, 0]);
+        let bodies = [from.0, from.1];
+        let goal: Ends = ([6 * m, 0], [6 * m - span, 0]);
+        let at = (Vec3::ZERO, &bodies[..]);
+        assert!(
+            !swing_clear(&fixed, &load, from, goal, true, &[]),
+            "the straight way meets the wall"
+        );
+        let before = clear_aside(&fixed, (&load, &[]), from, [1, 0], at, None);
+        assert_eq!(
+            before.first(),
+            Some(&[0, m]),
+            "as before: a metre north first: {before:?}"
+        );
+        let named = clear_aside(&fixed, (&load, &[]), from, [1, 0], at, Some((goal, true)));
+        assert_eq!(
+            named.first(),
+            Some(&[0, -m]),
+            "a metre south first: {named:?}"
+        );
+        for p in &named {
+            let shifted = ([p[0], p[1]], [p[0] - span, p[1]]);
+            assert!(
+                swing_clear(&fixed, &load, shifted, goal, true, &[]),
+                "{p:?}: the way on is clear"
+            );
+        }
     }
 }
