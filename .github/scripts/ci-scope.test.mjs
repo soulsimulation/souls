@@ -108,7 +108,7 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
   assert.ok(!('paths' in job) && !('pathsOnly' in job));
 });
 
-const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-wasm', 'v2-client'];
+const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-edit', 'v2-wasm', 'v2-client'];
 test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing else (K15, #2637)', () => {
   for (const files of [['v2/x.rs'], ['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.lock']]) {
     assert.deepEqual(names(files), V2_NAMES, files.join());

@@ -45,7 +45,10 @@
 import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../WorldRenderedVisibility.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
-import type { WorldFacts } from './world-facts.ts';
+import { entityOf } from '../v2-engine/bridge.ts';
+import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { logTakesStream, takeCameraStream } from './stream-tap.ts';
+import { WorldFacts } from './world-facts.ts';
 
 export const LOG_FORMAT = 'camera-reel-log/1';
 export const FRAME_FIELDS = ['t', 'dt', 'tick', 'ex', 'ey', 'ez', 'lx', 'ly', 'lz', 'fov', 'aspect', 'mode', 'user', 'shot', 'reason', 'high', 'cut', 'cost', 'sky', 'blocked', 'n'] as const;
@@ -85,7 +88,21 @@ export type CameraLogSource = {
 
 /** The world's tree as the new Follow keeps it (follow-page.ts): its facts, and each body's node by its entity id. */
 export type Tree = { facts: WorldFacts; nodeOf: ReadonlyMap<string, string> };
-const treeOfPage = (): Tree | null => (window as unknown as { __soulsNewFollow?: { world?: Tree } }).__soulsNewFollow?.world ?? null;
+/** On the old camera the log keeps its own tree from the stream (C12), the way follow-page.ts `world()` builds one. */
+let own: { facts: WorldFacts; nodeOf: Map<string, string> } | null = null;
+function ownTree(): Tree | null {
+  if (own || !logTakesStream()) return own;
+  const w = own = { facts: new WorldFacts(), nodeOf: new Map<string, string>() };
+  takeCameraStream((m, fresh) => {
+    if (fresh) { w.facts = new WorldFacts(); w.nodeOf.clear(); }
+    if (m.t === 'pointer') return;
+    const nodes = m.t === 'snapshot' ? (m.s as SnapshotRec).nodes : (m.p as PartRec).nodes;
+    for (const n of nodes) if (n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0])) w.nodeOf.set(entityOf(n.id), n.id);
+    if (m.t === 'snapshot') w.facts.snapshot(m.s as SnapshotRec); else w.facts.part(m.p as PartRec);
+  });
+  return w;
+}
+const treeOfPage = (): Tree | null => (window as unknown as { __soulsNewFollow?: { world?: Tree } }).__soulsNewFollow?.world ?? ownTree();
 /** What the tree says of the body the page draws as `entity` (with or without a look letter); null when it does not
  *  know the body. */
 export function treeFacts(tree: Tree | null, entity: string): { riding: 0 | 1; room: boolean } | null {

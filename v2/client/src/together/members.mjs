@@ -1,7 +1,8 @@
 // What a Soul is told of the activities it is in (0.135, the audit of #4700): who is in each, read from the copy's
 // activity nodes (`../brief/copy.mjs` rows' `members`), and the world's words of them, which the view tier addresses
-// to every member wherever it stands (`replica::activity::TO_MEMBERS`): a join, the start, a leave, the end, an expiry
-// and a carry's set-down. Each is a plain function of the copy's rows, so it is read and tested on its own.
+// to every member wherever it stands (`replica::activity::TO_MEMBERS`): a join, the start, a leave, the end, an expiry,
+// a carry's set-down and a crew's readiness (#5412). Each is a plain function of the copy's rows, so it is read and
+// tested on its own.
 //
 // An event as `wait` and `events` show it names the activity by its word (`dance`, `handshake`, `carry`), the Souls
 // by name (`you` for this Soul), and keeps the ids beside them: `{"kind":"together","what":"joined","touch":"dance",
@@ -16,6 +17,7 @@ import { decode, idText } from '../brief/copy.mjs';
 export const MEMBER_EVENTS = Object.freeze({
   'souls:activity-joined': 'joined', 'souls:activity-started': 'started', 'souls:activity-left': 'left',
   'souls:activity-ended': 'ended', 'souls:activity-expired': 'expired', 'souls:carry-set-down': 'set-down',
+  'souls:activity-ready': 'ready',
 });
 const ID = /^[0-9a-f]{32}-\d+$/;
 const local = (v) => String(v).replace(/^[^:]*:/, '');
@@ -59,7 +61,9 @@ export function memberNotes(entry, mine) {
       kind: 'activity', what, activity,
       ...(who && (what === 'joined' || what === 'left') ? { who } : {}),
       ...(typeof why === 'string' ? { why: local(why) } : {}),
-      ...(what === 'set-down' && ID.test(String(f[2] ?? '')) ? { load: f[2] } : {}),
+      ...((what === 'set-down' || what === 'ready') && ID.test(String(f[2] ?? '')) ? { load: f[2] } : {}),
+      // #5412: the step the crew is ready for (`carry:lift`, `part:take`, `part:unseat`)
+      ...(what === 'ready' && typeof f[3] === 'string' ? { step: f[3] } : {}),
     });
   }
   return out;

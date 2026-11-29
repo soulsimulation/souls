@@ -47,6 +47,11 @@ test('a carry set down tells each carrier why, the load by name; a decline is na
   assert.deepEqual(shownEvent(rows, offered, { mine }), { ...offered, from: 'Bo', from_id: boBody });
 });
 
+test('#5412: a crew ready for its load\'s step tells each member, the load by name and the step', () => {
+  const n = memberNotes(entry('souls:activity-ready', { 1: crew, 2: beam, 3: 'part:take' }, { actor: null, node: crew }), mine);
+  assert.deepEqual(shownEvent(rows, n[0], { mine }), { kind: 'carry', what: 'ready', activity: crew, load: 'rack beam 7', load_id: beam, step: 'part:take' });
+});
+
 test('look names the activities this Soul is in and with whom; inspect gives members, roles and the leave', () => {
   assert.deepEqual(doingLines(rows, mine), [
     `you are in dance-together with Bo (started); leave: together leave ${dance}`,

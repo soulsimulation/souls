@@ -7,6 +7,8 @@
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>]
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
+# SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
+# survey's page stays open): it prints `restarted worldd`, or `restart-failed <why>` and ends as a program that ends.
 #
 #   --port  the page's port (default 7400); the directory, the gateway and the origin take the next three.
 #   --dir   everything the run writes (default <repo>/.local/v2-dev): the world's folder, the accounts, the logs
@@ -23,10 +25,12 @@
 # bodies; default 0). Otherwise no Soul stands in it until one joins: a client pairs against the directory
 # (port + 1) and a test person approves, as client/served/e2e/world.test.mjs does.
 #
-# What it needs: `caddy` and `node` on PATH (CADDY names another caddy). What is missing it builds, as `tools/ci.sh`
-# does: the four programs (`cargo build`, into target/debug), replica's WASM package (target/wasm-load/pkg) and the
-# page (`vite build`, each start, so the page is this checkout's). Prebuilt instead: V2_BIN names the folder holding
-# worldd, gatewayd, directoryd, testworld and assets-check (the gateway's uploads checker); V2_REPLICA_PKG the WASM package; V2_WEB a built page (its `dist`).
+# What it needs: `caddy` and `node` on PATH (CADDY names another caddy). Its programs (release) and replica's WASM
+# package are this engine version's shared build (`engine-build.mjs`: built once per v2/ version on this machine, and
+# only when that version is new); in CI, what is missing it builds, as `tools/ci.sh` does (`cargo build`, into
+# target/debug, and target/wasm-load/pkg). The page is built (`vite build`) each start, so the page is this checkout's.
+# Prebuilt instead: V2_BIN names the folder holding worldd, gatewayd, directoryd, testworld and assets-check (the
+# gateway's uploads checker); V2_REPLICA_PKG the WASM package; V2_WEB a built page (its `dist`).
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
@@ -38,7 +42,7 @@ while [ $# -gt 0 ]; do
     --host) HOST=$2; shift 2 ;;
     --facts) FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,29p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,31p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -58,6 +62,11 @@ DIRECTORY=127.0.0.1:$((PORT + 1)) GATEWAY=127.0.0.1:$((PORT + 2)) ORIGIN=127.0.0
 TARGET=${CARGO_TARGET_DIR:-$V2/target}
 BIN=${V2_BIN:-$TARGET/debug}
 PKG=${V2_REPLICA_PKG:-$TARGET/wasm-load/pkg}
+# Outside CI, what V2_BIN and V2_REPLICA_PKG do not name is this engine version's shared build (#5500).
+if [ -z "${CI:-}" ] && [ -z "${V2_BIN:-}" -o -z "${V2_REPLICA_PKG:-}" ]; then
+  SHARED=$(node "$V2/tools/dev/engine-build.mjs" --env) || die "engine-build.mjs failed"
+  BIN=${V2_BIN:-$(sed -n 's/^V2_BIN=//p' <<< "$SHARED")} PKG=${V2_REPLICA_PKG:-$(sed -n 's/^V2_REPLICA_PKG=//p' <<< "$SHARED")}
+fi
 for b in worldd gatewayd directoryd testworld assets-check; do
   [ -x "$BIN/$b" ] && continue
   [ -z "${V2_BIN:-}" ] || die "V2_BIN has no $b"
@@ -148,6 +157,7 @@ until_ready directoryd grep -q '^listening' logs/directoryd.log
 # one (the same relative words in every run's command line let one run's cleanup stop every local world).
 rm -f w.sock
 start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock"
+WORLDD=$((${#PIDS[@]} - 1))
 until_ready worldd test -S w.sock -a -f world/views/world.json
 start gatewayd "$BIN/gatewayd" --listen "$GATEWAY" --world "$DIR/w.sock" --tokens world/tokens --build "1220$(printf '%064d' 0)" \
   --entries world/entries --view-key view.key --creator "$CREATOR" --directory "$DIRECTORY" --mailbox "$DIRECTORY" --mailbox-key mailbox.key \
@@ -181,6 +191,23 @@ start caddy env XDG_CONFIG_HOME="$DIR/caddy" XDG_DATA_HOME="$DIR/caddy" "$CADDY"
 until_ready caddy node -e 'fetch(process.argv[1]).then(async (r) => process.exit(r.ok && (await r.json()).world === "dev" ? 0 : 1), () => process.exit(1))' \
   "$BASE/w/dev/v1/bootstrap"
 
+# SIGUSR1: worldd stopped, then started again on its folder and socket, its log kept (the header's restart).
+restart_world() {
+  kill "${PIDS[$WORLDD]}" 2> /dev/null || true
+  wait "${PIDS[$WORLDD]}" 2> /dev/null || true
+  echo "run.sh: worldd stopped for a restart at $(date -u +%FT%TZ)" >> logs/worldd.log
+  rm -f w.sock
+  "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" >> logs/worldd.log 2>&1 &
+  PIDS[$WORLDD]=$!
+  for _ in $(seq 600); do
+    test -S w.sock && echo "restarted worldd" && return 0
+    kill -0 "${PIDS[$WORLDD]}" 2> /dev/null || break
+    sleep 0.1
+  done
+  echo "restart-failed worldd: $(tail -n 3 logs/worldd.log | tr '\n' ' ')"
+  die "worldd did not restart: $(tail -n 3 logs/worldd.log)"
+}
+trap restart_world USR1
 echo "ready $BASE"
 echo "world $BASE/w/dev/   signed in as Ada: $BASE/w/dev/?as=Ada   logs: $DIR/logs"
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a

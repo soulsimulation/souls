@@ -30,7 +30,7 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   const env = { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r' };
   const refused = run(['checks', sha], { ...env, QUEUED: '0' });
   assert.equal(refused.status, 3, refused.stdout + refused.stderr);
-  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
+  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-edit', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
   const passed = run(['checks', sha], { ...env, QUEUED: '1' });
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
   assert.match(passed.stdout, /merge queue's ci run passed/);
@@ -320,6 +320,21 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   const checked = run(['mailbox', 'check'], env);
   assert.equal(checked.status, 0, checked.stderr);
   assert.match(checked.stdout, /no gateway here to check/);
+  // A world stopped on purpose (its worldd unit disabled, 29 Nov) is not asked: the move leaves it stopped, so its
+  // gateway cannot answer. Every other gateway still must accept (here none answers on port 1).
+  const shim = join(dir, 'mailbox-shim'), viewKey = join(etc, 'view.key');
+  exe(join(shim, 'systemctl'), 'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled ;; esac');
+  writeFileSync(viewKey, `${'0'.repeat(64)}\n`);
+  for (const w of ['a', 'b']) writeFileSync(join(etc, `gateway-${w}.env`), `GATEWAYD_ARGS=--listen 127.0.0.1:1 --view-key ${viewKey}\n`);
+  const shimmed = { ...env, PATH: `${shim}:${process.env.PATH}` };
+  const oneOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a' });
+  assert.equal(oneOff.status, 1, 'b is enabled and does not answer');
+  assert.match(oneOff.stdout, /mailbox: a: not asked, stopped on purpose \(worldd@a is disabled\)/);
+  assert.match(oneOff.stdout, /mailbox: b: an owner send was not accepted \(not-reachable\)/);
+  assert.doesNotMatch(oneOff.stderr, /RangeError/, 'a socket that fails ends once');
+  const bothOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a worldd@b' });
+  assert.equal(bothOff.status, 0, bothOff.stdout + bothOff.stderr);
+  assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
 });
 
 test('entries: plan lists each world\'s changes and changes nothing; the move stages a world\'s just before its deploy, which takes them, and a failed deploy leaves none', () => {

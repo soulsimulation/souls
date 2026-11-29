@@ -230,15 +230,18 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
 /// unset (`replica::edit::claims::neutral`, and on the world's root `replica::sky::unset_on_world`), so such a field
-/// and its absence are the same state.
+/// and its absence are the same state, and an assembly's facts (E209), which the world writes after each change.
 fn settled(tree: &Tree, id: Id) -> Option<Hash> {
     // The world's root is the node with no parent, as `inverse` takes it.
     let root = tree
         .handle(id)
         .and_then(|h| tree.node(h))
         .is_some_and(|n| n.parent().is_none());
+    // An assembly's facts (E209) are the world's reading of its places, written again after each change to them.
+    let fact = |k| k == crate::structure::F_WAITS || k == crate::structure::F_BRACED;
     node_hash_without(tree, id, |k, v| {
-        replica::edit::claims::neutral(k).as_ref() == Some(v)
+        fact(k)
+            || replica::edit::claims::neutral(k).as_ref() == Some(v)
             || (root && replica::sky::unset_on_world(k).as_ref() == Some(v))
     })
 }

@@ -45,14 +45,15 @@
   },
   "grip_low": {
    "role": "grip",
-   "at_mm": [0, 439, 0]
+   "at_mm": [0, 319, 0]
   },
   "grip_high": {
    "role": "grip",
-   "at_mm": [0, 1999, 0]
+   "at_mm": [0, 2307, 0]
   },
   "seat_front_l_0": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 305, 38],
@@ -60,6 +61,7 @@
   },
   "seat_front_r_0": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 305, 38],
@@ -67,6 +69,7 @@
   },
   "seat_back_l_0": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 305, -38],
@@ -74,6 +77,7 @@
   },
   "seat_back_r_0": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 305, -38],
@@ -81,6 +85,7 @@
   },
   "seat_front_l_1": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 457, 38],
@@ -88,6 +93,7 @@
   },
   "seat_front_r_1": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 457, 38],
@@ -95,6 +101,7 @@
   },
   "seat_back_l_1": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 457, -38],
@@ -102,6 +109,7 @@
   },
   "seat_back_r_1": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 457, -38],
@@ -109,6 +117,7 @@
   },
   "seat_front_l_2": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 610, 38],
@@ -116,6 +125,7 @@
   },
   "seat_front_r_2": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 610, 38],
@@ -123,6 +133,7 @@
   },
   "seat_back_l_2": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 610, -38],
@@ -130,6 +141,7 @@
   },
   "seat_back_r_2": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 610, -38],
@@ -137,6 +149,7 @@
   },
   "seat_front_l_3": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 762, 38],
@@ -144,6 +157,7 @@
   },
   "seat_front_r_3": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 762, 38],
@@ -151,6 +165,7 @@
   },
   "seat_back_l_3": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 762, -38],
@@ -158,6 +173,7 @@
   },
   "seat_back_r_3": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 762, -38],
@@ -165,6 +181,7 @@
   },
   "seat_front_l_4": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 914, 38],
@@ -172,6 +189,7 @@
   },
   "seat_front_r_4": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 914, 38],
@@ -179,6 +197,7 @@
   },
   "seat_back_l_4": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 914, -38],
@@ -186,6 +205,7 @@
   },
   "seat_back_r_4": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 914, -38],
@@ -193,6 +213,7 @@
   },
   "seat_front_l_5": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1067, 38],
@@ -200,6 +221,7 @@
   },
   "seat_front_r_5": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1067, 38],
@@ -207,6 +229,7 @@
   },
   "seat_back_l_5": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1067, -38],
@@ -214,6 +237,7 @@
   },
   "seat_back_r_5": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1067, -38],
@@ -221,6 +245,7 @@
   },
   "seat_front_l_6": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1219, 38],
@@ -228,6 +253,7 @@
   },
   "seat_front_r_6": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1219, 38],
@@ -235,6 +261,7 @@
   },
   "seat_back_l_6": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1219, -38],
@@ -242,6 +269,7 @@
   },
   "seat_back_r_6": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1219, -38],
@@ -249,6 +277,7 @@
   },
   "seat_front_l_7": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1372, 38],
@@ -256,6 +285,7 @@
   },
   "seat_front_r_7": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1372, 38],
@@ -263,6 +293,7 @@
   },
   "seat_back_l_7": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1372, -38],
@@ -270,6 +301,7 @@
   },
   "seat_back_r_7": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1372, -38],
@@ -277,6 +309,7 @@
   },
   "seat_front_l_8": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1524, 38],
@@ -284,6 +317,7 @@
   },
   "seat_front_r_8": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1524, 38],
@@ -291,6 +325,7 @@
   },
   "seat_back_l_8": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1524, -38],
@@ -298,6 +333,7 @@
   },
   "seat_back_r_8": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1524, -38],
@@ -305,6 +341,7 @@
   },
   "seat_front_l_9": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1676, 38],
@@ -312,6 +349,7 @@
   },
   "seat_front_r_9": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1676, 38],
@@ -319,6 +357,7 @@
   },
   "seat_back_l_9": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1676, -38],
@@ -326,6 +365,7 @@
   },
   "seat_back_r_9": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1676, -38],
@@ -333,6 +373,7 @@
   },
   "seat_front_l_10": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1829, 38],
@@ -340,6 +381,7 @@
   },
   "seat_front_r_10": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1829, 38],
@@ -347,6 +389,7 @@
   },
   "seat_back_l_10": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1829, -38],
@@ -354,6 +397,7 @@
   },
   "seat_back_r_10": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1829, -38],
@@ -361,6 +405,7 @@
   },
   "seat_front_l_11": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1981, 38],
@@ -368,6 +413,7 @@
   },
   "seat_front_r_11": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1981, 38],
@@ -375,6 +421,7 @@
   },
   "seat_back_l_11": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 1981, -38],
@@ -382,6 +429,7 @@
   },
   "seat_back_r_11": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 1981, -38],
@@ -389,6 +437,7 @@
   },
   "seat_front_l_12": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 2134, 38],
@@ -396,6 +445,7 @@
   },
   "seat_front_r_12": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 2134, 38],
@@ -403,6 +453,7 @@
   },
   "seat_back_l_12": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 2134, -38],
@@ -410,6 +461,7 @@
   },
   "seat_back_r_12": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 2134, -38],
@@ -417,6 +469,7 @@
   },
   "seat_front_l_13": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 2286, 38],
@@ -424,6 +477,7 @@
   },
   "seat_front_r_13": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 2286, 38],
@@ -431,6 +485,7 @@
   },
   "seat_back_l_13": {
    "role": "joint",
+   "brace": "left",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [-572, 2286, -38],
@@ -438,6 +493,7 @@
   },
   "seat_back_r_13": {
    "role": "joint",
+   "brace": "right",
    "connector": "beam_seat",
    "mates": "beam_end",
    "at_mm": [572, 2286, -38],
@@ -445,6 +501,7 @@
   }
  },
  "geometry": {
+  "under": "open",
   "bounds_mm": [1219, 2438, 76],
   "solids_mm": [[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]
  },

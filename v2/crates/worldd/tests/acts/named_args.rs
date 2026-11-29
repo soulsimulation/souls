@@ -325,7 +325,7 @@ fn fixture() -> (NamedRun, Client) {
     let world = answers::start(
         initial.frozen(),
         Rules {
-            kinds,
+            kinds: kinds.into(),
             moves: Json::Obj(Vec::new()),
         },
         store.clone(),

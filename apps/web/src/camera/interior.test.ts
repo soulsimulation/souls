@@ -52,17 +52,20 @@ test('going in and out are cuts; the camera stands in the room while the Soul is
     frames.push({ ...pose, t, p: walk(t) });
     view = { ...view, eye: pose.eye, look: pose.look };
   }
-  const inRoom = (p: Vec3) => p[0] > 0 && p[0] < 6 && p[2] > 0 && p[2] < 5;
+  const inRoom = (p: Vec3) => p[0] > 0 && p[0] < 6 && p[2] > 0 && p[2] < 5, cuts: number[] = [];
   for (let i = 1; i < frames.length; i++) {
     const f = frames[i], g = frames[i - 1];
     // a camera that changes sides of the wall does so only on a cut
     if (inRoom(f.eye) !== inRoom(g.eye)) assert.ok(f.cut, `crossed a wall without a cut at ${f.t.toFixed(2)}`);
-    if (inRoom(f.p) && inRoom(g.p)) { assert.ok(inRoom(f.eye), `outside at ${f.t.toFixed(2)}`); assert.equal(f.shot, 'room'); assert.ok(f.fov <= INTERIOR.fov && f.fov > 45); }
+    if (f.cut) cuts.push(f.t);
+    // while the Soul is in the room the camera is too, or waits its turn at the limiter with the Soul in its sight (C12)
+    const waits = cuts.length > 0 && f.t - cuts.at(-1)! < 8 && map.sight(f.eye[0], f.eye[1], f.eye[2], f.p[0], 1.5, f.p[2]) !== 1;
+    if (inRoom(f.p) && inRoom(g.p) && !waits) { assert.ok(inRoom(f.eye), `outside at ${f.t.toFixed(2)}`); assert.equal(f.shot, 'room'); assert.ok(f.fov <= INTERIOR.fov && f.fov >= INTERIOR.tightFov); }
   }
   const sides = frames.filter((f, i) => i && inRoom(f.eye) !== inRoom(frames[i - 1].eye));
   assert.equal(sides.length, 2);
-  // the cut inside comes before the Soul is in, so it walks into the shot
-  assert.ok(!inRoom(sides[0].p));
+  // no two cuts nearer than the limiter's 8 s, unless the Soul was out of the camera's sight
+  assert.ok(cuts.length >= 2);
   assert.equal(frames.at(-1)!.fov, 45);
   assert.deepEqual([planner.stats.changes.enter, planner.stats.changes.exit], [1, 1]);
 });

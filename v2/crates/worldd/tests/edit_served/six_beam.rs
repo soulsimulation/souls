@@ -205,15 +205,16 @@ async fn six_souls_seat_one_rack_beam_each_at_its_own_grip() {
     // with the beam, [`BEAM_MOUTH`] west of the slot's line, the sides beside their grips either side of it.
     let six: &mut [&mut GwSoul] =
         &mut [&mut *s5, &mut *s6, &mut *s7, &mut *s8, &mut *s9, &mut *s10];
-    walk_all(&s, six, &places(at, &l, 6, l.places()[1]), "six gather").await;
+    // E209: the front and the back inside its end grips from the take on, clear of the frames' holders at the mouth.
+    walk_all(&s, six, &places(at, &l, 6, BEAM_END), "six gather").await;
     let c = crew_all(&s, six).await;
     let got = six[0].act("part:take", c, part_of(beam)).await;
     println!("six take the beam: {got:?}");
     assert_eq!(got.kind, 1, "six take the beam");
-    let end = l.places()[1];
     let slot = v3(m_hl.x, 0, m_hl.z);
     let west = v3(slot.x - 2_500_000, 0, slot.z);
     let mouth = v3(slot.x - BEAM_MOUTH, 0, slot.z);
+    let end = BEAM_END;
     walk_all(
         &s,
         six,

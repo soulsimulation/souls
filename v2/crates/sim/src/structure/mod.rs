@@ -1,39 +1,41 @@
-//! Joined parts hold each other up (Engine v2 B18, #3339): every change to a bay leaves each of its parts standing,
+//! Joined parts hold each other up (Engine v2 B18, #3339): every change to an assembly leaves each of its parts standing,
 //! held or joined, and a change that would leave one hanging is refused by name before anything moves.
 //!
-//! - **The rule, carried over from today's** (`mars/viewer/engine/construction/rules.ts` `groupStability`,
-//!   `isSupported`; `invariants.ts` `uprightsSupported`). A part held by at least its kind's hold crew is supported.
-//!   A standing part (a kind other parts join to, an upright) is supported too when it and another standing part of
-//!   the bay are joined by bearing parts on both columns at the heights its kind needs: one for a frame up to 9.5 ft,
-//!   two above. A bearing part (a kind that declares a joining link to a standing kind, a beam) is supported when its
-//!   joints reach as many supported standing parts as its declared link allows (two ends). A resting part (a kind that
-//!   declares a joining link to a kind that itself bears or rests: a shade cloth on its rails, a joist on two beams, a
-//!   sheet on its joists, a tread on its flight) is supported when its joints reach as many supported parts of the
-//!   kinds it names as its link allows, so it needs all it rests on in place, and none of those leaves from under it.
+//! - **The rule** (End goal E201, design E101.2 in #5415; carried over from `mars/viewer/engine/construction/rules.ts`
+//!   `groupStability`, `isSupported`; `invariants.ts` `uprightsSupported`). A part of an assembly is held up when it is
+//!   held by at least its kind's hold crew. A standing part (a kind other parts join to: a frame, a bent, a post) is
+//!   held up too when it is braced: every brace its kind names is joined at `brace_levels` or more different heights.
+//!   A join counts for the brace of the join point it mates on the standing part, at that point's own height (its
+//!   `at_mm` y, compared for equality only), when the part joined there is also joined to another standing part of the
+//!   assembly, whichever one; it is counted over all the parts joined there, not the best single neighbour. Which join
+//!   point a joint mates is the plan's: the `own` and `its` its two places list; a joint between places the plan does
+//!   not list together braces nothing. A standing kind that names no brace stands only while held. Any other part (a
+//!   kind that declares a joining link) is held up when its joints reach as many held-up parts of the kinds its link
+//!   names as the link's `most` (a beam its two frames, a cloth its rails, a joist two beams, a sheet its joists), so
+//!   none of those leaves from under it. Standing parts are judged from joints alone, first; since every part must be
+//!   held up after every change, a brace to a part that would fall never commits.
 //! - **To any depth** (racks T3). A kind's tier is one more than the deepest kind its joining links name; a standing
 //!   kind's is 0, so a beam is 1, a joist 2, a sheet on joists 3, and content may go on. Nothing in the rule counts
 //!   tiers: a part is held up when it is held by its crew or enough of the parts it is joined down to are held up,
 //!   found by starting from the standing parts and adding parts until none is added. Kinds that name each other in a
 //!   ring have nothing to start from, so their parts are held up only by a crew. A joint counts only between a part
 //!   and one of a kind its own kind names ([`Structure::rests_on`]): a sheet joined to a beam rests on nothing.
-//! - **What stays rack-shaped.** Only how a standing part is braced: by bearing parts (tier 1) joined to it and one
-//!   other standing part, on a left and a right column read from the sign of the slot's x, at one height or two by
-//!   9.5 ft. Deeper parts never brace. A four-post stage or a scaffold would say its bracing in content; the two-storey
-//!   rack unit needs none of that, so it is not built here.
-//! - **What the kinds say** (K3, B17): which kinds stand and which bear is read from the link types they declare
-//!   (section 4) and their connectors (`joint` points); a hold crew from their `hold_crew` field; a frame's height
-//!   from its geometry (section 7); a bearing part's column and height from the bay slot it sits in (its place in the
-//!   bay's frame: x below zero is the left column, above it the right). No kind is named here.
+//! - **What the kinds say** (K3, B17, E301): which kinds stand and which bear is read from the link types they declare
+//!   (section 4) and their connectors (`joint` points); a hold crew from their `hold_crew` field. Read from the world's
+//!   entries by name, as worldd's `assembly::slot_turns` reads `turn_mdeg`: a join point's `brace`, a standing kind's
+//!   `state.brace_levels` (absent: 1), and a plan's places' `joins` (`to`, `own`, `its`). An assembly is a plan: a kind
+//!   whose places (its slots) admit a standing kind and a bearing one. No kind is named here.
 //! - **A holder** is a body linked to a standing part through a joint activity (B5): a started activity whose node
 //!   is a child of the part, and its membership links. A holder leaving is a change like any other.
 //! - **What it reads, and when.** At commit, on the one write path ([`crate::commit::write_guarded`], so acts and a
-//!   creator's edits) and on an activity's write ([`crate::activity`]), before the part applies: the bays the part's
-//!   changes touch (a bay is found from a changed node by its parent, at most three steps up), each bay's children
+//!   creator's edits) and on an activity's write ([`crate::activity`]), before the part applies: the assemblies the
+//!   part's changes touch (one is found from a changed node by its parent, at most three steps up), each one's children
 //!   and their `joint` links and holders as the tree has them, with the part's changes laid over that small copy.
-//!   A part that touches no bay costs the walk up and runs no check ([`Structure::checks`] counts the checks).
+//!   A part that touches no assembly costs the walk up and runs no check ([`Structure::checks`] counts the checks).
 //! - **Refusals:** `support.holders` (a part held by some, fewer than its crew, and not joined to stand) and
-//!   `support.none` (the part, and what it would hang by). The verdict is computed each time, never stored.
-//! - **Nothing leaves with someone on it** (racks T6, T9): a part taken out of its bay, or removed from it, while
+//!   `support.none` (the part, and what it would hang by), each part named by its kind's name and id, each brace by its
+//!   entry's name. The verdict is computed each time, never stored.
+//! - **Nothing leaves with someone on it** (racks T6, T9): a part taken out of its assembly, or removed from it, while
 //!   anything is on it is refused `part.stood-on`, naming what is on it and the part. On it: a child of the part that
 //!   is not a crew holding it (a body in a standing place the part gives, a thing in its slot), and whoever or
 //!   whatever is on a floor the part holds (a body standing on a seated sheet; a floor's rooms, windows and places
@@ -41,15 +43,17 @@
 //!   left standing on nothing: the part under a body's feet stays, and so does every part that one rests on.
 //!
 //! - **A part moved by a transfer** (B19, `crate::activity::seating`): a leave and arrive inside the zone is read as
-//!   the change of parent it makes, so a part handed into a bay's slot, out of it to a carry, and a crew's node moved
+//!   the change of parent it makes, so a part handed into an assembly's place, out of it to a carry, and a crew's node moved
 //!   to a part (a hold) or off it are checked like any other change.
 //!
 //! Not here: load numbers, spans and overhangs (a sheet rests on the joists its joints name, however far apart), a
-//! part's own pose (a part in a bay's slot stands). A kind with more than one joining link is counted against the
+//! part's own pose (a part in an assembly's place stands). A kind with more than one joining link is counted against the
 //! largest `most` among them, over all the kinds they name.
 
 #[cfg(test)]
 mod deck_tests;
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod shade_tests;
 #[cfg(test)]
@@ -58,7 +62,7 @@ mod tests;
 use replica::activity::{F_STATE, MEMBER};
 use replica::effects::{Body, Change, Effect, Refusal, TransferRec};
 use replica::encode::Value;
-use replica::ids::{Id, KindSource};
+use replica::ids::Id;
 use replica::kinds::Kinds;
 use replica::pose::Frame;
 use replica::tree::Tree;
@@ -66,10 +70,7 @@ use replica::world_model::{plain, show};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-/// A frame taller than this, mm, needs bearing parts at two heights on each column; one at or below needs one
-/// (`requiredLevels`: 9.5 ft).
-pub const ONE_LEVEL_MOST_MM: i64 = 2_896;
-/// How far up from a changed node a bay is looked for: an activity, its standing part, the bay.
+/// How far up from a changed node an assembly is looked for: an activity, its standing part, the assembly.
 const UP_MOST: usize = 3;
 /// An activity's state when started (`replica::activity::State`).
 const STARTED: u64 = 2;
@@ -77,14 +78,50 @@ const STARTED: u64 = 2;
 /// its part down would have left another hanging. The hold is kept until another crew holds the part; 0 or absent is
 /// none.
 pub const F_KEPT: u64 = 5;
-/// A bay's field (#5374, T4 of #5269): what each of its empty slots waits on, by this rule ([`Structure::waits`]): a
-/// map of each empty slot's number to the empty slots' numbers it waits on, sorted. An empty list: a part that fits
-/// would be held up there now. A filled slot is not in it; a full bay holds the empty map. Written by the world with
-/// each seating and take in the bay (worldd's assembly) and at its start; a creator's edit of a bay does not write it
-/// (stale or absent until that bay's next seating or take, or a restart). Absent: not stated.
+/// An assembly's field (#5374, T4 of #5269; E201): what each of its empty places waits on, by this rule
+/// ([`Structure::waits`]): a map of each empty place's number to the empty places' numbers it waits on, sorted. An empty
+/// list: a part that fits would be held up there now. A filled place is not in it; a full assembly holds the empty map.
+/// Written by the world with each seating and take in the assembly (worldd's assembly), right after a creator's edit,
+/// and at its start (E209). Absent: not stated.
 pub const F_WAITS: u64 = 147;
+/// An assembly's field (E101.3, E209): its filled places whose standing parts are braced now ([`Structure::braced`]),
+/// sorted: they stand with no holder. Written with [`F_WAITS`], in the same part. Absent: not stated.
+pub const F_BRACED: u64 = 150;
 
 type R<T> = Result<T, Refusal>;
+
+/// Entries given as (a label, an entry's JSON text), as a world's rules carry them: for tests.
+#[cfg(test)]
+pub(crate) fn entries_of(texts: &[(String, String)]) -> replica::rules::json::Value {
+    replica::rules::json::Value::Obj(
+        texts
+            .iter()
+            .map(|(label, json)| {
+                let e = replica::rules::json::parse(json).expect("an entry");
+                (label.clone(), e)
+            })
+            .collect(),
+    )
+}
+
+/// The library's entries in `content/kinds/<family>/` for each of `families`, as [`entries_of`] gives them: for tests.
+#[cfg(test)]
+pub(crate) fn library(families: &[&str]) -> replica::rules::json::Value {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let mut texts = Vec::new();
+    for family in families {
+        for e in std::fs::read_dir(root.join(family)).expect("the kinds") {
+            let p = e.expect("an entry").path();
+            if p.extension().is_some_and(|x| x == "json") {
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                let json = std::fs::read_to_string(&p).expect("read");
+                texts.push((format!("{family}/{name}"), json));
+            }
+        }
+    }
+    texts.sort();
+    entries_of(&texts)
+}
 
 /// What a kind is to the rule: its number among the joining kinds (their plain names in order), its hold crew, and
 /// how it is held up.
@@ -97,7 +134,8 @@ struct Role {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum How {
-    /// Others join to it; it stands held or braced. `levels`: the heights it needs on each column.
+    /// Others join to it; it stands held or braced. `levels`: at how many different heights each brace it names must
+    /// be joined (its `brace_levels`).
     Standing { levels: usize },
     /// It joins down to parts of the kinds its links name and is held up by them: `ends` supported ones needed.
     /// `tier`: how deep it sits above a standing part (a beam 1: it hangs by its ends; a cloth on rails or a joist on
@@ -108,11 +146,58 @@ enum How {
 /// The tier of a kind no chain of links leads down from to a standing kind.
 const NO_TIER: u16 = u16::MAX;
 
-/// A slot of a bay: its column (-1 left, 1 right, 0 neither) and height, mm.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Spot {
-    column: i8,
-    height: i64,
+/// A plan as the rule reads it: its places by number (its kind's slot numbers).
+#[derive(Clone, Debug, Default)]
+struct Plan {
+    places: BTreeMap<u64, Place>,
+}
+
+/// A place of a plan: the part kinds it admits that the rule reads (plain names, in its entry's order), and the joins
+/// its part makes, as its entry lists them.
+#[derive(Clone, Debug, Default)]
+struct Place {
+    kinds: Vec<String>,
+    joins: Vec<Join>,
+}
+
+/// One join a place lists: the other place, this place's part's join point (`own`) and the other's (`its`), when named.
+#[derive(Clone, Debug)]
+struct Join {
+    to: u64,
+    own: Option<String>,
+    its: Option<String>,
+}
+
+impl Plan {
+    /// The join point on the part in place `on` that the plan says its join with the part in place `with` mates:
+    /// whichever of the two lists the pair. None when neither does, or the join names no point there.
+    fn point(&self, on: u64, with: u64) -> Option<&str> {
+        let listed = |at: u64, to: u64| {
+            self.places
+                .get(&at)
+                .and_then(|p| p.joins.iter().find(|j| j.to == to))
+        };
+        match (listed(with, on), listed(on, with)) {
+            (Some(j), _) => j.its.as_deref(),
+            (None, Some(j)) => j.own.as_deref(),
+            (None, None) => None,
+        }
+    }
+
+    /// The places the plan lists a join with `place`, whichever of the two lists it: its own list first, in order.
+    fn joined(&self, place: u64) -> Vec<u64> {
+        let mut out: Vec<u64> = self
+            .places
+            .get(&place)
+            .map(|p| p.joins.iter().map(|j| j.to).collect())
+            .unwrap_or_default();
+        for (n, p) in &self.places {
+            if *n != place && p.joins.iter().any(|j| j.to == place) && !out.contains(n) {
+                out.push(*n);
+            }
+        }
+        out
+    }
 }
 
 /// The rule's reading of a world's kinds, by their names without their hashes (a running world's kinds are pinned by
@@ -121,7 +206,12 @@ struct Spot {
 #[derive(Debug, Default)]
 pub struct Structure {
     roles: BTreeMap<String, Role>,
-    bays: BTreeMap<String, BTreeMap<u64, Spot>>,
+    /// The joining kinds' plain names, by their number ([`Role`]'s `kind`).
+    names: Vec<String>,
+    /// Each assembly kind's plan, by plain name.
+    plans: BTreeMap<String, Plan>,
+    /// Each standing kind's join points that name a brace: point name → (the brace, the point's height, mm).
+    braces: BTreeMap<String, BTreeMap<String, (String, i64)>>,
     joints: BTreeSet<String>,
     /// (a kind, a kind its joining links name): parts of the first are held up by parts of the second.
     on: BTreeSet<(u16, u16)>,
@@ -129,14 +219,13 @@ pub struct Structure {
     connectors: BTreeMap<String, BTreeSet<(String, String)>>,
     /// The kinds a standing part admits among its children, by plain name: its crews (B19's holders, 0.135 A2).
     crews: BTreeSet<String>,
-    /// Each bay kind's slots and the part kinds each admits, by plain name, in its entry's order (#5374).
-    fits: BTreeMap<String, BTreeMap<u64, Vec<String>>>,
     checks: AtomicU64,
 }
 
-/// One bay as the rule sees it: its parts and their slots, the joints between them, and the activities on its parts.
+/// One assembly as the rule sees it: its parts and their places, the joints between them, and the activities on its
+/// parts.
 #[derive(Clone, Debug, Default)]
-struct Bay {
+struct Assembly {
     gone: bool,
     parts: BTreeMap<Id, (Role, Option<u64>)>,
     /// link → (a part, the part it is joined down to): a beam and a frame, a cloth and a rail, a sheet and a joist
@@ -154,30 +243,11 @@ fn uint(v: Option<&Value>) -> Option<u64> {
     }
 }
 
-fn int(v: &Value) -> Option<i64> {
-    match v {
-        Value::Uint(n) => i64::try_from(*n).ok(),
-        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
-        _ => None,
-    }
-}
-
-/// A kind's height, mm: section 7's bounds, `{1: [x, y, z]}`.
-fn height_of(text: &str) -> Option<(String, i64)> {
-    let src = KindSource::parse(text).ok()?;
-    let Some(Value::Map(g)) = src.sections().get(&7) else {
-        return None;
-    };
-    let Some(Value::Array(b)) = g.get(&1) else {
-        return None;
-    };
-    Some((src.name().to_owned(), int(b.get(1)?)?))
-}
-
 impl Structure {
     /// Reads a world's entries (`souls-entry/1`, by name, as a running world's rules carry them: B20, #3356): each
     /// turned into its kind (K3's `entry_to_kind`, its forms and timed fields left out, as `worldd` loads them for its
-    /// forms) and read as [`Structure::new`] reads kinds. Entries with no joining kind give the empty rule.
+    /// forms) and read with the entries as [`Structure::new`] reads them. Entries with no joining kind give the empty
+    /// rule.
     pub fn from_entries(entries: &replica::rules::json::Value) -> Structure {
         use replica::rules::json::Value as J;
         let texts: Vec<(String, String)> = entries
@@ -202,10 +272,10 @@ impl Structure {
             .collect();
         let mut kinds = Kinds::default();
         kinds.load(&sources);
-        Structure::new(&kinds, &sources)
+        Structure::new(&kinds, entries)
     }
 
-    /// The kinds the rule read, by name: its bays, its standing parts and its bearing parts (a running world prints
+    /// The kinds the rule read, by name: its plans, its standing parts and its bearing parts (a running world prints
     /// them as it starts, B20 #3356).
     pub fn kinds(&self) -> (Vec<&str>, Vec<&str>, Vec<&str>) {
         let of = |standing: bool| {
@@ -216,16 +286,26 @@ impl Structure {
                 .collect()
         };
         (
-            self.bays.keys().map(String::as_str).collect(),
+            self.plans.keys().map(String::as_str).collect(),
             of(true),
             of(false),
         )
     }
 
-    /// Reads `kinds`, with `sources` (the texts they were loaded from) for their heights.
-    pub fn new(kinds: &Kinds, sources: &[(&str, &str)]) -> Structure {
-        let heights: BTreeMap<String, i64> =
-            sources.iter().filter_map(|(_, t)| height_of(t)).collect();
+    /// Reads `kinds`, with `entries` (the world's entries, `souls-entry/1`, that they were made from; any keys) for what
+    /// the kinds do not carry: each join point's `brace`, each standing kind's `brace_levels` and each plan's `joins`.
+    pub fn new(kinds: &Kinds, entries: &replica::rules::json::Value) -> Structure {
+        use replica::rules::json::Value as J;
+        let entry: BTreeMap<&str, &J> = entries
+            .obj()
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|(_, e)| Some((e.get("kind")?.str()?, e)))
+            .collect();
+        let whole = |v: Option<&J>| match v {
+            Some(J::Int(n)) => i64::try_from(*n).ok(),
+            _ => None,
+        };
         let defs: Vec<_> = kinds
             .admits()
             .into_keys()
@@ -256,6 +336,7 @@ impl Structure {
             .map(|k| plain(k.name.as_str()))
             .collect();
         let number = |name: &str| names.iter().position(|n| *n == name).map(|i| i as u16);
+        s.names = names.iter().map(|n| (*n).to_owned()).collect();
         // A kind that declares a link to a kind that joins is held up by parts of that kind. `below`: each such kind's
         // number, the kinds its links name, the most any of them allows and its hold crew.
         let mut below: BTreeMap<u16, (BTreeSet<u16>, usize, u64)> = BTreeMap::new();
@@ -290,15 +371,30 @@ impl Structure {
                 continue;
             }
             tiers.insert(me, 0);
-            let h = heights.get(name).copied().unwrap_or(0);
+            // Its braces and the levels each needs, from its entry: each join point that names a brace, at its height.
+            let e = entry.get(name);
+            let levels = whole(e.and_then(|e| e.get("state")?.get("brace_levels")?.get("default")))
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(1);
+            let braces: BTreeMap<String, (String, i64)> = e
+                .and_then(|e| e.get("points")?.obj())
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|(point, p)| {
+                    let brace = p.get("brace")?.str()?.to_owned();
+                    let y = whole(p.get("at_mm")?.arr()?.get(1))?;
+                    Some((point.clone(), (brace, y)))
+                })
+                .collect();
+            if !braces.is_empty() {
+                s.braces.insert(name.to_owned(), braces);
+            }
             s.roles.insert(
                 name.to_owned(),
                 Role {
                     kind: me,
                     crew: crew(k.name.as_str()).unwrap_or(1),
-                    how: How::Standing {
-                        levels: if h > ONE_LEVEL_MOST_MM { 2 } else { 1 },
-                    },
+                    how: How::Standing { levels },
                 },
             );
         }
@@ -347,8 +443,8 @@ impl Structure {
                 );
             }
         }
-        // A bay: a kind whose slots admit a standing kind and a bearing one (a stand that holds frames is not a bay; a
-        // resting kind alone does not make one).
+        // An assembly: a plan, a kind whose places admit a standing kind and a bearing one (a stand that holds frames
+        // is not one; a resting kind alone does not make one). Its places' joins from its entry, by place name.
         let of = |bearing: bool| -> BTreeSet<&str> {
             s.roles
                 .iter()
@@ -365,39 +461,53 @@ impl Structure {
                 .values()
                 .any(|sl| sl.admits.iter().any(|a| set.contains(a.as_str())))
         };
+        let mut plans = BTreeMap::new();
         for k in &defs {
             if !admits(k, &standing) || !admits(k, &bearing) {
                 continue;
             }
-            let spots = k
+            let name = plain(k.name.as_str());
+            let number_of = |place: &str| {
+                k.slots
+                    .iter()
+                    .find(|(_, sl)| sl.name.as_ref().is_some_and(|n| n.as_str() == place))
+                    .map(|(n, _)| *n)
+            };
+            let listed = entry.get(name).and_then(|e| e.get("slots"));
+            let places = k
                 .slots
                 .iter()
                 .map(|(n, sl)| {
-                    let [x, y, _] = sl.at_mm.unwrap_or([0, 0, 0]);
-                    let column = x.signum() as i8;
-                    (*n, Spot { column, height: y })
-                })
-                .collect();
-            s.bays.insert(plain(k.name.as_str()).to_owned(), spots);
-            let fits = k
-                .slots
-                .iter()
-                .map(|(n, sl)| {
-                    let parts = sl
+                    let kinds = sl
                         .admits
                         .iter()
                         .map(|a| plain(a.as_str()).to_owned())
                         .filter(|a| s.roles.contains_key(a))
                         .collect();
-                    (*n, parts)
+                    let own = sl.name.as_ref().map(|n| n.as_str());
+                    let joins = own
+                        .and_then(|own| listed?.get(own)?.get("joins")?.arr())
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter_map(|j| {
+                            let point = |key: &str| j.get(key).and_then(J::str).map(str::to_owned);
+                            Some(Join {
+                                to: number_of(j.get("to")?.str()?)?,
+                                own: point("own"),
+                                its: point("its"),
+                            })
+                        })
+                        .collect();
+                    (*n, Place { kinds, joins })
                 })
                 .collect();
-            s.fits.insert(plain(k.name.as_str()).to_owned(), fits);
+            plans.insert(name.to_owned(), Plan { places });
         }
+        s.plans = plans;
         s
     }
 
-    /// Bay checks run since the structure was made.
+    /// Assembly checks run since the structure was made.
     pub fn checks(&self) -> u64 {
         self.checks.load(Relaxed)
     }
@@ -420,11 +530,11 @@ impl Structure {
             .and_then(|n| n.parent())
     }
 
-    /// The bay `id` is in or is, looking at most [`UP_MOST`] steps up.
-    fn bay_of(&self, tree: &Tree, id: Id, made: &BTreeMap<Id, (Id, String)>) -> Option<Id> {
+    /// The assembly `id` is in or is, looking at most [`UP_MOST`] steps up.
+    fn assembly_of(&self, tree: &Tree, id: Id, made: &BTreeMap<Id, (Id, String)>) -> Option<Id> {
         let mut at = id;
         for _ in 0..=UP_MOST {
-            if self.bays.contains_key(&self.kind_of(tree, at, made)?) {
+            if self.plans.contains_key(&self.kind_of(tree, at, made)?) {
                 return Some(at);
             }
             at = Self::parent_of(tree, at, made)?;
@@ -432,10 +542,10 @@ impl Structure {
         None
     }
 
-    /// Checks the changes of `effects`, as if applied to `tree`, against the rule: the first part of a touched bay
-    /// left unsupported is refused (see the module's notes). A part touching no bay is not checked.
+    /// Checks the changes of `effects`, as if applied to `tree`, against the rule: the first part of a touched
+    /// assembly left unsupported is refused (see the module's notes). A part touching no assembly is not checked.
     pub fn check(&self, tree: &Tree, effects: &[Effect]) -> R<()> {
-        if self.bays.is_empty() {
+        if self.plans.is_empty() {
             return Ok(());
         }
         // Where each node created or moved by the part ends up, and its kind. A transfer's leave inside the zone (B19:
@@ -478,7 +588,7 @@ impl Structure {
             }
         }
         self.stood_on(tree, &changes)?;
-        let mut bays = BTreeSet::new();
+        let mut assemblies = BTreeSet::new();
         let mut touched = BTreeSet::new();
         for c in &changes {
             let named: Vec<Id> = match c {
@@ -497,26 +607,26 @@ impl Structure {
             for id in named {
                 touched.insert(id);
                 touched.extend(Self::parent_of(tree, id, &made));
-                bays.extend(self.bay_of(tree, id, &made));
+                assemblies.extend(self.assembly_of(tree, id, &made));
             }
         }
-        for bay in bays {
+        for at in assemblies {
             self.checks.fetch_add(1, Relaxed);
-            let mut b = self.read(tree, bay);
+            let mut a = self.read(tree, at);
             for c in &changes {
-                self.lay(tree, &mut b, bay, c);
+                self.lay(tree, &mut a, at, c);
             }
-            let spots = self
-                .kind_of(tree, bay, &made)
-                .and_then(|k| self.bays.get(&k));
-            if let (false, Some(spots)) = (b.gone, spots) {
-                b.verdict(spots, &touched)?;
+            let plan = self
+                .kind_of(tree, at, &made)
+                .and_then(|k| self.plans.get(&k));
+            if let (false, Some(plan)) = (a.gone, plan) {
+                a.verdict(self, plan, &touched)?;
             }
         }
         Ok(())
     }
 
-    /// `part.stood-on` when `changes` take a part out of its bay, or remove it from it, with something on it (see the
+    /// `part.stood-on` when `changes` take a part out of its assembly, or remove it from it, with something on it (see the
     /// module's notes).
     fn stood_on(&self, tree: &Tree, changes: &[Change]) -> R<()> {
         let leaving: BTreeSet<Id> = changes
@@ -538,9 +648,9 @@ impl Structure {
                 },
                 _ => continue,
             };
-            let in_bay = node(from).is_some_and(|n| self.is_bay(n.kind().as_str()));
+            let in_assembly = node(from).is_some_and(|n| self.is_assembly(n.kind().as_str()));
             let is_part = node(part).is_some_and(|n| self.is_part(n.kind().as_str()));
-            if !in_bay || !is_part {
+            if !in_assembly || !is_part {
                 continue;
             }
             if let Some(on) = Self::on_it(tree, part, &leaving) {
@@ -587,10 +697,10 @@ impl Structure {
         None
     }
 
-    /// A bay as the tree holds it now (empty when it is not there yet).
-    fn read(&self, tree: &Tree, bay: Id) -> Bay {
-        let mut b = Bay::default();
-        let Some(h) = tree.handle(bay) else {
+    /// An assembly as the tree holds it now (empty when it is not there yet).
+    fn read(&self, tree: &Tree, at: Id) -> Assembly {
+        let mut b = Assembly::default();
+        let Some(h) = tree.handle(at) else {
             return b;
         };
         for c in tree.children(h).unwrap_or(&[]).to_vec() {
@@ -642,7 +752,7 @@ impl Structure {
     }
 
     /// Whether `kind` (a plain or full name) rests on parts that are themselves borne (tier 2 or deeper: a cloth on
-    /// rails, a joist on beams, a sheet on joists): what a part of it joins in a bay are not the bay's standing parts.
+    /// rails, a joist on beams, a sheet on joists): what a part of it joins in an assembly are not its standing parts.
     /// Which parts they are: [`Structure::rests_on`].
     pub fn rests(&self, kind: &str) -> bool {
         self.tier(kind).is_some_and(|t| t >= 2)
@@ -674,69 +784,62 @@ impl Structure {
         }
     }
 
-    /// What each empty slot of bay `bay` waits on, as [`F_WAITS`] holds it (#5374): for the first kind its slot admits
-    /// that the rule reads, a part of it put there with the joins a put makes by default (`joins(kind, slot)`: worldd's
-    /// `assembly::default_joins`) judged by this rule as a seating is. A standing kind waits on nothing (its crew holds
-    /// it). A part that would not be held up waits on the empty slots that admit a kind it rests on (a resting part's at
-    /// its own level: the highest at or under its slot, as its joins are); a slot that would not be held up and waits
-    /// on no empty slot is left out (not stated). Every part in a bay is held up, so this changes only when its slots
-    /// do. None when `bay` is not a bay in `tree`.
-    pub fn waits(
-        &self,
-        tree: &Tree,
-        bay: Id,
-        joins: &dyn Fn(&str, u64) -> Vec<Id>,
-    ) -> Option<BTreeMap<u64, Vec<u64>>> {
-        let th = tree.handle(bay)?;
-        let kind = plain(tree.node(th)?.kind().as_str()).to_owned();
-        let (spots, fits) = (self.bays.get(&kind)?, self.fits.get(&kind)?);
+    /// What each empty place of assembly `at` waits on, as [`F_WAITS`] holds it (#5374, E201): for the first kind its
+    /// place admits that the rule reads, a part of it put there with the joints its plan lists between that place and
+    /// a filled one ([`Structure::plan_joins`]), judged by this rule as a seating is. A standing kind waits on nothing
+    /// (its crew holds it). A part that would not be held up waits on the empty places among those its place's own
+    /// joins name; one that would not be held up and waits on no empty place is left out (not stated). Every part in an
+    /// assembly is held up, so this changes only when its places do. None when `at` is no assembly in `tree`.
+    pub fn waits(&self, tree: &Tree, at: Id) -> Option<BTreeMap<u64, Vec<u64>>> {
+        let th = tree.handle(at)?;
+        let plan = self.plans.get(plain(tree.node(th)?.kind().as_str()))?;
         let filled: BTreeSet<u64> = tree
             .children(th)
             .unwrap_or(&[])
             .iter()
             .filter_map(|h| tree.node(*h)?.slot())
             .collect();
-        let base = self.read(tree, bay);
+        let base = self.read(tree, at);
+        let part_at: BTreeMap<u64, Id> = base
+            .parts
+            .iter()
+            .filter_map(|(id, (_, place))| Some(((*place)?, *id)))
+            .collect();
         // The would-be part and its joints: ids no writer mints (the top counters of the zero scope).
         let unminted = |k: u64| Id::new(replica::ids::Scope([0; 16]), (1 << 53) - 1 - k);
         let mut out = BTreeMap::new();
-        for (&slot, kinds) in fits.iter().filter(|(n, _)| !filled.contains(*n)) {
-            let Some((pk, role)) = kinds
-                .iter()
-                .find_map(|k| self.roles.get(k).map(|r| (k.as_str(), *r)))
-            else {
+        for (&place, p) in plan.places.iter().filter(|(n, _)| !filled.contains(*n)) {
+            let Some(role) = p.kinds.iter().find_map(|k| self.roles.get(k).copied()) else {
                 continue;
             };
             if let How::Standing { .. } = role.how {
-                out.insert(slot, Vec::new());
+                out.insert(place, Vec::new());
                 continue;
             }
             // No would-be id: not stated, never a silent "waits on nothing".
-            let Some(p) = unminted(0) else { continue };
-            let mut b = base.clone();
-            b.parts.insert(p, (role, Some(slot)));
-            for (i, j) in joins(pk, slot).into_iter().enumerate() {
-                if let (Some(pair), Some(link)) = (b.joint(&self.on, p, j), unminted(1 + i as u64))
+            let Some(part) = unminted(0) else { continue };
+            let mut a = base.clone();
+            a.parts.insert(part, (role, Some(place)));
+            let others = plan.joined(place);
+            for (i, other) in others.iter().filter_map(|o| part_at.get(o)).enumerate() {
+                if let (Some(pair), Some(link)) =
+                    (a.joint(&self.on, part, *other), unminted(1 + i as u64))
                 {
-                    b.joints.insert(link, pair);
+                    a.joints.insert(link, pair);
                 }
             }
-            if b.held_up(spots).0.contains(&p) {
-                out.insert(slot, Vec::new());
+            if a.held_up(self, plan).0.contains(&part) {
+                out.insert(place, Vec::new());
                 continue;
             }
-            let under: Vec<u64> = fits
+            let wait: BTreeSet<u64> = p
+                .joins
                 .iter()
-                .filter(|(n, ks)| **n != slot && ks.iter().any(|k| self.rests_on(pk, k)))
-                .map(|(n, _)| *n)
+                .map(|j| j.to)
+                .filter(|n| !filled.contains(n))
                 .collect();
-            let under = match self.rests(pk) {
-                true => at_level(spots, slot, under),
-                false => under,
-            };
-            let wait: Vec<u64> = under.into_iter().filter(|n| !filled.contains(n)).collect();
             if !wait.is_empty() {
-                out.insert(slot, wait);
+                out.insert(place, wait.into_iter().collect());
             }
         }
         Some(out)
@@ -762,9 +865,40 @@ impl Structure {
         self.crews.contains(plain(kind))
     }
 
-    /// Whether `kind` (a plain or full name) is a bay: its slots take standing and bearing parts.
+    /// Whether `kind` (a plain or full name) is an assembly's: a plan, whose places take standing and bearing parts.
+    pub fn is_assembly(&self, kind: &str) -> bool {
+        self.plans.contains_key(plain(kind))
+    }
+
+    /// [`Structure::is_assembly`], by its old name (until E209).
     pub fn is_bay(&self, kind: &str) -> bool {
-        self.bays.contains_key(plain(kind))
+        self.is_assembly(kind)
+    }
+
+    /// The places plan `kind` (a plain or full name) lists a join with its place `place`, whichever of the two lists
+    /// it: the place's own list first, in its order (E209: the joints a put there makes; E504). Empty for a place or
+    /// kind the rule reads no plan of.
+    pub fn plan_joins(&self, kind: &str, place: u64) -> Vec<u64> {
+        self.plans
+            .get(plain(kind))
+            .map_or_else(Vec::new, |p| p.joined(place))
+    }
+
+    /// The filled places of assembly `at` whose standing parts are braced now, as `tree` has it: they stand with no
+    /// holder (E101.3's `F_BRACED`). None when `at` is no assembly in `tree`.
+    pub fn braced(&self, tree: &Tree, at: Id) -> Option<BTreeSet<u64>> {
+        let node = tree.node(tree.handle(at)?)?;
+        let plan = self.plans.get(plain(node.kind().as_str()))?;
+        let a = self.read(tree, at);
+        Some(
+            a.parts
+                .iter()
+                .filter(|(id, (r, _))| {
+                    matches!(r.how, How::Standing { .. }) && a.is_braced(self, plan, **id)
+                })
+                .filter_map(|(_, (_, place))| *place)
+                .collect(),
+        )
     }
 
     /// The joints' link type, when the kinds declare one (a running world's seating makes its joints of it).
@@ -796,8 +930,8 @@ impl Structure {
         self.joints.contains(ty)
     }
 
-    /// The joints at part `p` whose other end is a part of the bay.
-    fn read_links(&self, tree: &Tree, b: &mut Bay, p: Id) {
+    /// The joints at part `p` whose other end is a part of the assembly.
+    fn read_links(&self, tree: &Tree, b: &mut Assembly, p: Id) {
         let Some(h) = tree.handle(p) else { return };
         for e in tree.links_of(h).unwrap_or(&[]) {
             if !self.joints.contains(tree.ty(e).as_str()) {
@@ -809,8 +943,8 @@ impl Structure {
         }
     }
 
-    /// Lays one change over the bay.
-    fn lay(&self, tree: &Tree, b: &mut Bay, bay: Id, c: &Change) {
+    /// Lays one change over assembly `at`.
+    fn lay(&self, tree: &Tree, b: &mut Assembly, at: Id, c: &Change) {
         match c {
             Change::Create {
                 node,
@@ -819,9 +953,9 @@ impl Structure {
                 fields,
                 ..
             } => {
-                if *node == bay {
+                if *node == at {
                     b.gone = false;
-                } else if pose.frame.node == bay {
+                } else if pose.frame.node == at {
                     if let Some(role) = self.roles.get(plain(kind.as_str())) {
                         b.parts.insert(*node, (*role, pose.frame.slot));
                     }
@@ -833,16 +967,16 @@ impl Structure {
                 }
             }
             Change::Remove { node } => {
-                if *node == bay {
+                if *node == at {
                     b.gone = true;
                 }
                 b.drop_part(*node);
                 b.acts.remove(node);
             }
             Change::Reparent { node, from, pose } => {
-                if from.node == bay && pose.frame.node != bay {
+                if from.node == at && pose.frame.node != at {
                     b.drop_part(*node);
-                } else if pose.frame.node == bay {
+                } else if pose.frame.node == at {
                     let kind = tree
                         .handle(*node)
                         .and_then(|h| tree.node(h))
@@ -907,23 +1041,8 @@ impl Structure {
     }
 }
 
-/// Of `slots` of a bay, those at the level under slot `own` (as worldd's `assembly::at_level` picks a resting part's
-/// joins): whose heights are the highest at or under its own, within 10 mm. All of them when none is under it.
-fn at_level(spots: &BTreeMap<u64, Spot>, own: u64, slots: Vec<u64>) -> Vec<u64> {
-    let y = |n: &u64| spots.get(n).map(|s| s.height);
-    let Some(top) = y(&own) else { return slots };
-    let under = slots.iter().filter_map(y).filter(|h| *h <= top + 10).max();
-    match under {
-        Some(u) => slots
-            .into_iter()
-            .filter(|n| y(n).is_some_and(|h| (h - u).abs() <= 10))
-            .collect(),
-        None => slots,
-    }
-}
-
-impl Bay {
-    /// `(a part, the part it is joined down to)` when `x` and `y` are parts of the bay and the kind of one names the
+impl Assembly {
+    /// `(a part, the part it is joined down to)` when `x` and `y` are parts of the assembly and the kind of one names the
     /// kind of the other (`on`: [`Structure::rests_on`]): a beam and a frame, a cloth and a rail, a sheet and a joist.
     fn joint(&self, on: &BTreeSet<(u16, u16)>, x: Id, y: Id) -> Option<(Id, Id)> {
         let kind = |id| self.parts.get(&id).map(|p| p.0.kind);
@@ -961,36 +1080,83 @@ impl Bay {
             .collect()
     }
 
-    /// For standing part `u` and another `v`: the heights on the left and right columns of bearing parts joined to
-    /// both.
-    fn braces(&self, u: Id, v: Id, spots: &BTreeMap<u64, Spot>) -> [BTreeSet<i64>; 2] {
-        let mut cols = [BTreeSet::new(), BTreeSet::new()];
-        for (bearing, (_, slot)) in &self.parts {
-            let ends = self.ends(*bearing);
-            if !(ends.contains(&u) && ends.contains(&v)) {
+    /// A part named for a refusal: its kind's plain name and its id.
+    fn name(&self, s: &Structure, id: Id) -> String {
+        match self
+            .parts
+            .get(&id)
+            .and_then(|p| s.names.get(p.0.kind as usize))
+        {
+            Some(kind) => format!("{kind} {}", show(id)),
+            None => show(id),
+        }
+    }
+
+    /// For standing part `u`: each brace its kind names, and the different heights it is joined at for it (see the
+    /// module's notes): a joint to a part that is also joined to another standing part, at the join point the plan
+    /// says it mates on `u`. Empty when its kind names no brace.
+    fn bracing<'s>(
+        &self,
+        s: &'s Structure,
+        plan: &Plan,
+        u: Id,
+    ) -> BTreeMap<&'s str, BTreeSet<i64>> {
+        let Some((role, place)) = self.parts.get(&u) else {
+            return BTreeMap::new();
+        };
+        let Some(points) = s
+            .names
+            .get(role.kind as usize)
+            .and_then(|k| s.braces.get(k))
+        else {
+            return BTreeMap::new();
+        };
+        let mut out: BTreeMap<&str, BTreeSet<i64>> = points
+            .values()
+            .map(|(brace, _)| (brace.as_str(), BTreeSet::new()))
+            .collect();
+        let standing = |v: &Id| {
+            self.parts
+                .get(v)
+                .is_some_and(|p| matches!(p.0.how, How::Standing { .. }))
+        };
+        for (w, _) in self.joints.values().filter(|(_, down)| *down == u) {
+            if !self.ends(*w).iter().any(|v| *v != u && standing(v)) {
                 continue;
             }
-            match slot.and_then(|s| spots.get(&s)) {
-                Some(Spot {
-                    column: -1, height, ..
-                }) => {
-                    cols[0].insert(*height);
-                }
-                Some(Spot {
-                    column: 1, height, ..
-                }) => {
-                    cols[1].insert(*height);
-                }
-                _ => {}
+            let (Some(at), Some((_, Some(there)))) = (place, self.parts.get(w)) else {
+                continue;
+            };
+            let Some((brace, y)) = plan.point(*at, *there).and_then(|p| points.get(p)) else {
+                continue;
+            };
+            if let Some(heights) = out.get_mut(brace.as_str()) {
+                heights.insert(*y);
             }
         }
-        cols
+        out
+    }
+
+    /// Whether standing part `u` is braced: every brace its kind names joined at its levels or more heights.
+    fn is_braced(&self, s: &Structure, plan: &Plan, u: Id) -> bool {
+        let Some((
+            Role {
+                how: How::Standing { levels },
+                ..
+            },
+            _,
+        )) = self.parts.get(&u)
+        else {
+            return false;
+        };
+        let b = self.bracing(s, plan, u);
+        !b.is_empty() && b.values().all(|h| h.len() >= *levels)
     }
 
     /// A part left unsupported, refused (see the module's notes): of those, one the change named first (`named`, with
     /// its parent, so an activity stands for the part it holds).
-    fn verdict(&self, spots: &BTreeMap<u64, Spot>, named: &BTreeSet<Id>) -> R<()> {
-        let (held_up, standing_failed) = self.held_up(spots);
+    fn verdict(&self, s: &Structure, plan: &Plan, named: &BTreeSet<Id>) -> R<()> {
+        let (held_up, standing_failed) = self.held_up(s, plan);
         let mut failed: Vec<(u8, Refusal)> = standing_failed
             .into_iter()
             .map(|(u, r)| (if named.contains(&u) { 1 } else { 3 }, r))
@@ -1000,7 +1166,7 @@ impl Bay {
                 continue;
             }
             let joined = self.ends(p);
-            let list: Vec<String> = joined.iter().map(|s| show(*s)).collect();
+            let list: Vec<String> = joined.iter().map(|o| self.name(s, *o)).collect();
             let detail = if tier == 1 {
                 let by = if joined.is_empty() {
                     "nothing".to_owned()
@@ -1013,7 +1179,7 @@ impl Bay {
                 };
                 format!(
                     "{} would hang by {by}; it needs {ends} joined to parts that stand",
-                    show(p)
+                    self.name(s, p)
                 )
             } else {
                 // A resting part (a cloth, a joist, a sheet) rests on as many parts as its link allows, each held up.
@@ -1025,7 +1191,7 @@ impl Bay {
                 };
                 format!(
                     "{} would rest on {by}, {on} held up; it needs {ends} joined to parts that are held up",
-                    show(p)
+                    self.name(s, p)
                 )
             };
             let refusal = Refusal {
@@ -1040,7 +1206,7 @@ impl Bay {
         failed.into_iter().next().map_or(Ok(()), |(_, r)| Err(r))
     }
 
-    /// The bay's borne parts, the shallowest first: (tier, part, ends it needs).
+    /// The assembly's borne parts, the shallowest first: (tier, part, ends it needs).
     fn borne(&self) -> Vec<(u16, Id, usize)> {
         let mut borne: Vec<(u16, Id, usize)> = self
             .parts
@@ -1054,66 +1220,55 @@ impl Bay {
         borne
     }
 
-    /// The bay's parts that are held up (see the module's notes), and each standing part that is not, with why.
-    fn held_up(&self, spots: &BTreeMap<u64, Spot>) -> (BTreeSet<Id>, Vec<(Id, Refusal)>) {
-        let standing: Vec<Id> = self
-            .parts
-            .iter()
-            .filter(|(_, p)| matches!(p.0.how, How::Standing { .. }))
-            .map(|(id, _)| *id)
-            .collect();
+    /// The assembly's parts that are held up (see the module's notes), and each standing part that is not, with why.
+    fn held_up(&self, s: &Structure, plan: &Plan) -> (BTreeSet<Id>, Vec<(Id, Refusal)>) {
         let mut up = BTreeSet::new();
         let mut failed: Vec<(Id, Refusal)> = Vec::new();
-        for u in &standing {
-            let Some((
-                Role {
-                    crew,
-                    how: How::Standing { levels },
-                    ..
-                },
-                _,
-            )) = self.parts.get(u).copied()
-            else {
+        for (u, (role, _)) in &self.parts {
+            let How::Standing { levels } = role.how else {
                 continue;
             };
-            let held = self.holders(*u);
+            let (held, crew) = (self.holders(*u), role.crew);
             if held as u64 >= crew {
                 up.insert(*u);
                 continue;
             }
-            let mut best = [0, 0];
-            for v in standing.iter().filter(|v| *v != u) {
-                let cols = self.braces(*u, *v, spots);
-                let n = [cols[0].len(), cols[1].len()];
-                if n[0] + n[1] > best[0] + best[1] {
-                    best = n;
-                }
-            }
-            if best[0] >= levels && best[1] >= levels {
+            let bracing = self.bracing(s, plan, *u);
+            if !bracing.is_empty() && bracing.values().all(|h| h.len() >= levels) {
                 up.insert(*u);
                 continue;
             }
-            let braced = format!(
-                "braced by beams on the left column at {} and the right at {} of the {levels} height{} it needs",
-                best[0],
-                best[1],
-                if levels > 1 { "s" } else { "" }
-            );
-            let r = if held > 0 {
-                Refusal {
-                    name: "support.holders",
-                    detail: format!(
-                        "{} would stand held by {held} of the {crew} it needs, {braced}",
-                        show(*u)
-                    ),
-                }
+            let why = if bracing.is_empty() {
+                "its kind names no brace, so it stands only while held".to_owned()
             } else {
-                Refusal {
-                    name: "support.none",
-                    detail: format!("{} would stand held by nobody, {braced}", show(*u)),
-                }
+                let each: Vec<String> = bracing
+                    .iter()
+                    .map(|(brace, h)| format!("{} on {brace}", h.len()))
+                    .collect();
+                let joined = match each.split_last() {
+                    Some((last, [])) => last.clone(),
+                    Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                    None => String::new(),
+                };
+                format!(
+                    "each brace needs {levels} level{}, it is joined at {joined}",
+                    if levels == 1 { "" } else { "s" }
+                )
             };
-            failed.push((*u, r));
+            let detail = if held > 0 {
+                format!(
+                    "{} would stand held by {held} of the {crew} it needs; {why}",
+                    self.name(s, *u)
+                )
+            } else {
+                format!("{} would stand held by nobody; {why}", self.name(s, *u))
+            };
+            let name = if held > 0 {
+                "support.holders"
+            } else {
+                "support.none"
+            };
+            failed.push((*u, Refusal { name, detail }));
         }
         // Every other part, the shallowest first: held by its crew, or joined down to enough parts that are held up.
         // Parts are added until none is: one pass for kinds in tiers, and a ring of kinds starts from nothing.

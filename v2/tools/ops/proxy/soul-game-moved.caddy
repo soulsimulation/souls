@@ -83,6 +83,11 @@ https://soul.game {
     root * /srv/sim-worlds/production/apps/web/dist
     file_server
   }
+  # The watcher's look (O15, M10 #5490): look.mjs on loopback 8091, files only; it checks the watcher's token itself.
+  handle /ops/watch {
+    header X-Robots-Tag "noindex, nofollow"
+    reverse_proxy localhost:8091
+  }
   handle {
     reverse_proxy 127.0.0.1:@@LAUNCHER_PORT@@ {
       trusted_proxies @@TRUSTED_PROXIES@@
