@@ -3,8 +3,10 @@
 // (a snapshot) and what changed (parts). V1's stream of numbered files is the first; V9 (history) and V13 add theirs
 // by implementing `Source`. Times are world microseconds; positions micrometres in the node's parent frame (T4).
 
+import type { CarryChange, CarryGrips, CrewMember } from './carry-record.ts';
 import type { Happened } from './sound-record.ts';
 import type { SkyFields } from './sky-record.ts';
+import type { DefaultFamily } from './family-record.ts';
 import type { Fields } from './kinds-state.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
@@ -23,6 +25,9 @@ export type NodeRec = {
   origin?: string;
   /** Soul grant from the existing public body-of link; null when missing or ambiguous. */
   soul?: string | null;
+  /** C05 (#5345): its public links the camera reads (`WORLD_LINKS`), each `[type, other end]`: a body's `souls:member`
+   *  to its activity's node and `souls:reserves` to the thing it is using. Absent when it has none. */
+  links?: [string, string][];
   /** Solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, tag, abs]` mm in its own frame (import-eden's field 12). */
   solids?: number[][];
   /** Slots `[n, x, y, z, yaw mdeg, capacity]` mm (field 13). */
@@ -45,6 +50,8 @@ export type NodeRec = {
   /** A path thing's or a river's line `[x, z]` mm, world (field 16), and its width mm (field 17). */
   line?: number[][];
   lineWidth?: number;
+  /** Doorways it owns `[x, z, yaw mdeg, width, height]` mm in its frame (field 22). */
+  doorways?: number[][];
   /** A water's level, mm (field 18). */
   waterLevel?: number;
   /** Scale in parts per million (field 23). */
@@ -62,6 +69,8 @@ export type NodeRec = {
   placeName?: string | null;
   /** The world node's day, night and weather fields (E6; V19, `sky/record.ts`). */
   sky?: SkyFields;
+  /** The world node's default body family (#5068, field 146; `family-record.ts`): which slot of a default body is which hand. */
+  family?: DefaultFamily;
   /** A moving node's course (field 80, `replica::schedule::F_COURSE`), its value's canonical bytes, for the replica's
    *  `courseAt` (#3603). */
   course?: Uint8Array;
@@ -71,6 +80,11 @@ export type NodeRec = {
   /** Its plain fields by number (record key 6: whole numbers, texts, timed values), which hold its kind's state by each
    *  state field's `n` (#3871, `kinds/state.ts`); absent when it has none. */
   fields?: Fields;
+  /** Public native activity membership and load-local two-hand records. */
+  crewMembers?: CrewMember[];
+  carryGrips?: CarryGrips;
+  /** Validated node field presence, distinct from an unknown or undecodable contact record. */
+  carryField?: 'absent'|'valid'|'invalid';
   /** A creator's kind (`souls:kind`, #3697): the full name it defines (field 1) and its canonical `souls-entry/1`
    *  record (field 2), for the page's kind catalogue (`kinds/catalogue.ts`). */
   defines?: string;
@@ -83,7 +97,7 @@ export type NodeRec = {
 export type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null };
 
 /** One motion sample, as the part carried it: node, frame (parent node and slot), world time µs, position µm (V6). */
-export type SampleRec = [string, string, number | null, number, number, number, number];
+export type SampleRec = [string, string, number | null, number, number, number, number, [number, number, number, number]?];
 
 /** One `souls:said` event (V1b): the speaker's body, world time µs, length µs, reach mm, its words' reference and the
  * words from the part's text file (null when the file does not hold them, e.g. removed). */
@@ -102,7 +116,8 @@ export type RunEndRec = { body: string; at: number; how: string; run?: string };
 
 /** What one part changed, in the order played; `samples` is every motion sample in it, in entry order; `said` every
  * utterance in it (V1b). */
-export type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; hash: boolean | null; said?: SaidRec[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: RunEndRec[];
+export type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; hash: boolean | null; said?: SaidRec[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: RunEndRec[]; carryChanges?: CarryChange[];
+  carryError?: string;
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
   courses?: Record<string, number[]>;
   /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */
@@ -148,4 +163,21 @@ export function publicSoul(links: unknown): string | null {
     souls.add(`soul-${scope}-${id[1]}`);
   }
   return souls.size === 1 ? [...souls][0] : null;
+}
+
+/** C05 (#5345): the link types a node's record keeps for the page (`camera/world-facts.ts`). */
+export const WORLD_LINKS = new Set(['souls:member', 'souls:reserves']);
+
+/** C05: the public links of `WORLD_LINKS` types in a query node's key 9, `[type, other end]` (the other end as `key`
+ *  names a node); undefined when there are none. A row not readable, or not for everyone, says nothing. */
+export function publicLinks(links: unknown, key: (id: unknown) => string): [string, string][] | undefined {
+  if (!Array.isArray(links)) return undefined;
+  let out: [string, string][] | undefined;
+  for (const link of links) {
+    if (!Array.isArray(link) || typeof link[1] !== 'string') continue;
+    const type = link[1].split('@')[0], audience = link[3];
+    if (!WORLD_LINKS.has(type) || !(audience instanceof Map) || audience.size !== 1 || audience.get(1) !== 1) continue;
+    try { (out ??= []).push([type, key(link[2])]); } catch { /* an end the page cannot name says nothing */ }
+  }
+  return out;
 }

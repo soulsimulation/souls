@@ -4480,6 +4480,7 @@ fn serve(args: &[String]) -> R<()> {
     std::thread::Builder::new()
         .name("public-stream".into())
         .spawn(move || {
+            view_out::io::count_here();
             let result = (|| -> Result<(), Refusal> {
                 let recover = || -> Result<_, Refusal> {
                     let start = view_out::PublicStart {
@@ -4599,7 +4600,10 @@ fn serve(args: &[String]) -> R<()> {
                     });
                 }
                 let published = |w: &view_out::PublicWriter<_>| {
-                    stream_floor.store(w.durable_cursor(), std::sync::atomic::Ordering::Relaxed)
+                    stream_floor.store(w.durable_cursor(), std::sync::atomic::Ordering::Relaxed);
+                    if let Some(at) = w.shown_wall_ms() {
+                        measures::STREAM_SHOWN_WALL_MS.store(at, std::sync::atomic::Ordering::Relaxed);
+                    }
                 };
                 published(&writer);
                 stamp("public stream");
@@ -7667,9 +7671,12 @@ mod s10c_lockstep {
             assert_eq!(got.kind, 1, "joined: {got:?}");
         }
         let v3 = |x, z| Vec3::new(x, 0, z);
-        let ends = |at: Vec3| (v3(at.x, at.z - 2_200_000), v3(at.x, at.z + 2_200_000));
+        // A standing frame's carriers stand beside its edges, 0.98 m either side of its middle along x, each within
+        // reach of its hold (#5067; `frame_ends` in tests/edit_served.rs).
+        let ends = |at: Vec3| (v3(at.x + 980_000, at.z), v3(at.x - 980_000, at.z));
         // The crew to frame A's ends, the third Soul beside beam 3.
-        let (p, q) = ends(w.at(fa));
+        let at_a = w.at(fa);
+        let (p, q) = ends(at_a);
         let beam = w.at(b3);
         let walks = vec![
             w.walk(souls[0], p),
@@ -7706,6 +7713,13 @@ mod s10c_lockstep {
         let hand = w.soul(souls[2], "mars:take", Some(b3), BTreeMap::new());
         for got in w.answers(vec![take, hand]) {
             assert_eq!(got.kind, 1, "taken: {got:?}");
+        }
+        // The crew carries frame A 2 m south first, clear of the stand and of beam 3 (#5067: they stand beside its
+        // edges, in file along x, so straight east from the stand the load meets it).
+        let (p, q) = ends(v3(at_a.x, at_a.z - 2_000_000));
+        let walks = vec![w.walk(souls[0], p), w.walk(souls[1], q)];
+        for got in w.answers(walks) {
+            assert_eq!(got.kind, 1, "carried clear: {got:?}");
         }
         // The crew to the slot; the beam set down; the creator's upright on the open ground.
         let ua = {
@@ -7949,8 +7963,9 @@ mod s10c_lockstep {
         );
     }
 
-    /// The write path: a body carried across a link is not logged while it is carried (its pose then follows the
-    /// line past its floor's edge), so a kill mid-crossing restarts it where it last stood.
+    /// The write path: a body carried across a link is written while it is carried with the link and how far along it
+    /// (FOR-FABLE 8), but its checkpoint keeps where it last stood (its pose then follows the line past its floor's
+    /// edge), so a kill mid-crossing restarts it there.
     #[test]
     fn a_body_crossing_a_link_is_logged_where_it_last_stood() {
         use replica::kinds::sizes::Build;
@@ -8014,7 +8029,23 @@ mod s10c_lockstep {
             "the body moved along the carry"
         );
         assert!(b.runner.controller.carried(body), "still crossing");
-        assert!(b.moved().is_empty(), "nothing logged mid-crossing");
+        // FOR-FABLE 8: its row mid-crossing is its place on the link, naming the link and how far along it.
+        let rows = b.moved();
+        assert_eq!(rows.len(), 1, "one row mid-crossing: {rows:?}");
+        assert_eq!(
+            (rows[0].0, rows[0].1),
+            (body, now),
+            "where it is on the link"
+        );
+        let (on, along) = rows[0].3.expect("the link it is on");
+        assert_eq!(on, link, "the link it crosses");
+        assert!(along > 0 && along < 1_000_000, "part way along: {along}");
+        let written = worldd::bodies::row_on(body, &now, (on, along));
+        assert_eq!(
+            worldd::bodies::read_link(&written),
+            Some((on, along)),
+            "read back"
+        );
         assert_eq!(
             b.placed()[&body].0,
             recorded,
