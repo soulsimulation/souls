@@ -17,6 +17,8 @@
 # The processor and the disk are shared, never capped: at weight 20 against the default 100 the new system gets a
 # fifth of what today's gets when both are busy, and all of it when today's is idle, so neither system's world time is
 # throttled. Applied live, restarting nothing: memory-bounds.sh.
+# Idle worlds hold less since M2 (#5482, farm box, Eden content, no Souls): two arenas and one give-back after start
+# took a world from 1,057-1,061 MB to 597-627 MB, flat over 10 minutes. The peaks above were measured before it.
 [Unit]
 Description=Souls Engine v2 programs
 

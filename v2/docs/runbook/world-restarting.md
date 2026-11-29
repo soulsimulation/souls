@@ -198,6 +198,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   `MemoryHigh` at 75 % of the limit: no exit in 10 s, the neighbours' tick 99th percentile up 11 and 18 %), a world held slow instead of restarted.
   A world past `MemoryMax` is ended by the kernel (`oom-kill`) and restarted; file cache from log writes is reclaimed
   before that and never ends a world.
+  A world runs with two allocator arenas (`MALLOC_ARENA_MAX=2` in `worldd@.service`), and 30 s after it first
+  listens it gives back, once, the memory its start-up freed; its log says `memory: start-up memory given back:
+  anonymous <before> MB before, <after> MB after, in <n> ms` (M2, #5482). Before this an idle world held about twice
+  what it used. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
+  units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
+  its next start.
 
 ## Never held
 
