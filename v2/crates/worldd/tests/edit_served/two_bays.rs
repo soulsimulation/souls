@@ -411,6 +411,16 @@ impl Row {
             let got = socket_end(&mut self.hands[*k].s);
             if got.kind != 1 {
                 self.says();
+                for (n, soul) in self.w.souls.iter().enumerate() {
+                    let at = body_at(&self.w, body_of(&self.w, *soul));
+                    println!(
+                        "  Soul {} at ({}, {}) mm from the row's middle",
+                        n + 1,
+                        at.x / 1000 - testworld::SITE_X,
+                        at.z / 1000 - testworld::YARD_Z
+                    );
+                }
+                println!("  sent to {:?}", to.iter().map(|(n, p)| (n + 1, p.x / 1000 - testworld::SITE_X, p.z / 1000 - testworld::YARD_Z)).collect::<Vec<_>>());
             }
             assert_eq!(got.kind, 1, "{what}: Soul {}: {got:?}", k + 1);
         }
@@ -779,8 +789,13 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     k.leave(3, first, "frame_1's crew");
     // Frame 3, by Souls 3 and 4; bay 2's beams while it is held: the middle frame braced from both sides.
     k.walk(
-        &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -4_800))],
-        "Souls 1 and 2 stand clear",
+        &[
+            (0, Row::at(-5_000, -6_000)),
+            (1, Row::at(-5_000, -4_800)),
+            (4, Row::at(3_600, -1_000)),
+            (5, Row::at(3_600, -2_200)),
+        ],
+        "Souls 1 and 2 stand clear west, 5 and 6 east",
     );
     let (last, _) = k.raise("frame_3", 1, (2, 3));
     k.beams(2);
