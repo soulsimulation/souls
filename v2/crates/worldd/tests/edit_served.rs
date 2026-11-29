@@ -7714,7 +7714,10 @@ async fn walk_to_its_point(w: &Seeded, soul: &mut GwSoul, g: Id, at: Vec3, n: us
 
 /// How many walks the world has started for body `body` (`souls:move-started`).
 fn walks_started(w: &Seeded, body: Id) -> usize {
-    moves_of(w, body).iter().filter(|(started, _)| *started).count()
+    moves_of(w, body)
+        .iter()
+        .filter(|(started, _)| *started)
+        .count()
 }
 
 /// How the world ended body `body`'s last walk (`souls:move-ended` after its last `souls:move-started`, field 2), once
