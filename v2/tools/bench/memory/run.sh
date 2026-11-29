@@ -11,7 +11,7 @@
 set -u
 T=$'\t'
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../../.." && pwd)
+root=$(cd "$here/../../../.." && pwd)
 [ $# -ge 4 ] || { sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 facts=$2 wname=$3 label=$4
