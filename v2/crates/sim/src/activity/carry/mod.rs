@@ -145,6 +145,12 @@ pub const SLOT: u64 = 1;
 /// is a door's link (`crate::ground::scene::F_OPEN_DOOR_LINK`), read on every child; 148 is the next free after
 /// `structure::F_WAITS` (147, #5374).
 pub const F_GOAL: u64 = 148;
+/// A crew's load (#5412, T3b of #5269), a field of its activity node beside [`F_GOAL`]: `[load id]`, the load its goal
+/// names (`carry:goal` parameter 3) while the crew holds none and was opened on none, written in the same commit as
+/// the goal; `[]` once the goal is cleared, or once the crew holds anything. A crew's `ready` and its goal's slot are
+/// judged against its load: the part it holds, else the load it was opened on, else this field. Only on the node, so
+/// it survives a restart with its goal. 149: 8 is a window's width (`crate::setdown::F_WIDTH`), 148 the goal.
+pub const F_LOAD: u64 = 149;
 /// How far off its load's side a side carrier's place is, µm (0.135 C5; #5067): 0.11 m more than the room a body's
 /// ground keeps from a part at its height (`crate::ground`: its radius, 0.28 m, and 0.06 m), so a side carrier who
 /// walks a few centimetres off its place still stands on ground when the part is seated beside it (at [`REACH`],
