@@ -1240,10 +1240,9 @@ mod each_step {
             front_end > 20 * M && front_end - 20 * M <= tick,
             "{front_end}"
         );
-        assert!(
-            x + tick + f < 20 * M - 800_000,
-            "the front carrier is short of the wall"
-        );
+        // E202: a low load's carriers stand off its ends (its grips here 1.75 m in: never on it), so its front carrier
+        // leads it, 75 mm beyond its front end, and meets the wall with it.
+        assert_eq!(f - load.half_length, super::super::END_CLEAR, "the front carrier off its end");
     }
 
     /// One long tick that would sweep a thin load through a post between its carriers, the load clear of it before

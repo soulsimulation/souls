@@ -4862,7 +4862,6 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
 ///   where it was, and Soul 1 may leave the crew.
 /// - Taking frame A out from under beam 1 is refused `support.none`, and nothing changes.
 #[test]
-#[ignore = "N4 item 5: passes under the two-holder rule up to frame B laid down beside its bay; taking it up again from where it lies and putting it back is refused part.grip-out-of-reach (a lying frame's grip places lie on it: FOR-FABLE 20)"]
 fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     const H: i64 = 1_200_000;
     let d = scratch("a2seat");
@@ -8269,8 +8268,9 @@ fn stand_now(w: &Seeded, a: Id, b: Id) -> Option<(Vec3, Vec3)> {
 }
 
 /// Rack frame `frame`'s two carriers where it is now: beside its edges when it stands ([`frame_ends`]); when it lies (a
-/// lone holder laid it flat), at its two ends along its length, `sim::activity::carry::REACH` beyond its grips
-/// (0.78 m either side of its middle), where a take holds it by its middle.
+/// lone holder laid it flat), off its two ends along its length, at the places its entry gives
+/// (`sim::activity::carry::Load::places`, E202: 1.338 m toward its top and 1.294 m toward its foot from its middle),
+/// the top end's first, where a take holds it by its middle.
 fn frame_ends_of(w: &Seeded, frame: Id) -> (Vec3, Vec3) {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
@@ -8280,12 +8280,16 @@ fn frame_ends_of(w: &Seeded, frame: Id) -> (Vec3, Vec3) {
     if up.y.abs() >= 600_000 {
         return frame_ends(x.pos);
     }
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction/rack_upright.json");
+    let load = sim::activity::carry::Load::of(&json::parse(&std::fs::read_to_string(entry).unwrap()).unwrap())
+        .unwrap();
+    let [foot, top] = load.places();
     let far = ((up.x as f64).hypot(up.z as f64)).max(1.0);
-    let out = |v: i64| (v as f64 * 1_130_000.0 / far) as i64;
+    let out = |v: i64, by: i64| (v as f64 * by as f64 / far) as i64;
     let mid = v3(x.pos.x + up.x, 0, x.pos.z + up.z);
     (
-        v3(mid.x + out(up.x), 0, mid.z + out(up.z)),
-        v3(mid.x - out(up.x), 0, mid.z - out(up.z)),
+        v3(mid.x + out(up.x, top), 0, mid.z + out(up.z, top)),
+        v3(mid.x + out(up.x, foot), 0, mid.z + out(up.z, foot)),
     )
 }
 

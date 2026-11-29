@@ -489,7 +489,8 @@ mod tests {
         let e = entry("construction", "rack_beam");
         let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
         let (front, back, side) = (id(1), id(2), id(3));
-        let sides = [(side, [0, -400_000])];
+        // E202: the side stands beside the grip nearest the carry's back between its ends, and holds that one.
+        let sides = [(side, [-650_000, -400_000])];
         let h = assign(&g, &load, load.held().unwrap(), front, back, &sides).unwrap();
         assert_eq!(names(&h), ["grip_r", "grip_l", "grip_l2"]);
         // Lifted the other way round, its + end behind: the front takes the other end.
