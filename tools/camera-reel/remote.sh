@@ -17,6 +17,7 @@
 #   REEL_ENV   a file there sourced first: PATH for Node 22, cargo, caddy                  (default $REEL_DIR/env.sh)
 #   REEL_CPUS  a taskset list the build, worlds and browsers are pinned to                 (default: not pinned)
 #   REEL_JOBS  worlds at once                                                              (default 3)
+#   REEL_SKIP  more names left there when streaming back, e.g. "aligned" (50 MB a take)    (default: none)
 set -euo pipefail
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 [ -f "$root/.local/camera-reel/remote.env" ] && . "$root/.local/camera-reel/remote.env"
@@ -50,7 +51,8 @@ until $REEL_SSH "test -f $dir/runs/$name/exit"; do
 done
 code=$($REEL_SSH "cat $dir/runs/$name/exit")
 out="$root/.local/camera-reel/runs/$name"
+skip=; for x in ${REEL_SKIP:-}; do skip+=" --exclude=$x"; done
 mkdir -p "$out"
-$REEL_SSH "tar -C $dir/runs/$name --exclude='*.frames' --exclude=_worlds --exclude=pid --exclude=job.sh -cf - ." | tar -xf - -C "$out"
+$REEL_SSH "tar -C $dir/runs/$name --exclude='*.frames' --exclude=_worlds --exclude=pid --exclude=job.sh$skip -cf - ." | tar -xf - -C "$out"
 echo "remote.sh: $name ended $code; results in .local/camera-reel/runs/$name/ (the raw frames stay there, in $dir/runs/$name)"
 exit "$code"
