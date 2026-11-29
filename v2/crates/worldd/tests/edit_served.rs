@@ -3584,71 +3584,46 @@ fn chairs_world(at: &[(&str, i64, i64)]) -> String {
     f.to_json()
 }
 
-/// P4e R3: a Soul standing facing +x (a chair 1.5 m straight ahead is the nearest thing when its walk ends, so it
-/// turns to it) points at a chair 2 m ahead and 2 m to its right (+z), then at one 2 m ahead and 2 m to its left: the
-/// two `souls:point` records' limbs name the right hand, then the left. Before: the left both times.
-#[test]
-fn a_point_takes_the_hand_on_its_things_side() {
-    let d = scratch("point-hand");
-    let entries = d.join("entries");
-    std::fs::create_dir_all(&entries).unwrap();
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/body/humanoid.json");
-    std::fs::copy(root, entries.join("humanoid.json")).unwrap();
-    let text = chairs_world(&[
-        ("p4e-ahead", -35_500, 30_000),
-        ("p4e-right", -35_000, 32_000),
-        ("p4e-left", -35_000, 28_000),
-    ]);
-    let nodes = import_eden::load(&text).expect("loads").nodes;
-    let w = seed_entries(&d, &text, 1, (-40, 30), Some(&entries));
-    let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
-    s.line("listening ", 60);
-    let mut souls = connect_socket(&socket);
+/// Soul `soul` (body `body`) points at node `at`, as intent `sequence`, and the point ends done.
+fn point_at(souls: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, at: Id) {
+    let i = Intent {
+        actor: Actor::Soul(w.souls[0]),
+        verb: Name::new("eden:point").unwrap(),
+        target: Some(Target::Node(body)),
+        parameters: BTreeMap::from([(
+            1,
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(b"toward".to_vec()),
+                at.to_value(),
+            ])]),
+        )]),
+        sequence,
+        basis: basis(w.root.scope(), 0),
+        expiry: answers::now() + 120_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    let bytes = encode(&i.to_value()).unwrap();
     souls
-        .set_read_timeout(Some(Duration::from_secs(60)))
+        .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
         .unwrap();
-    walk(&mut souls, &w, w.souls[0], 1, -37 * M, 30 * M);
-    let got = socket_end(&mut souls);
-    assert_eq!(got.kind, 1, "the Soul's walk births it: {got:?}");
-    let body = body_of(&w, w.souls[0]);
-    for (sequence, chair) in [(2, "p4e-right"), (3, "p4e-left")] {
-        let i = Intent {
-            actor: Actor::Soul(w.souls[0]),
-            verb: Name::new("eden:point").unwrap(),
-            target: Some(Target::Node(body)),
-            parameters: BTreeMap::from([(
-                1,
-                Value::Array(vec![Value::Array(vec![
-                    Value::Bytes(b"toward".to_vec()),
-                    nodes[chair].to_value(),
-                ])]),
-            )]),
-            sequence,
-            basis: basis(w.root.scope(), 0),
-            expiry: answers::now() + 120_000_000,
-            resources: Vec::new(),
-            fallbacks: Vec::new(),
-            replaces: None,
-            body: None,
-            reflex: false,
-        };
-        let bytes = encode(&i.to_value()).unwrap();
-        souls
-            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
-            .unwrap();
-        souls.write_all(&bytes).unwrap();
-        let got = socket_end(&mut souls);
-        assert_eq!(got.kind, 1, "the point at {chair} ends done: {got:?}");
-    }
+    souls.write_all(&bytes).unwrap();
+    let got = socket_end(souls);
+    assert_eq!(got.kind, 1, "the point at {at:?} ends done: {got:?}");
+}
+
+/// The hands each `souls:point` record of `body` in the log names, in order.
+fn point_hands(w: &Seeded, body: Id) -> Vec<Vec<String>> {
     let text = |v: &Value| match v {
         Value::Text(n) => n.as_str().to_owned(),
         Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
         v => panic!("not text: {v:?}"),
     };
     let mut hands = Vec::new();
-    for part in logged(&w) {
+    for part in logged(w) {
         for e in &part.effects {
             for v in e.events.iter().flatten() {
                 if v.name.as_str() != "souls:form-move"
@@ -3675,11 +3650,87 @@ fn a_point_takes_the_hand_on_its_things_side() {
             }
         }
     }
+    hands
+}
+
+/// N2's test world with the given chairs and one Soul at (-40 m, 30 m), served; the Soul walks to (-37 m, 30 m).
+fn point_world(
+    name: &str,
+    chairs: &[(&str, i64, i64)],
+) -> (Seeded, BTreeMap<String, Id>, UnixStream, Served) {
+    let d = scratch(name);
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/body/humanoid.json");
+    std::fs::copy(root, entries.join("humanoid.json")).unwrap();
+    let text = chairs_world(chairs);
+    let nodes = import_eden::load(&text).expect("loads").nodes;
+    let w = seed_entries(&d, &text, 1, (-40, 30), Some(&entries));
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 60);
+    let mut souls = connect_socket(&socket);
+    souls
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    walk(&mut souls, &w, w.souls[0], 1, -37 * M, 30 * M);
+    let got = socket_end(&mut souls);
+    assert_eq!(got.kind, 1, "the Soul's walk births it: {got:?}");
+    (w, nodes, souls, s)
+}
+
+/// P4e R3: a Soul standing facing +x (a chair 1.5 m straight ahead is the nearest thing when its walk ends, so it
+/// turns to it) points at a chair 2 m ahead and 2 m to its right (+z), then at one 2 m ahead and 2 m to its left: the
+/// two `souls:point` records' limbs name the right hand, then the left. Before: the left both times.
+#[test]
+fn a_point_takes_the_hand_on_its_things_side() {
+    let (w, nodes, mut souls, _s) = point_world(
+        "point-hand",
+        &[
+            ("p4e-ahead", -35_500, 30_000),
+            ("p4e-right", -35_000, 32_000),
+            ("p4e-left", -35_000, 28_000),
+        ],
+    );
+    let body = body_of(&w, w.souls[0]);
+    point_at(&mut souls, &w, body, 2, nodes["p4e-right"]);
+    point_at(&mut souls, &w, body, 3, nodes["p4e-left"]);
+    let hands = point_hands(&w, body);
     println!("the points' hands: {hands:?}");
     assert_eq!(
         hands,
         vec![vec!["souls:hand-right"], vec!["souls:hand-left"]],
         "the right hand at the chair on the right, the left at the one on the left"
+    );
+}
+
+/// P4e R3, review item 11: a seated Soul faces the way its seat faces, the chair's +z (`PlaceAt::sat_facing`), not its
+/// pose's +x in the slot's frame. Seated in a chair 1 m ahead of it, it points at a chair 3 m to the seat's -x, its
+/// right as it sits facing +z, then at one 3 m to its +x, its left: the right hand, then the left. Before (forward the
+/// chair's +x): both straight ahead or behind, so the first free hand, the left, both times.
+#[test]
+fn a_seated_point_takes_the_hand_on_its_things_side() {
+    let (w, nodes, mut souls, _s) = point_world(
+        "point-hand-seated",
+        &[
+            ("p4e-seat", -36_000, 29_500),
+            ("p4e-west", -39_000, 29_600),
+            ("p4e-east", -33_000, 29_600),
+        ],
+    );
+    let body = body_of(&w, w.souls[0]);
+    act(&mut souls, &w, w.souls[0], 2, "eden:sit", nodes["p4e-seat"]);
+    let got = socket_end(&mut souls);
+    assert_eq!(got.kind, 1, "the Soul sits: {got:?}");
+    point_at(&mut souls, &w, body, 3, nodes["p4e-west"]);
+    point_at(&mut souls, &w, body, 4, nodes["p4e-east"]);
+    let hands = point_hands(&w, body);
+    println!("the seated points' hands: {hands:?}");
+    assert_eq!(
+        hands,
+        vec![vec!["souls:hand-right"], vec!["souls:hand-left"]],
+        "seated facing +z: the right hand at the chair to its -x, the left at the one to its +x"
     );
 }
 
