@@ -1313,6 +1313,16 @@ function toJoinOf(rows, metres) {
     const dead = bay && isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) && ![...rows.values()].some((r) => r.parent === busy.id && !r.soul)
       && [...rows.values()].some((r) => r.parent === g.bay && poses.get(r.id)?.slot === g.slot);
     if (dead) return [`${bay.name ?? 'the structure'} (${bay.id}) has the slot your crew (${busy.id}) was for filled: nothing is left for this crew to bring: \`carry leave ${busy.id}\``];
+    // #5377: a crew this Soul leads on the ground that has the hands its load takes and holds nothing yet: its take
+    // (again, after a refused one: `part.grip-out-of-reach` walks the carrier to its place first); a load seated in
+    // its goal is not to be taken (a frame on its stand sits in the stand's slot and is)
+    const loadId = isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) && busy.parent === groundIn(rows) && ![...rows.values()].some((r) => r.parent === busy.id && !r.soul) ? (busy.load ?? state.opened?.[busy.id] ?? null) : null;
+    const load = loadId && rows.get(loadId);
+    if (load && !isCrew(rows.get(load.parent)?.kind) && load.parent !== (g?.bay ?? state.goals?.[busy.id]?.bay) && (busy.members?.length ?? 0) >= crewNeeds(kinds[load.entry ?? load.kind])) {
+      // where it goes, when known: the world's goal, else the one this Soul named (`state.goals`)
+      const to = bay ? `${Object.keys(kinds[bay.entry ?? bay.kind]?.slots ?? {})[g.slot - 1] ?? 'a slot'} of ${bay.name ?? 'the structure'}` : state.goals?.[busy.id] && rows.get(state.goals[busy.id].bay) ? `${state.goals[busy.id].slot} of ${rows.get(state.goals[busy.id].bay).name ?? 'the structure'}` : null;
+      return [`your crew (${busy.id})${to ? ` for ${to}` : ''} has the ${busy.members.length} hands ${load.name ?? 'its load'} takes and holds nothing yet: take it: \`part take ${busy.id} ${load.id}\``];
+    }
     // #5377: a crew that holds a part seated in a structure whose every slot is filled: it is built, and holds nothing up
     const part = isCrew(busy.kind) ? rows.get(busy.parent) : null, site = part && poses.get(part.id)?.slot != null ? rows.get(part.parent) : null;
     const names = Object.keys(kinds[site?.entry ?? site?.kind]?.slots ?? {});

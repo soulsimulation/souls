@@ -99,7 +99,7 @@ export function followUp(answer) {
  * → {command, why} or {command: 'wait', why}
  */
 export function decide({ look = null, message = null, pending = null, refused = new Set() }) {
-  if (pending) return { command: pending.command, why: pending.from };
+  if (pending) return { command: pending.command, why: pending.from, ...(pending.for ? { for: pending.for } : {}) };
   const lines = toJoin(look).filter((x) => !refused.has(x.command));
   const join = lines.find((x) => x.joins);
   if (join) return { command: join.command, why: 'to_join', line: join.line };
@@ -150,7 +150,10 @@ export async function live({ cli, think = [2, 90], seed = 1, untilMs, note = () 
     const answer = await cli(...words);
     const isRefused = answer.ok === false || answer.phase === 'refused';
     if (isRefused && choice.command !== 'wait') refused.add(choice.command);
+    // #5377: a refusal's try that went through is what the refused command needed: it may be chosen again
+    if (!isRefused && choice.why === 'try' && choice.for) refused.delete(choice.for);
     pending = followUp(answer);
+    if (pending?.from === 'try' && isRefused) pending.for = choice.command;
     // #5377: a read goal's places that can be filled now, chosen as a look's lines are
     if (!pending && Array.isArray(answer.can_fill)) {
       const c = decide({ look: { to_join: answer.can_fill }, message, refused });

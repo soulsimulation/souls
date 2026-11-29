@@ -85,6 +85,22 @@ test('after an answer: a refusal\'s try, else a next that is a command', () => {
   assert.deepEqual(followUp({ ok: true, events: [{ kind: 'joined', next: '`carry to c-1 b-3 upright_a`' }] }), { command: 'carry to c-1 b-3 upright_a', from: 'next' });
 });
 
+test('#5377: a refused command whose try went through may be chosen again from a look', async () => {
+  let clock = 0;
+  const sent = [];
+  const take = 'part take c-6 f-1';
+  const answers = {
+    pending: { ok: true, open: [{ id: 'm1', text: 'Please help build the rack bay.' }] },
+    look: { ok: true, to_join: [`your crew (c-6) for upright_b of rack-bay has the 2 hands rack-frame-1 takes and holds nothing yet: take it: \`${take}\``] },
+    'act walk:c-6': { ok: true },
+  };
+  let takes = 0;
+  const cli = async (...w) => { const k = w.join(' '); sent.push(k); if (k === take) return ++takes === 1 ? { ok: false, code: 'part.grip-out-of-reach', try: { act: 'walk:c-6' } } : { ok: true }; return answers[k] ?? { ok: true }; };
+  await live({ cli, think: [2, 3], untilMs: 12_000, now: () => clock, nap: async (ms) => { clock += ms; }, note: () => {} });
+  assert.deepEqual(sent.slice(2, 6), ['look', take, 'act walk:c-6', 'look']);
+  assert.equal(sent[6], take, 'taken again once its try went through');
+});
+
 test('T1.3: think times are each seat\'s own, uneven, within 2 to 90 s, and repeat by seed', () => {
   for (const [lo, hi] of THINK) assert.ok(lo >= 2 && hi <= 90 && lo < hi);
   assert.ok(new Set(THINK.map((t) => t.join('-'))).size === THINK.length);
