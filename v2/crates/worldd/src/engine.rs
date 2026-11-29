@@ -194,6 +194,8 @@ pub struct Engine {
     mint: Minter,
     /// Entries written and not yet applied.
     out: Vec<Effect>,
+    /// The start's bay waits (#5374), each to be written in a part of its own ([`Engine::start_waits`]).
+    waits: Vec<Effect>,
     /// The boats steered off their own loops (#3603).
     steered: BTreeSet<Id>,
     /// Whether the rides' seat courses (N14) were written to their things at this start.
@@ -861,6 +863,7 @@ impl Engine {
             moves: Moves::new(),
             mint: Minter::new(scope),
             out: Vec::new(),
+            waits: Vec::new(),
             steered: BTreeSet::new(),
 
             asm: None,
@@ -2154,6 +2157,10 @@ impl Engine {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
         }
+        // #5374: at the start's first tick, each bay's waits where they are absent or not what its slots wait on.
+        if let Some(asm) = self.asm.as_mut() {
+            self.waits.extend(asm.start_waits(live, now));
+        }
         // A ride that flies a loop from its stop and was seeded with no course (Eden's launch balloon on a world seeded
         // before its rides flew) is given its course at the start's first tick: from now, at its home, so it stands
         // there for its boarding minute first and never jumps onto its loop.
@@ -3188,6 +3195,14 @@ impl Engine {
             )?;
             effects.extend(log.parts.drain(..).flatten());
         }
+        // #5374: the bay's waits, in the same part.
+        let bay = tree
+            .handle(part)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
+        if let Some(asm) = self.asm.as_ref() {
+            effects.extend(asm.waits_written(&mut scratch, now, bay));
+        }
         for e in &mut effects {
             e.envelope.cause = Cause::Intent(by.0);
             e.envelope.actor = Actor::Soul(by.1);
@@ -3758,6 +3773,7 @@ impl Engine {
         if node(activity).and_then(|n| n.parent()) != Some(part) {
             return Err(refusal("part.not-held", show(activity)));
         }
+        let bay = pn.parent();
         let in_bay = pn.parent().and_then(&node).is_some_and(|b| {
             self.asm
                 .as_ref()
@@ -3800,6 +3816,9 @@ impl Engine {
             .asm
             .as_mut()
             .ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;
+        // #5374: the bay's waits, in the same part.
+        let mut effects = effects;
+        effects.extend(asm.waits_written(tree, now, bay));
         asm.ready.push(crate::assembly::Ready {
             intent: by.0,
             soul: by.1,
@@ -4539,6 +4558,11 @@ impl Engine {
     /// The entries written since the last call, in order, to be numbered and applied.
     pub fn out(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.out)
+    }
+
+    /// The start's bay waits (#5374), each to be written in a part of its own, never with the tick's other entries.
+    pub fn start_waits(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.waits)
     }
 }
 

@@ -2,7 +2,7 @@
 // publishes, that the camera asks thousands of times a second: can this point see that one, how much room is round
 // this point, which room is this, is this path clear. It is a pure function of public world data (`inputs.ts` reads it
 // from the stream's nodes or an old world's SpatialScene), with no page dependencies, so it can later be built on the
-// server unchanged in meaning (C24). The builder runs in a worker (`worker.ts`); the page holds the finished tiles and
+// server unchanged in meaning (C24). The builder runs in a worker (`space-map.worker.ts`); the page holds the finished tiles and
 // asks them (`client.ts`). An edit redraws only the tiles it touches.
 //
 // Layout (metres, the world frame: x east, z south, y up):
