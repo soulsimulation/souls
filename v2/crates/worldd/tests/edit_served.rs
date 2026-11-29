@@ -4131,16 +4131,13 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
         let legs = frame_legs(crew_now(&w, hands[a].soul, hands[b].soul), (pa, pb));
         let led = legs.len() > 1;
         for (pa, pb) in legs {
-            // A frame's crew is led by its front ([`heading_walk`]): the world keeps the other in its place, and its own
-            // walk then closes on it.
+            // A frame's crew is led by its front ([`heading_walk`]): the world keeps the other in its place (#5373: a
+            // walk of the back's own would lead the crew again, and away from its goal it is refused).
             if led {
                 hands[a].send("eden:walk", g, heading_walk(pa, pb));
                 let x = socket_end(&mut hands[a].s);
                 assert_eq!(x.kind, 1, "{what}: {x:?}");
                 settled(&w, hands[b].soul, pb, what);
-                hands[b].walk_to(g, pb);
-                let y = socket_end(&mut hands[b].s);
-                assert_eq!(y.kind, 1, "{what}: {y:?}");
                 continue;
             }
             let (x, y) = {
@@ -7038,6 +7035,26 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
         assert_eq!(got.kind, 1, "frame back on the stand: {got:?}");
         leave(&mut souls, a, hold, "the crew goes").await;
         leave(&mut souls, b, hold, "the crew goes").await;
+        // #5373: the world kept its back in its place (within 0.4 m), not where a walk of its own would have put it,
+        // so both step 3 m straight back off the stand, clear of the next frame's slot.
+        for k in [a, b] {
+            let at = body_at(&w, body_of(&w, w.souls[k]));
+            let (dx, dz) = ((at.x - to.x) as f64, (at.z - to.z) as f64);
+            let n = dx.hypot(dz).max(1.0);
+            let off = v3(
+                at.x + (dx / n * 3e6) as i64,
+                0,
+                at.z + (dz / n * 3e6) as i64,
+            );
+            let walk = BTreeMap::from([(1, Value::Array(vec![int(off.x), int(0), int(off.z)]))]);
+            let got = souls[k].act("eden:walk", g, walk).await;
+            println!(
+                "Soul {} ({:?}) steps back off the stand: {got:?}",
+                k + 1,
+                body_of(&w, w.souls[k])
+            );
+            walked(&w, souls[k].soul, &got, off, "off the stand");
+        }
     }
 
     // Every part where it started, under its id; every node of the world as built still there; the log replays.

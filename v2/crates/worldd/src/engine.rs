@@ -1799,6 +1799,17 @@ impl Engine {
                 if let Some(c) = self.carries.get(&activity)
                     && (c.lowering() || (a.verb == Verb::SetDown && c.lifting()))
                 {
+                    // #5373: a set-down asked while the load is already on its way down is already done.
+                    if a.verb == Verb::SetDown && c.lowering() {
+                        let board = c.board;
+                        return self.already(
+                            &mut tree,
+                            a,
+                            now,
+                            (activity, board),
+                            "carry:set-down",
+                        );
+                    }
                     self.hold(activity, a);
                     return Ok(());
                 }
