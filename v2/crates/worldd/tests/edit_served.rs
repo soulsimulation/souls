@@ -4138,6 +4138,7 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
                 let x = socket_end(&mut hands[a].s);
                 assert_eq!(x.kind, 1, "{what}: {x:?}");
                 settled(&w, hands[b].soul, pb, what);
+                still(&w, hands[b].soul);
                 continue;
             }
             let (x, y) = {
@@ -6803,6 +6804,7 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
                 walked(w, souls[a].soul, &x, pa, what);
                 // #5373: the world keeps the back in its place; a walk of its own would lead the crew again.
                 settled(w, souls[b].soul, pb, what);
+                still(w, souls[b].soul);
                 continue;
             }
             souls[a].send("eden:walk", g, p(pa)).await;
@@ -7638,6 +7640,26 @@ fn settled(w: &Seeded, soul: Id, at: Vec3, what: &str) {
             "{what}: the one behind stands {off} µm from its place {at:?}, at {here:?}"
         );
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// #5373: waits until Soul `soul`, walked in its place by the world, stands still: its place read twice 0.3 s apart
+/// within 10 mm, for at most 10 s. A carrier no longer closes on its place by a walk of its own.
+fn still(w: &Seeded, soul: Id) {
+    let t0 = Instant::now();
+    let mut last = None;
+    loop {
+        let here = stand_now(w, soul, soul).map(|p| p.0);
+        if let (Some(a), Some(b)) = (here, last)
+            && apart_mm(a, b) <= 10
+        {
+            return;
+        }
+        if t0.elapsed() > Duration::from_secs(10) {
+            return;
+        }
+        last = here;
+        std::thread::sleep(Duration::from_millis(300));
     }
 }
 
