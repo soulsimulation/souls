@@ -138,4 +138,4 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
 - **Needs** a built `apps/web` (`pnpm --filter @souls/web build`), the people's character set (`pnpm build:viewer`),
   Playwright's Chromium, caddy, ffmpeg and the new engine's release programs: `V2_BIN=<folder>` uses programs already built, else they are
   built once (`old-page.mjs` `releaseBin`). `v2/web` is built once if missing. `--software` records with SwiftShader
-  instead of the GPU. A take of a 40 s scene is a few hundred MB of JPEG frames under `.local/`.
+  instead of the GPU. A take of a 30–40 s scene is 2–50 MB of JPEG frames under `.local/` (as many frames as the page draws).

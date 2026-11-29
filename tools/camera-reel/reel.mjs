@@ -156,7 +156,9 @@ function shownTick(rows, at) {
  *  the start tick) × 50 ms; each output frame (`fps` a second) of each take is the last captured frame whose world time
  *  is at or before it (half a frame's grace), so every take shows the same world moment and a page that stalls holds
  *  its last frame. Residual: at each output frame, how far the world time each take shows is from the first take's.
- *  → {startTick, lengthS, takes: [{name, pick: [frame file per output frame], stallS, captured}], residual} */
+ *  `residualOneOffset` is the same measure for the same frames cut at one offset per take, for comparison.
+ *  → {startTick, lengthS, takes: [{name, pick: [frame file per output frame], stallS, captured}], residual,
+ *  residualOneOffset, behindWorld} */
 export function alignFrames(takes, { startEpochMs, lengthS, fps = 25 }) {
   const r3 = (x) => +x.toFixed(3);
   const startTick = Math.max(shownTick(takes[0].rows, startEpochMs) ?? -Infinity, ...takes.map((t) => t.rows[0]?.[1] ?? Infinity));
@@ -182,15 +184,22 @@ export function alignFrames(takes, { startEpochMs, lengthS, fps = 25 }) {
     for (let r = 1; r < rows.length; r++) if (rows[r][1] >= startTick && rows[r][1] <= startTick + lengthS / TICK_S) stall = Math.max(stall, (rows[r][0] - rows[r - 1][0]) / 1000);
     return { name: takes[ti].name, pick, shown, stallS: r3(stall), captured: list.length };
   });
-  const diffs = [];
-  for (let i = 1; i < out.length; i++) out[i].shown.forEach((w, k) => diffs.push(Math.abs(w - out[0].shown[k])));
+  // the same frames cut at one offset per take (the median of capture time less world time), for comparison
+  const offsetShown = timed.map((list) => {
+    const offs = list.map((x) => x.at / 1000 - x.w).sort((a, b) => a - b), off = offs[Math.floor(offs.length / 2)], shown = [];
+    let i = 0;
+    for (let k = 0; k < slots; k++) { while (i + 1 < list.length && list[i + 1].at / 1000 <= off + k / fps + half) i++; shown.push(list[i].w); }
+    return shown;
+  });
+  const apart = (lines) => { const d = []; for (let i = 1; i < lines.length; i++) lines[i].forEach((w, k) => d.push(Math.abs(w - lines[0][k]))); return d.sort((a, b) => a - b); };
+  const diffs = apart(out.map((t) => t.shown));
   const lag = out.flatMap((t) => t.shown.map((w, k) => Math.abs(w - k / fps))).sort((a, b) => a - b);
-  diffs.sort((a, b) => a - b);
   const stats = (d) => (d.length ? { maxS: r3(d.at(-1)), p95S: r3(d[Math.floor(d.length * 0.95)] ?? d.at(-1)), meanS: r3(d.reduce((a, b) => a + b, 0) / d.length), samples: d.length } : null);
   return {
     startTick: +startTick.toFixed(2), lengthS: r3(slots / fps),
     takes: out.map(({ shown: _s, ...t }) => t),
     residual: stats(diffs),
+    residualOneOffset: stats(apart(offsetShown)),
     behindWorld: stats(lag),
   };
 }

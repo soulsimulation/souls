@@ -309,7 +309,7 @@ function cut(scene, record, takes, dir, labels, log) {
     });
     record.takes = got.map(({ name, url, size, gl, software, frames, rows, dropped, ticks }) => ({ name, url, size, gl, software, frames: frames.length, logRows: rows.length, dropped, tickRows: ticks.length }));
     const a = alignFrames(got, { startEpochMs: record.startMs, lengthS: scene.length_s });
-    record.align = { startTick: a.startTick, lengthS: a.lengthS, residual: a.residual, behindWorld: a.behindWorld, takes: a.takes.map(({ pick: _p, ...t }) => t) };
+    record.align = { startTick: a.startTick, lengthS: a.lengthS, residual: a.residual, residualOneOffset: a.residualOneOffset, behindWorld: a.behindWorld, takes: a.takes.map(({ pick: _p, ...t }) => t) };
     try { record.align.oneOffset = alignTakes(got, { startEpochMs: record.startMs, lengthS: scene.length_s }).drift; } catch { /* comparison only */ }
     if (a.residual && a.residual.maxS > DRIFT_LIMIT_S) { record.driftOverLimit = true; log(`residual ${a.residual.maxS} s is over ${DRIFT_LIMIT_S} s (longest stall ${Math.max(...a.takes.map((t) => t.stallS))} s)`); }
     mkdirSync(join(dir, 'aligned'), { recursive: true });
