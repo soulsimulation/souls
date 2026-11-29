@@ -77,6 +77,7 @@ const SCENES = {
         ['deck-beam-3', ['-25.022,23.372'], 'beam_high_l'], ['deck-beam-4', ['-27,17', '-22.978,17', '-22.978,23.372'], 'beam_high_r']],
       joists: { names: ['two-by-four-1', 'two-by-four-2', 'two-by-four-3', 'two-by-four-4', 'two-by-four-5'], slots: ['j1', 'j2', 'j3', 'j4', 'j5'],
         feed: { z: [22.2, 22.8, 23.37, 23.95, 24.55], stage: -29.5, heading: '0', bayX: -24,
+          side: 'post=0&hour=12:00&eye=-32,3.6,16.9&at=-24,1.4,22.8',
           order: [[0, 'ada', 'bo'], [1, 'di', 'cy'], [2, 'ed', 'fi'], [3, 'ada', 'bo'], [4, 'di', 'cy']] } } } },
   // The climb (B5, attempt 23; CARRY_SCENE=climb; #5281's ways): the 12 ft bay built as in attempt 21 (frames carried,
   // turned and raised into deck_bay, four deck beams, the holders let go), then Bo reads `object <deck-frame-1>` and
@@ -727,6 +728,7 @@ async function fedJoists({ state, page, T, bay, bc, back, wait, shot, putAsked }
   for (const [n, [i, a, b]] of F.order.entries()) {
     const slot = J.slots[i], z = F.z[i], tag = `joist-${i + 1}`, rec = { joist: J.names[i], slot, crew: [a, b] }; out.push(rec);
     const missed = await next; if (missed) { rec.end = 'ends not reached: ' + missed; break; }
+    if (n === 1 && F.side) rec.view = await sideView(state, page, F.side);
     const jc = crews[a] ??= a === back ? bc : await crewOf(state, a, b);
     await retried(state, a, 'part', 'take', jc, js[i].id); await wait(1500);
     next = ends(n + 1);
@@ -753,6 +755,15 @@ async function fedJoists({ state, page, T, bay, bc, back, wait, shot, putAsked }
   await next;
   await wait(2500); await shot('joists-seated');
   return out;
+}
+/** The joists after the first seen side-on (P7e): the page opened again at `view` (from the north-west, across the
+ *  first view's line), the camera back to Free; the world runs on meanwhile. */
+async function sideView(state, page, view) {
+  const url = new URL(page.url()); url.search = view;
+  await page.goto(url.href, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(n => window.__soulsEntity?.gameFrame().souls.length >= n && !document.querySelector('.viewer-arrival') && document.querySelector('.viewer-history[data-viewer-ready="true"]'), SCENE.who.length, { timeout: 30000 });
+  await nativeCameraMode(page, 'manual', async label => writeFileSync(join(state.paths.dir, `accessibility-before-side-${label}.yml`), await page.locator('body').ariaSnapshot(), { flag: 'wx' }));
+  return view;
 }
 /** `who` walks to `target` (`act <id> --wait`), four shots on the way, its drawn position sampled; where it ends. */
 async function walked(state, page, who, target, tag) {
