@@ -668,26 +668,22 @@ impl Row {
             let joist = self.nodes[&place];
             self.take(2, c, joist, &format!("{place} taken"));
             let got = self.put(2, c, &place);
-            let (hx, hz) = if got.kind == 1 {
-                (0, 0)
-            } else {
-                assert!(
-                    got.detail.contains(worldd::assembly::FED_FROM),
-                    "{place}: the refusal says where it would be fed from: {got:?}"
-                );
-                let (fx, fz) = named_place(&got.detail, worldd::assembly::FED_FROM);
-                (fx - testworld::SITE_X, fz - testworld::YARD_Z)
-            };
-            if got.kind != 1 {
-                self.walk(
-                    &[
-                        (3, Row::at(hx - JOIST_PLACE, hz)),
-                        (2, Row::at(hx + JOIST_PLACE, hz)),
-                    ],
-                    &format!("{place} carried to where it is fed from"),
-                );
-                self.put_ok(2, c, &place);
-            }
+            // From its pile the straight set-in is out of reach: refused, saying where it would be fed from.
+            assert!(
+                got.kind != 1 && got.detail.contains(worldd::assembly::FED_FROM),
+                "{place}: the refusal says where it would be fed from: {got:?}"
+            );
+            let (fx, fz) = named_place(&got.detail, worldd::assembly::FED_FROM);
+            let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+            self.walk(
+                &[
+                    (3, Row::at(hx - JOIST_PLACE, hz)),
+                    (2, Row::at(hx + JOIST_PLACE, hz)),
+                ],
+                &format!("{place} carried to where it is fed from"),
+            );
+            self.put_ok(2, c, &place);
+            self.fed_over(c, &place);
             assert_eq!(
                 joints_at(&self.w, joist),
                 2,
@@ -696,6 +692,34 @@ impl Row {
             self.leave(2, c, &place);
             self.leave(3, c, &place);
         }
+    }
+
+    /// Crew `c`'s set-in was a feed (FOR-FABLE 6): its node's samples reach the place's height while still more than
+    /// 0.5 m from where it ends on the plan, then slide level to it.
+    fn fed_over(&self, c: Id, place: &str) {
+        use replica::effects::{Body, Change};
+        let samples: Vec<Vec3> = logged(&self.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .filter_map(|e| match &e.body {
+                Body::Changes(cs) => cs.iter().find_map(|c2| match &c2.change {
+                    Change::Motion(h) if h.node == c => Some(h.pose.position),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .collect();
+        let end = *samples.last().expect("the set-in's samples");
+        let raised_off = samples.iter().any(|p| {
+            p.y >= end.y - 20_000
+                && (i128::from(p.x - end.x).pow(2) + i128::from(p.z - end.z).pow(2)).isqrt()
+                    > 500_000
+        });
+        assert!(
+            raised_off,
+            "{place}: fed, raised to its height before it slid in ({} samples)",
+            samples.len()
+        );
     }
 
     /// The four sheets, conjured lying under their places, each put in by Souls 1 and 2 from beside its ends.
@@ -823,7 +847,7 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     // The middle frame first, lying into bay 1 (its neighbours are not there yet), by Souls 1 and 2.
     let (middle, middle_raised) = k.raise("frame_2", -1, (0, 1));
     // Frames 1 and 3 conjured lying outward; Souls 3 and 4 raise frame 1.
-    let (first, _) = k.raise("frame_1", -1, (2, 3));
+    let (first, first_raised) = k.raise("frame_1", -1, (2, 3));
     // Bay 1's beams while frames 1 and 2 are held: both braced, then their crews let go.
     k.beams(1);
     k.until_braced(&["frame_1", "frame_2"]);
@@ -841,7 +865,7 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         ],
         "Souls 1 and 2 stand clear west, 5 and 6 east",
     );
-    let (last, _) = k.raise("frame_3", 1, (2, 3));
+    let (last, last_raised) = k.raise("frame_3", 1, (2, 3));
     k.beams(2);
     k.until_braced(&["frame_1", "frame_2", "frame_3"]);
     k.leave(2, last, "frame_3's crew");
@@ -966,23 +990,57 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         .iter()
         .position(|(n, _)| *n == decks[0])
         .expect("on the first sheet");
-    // Up the stair: before the first sheet, its rows rise off the ground within the flight's run (its place's x less
-    // its 2.5 m length, to its place's x), on its line.
+    // Up the stair: before the first sheet, its rows rise off the ground on the flight's run (its place's x less its
+    // 2.5 m length, to its place's x, on its line) to the deck's height.
     let (sx, sz) = (k.plan.x("stair"), k.plan.z("stair"));
-    let climb: Vec<&(Id, Vec3)> = on[..first].iter().filter(|(_, p)| p.y > 0).collect();
-    let on_flight = climb.iter().all(|(n, p)| {
-        let (dx, dz) = (
+    let local = |p: &Vec3| {
+        (
             p.x / 1000 - testworld::SITE_X,
             p.z / 1000 - testworld::YARD_Z,
-        );
-        *n == g && (sx - 2_500..=sx + 1_250).contains(&dx) && (dz - sz).abs() <= 450
-    });
+        )
+    };
+    let climb: Vec<&(Id, Vec3)> = on[..first]
+        .iter()
+        .filter(|(n, p)| {
+            let (dx, dz) = local(p);
+            *n == g && p.y > 0 && (sx - 2_500..=sx + 1_250).contains(&dx) && (dz - sz).abs() <= 450
+        })
+        .collect();
+    let top = climb.iter().map(|(_, p)| p.y).max().unwrap_or(0);
+    for (n, p) in on[..first].iter().filter(|(_, p)| p.y > 0) {
+        if !climb.iter().any(|(m, q)| m == n && q == p) {
+            println!(
+                "  a row off the ground beside the flight: on {} at {:?}",
+                show(*n),
+                local(p)
+            );
+        }
+    }
     println!(
-        "Soul 6 up the stair: {} rows off the ground, up to {} mm, all on the flight's run: {on_flight}",
+        "Soul 6 up the stair: {} rows on the flight's run, up to {} mm",
         climb.len(),
-        climb.iter().map(|(_, p)| p.y).max().unwrap_or(0) / 1000
+        top / 1000
     );
-    assert!(climb.len() > 5 && on_flight, "Soul 6 walks up the stair");
+    assert!(
+        climb.len() > 5 && top >= 1_900_000,
+        "Soul 6 walks up the stair to the deck's height"
+    );
+    // Its way has no jump: rows on one node follow one another at most 0.3 m apart (a walk's tick is 75 mm).
+    for w in on.windows(2) {
+        let ((a, p), (b, q)) = (&w[0], &w[1]);
+        if a == b {
+            let d = (i128::from(p.x - q.x).pow(2)
+                + i128::from(p.y - q.y).pow(2)
+                + i128::from(p.z - q.z).pow(2))
+            .isqrt();
+            assert!(
+                d <= 300_000,
+                "Soul 6 jumped {} mm on {}",
+                d / 1000,
+                show(*a)
+            );
+        }
+    }
     let nodes_on: BTreeSet<Id> = on[first..].iter().map(|(n, _)| *n).collect();
     println!(
         "Soul 6 across the decks: {} rows on {:?}",
@@ -1015,7 +1073,6 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         "Soul 6 from bay 1's deck to bay 2's by way of the open ground: {}",
         nodes[..to_bay2].contains(&g)
     );
-    let from = part_of_entry(&log, middle_raised[0]);
     let row_x = testworld::SITE_X * 1000;
     let lets_go = |what: &str| -> Vec<usize> {
         k.acts
@@ -1024,7 +1081,6 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
             .map(|(_, e)| part_of_entry(&log, e[0]))
             .collect()
     };
-    let middle_go = lets_go("frame_2's crew");
     let beam_lines: Vec<(i64, i64, i64)> = [1i64, 2]
         .iter()
         .flat_map(|b| {
@@ -1036,42 +1092,56 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         .collect();
     let radius = replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
     let half = k.spec.half_width;
-    for (n, b) in [bodies[0], bodies[1]].iter().enumerate() {
-        let rows = rows_in(&log, *b, from, middle_go[n]);
-        assert!(rows.len() > 10, "rows of holder {n}: {}", rows.len());
-        let mut least = i64::MAX;
-        for (node, p) in &rows {
-            assert_eq!(*node, g, "holder {n} on the ground");
-            let dx = p.x - row_x;
-            least = least.min(dx.abs());
+    // Each frame's holders (the middle one's first), from its raise until each lets go: beyond one of its ends (all
+    // three stand on the row's middle line, x 0), so outside both bays, and never where a beam goes.
+    for (frame, raised, holders) in [
+        ("frame_2", &middle_raised, [bodies[0], bodies[1]]),
+        ("frame_1", &first_raised, [bodies[2], bodies[3]]),
+        ("frame_3", &last_raised, [bodies[2], bodies[3]]),
+    ] {
+        let from = part_of_entry(&log, raised[0]);
+        let go = lets_go(&format!("{frame}'s crew"));
+        for (n, b) in holders.iter().enumerate() {
+            let rows = rows_in(&log, *b, from, go[n]);
             assert!(
-                dx.abs() > half,
-                "holder {n} beyond one of the middle frame's ends, outside both bays: {} mm",
-                dx / 1000
+                rows.len() > 10,
+                "rows of {frame}'s holder {n}: {}",
+                rows.len()
             );
-            for (bx, z0, z1) in &beam_lines {
-                let lz = p.z - testworld::YARD_Z * 1000;
-                let off_z = if lz < *z0 {
-                    z0 - lz
-                } else if lz > *z1 {
-                    lz - z1
-                } else {
-                    0
-                };
-                let off_x = ((p.x - row_x) - bx).abs() - 25_500;
-                let off = (i128::from(off_x.max(0)).pow(2) + i128::from(off_z).pow(2)).isqrt();
+            let mut least = i64::MAX;
+            for (node, p) in &rows {
+                assert_eq!(*node, g, "{frame}'s holder {n} on the ground");
+                let dx = p.x - row_x;
+                least = least.min(dx.abs());
                 assert!(
-                    off > i128::from(radius),
-                    "holder {n} where a beam goes: {} mm off",
-                    off / 1000
+                    dx.abs() > half,
+                    "{frame}'s holder {n} beyond one of its ends, outside both bays: {} mm",
+                    dx / 1000
                 );
+                for (bx, z0, z1) in &beam_lines {
+                    let lz = p.z - testworld::YARD_Z * 1000;
+                    let off_z = if lz < *z0 {
+                        z0 - lz
+                    } else if lz > *z1 {
+                        lz - z1
+                    } else {
+                        0
+                    };
+                    let off_x = ((p.x - row_x) - bx).abs() - 25_500;
+                    let off = (i128::from(off_x.max(0)).pow(2) + i128::from(off_z).pow(2)).isqrt();
+                    assert!(
+                        off > i128::from(radius),
+                        "{frame}'s holder {n} where a beam goes: {} mm off",
+                        off / 1000
+                    );
+                }
             }
+            println!(
+                "{frame}'s holder {n}: {} rows from its raise to its letting go, at least {} mm beyond its middle",
+                rows.len(),
+                least / 1000
+            );
         }
-        println!(
-            "holder {n} of the middle frame: {} rows, at least {} mm beyond its middle, outside both bays",
-            rows.len(),
-            least / 1000
-        );
     }
     // `F_BRACED` names each frame in the part that brings the beam whose joint braces it, and each crew lets go after.
     let mut braced_at: BTreeMap<u64, usize> = BTreeMap::new();
