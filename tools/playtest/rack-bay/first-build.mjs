@@ -71,7 +71,7 @@ export const OUTSIDE = [
   'a 2x4\'s first put is refused with where it would be fed from: the driver reads x and z out of the refusal\'s words and walks the crew there',
   'the sheets are placed by the creator under their places only once the 2x4s are in (lying there earlier they stand in the beam crews\' way)',
   'the flight is carried 0.8 m west of its place before its put',
-  'a walk refused walk.no-ground-there goes to the nearest point the refusal names (the words, not a field); a step the world refuses for a moment (walk.stopped-short, spot-none-free, part.out-of-reach, edit.body-stale, part.held, part.not-held) is asked again; a grip whose walk ended short (`away_m`) is asked again',
+  'a walk or a grip refused walk.no-ground-there goes to the nearest point the refusal names (the words, not a field): frame 3\'s top station (`carry grip <frame> top`, lying toward +z) has no ground under it; a step the world refuses for a moment (walk.stopped-short, spot-none-free, part.out-of-reach, edit.body-stale, part.held, part.not-held) is asked again; a grip whose walk ended short (`away_m`) is asked again',
 ];
 /** Refusals the driver asks again, as a Soul's own agent does, a few seconds later. */
 const AGAIN = /^(walk\.stopped-short|walk\.no-ground-there|spot-none-free|part\.out-of-reach|part\.grip-out-of-reach|edit\.body-stale|part\.held|part\.not-held|edit\.stale)$/;
@@ -104,7 +104,8 @@ function driver(seats, out, log) {
       if (k >= 8 || (!a.ok && !AGAIN.test(a.code ?? ''))) throw Object.assign(new Error(`${who}: ${words.join(' ')} refused ${a.code}`), { answer: a });
       // a walk to a point with no ground (beside a lying frame's end) goes to the nearest point its refusal names
       const near = a.code === 'walk.no-ground-there' && /nearest point to stand on: x=(-?\d+) z=(-?\d+) mm/.exec(String(a.detail ?? ''));
-      if (near) words = [words[0], `${(Number(near[1]) / 1000).toFixed(3)},${(Number(near[2]) / 1000).toFixed(3)}`, ...words.slice(2)];
+      // (a grip's walk to a lying frame's top refused so: the Soul walks to that nearest point instead, beside the top)
+      if (near) words = ['walk', `${(Number(near[1]) / 1000).toFixed(3)},${(Number(near[2]) / 1000).toFixed(3)}`, '--wait'];
       else if (a.code === 'walk.no-ground-there') throw Object.assign(new Error(`${who}: ${words.join(' ')} refused ${a.code}`), { answer: a });
       out.again.push({ at, who, words, code: a.code ?? `away_m ${a.away_m}` });
       await sleep(near ? 0 : 2000);
