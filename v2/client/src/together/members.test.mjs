@@ -95,7 +95,7 @@ test('#5374 T4.1, T4.4, T4.5: each empty slot states what fits and how many carr
 test('#5374 T4.2, T4.3: each empty slot says it can be seated now or what it waits on, from the world; and the crew bringing a part', () => {
   const bayEntry = { slots: { upright_a: { admits: 'thing', kinds: ['mars:rack_upright'] }, upright_b: { admits: 'thing', kinds: ['mars:rack_upright'] },
     beam_low_l: { admits: 'thing', kinds: ['mars:rack_beam'] }, beam_low_r: { admits: 'thing', kinds: ['mars:rack_beam'] } } };
-  // The world's waits (field 147 on the bay, as `../brief/copy.mjs` reads it) and a crew's goal (field 7): not printed.
+  // The world's waits (field 147 on the bay, as `../brief/copy.mjs` reads it) and a crew's goal (field 148): not printed.
   const withFacts = (waits, goal) => {
     const r = new Map([...rows].map(([k, v]) => [k, { ...v }]));
     if (waits) Object.defineProperty(r.get(bay), 'waits', { value: new Map(waits) });
