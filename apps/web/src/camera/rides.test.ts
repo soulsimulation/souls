@@ -133,7 +133,7 @@ test('take-off is handed over as the balloon leaves, not after it has drawn away
 /** The planner as follow-page.ts feeds it: the ride subject by what `Carried` says (at rest: the rider, a Soul), and on
  *  a ride the camera's time from `RideClock`. `world(i)`: the moment the page shows at frame i (60 frames a second);
  *  `rider(t)`: the body's feet at a world time; `board`: aboard from then; `places`: the course's places, if any. */
-function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; board?: number; world?: (i: number) => number; course?: (t: number) => Vec3; space?: OwnSpace; facing?: number; real?: boolean; view?: View; spent?: number }): Frame[] {
+function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; board?: number; world?: (i: number) => number; course?: (t: number) => Vec3; space?: OwnSpace; facing?: number; real?: boolean; view?: View; spent?: number; car?: boolean }): Frame[] {
   const space = o.space ?? new OwnSpace(new SpaceMap()), planner = new FollowPlanner(space), places = new RidePlaces(), carried = new Carried(), clock = new RideClock();
   const world = o.world ?? ((i: number) => i / 60), out: Frame[] = [], dt = 1 / 60;
   if (o.course) places.keep(coursePlaces(courseOf(o.course), [{ id: o.facts.id, course: new Uint8Array(1) }], 0, (world(o.frames) + 1) * 1e6));
@@ -144,7 +144,7 @@ function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; boar
     let input: SubjectIn = { kind: 'soul', members: [{ id: 'a', p, future, facing: o.facing ?? null }] };
     space.own = [];
     if (now >= (o.board ?? 0)) {
-      const r = rideSubject(o.facts, places.held, now * 1e6, p, carried.update(o.facts.id, now, p, future, rideSpeed(o.facts, places.held, now * 1e6)));
+      const r = rideSubject(o.facts, places.held, now * 1e6, p, carried.update(o.facts.id, now, p, future, rideSpeed(o.facts, places.held, now * 1e6)), o.car);
       space.own = r.own; input = { kind: r.rest ? 'soul' : 'ride', members: input.members, things: r.things, ...(r.carrier ? { carrier: r.carrier } : {}), ...(r.rider ? { rider: r.rider } : {}) };
     }
     const step = input.kind === 'ride' && !o.real ? played : dt;
@@ -270,13 +270,14 @@ test('a ride at rest is framed for its rider: near, from a side that shows the r
   assert.ok(jolt(slow) < 0.5, `no jolt by the rider (${jolt(slow).toFixed(2)} m in 0.3 s)`);
 });
 
-test('a rider sat in an open car (its seat is a cabin) is looked at from above the car\'s side, and getting in is no forced climb', () => {
+test('a rider the page draws sat in an open car is looked at from above the car\'s side, and getting in is no forced climb', () => {
   // a cable car's cabin standing 30 m out from its station; a Soul walks up, and from 5 s sits in it, 0.35 m lower
   const station = ride('station', 2, 2, 5, { seat: true, slot: 1 }), board = 5;
   const rider = (t: number): Vec3 => t < board ? [30 - 1.4 * (board - t), 0, 0] : [30, -0.35, 0];
-  assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), false).rider, { down: CAR_DOWN }, 'at rest, and in a car');
-  assert.deepEqual(rideSubject(ride('balloon', 2, 2, 6, { course: true }), new Map(), 0, [0, 0, 0], false).rider, { down: 0 }, "a balloon's basket is no car: eye level");
-  const run = (spent?: number) => film({ frames: 30 * 60, facts: station, rider, board, facing: 0, view: { eye: [20, 2, 6], look: [24, 1, 0], fov: 45, aspect: 16 / 9 }, spent });
+  assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), false, true).rider, { down: CAR_DOWN }, 'at rest, and in a car');
+  assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), true, true).rider, { down: CAR_DOWN }, 'and when its cabin travels');
+  assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), false).rider, { down: 0 }, 'drawn in no car (a basket, a horse): eye level');
+  const run = (spent?: number) => film({ frames: 30 * 60, facts: station, rider, board, facing: 0, view: { eye: [20, 2, 6], look: [24, 1, 0], fov: 45, aspect: 16 / 9 }, spent, car: true });
   for (const frames of [run(), run(4)]) {
     const down = (f: Frame) => Math.atan2(f.eye[1] - f.p[1] - 1, Math.hypot(f.eye[0] - f.p[0], f.eye[2] - f.p[2])) / DEG;
     for (const f of frames.filter((x) => x.t >= 22)) {

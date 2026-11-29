@@ -102,6 +102,17 @@ function world(): Shared {
   return w;
 }
 
+/** Whether the page draws a rider sat in an open car (WorldRideCars): a cabin of a ride (bridge.ts: an entity named
+ *  `…#cabin-<slot>`) stands where the rider is. A rider the page draws elsewhere than its seat is in no car. */
+function inCar(entities: Record<string, Entity | undefined>, me: Entity): boolean {
+  for (const id in entities) {
+    if (!id.includes('#cabin-')) continue;
+    const e = entities[id];
+    if (e && Math.hypot(e.p[0] - me.p[0], e.p[2] - me.p[2]) < 1 && Math.abs(e.p[1] - me.p[1]) < 1.5) return true;
+  }
+  return false;
+}
+
 /** A body's node id from its entity id on the page: `entityOf(node)`, with a letter added when the page gave the body
  *  a default look (take-bodies.ts entityWithLook). */
 const nodeFor = (w: Shared, entity: string) => w.nodeOf.get(entity) ?? w.nodeOf.get(entity.replace(/_[abc]$/, '')) ?? null;
@@ -170,7 +181,7 @@ export class NewFollow {
       const fu = lead.future!, n = fu.length, still = n < 4 || Math.hypot(fu[n - 3] - lead.p[0], fu[n - 1] - lead.p[2]) < 0.2;
       if (facts.ride?.moving) {
         // a ride (C10): known from the tree; world time is the shown tick's
-        const now = f.tick * f.dt, r = rideSubject(facts.ride, w.places.held, now * 1e6, lead.p, this.carried.update(facts.ride.id, now, lead.p, lead.future, rideSpeed(facts.ride, w.places.held, now * 1e6)));
+        const now = f.tick * f.dt, r = rideSubject(facts.ride, w.places.held, now * 1e6, lead.p, this.carried.update(facts.ride.id, now, lead.p, lead.future, rideSpeed(facts.ride, w.places.held, now * 1e6)), inCar(f.entities, me));
         // C12: a ride that travels is placed by its rider as the page draws it, plus where the course has the ride
         // from its rider, eased: the course's places come a part at a time, and when one came late the ride's centre
         // stood and then jumped, the camera with it (the balloon's jolts and zigzags against its rider on the reel)
