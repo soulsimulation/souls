@@ -106,8 +106,10 @@ test('served: a bay framed with no deck: object <frame> offers no climb, and a c
   for (const n of ['bay', 'frame-1', 'frame-2', 'beam-low-l', 'beam-low-r', 'beam-high-l', 'beam-high-r']) ids[n] = await idOf(a, n);
   const ground = (await cli(a, 'query', JSON.stringify([{ kind: 'eden:ground', limit: 1 }]))).answers[0].found[0].id;
   const receipt = async (s, sequence) => until(async () => { const r = await request(s.rt.socket, { op: 'receipt', sequence }); const last = r?.receipt?.answers?.at(-1); return last && last.answer !== 'accepted' ? last : null; }, 120_000, `receipt ${sequence}`);
-  const walk = async (pairs) => {
-    const sent = await Promise.all(pairs.map(async ([s, [dx, dz]]) => [s, await request(s.rt.socket, { op: 'act', verb: 'eden:walk', target: ground, params: { 1: [(SITE_X + dx) * 1000, 0, (YARD_Z + dz) * 1000] } })]));
+  // `crew`: a loaded carrier's walk names its crew (#5373, parameter 4) and walks the whole crew, each other carrier
+  // kept in its place by the world.
+  const walk = async (pairs, crew = null) => {
+    const sent = await Promise.all(pairs.map(async ([s, [dx, dz]]) => [s, await request(s.rt.socket, { op: 'act', verb: 'eden:walk', target: ground, params: { 1: [(SITE_X + dx) * 1000, 0, (YARD_Z + dz) * 1000], ...(crew ? { 4: crew } : {}) } })]));
     for (const [s, w] of sent) assert.equal((await receipt(s, w.sequence)).answer, 'receipt', `${s.soul} walks`);
   };
   const ok = (got, what) => { assert.equal(got.ok, true, `${what}: ${JSON.stringify(got)}`); return got; };
@@ -134,7 +136,7 @@ test('served: a bay framed with no deck: object <frame> offers no climb, and a c
     await walk([[a, [from, -1_547]], [d, [from, 1_547]]]);
     beams ??= await crew(a, d);
     ok(await cli(a, 'part', 'take', beams, ids[beam]), `${beam} taken`);
-    if (to !== from) await walk([[a, [to, -1_547]], [d, [to, 1_547]]]);
+    if (to !== from) await walk([[a, [to, -1_547]]], beams);
     ok(await cli(a, 'part', 'put', beams, ids.bay, slot), `${beam} in ${slot}`);
   }
   for (const [holder, hold] of holds) ok(await cli(holder, 'carry', 'leave', hold), 'a holder lets go');
