@@ -127,6 +127,15 @@ leader, clear of that thing, then on. Past 1 m the carry still breaks off `souls
 facts in its refusal, where the load was set down and `next: part take <crew> <part>`; its `souls:carry-set-down` adds
 fields 4 (the carrier), 5 (how far off its place, µm) and 6 (the thing in its way, absent when none).
 
+**Seated parts are in the crew's way (#5571).** A part lower than a step where it lies (a beam, a 2x4, a rail) has no
+walk outline of its own, so seated in a slot at knee or chest height it is in no walker's map. The engine reads each
+part seated in a slot its holder gives a point for, with no boxes of its own, by its kind's bounds (`engine::Seated`):
+each carry step checks the load against them with the rest of its ground's geometry, and a crew walk is held up
+(`souls:crew-held-up`, the load still held) when a carrier, looked 0.1 s ahead on its walk (`engine::SEATED_AHEAD`, no
+further than the leader's goal), would newly meet one within a body's height. The refusal says `<carrier> would walk
+into <part>, seated in <holder>` and names points a metre or two aside whose ways keep bodies and load clear. A carrier
+that starts beside or inside a seated part may walk out of it.
+
 
 **Others keep apart from a carried load.** The walkers' map learns where a load rests only when it is set down or
 seated, so while it is carried it stands among the bodies a walker keeps apart from (`sim::host::Carried`, the route
