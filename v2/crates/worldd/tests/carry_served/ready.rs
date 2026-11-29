@@ -295,6 +295,14 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
                 println!("served: {l}");
             }
             println!("goal {:?}, moves {:?}", last_set(&dir, crew, F_GOAL), moves_of(&dir, beam));
+            for e in effects(&dir).iter().rev().take(12) {
+                let names: Vec<_> = e.events.iter().flatten().map(|v| v.name.as_str().to_owned()).collect();
+                let changes = match &e.body {
+                    Body::Changes(cs) => cs.iter().map(|c| format!("{:?}", c.change).chars().take(160).collect::<String>()).collect::<Vec<_>>(),
+                    other => vec![format!("{other:?}").chars().take(160).collect()],
+                };
+                println!("log: {names:?} {changes:?}");
+            }
             panic!("the load field cleared once the crew holds the beam");
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
