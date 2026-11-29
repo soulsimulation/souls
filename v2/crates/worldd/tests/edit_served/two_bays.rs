@@ -552,6 +552,13 @@ impl Row {
             (lifter, v3(foot.x + side * beside, 0, foot.z + dir * spec.height)),
             (footer, v3(foot.x - side * beside, 0, foot.z)),
         ];
+        // First 0.8 m further out beside the frame, then in to the stations: a straight way along the lying frame's
+        // side from where a Soul held another frame passes too near it.
+        let wide = [
+            (lifter, v3(foot.x + side * (beside + 800_000), 0, foot.z + dir * spec.height)),
+            (footer, v3(foot.x - side * (beside + 800_000), 0, foot.z)),
+        ];
+        self.walk(&wide, &format!("{place}'s raise stations, from further out"));
         self.walk(&stations, &format!("{place}'s raise stations"));
         let crew = self.crew(lifter, &[footer]);
         let into = BTreeMap::from([
