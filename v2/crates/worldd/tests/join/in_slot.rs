@@ -17,7 +17,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
 
 use import_eden::Import;
-use replica::activity::{ActivityKind, Role};
+use replica::activity::{ActivityKind, Role, RoleLink};
 use replica::apply::Replica;
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{
@@ -65,21 +65,30 @@ fn full(plain: &str) -> String {
 }
 
 /// The lecture as `serve::activity_kinds` reads the hall lecture's roles: a speaker with no `within`, listeners within
-/// 12 m; up to 121 members, open for ten minutes.
+/// 12 m; one speaker's place and 120 listeners' (the entry's links' `most`: proposed on the open ground, as here, no link
+/// is written); up to 121 members, open for ten minutes.
 fn lecture() -> ActivityKind {
-    let role = |r: &str, within| Role {
+    let role = |r: &str, within, most| Role {
         name: name(r),
         place: name("souls:here"),
         claims: Vec::new(),
         mv: None,
         stands: Vec::new(),
         within,
-        link: None,
+        link: Some(RoleLink {
+            ty: name(r),
+            soul: false,
+            on: "test:lectern".into(),
+            most: Some(most),
+        }),
     };
     ActivityKind {
         name: name(&full(LECTURE)),
         revision: 1,
-        roles: vec![role(SPEAKER, None), role(LISTENER, Some(12_000_000))],
+        roles: vec![
+            role(SPEAKER, None, 1),
+            role(LISTENER, Some(12_000_000), 120),
+        ],
         proposal_lasts: 600_000_000,
         leave_within: 400_000,
         most: 121,
