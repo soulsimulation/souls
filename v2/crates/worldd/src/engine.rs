@@ -2735,10 +2735,10 @@ impl Engine {
                     .led
                     .get(&a)
                     .and_then(|l| stands(c, l.front).ok())
-                    .map(|(_, at)| at);
+                    .map(|(_, at)| (at, crew_at(&self.activities, c, a)));
                 let g = self.fixed.get(&carry.ground).map(|(_, _, g)| g);
                 let (thing, aside) = match (way, g) {
-                    (Some(w), Some(g)) => blocked_by(tr, g, &carry, w, lead),
+                    (Some(w), Some(g)) => blocked_by(tr, g, &carry, w, lead.as_ref()),
                     _ => (None, Vec::new()),
                 };
                 let more = thing.map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
@@ -5443,7 +5443,10 @@ impl Engine {
             let aside = self
                 .fixed
                 .get(&carry.ground)
-                .map(|(_, _, g)| clear_aside(g, carry, (f, b), [dx, dz], l))
+                .map(|(_, _, g)| {
+                    let bodies = crew_at(&self.activities, c, *a);
+                    clear_aside(g, carry, (f, b), [dx, dz], (l, &bodies))
+                })
                 .filter(|p| !p.is_empty())
                 .unwrap_or_else(|| vec![[l.x + sx, l.z + sz], [l.x - sx, l.z - sz]]);
             out.push((
@@ -5622,7 +5625,7 @@ fn blocked_by(
     fixed: &Fixed,
     carry: &Carry,
     (from, to, floor): (([i64; 2], [i64; 2]), ([i64; 2], [i64; 2]), i64),
-    lead: Option<Vec3>,
+    lead: Option<&(Vec3, Vec<[i64; 2]>)>,
 ) -> (Option<Id>, Vec<[i64; 2]>) {
     use sim::activity::carry::way;
     let but = carry.began_in.clone().unwrap_or_default();
@@ -5635,7 +5638,7 @@ fn blocked_by(
             (id != carry.activity && way(&g, &carry.load, from, to, &but).is_err()).then_some(id)
         })
     });
-    let Some(l) = lead else {
+    let Some((l, bodies)) = lead else {
         return (thing, Vec::new());
     };
     // The way the load was going (its heading when it did not move).
@@ -5645,13 +5648,30 @@ fn blocked_by(
     if u == [0, 0] {
         u = [from.0[0] - from.1[0], from.0[1] - from.1[1]];
     }
-    (thing, clear_aside(fixed, carry, from, u, l))
+    (thing, clear_aside(fixed, carry, from, u, (*l, bodies)))
+}
+
+/// Where each of crew `activity`'s carriers stands, on the plan (µm).
+fn crew_at(acts: &Activities, c: &Controller, activity: Id) -> Vec<[i64; 2]> {
+    acts.members(activity)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|m| stands(c, m.body).ok())
+        .map(|(_, p)| [p.x, p.z])
+        .collect()
 }
 
 /// The leader's points (it stands at `l`) a metre, then two, either side of `u` (a way on the plan) or back along it,
 /// whose way the load, its carriers at `from` moved with it, keeps clear of `fixed` but what it began in, as
-/// [`sim::activity::carry::way`] checks it (#5533): at most two, nearest first.
-fn clear_aside(fixed: &Fixed, carry: &Carry, from: ([i64; 2], [i64; 2]), u: [i64; 2], l: Vec3) -> Vec<[i64; 2]> {
+/// [`sim::activity::carry::way`] checks it, and each of its carriers (standing at `bodies`) walks clear of every box a
+/// body meets (#5533): at most two, nearest first.
+fn clear_aside(
+    fixed: &Fixed,
+    carry: &Carry,
+    from: ([i64; 2], [i64; 2]),
+    u: [i64; 2],
+    (l, bodies): (Vec3, &[[i64; 2]]),
+) -> Vec<[i64; 2]> {
     let but = carry.began_in.clone().unwrap_or_default();
     let n = apart(Vec3::new(u[0], 0, u[1]), Vec3::ZERO).max(1);
     let u = [u[0] * 1_000_000 / n, u[1] * 1_000_000 / n];
@@ -5663,7 +5683,25 @@ fn clear_aside(fixed: &Fixed, carry: &Carry, from: ([i64; 2], [i64; 2]), u: [i64
                 [from.0[0] + d[0], from.0[1] + d[1]],
                 [from.1[0] + d[0], from.1[1] + d[1]],
             );
+            // A body's way: its square swept from where it stands to `d` on (a hair inside its radius, so a body
+            // that stands against a box is not held to meet it).
+            let r = sim::ground::HUMAN_RADIUS * 1000 - 10_000;
+            let (v, w) = (
+                [d[0] * r / (m * 1_000_000), d[1] * r / (m * 1_000_000)],
+                [-d[1] * r / (m * 1_000_000), d[0] * r / (m * 1_000_000)],
+            );
+            let walks = |p: &[i64; 2]| {
+                let (a, b) = (*p, [p[0] + d[0], p[1] + d[1]]);
+                let q = [
+                    [a[0] - v[0] - w[0], a[1] - v[1] - w[1]],
+                    [b[0] + v[0] - w[0], b[1] + v[1] - w[1]],
+                    [b[0] + v[0] + w[0], b[1] + v[1] + w[1]],
+                    [a[0] - v[0] + w[0], a[1] - v[1] + w[1]],
+                ];
+                fixed.hit(&q).is_none()
+            };
             if aside.len() < 2
+                && bodies.iter().all(walks)
                 && sim::activity::carry::way(fixed, &carry.load, from, shifted, &but).is_ok()
             {
                 aside.push([l.x + d[0], l.z + d[1]]);
