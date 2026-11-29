@@ -80,6 +80,9 @@ export const MOTION = {
   overRise: 1.6,
   /** The look: spring period (s), most speed (rad/s) and acceleration (rad/s²). */
   lookPeriod: 0.8, lookSpeed: 90 * DEG, lookAccel: 150 * DEG,
+  /** The period is for a frame at least this wide (the tangent of its half width); a narrower one has a shorter
+   *  period in proportion, down to `lookQuick` of it. */
+  lookWide: 0.4, lookQuick: 0.45,
 };
 
 /** Follow's cuts (§4.8): at most `cutsPerMinute` in any minute, at least `cutGap` seconds apart. One history for
@@ -313,7 +316,9 @@ export class Rig {
     if (fresh) { this.yaw += gy; this.pitch += gp; }
     else if (dt > 0) {
       // a spring to the goal, under the limits; in steps of 1/120 s so a slow frame eases the same way
-      const w = (2 * Math.PI) / M.lookPeriod, n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
+      // (C15: in a narrow frame the look follows quicker. An upright phone is 22° across: with the period of a wide
+      // frame, a Soul walking past 4 m off, or the camera coming round it, trailed to the frame's edge and out.)
+      const w = (2 * Math.PI) / (M.lookPeriod * clamp(tx / M.lookWide, M.lookQuick, 1)), n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
       let ry = gy, rp = gp;
       for (let i = 0; i < n; i++) {
         this.vyaw = clamp(this.vyaw + clamp(w * w * ry - 2 * w * this.vyaw, -M.lookAccel, M.lookAccel) * h, -M.lookSpeed, M.lookSpeed);
