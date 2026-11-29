@@ -10,6 +10,8 @@
 #                                               puts a bundle together (the workflow)
 #   bash install.sh origin <out>                the origin's files alone (release.sh bundle's origin.tar)
 #   bash install.sh ops <out>                   the placement scripts alone, as $LIB/ops holds them (release.sh bundle)
+#   bash install.sh watch <out>                 the watcher's look alone, as $LIB/watch holds it (release.sh bundle's
+#                                               watch.tar; v2/docs/runbook/alerts.md)
 #   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle>
 #                                               runs it on another machine through `$INSTALL_SSH <target> <command>`
 #
@@ -466,6 +468,17 @@ ops_files() {
   cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/proxy/"
 }
 
+# The watcher's look and what it imports, in the ops folder's own layout so its relative imports hold, as each release
+# (release.sh move, from watch.tar) puts them in $LIB/watch: souls-watch-look.service runs $LIB/watch/watch/look.mjs.
+watch_files() {
+  local out=${1:?watch <out>}
+  rm -rf "$out"
+  mkdir -p "$out/watch" "$out/health"
+  cp "$HERE/is-main.mjs" "$out/"
+  cp "$HERE/watch/look.mjs" "$out/watch/"
+  cp "$HERE/health/read.mjs" "$out/health/"
+}
+
 bundle() {
   local out=$1 bins=$2 page=$3 p
   [ -d "$page" ] || die "no page build at $page"
@@ -537,8 +550,9 @@ main() {
     bundle) bundle "$@" ;;
     origin) origin_files "$@" ;;
     ops) ops_files "$@" ;;
+    watch) watch_files "$@" ;;
     remote) remote "$@" ;;
-    *) die "plan|apply|uninstall|check|bundle|origin|ops|remote (see the top of $0)" ;;
+    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|remote (see the top of $0)" ;;
   esac
 }
 
