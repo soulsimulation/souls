@@ -201,7 +201,7 @@ import { KIND as GIVE_KIND, giveIntents } from '../give/give.mjs';
 import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/together.mjs';
 import { GO_MOST_MS, NEAR_WORDS, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
-import { crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
+import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
@@ -1279,6 +1279,8 @@ function soulsAround(rows, metres) {
 function toJoinOf(rows, metres) {
   if (!metres) return [];
   const mine = mineIn(rows), kinds = heldKinds(), served = activitiesServed(home, seat.world), poses = posesOf(copy);
+  // In an activity already (its `in` line says which): nothing else to join or open until it is done or left.
+  if (busyIn(rows, mine)) return [];
   const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
   const open = openNear(rows, { served, kinds, mine, metres: from, entryOf });
   // The structures near that the world states waits for (sim `structure::F_WAITS`, #5374), each read as `inspect` does.
@@ -2836,6 +2838,8 @@ async function carry(req) {
   if (req.do === 'list') {
     return closing({ ok: true, crews: crews.map((c) => ({ ...c, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
   }
+  // #5375: `carry open` while this Soul is in an activity already opens nothing.
+  if (req.do === 'open' && busyIn(rows, mine)) { const r = busyRefusal(busyIn(rows, mine)); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }
   // A thing named by its name ("rack frame 1"), as look and find show it, is that thing's id.
   const named = byName(req, rows);
   if (named.code) return closing({ ok: false, code: named.code, detail: named.detail }, null, { age });

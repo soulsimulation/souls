@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { requestOf } from '../cli/souls.mjs';
 import { placer } from '../carry/carry.mjs';
 import { slotsCard } from './members.mjs';
-import { HOLD_WAIT, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
+import { HOLD_WAIT, busyIn, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
 
 const ROOT = join(import.meta.dirname, '../../../../content/kinds');
 const read = (f) => JSON.parse(readFileSync(join(ROOT, 'construction', `${f}.json`), 'utf8'));
@@ -61,6 +61,7 @@ test('T5.1: look lists each open activity near with its exact join, and each wan
   assert.deepEqual(openNear(full, { served, kinds, mine, metres: metresOf(full), entryOf }), []);
   const inIt = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: me }] }]]);
   assert.deepEqual(openNear(inIt, { served, kinds, mine, metres: metresOf(inIt), entryOf }), []);
+  assert.equal(busyIn(inIt, mine)?.id, crew, 'and the daemon lists nothing to join while it is in one');
   // A slot the world says waits on others is no wanted step; a bay with no slot that can be seated now lists none.
   const waiting = rowsOf();
   waiting.get(bay).waits.set(1, [3]).set(2, [3]);
@@ -84,6 +85,10 @@ test('T5.2: join plans the place, by its plain name or any, and where to walk; i
   assert.deepEqual({ ...d, walk: d.walk.point.map((v) => Math.round(v / 1e3)) }, { activity: dance, word: 'dance-together', role: 'eden:partner', place: 'partner', crew: false, walk: [29000, 0] });
   assert.equal(joinPlan(rows, { activity: id(77) }, ctx).code, 'activity-missing');
   assert.equal(joinPlan(rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: me }] }]]), { activity: crew }, ctx).code, 'already-member');
+  // In one activity already (its own crew), it joins no other.
+  const busy = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: ada }] }],
+    [mineCrew, { id: mineCrew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: me }] }]]);
+  assert.deepEqual(joinPlan(busy, { activity: crew }, ctx), { code: 'join-already-in', detail: `you are in carry (${mineCrew}): finish it, or leave it first (carry leave ${mineCrew})` });
   // The join that fills the last required place starts it.
   const required = requiredRoles(kinds['mars:carry'], 'mars');
   assert.deepEqual(required, ['mars:front', 'mars:back']);

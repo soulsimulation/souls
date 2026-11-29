@@ -30,6 +30,17 @@ export const JOIN_NEAR_M = 40;
 /** The most lines `to_join` shows. */
 export const TO_JOIN_MOST = 4;
 
+/** The activity (a `<kind>_activity` node, not a conversation or a give) this Soul is in already, or null: while in one
+ *  it joins and opens nothing else (the strangers' first run: a Soul in its own crew joined another's). */
+export function busyIn(rows, mine) {
+  for (const r of rows.values()) {
+    if (/_activity$/.test(plainKind(r.kind)) && r.members?.some((m) => mine.includes(m.body) || mine.includes(m.soul))) return r;
+  }
+  return null;
+}
+/** The refusal of a join or an open while this Soul is in `row`. */
+export const busyRefusal = (row) => no('join-already-in', `you are in ${activityWord(row.kind) ?? local(row.kind)} (${row.id}): finish it, or leave it first (${isCrew(row.kind) ? 'carry' : 'together'} leave ${row.id})`);
+
 /** The served record of an activity row's kind (`mars:carry_activity` is the record of `mars:carry`), or null. */
 export function servedOf(served, kind) {
   const entry = plainKind(kind).replace(/_activity$/, '');
@@ -156,6 +167,8 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
   if (!ID.test(String(id ?? ''))) return no('join-usage', 'join <activity id> [<place> | any]: `look` lists the open ones near (to_join), each with its command');
   if (!row?.members) return no('activity-missing', `no activity ${id} in the copy: \`look\` lists the open ones near (to_join)`);
   if (row.members.some((m) => mine.includes(m.body) || mine.includes(m.soul))) return no('already-member', `you are in ${id} already`);
+  const busy = busyIn(rows, mine);
+  if (busy) return busyRefusal(busy);
   const record = servedOf(served, row.kind), places = placesOf(row, record), word = activityWord(row.kind) ?? local(row.kind);
   if (!places.length) return no('join-not-served', `the world serves no places for ${word}: \`together kinds\``);
   const asked = req.place === undefined || req.place === 'any' || req.place === ANY ? null : local(req.place);
