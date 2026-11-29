@@ -37,6 +37,7 @@
   },
   "seat_front_l": {
    "role": "joint",
+   "brace": "left",
    "connector": "rail_seat",
    "mates": "rail_end",
    "at_mm": [-850, 1900, 50],
@@ -44,6 +45,7 @@
   },
   "seat_front_r": {
    "role": "joint",
+   "brace": "right",
    "connector": "rail_seat",
    "mates": "rail_end",
    "at_mm": [850, 1900, 50],
@@ -51,6 +53,7 @@
   },
   "seat_back_l": {
    "role": "joint",
+   "brace": "left",
    "connector": "rail_seat",
    "mates": "rail_end",
    "at_mm": [-850, 1900, -50],
@@ -58,6 +61,7 @@
   },
   "seat_back_r": {
    "role": "joint",
+   "brace": "right",
    "connector": "rail_seat",
    "mates": "rail_end",
    "at_mm": [850, 1900, -50],
