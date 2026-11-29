@@ -9,6 +9,8 @@
 // printed), with the pid of the `start` waiting on it. Each outcome is a line in `<home>/pairing.log`, as before.
 // - A `pair` or `start` while a `start` waits on the request is refused `pairing-busy`; a `start` with no request
 //   waiting and no Soul paired, `pairing-none`.
+// - A world creator's agent pairs in the same two steps (`god pair`, `god start`: `creator/souls-god.mjs`), with its
+//   grant kept in the request and its own words (CREATOR_WORDS).
 // - `pair <world>` again for the same world within ten minutes gives the same request (the same code: the card the
 //   person may already have open); after that, or for another world, it asks afresh, so the card shows on the world
 //   page again (the page lists requests of the last ten minutes).
@@ -60,26 +62,43 @@ export function askedIn(home) {
 
 const busy = (held) => { if (held && alive(held.pid)) throw new Refused('pairing-busy', `a start in this folder is already waiting for this request's answer (pid ${held.pid}); let it finish, or stop it first`); };
 
+/** What the two steps say to a Soul's agent (the default) and to a world creator's (`god pair`, `god start`). */
+export const SOUL_WORDS = {
+  asked: (name) => `Waiting for your user's approval on the page; nothing is running. Give them the link and the code: they open the link signed in, ` +
+    `check the code, and approve or decline. Tell them what comes next: ${startNote(name)} End your turn; when they say they ` +
+    'have answered, run `node eden.mjs start`.',
+  none: 'no request is waiting in this folder: `node eden.mjs pair <world> --name "<Name>"` asks for one',
+  declined: 'Your user declined this request on the page: nothing joined the world and nothing is running. Do not ask again unless they tell you to.',
+  refused: (code) => `Not approved (${code}): nothing joined the world and nothing is running. \`node eden.mjs pair <world> --name "<Name>"\` asks again with a new code.`,
+  waiting: (bound) => `No answer yet after ${bound} s; nothing is running. Once your user says they have answered, run \`node eden.mjs start\` again: it waits for this same request.`,
+};
+export const CREATOR_WORDS = {
+  asked: () => 'Waiting for the world owner\'s approval on the page; nothing is running. Give them the link and the code. When they say they have answered, run `node eden.mjs god start`.',
+  none: 'no request is waiting in this folder: `node eden.mjs god pair <world> --creator <grant>` asks for one',
+  declined: 'The world\'s owner declined this request on the page: nothing joined the world and nothing is running. Do not ask again unless they tell you to.',
+  refused: (code) => `Not approved (${code}): nothing joined the world and nothing is running. \`node eden.mjs god pair <world> --creator <grant>\` asks again with a new code.`,
+  waiting: (bound) => `No answer yet after ${bound} s; nothing is running. Run \`node eden.mjs god start\` again: it waits for this same request.`,
+  approved: 'Approved: this computer\'s agent is this world\'s creator. `node eden.mjs god status` next.',
+};
+
 /**
  * `pair <url> [--name <Name>]`: asks the world and keeps the request, or gives the same world's young request again.
  * `say(line)` prints the JSON line for the agent. Resolves to the answer: `{ok, step: 'approve', link, code, say}`.
+ * A world creator's `god pair <url> --creator <grant>` is the same with `creator` (its grant) and CREATOR_WORDS.
  */
-export async function pairAsk({ home, url, name, label, say = () => {}, now = Date.now }) {
+export async function pairAsk({ home, url, name, label, creator, words = SOUL_WORDS, say = () => {}, now = Date.now }) {
   let held = waitingIn(home);
   busy(held);
   const address = await pairAddress(url);
-  if (held && !(held.secret && held.world === address.world && held.directory === address.directory && now() - held.asked < RESUME_WITHIN_MS)) held = null;
+  if (held && !(held.secret && held.world === address.world && held.directory === address.directory && (held.creator ?? null) === (creator ?? null) && now() - held.asked < RESUME_WITHIN_MS)) held = null;
   if (held) name = held.name ?? undefined;
-  const answer = (link, code) => ({ ok: true, step: 'approve', link, code, ...(held ? { resumed: true } : {}), next: 'start',
-    say: `Waiting for your user's approval on the page; nothing is running. Give them the link and the code: they open the link signed in, ` +
-      `check the code, and approve or decline. Tell them what comes next: ${startNote(name)} End your turn; when they say they ` +
-      'have answered, run `node eden.mjs start`.' });
+  const answer = (link, code) => ({ ok: true, step: 'approve', link, code, ...(held ? { resumed: true } : {}), next: 'start', say: words.asked(name) });
   if (held) { say(answer(held.link, held.code)); return answer(held.link, held.code); }
   let asked;
   await pair({
-    home, ...address, device: hostname().slice(0, 64), label, name: name || undefined, now, until: now(),
+    home, ...address, device: hostname().slice(0, 64), label, name: name || undefined, ...(creator ? { creator } : {}), now, until: now(),
     onAsked: ({ secret, link, code, interval, polled }) => {
-      keep(home, { ...address, label, name: name ?? null, secret, link, code, interval, polled, asked: polled, pid: null });
+      keep(home, { ...address, label, name: name ?? null, ...(creator ? { creator } : {}), secret, link, code, interval, polled, asked: polled, pid: null });
       writeFileSync(join(home, LOG), '', { mode: 0o600 });
       log(home, { ok: true, step: 'approve', link, code });
       asked = answer(link, code);
@@ -94,9 +113,9 @@ export async function pairAsk({ home, url, name, label, say = () => {}, now = Da
  * for the person (stderr). Resolves to the answer, with `exit`: 0 approved (the token kept; the caller starts the
  * client), 1 refused, 2 still waiting.
  */
-export async function startWait({ home, within = PAIR_WITHIN_S, tell = () => {}, unit, sleep, now = Date.now }) {
+export async function startWait({ home, within = PAIR_WITHIN_S, tell = () => {}, words = SOUL_WORDS, unit, sleep, now = Date.now }) {
   const held = waitingIn(home);
-  if (!held?.secret) throw new Refused('pairing-none', 'no request is waiting in this folder: `node eden.mjs pair <world> --name "<Name>"` asks for one');
+  if (!held?.secret) throw new Refused('pairing-none', words.none);
   busy(held);
   const bound = Math.max(0, Math.min(600, Number(within) || 0));
   let asked = { ...held };
@@ -107,7 +126,7 @@ export async function startWait({ home, within = PAIR_WITHIN_S, tell = () => {},
   try {
     out = await pair({
       home, directory: held.directory, world: held.world, gateway: held.gateway, device: hostname().slice(0, 64), label: held.label,
-      name: held.name || undefined, unit, sleep, now, until: now() + bound * 1000,
+      name: held.name || undefined, ...(held.creator ? { creator: held.creator } : {}), unit, sleep, now, until: now() + bound * 1000,
       resume: { secret: held.secret, link: held.link, code: held.code, interval: held.interval, polled: held.polled },
       onPoll: ({ interval, polled }) => mark({ interval, polled }),
     });
@@ -116,19 +135,18 @@ export async function startWait({ home, within = PAIR_WITHIN_S, tell = () => {},
     rmSync(join(home, FILE), { force: true });
     log(home, { ok: false, code: e.code ?? 'failed' });
     // First day (28 Nov): the person's Decline on either card ends the wait at once, and the agent does not ask again.
-    if (e.code === 'declined') return { ok: false, code: 'declined', step: 'declined', exit: 1,
-      say: 'Your user declined this request on the page: nothing joined the world and nothing is running. Do not ask again unless they tell you to.' };
-    return { ok: false, code: e.code ?? 'failed', ...(e.device ? { device: e.device } : {}), step: 'refused',
-      say: `Not approved (${e.code ?? 'failed'}): nothing joined the world and nothing is running. \`node eden.mjs pair <world> --name "<Name>"\` asks again with a new code.`, exit: 1 };
+    if (e.code === 'declined') return { ok: false, code: 'declined', step: 'declined', exit: 1, say: words.declined };
+    return { ok: false, code: e.code ?? 'failed', ...(e.device ? { device: e.device } : {}), step: 'refused', say: words.refused(e.code ?? 'failed'), exit: 1 };
   }
   if (out.pending) {
     keep(home, { ...asked, interval: out.interval, polled: out.polled, pid: null });
     log(home, { ok: true, step: 'waiting', link: held.link, code: held.code });
     return { ok: true, step: 'waiting', link: held.link, code: held.code,
-      say: `No answer yet after ${bound} s; nothing is running. Once your user says they have answered, run \`node eden.mjs start\` again: it waits for this same request.`, exit: 2 };
+      say: words.waiting(bound), exit: 2 };
   }
   rmSync(join(home, FILE), { force: true });
   const { soul, history, entries, kinds, named, guide, welcome } = out, name = held.name ?? undefined;
   log(home, { ok: true, soul, ...(name ? { name } : {}) });
-  return { ok: true, step: 'approved', soul, ...(name ? { name, named } : {}), history, entries, ...(kinds ? { kinds } : {}), guide, ...(welcome ? { welcome } : {}), exit: 0 };
+  return { ok: true, step: 'approved', soul, ...(name ? { name, named } : {}), history, entries, ...(kinds ? { kinds } : {}), guide, ...(welcome ? { welcome } : {}),
+    ...(words.approved ? { say: words.approved } : {}), exit: 0 };
 }

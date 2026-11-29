@@ -19,9 +19,12 @@ With the client a world serves (`<world url>/eden.mjs`), the command is `node ed
 2. `node souls-god.mjs describe`: everything in the world (`nodes`: `id`, `kind`, `parent`) and what you can place
    (`kinds`: each kind and the kinds it `admits`). Read it before you build, and again whenever you are unsure.
 
-If the home has no creator yet, pair first: `node souls-god.mjs pair <world url> --creator <creator grant>`. It prints
-a link and a short code; the world's owner opens the link signed in and approves. Then run `status`: while the
-pairing is still collecting its approval it waits (up to 20 s), and if the owner has not approved yet it says so.
+If the home has no creator yet, pair first, in two steps. `node souls-god.mjs pair <world url> --creator <creator grant>`
+asks once and returns: it prints a link and a short code, and nothing is left running. Give them to the world's owner,
+who opens the link signed in (or the card on the world page), checks the code and approves or declines. When they say
+they have answered, run `node souls-god.mjs start`: it waits here for the answer (up to 90 s; `--within <s>`, at most
+600). Exit 0 approved, then `status`; 1 declined or refused (if declined, do not ask again unless told to); 2 no answer
+yet: run `start` again, it waits for the same request.
 
 On a large world, save `node souls-god.mjs describe > world.json` in your scratch folder. Inspect selected JSON with
 `jq '.kinds | keys' world.json` and `jq '.nodes[] | select(.kind == "eden:ground")' world.json`; filter other kinds or
