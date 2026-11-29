@@ -221,7 +221,7 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   hold is keyed by the seat's thing, so finding the holder is one lookup, never a scan.
 - **A sit keeps clear of other bodies** (P4e). Another body standing still on the seat's floor within the landing
   room (315 mm, `controller::LANDING_ROOM`) of the line from the sitter to its place in the seat refuses the sit
-  `seat-way-taken`, naming that body (the lowest id); nothing is reserved and nothing moves, and the Soul's agent asks
+  `place-way-taken`, naming that body (the lowest id); nothing is reserved and nothing moves, and the Soul's agent asks
   again or sits elsewhere. One moving across that line (a walk, a glide or a carry in progress) holds the sit in place,
   unanswered (`slots::WAY_CROSSING`, asked again each tick by the gateway's sits and a form's sit step), until the
   line is clear; if it stops in the way it is standing still, and the sit is refused by name. No timeout is added.

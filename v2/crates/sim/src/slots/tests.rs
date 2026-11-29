@@ -1609,7 +1609,7 @@ fn e16_a_slot_of_two_holds_two_bodies_each_at_its_own_place() {
     stepped_off(&mut w, b[0], 2_000_000);
     let out = w.sit(&[2], &sit);
     let r = out[0].1.as_ref().expect_err("b0 in the way");
-    assert_eq!(r.name, "seat-way-taken");
+    assert_eq!(r.name, "place-way-taken");
     assert!(r.detail.contains(&show(b[0])), "names b0: {r}");
     assert!(w.c.remove(b[0]), "b0 leaves");
     w.bodies.remove(0);
@@ -2056,4 +2056,66 @@ fn p4e_a_sit_out_of_reach_is_refused_out_of_reach_not_for_its_way() {
     let r = out[0].1.as_ref().expect_err("refused");
     assert_eq!(r.name, "out-of-reach", "{r}");
     assert_eq!(w.slots.holder(w.chair), None);
+}
+
+/// Main's decision (28 Nov) on the review of #5409: only a body nearer the seat than the sitter is in its way, and
+/// at the same distance the lower id, so two side by side in front of one seat never refuse each other for good. The
+/// higher alone is refused `place-way-taken` naming the lower; asked together the lower sits and the higher is
+/// refused `place-taken`, as before.
+#[test]
+fn p4e_two_side_by_side_never_refuse_each_other_for_good() {
+    let sit = mv("souls:sit");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let pair = |w: &mut World| {
+        for x in [-157_500, 157_500] {
+            let id = w.mint.mint().expect("id");
+            let placed = w.floors[&fixture(1)]
+                .place(id, frame, Vec3::new(x, 0, 250_000), Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+            w.bodies.push(id);
+        }
+    };
+    let mut w = world(chair());
+    pair(&mut w);
+    let r = w.sit(&[3], &sit).remove(0).1.expect_err("the higher alone");
+    assert_eq!(r.name, "place-way-taken");
+    assert!(
+        r.detail.contains(&show(w.bodies[2])),
+        "names the lower: {r}"
+    );
+    let mut w = world(chair());
+    pair(&mut w);
+    let out = w.sit(&[2, 3], &sit);
+    assert!(out[0].1.is_ok(), "the lower sits: {out:?}");
+    assert_eq!(out[1].1.as_ref().expect_err("refused").name, "place-taken");
+}
+
+/// Main's decision (28 Nov): boarding a seat that moves with its cabin, at its stop, is never judged for the way:
+/// riders board together. A body standing between the first and the seat refuses an ordinary sit, not this one.
+#[test]
+fn p4e_boarding_a_cabin_at_its_stop_is_not_judged_for_the_way() {
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let between = |w: &mut World| {
+        let id = w.mint.mint().expect("id");
+        let placed = w.floors[&fixture(1)]
+            .place(id, frame, Vec3::new(-40_000, 0, 150_000), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+    };
+    let mut w = world(chair());
+    between(&mut w);
+    let r = sit_at(&mut w, 0, 0).expect_err("not a cabin");
+    assert_eq!(r.name, "place-way-taken", "{r}");
+    let mut w = world(chair());
+    let _ = cabin(&mut w);
+    between(&mut w);
+    sit_at(&mut w, 0, 0).expect("boarded at its stop");
 }

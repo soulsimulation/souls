@@ -1185,16 +1185,22 @@ impl Slots {
         }
         // A sit whose way is taken is refused (P4e R1): a body standing still on the seat's floor within LANDING_ROOM
         // of the line from where this one stands to its place in the seat. One moving across that line (a walk, a
-        // glide or a carry in progress) makes it wait: refused `seat-way-crossing`, which the caller holds and asks
+        // glide or a carry in progress) makes it wait: refused `place-way-crossing`, which the caller holds and asks
         // again the next tick (main's decision, 28 Nov). Nothing is reserved and no move starts. A sit the move's own
         // reach refuses is left to it (`out-of-reach`, below), never held or refused for the way (review of #5409).
+        // Boarding a seat that moves with its cabin, at its stop, is never judged for the way: riders board together
+        // (main, 28 Nov).
         let beyond = geo
             .distance(r.body, &r.mv.effector, None, r.thing, &r.mv.contact)
             .is_some_and(|d| d > r.mv.reach);
-        match (!beyond).then(|| way_taken(c, at, spot, r.body)).flatten() {
+        let boarding = self.runs.contains_key(&(r.thing, slot));
+        match (!beyond && !boarding)
+            .then(|| way_taken(c, at, spot, r.body))
+            .flatten()
+        {
             Some((by, false)) => {
                 return refuse(
-                    "seat-way-taken",
+                    "place-way-taken",
                     format!(
                         "{}: {} stands in the way; ask again once it has moved, or ask it to move",
                         show(r.thing),
@@ -1365,6 +1371,27 @@ impl Slots {
         let stop = self
             .stop_now(seat_of(key), now, crate::links::boarding::CROSSING)?
             .map(|(p, _)| p.clone());
+        // A body moving across the stand point holds the rise in place, seated (P4e R2, main 28 Nov): refused
+        // `place-way-crossing`, which the caller holds and asks again the next tick. A still one there is the step
+        // off's to pass over (`Slots::stand`). Riders leaving a cabin at its stop step off together.
+        if stop.is_none()
+            && let Some(at) = self.places.get(&seat_of(key))
+            && let Ok(p) = at.stand()
+            && let Some(by) = c
+                .near()
+                .bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
+                .into_iter()
+                .map(|(o, _)| o)
+                .find(|&o| {
+                    o != body
+                        && (c.carried(o) || c.input(o).is_some_and(|i| i.velocity != Vec3::ZERO))
+                })
+        {
+            return refuse(
+                WAY_CROSSING,
+                format!("{}: {} crosses where it stands up", show(key.0), show(by)),
+            );
+        }
         if let Some(d) = driver {
             c.release(body, d)?;
         }
@@ -1819,10 +1846,21 @@ impl Slots {
             build,
         )?;
         let Some(to) = to else {
+            // P4e: when a body standing at the stand point is the reason, the words name it.
+            let by = rise_point(floor, at, body, build, &|_| false)?
+                .and_then(|p| {
+                    near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
+                        .into_iter()
+                        .map(|(o, _)| o)
+                        .find(|&o| o != body)
+                })
+                .map_or(String::new(), |o| {
+                    format!("{} stands where it would rise, and ", show(o))
+                });
             return refuse(
                 "off-surface",
                 format!(
-                    "{}: no floor within {CLIMB_BOUND} µm of the slot by a way out",
+                    "{}: {by}no floor within {CLIMB_BOUND} µm of the slot by a way out",
                     show(at.thing)
                 ),
             );
@@ -1907,11 +1945,12 @@ fn lit(s: &'static str) -> Name {
 
 /// A sit's refusal while a body moving across its way (a walk, a glide or a carry in progress) is in it (P4e R1, main's
 /// decision of 28 Nov): the caller holds the sit and asks again the next tick, so it waits in place; never answered.
-pub const WAY_CROSSING: &str = "seat-way-crossing";
+pub const WAY_CROSSING: &str = "place-way-crossing";
 
 /// The body in the way of `body`'s sit into place `spot` of seat `at` (P4e R1): of the other bodies on the seat's
-/// floor's frame (not one in a slot), those whose centre is within [`crate::controller::LANDING_ROOM`] of the segment,
-/// x and z, from where `body` stands to its place in the seat. The lowest id standing still, with `false`; else, when
+/// floor's frame (not one in a slot) nearer that place than `body` (x and z; at the same distance, a lower id: main,
+/// 28 Nov, so two sitters side by side never refuse each other), those whose centre is within
+/// [`crate::controller::LANDING_ROOM`] of the segment, x and z, from where `body` stands to its place in the seat. The lowest id standing still, with `false`; else, when
 /// every one is moving (carried, or with a velocity: a walk in progress), the lowest id, with `true`. None when `body`
 /// does not stand on that floor's frame.
 fn way_taken(c: &Controller, at: &PlaceAt, spot: u32, body: Id) -> Option<(Id, bool)> {
@@ -1940,6 +1979,11 @@ fn way_taken(c: &Controller, at: &PlaceAt, spot: u32, body: Id) -> Option<(Id, b
         .filter_map(|(o, _)| {
             let q = c.body(o)?.pose;
             (q.frame == floor).then_some((o, q.position))
+        })
+        .filter(|(o, q)| {
+            let (dx, dz) = (i128::from(q.x - b[0]), i128::from(q.z - b[1]));
+            let d2 = dx * dx + dz * dz;
+            d2 < len2 || (d2 == len2 && *o < body)
         })
         .filter(|(_, q)| {
             // The distance², x and z, from `q` to the segment a–b: to its nearest point, clamped to the ends.

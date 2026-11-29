@@ -655,9 +655,11 @@ pub struct Forms {
     /// Runs whose rise ended while the world still carries their body out of the seat (E11d, a climb out): each is
     /// woken by how its move ended once the body stands on the floor ([`Forms::tick`]).
     landing: BTreeMap<RunId, Name>,
-    /// Runs whose sit a body moving across its way holds (P4e, `seat-way-crossing`): node, slot, lie and stand, asked
+    /// Runs whose sit a body moving across its way holds (P4e, `place-way-crossing`): node, slot, lie and stand, asked
     /// again each tick ([`Forms::tick`]) until it starts or is refused.
     seat_way: BTreeMap<RunId, (Id, u64, bool, bool)>,
+    /// Runs whose rise a body moving across the stand point holds (P4e), asked again each tick.
+    rise_way: BTreeSet<RunId>,
     /// The slots each kind declares, by the kind's full name: a slot argument on another thing names one of these
     /// (E14, [`other_slots`]).
     slots_of: BTreeMap<String, BTreeSet<u64>>,
@@ -1159,7 +1161,7 @@ impl Forms {
             });
         };
         // A sit held while a body crosses its way (P4e) has no move to finish: it ends `left` now, never seated later.
-        if self.seat_way.contains_key(&run) {
+        if self.seat_way.contains_key(&run) || self.rise_way.contains(&run) {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }
@@ -2260,6 +2262,9 @@ impl Forms {
                             self.out.push(seat_move(run, fr, body, r, now));
                         }
                     }
+                    Err(r) if r.name == crate::slots::WAY_CROSSING => {
+                        self.rise_way.insert(run);
+                    }
                     Err(r) => self.refused(w, run, r, now),
                 }
             }
@@ -2426,6 +2431,7 @@ impl Forms {
         self.planning.remove(&run);
         self.landing.remove(&run);
         self.seat_way.remove(&run);
+        self.rise_way.remove(&run);
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
         };
@@ -2575,6 +2581,11 @@ impl Forms {
                     stand,
                 };
                 self.handle(w, run, sit, now);
+            }
+        }
+        for run in std::mem::take(&mut self.rise_way) {
+            if self.runs.contains_key(&run) {
+                self.handle(w, run, Next::Rise, now);
             }
         }
         // A run whose walk is running (an entry in the walks) and lost its claim on the legs (its Soul's own walk took

@@ -2055,6 +2055,13 @@ impl Bodies {
                 &self.rise,
                 now,
             );
+            // P4e: a body moving across the stand point holds the rise in place; it is asked again the next tick.
+            if r.as_ref()
+                .is_err_and(|e| e.name == sim::slots::WAY_CROSSING)
+            {
+                self.waiting.push(w);
+                continue;
+            }
             out.push((w.id, self.started(w.id, w.body, r)));
         }
         // Preserve C19's stable request order and nearest currently free slot; each distance is keyed to that slot.
