@@ -313,7 +313,17 @@ async fn e202_a_side_holds_the_grip_it_stands_beside_whichever_end_the_lift_is_o
     let (dir, ids, served) = seed_and_serve(&d, &facts, (0, -18), &socket, 4);
     served.line("listening ", 180);
     let im = import_eden::load(&facts).unwrap();
-    let (ground, generator) = (im.nodes["ground"], im.nodes["e202-generator"]);
+    // The generator's own key names the floor on its top (its walkable deck), whose parent it is.
+    let ground = im.nodes["ground"];
+    let generator = {
+        let t = &im.tree;
+        let n = t.handle(im.nodes["e202-generator"]).and_then(|h| t.node(h)).expect("its node");
+        if plain(n.kind().as_str()) == "mars:generator" {
+            n.id()
+        } else {
+            n.parent().expect("the generator under its floor")
+        }
+    };
     let lineage = im.nodes["world"].scope();
     let (url, tokens) = gateway(&socket, &ids).await;
     let mut souls = Vec::new();
