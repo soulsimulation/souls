@@ -132,7 +132,7 @@ export function toJoinLines(open, wanted, { nameOf, most = TO_JOIN_MOST }) {
     }
     return `${who}'s ${a.word} (${a.id}, ${metresText(a.m)}, ${a.started ? 'started' : 'not started yet'}) has free places: ${free}: \`join ${a.id}\``;
   });
-  return [...lines, ...assemblyLines(wanted)].slice(0, most);
+  return [...lines, ...assemblyLines(wanted, most - lines.length)].slice(0, most);
 }
 
 /**

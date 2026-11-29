@@ -74,7 +74,7 @@ test('E303.1, E303.2, E303.3: early in the build, a count line and the places ne
   // frame_3 stands held by its crew and beam_1's three others join two filled frames: 4 can be filled now; Cy's crew
   // brings beam_1_low_l. Each place gets its own loose part, nearest first; joists, sheets and the stair wait on beams.
   assert.deepEqual(lines, [
-    `deck row (${row}, 8 m): 2 of 26 places filled, 4 can be filled now, 1 being brought: \`look ${row}\``,
+    `deck row (${row}, 8 m): 2 of 26 places filled, 1 being brought, 4 more can be filled now: \`look ${row}\``,
     `beam_1_low_r of deck row: a deck beam, 2 hands, a loose one 2.8 m away (${b2}): \`carry open ${b2} --to ${row} beam_1_low_r\``,
     `beam_1_high_l of deck row: a deck beam, 2 hands, a loose one 3 m away (${b3}): \`carry open ${b3} --to ${row} beam_1_high_l\``,
     `beam_1_high_r of deck row: a deck beam, 2 hands, a loose one 4 m away (${b4}): \`carry open ${b4} --to ${row} beam_1_high_r\``,
@@ -87,7 +87,7 @@ test('E303.1, E303.2, E303.3: early in the build, a count line and the places ne
   // E303.3: this Soul holds frame_2 with Bo; the world states it is not braced.
   const held = holderLines(rows, rows.get(id(500)), { slotOf, kinds, mine, metres });
   assert.deepEqual(held, [
-    `deck row (${row}, 8 m): 2 of 26 places filled, 4 can be filled now, 1 being brought: \`look ${row}\``,
+    `deck row (${row}, 8 m): 2 of 26 places filled, 1 being brought, 4 more can be filled now: \`look ${row}\``,
     `you hold frame_2 of deck row (${row}) with Bo: not braced: it stands only while held: \`look ${row}\``,
   ]);
   plain(held);
@@ -106,7 +106,7 @@ test('E303.1, E303.3: in the middle, a braced frame\'s holder is told so; no loo
   // Bay 2's five joists and bay 1's two sheets can be filled now; the stair's place is being brought, so the loose flight is
   // offered for none. Two joists go to two places.
   assert.deepEqual(lines, [
-    `deck row (${row}, 8 m): 16 of 26 places filled, 7 can be filled now, 1 being brought: \`look ${row}\``,
+    `deck row (${row}, 8 m): 16 of 26 places filled, 1 being brought, 7 more can be filled now: \`look ${row}\``,
     `joist_2_1 of deck row: a two by four, 2 hands, a loose one 2 m away (${j1}): \`carry open ${j1} --to ${row} joist_2_1\``,
     `joist_2_2 of deck row: a two by four, 2 hands, a loose one 3 m away (${j2}): \`carry open ${j2} --to ${row} joist_2_2\``,
     `sheet_1_1 of deck row: a plywood sheet, 2 hands, a loose one 6 m away (${sheet}): \`carry open ${sheet} --to ${row} sheet_1_1\``,
@@ -140,4 +140,20 @@ test('E303.3: late, a finished assembly says built, and look <id> lists every pa
   // A frame the world does not list braced is said to stand only while held.
   const one = made({ filled: names, braced: ['frame_1', 'frame_2'] });
   assert.equal(assemblyLook(one.rows, one.rows.get(row), plan, { slotOf: one.slotOf, kinds }).places[2], `frame_3: frame_3 part (${id(202)}), not braced: it stands only while held`);
+});
+
+test('E303.1: two assemblies near: each count line fits the budget; a part in another assembly or in hands is not loose', () => {
+  const early = made({ filled: ['frame_1', 'frame_2'], braced: [], loose: [['beam', 3, 0], ['beam', 4, 0], ['beam', 5, 0]] });
+  const built = { ...made({ filled: names, braced: [] }).wanted[0], bay: { id: id(700), name: 'deck row 2' } };
+  const lines = toJoinLines([], [...early.wanted, built], { nameOf: (k) => k });
+  assert.equal(lines.length, TO_JOIN_MOST);
+  assert.match(lines[0], /2 of 26 places filled/);
+  assert.match(lines.at(-1), /^deck row 2 .*built, 26 of 26 places filled/);
+  const [b3, b4] = ofKind(early.rows, 'beam');
+  early.rows.get(b3).parent = me;
+  early.rows.set(id(600), Object.defineProperty({ id: id(600), kind: 'mars:rack_bay', name: 'other bay', parent: ground }, 'waits', { value: new Map() }));
+  early.rows.get(b4).parent = id(600);
+  const card = slotsCard(early.rows, early.rows.get(row), plan, early.slotOf, (k) => kinds[k]);
+  const named = wantedNear(early.rows, [{ row: early.rows.get(row), entry: plan, card }], { metres: early.metres, entryOf: (r) => kinds[r?.kind], kinds })[0].places.map((p) => p.part.id);
+  assert.ok(named.length === 1 && !named.includes(b3) && !named.includes(b4), 'held or seated elsewhere: not loose');
 });

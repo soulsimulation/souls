@@ -202,8 +202,8 @@ empty slot says what fits (`takes`), how many carry it (`hands`), and, from the 
 the empty slots it `waits_on` (a beam waits on the frames it joins); a crew whose goal is that slot is named under
 `bringing`. With every slot filled it says `status: built`.
 
-`look`'s `to_join` gives a bay near in one count line (`9 of 26 places filled, 3 can be filled now, 1 being brought:
-look <id>`), then the places that wait on nothing and no crew is bringing, nearest loose part first, each ending in its
+`look`'s `to_join` gives a bay near in one count line (`9 of 26 places filled, 1 being brought, 3 more can be
+filled now: look <id>`), then the places that wait on nothing and no crew is bringing, nearest loose part first, each ending in its
 `carry open`. `look <bay id>` prints every place. Where the world states which frames are braced, a frame's holder is
 told `braced: it stands without its holders` or `not braced: it stands only while held`.
 

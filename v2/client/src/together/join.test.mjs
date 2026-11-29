@@ -59,7 +59,7 @@ test('T5.1: look lists each open activity near with its exact join, and each wan
     `Ada opened a carry crew to bring a rack upright to rack bay, slot upright_a (${crew}, 6 m, 1 of 2 hands); free places: back, side (4): \`join ${crew}\``,
     // E303: the bay's count line; upright_a has a crew bringing it, so upright_b is the place listed, with the frame
     // nearest that fits.
-    `rack bay (${bay}, 11 m): 0 of 6 places filled, 1 can be filled now, 1 being brought: \`look ${bay}\``,
+    `rack bay (${bay}, 11 m): 0 of 6 places filled, 1 being brought, 1 more can be filled now: \`look ${bay}\``,
     `upright_b of rack bay: a rack upright, 2 hands, a loose one 6 m away (${frame}): \`carry open ${frame} --to ${bay} upright_b\``,
   ]);
   // The frame an open crew is for is not offered to a second crew.
