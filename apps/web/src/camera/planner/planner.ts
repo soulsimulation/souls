@@ -63,6 +63,9 @@ export const TUNING = {
   // (C15: a change is for a natural moment. `margin` is for the middle of a stretch; `marginMoment` for the `moment`
   // seconds after a turn, a start, a stop or a beat, and for a shot older than `long` (walking) or `longStill`.)
   margin: 0.07, marginMoment: 0.02, steady: 0.9, age: 5, moment: 2.5, long: 14, longStill: 24,
+  /** Round a still subject, beats or no (a talker nods and gestures all the time), moves of the camera's own choosing
+   *  are this far apart; a close shot is the exception. */
+  stillGap: 8,
   /** After a turn-back the camera is behind its subject at once: it tires of that this soon. */
   turned: 1.5,
   /** The close shot (C15): the subject has stood this long; none in the `closeRest` seconds after one. */
@@ -451,7 +454,7 @@ export class FollowPlanner {
     }
     if (!better) { this.betterSince = null; return; }
     this.betterSince ??= t;
-    if (t - this.betterSince >= T.steady && age >= (tired || settling || (beat && still) || came ? 1.5 : T.age)) {
+    if (t - this.betterSince >= T.steady && age >= (tired || settling || came ? 1.5 : still && beat ? (better.shot.kind === 'close' || shot.kind === 'close' ? 1.5 : T.stillGap) : T.age)) {
       const c = this.confirmed(t, s, [better]);
       if (!c) return;
       // how the camera goes there. To and from a close shot, and at a beat or on a long hold of a still subject: by a

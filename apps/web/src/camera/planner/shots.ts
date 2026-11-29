@@ -98,7 +98,7 @@ export const WIDE = { fill: 0.15, down: 21 * DEG, near: 9, far: 22, bearings: 8 
  *  (`sky` degrees at most) and a deep background (`deep` metres at least). */
 export const VISTA = { fill: 0.21, height: 1.5, drop: -0.42, sky: 6, deep: 40, bearings: 12 };
 /** A known destination (the reserved thing, a ride) is shown from behind once it is this near, and ahead within `cone`. */
-export const GOAL = { near: 7, cone: 50 * DEG };
+export const GOAL = { near: 8, cone: 50 * DEG };
 
 /** What the planner knows at a decision beyond the subject (C15): what scores the terms that are not the subject's own. */
 export type Scene = {
