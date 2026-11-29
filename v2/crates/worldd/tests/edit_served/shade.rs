@@ -759,11 +759,12 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
 }
 
-/// #5528, the same rule on an assembly that is not a rack: a crew of two takes bent 1 (its posts' boxes on), sets it
-/// down 3 m south and takes it again, and its front walks the crew back to bent_a, 0.45 m east along the bent's line,
-/// so as the bent goes into bent_a its back would stand inside the west post's clearance. The put is not refused
-/// `site.occupied` for the crew's own back: the back is walked to its place as the bent is set in, and the bent is
-/// seated.
+/// #5528, the same rule on an assembly that is not a rack: a creator places a second shade site 8 m east of the first
+/// (the walkers' ground keeps the seeded bents' posts where they stand, so nobody can stand in the first site's bent
+/// places). A crew of two takes bent 1 (its posts' boxes on), its front walks it out of the bent's line, 8 m east and in
+/// to 0.45 m east of the new site's bent_a, and the back steps onto the bent's line, so as the bent goes in the back
+/// would stand inside the west post's clearance. The put is not refused `site.occupied` for the crew's own back: the
+/// back is walked to its place as the bent is set in, and the bent is seated.
 #[test]
 fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated() {
     let d = scratch("shade5528");
@@ -781,44 +782,40 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
     let socket = d.join("s");
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
     let im = import_eden::load(&facts).unwrap();
-    let (site, bent) = (im.nodes["shade-site"], im.nodes["timber-bent-1"]);
+    let bent = im.nodes["timber-bent-1"];
     let g = w.ground;
-    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
-    walk_all(
-        &mut hands,
-        g,
-        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
-        "the crew beside bent 1's edges",
-    );
-    let c = crew_of_all(&w, &mut hands, 0, &[1]);
-    let take = BTreeMap::from([(1, bent.to_value())]);
-    done(
-        hands[0].act("part:take", c, take.clone()),
-        "the crew takes bent 1",
-    );
-    // Set down 3 m south first, so the walkers' ground has its posts there, not where it goes.
-    walk_all(
-        &mut hands,
-        g,
-        &[(0, at(1_350, -4_500)), (1, at(-1_350, -4_500))],
-        "bent 1 carried 3 m south",
-    );
-    done(
-        hands[0].act("carry:set-down", c, BTreeMap::new()),
-        "bent 1 set down",
-    );
-    // A creator's edit far off: the walkers' ground is built again from the world as it is, bent 1 where it lies.
     let mut world = connect_socket(&socket);
     world
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let (mut sequence, mut planned) = (0, 0);
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with("mars:shade_site@"))
+        .unwrap()
+        .clone();
     let got = loop {
         sequence += 1;
-        let far = wall(&w, (x + 12_000) * 1000, (z + 12_000) * 1000);
-        let bytes = edit_intent(&w, creator_actor, sequence, planned, far);
+        let op = Op::Place {
+            name: 1,
+            kind: Name::new(&kind).unwrap(),
+            parent: Ref::Node(g),
+            at: Spot {
+                slot: None,
+                position: Vec3::new((x + 8_000) * 1000, 0, z * 1000),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: g,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let bytes = edit_intent(&w, creator_actor, sequence, planned, op);
         world
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
@@ -829,29 +826,45 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
             break got;
         }
     };
-    assert_eq!(got.kind, 1, "a creator's wall far off: {got:?}");
-    done(
-        hands[0].act("part:take", c, take),
-        "the crew takes it again",
-    );
-    hands[0].send(
-        "eden:walk",
+    assert_eq!(got.kind, 1, "the second site: {got:?}");
+    let site = got.names[&1];
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    walk_all(
+        &mut hands,
         g,
-        heading_walk(at(1_800, -1_500), at(-900, -1_500)),
+        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
+        "the crew beside bent 1's edges",
     );
+    let c = crew_of_all(&w, &mut hands, 0, &[1]);
     done(
-        socket_end(&mut hands[0].s),
-        "the front walks the crew back, 0.45 m east of bent_a",
+        hands[0].act("part:take", c, BTreeMap::from([(1, bent.to_value())])),
+        "the crew takes bent 1",
     );
+    for (front, what) in [
+        (at(1_350, -2_500), "a metre out of the bent's line"),
+        (at(9_800, -2_500), "8 m east"),
+        (
+            at(9_800, -1_500),
+            "in, 0.45 m east of the new site's bent_a",
+        ),
+    ] {
+        hands[0].send(
+            "eden:walk",
+            g,
+            heading_walk(front, v3(front.x - 2_700_000, 0, front.z)),
+        );
+        done(socket_end(&mut hands[0].s), what);
+    }
     still(&w, w.souls[1]);
     // The back steps onto the bent's line itself, the crew keeping its span.
-    hands[1].walk_to(g, at(-900, -1_500));
+    hands[1].walk_to(g, at(7_100, -1_500));
     done(socket_end(&mut hands[1].s), "the back onto the bent's line");
     still(&w, w.souls[1]);
     let back = body_of(&w, w.souls[1]);
     let b = body_at(&w, back);
-    // From the west post's box where bent_a has it (100 mm square, 850 mm west of the slot's middle), µm.
-    let post = at(-850, -1_500);
+    // From the west post's box where the new site's bent_a has it (100 mm square, 850 mm west of its middle), µm.
+    let post = at(8_000 - 850, -1_500);
     let (dx, dz) = (
         ((b.x - post.x).abs() - 50_000).max(0),
         ((b.z - post.z).abs() - 50_000).max(0),
@@ -868,13 +881,13 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
             c,
             BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots["bent_a"]))]),
         ),
-        "bent 1 in bent_a",
+        "bent 1 in the new site's bent_a",
     );
-    assert_eq!(where_is(&w, bent).0, Some(site), "bent 1 in the site");
+    assert_eq!(where_is(&w, bent).0, Some(site), "bent 1 in the new site");
     let b = body_at(&w, back);
     println!("the back after: {b:?}");
     assert!(
-        apart_mm(b, at(-1_350, -1_500)) <= 50,
+        apart_mm(b, at(8_000 - 1_350, -1_500)) <= 50,
         "the back on its place: {b:?}"
     );
 }

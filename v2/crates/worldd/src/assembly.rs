@@ -1819,6 +1819,22 @@ impl Assembly {
             hold: bay && s.stands(pk.as_str()),
         };
         self.aim(tree, activity, ground)?;
+        // The crew's own carriers are not where they stand now when it is seated (#5067: those who walk beside it),
+        // nor counted as standing where it goes (#5528): left out here, each judged just below; everyone is counted
+        // again when its track ends ([`Assembly::due`]).
+        let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
+        self.seating
+            .check(
+                tree,
+                acts,
+                &mut mint.clone(),
+                activity,
+                part,
+                &target,
+                reach,
+                &walking,
+            )
+            .map_err(|r| next_put(r, activity, &target))?;
         // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
         // it goes. One that would end there is walked to its place beside the part (`places`, as a crew walk keeps
         // it); one whose place is there too, or that cannot walk or reach from it, is refused by name, with its place.
@@ -1878,21 +1894,6 @@ impl Assembly {
                 }
             }
         }
-        // Those who will walk beside the part are not where they stand now when it is seated: left out here, counted
-        // when its track ends ([`Assembly::due`]). Those who stand were judged just above.
-        let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
-        self.seating
-            .check(
-                tree,
-                acts,
-                &mut mint.clone(),
-                activity,
-                part,
-                &target,
-                reach,
-                &walking,
-            )
-            .map_err(|r| next_put(r, activity, &target))?;
         // The seating as it would be committed, on a copy: the world's own rules refuse it now, not at the track's end.
         let mut copy = tree.frozen();
         self.seating.put(
