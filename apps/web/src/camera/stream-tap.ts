@@ -15,7 +15,8 @@ export function watchCameraStream<W extends { addEventListener(type: 'message', 
   waiting = []; fresh = true; // a new reader starts from its own snapshot
   reader.addEventListener('message', (e) => {
     const m = e.data as StreamMsg | null;
-    if (m?.t !== 'snapshot' && m?.t !== 'part') return;
+    // (a pointer only when it carries courses' places: a still world writes no part, yet its rides go on, C10)
+    if (m?.t !== 'snapshot' && m?.t !== 'part' && !(m?.t === 'pointer' && (m.p as { courses?: unknown } | undefined)?.courses)) return;
     if (sink) { sink(m, fresh); fresh = false; } else waiting.push(m);
   });
   return reader;

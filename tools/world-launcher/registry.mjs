@@ -133,6 +133,8 @@ export function listTemplates(dir, { all = false } = {}) {
  *  (`<dir>/<id>/template`) names only its id, lineage, zone and hash, and its genesis file's title is a maker's
  *  ("Eden 2026"), so a newcomer reads these. A template not here is shown by its id in words. */
 export const NEW_ENGINE_TITLES = {
+  // E105: the repository's empty template (worlds/templates/empty/), which each release publishes with every kind
+  empty: { name: 'Empty plain', description: 'Open flat ground with every kind ready to place: build from scratch.' },
   'eden-2026': { name: 'Eden village', description: 'Homes, libraries, a cafe and a campus around a pond, with gardens, canals and hills.' },
   'mars-camp': { name: 'Mars camp', description: 'A desert camp: a kitchen, a living room, a bunk house and stock piles to build with.' },
 };
@@ -141,12 +143,12 @@ const wordsOf = (id) => { const s = id.replace(/[-_]+/g, ' ').trim(); return s.c
 /**
  * 27 Nov: the templates a world may be made from on the new engine: the published templates folder the directory and
  * placement read (`DIRECTORYD_TEMPLATES`; each subfolder holding a `template` manifest is one, the rule of directoryd's
- * `from_env`), sorted by id, with no empty plain (the new engine has none unless it is published). The page offers
- * only these, so every choice is one the directory can make. Never throws: an unreadable folder is no templates.
+ * `from_env`), sorted by id, the empty plain first when it is published (E105: each release publishes it). The page
+ * offers only these, so every choice is one the directory can make. Never throws: an unreadable folder is no templates.
  */
 export function listNewEngineTemplates(dir) {
   let names = [];
-  try { names = readdirSync(dir).sort(); } catch { return []; }
+  try { names = readdirSync(dir).sort((a, b) => (a === 'empty' ? -1 : b === 'empty' ? 1 : a < b ? -1 : a > b ? 1 : 0)); } catch { return []; }
   return names.filter((id) => SLUG_RE.test(id) && existsSync(join(dir, id, 'template')))
     .map((id) => ({ id, ...(NEW_ENGINE_TITLES[id] ?? { name: wordsOf(id), description: '' }), batches: 0, engine: 'new' }));
 }

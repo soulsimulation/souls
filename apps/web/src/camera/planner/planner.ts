@@ -37,7 +37,7 @@ export type Pose = {
   shot: string;
   /** Why the running shot was taken, or `wait` while a cut view is waited out. */
   reason: Reason;
-  /** A high view chosen on purpose (none at this stage). */
+  /** A high view chosen on purpose: a ride filmed from above the eye-level band (C10). */
   high: boolean;
 };
 /** Whether the drawn scene has a clear line from a to b (the page casts a ray; a tool may answer from its own scene). */
@@ -83,6 +83,7 @@ export class FollowPlanner {
   private readonly probe: Probe | null;
   private readonly model = new SubjectModel();
   private subject: Subject | null = null;
+  private kind = '';
   private decideAt = -Infinity; private since = 0; private failAt = Infinity;
   private threatened: number | null = null; private waiting = false;
   private betterSince: number | null = null;
@@ -102,8 +103,12 @@ export class FollowPlanner {
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
   update(t: number, dt: number, input: SubjectIn, view: View): Pose {
     const s = this.subject = this.model.update(t, dt, input), lens = visibleLens(view);
-    if (!this.shot || s.jumped) this.pending = null;
-    if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
+    // getting on or off a ride is another subject (C10): the shot is chosen afresh, and the rig eases to it from where the camera is
+    const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
+    this.kind = s.kind;
+    if (!this.shot || s.jumped || changed) this.pending = null;
+    if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
+    else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
     else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
@@ -119,7 +124,7 @@ export class FollowPlanner {
     const lead = input.members[0], feet: Vec3 = [lead.p[0], lead.p[1], lead.p[2]], head: Vec3 = [feet[0], feet[1] + 0.93 * (lead.height ?? 1.75), feet[2]];
     const { eye, look, change } = this.rig.step(t, dt, shot, s, this.space, view, head, feet);
     const cut = set || change === 'cut';
-    return { eye, look, fov: view.fov, cut, shot: shot.anchor ? 'hold' : kindOf(shot.frame + shot.az - s.front, s.moving), reason: this.waiting ? 'wait' : this.reason, high: false };
+    return { eye, look, fov: view.fov, cut, shot: shot.anchor ? 'hold' : kindOf(shot.frame + shot.az - s.front, s.moving), reason: this.waiting ? 'wait' : this.reason, high: s.kind === 'ride' && eye[1] - s.centre[1] > BAND.high };
   }
 
   private scored(t: number, s: Subject, view: View, from: Vec3): { shot: Shot; v: Verdict }[] {
@@ -209,7 +214,8 @@ export class FollowPlanner {
       const waited = t - this.threatened;
       if (waited < T.wait && (cur.ok ? waited < 1 : cur.clears <= T.wait)) { this.waiting = true; return; }
       this.waiting = false;
-      const level = (c: Shot) => eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[1] - s.centre[1] <= height + 0.05;
+      // (a ride's shots are high on purpose, §10: among them any height may answer)
+      const level = (c: Shot) => s.kind === 'ride' || eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[1] - s.centre[1] <= height + 0.05;
       const ease = this.confirmed(t, s, list, (c) => !c.shot.anchor === !shot.anchor && Math.abs(c.shot.height - shot.height) < 0.05 && Math.abs(c.shot.dist - shot.dist) <= T.easeDist * shot.dist && turnTo(c.shot) <= T.ease);
       if (ease) return this.take(t, ease.shot, 'ease');
       const replan = this.confirmed(t, s, list, (c) => level(c.shot) && turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2)));
@@ -246,7 +252,7 @@ export class FollowPlanner {
     // `behind` seconds, any shot that shows more of the face is better enough, and where no move leads to one (a
     // corridor: the way round is through the walls) a cut does.
     const off = (c: Shot) => Math.abs(wrap(Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0]) - s.front));
-    const behind = Math.abs(wrap(bearing - s.front)) > T.back;
+    const behind = s.kind !== 'ride' && Math.abs(wrap(bearing - s.front)) > T.back;
     this.behindSince = behind ? this.behindSince ?? t : null;
     const tired = behind && t - this.behindSince! >= T.behind, margin = tired ? 0.01 : T.margin;
     let better: { shot: Shot; v: Verdict } | null = null;

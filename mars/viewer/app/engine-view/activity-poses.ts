@@ -97,6 +97,8 @@ export type ActivityFrame = {
   lying: null | { face: 'back' | 'front'; raise: number };
   /** Head pitch (rad, + down: looking at a book or the keys). */
   look: number;
+  /** Head yaw about the world up axis (rad, + toward the body's left): a pointing Soul looking where it points. */
+  lookYaw?: number;
   /** leisure: riding a playground seat (play-motion.ts): the swing's or the see-saw plank's angle now (rad). */
   ride?: { kind: 'swing' | 'seesaw'; angle: number };
   /** Entry 36: hand goals relative to the body root instead of the shoulder: [forward, outward, height above the floor]

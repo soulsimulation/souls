@@ -27,7 +27,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
   for (const d of [data, client, bodies, web]) mkdirSync(d, { recursive: true });
   // the new engine's published templates: a folder per template holding its manifest; `source` and `.aside` are not ones
   const published = join(dir, 'templates');
-  for (const id of ['mars-camp', 'eden-2026', 'hello-hamlet']) { mkdirSync(join(published, id), { recursive: true }); writeFileSync(join(published, id, 'template'), 'manifest'); }
+  for (const id of ['mars-camp', 'eden-2026', 'empty', 'hello-hamlet']) { mkdirSync(join(published, id), { recursive: true }); writeFileSync(join(published, id, 'template'), 'manifest'); }
   for (const d of ['source', '.aside/eden-2026']) mkdirSync(join(published, d), { recursive: true });
   const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(client, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
   const files = [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')];
@@ -229,10 +229,10 @@ test('W1: on by default where a cutover binding is in place (Gene\'s yes, 24 Nov
 
 test('27 Nov: New world offers the new engine\'s published templates, by plain titles, in worlds.json and templates.json', async t => {
   const { base } = await fixture(t);
-  const want = [['eden-2026', 'Eden village'], ['hello-hamlet', 'Hello hamlet'], ['mars-camp', 'Mars camp']];
+  const want = [['empty', 'Empty plain'], ['eden-2026', 'Eden village'], ['hello-hamlet', 'Hello hamlet'], ['mars-camp', 'Mars camp']];
   for (const path of ['/__sim/worlds.json', '/__sim/templates.json']) {
     const { templates } = await (await fetch(`${base}${path}`)).json();
-    assert.deepEqual(templates.map(t => [t.id, t.name]), want, `${path}: only folders with a manifest, never the old genesis files or the empty plain`);
+    assert.deepEqual(templates.map(t => [t.id, t.name]), want, `${path}: only folders with a manifest (the published empty plain first, E105), never the old genesis files`);
     assert.ok(templates.every(t => t.engine === 'new' && typeof t.description === 'string' && !('file' in t)), path);
     assert.ok(templates.find(t => t.id === 'eden-2026').description.length > 0);
   }
