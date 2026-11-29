@@ -45,6 +45,9 @@ const ID = /^[0-9a-f]{32}-\d+$/;
 const M = 1_000_000;
 /** sim::activity::carry::REACH: a carrier stands this far beyond its grip, µm. */
 export const REACH = 350_000;
+/** sim::activity::carry::END_CLEAR: an end carrier of a low load stands at least this far beyond its end, µm: a body's
+ * radius (0.28 m) and the clearance kept beyond it (0.06 m), so its whole footprint is off the load (E202). */
+export const END_CLEAR = 340_000;
 /** sim::activity::carry::SIDE_REACH: a side carrier stands this far off its load's side, µm (#5067: room to stand on
  * when the part is seated beside it). */
 export const SIDE_REACH = 450_000;
@@ -129,9 +132,9 @@ export function loadOf(entry) {
   const joins = Object.values(entry.points ?? {}).some((p) => p?.role === 'joint');
   // how far beyond its end grip each end carrier stands, the back's then the front's (sim's Load::reach, E202: each end
   // by itself): REACH for a load that blocks a walker where it is set down; for one too low to (220 mm or less as it
-  // lies), as near as 0.25 m, never nearer than 75 mm beyond that end of the load, so never on it
+  // lies), as near as 0.25 m, never nearer than END_CLEAR beyond that end of the load, so no part of the body is on it
   const up = (axis === 1 ? b[2] : b[1]) * 1000, half = b[axis] * 500;
-  const low = up > 0 && up <= 220_000, end = (over) => (low ? Math.max(over + 75_000, 250_000) : REACH);
+  const low = up > 0 && up <= 220_000, end = (over) => (low ? Math.max(over + END_CLEAR, 250_000) : REACH);
   const reach = [end(half + along[0]), end(half - along.at(-1))];
   return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]] };
 }

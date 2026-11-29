@@ -195,8 +195,9 @@ back), both hands on the post's outward face: `[±571.5, 1050, ±38]` and `[±57
 round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip
 for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
-load than 75 mm beyond it, so nobody stands on the part it takes (a rack beam: its hands 0.15 m and 0.35 m ahead of
-it; a lying 2.4 m rack frame: 1.294 m and 1.338 m from its middle; a lying 12 ft frame: 1.904 m). Every carrier must be within reach of its
+load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
+rack beam: 1.711 m from its middle; a lying 2.4 m rack frame: 1.559 m; a lying 12 ft frame: 2.169 m). So a load's
+end grips lie within 0.36 m of its ends, or its end carriers could not reach them (0.7 m). Every carrier must be within reach of its
 own hold, measured from its feet to the middle of its two hands as they are said: at most 0.7 m on the plan, and its
 standing reach above its feet. No carrier is exempt, at any step:
 

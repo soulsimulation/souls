@@ -135,7 +135,10 @@ pub const REACH_NEAR: i64 = 250_000;
 /// How high above its carriers' feet a load that stands as it is held is lifted, µm (#5067): its foot. A standing frame
 /// is lifted clear of the ground and walked, never raised to [`HEIGHT`] (its foot a metre up, its top over three).
 pub const STAND_LIFT: i64 = 150_000;
-pub const END_CLEAR: i64 = 75_000;
+/// How far beyond a low load's end its end carrier stands at least, µm (E202, #5424, the coordinator's refinement of
+/// E103 D2): a body's radius and the clearance kept beyond it ([`crate::ground::HUMAN_RADIUS`],
+/// [`crate::ground::MARGIN`]), 0.34 m, so its whole footprint is clear of the part's outline ([`Load::reach`]).
+pub const END_CLEAR: i64 = (crate::ground::HUMAN_RADIUS + crate::ground::MARGIN) * 1000;
 /// The sweep's step along the route, µm.
 pub const SWEEP_STEP: i64 = 50_000;
 /// The activity kind's slot the board rides in.
@@ -538,9 +541,9 @@ impl Load {
     /// end by itself). [`REACH`] for a load that blocks a walking body where it is set down (a body's ground keeps
     /// 0.34 m from it: nearer, its own carriers would stand on none). For one too low to block (a beam, a rail, a
     /// cloth, a frame laid flat): as near as [`REACH_NEAR`], so its far hand is 0.35 m ahead of it and it stands
-    /// upright, but never nearer that end of the load than [`END_CLEAR`] beyond it (the load is not carried through its
-    /// carrier, nor taken from a place inside it: a lying frame's grips are 0.13 m and 0.32 m in from its ends). B9's
-    /// board, of no entry, keeps [`REACH`].
+    /// upright, but never nearer that end of the load than [`END_CLEAR`] beyond it, so no part of its body stands on
+    /// the load's outline (the load is not carried through its carrier, nor taken from on top of it: a lying frame's
+    /// grips are 0.13 m and 0.32 m in from its ends). B9's board, of no entry, keeps [`REACH`].
     pub fn reach(&self) -> [i64; 2] {
         let low = self.rest > 0 && 2 * self.rest <= crate::ground::BODY_LOW * 1000;
         if !low {

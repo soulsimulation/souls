@@ -798,18 +798,18 @@ mod from_entry {
     }
 
     /// E202 (#5424, E103 D2): a load too low to block a walker is taken from off its ends, each end carrier
-    /// `max(0.25 m, its grip's distance in from its end + 75 mm)` beyond its grip, each end by itself: never on the
-    /// load, always within reach of its grip, the same places held the other way round. A load that blocks a walker
+    /// `max(0.25 m, its grip's distance in from its end + 0.34 m)` beyond its grip, each end by itself (the 0.34 m, a
+    /// body's radius and clearance, the coordinator's refinement of D2): its whole body off the load, within reach of its grip, the same places held the other way round. A load that blocks a walker
     /// keeps [`REACH`].
     #[test]
     fn e202_each_end_carrier_stands_off_its_own_end_of_a_low_load() {
         for (file, places) in [
-            ("rack_beam.json", [-1_447_000, 1_447_000]),
-            ("two_by_four.json", [-989_500, 989_500]),
-            ("plywood_sheet.json", [-1_164_000, 1_164_000]),
-            ("rack_upright.json", [-1_294_000, 1_338_000]),
-            ("rack_upright_12ft.json", [-1_904_000, 1_904_000]),
-            ("rack_upright_6m.json", [-3_123_000, 3_123_000]),
+            ("rack_beam.json", [-1_711_500, 1_711_500]),
+            ("two_by_four.json", [-1_254_500, 1_254_500]),
+            ("plywood_sheet.json", [-1_254_500, 1_254_500]),
+            ("rack_upright.json", [-1_559_000, 1_559_000]),
+            ("rack_upright_12ft.json", [-2_169_000, 2_169_000]),
+            ("rack_upright_6m.json", [-3_388_000, 3_388_000]),
         ] {
             let load = Load::of(&entry(file)).expect("a load");
             assert_eq!(load.places(), places, "{file}");
@@ -834,7 +834,7 @@ mod from_entry {
         assert_eq!(generator.reach(), [REACH; 2], "a load that blocks a walker");
     }
 
-    /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.5 m in from its ends, so an end carrier
+    /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.36 m in from its ends, so an end carrier
     /// standing off its end ([`Load::reach`]) is within [`GRIP_REACH`] of its grip.
     #[test]
     fn e202_every_load_in_the_library_has_its_end_grips_near_its_ends() {
@@ -866,7 +866,7 @@ mod from_entry {
                 load.half_length - load.grips[1],
             ];
             assert!(
-                inset.iter().all(|i| *i <= 500_000),
+                inset.iter().all(|i| *i <= 360_000),
                 "{}: its end grips {inset:?} µm in from its ends",
                 p.display()
             );
@@ -928,8 +928,8 @@ mod from_entry {
                 ..upright
             }
         );
-        // E202: on its end braces, 0.319 m and 0.131 m in from its ends; lying, each carrier off its own end.
-        assert_eq!(upright.places(), [-1_294_000, 1_338_000]);
+        // E202: on its end braces, 0.319 m and 0.131 m in from its ends; lying, each carrier 0.34 m off its own end.
+        assert_eq!(upright.places(), [-1_559_000, 1_559_000]);
         // 0.135 C6: the 6.1 m frame, held standing by one and carried by four to six, one at each of its six grips (a
         // crew of six: its front, its back and four sides).
         let tall = Load::of(&entry("rack_upright_6m.json")).expect("the 6.1 m upright");
