@@ -760,7 +760,7 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     // Each Soul to its own spot south of the row: the first intent gives it its body.
     k.walk(
         &(0..6)
-            .map(|s| (s, Row::at(-3_000 + 1_200 * s as i64, -9_000)))
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
             .collect::<Vec<_>>(),
         "the six to the site",
     );
@@ -779,7 +779,7 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     k.leave(3, first, "frame_1's crew");
     // Frame 3, by Souls 3 and 4; bay 2's beams while it is held: the middle frame braced from both sides.
     k.walk(
-        &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -7_200))],
+        &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -4_800))],
         "Souls 1 and 2 stand clear",
     );
     let (last, _) = k.raise("frame_3", 1, (2, 3));
@@ -794,16 +794,16 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     k.walk(
         &[
             (0, Row::at(-5_000, -6_000)),
-            (1, Row::at(-5_000, -7_200)),
+            (1, Row::at(-5_000, -4_800)),
             (4, Row::at(-6_200, -6_000)),
-            (5, Row::at(-6_200, -7_200)),
+            (5, Row::at(-6_200, -4_800)),
         ],
         "the others stand off west",
     );
     k.joists(1);
     k.joists(2);
     k.walk(
-        &[(2, Row::at(6_500, 4_500)), (3, Row::at(6_500, 5_700))],
+        &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
         "Souls 3 and 4 stand clear",
     );
     k.sheets();
