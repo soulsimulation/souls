@@ -9,7 +9,7 @@ import type { MapNode } from './space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import { BAND, DEG } from './planner/shots.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
-import { CABIN, Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSubject } from './rides.ts';
+import { CABIN, Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject } from './rides.ts';
 import type { Ride } from './world-facts.ts';
 
 const Q = 2 ** 30;
@@ -144,7 +144,7 @@ function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; boar
     let input: SubjectIn = { kind: 'soul', members: [{ id: 'a', p, future, facing: o.facing ?? null }] };
     space.own = [];
     if (now >= (o.board ?? 0)) {
-      const r = rideSubject(o.facts, places.held, now * 1e6, p, carried.update(o.facts.id, now, p, future));
+      const r = rideSubject(o.facts, places.held, now * 1e6, p, carried.update(o.facts.id, now, p, future, rideSpeed(o.facts, places.held, now * 1e6)));
       space.own = r.own; input = { kind: r.rest ? 'soul' : 'ride', members: input.members, things: r.things, ...(r.carrier ? { carrier: r.carrier } : {}), ...(r.rest ? { rider: true } : {}) };
     }
     const step = input.kind === 'ride' && !o.real ? played : dt;
@@ -203,6 +203,37 @@ test('Carried: a ride carries its rider from 0.3 m/s, and is at rest again after
   // without a future: from how far it went
   assert.equal(c.update('wheel', 5, [0, 0, 0]), false);
   assert.equal(c.update('wheel', 5.25, [0, 0.3, 0]), true);
+  // the ride's own speed, where the page holds its places, is the word: a Soul walking to its seat is not carried
+  assert.equal(c.update('carousel', 9, [0, 0, 0], [0.5, 0.7, 0, 0], 0), false);
+  assert.equal(c.update('carousel', 9.1, [0, 0, 0], [0.5, 0, 0, 0], 1.6), true);
+});
+
+test("rideSpeed: a ride's speed from its course's places, a standing ride's from its rider's seat's", () => {
+  const places = new RidePlaces(), turn = (t: number): Vec3 => t < 10 ? [3, 0.6, 0] : [3 * Math.cos((t - 10) * 0.5), 0.6, 3 * Math.sin((t - 10) * 0.5)];
+  places.keep(coursePlaces(courseOf((t) => [2 * Math.max(0, t - 5), 0, 0]), [{ id: 'boat', course: new Uint8Array(1) }], 0, 12e6));
+  places.keep(coursePlaces(courseOf(turn), [{ id: 'carousel', seats: { 2: new Uint8Array(1) } }], 0, 20e6));
+  const boat = ride('boat', 4, 1.3, 9, { course: true }), carousel = ride('carousel', 3.2, 3.2, 4, { seat: true, slot: 2 });
+  assert.equal(rideSpeed(boat, places.held, 2e6), 0, 'moored');
+  assert.ok(Math.abs(rideSpeed(boat, places.held, 8e6)! - 2) < 1e-6, 'under way at 2 m/s');
+  assert.ok(rideSpeed(boat, places.held, 4.8e6)! > 0, 'its leaving is seen half a second before');
+  assert.equal(rideSpeed(carousel, places.held, 5e6), 0, 'the carousel stands');
+  assert.ok(Math.abs(rideSpeed(carousel, places.held, 15e6)! - 1.5) < 0.02, 'it turns: the horse goes at 1.5 m/s');
+  assert.equal(rideSpeed(ride('wheel', 15, 1.2, 32, { seat: true, slot: 1 }), places.held, 5e6), null, 'no places of it: not known');
+});
+
+test('rideSight: at rest only what is at the rider\'s place and what is thin lets a look through; a sail hides', () => {
+  const own = [{ x: 0, z: 0, r: 5, y0: 0, y1: 9 }], near = [{ x: -2, z: 0, r: 1.6, y0: 0, y1: 3 }], a: Vec3 = [-2, 2, 8], b: Vec3 = [-2, 1.6, 1.9];
+  const scene = (walls: { z: number; x0: number; x1: number }[]) => (p: Vec3, q: Vec3) => {
+    let best = Infinity;
+    for (const w of walls) { const u = (w.z - p[2]) / (q[2] - p[2]); if (u > 0 && u < 1) { const x = p[0] + (q[0] - p[0]) * u; if (x >= w.x0 && x <= w.x1) best = Math.min(best, u * Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2])); } }
+    return best;
+  };
+  assert.ok(rideSight(scene([]), own, near, a, b), 'nothing between');
+  assert.ok(rideSight(scene([{ z: 4, x0: -2.05, x1: -1.95 }]), own, near, a, b), "a shroud of the boat's own between: thin, no cover");
+  assert.ok(!rideSight(scene([{ z: 4, x0: -4, x1: 1 }]), own, near, a, b), "the boat's own sail between: the rider is hidden");
+  assert.ok(rideSight(scene([{ z: 4, x0: -4, x1: 1 }]), own, own, a, b), 'under way the whole ride is the subject: none of it hides');
+  assert.ok(!rideSight(scene([{ z: 7, x0: -2.05, x1: -1.95 }]), own, near, a, b), "a post that is not the ride's hides, as before");
+  assert.ok(rideSight(scene([{ z: 1.95, x0: -4, x1: 1 }]), own, near, a, [-2, 1.6, 1.0]), "what is at the rider's own place (the cockpit's side) does not");
 });
 
 test('a ride at rest is framed for its rider: near, from a side that shows the rider; whole when it travels', () => {

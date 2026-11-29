@@ -68,16 +68,31 @@ export class RideClock {
 /** A ride carries its rider from this speed (m/s), and is at rest again below `REST[0]` for `REST[1]` seconds (a
  *  moored boat rocks; a ride that slows at a turn is still under way). */
 const CARRIES = 0.3, REST = [0.15, 1];
-/** Whether the ride carries its rider now, from the rider's own places: the future the page holds of it, else how
- *  far it went since it was last asked. */
+/** How fast the ride moves at `now` (world µs), m/s, from its course's places, or its rider's seat's where the ride
+ *  stands and its seats go round: over the 0.3 s before and the half second after, as far as the places reach. Null
+ *  when the page holds no places of it yet. */
+export function rideSpeed(ride: Ride, places: ReadonlyMap<string, number[]>, now: number): number | null {
+  const flat = ride.course ? places.get(ride.id) : ride.seat && ride.slot !== null ? places.get(seatKey(ride.id, ride.slot)) : undefined;
+  if (!flat || flat.length < 8) return null;
+  const a = Math.max(flat[0], Math.min(now - 300_000, flat[flat.length - 4] - 300_000)), b = Math.min(flat[flat.length - 4], Math.max(now + 500_000, a + 300_000));
+  if (!(b - a >= 100_000)) return null;
+  const p = placeAt(flat, a)!, q = placeAt(flat, b)!;
+  return Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) / (b - a);
+}
+
+/** Whether the ride carries its rider now: by the ride's own speed where the page holds its places (`rideSpeed`: a
+ *  Soul walking to its seat on a standing carousel is not carried), else from the rider's own places: the future the
+ *  page holds of it, or how far it went since it was last asked. */
 export class Carried {
   private ride = ''; private from: Vec3 = [0, 0, 0]; private at = 0; private on = false; private slow: number | null = null;
-  /** `t`: world time, seconds; `p`: the rider's feet; `future`: flat `[s, x, y, z, …]` from now, when the page has it. */
-  update(ride: string, t: number, p: Vec3, future?: ArrayLike<number>): boolean {
+  /** `t`: world time, seconds; `p`: the rider's feet; `future`: flat `[s, x, y, z, …]` from now, when the page has it;
+   *  `known`: the ride's own speed, when it is known. */
+  update(ride: string, t: number, p: Vec3, future?: ArrayLike<number>, known: number | null = null): boolean {
     if (ride !== this.ride || t < this.at) { this.ride = ride; this.from = [p[0], p[1], p[2]]; this.at = t; this.on = false; this.slow = null; }
-    let speed: number | null = null;
+    let speed: number | null = known;
     const n = future?.length ?? 0;
-    if (future && n >= 4 && future[n - 4] >= 0.2) speed = Math.hypot(future[n - 3] - p[0], future[n - 2] - p[1], future[n - 1] - p[2]) / future[n - 4];
+    if (speed !== null) { /* the ride's own word */ }
+    else if (future && n >= 4 && future[n - 4] >= 0.2) speed = Math.hypot(future[n - 3] - p[0], future[n - 2] - p[1], future[n - 1] - p[2]) / future[n - 4];
     else if (t - this.at >= 0.2) speed = Math.hypot(p[0] - this.from[0], p[1] - this.from[1], p[2] - this.from[2]) / (t - this.at);
     if (t - this.at >= 0.2) { this.from = [p[0], p[1], p[2]]; this.at = t; }
     if (speed === null) return this.on;
@@ -140,6 +155,22 @@ export function ownHit(own: readonly Own[], x: number, y: number, z: number, pad
   for (const o of own) if (y >= o.y0 - pad && y <= o.y1 + pad && Math.hypot(x - o.x, z - o.z) <= o.r + pad) return true;
   return false;
 }
+
+/** Whether the drawn scene shows the point `b` from `a`, for a subject on a ride. `reach` gives the distance to the
+ *  first thing drawn on the line (Infinity: nothing). What is met inside `through` never hides. Of the rest of the
+ *  ride (`own`, when `through` is only the rider's place) what is wide hides, a sail or a wall, and what is thin does
+ *  not: a pole or a rope stands in one line and not in the one a hand's breadth beside it. (On the reel a camera that
+ *  counted a carousel's poles as cover crept round its rider, a step every few seconds, and found another pole.) */
+export function rideSight(reach: (a: Vec3, b: Vec3) => number, own: readonly Own[], through: readonly Own[], a: Vec3, b: Vec3): boolean {
+  const met = (a: Vec3, b: Vec3): Vec3 | null => { const d = reach(a, b); if (d === Infinity) return null; const u = d / (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1); return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]; };
+  const p = met(a, b);
+  if (!p || ownHit(through, p[0], p[1], p[2])) return true;
+  if (through === own || !ownHit(own, p[0], p[1], p[2])) return false;
+  const dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1, ox = (-dz / l) * THIN, oz = (dx / l) * THIN;
+  const q = met([a[0] + ox, a[1], a[2] + oz], [b[0] + ox, b[1], b[2] + oz]);
+  return !q || ownHit(through, q[0], q[1], q[2]);
+}
+const THIN = 0.3;
 
 /** The space map with the ride's own solids taken out (§4.10: the ride is never a wall): a sight line is tested only
  *  outside the ride's bounds, and a point whose nearest solid may be the ride's own is free. Set `own` each frame. */

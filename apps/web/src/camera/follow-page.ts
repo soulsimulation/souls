@@ -29,7 +29,7 @@ import { safeArea } from './executor.ts';
 import { Interior } from './interior.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
-import { Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSubject, type Own } from './rides.ts';
+import { Carried, OwnSpace, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject, type Own } from './rides.ts';
 
 type Entity = { p: readonly number[]; yaw?: number };
 /** Seconds over which a travelling ride's place from its rider follows what its course says (C12). */
@@ -141,11 +141,8 @@ export class NewFollow {
       try {
         // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
         if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; }
-        const d = this.visibility.reach([ax, ay, az], [bx, by, bz]);
-        if (d === Infinity || !this.through.length) return d === Infinity;
-        // the first thing met is the ride itself: its own meshes never block (the line ends inside its bounds)
-        const u = d / (Math.hypot(bx - ax, by - ay, bz - az) || 1);
-        return ownHit(this.through, ax + (bx - ax) * u, ay + (by - ay) * u, az + (bz - az) * u);
+        // the ride itself never blocks (rides.ts): all of it, or at rest what is at the rider's own place and what is thin
+        return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
     }, new Interior(this.world.space.map));
     (window as unknown as { __soulsNewFollow?: unknown }).__soulsNewFollow = this;
@@ -173,7 +170,7 @@ export class NewFollow {
       const fu = lead.future!, n = fu.length, still = n < 4 || Math.hypot(fu[n - 3] - lead.p[0], fu[n - 1] - lead.p[2]) < 0.2;
       if (facts.ride?.moving) {
         // a ride (C10): known from the tree; world time is the shown tick's
-        const now = f.tick * f.dt, r = rideSubject(facts.ride, w.places.held, now * 1e6, lead.p, this.carried.update(facts.ride.id, now, lead.p, lead.future));
+        const now = f.tick * f.dt, r = rideSubject(facts.ride, w.places.held, now * 1e6, lead.p, this.carried.update(facts.ride.id, now, lead.p, lead.future, rideSpeed(facts.ride, w.places.held, now * 1e6)));
         // C12: a ride that travels is placed by its rider as the page draws it, plus where the course has the ride
         // from its rider, eased: the course's places come a part at a time, and when one came late the ride's centre
         // stood and then jumped, the camera with it (the balloon's jolts and zigzags against its rider on the reel)
@@ -189,7 +186,7 @@ export class NewFollow {
         } else this.rideOf = '';
         // at rest the subject is the rider, a Soul with its place on the ride as the thing it uses
         if (r.rest) rider = true; else kind = 'ride';
-        carrier = r.carrier; this.own = r.own; this.through = r.near ?? r.own; things.push(...(r.things ?? []));
+        carrier = r.carrier; this.through = this.own = r.own; if (r.near) this.through = r.near; things.push(...(r.things ?? []));
       } else {
         const box = facts.ride?.box ?? (still ? facts.reserved?.box : null) ?? null;
         if (box) things.push({ id: facts.ride?.id ?? facts.reserved!.id, p: lead.p, radius: Math.min(1.5, Math.hypot(box.hx, box.hz) / 1000), height: Math.max(0.5, (box.y1 - box.y0) / 1000) });
