@@ -1608,7 +1608,8 @@ fn e16_a_slot_of_two_holds_two_bodies_each_at_its_own_place() {
     assert_eq!(at(&w, b[1]), other, "b1 never moved");
     // b0, standing at the stand point, is in the way of any sit into the slot's point (P4e R1): it leaves.
     assert!(w.c.remove(b[0]), "b0 leaves");
-    let out = w.sit(&[2], &sit);
+    w.bodies.remove(0);
+    let out = w.sit(&[1], &sit);
     out[0].1.as_ref().expect("the freed place");
     w.run(i64::MAX);
     assert_eq!(

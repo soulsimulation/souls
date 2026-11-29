@@ -713,7 +713,8 @@ fn a_sit_waits_while_a_body_walks_across_its_way_then_seats() {
     assert!(in_chair(&b));
 }
 
-/// P4e R2: a body seated, a second walks to its stand point and stands there; the first rises. It climbs out (handed
+/// P4e R2: a body seated, a second walks to its stand point and stands there (20 mm out from it: a walk keeps 315 mm
+/// from the seated body's centre); the first rises. It climbs out (handed
 /// onto the floor at the seat's point and carried in a straight line), lands at least `LANDING_ROOM` from the second,
 /// and from the hand-out on no tick brings the two centres nearer than they were at the hand-out. Before: it landed on
 /// the stand point, on the second.
@@ -731,7 +732,7 @@ fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
     assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()), "seated");
     let to_stand = Ask::Walk {
         node: pose(&b).frame.node,
-        point: Some(stand()),
+        point: Some(Vec3::new(stand().x, 0, stand().z + 20_000)),
         gait: None,
     };
     ask_by(&mut b, other(), 3, to_stand, &mut now).expect("the second walks there");
@@ -811,9 +812,13 @@ fn two_bodies_sit_at_once_on_a_two_seat_bench_from_its_stand_points() {
     println!("answers: {got:?}");
     assert_eq!(got.len(), 2, "both answered");
     assert!(got.iter().all(|(_, r)| r.is_ok()), "both accepted: {got:?}");
-    for n in [1, 2] {
-        assert_eq!(until_ended(&mut b, n, &mut now), Ok(()), "seated {n}");
+    let mut ended = BTreeMap::new();
+    while ended.len() < 2 {
+        now += TICK;
+        ended.extend(b.step(now));
+        assert!(now < 30_000_000, "never seated: {ended:?}");
     }
+    assert!(ended.values().all(Result::is_ok), "both seated: {ended:?}");
     for who in [body(), other()] {
         let p = b.runner.controller.body(who).expect("a body").pose;
         assert!(
