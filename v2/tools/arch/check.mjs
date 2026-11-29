@@ -59,8 +59,9 @@ export const ALLOWED = {
   // #3156). archive, supervisor: `serve` archives its history (V3's archiver) into O9's folder store (O3b, #3458).
   // backup: O20's restore reads a served world's shipped stores back in its tests (O20b, #3523; dev only).
   // libc: `serve`'s SIGTERM and SIGINT handler, which writes one line naming the signal and re-raises it (D6,
-  // src/stopped.rs, in the binary; the library keeps `forbid(unsafe_code)`).
-  worldd: ['replica', 'sim', 'directoryd', 'import-eden', 'rustix', 'skills', 'testworld', 'archive', 'supervisor', 'backup', 'libc'],
+  // src/stopped.rs, in the binary; the library keeps `forbid(unsafe_code)`). dhat: the heap profile, an optional
+  // dependency behind the `heap-profile` feature, off by default and for a test box only (M12, #5511).
+  worldd: ['replica', 'sim', 'directoryd', 'import-eden', 'rustix', 'skills', 'testworld', 'archive', 'supervisor', 'backup', 'libc', 'dhat'],
   // Agents' sockets (I1, #2683): WebSocket on tokio through axum, a constant-time compare, the OS random source.
   // worldd and sim: the world's view tier in the view subscription tests (#3292), and a real world behind the gateway
   // for a creator's edits end to end (G1b, #3362; dev only). #3697: a creator's upload passes G6's check and hold

@@ -1,0 +1,21 @@
+# Owners of a worldd heap profile (M12, #5511; read by owners.py, README.md). One rule a line:
+# owner<TAB>regex [&& regex]. The first rule, in this order, whose every regex matches some frame of a stack wins.
+A1 kind library: the parsed entries, read once (serve::entries)	rules::json && serve::entries
+A2 kind library: 4 more whole copies (answers::start x2, Engine::with_structure, Engine::with_loads)	rules::json::Value as core::clone
+A3 kind library: other parsed JSON (activities, served entries)	rules::json
+B1 world tree copy: build-check's town (Town::duplicate)	Tree::frozen && Town::duplicate
+C1 ground and nav copy: build-check's town (surfaces, routes map)	Town::duplicate
+B2 world tree copy: planner's town	Tree::frozen && with_planner_on
+B3 world tree copy: clock's town	Tree::frozen && recovered_towns
+C2 ground and nav: terrain, surfaces, routes, pieces (clock's and planner's towns)	recovered_towns|assemble_for|sim::ground|sim::routes|sim::mover|sim::walk::town
+B4 world tree copy: readers' snapshot (frozen::Publisher)	Publisher::new|sim::frozen
+B5 world tree copy: answers' frozen start	Replica::frozen && answers::start
+B6 world tree x2 read from the checkpoint (the engine's live tree; the towns' and stream's base)	answers::restore|checkpoint::restore
+D1 public stream: the player's last whole picture (encoded values)	PublicPlayer
+D2 public stream: the public view's own tree and writer	PublicWriter|view_out
+E1 the world's import, kept encoded (Built.part)	encode::encode && build_from
+E2 facts and build leftovers (names, header, rules)	build_from|build_stocked|import_eden
+F1 sync records held for joiners	sync::Records
+G1 kinds and rules tables (Kind, Rules, Header clones)	world_model::Kind|check::Rules|effects::Header
+H1 engine: acts, forms, bodies, places, the rest of answers::start	answers::|engine::|acts::|bodies::|places::|sim::forms
+I1 log, checkpoint writer, shipping, text, other threads	sim::log|sim::checkpoint|shipping|sim::text|syncs::|checkers|directory

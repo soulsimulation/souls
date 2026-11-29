@@ -35,8 +35,13 @@ pub const LIMIT_MS: i64 = 500;
 /// No tick for this long is a wedged clock, which ends the process, ms. A host's pause seen in CI was 505 ms (two
 /// runners, 21 Nov 2026); the longest real hold of a world's thread on record was 11 s (a 100-agent join burst in
 /// the first engine, #2631), which recovered on its own. Past both, a wedged clock is still restarted within about
-/// 17 s (this, then K7's 2 s restart).
-pub const HARD_MS: i64 = 15_000;
+/// 17 s (this, then K7's 2 s restart). The heap-profile build, a hundred times slower and for a test box only, lifts
+/// it to ten hours (M12, #5511).
+pub const HARD_MS: i64 = if cfg!(feature = "heap-profile") {
+    36_000_000
+} else {
+    15_000
+};
 /// Ticks a second.
 const RATE: i64 = 20;
 /// The wall clock read once at start, carried on by the monotonic clock: µs from the Unix epoch. The world's loop

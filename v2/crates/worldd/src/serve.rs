@@ -178,6 +178,8 @@ static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::n
 fn stamp(stage: &str) {
     if let Some(t) = STARTED.get() {
         println!("start-up: {stage} at {} ms", t.elapsed().as_millis());
+        #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
+        crate::heap::stage(stage);
         crate::progress();
     }
 }
