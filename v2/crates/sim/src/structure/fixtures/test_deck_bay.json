@@ -37,6 +37,18 @@
         -572,
         500,
         0
+      ],
+      "joins": [
+        {
+          "to": "upright_a",
+          "own": "end_l",
+          "its": "seat_front_l_0"
+        },
+        {
+          "to": "upright_b",
+          "own": "end_r",
+          "its": "seat_back_l_0"
+        }
       ]
     },
     "beam_low_r": {
@@ -49,6 +61,18 @@
         572,
         500,
         0
+      ],
+      "joins": [
+        {
+          "to": "upright_a",
+          "own": "end_l",
+          "its": "seat_front_r_0"
+        },
+        {
+          "to": "upright_b",
+          "own": "end_r",
+          "its": "seat_back_r_0"
+        }
       ]
     },
     "beam_high_l": {
@@ -61,6 +85,18 @@
         -572,
         1800,
         0
+      ],
+      "joins": [
+        {
+          "to": "upright_a",
+          "own": "end_l",
+          "its": "seat_front_l_1"
+        },
+        {
+          "to": "upright_b",
+          "own": "end_r",
+          "its": "seat_back_l_1"
+        }
       ]
     },
     "beam_high_r": {
@@ -73,6 +109,18 @@
         572,
         1800,
         0
+      ],
+      "joins": [
+        {
+          "to": "upright_a",
+          "own": "end_l",
+          "its": "seat_front_r_1"
+        },
+        {
+          "to": "upright_b",
+          "own": "end_r",
+          "its": "seat_back_r_1"
+        }
       ]
     },
     "j1": {
@@ -85,6 +133,14 @@
         0,
         1902,
         -1172
+      ],
+      "joins": [
+        {
+          "to": "beam_high_l"
+        },
+        {
+          "to": "beam_high_r"
+        }
       ]
     },
     "j2": {
@@ -97,6 +153,14 @@
         0,
         1902,
         -572
+      ],
+      "joins": [
+        {
+          "to": "beam_high_l"
+        },
+        {
+          "to": "beam_high_r"
+        }
       ]
     },
     "j3": {
@@ -109,6 +173,14 @@
         0,
         1902,
         -2
+      ],
+      "joins": [
+        {
+          "to": "beam_high_l"
+        },
+        {
+          "to": "beam_high_r"
+        }
       ]
     },
     "j4": {
@@ -121,6 +193,14 @@
         0,
         1902,
         578
+      ],
+      "joins": [
+        {
+          "to": "beam_high_l"
+        },
+        {
+          "to": "beam_high_r"
+        }
       ]
     },
     "j5": {
@@ -133,6 +213,14 @@
         0,
         1902,
         1178
+      ],
+      "joins": [
+        {
+          "to": "beam_high_l"
+        },
+        {
+          "to": "beam_high_r"
+        }
       ]
     },
     "s1": {
@@ -145,6 +233,17 @@
         0,
         1991,
         -612
+      ],
+      "joins": [
+        {
+          "to": "j1"
+        },
+        {
+          "to": "j2"
+        },
+        {
+          "to": "j3"
+        }
       ]
     },
     "s2": {
@@ -157,6 +256,17 @@
         0,
         1991,
         607
+      ],
+      "joins": [
+        {
+          "to": "j3"
+        },
+        {
+          "to": "j4"
+        },
+        {
+          "to": "j5"
+        }
       ]
     },
     "stair": {
@@ -169,6 +279,11 @@
         -2164,
         0,
         -717
+      ],
+      "joins": [
+        {
+          "to": "j2"
+        }
       ]
     }
   },

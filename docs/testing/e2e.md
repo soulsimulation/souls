@@ -91,7 +91,12 @@ and a predeclared cycle. Each production attempt requires a fresh Node process; 
 reuse, even through another module URL. Wrappers must not preload driver modules; resource-free budget guards may run before the lifecycle. This
 keeps relative driver imports fresh across committed repairs. The helper binds its own actual checkout and loaded source bytes; the product, helper and
 driver checkouts must all be clean. A driver default export receives `{page, base, paths, signal, check, fixture,
-arm, repeat}` and uses real input and named `check(key, ok, detail)` assertions. Optional `prepare` runs against the
+arm, repeat}` and uses real input and named `check(key, ok, detail)` assertions. On a native page it also receives
+`restartWorld(step, {reconnected})`: the world server is stopped and started on the same data with the page left
+open (`v2/tools/dev/run.sh`'s SIGUSR1), then the driver's `reconnected` wait runs; the step is kept in the report's
+`restarts`, request failures and server errors at the owned origin during it count as the restart's, and a restart
+that fails ends the run as `proof.world-restart-failed` (`proof.page-reconnect-failed` when the page does not draw
+the world again). Optional `prepare` runs against the
 owned world before the browser; `beforeNavigation` installs observation and may return an owned cleanup function.
 Imports must have no side effects. Preparation, observation setup, the journey and cleanup are bounded; drivers
 should honor the signal and stop their own asynchronous work when cancelled.

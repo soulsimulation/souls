@@ -205,7 +205,7 @@ fn serve_base(tag: &str) -> (Run, Client) {
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: base_entries(),
+        kinds: base_entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(base_world(), rules, store.clone(), cfg).expect("the world starts");

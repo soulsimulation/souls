@@ -65,7 +65,7 @@
  },
  "worlds_note": "`map` names each thing's Soul Actions entry when the template is exported to facts (v2/tools/import-eden/export/export.ts `--map`); without it rides, seats and loads may offer no acts. tools/playtest/arena/new-engine/world.mjs `mapFor` passes a map only for eden-2026, so the runner exports the facts itself (`exportFacts(template, out, map)`) and starts the world with `facts`.",
  "held_out": {
-  "share": "one third (15 of 45)",
+  "share": "every third by number (15 of 47)",
   "rule": "Scenes are numbered from 1 in the order of this file. A scene whose number divides by 3 is held out; every other scene is in the tuning set.",
   "arranged": "The order was fixed on 28 November 2026, before any camera had been run on any scene, so that the held-out set has scenes from all six worlds and all six kind groups, each named failure keeps at least two tuning scenes, and no kind the plan asks for is only in the held-out set.",
   "frozen": "`set` is never changed afterwards. A scene added later goes at the end and takes the next number under the same rule. Held-out scenes run only at gates and are never looked at while tuning."
@@ -1330,6 +1330,52 @@
     {"t": 120, "who": "d", "cmd": ["act", "rise"]},
     {"t": 125, "who": "d", "cmd": ["act", "walk:2,10"]},
     {"t": 150, "who": "a", "cmd": ["act", "dance", "for=20s"]}
+   ]
+  },
+  {
+   "n": 46,
+   "id": "stairs-indoor-tower-eden",
+   "set": "tuning",
+   "kind": "building.stairs-indoor",
+   "world": "eden-2026",
+   "souls": ["a"],
+   "camera": {"mode": "follow", "subject": "a"},
+   "shape": "landscape",
+   "light": "day",
+   "length_s": 58,
+   "space": "mixed",
+   "provokes": ["wall-pass", "forced-climb", "cropped-head"],
+   "why": "In at the village tower house's door (eden-tower-house-door-1 at 69.0, 22.4), up its spiral stair two flights (to the third of four floors, 5.6 m up) to the lamp of Room 2, 6 s there, then down and out again. The tower is 5 by 5 m: every view from outside is blocked. 58 s, as the stair is climbed at about 0.32 m of height a second each way; the top room (three flights) would need over 70 s.",
+   "things": {"top": {"name": "room-2-lamp", "in": "eden-tower-house"}},
+   "setup": [
+    {"who": "a", "cmd": ["act", "walk:69,26", "gait=run", "--wait"]}
+   ],
+   "steps": [
+    {"t": 0, "who": "a", "cmd": ["act", "@top"]},
+    {"after": "prev", "delay_s": 6, "who": "a", "cmd": ["act", "walk:69,26"]}
+   ]
+  },
+  {
+   "n": 47,
+   "id": "stairs-indoor-house-district",
+   "set": "tuning",
+   "kind": "building.stairs-indoor",
+   "world": "eden-district",
+   "souls": ["a"],
+   "camera": {"mode": "follow", "subject": "a"},
+   "shape": "portrait",
+   "light": "day",
+   "length_s": 50,
+   "space": "mixed",
+   "provokes": ["wall-pass", "forced-climb", "cropped-head"],
+   "why": "In at the Wooden Garden House's door (eden-house-3-door-1 at 32.2, 25.1), up its inside stair one flight (2.8 m to the upper floor) to the lamp of the second upstairs bedroom, 6 s there, then down and out again. No building in this world has more than two floors. 50 s, as the way back from the far bedroom to the door needs it.",
+   "things": {"room": {"name": "bedroom-2-lamp", "in": "eden-house-3"}},
+   "setup": [
+    {"who": "a", "cmd": ["act", "walk:32.2,21", "gait=run", "--wait"]}
+   ],
+   "steps": [
+    {"t": 0, "who": "a", "cmd": ["act", "@room"]},
+    {"after": "prev", "delay_s": 6, "who": "a", "cmd": ["act", "walk:32.2,21"]}
    ]
   }
  ]

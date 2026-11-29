@@ -30,10 +30,46 @@ step toolchain bash -c 'rustup component add rustfmt clippy && rustup target add
 
 # Engine code names no kind (K3, #2667): the fixture kinds' names are in no Rust code under the crates' src/. Comment
 # lines and lines that embed a fixture file (data) are set aside; tests and fixtures name kinds on purpose.
-no_kind_names() {
-step no-kind-names bash -c '! grep -rniEw --include="*.rs" "lamps?|seats?|cups?" crates/*/src |
-  grep -vE "^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!"'
+# Nor a library kind (E107, #5421): no quoted name starting `mars:` or `eden:`, and no quoted plain name of a
+# construction kind (`"rack_bay"`, from `content/kinds/construction`), outside test files (`tests.rs`, `*_tests.rs`),
+# `#[cfg(test)]` items and comment lines. The one exception is ENGINE_OWN: the structural and link kinds the import
+# names (N1, #2649; `sim::ground::scene`, `sim::links`), which the engine is built on, not a library's kinds; the
+# release canary's verb (`supervisor::deploy`); and `"carry"`, the format's word for how a need moves a thing
+# (`replica::rules`' `moves`, `"by": "carry" | "push"`), which the carry activity's plain name shares.
+ENGINE_OWN='"eden:(ground|floor|room|window|place|doorway|water|door|door_opened|stairs|ramp|ladder|describe)[@"]|"carry"'
+library_kinds() {
+  local plain
+  plain=$(node -e 'const fs = require("fs"), d = process.argv[1];
+    for (const f of fs.readdirSync(d)) console.log(JSON.parse(fs.readFileSync(`${d}/${f}`, "utf8")).kind.split(":")[1]);' \
+    ../content/kinds/construction | paste -sd'|' -)
+  find crates/*/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' | sort |
+    xargs awk -v pat="\"(mars|eden):|\"($plain)\"" -v own="$ENGINE_OWN" '
+      FNR == 1 { skip = 0 }
+      # A `#[cfg(test)]` item, as rustfmt lays it out: one line ending `;`, `,` (a field) or `}`, or a block closed by
+      # the first line at the attribute'"'"'s own indent that starts with `}`, `)` or `]` and opens no new block (not
+      # `) -> T {`). Braces in strings never count.
+      /^[[:space:]]*#\[cfg\(test\)\]/ { match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH); skip = 1; begun = 0; next }
+      skip && !begun {
+        if (/^[[:space:]]*#\[/) next
+        begun = 1
+        if (/[;,}][[:space:]]*$/) skip = 0
+        next
+      }
+      skip {
+        if (index($0, ind) == 1 && substr($0, length(ind) + 1, 1) ~ /[]})]/ && !/\{[[:space:]]*$/) skip = 0
+        next
+      }
+      /^[[:space:]]*\/\// || /include_str!/ { next }
+      { l = $0; gsub(own, "", l) }
+      l ~ pat { print FILENAME ":" FNR ":" $0; found = 1 }
+      END { exit found }'
 }
+kind_names() {
+  ! grep -rniEw --include="*.rs" "lamps?|seats?|cups?" crates/*/src |
+    grep -vE "^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!" || return 1
+  library_kinds
+}
+no_kind_names() { step no-kind-names kind_names; }
 rust_checks() {
 step format cargo fmt --all --check
 no_kind_names

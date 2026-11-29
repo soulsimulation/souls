@@ -260,8 +260,9 @@ pub struct Engine {
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
-    /// The entries the joined-part rule was read from, to read it again for the activities after a restart.
-    joining: Option<Json>,
+    /// The entries the joined-part rule was read from, to read it again for the activities after a restart: the
+    /// world's one shared library (M13, #5512).
+    joining: Option<Arc<Json>>,
     /// Loads found riding a carry at a restart, set down at the first tick (0.135 C3): (activity, load).
     riding: Vec<(Id, Id)>,
     /// How often each retiring holder's set-down has been checked again (0.135 A2): its maps go stale as its body goes.
@@ -282,7 +283,8 @@ pub struct Engine {
     /// Each way back and not yet read by its lift run again, by intent: what was asked, and the way or its refusal.
     found: BTreeMap<Id, (WayAsk, Way)>,
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
-    entries: Json,
+    /// The world's one shared library (M13, #5512).
+    entries: Arc<Json>,
     /// Each lifted carry whose front has walked (`v2/docs/moving-group.md` rule 3): its front, which leads, the
     /// front's latest walk, and the turn that walk takes the crew through, if any. While the carry lasts its other
     /// carriers keep their places from the front, by follow orders `crate::answers` keeps ([`Engine::carry_follows`]).
@@ -903,8 +905,8 @@ impl Engine {
     /// The engine carrying each load whose kind `entries` states as its entry says (0.135 C2): `entries` is the
     /// world's kinds, an object of entries; one that is not a load (no bounds, fewer than two grips) is left out. The
     /// entries are kept, so a touch reaches a seated body at its seat (0.135 E21, [`feet_of`]).
-    pub fn with_loads(mut self, entries: &Json) -> Engine {
-        self.entries = entries.clone();
+    pub fn with_loads(mut self, entries: &Arc<Json>) -> Engine {
+        self.entries = Arc::clone(entries);
         for (_, e) in entries.obj().unwrap_or(&[]) {
             if let (Some(kind), Some(spec)) = (
                 e.get("kind").and_then(Json::str),
@@ -977,7 +979,7 @@ impl Engine {
             asked: Vec::new(),
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
-            entries: Json::Null,
+            entries: Arc::new(Json::Null),
             led: BTreeMap::new(),
             broke: BTreeMap::new(),
             broke_said: BTreeMap::new(),
@@ -1096,7 +1098,7 @@ impl Engine {
     /// The engine seating parts by the joined-part rule `structure` (0.135 A2), when the world's kinds join any.
     /// The joined-part rule of the world's `entries` (B18) also guards the activities' own writes: a holder leaving a
     /// part that would then hang is refused `support.none`, as it is after a restart.
-    pub fn with_structure(mut self, entries: &Json) -> Engine {
+    pub fn with_structure(mut self, entries: &Arc<Json>) -> Engine {
         let structure = sim::structure::Structure::from_entries;
         let mut asm = crate::assembly::Assembly::new(
             self.header.clone(),
@@ -1108,7 +1110,7 @@ impl Engine {
         if asm.any() {
             self.activities.structure = structure(entries);
             self.asm = Some(asm);
-            self.joining = Some(entries.clone());
+            self.joining = Some(Arc::clone(entries));
         }
         self
     }
@@ -1684,6 +1686,20 @@ impl Engine {
                     let walkable = |body: Id, a: Vec3, b: Vec3| {
                         !bodies.carried(body) && way_is_ground(bodies, town, ground, body, a, b)
                     };
+                    // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
+                    // the front half the span ahead, the back half behind, each side where it stood at the take.
+                    let places: Vec<(Id, Vec3)> = members
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(n, m)| {
+                            let p = match n {
+                                0 => [carry.span / 2, 0],
+                                1 => [-carry.span / 2, 0],
+                                _ => carry.sides.iter().find(|(b, _)| *b == m.body)?.1,
+                            };
+                            Some((m.body, Vec3::new(p[0], 0, p[1])))
+                        })
+                        .collect();
                     let (effects, walks) = asm.put(
                         &mut tree,
                         &self.activities,
@@ -1698,6 +1714,7 @@ impl Engine {
                         ground,
                         apart(f, k),
                         &carriers,
+                        &places,
                         &walkable,
                     )?;
                     for w in walks {
@@ -3593,12 +3610,14 @@ impl Engine {
                 sides: &beside,
             };
             let holding = lifted.carriers(load.held()?)?;
+            // E210: at the load's own height, its grips where a standing body holds it.
+            let node = Carry::pose_at(f, k, load.carried)?;
             lifted
-                .reach(load.held()?, Carry::pose(f, k)?, xz(middle), axis)
+                .reach(load.held()?, node, xz(middle), axis)
                 .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-            crate::assembly::out_of_reach(&holding, Carry::pose(f, k)?)
+            crate::assembly::out_of_reach(&holding, node)
                 .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-            facing = Some((holding, Carry::pose(f, k)?));
+            facing = Some((holding, node));
         }
         Ok((load, lay, facing))
     }
@@ -3968,7 +3987,7 @@ impl Engine {
             [st.pos.x - a[0], st.pos.z - a[1]],
             &entry,
         );
-        let over = Vec3::new(st.pos.x, st.pos.y + sim::activity::carry::HEIGHT, st.pos.z);
+        let over = Vec3::new(st.pos.x, st.pos.y + entry.carried, st.pos.z);
         if self.room_at(tree, c, ground, part, &flat, body) {
             return Some((entry, over, yaw, "souls:holder-left-flat"));
         }
@@ -4231,7 +4250,7 @@ impl Engine {
         .ok()
         .flatten();
         let floor = sim::ground::scene::Terrain::ground(base.as_ref(), c0[0], c0[1], bay_at.y);
-        let place = Vec3::new(c0[0], floor + sim::activity::carry::HEIGHT, c0[1]);
+        let place = Vec3::new(c0[0], floor + load.carried, c0[1]);
         Ok((
             ground,
             place,
@@ -5565,7 +5584,7 @@ fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3, place: Vec3) -> Option
 }
 
 /// µm as metres, to the mm: `-6.951`.
-fn metres(v: i64) -> String {
+pub(crate) fn metres(v: i64) -> String {
     let (sign, mm) = (if v < 0 { "-" } else { "" }, v.unsigned_abs() / 1000);
     format!("{sign}{}.{:03}", mm / 1000, mm % 1000)
 }

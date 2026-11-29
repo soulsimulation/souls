@@ -78,8 +78,8 @@ fn deck_kinds_read_as_tiers_from_what_each_names_and_a_ring_has_none() {
             Some(1)
         ]
     );
-    assert!(s.is_bay("mars:test_deck_site"));
-    assert!(s.is_bay("mars:shade_site") && s.is_bay("mars:rack_bay"));
+    assert!(s.is_assembly("mars:test_deck_site"));
+    assert!(s.is_assembly("mars:shade_site") && s.is_assembly("mars:rack_bay"));
     // what each is held up by: only the kinds its own link names
     assert!(s.rests_on("mars:timber_rail", "mars:timber_bent"));
     assert!(s.rests_on("mars:test_joist", "mars:timber_rail"));
