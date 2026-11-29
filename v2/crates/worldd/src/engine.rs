@@ -4589,7 +4589,7 @@ impl Engine {
 
     /// Walk intent `id` of `body`, taken (#5373): kept until it starts when it names the crew whose lifted load `body`
     /// carries ([`Engine::bound`] admitted it), to lead that crew ([`Engine::crew_walks`], [`Engine::walked`]).
-    pub fn mark(&mut self, id: Id, body: Id, params: &BTreeMap<u64, Value>) {
+    pub fn mark_walk(&mut self, id: Id, body: Id, params: &BTreeMap<u64, Value>) {
         let named = params.get(&CREW_WALK).and_then(|v| read_id(v).ok());
         if let Some(a) = self.loaded_crew(body).filter(|a| named == Some(*a)) {
             self.marked.insert(id, a);

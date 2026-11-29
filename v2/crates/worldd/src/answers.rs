@@ -2864,7 +2864,7 @@ impl Clock {
         );
         // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
         if let (Taken::Move(m), Some(e)) = (&taken, self.engine.as_mut()) {
-            e.mark(id, m.body, &intent.parameters);
+            e.mark_walk(id, m.body, &intent.parameters);
         }
         // Moving-group rule 3: a walk's parameter 3, a carry's heading at its goal (`[x, z]`), kept until it starts.
         if let (Taken::Move(_), Some(Value::Array(h))) = (&taken, intent.parameters.get(&3))
