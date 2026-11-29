@@ -5243,9 +5243,9 @@ fn off_place(
     }
 }
 
-/// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a carrier at `at` meets in its
-/// straight way toward `place`, within a body's radius and 0.1 m (#5441): what holds it off its place, when it is
-/// fixed. Its subtree's boxes count as its own (a frame in a stand is the stand's).
+/// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a carrier at `at` meets on its
+/// side toward `place`, within a body's radius and 0.1 m (#5441): what holds it off its place, when it is fixed. Its
+/// subtree's boxes count as its own (a frame in a stand is the stand's).
 /// How high above a carrier's feet a box is in its way (#5441, [`in_the_way`]), µm: lower than the walkers' band
 /// ([`sim::ground::BODY_LOW`], for a load's way), since the walkers' cut holds a body off a frame stand's 0.1 m base (the
 /// strangers' back stood still at the stand's face plus a body's radius, tick after tick).
@@ -5253,18 +5253,21 @@ const STEP_OVER: i64 = 50_000;
 
 fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3, place: Vec3) -> Option<Id> {
     let gh = tree.handle(ground)?;
-    // A strip as wide as the body, from where it stands to a body's radius and 0.1 m beyond, toward its place.
+    // A box a body's radius and 0.1 m each side of a point half that ahead of it, toward its place: what it presses on
+    // as it is held off (a box beside it counts; one behind it, beyond half its radius, does not).
     let (r, d) = (sim::ground::HUMAN_RADIUS * 1000 + 100_000, apart(at, place));
     if d == 0 {
         return None;
     }
-    let (ux, uz) = ((place.x - at.x) * r / d, (place.z - at.z) * r / d);
-    let (nx, nz) = (-uz * 2 / 3, ux * 2 / 3);
+    let (x, z) = (
+        at.x + (place.x - at.x) * r / (2 * d),
+        at.z + (place.z - at.z) * r / (2 * d),
+    );
     let probe = [
-        [at.x - nx, at.z - nz],
-        [at.x + ux - nx, at.z + uz - nz],
-        [at.x + ux + nx, at.z + uz + nz],
-        [at.x + nx, at.z + nz],
+        [x - r, z - r],
+        [x + r, z - r],
+        [x + r, z + r],
+        [x - r, z + r],
     ];
     tree.children(gh)?.iter().find_map(|h| {
         let id = tree.node(*h)?.id();
