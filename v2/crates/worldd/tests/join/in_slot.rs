@@ -444,7 +444,7 @@ impl Run {
         cfg.bodies = Some(Box::new(|_: &Placed| bodies()));
         cfg.engine = Some((tree_rules(), vec![lecture()]));
         let rules = Rules {
-            kinds: Json::Obj(Vec::new()),
+            kinds: Json::Obj(Vec::new()).into(),
             moves: Json::Obj(Vec::new()),
         };
         let store = Mem::with(Vec::new());
