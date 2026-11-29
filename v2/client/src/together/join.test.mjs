@@ -1,0 +1,151 @@
+// #5375 (T5 of #5269): `look`'s `to_join`, `join <id> [place|any]` and `carry open <load> --to <bay> <slot>`, read from
+// copy rows and the kind entries as the daemon holds them, and their steps driven against a recorded daemon.
+import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { requestOf } from '../cli/souls.mjs';
+import { placer } from '../carry/carry.mjs';
+import { slotsCard } from './members.mjs';
+import { HOLD_WAIT, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
+
+const ROOT = join(import.meta.dirname, '../../../../content/kinds');
+const read = (f) => JSON.parse(readFileSync(join(ROOT, 'construction', `${f}.json`), 'utf8'));
+const kinds = Object.fromEntries(['carry', 'rack_beam', 'rack_upright', 'rack_bay', 'frame_stand'].map((f) => { const e = read(f); return [e.kind, e]; }));
+const id = (n) => `${'ab'.repeat(16)}-${n}`;
+const DANCE = 'eden:dance_together';
+// What the world serves of each kind (`souls-activities/1`): its roles in order, with how many places each has.
+const served = { format: 'souls-activities/1', activities: [
+  { kind: 'mars:carry', name: 'mars:carry_activity@1220aa', word: 'carry', roles: [{ role: 'mars:front', most: 1 }, { role: 'mars:back', most: 1 }, { role: 'mars:side', most: 4 }] },
+  { kind: DANCE, name: `${DANCE}_activity@1220bb`, word: 'dance-together', roles: [{ role: 'eden:lead', most: 1 }, { role: 'eden:partner', most: 7 }] },
+] };
+const [ground, ada, bo, cy, me, frame, frame2, bay, stand, crew, dance, mineCrew] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(id);
+const body = (n, name, x, z, soul = id(100 + n)) => [id(n), { id: id(n), name, kind: 'souls:body', soul, parent: ground, pos: [x * 1e6, 0, z * 1e6] }];
+const rowsOf = (more = []) => new Map([
+  [ground, { id: ground, kind: 'eden:ground', name: 'ground', parent: null }],
+  body(2, 'Ada', 0, 0), body(3, 'Bo', 3, 0), body(4, 'Cy', 30, 0), body(5, 'Me', 6, 0, id(99)),
+  [stand, { id: stand, name: 'frame stand', kind: 'mars:frame_stand', parent: ground, pos: [0, 0, 2e6] }],
+  [frame, { id: frame, name: 'rack frame 1', kind: 'mars:rack_upright', parent: stand, pos: [0, 0, 0] }],
+  [frame2, { id: frame2, name: 'rack frame 2', kind: 'mars:rack_upright', parent: ground, pos: [20e6, 0, 0] }],
+  [bay, Object.defineProperty({ id: bay, name: 'rack bay', kind: 'mars:rack_bay', parent: ground, pos: [10e6, 0, 10e6] }, 'waits',
+    { value: new Map([[1, []], [2, []], [3, [1, 2]], [4, [1, 2]], [5, [1, 2]], [6, [1, 2]]]) })],
+  ...more,
+]);
+const mine = [id(99), me];
+const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null);
+const metresOf = (rows) => (k) => { const r = rows.get(k), m = rows.get(me); return r?.pos ? Math.hypot(r.pos[0] - m.pos[0], r.pos[2] - m.pos[2]) / 1e6 : undefined; };
+const atOf = (rows) => placer(rows, () => null, entryOf);
+const withGoal = (row, g) => Object.defineProperty(row, 'goal', { value: g });
+
+test('T5.1: look lists each open activity near with its exact join, and each wanted step with its exact carry open', () => {
+  const rows = rowsOf([
+    [crew, withGoal({ id: crew, name: 'carry 10', kind: 'mars:carry_activity', parent: ground, started: false, members: [{ role: 'mars:front', body: ada, soul: id(102) }] }, { bay, slot: 1 })],
+    [dance, { id: dance, name: 'dance', kind: `${DANCE}_activity`, parent: ground, started: true, members: [{ role: 'eden:lead', body: bo, soul: id(103) }] }],
+  ]);
+  const metres = metresOf(rows), open = openNear(rows, { served, kinds, mine, metres, entryOf });
+  assert.deepEqual(open.map((a) => a.id), [dance, crew], 'nearest first');
+  const cards = [{ row: rows.get(bay), entry: kinds['mars:rack_bay'], card: slotsCard(rows, rows.get(bay), kinds['mars:rack_bay'], () => null, (k) => kinds[k]) }];
+  const wanted = wantedNear(rows, cards, { metres, entryOf, kinds });
+  const lines = toJoinLines(open, wanted, { nameOf: (k) => rows.get(k)?.name ?? k });
+  assert.deepEqual(lines, [
+    `Bo's dance-together (${dance}, 3 m, started) has free places: partner (7): \`join ${dance}\``,
+    `Ada opened a carry crew to bring a rack upright to rack bay, slot upright_a (${crew}, 6 m, 1 of 2 hands); free places: back, side (4): \`join ${crew}\``,
+    // upright_a has a crew bringing it: upright_b is the step wanted, with the frame nearest that fits.
+    `rack bay (${bay}, 11 m) slot upright_b wants a rack upright, 2 hands, and can be seated now; rack frame 1 (${frame}, 6 m) fits it: \`carry open ${frame} --to ${bay} upright_b\``,
+  ]);
+  // A crew this Soul is in, one whose load is up, or one with all the hands its load takes is not listed.
+  const full = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: ada }, { role: 'mars:back', body: bo }] }],
+    [frame, { id: frame, name: 'rack frame 1', kind: 'mars:rack_upright', parent: crew }]]);
+  assert.deepEqual(openNear(full, { served, kinds, mine, metres: metresOf(full), entryOf }), []);
+  const inIt = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: me }] }]]);
+  assert.deepEqual(openNear(inIt, { served, kinds, mine, metres: metresOf(inIt), entryOf }), []);
+  // A slot the world says waits on others is no wanted step; a bay with no slot that can be seated now lists none.
+  const waiting = rowsOf();
+  waiting.get(bay).waits.set(1, [3]).set(2, [3]);
+  const card = slotsCard(waiting, waiting.get(bay), kinds['mars:rack_bay'], () => null, (k) => kinds[k]);
+  assert.deepEqual(wantedNear(waiting, [{ row: waiting.get(bay), entry: kinds['mars:rack_bay'], card }], { metres: metresOf(waiting), entryOf, kinds }), []);
+  // Each line's command is the one the strangers' policy runs: no placeholder, no choice, at most 12 words.
+  for (const l of lines) assert.match(l, /: `(join|carry open) [^`<>|]+`$/);
+});
+
+test('T5.2: join plans the place, by its plain name or any, and where to walk; its refusals name the free places', () => {
+  const rows = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, started: false, members: [{ role: 'mars:front', body: ada, soul: id(102) }] }, { bay, slot: 1 })],
+    [dance, { id: dance, kind: `${DANCE}_activity`, parent: ground, started: true, members: [{ role: 'eden:lead', body: cy, soul: id(104) }] }]]);
+  const ctx = { served, mine, me, at: atOf(rows), entryOf, kinds };
+  // A crew: the first free place in the kind's order, at the end of the load its opener stands at (the goal's part).
+  assert.deepEqual(joinPlan(rows, { activity: crew }, ctx), { activity: crew, word: 'carry', role: 'mars:back', place: 'back', crew: true, load: frame, walk: { carry: { thing: frame, end: 'back' } } });
+  assert.deepEqual(joinPlan(rows, { activity: crew, place: 'side' }, ctx).walk, { carry: { thing: frame, end: 'side1' } });
+  assert.deepEqual(joinPlan(rows, { activity: crew, place: 'front' }, ctx), { code: 'role-taken', detail: 'front by Ada; free: back, side (4)' });
+  assert.equal(joinPlan(rows, { activity: crew, place: 'top' }, ctx).code, 'role-unknown');
+  // Another activity: beside its opener, 1 m short of it, the world walking the joiner to its stand.
+  const d = joinPlan(rows, { activity: dance, place: 'any' }, ctx);
+  assert.deepEqual({ ...d, walk: d.walk.point.map((v) => Math.round(v / 1e3)) }, { activity: dance, word: 'dance-together', role: 'eden:partner', place: 'partner', crew: false, walk: [29000, 0] });
+  assert.equal(joinPlan(rows, { activity: id(77) }, ctx).code, 'activity-missing');
+  assert.equal(joinPlan(rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: me }] }]]), { activity: crew }, ctx).code, 'already-member');
+  // The join that fills the last required place starts it.
+  const required = requiredRoles(kinds['mars:carry'], 'mars');
+  assert.deepEqual(required, ['mars:front', 'mars:back']);
+  assert.equal(fillsLast({ members: [{ role: 'mars:front' }] }, required), false);
+  assert.equal(fillsLast({ members: [{ role: 'mars:front' }, { role: 'mars:back' }] }, required), true);
+  assert.equal(fillsLast({ started: true, members: [{ role: 'mars:front' }, { role: 'mars:back' }] }, required), false);
+});
+
+/** A recorded daemon: each request kept, answered by `reply(request)`. */
+const recorder = (reply) => { const asked = []; const ask = async (r) => { asked.push(r); return reply(r); }; return { asked, ask, end: ask }; };
+
+test('T5.2, T5.5: join walks to the place, joins and starts it in one call, then holds wait; a taken any is asked once more', async () => {
+  const plan = { ok: true, activity: crew, word: 'carry', role: 'mars:back', place: 'back', walk: { carry: { thing: frame, end: 'back' } } };
+  const d = recorder((r) => (r.step === 'plan' ? plan : r.step === 'start' ? { ok: true, phase: 'done', sequence: 9 } : { ok: true, phase: 'done', sequence: 8 }));
+  const a = await joinSteps(d.ask, { activity: crew }, d.end);
+  assert.deepEqual(d.asked, [{ op: 'join', step: 'plan', activity: crew }, { op: 'carry', do: 'grip', thing: frame, end: 'back' },
+    { op: 'join', step: 'take', activity: crew, role: 'mars:back' }, { op: 'join', step: 'start', activity: crew }]);
+  assert.deepEqual(a, { ok: true, joined: crew, word: 'carry', place: 'back', started: true, next: HOLD_WAIT });
+  // `next` is a command the strangers' policy runs: `wait`.
+  assert.match(a.next, /`wait`/);
+  let takes = 0;
+  const raced = recorder((r) => (r.step === 'plan' ? (r.place === 'any' ? { ...plan, role: 'mars:side', place: 'side' } : plan)
+    : r.step === 'take' ? (takes++ ? { ok: true } : { ok: false, code: 'role-taken', detail: 'mars:back by x; free: mars:side (4)' }) : r.step === 'start' ? { ok: true, start: false } : { ok: true }));
+  const b = await joinSteps(raced.ask, { activity: crew }, raced.end);
+  assert.equal(b.place, 'side');
+  assert.equal(b.started, undefined, 'not this join that starts it');
+  // T5.4: refused, nothing is joined and the answer says the activity is as it was.
+  const no = recorder((r) => (r.step === 'plan' ? plan : r.op === 'carry' ? { ok: true } : { ok: false, code: 'together.too-far', detail: 'far' }));
+  assert.deepEqual(await joinSteps(no.ask, { activity: crew, place: 'back' }, no.end), { ok: false, code: 'together.too-far', detail: 'far', joined: false, note: `not joined: carry (${crew}) is as it was` });
+  const stuck = recorder((r) => (r.step === 'plan' ? plan : { ok: false, phase: 'refused', code: 'move.blocked' }));
+  assert.match((await joinSteps(stuck.ask, { activity: crew }, stuck.end)).note, /could not walk to the back place: not joined/);
+});
+
+test('T5.3: carry open walks to the front, proposes the crew, joins it at the front and names its goal', async () => {
+  const d = recorder((r) => (r.do === 'list' ? { ok: true, crews: [{ id: id(40), with: [{ name: 'Bo' }] }, { id: crew, with: [] }] }
+    : r.do === 'open' ? { ok: true, phase: 'done', before: [id(40)] } : { ok: true, phase: 'done', next: r.do === 'goal' ? 'you lead it: hold `wait`' : undefined }));
+  const a = await openSteps(d.ask, { load: frame, bay, slot: 'upright_a' }, d.end, { sleep: async () => {} });
+  assert.deepEqual(d.asked, [{ op: 'carry', do: 'grip', thing: frame, end: 'front' }, { op: 'carry', do: 'open', load: frame }, { op: 'carry', do: 'list' },
+    { op: 'join', step: 'take', activity: crew, role: 'front' }, { op: 'carry', do: 'goal', crew, into: bay, slot: 'upright_a', load: frame }]);
+  assert.deepEqual(a, { ok: true, crew, load: frame, goal: { bay, slot: 'upright_a' }, next: 'you lead it: hold `wait`' });
+  // A refused goal leaves the crew it opened, so nothing is left open, and says so.
+  const r = recorder((q) => (q.do === 'list' ? { ok: true, crews: [{ id: crew, with: [] }] } : q.do === 'open' ? { ok: true, before: [] }
+    : q.do === 'goal' ? { ok: false, code: 'slot.occupied', detail: 'slot 1 holds x' } : { ok: true }));
+  const refused = await openSteps(r.ask, { load: frame, bay, slot: 'upright_a' }, r.end, { sleep: async () => {} });
+  assert.deepEqual(r.asked.at(-1), { op: 'carry', do: 'leave', crew });
+  assert.deepEqual({ code: refused.code, opened: refused.opened, note: refused.note }, { code: 'slot.occupied', opened: false, note: 'the goal was refused: you left the crew you opened, so nothing is left open' });
+  // The command line: carry open <load> --to <bay> <slot>; join <id> [place].
+  assert.deepEqual(requestOf(['carry', 'open', frame, '--to', bay, 'upright_a']).req, { op: 'carry', do: 'open', load: frame, bay, slot: 'upright_a' });
+  assert.equal(requestOf(['carry', 'open', frame]).refused, 'carry-usage');
+  assert.deepEqual(requestOf(['join', crew, 'side']).req, { op: 'join', activity: crew, place: 'side' });
+  assert.equal(requestOf(['join']).refused, 'join-usage');
+});
+
+test('T5.5: a member who does not lead holds wait; the opener waits for its hands, then takes the load it opened for', () => {
+  const members = [{ role: 'mars:front', body: me, soul: id(99) }, { role: 'mars:back', body: ada, soul: id(102) }];
+  const rows = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }, { bay, slot: 1 })]]);
+  const ctx = { mine, entryOf, kinds, opened: (k) => (k === crew ? frame : null) };
+  assert.equal(memberNext(rows, crew, 'started', ctx), `every hand is in: take it: \`part take ${crew} ${frame}\``);
+  assert.equal(memberNext(rows, crew, 'joined', { ...ctx, mine: [id(102), ada] }), HOLD_WAIT);
+  const one = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, started: false, members: members.slice(0, 1) }, { bay, slot: 1 })]]);
+  assert.equal(memberNext(one, crew, 'joined', ctx), 'you lead it, 1 of 2 hands in: hold `wait` until they join');
+  // Once it holds its load each step's answer says the next; an activity that is over sends the member to look.
+  const held = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }], [frame, { id: frame, name: 'f', kind: 'mars:rack_upright', parent: crew }]]);
+  assert.equal(memberNext(held, crew, 'joined', ctx), null);
+  assert.equal(memberNext(new Map(), crew, 'ended', ctx), 'it is over: `look`');
+  assert.equal(memberNext(rows, mineCrew, 'joined', ctx), null);
+});

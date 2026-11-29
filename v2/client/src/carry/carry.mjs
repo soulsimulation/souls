@@ -95,6 +95,12 @@ export function carryEntryOf(kinds) {
   return Object.entries(kinds ?? {}).find(([, e]) => e?.roles?.front && e.roles.back && Object.values(e.slots ?? {}).some((s) => s?.admits === 'thing')) ?? null;
 }
 
+/** The name the world serves the crew's activity by (its `souls-activities/1` record); worked out from its entry only
+ *  for a world serving none. `carry`: `carryEntryOf`'s [kind, entry]. */
+export function crewPin(carry, served) {
+  return served?.activities?.find((a) => a?.kind === carry[0] && typeof a.name === 'string')?.name ?? activityPin(...carry);
+}
+
 /** Whether a row's kind is a carry's activity (its plain name `<carry entry>_activity`). */
 export const isCrew = (kind) => /(^|:)carry_activity$/.test(String(kind ?? '').split('@')[0]);
 
@@ -407,10 +413,23 @@ function intentsOf(req, ctx) {
       if (!to.length || to.length > 5 || !to.every(id) || (req.on !== undefined && !id(req.on))) return usage;
       const carry = carryEntryOf(kinds);
       if (!carry) return no('carry-kind-unknown', 'no carry entry among the kinds this machine holds (`kinds/`)');
-      // The name the world serves the crew's activity by; worked out from its entry only for a world serving none.
-      const pin = ctx.served?.activities?.find((a) => a?.kind === carry[0] && typeof a.name === 'string')?.name ?? activityPin(...carry);
       const front = `${carry[0].split(':')[0]}:front`;
-      return [{ verb: 'activity:offer', target: req.on ?? ground, params: { 1: pin, 2: front, 3: to } }];
+      return [{ verb: 'activity:offer', target: req.on ?? ground, params: { 1: crewPin(carry, ctx.served), 2: front, 3: to } }];
+    }
+    // #5375 (T5 of #5269): `carry open <load> --to <bay> <slot>`'s second step, a crew proposed on the open ground with
+    // nobody asked: anyone near joins it at a place (`join <crew>`). Its opener joins it at the front, then names its
+    // goal (`goal`). A crew under the part would be a hold crew, so it goes on the ground, as an offer's does.
+    case 'open': {
+      const carry = carryEntryOf(kinds);
+      if (!carry) return no('carry-kind-unknown', 'no carry entry among the kinds this machine holds (`kinds/`)');
+      return [{ verb: 'activity:propose', target: ground, params: { 1: crewPin(carry, ctx.served) } }];
+    }
+    // #5373's goal, from the crew's opener: the bay and its slot's number (field 148 on the crew's node).
+    case 'goal': {
+      if (!id(req.crew) || !id(req.into)) return usage;
+      const at = placeOf(req.into), s = at && slotPoint(at, kinds[kindOf(req.into)], req.slot);
+      if (!s) return no('part-slot-unknown', `${req.into} has no slot ${req.slot ?? '(none named)'} in its entry here`);
+      return [{ verb: 'carry:goal', target: req.crew, params: { 1: req.into, 2: s.n } }];
     }
     case 'accept': case 'decline': case 'leave':
       return id(req.crew) ? [{ verb: `activity:${req.do}`, target: req.crew }] : usage;
@@ -569,7 +588,8 @@ export async function putFromAdmitted(answer, req, ask) {
   if (!at) return answer;
   const held = crewHolds(await ask({ op: 'carry', do: 'list' }), req.crew);
   const walked = await ask({ op: 'carry', do: 'to', crew: req.crew, where: `${at[0]},${at[1]}` });
-  if (walked?.ok !== true) return answer;
+  // #5375: a walk there that is refused moves nothing: the crew is as it was, and the answer says so.
+  if (walked?.ok !== true) return { ...answer, retried: `could not move to ${at[0]},${at[1]} (${walked?.code ?? 'no answer'}): nothing moved; ${held === false ? 'set down' : 'still holding'} as before` };
   const again = await ask(req);
   if (again?.ok === true) return { ...again, moved: PUT_MOVED, from: at };
   let state = 'still holding';
@@ -778,10 +798,17 @@ export function workLines({ crews, rows, mine, offers, nameOf, metres, needs, ne
 }
 
 /** What a step's answer says to do next, plainly (the `next` of `carry` and `part` answers). `req`: the request sent;
- *  `load`: the name of what the crew holds; `bay`: `slotsCard` of the thing a part was put into, when it was. */
-export function nextStep(req, { load = null, bay = null } = {}) {
+ *  `load`: the name of what the crew holds; `bay`: `slotsCard` of the thing a part was put into, when it was; `goal`:
+ *  the crew's goal as the copy holds it (#5373's field 148), `{bay, slot}` with the slot by name. With a goal, each
+ *  step's next is the one command of the step after it (#5375: one command per step). */
+export function nextStep(req, { load = null, bay = null, goal = null } = {}) {
   const c = req.crew ?? '<crew id>';
-  switch (req.kind === 'part' ? `part ${req.do}` : req.do) {
+  const step = req.kind === 'part' ? `part ${req.do}` : req.do;
+  if (goal && req.crew) {
+    if (step === 'lift' || step === 'part take' || step === 'part unseat') return `${load ?? 'it'} is up: the crew walks it to its goal, each in its place: \`carry to ${c} ${goal.bay} ${goal.slot}\``;
+    if (step === 'to') return `at its goal: seat it: \`part put ${c} ${goal.bay} ${goal.slot}\``;
+  }
+  switch (step) {
     case 'grip': return 'you are at your end: the one who leads offers the crew (carry offer <name>); each other accepts (carry accept <their name>)';
     case 'offer': return `wait for an accept (\`wait\` shows joined); then take or lift it (part take ${c} <part> | carry lift ${c} <load>) and say where it goes`;
     case 'accept': return `you are in the crew: be at your end (carry grip <load> back) before it is taken; when one of you walks it (carry to ${c} <where>), the whole crew walks, each in its place`;
