@@ -267,11 +267,12 @@ removed with the old engine (#2839).
 `tools/soul-trace`, `tools/world-launcher/soul`, `apps/server`) and by every full-scope run, and a failure blocks through
 `ci-ok`. Like `soul-actions`, it is not a gate step.
 
-**Engine v2 (`v2/`).** Five parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+**Engine v2 (`v2/`).** Six parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every leg
 restores it; `v2-rust` saves it on a miss); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
-and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests; `v2-wasm` the
-WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
+and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
+worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
+worldd's tests came within minutes of the 45-minute limit); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
 wait on an open fix run under a named `PENDING #<issue>` marker: printed while they fail, and failing the run once
@@ -279,7 +280,7 @@ they pass, so the fix's PR removes the marker. Together they
 run exactly what `ci.sh` with no argument runs, and `ci-ok` needs each leg that ran. Each leg is picked by its own
 inputs (`V2_PATHS` in `.github/scripts/ci-scope.mjs`), in pull request and merge group runs alike, and every leg by a
 full-scope run. `v2/crates`, `v2/tools`, the files at `v2/`'s root and `content/kinds`, `moves` and `worlds` run all
-five. A change only under `v2/client` or `v2/web` runs `v2-rust` (its origin tests import both) and `v2-client`, plus
+six. A change only under `v2/client` or `v2/web` runs `v2-rust` (its origin tests import both) and `v2-client`, plus
 `v2-sim` for `src/hatch` and `v2-wasm` for `v2/client/src/history`; `v2/docs` runs none but `docs/site` (the client's
 MCP page, `v2-client`). When in doubt a path runs the leg. A change only under `v2/` runs v2 legs
 alone, has release-gate scope `none` (no walk, bundle, conformance or remote gate) and is T1, its docs included. The
