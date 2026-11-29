@@ -782,6 +782,21 @@ fn kept_of(tree: &Tree, activity: Id) -> u64 {
         .unwrap_or(0)
 }
 
+/// Where `body` is for a join's reach (E106): the floor it is on and its point there (x, z µm). One standing is where it
+/// stands (`sim::index::place_of`); one resting in a seat or a standing slot is at its seat's slot point, on the floor
+/// the seat stands on (its place's `floor`). A seat that moves (a ride, a boat) is not where it was placed: one riding
+/// in it is read in the ride's frame, as before E106.
+fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])> {
+    let m = c.body(body)?;
+    let held = slots
+        .held_place(body)
+        .filter(|p| m.pose.support == replica::pose::Support::Slot && !slots.moves(p.thing));
+    Some(match held {
+        Some(p) => (p.floor, [p.point.x, p.point.z]),
+        None => sim::index::place_of(m),
+    })
+}
+
 fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
     c.body(body)
         .map(|m| (sim::index::place_of(m).0, m.pose.position))
@@ -1173,7 +1188,9 @@ impl Engine {
                 if let Some((opener, most)) = e.join_reach(activity, &role, now).filter(|_| !resent)
                     && opener != a.body
                 {
-                    let at = |b: Id| c.body(b).map(sim::index::place_of);
+                    // E106: one in a seat or a standing slot (a lecture's speaker at its lectern) is on the floor its
+                    // seat stands on.
+                    let at = |b: Id| join_place(&*c, &*slots, b);
                     let apart = match (at(opener), at(a.body)) {
                         (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
                             let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
