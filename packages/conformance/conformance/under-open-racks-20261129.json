@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-11-29 E107 (#5421): the engine names no kind. New revisions of six Engine v2 entries in content/kinds/construction: mars:rack_bay, mars:rack_beam, mars:rack_upright, mars:rack_upright_6m, mars:rack_upright_12ft and mars:frame_stand each add geometry.under \"open\" (section 7, key 7), the word that replaces the engine's kind list UNDER_NEVER (sim::ground::scene): a thing of such a kind gets no walk box under its slots. The ground is unchanged: these kinds got no box before by their name and get none now by their entry (sim same_answers keeps its pinned hash; the under-box tests pass unchanged). Every other kind keeps its hash: \"boxed\", the default, and no word are left out of the numbered kind. An entry's reference is the hash of its bytes, so the old revisions keep their bytes; running worlds get the new ones at a release through worldd entries stage. The pinned Soul Actions snapshot (v2/crates/replica/cases/form-rules-snapshot) keeps the old bytes until its next refresh. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}
