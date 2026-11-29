@@ -190,7 +190,12 @@ pub(super) fn said(served: &Served) {
 }
 
 /// The last word for `carry` within 20 s that `ok` takes.
-pub(super) async fn word_that(dir: &Path, carry: Id, what: &str, ok: impl Fn(&Holds) -> bool) -> Holds {
+pub(super) async fn word_that(
+    dir: &Path,
+    carry: Id,
+    what: &str,
+    ok: impl Fn(&Holds) -> bool,
+) -> Holds {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(h) = words(dir, carry).into_iter().rev().find(|h| ok(h)) {

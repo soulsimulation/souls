@@ -813,12 +813,22 @@ mod from_entry {
         ] {
             let load = Load::of(&entry(file)).expect("a load");
             assert_eq!(load.places(), places, "{file}");
-            assert!(-places[0] > load.half_length && places[1] > load.half_length, "{file}: off its ends");
+            assert!(
+                -places[0] > load.half_length && places[1] > load.half_length,
+                "{file}: off its ends"
+            );
             for (p, g) in places.iter().zip(load.grips) {
-                assert!((p - load.hold_along(g)).abs() <= GRIP_REACH, "{file}: within reach of its grip");
+                assert!(
+                    (p - load.hold_along(g)).abs() <= GRIP_REACH,
+                    "{file}: within reach of its grip"
+                );
             }
             let r = load.reversed().expect("turned round");
-            assert_eq!(r.places(), [-places[1], -places[0]], "{file}: held the other way round");
+            assert_eq!(
+                r.places(),
+                [-places[1], -places[0]],
+                "{file}: held the other way round"
+            );
         }
         let generator = Load::of(&entry("generator.json")).expect("the generator");
         assert_eq!(generator.reach(), [REACH; 2], "a load that blocks a walker");
@@ -839,7 +849,10 @@ mod from_entry {
             }
         }
         let mut all = Vec::new();
-        files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"), &mut all);
+        files(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
+            &mut all,
+        );
         all.sort();
         let mut loads = 0;
         for p in all {
@@ -848,10 +861,21 @@ mod from_entry {
             };
             let Ok(load) = Load::of(&e) else { continue };
             loads += 1;
-            let inset = [load.half_length + load.grips[0], load.half_length - load.grips[1]];
-            assert!(inset.iter().all(|i| *i <= 500_000), "{}: its end grips {inset:?} µm in from its ends", p.display());
+            let inset = [
+                load.half_length + load.grips[0],
+                load.half_length - load.grips[1],
+            ];
+            assert!(
+                inset.iter().all(|i| *i <= 500_000),
+                "{}: its end grips {inset:?} µm in from its ends",
+                p.display()
+            );
             for (p_at, g) in load.places().iter().zip(load.grips) {
-                assert!((p_at - load.hold_along(g)).abs() <= GRIP_REACH, "{}: reach", p.display());
+                assert!(
+                    (p_at - load.hold_along(g)).abs() <= GRIP_REACH,
+                    "{}: reach",
+                    p.display()
+                );
             }
         }
         assert!(loads >= 12, "the library's loads: {loads}");
@@ -863,9 +887,20 @@ mod from_entry {
     fn e202_sides_hold_the_free_grip_they_stand_nearest() {
         use super::super::pair_sides;
         let g = [-1_400_000, 0, 1_400_000];
-        assert_eq!(pair_sides(&g, &[1_300_000, -1_500_000, 100_000]), [Some(2), Some(0), Some(1)]);
-        assert_eq!(pair_sides(&g, &[0, 0]), [Some(1), Some(0)], "the second nearest free one, the lower on a tie");
-        assert_eq!(pair_sides(&[-1, 1], &[0]), [Some(0)], "a tie: the lower number");
+        assert_eq!(
+            pair_sides(&g, &[1_300_000, -1_500_000, 100_000]),
+            [Some(2), Some(0), Some(1)]
+        );
+        assert_eq!(
+            pair_sides(&g, &[0, 0]),
+            [Some(1), Some(0)],
+            "the second nearest free one, the lower on a tie"
+        );
+        assert_eq!(
+            pair_sides(&[-1, 1], &[0]),
+            [Some(0)],
+            "a tie: the lower number"
+        );
         assert_eq!(pair_sides(&[5], &[5, 5]), [Some(0), None], "past its grips");
     }
 
@@ -1242,7 +1277,11 @@ mod each_step {
         );
         // E202: a low load's carriers stand off its ends (its grips here 1.75 m in: never on it), so its front carrier
         // leads it, 75 mm beyond its front end, and meets the wall with it.
-        assert_eq!(f - load.half_length, super::super::END_CLEAR, "the front carrier off its end");
+        assert_eq!(
+            f - load.half_length,
+            super::super::END_CLEAR,
+            "the front carrier off its end"
+        );
     }
 
     /// One long tick that would sweep a thin load through a post between its carriers, the load clear of it before

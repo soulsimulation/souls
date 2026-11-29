@@ -5025,18 +5025,13 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         Some(crew_b),
         "frame B still rides crew B"
     );
-    // Its node goes back along a track to where its set-in started; its carriers walk 2.5 m apart meanwhile, each its
-    // own way along their line, so its carry, if it starts again there, breaks off (`souls:carriers-apart`): frame B
-    // is set down where its set-in started, never pulled after them.
-    let (p, q) = ends(ua, -400_000);
-    // #5413: a loaded carrier's walk waits while its part is on its way back into its hands (`in-a-crew`): each walks
-    // apart once it is held again, so its carry breaks off there.
+    // Its node goes back along a track to where its set-in started; there crew B sets it down (#5413: a loaded crew's
+    // walks now walk it together, so walking apart no longer breaks the carry off; a set-down asked while the frame is
+    // on its way back is refused until it is held again): frame B lies where its set-in started.
     for _ in 0..60 {
-        hands[2].walk_to(g, v3(p.x + 2_500_000, 0, p.z));
-        hands[3].walk_to(g, v3(q.x - 2_500_000, 0, q.z));
-        let (x, y) = (socket_end(&mut hands[2].s), socket_end(&mut hands[3].s));
-        println!("crew B walks apart while frame B comes back: {x:?} {y:?}");
-        if x.reason != "in-a-crew" && y.reason != "in-a-crew" {
+        let got = hands[2].act("carry:set-down", crew_b, BTreeMap::new());
+        println!("crew B sets frame B down once it is back: {got:?}");
+        if got.kind == 1 {
             break;
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -8288,9 +8283,12 @@ fn frame_ends_of(w: &Seeded, frame: Id) -> (Vec3, Vec3) {
     if up.y.abs() >= 600_000 {
         return frame_ends(x.pos);
     }
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction/rack_upright.json");
-    let load = sim::activity::carry::Load::of(&json::parse(&std::fs::read_to_string(entry).unwrap()).unwrap())
-        .unwrap();
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/construction/rack_upright.json");
+    let load = sim::activity::carry::Load::of(
+        &json::parse(&std::fs::read_to_string(entry).unwrap()).unwrap(),
+    )
+    .unwrap();
     let [foot, top] = load.places();
     let far = ((up.x as f64).hypot(up.z as f64)).max(1.0);
     let out = |v: i64, by: i64| (v as f64 * by as f64 / far) as i64;

@@ -638,10 +638,16 @@ impl Load {
         // beam's 51 mm, not its 102 mm height).
         let across = self.held_half()?.z;
         let own = self.inner_own();
+        // Paired as `grips::assign` pairs them at the lift (one rule, the same measure): each grip where it will be held,
+        // the load's middle between the front and the back, and each side along their line from their middle
+        // (`Carry::place_of`'s along).
+        let line = [front[0] - back[0], front[1] - back[1]];
+        let mid = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
         let along_of = |at: Xz| {
-            let d = [at[0] - middle[0], at[1] - middle[1]];
-            let dot = i128::from(a[0]) * i128::from(d[0]) + i128::from(a[1]) * i128::from(d[1]);
-            i64::try_from(dot / i128::from(l.max(1))).unwrap_or(0)
+            let d = [at[0] - mid[0], at[1] - mid[1]];
+            let dot =
+                i128::from(line[0]) * i128::from(d[0]) + i128::from(line[1]) * i128::from(d[1]);
+            i64::try_from(dot / i128::from(len(line).max(1))).unwrap_or(0)
         };
         let stood: Vec<i64> = sides.iter().map(|(_, at)| along_of(*at)).collect();
         for ((who, at), k) in sides.iter().zip(pair_sides(&own, &stood)) {
@@ -725,7 +731,11 @@ impl Load {
         let a = axis.unwrap_or(d);
         // E202: each end's grip by its point name, its own − end's first; held the other way round, the front holds it.
         let last = names.len().saturating_sub(1);
-        let (fk, bk) = if self.turned_round() { (0, last) } else { (last, 0) };
+        let (fk, bk) = if self.turned_round() {
+            (0, last)
+        } else {
+            (last, 0)
+        };
         let [b_at, f_at] = self.places();
         for (who, at, along, k, place) in [
             ("front", front, self.hold_along(self.grips[1]), fk, f_at),

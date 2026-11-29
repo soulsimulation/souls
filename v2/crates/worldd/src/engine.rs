@@ -3525,7 +3525,10 @@ impl Engine {
         };
         let xz = |v: Vec3| [v.x, v.z];
         // E202: a refusal names the grip by its point name and where to stand for it.
-        let names = self.grips.get(plain(node.kind().as_str())).map_or(&[][..], |g| &g[..]);
+        let names = self
+            .grips
+            .get(plain(node.kind().as_str()))
+            .map_or(&[][..], |g| &g[..]);
         load.check_lift(crew, xz(f), xz(k), xz(middle), axis, names)?;
         let on_plan: Vec<(Id, [i64; 2])> = sides.iter().map(|(b, at)| (*b, xz(*at))).collect();
         load.check_sides(crew, xz(f), xz(k), xz(middle), axis, &on_plan, names)?;

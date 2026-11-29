@@ -518,6 +518,35 @@ mod tests {
         assert!(across(mid.hands[0]) <= across(mid.at));
     }
 
+    /// E202 (#5424): the generator lifted the other way round, its sides joined in either order: each side holds the
+    /// grip it stands beside, and the lift's check admits them by the same pairing (`super::super::pair_sides`).
+    #[test]
+    fn e202_sides_hold_the_grip_they_stand_beside_either_way_round_in_either_order() {
+        use crate::activity::carry::{Carry, SIDE_REACH};
+        let e = entry("construction", "generator");
+        let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+        let r = load.reversed().unwrap();
+        let [b, f] = r.places();
+        let off = r.half_width + SIDE_REACH;
+        // Reversed, its own grip_2 (−0.45 m) is 0.45 m toward the carry's front, grip_3 toward its back.
+        let by_2 = (id(3), [450_000, off]);
+        let by_3 = (id(4), [-450_000, -off]);
+        let (f3, b3) = (Vec3::new(f, 0, 0), Vec3::new(b, 0, 0));
+        for (sides, want) in [
+            ([by_2, by_3], ["grip_2", "grip_3"]),
+            ([by_3, by_2], ["grip_3", "grip_2"]),
+        ] {
+            let check = r.check_sides(4, [f, 0], [b, 0], [0, 0], None, &sides, &g);
+            assert!(check.is_ok(), "{check:?}");
+            let places: Vec<(Id, [i64; 2])> = sides
+                .iter()
+                .map(|(who, p)| (*who, Carry::place_of(f3, b3, Vec3::new(p[0], 0, p[1]))))
+                .collect();
+            let h = assign(&g, &load, r.held().unwrap(), id(1), id(2), &places).unwrap();
+            assert_eq!(names(&h), ["grip_1", "grip_4", want[0], want[1]]);
+        }
+    }
+
     #[test]
     fn a_crew_of_six_holds_each_grip_once_in_join_order_hands_within_its_length() {
         for (family, kind) in [

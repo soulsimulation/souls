@@ -32,9 +32,27 @@ fn lying_world(d: &Path) -> String {
         ("e202-generator@1", "mars:generator"),
     ];
     let things = [
-        ("lying-frame", "testworld-rack-upright@1", frame_at(), 38, true),
-        ("lying-tall-frame", "e202-rack-upright-12ft@1", tall_at(), 38, true),
-        ("generator", "e202-generator@1", generator_at(), 0, false),
+        (
+            "lying-frame",
+            "testworld-rack-upright@1",
+            frame_at(),
+            38,
+            true,
+        ),
+        (
+            "lying-tall-frame",
+            "e202-rack-upright-12ft@1",
+            tall_at(),
+            38,
+            true,
+        ),
+        (
+            "e202-generator",
+            "e202-generator@1",
+            generator_at(),
+            0,
+            false,
+        ),
     ];
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
@@ -117,11 +135,22 @@ fn next_place(detail: &str) -> Vec3 {
         .unwrap_or_else(|| panic!("a place to stand: {detail}"));
     let (xz, _) = rest.split_once(')').expect("(x, z)");
     let (x, z) = xz.split_once(", ").expect("x, z");
-    Vec3::new(x.parse::<i64>().unwrap() * 1000, 0, z.parse::<i64>().unwrap() * 1000)
+    Vec3::new(
+        x.parse::<i64>().unwrap() * 1000,
+        0,
+        z.parse::<i64>().unwrap() * 1000,
+    )
 }
 
 /// Walks each of `souls` (by index) to its place, and waits until all stand there.
-async fn walk_all(souls: &mut [Soul], dir: &Path, ground: Id, bodies: &[Id], who: &[usize], to: &[Vec3]) {
+async fn walk_all(
+    souls: &mut [Soul],
+    dir: &Path,
+    ground: Id,
+    bodies: &[Id],
+    who: &[usize],
+    to: &[Vec3],
+) {
     for (k, p) in who.iter().zip(to) {
         souls[*k].send("eden:walk", ground, point(*p)).await;
     }
@@ -153,14 +182,30 @@ async fn e202_two_take_a_lying_frame_and_a_lying_12_ft_frame_from_off_their_ends
         souls.push(Soul::connect(&url, *s, lineage, t).await);
     }
     for (j, s) in souls.iter_mut().enumerate() {
-        s.act("eden:walk", ground, point(Vec3::new((2 * j as i64) * M, 0, -18 * M)))
-            .await
-            .expect("born");
+        s.act(
+            "eden:walk",
+            ground,
+            point(Vec3::new((2 * j as i64) * M, 0, -18 * M)),
+        )
+        .await
+        .expect("born");
     }
     let bodies: Vec<Id> = ids.iter().map(|s| body_of(&dir, *s)).collect();
     let cases = [
-        ("the 2.4 m frame", im.nodes["lying-frame"], frame_at(), "rack_upright.json", [-1_294_000, 1_338_000]),
-        ("the 12 ft frame", im.nodes["lying-tall-frame"], tall_at(), "rack_upright_12ft.json", [-1_904_000, 1_904_000]),
+        (
+            "the 2.4 m frame",
+            im.nodes["lying-frame"],
+            frame_at(),
+            "rack_upright.json",
+            [-1_294_000, 1_338_000],
+        ),
+        (
+            "the 12 ft frame",
+            im.nodes["lying-tall-frame"],
+            tall_at(),
+            "rack_upright_12ft.json",
+            [-1_904_000, 1_904_000],
+        ),
     ];
     for (what, frame, foot, file, places) in cases {
         let l = Load::of(&construction(file)).unwrap();
@@ -179,20 +224,42 @@ async fn e202_two_take_a_lying_frame_and_a_lying_12_ft_frame_from_off_their_ends
             println!("{what}, taken from 1 m beyond its places: {got:?}");
             let (name, detail) = got.expect_err("out of reach");
             assert_eq!(name, "part.grip-out-of-reach");
-            assert!(detail.contains("grip_high") || detail.contains("grip_low"), "names its grip: {detail}");
+            assert!(
+                detail.contains("grip_high") || detail.contains("grip_low"),
+                "names its grip: {detail}"
+            );
             let to = next_place(&detail);
             assert!(
                 (to.x - at(front).x).abs() <= 2_000 || (to.x - at(back).x).abs() <= 2_000,
                 "the place to stand is one of its places: {detail}"
             );
             assert!(moves_of(&dir, frame).is_empty(), "{what} did not move");
-            walk_all(&mut souls, &dir, ground, &bodies, &[0, 1], &[at(front), at(back)]).await;
+            walk_all(
+                &mut souls,
+                &dir,
+                ground,
+                &bodies,
+                &[0, 1],
+                &[at(front), at(back)],
+            )
+            .await;
             carry
         } else {
-            crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &[at(front), at(back)]).await
+            crew_at(
+                &mut souls,
+                &dir,
+                ground,
+                &bodies,
+                &[0, 1],
+                &[at(front), at(back)],
+            )
+            .await
         };
         for p in [at(front), at(back)] {
-            assert!((p.x - mid.x).abs() > l.half_length, "{what}: its carriers stand off its ends");
+            assert!(
+                (p.x - mid.x).abs() > l.half_length,
+                "{what}: its carriers stand off its ends"
+            );
         }
         souls[0]
             .act_why("part:take", carry, BTreeMap::from([(1, frame.to_value())]))
@@ -203,8 +270,12 @@ async fn e202_two_take_a_lying_frame_and_a_lying_12_ft_frame_from_off_their_ends
         assert_eq!(h.holds.len(), 2, "{what}: each carrier holds a grip");
         // Carried 4 m east, the front leading, and set down there.
         let east = |p: Vec3| Vec3::new(p.x + 4 * M, 0, p.z);
-        souls[0].send("eden:walk", ground, point(east(at(front)))).await;
-        souls[1].send("eden:walk", ground, point(east(at(back)))).await;
+        souls[0]
+            .send("eden:walk", ground, point(east(at(front))))
+            .await;
+        souls[1]
+            .send("eden:walk", ground, point(east(at(back))))
+            .await;
         souls[0].answer().await.expect("the front carries it 4 m");
         souls[1].answer().await.expect("the back carries it 4 m");
         souls[1]
@@ -242,7 +313,7 @@ async fn e202_a_side_holds_the_grip_it_stands_beside_whichever_end_the_lift_is_o
     let (dir, ids, served) = seed_and_serve(&d, &facts, (0, -18), &socket, 4);
     served.line("listening ", 180);
     let im = import_eden::load(&facts).unwrap();
-    let (ground, generator) = (im.nodes["ground"], im.nodes["generator"]);
+    let (ground, generator) = (im.nodes["ground"], im.nodes["e202-generator"]);
     let lineage = im.nodes["world"].scope();
     let (url, tokens) = gateway(&socket, &ids).await;
     let mut souls = Vec::new();
@@ -250,9 +321,13 @@ async fn e202_a_side_holds_the_grip_it_stands_beside_whichever_end_the_lift_is_o
         souls.push(Soul::connect(&url, *s, lineage, t).await);
     }
     for (j, s) in souls.iter_mut().enumerate() {
-        s.act("eden:walk", ground, point(Vec3::new((2 * j as i64) * M, 0, -18 * M)))
-            .await
-            .expect("born");
+        s.act(
+            "eden:walk",
+            ground,
+            point(Vec3::new((2 * j as i64) * M, 0, -18 * M)),
+        )
+        .await
+        .expect("born");
     }
     let bodies: Vec<Id> = ids.iter().map(|s| body_of(&dir, *s)).collect();
     let l = Load::of(&construction("generator.json")).unwrap();
@@ -262,7 +337,12 @@ async fn e202_a_side_holds_the_grip_it_stands_beside_whichever_end_the_lift_is_o
     let off = l.half_width + sim::activity::carry::SIDE_REACH;
     // The front at its own − end (−z), the back at its + end; the first side beside grip_2 (z −0.45 m) but 0.8 m too
     // far out, the second beside grip_3 (z +0.45 m) on the other side.
-    let places = [at(0, back), at(0, front), at(off + 800_000, -450_000), at(-off, 450_000)];
+    let places = [
+        at(0, back),
+        at(0, front),
+        at(off + 800_000, -450_000),
+        at(-off, 450_000),
+    ];
     let carry = crew_at(&mut souls, &dir, ground, &bodies, &[0, 1, 2, 3], &places).await;
     let lift = BTreeMap::from([(1, generator.to_value())]);
     let got = souls[0].act_why("carry:lift", carry, lift.clone()).await;
@@ -289,7 +369,11 @@ async fn e202_a_side_holds_the_grip_it_stands_beside_whichever_end_the_lift_is_o
     let show = |k: usize| replica::world_model::show(bodies[k]);
     assert_eq!(held[&show(0)], "grip_1", "the front at its own − end");
     assert_eq!(held[&show(1)], "grip_4", "the back at its own + end");
-    assert_eq!(held[&show(2)], "grip_2", "the first side holds the grip it stands beside");
+    assert_eq!(
+        held[&show(2)],
+        "grip_2",
+        "the first side holds the grip it stands beside"
+    );
     assert_eq!(held[&show(3)], "grip_3", "the second side too");
     souls[1]
         .act("carry:set-down", carry, BTreeMap::new())
