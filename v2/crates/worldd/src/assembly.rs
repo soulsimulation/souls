@@ -67,14 +67,18 @@
 //!     does, to where it started, which every carrier could reach; there its carry goes on, or breaks off when its
 //!     carriers have gone (`crate::engine`).
 //!
-//! - **What a bay's empty slots wait on** (#5374, [`sim::structure::F_WAITS`]): written in the same part as each change
-//!   to its slots, a take, an unseat, a raise into or a lowering out of a slot, a seating ([`Assembly::waits_written`];
-//!   `crate::engine` adds it to a lone holder's lay-down and a retiring holder's set-down), its value computed again
-//!   at that part's commit from the world as it is then ([`waits_at_commit`]), so a part for the same bay committed
-//!   meanwhile never leaves it stale; and at the start for every bay whose field is absent or differs
-//!   ([`Assembly::start_waits`]), each bay's entry a part of its own. A creator's edit does not write it.
+//! - **An assembly's facts** (#5374, E209): what its empty places wait on ([`sim::structure::F_WAITS`]) and its braced
+//!   places ([`sim::structure::F_BRACED`]), one entry, written in the same part as each change to its places, a take,
+//!   an unseat, a raise into or a lowering out of a place, a seating ([`Assembly::waits_written`]; `crate::engine` adds
+//!   it to a lone holder's lay-down and a retiring holder's set-down), its value computed again at that part's commit
+//!   from the world as it is then ([`waits_at_commit`]), so a part for the same assembly committed meanwhile never
+//!   leaves it stale; and, for every assembly whose fields are absent or differ, at the start
+//!   ([`Assembly::start_waits`]) and right after a creator's edit ([`Assembly::facts`]), each assembly's entry a part
+//!   of its own.
+//! - **A put's joins** (E209, [`default_joins`]): every joint its plan lists between the place and a filled one,
+//!   whichever of the two lists it; joins named by hand (`--joins`) stay as named.
 //!
-//! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint, more than one bay.
+//! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint.
 
 use std::collections::BTreeMap;
 
@@ -180,8 +184,8 @@ impl Ready {
                 Body::Transfer(TransferRec::Arrive { transfer, .. }) => kept.contains(transfer),
                 Body::Changes(cs) => cs.iter().all(|c| match &c.change {
                     Change::Link { ends, .. } => !ends.contains(&crew),
-                    // A bay's waits (#5374) change nothing walkers go round.
-                    Change::Set { field, .. } => *field != sim::structure::F_WAITS,
+                    // An assembly's facts (#5374, E209) change nothing walkers go round.
+                    Change::Set { field, .. } => !is_fact(*field),
                     _ => true,
                 }),
                 _ => true,
@@ -451,58 +455,33 @@ fn step_in(c: &Carrier, node: (Vec3, Quat)) -> Option<Vec3> {
         .then_some(p)
 }
 
-/// The parts a part of kind `pk` put into bay `th`'s slot `k` joins by default, a Soul's `part:put` and a creator's
-/// place alike: the bay's seated parts (those `seated` keeps) of the kinds its own kind rests on (a rail its frames, a
-/// sheet its joists), none for a standing part; a resting part only those at its own level (#5067: the ones whose
-/// slots are highest at or under its own, a joist the two beams it lies on, not the two below them).
+/// The parts a part put into assembly `th`'s place `k` joins by default, a Soul's `part:put` and a creator's place
+/// alike (E209): every part filling a place its plan lists a join with `k`, whichever of the two lists it
+/// ([`Structure::plan_joins`]), that `seated` keeps. So the finished assembly is joined the same whatever order it is
+/// filled in: a beam joins the two frames its place names, a frame put after its beams joins them, a joist the two
+/// beams under it, a sheet the joists its place names. None for a place the plan lists no join with.
 pub fn default_joins(
     tree: &Tree,
     s: &Structure,
     th: replica::tree::Handle,
-    pk: &str,
     k: u64,
     seated: &dyn Fn(Id) -> bool,
 ) -> Vec<Id> {
-    if s.stands(pk) {
+    let Some(plan) = tree.node(th).map(|n| n.kind().clone()) else {
         return Vec::new();
-    }
-    let joins = tree
+    };
+    let at: BTreeMap<u64, Id> = tree
         .children(th)
         .unwrap_or(&[])
         .iter()
         .filter_map(|h| tree.node(*h))
-        .filter(|n| n.slot().is_some() && s.rests_on(pk, n.kind().as_str()) && seated(n.id()))
-        .map(|n| n.id())
-        .collect::<Vec<_>>();
-    match s.rests(pk) {
-        true => at_level(tree, th, k, joins),
-        false => joins,
-    }
-}
-
-/// Of `parts` seated in `bay` (node `th`), those at the level under its slot `k` (#5067): whose slot points are the
-/// highest at or under slot `k`'s (within 10 mm), in the bay's own frame. All of them when none is under it.
-fn at_level(tree: &Tree, th: replica::tree::Handle, k: u64, parts: Vec<Id>) -> Vec<Id> {
-    let y = |n: u64| sim::ground::scene::slot_point(tree, th, n).map(|p| p.y);
-    let Some(own) = y(k) else { return parts };
-    let height = |id: &Id| {
-        tree.handle(*id)
-            .and_then(|h| tree.node(h))
-            .and_then(|n| n.slot())
-            .and_then(y)
-    };
-    let under = parts
-        .iter()
-        .filter_map(height)
-        .filter(|h| *h <= own + 10_000)
-        .max();
-    match under {
-        Some(top) => parts
-            .into_iter()
-            .filter(|p| height(p).is_some_and(|h| (h - top).abs() <= 10_000))
-            .collect(),
-        None => parts,
-    }
+        .filter_map(|n| Some((n.slot()?, n.id())))
+        .collect();
+    s.plan_joins(plan.as_str(), k)
+        .into_iter()
+        .filter_map(|p| at.get(&p).copied())
+        .filter(|id| seated(*id))
+        .collect()
 }
 
 /// What a Soul's client sends after `part put` (or `carry to`) to put crew `activity`'s part in `to` again (#5528, a
@@ -939,42 +918,73 @@ pub fn turned_into_slots(
     }
 }
 
-/// The change that sets bay `bay`'s [`sim::structure::F_WAITS`] to what its empty slots wait on as `tree` has it
-/// (#5374), each slot judged with the joins its plan lists ([`Structure::waits`]); None when the field holds that
-/// already or `bay` is no bay.
-pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<replica::effects::Change> {
-    let (set, held) = waits_change(tree, s, bay)?;
-    (!held).then_some(set)
+/// The changes that set assembly `bay`'s facts to what they are as `tree` has it (#5374, E209): what its empty places
+/// wait on ([`sim::structure::F_WAITS`], each judged with the joins its plan lists, [`Structure::waits`]) and its
+/// braced places ([`sim::structure::F_BRACED`], [`Structure::braced`]), those the fields do not hold already; empty
+/// when both hold them, None when `bay` is no assembly.
+pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<Vec<replica::effects::Change>> {
+    let (sets, held) = waits_change(tree, s, bay)?;
+    Some(
+        sets.into_iter()
+            .zip(held)
+            .filter(|(_, h)| !h)
+            .map(|(c, _)| c)
+            .collect(),
+    )
 }
 
-/// The change that sets bay `bay`'s [`sim::structure::F_WAITS`] as `tree` has it, and whether the field holds it
-/// already; None when `bay` is no bay.
-fn waits_change(tree: &Tree, s: &Structure, bay: Id) -> Option<(replica::effects::Change, bool)> {
+/// The changes that set assembly `bay`'s [`sim::structure::F_WAITS`] and [`sim::structure::F_BRACED`] as `tree` has
+/// it, in that order, and whether each field holds it already; None when `bay` is no assembly.
+fn waits_change(
+    tree: &Tree,
+    s: &Structure,
+    bay: Id,
+) -> Option<(Vec<replica::effects::Change>, [bool; 2])> {
     let th = tree.handle(bay)?;
-    let to = Structure::waits_value(&s.waits(tree, bay)?);
-    let held = tree.node(th)?.fields().get(&sim::structure::F_WAITS) == Some(&to);
-    let set = replica::effects::Change::Set {
-        node: bay,
-        field: sim::structure::F_WAITS,
-        to,
-        by: None,
-    };
-    Some((set, held))
+    let braced = replica::encode::Value::Array(
+        s.braced(tree, bay)?
+            .into_iter()
+            .map(replica::encode::Value::Uint)
+            .collect(),
+    );
+    let to = [
+        (
+            sim::structure::F_WAITS,
+            Structure::waits_value(&s.waits(tree, bay)?),
+        ),
+        (sim::structure::F_BRACED, braced),
+    ];
+    let fields = tree.node(th)?.fields();
+    let held = to.clone().map(|(f, v)| fields.get(&f) == Some(&v));
+    let sets = to
+        .into_iter()
+        .map(|(field, to)| replica::effects::Change::Set {
+            node: bay,
+            field,
+            to,
+            by: None,
+        })
+        .collect();
+    Some((sets, held))
 }
 
-/// The bay an entry sets the [`sim::structure::F_WAITS`] of, when that is all it does.
+/// Whether `field` is one of an assembly's facts the world writes after each change to its places (E209).
+fn is_fact(field: u64) -> bool {
+    field == sim::structure::F_WAITS || field == sim::structure::F_BRACED
+}
+
+/// The assembly an entry sets the facts of ([`is_fact`]), when that is all it does.
 fn waits_entry(e: &Effect) -> Option<Id> {
     use replica::effects::{Body, Change};
-    match &e.body {
-        Body::Changes(cs) => match cs.as_slice() {
-            [c] => match c.change {
-                Change::Set { node, field, .. } if field == sim::structure::F_WAITS => Some(node),
-                _ => None,
-            },
-            _ => None,
-        },
+    let Body::Changes(cs) = &e.body else {
+        return None;
+    };
+    let mut nodes = cs.iter().map(|c| match c.change {
+        Change::Set { node, field, .. } if is_fact(field) => Some(node),
         _ => None,
-    }
+    });
+    let first = nodes.next()??;
+    nodes.all(|n| n == Some(first)).then_some(first)
 }
 
 /// A crew's part (`effects`, [`Ready::effects`]) at its commit on `live` (#5374 review): each bay's
@@ -1019,12 +1029,18 @@ pub fn waits_at_commit(
         }
     };
     for mut w in waits {
-        let Some((set, false)) = waits_entry(&w).and_then(|b| waits_change(after, s, b)) else {
-            continue;
+        let sets = match waits_entry(&w).and_then(|b| waits_set(after, s, b)) {
+            Some(sets) if !sets.is_empty() => sets,
+            _ => continue,
         };
-        if let replica::effects::Body::Changes(cs) = &mut w.body {
-            cs[0].change = set;
-        }
+        w.body = replica::effects::Body::Changes(
+            sets.into_iter()
+                .map(|change| replica::effects::ChangeRec {
+                    change,
+                    rest: replica::effects::Rest::new(),
+                })
+                .collect(),
+        );
         rest.push(w);
     }
     rest
@@ -1172,7 +1188,7 @@ impl Assembly {
     /// value is computed again at the part's commit ([`waits_at_commit`]), which leaves it out where the field holds it.
     /// Nothing for a node not a bay; a write refused is said and left out.
     pub fn waits_written(&self, tree: &mut Tree, now: Micros, bay: Option<Id>) -> Vec<Effect> {
-        let Some((bay, (set, _))) =
+        let Some((bay, (sets, _))) =
             bay.and_then(|b| Some((b, waits_change(tree, &self.seating.structure, b)?)))
         else {
             return Vec::new();
@@ -1184,10 +1200,14 @@ impl Assembly {
         else {
             return Vec::new();
         };
-        let body = replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
-            change: set,
-            rest: replica::effects::Rest::new(),
-        }]);
+        let body = replica::effects::Body::Changes(
+            sets.into_iter()
+                .map(|change| replica::effects::ChangeRec {
+                    change,
+                    rest: replica::effects::Rest::new(),
+                })
+                .collect(),
+        );
         let mut log = sim::slots::hands::Log::new(
             self.seating.header.clone(),
             self.seating.rules.clone(),
@@ -1202,13 +1222,23 @@ impl Assembly {
         }
     }
 
-    /// At the world's start (#5374): every bay whose [`sim::structure::F_WAITS`] is absent or not what its slots wait
-    /// on now, its entry as the world's own: a seeded or imported bay, or one a creator's edit changed before a restart.
-    /// Each is written in a part of its own (`crate::answers`), its value computed again there ([`waits_at_commit`]), so
-    /// a bay the rule refuses as it stands takes nothing else of the tick with it. Once; a restart with nothing changed
-    /// writes nothing.
+    /// At the world's start (#5374, E209): every assembly whose facts ([`sim::structure::F_WAITS`],
+    /// [`sim::structure::F_BRACED`]) are absent or not what they are now ([`Assembly::facts`]): a seeded or imported
+    /// one, or one a creator's edit changed before a restart. Once; a restart with nothing changed writes nothing.
     pub fn start_waits(&mut self, tree: &Tree, now: Micros) -> Vec<Effect> {
-        if std::mem::replace(&mut self.waits_started, true) || !self.any() {
+        if std::mem::replace(&mut self.waits_started, true) {
+            return Vec::new();
+        }
+        self.facts(tree, now)
+    }
+
+    /// Every assembly in `tree` whose facts ([`sim::structure::F_WAITS`], [`sim::structure::F_BRACED`]) are absent or
+    /// not what they are now, its entry as the world's own: at the start ([`Assembly::start_waits`]) and right after a
+    /// creator's edit (E209: one that placed an assembly or changed what fills one; the fields of the others hold
+    /// already). Each is written in a part of its own (`crate::answers`), its value computed again there
+    /// ([`waits_at_commit`]), so an assembly the rule refuses as it stands takes nothing else of the tick with it.
+    pub fn facts(&self, tree: &Tree, now: Micros) -> Vec<Effect> {
+        if !self.any() {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -1216,13 +1246,14 @@ impl Assembly {
         while let Some(h) = todo.pop() {
             let Some(n) = tree.node(h) else { continue };
             todo.extend(tree.children(h).unwrap_or(&[]).iter().copied());
-            if !self.seating.structure.is_bay(n.kind().as_str()) {
+            if !self.seating.structure.is_assembly(n.kind().as_str()) {
                 continue;
             }
-            let Some(set) = waits_set(tree, &self.seating.structure, n.id()) else {
-                continue;
+            let sets = match waits_set(tree, &self.seating.structure, n.id()) {
+                Some(sets) if !sets.is_empty() => sets,
+                _ => continue,
             };
-            match crate::carrier::entry(tree, n.id(), vec![set], now, Cause::World, Actor::World) {
+            match crate::carrier::entry(tree, n.id(), sets, now, Cause::World, Actor::World) {
                 Ok(e) => out.push(e),
                 Err(r) => eprintln!("worldd: {}'s waits are not written: {r}", show(n.id())),
             }
@@ -1838,7 +1869,7 @@ impl Assembly {
         // Joins named by the put are its own (`--joins`): never filtered. Else the default ([`default_joins`]).
         let joins = match (joins, slot) {
             (Some(j), _) => j,
-            (None, Some(k)) if bay => default_joins(tree, s, th, pk.as_str(), k, &|_| true),
+            (None, Some(k)) if bay => default_joins(tree, s, th, k, &|_| true),
             (None, _) => Vec::new(),
         };
         let mut joined = Vec::new();

@@ -81,10 +81,12 @@ pub const F_KEPT: u64 = 5;
 /// An assembly's field (#5374, T4 of #5269; E201): what each of its empty places waits on, by this rule
 /// ([`Structure::waits`]): a map of each empty place's number to the empty places' numbers it waits on, sorted. An empty
 /// list: a part that fits would be held up there now. A filled place is not in it; a full assembly holds the empty map.
-/// Written by the world with each seating and take in the assembly (worldd's assembly) and at its start; a creator's
-/// edit of an assembly does not write it (stale or absent until its next seating or take, or a restart; E209). Absent:
-/// not stated.
+/// Written by the world with each seating and take in the assembly (worldd's assembly), right after a creator's edit,
+/// and at its start (E209). Absent: not stated.
 pub const F_WAITS: u64 = 147;
+/// An assembly's field (E101.3, E209): its filled places whose standing parts are braced now ([`Structure::braced`]),
+/// sorted: they stand with no holder. Written with [`F_WAITS`], in the same part. Absent: not stated.
+pub const F_BRACED: u64 = 150;
 
 type R<T> = Result<T, Refusal>;
 

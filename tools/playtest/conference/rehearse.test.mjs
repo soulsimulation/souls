@@ -194,6 +194,9 @@ test('full existing meeting observes command-start before sit, seated wave with 
   assert.equal(cast.calls.filter(c => c.words[0] === 'act' && c.words[1] === 'post_question:question').length, 3,
     'unknown can reaches native duplicate refusal, then a real new post proves recovery');
   for (let i = 0; i < 5; i++) assert(cast.calls.some(c => c.index === i && c.words[0] === 'together' && c.words[1] === 'leave' && c.words[2] === 'round-of-applause'));
+  const walkOff = cast.events.indexOf('command:0:act:walk:left');
+  assert(walkOff > cast.events.indexOf('observe:Person0:introduction-done') && walkOff < cast.events.indexOf('command:1:act:take_the_lectern:lectern'),
+    'the first speaker walks off the lectern\'s place before the next speaker takes it');
 });
 
 test('activity-driven rise is observed from before leaving without issuing a redundant rise', async () => {

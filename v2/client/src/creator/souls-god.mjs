@@ -4,7 +4,10 @@
 // and answered once; `check` runs the same batch on the daemon's copy and asks the world nothing. Like souls.mjs, it
 // loads no WASM and holds no copy: it passes its arguments to the daemon's socket and prints the answer, as JSON.
 //
-//   souls-god.mjs pair <world url> --creator <creator grant>   asks the world's directory for the creator's token
+//   souls-god.mjs pair <world url> --creator <creator grant>   asks the world's directory once and returns: the link and
+//                                                code for the world's owner; nothing is left running (first day, 28 Nov)
+//   souls-god.mjs start [--within <s>]           waits here for the owner's answer (90 s, at most 600): 0 approved (the
+//                                                creator's token kept), 1 refused or declined, 2 no answer yet
 //   souls-god.mjs describe                       what is there (id, kind, parent) and what each kind admits
 //   souls-god.mjs describe <id>                  one thing: its kind and card, each frame it is in, its spot, its fields
 //                                                by name, its slots and what holds each, what is in it, its marks (R8b)
@@ -156,16 +159,14 @@
 // SOULS_HOME, else the nearest .souls; the daemon's library is SOULS_REPLICA_PKG. The token never leaves the daemon.
 
 import { isMain } from '../../../../tools/lib/is-main.mjs';
-import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve as absolute } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve as absolute } from 'node:path';
 import { DEFAULT_PKG, call } from '../daemon/client.mjs';
 import { findHome, makeHome, readSeat, soulsWithTokens, worldsOf } from '../home/home.mjs';
 import { answer as libraryAnswer, libraryOf } from './catalog.mjs';
-import { worldOf } from '../cli/souls.mjs';
+import { CREATOR_WORDS, pairAsk, startWait, waitingIn } from '../pair/here.mjs';
 import { kitEntry } from './kit.mjs';
 import { F_HOURS, hoursRows } from '../schedule/hours.mjs';
 import { parseShoot } from '../shoot/shoot.mjs';
@@ -224,6 +225,7 @@ export const VERBS = [
   'select',
   'set',
   'sky',
+  'start',
   'status',
   'stop',
   'strike',
@@ -247,7 +249,6 @@ const SHAPES = ['--path', '--area', '--rect', '--circle'];
 const isWorld = (verb, words) => WORLD_VERBS.includes(verb) || (verb === 'place' && words.some((w) => SHAPES.includes(w))) || (verb === 'move' && words.includes('--by'));
 /** The verbs answered from the home's library of kinds, on this machine (#3696). */
 export const LIBRARY = new Set(['catalog', 'find', 'recommend', 'taxonomy']);
-const PAIR = join(dirname(fileURLToPath(import.meta.url)), '../pair/pair.mjs');
 
 /** What to do about each refusal, by its name: the world's (G1, G2) and the command's own. */
 export const FIX = {
@@ -361,9 +362,8 @@ export const FIX = {
   'zone.unknown': 'layers lists the zones',
   'secret.off': 'secret places are off, as on soul.game today: every place is on every Soul\'s map',
   'which-creator': 'name one with --creator',
-  'no-creator': 'pair first, with the line from God Mode\'s Connect your agent: souls-god.mjs pair <world url> --creator <grant>',
-  'pairing-waiting': 'the world\'s owner approves the card on the world page, or opens the pairing\'s link; then run status again',
-  'pairing-ended': 'pair again with the line from God Mode\'s Connect your agent',
+  'pairing-none': 'pair first, with the line from God Mode\'s Connect your agent: node eden.mjs god pair <world url> --creator <grant>',
+  'pairing-waiting': 'run `node eden.mjs god start`: it waits for the world\'s owner to answer the card',
   'hours.malformed': 'hours <id> --open HH:MM-HH:MM[@sat,sun|@mon-fri] (repeat --open), or --closed',
   'nothing-by-that-name': 'give x,z in metres, or a name or id describe lists',
   'no-browser': 'install a headless browser: npm i -g playwright && npx playwright install chromium',
@@ -650,6 +650,11 @@ export function requestOf(argv) {
   const [verb = 'status', ...rest] = args;
   if (!VERBS.includes(verb)) throw Object.assign(new Error(`one of ${VERBS.join(', ')}`), { code: 'unknown-command' });
   if (verb === 'pair') return { pair: rest[0], creator };
+  if (verb === 'start') {
+    const w = rest.indexOf('--within');
+    if (rest.length > (w >= 0 ? 2 : 0) || (w >= 0 && !/^\d+$/.test(rest[w + 1] ?? ''))) throw usage('start [--within <seconds>]');
+    return { start: true, within: w >= 0 ? Number(rest[w + 1]) : undefined };
+  }
   if (LIBRARY.has(verb)) return { library: verb, args: rest, creator };
   // A creator's look (#3699 reads; today's `look --at <ref>`): G10's shot, checked here so a usage is answered at once.
   if (verb === 'look') {
@@ -989,63 +994,16 @@ function helperClaim(home) {
   try { return JSON.parse(readFileSync(join(home, 'helper.json'), 'utf8')).claim; } catch { return undefined; }
 }
 
-/** W2's pairing for a creator, detached as souls.mjs's is: its first line (the link and code, or the refusal). */
-async function pairing(home, url, grant, { within = 15_000 } = {}) {
+/**
+ * W2's pairing for a creator, in the two steps a Soul's agent takes (#5335, `pair/here.mjs`): `god pair` asks once,
+ * keeps the request in this home's `pairing.json` and returns the link and code; `god start` waits for the owner's
+ * answer in the foreground. Nothing runs in the background before the approval.
+ */
+async function godPair(home, url, grant) {
   if (!/^creator-[0-9a-f]{32}-\d+$/.test(grant ?? '')) throw Object.assign(new Error('pair <world url> --creator creator-<32 hex>-<n>'), { code: 'not-a-creator' });
-  const { directory, world, gateway } = worldOf(url);
   makeHome(home);
-  const log = join(home, 'pairing.log');
-  writeFileSync(log, '', { mode: 0o600 });
-  const out = openSync(log, 'a');
-  const child = spawn(process.execPath, [PAIR, '--directory', directory, '--world', world, '--gateway', gateway, '--label', 'souls-god.mjs', '--creator', grant], {
-    detached: true, stdio: ['ignore', out, out], env: { PATH: process.env.PATH ?? '', SOULS_HOME: home },
-  });
-  writeFileSync(join(home, 'pairing.pid'), String(child.pid), { mode: 0o600 });
-  child.unref();
-  for (const until = Date.now() + within; Date.now() < until;) {
-    const first = readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('{'));
-    if (first) return { ...JSON.parse(first), then: 'describe, once the world\'s owner has approved' };
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw Object.assign(new Error(`no answer from ${directory}`), { code: 'directory-not-answering' });
+  return pairAsk({ home, url, label: 'souls-god.mjs', creator: grant, words: CREATOR_WORDS });
 }
-
-const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-
-/**
- * The pairing this home is still waiting on, from the detached pair.mjs's lines (`pairing.log`) and its process
- * (`pairing.pid`): `{state: 'waiting', code}` while it has asked and has no answer, `{state: 'ended', ...}` when it
- * was refused or stopped with no answer, or null (no pairing, or it is done).
- */
-export function pairingOf(home, alive = isAlive) {
-  let lines;
-  try { lines = readFileSync(join(home, 'pairing.log'), 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)); } catch { return null; }
-  const last = lines.at(-1);
-  if (!last || last.soul) return null;
-  if (last.ok === false) return { state: 'ended', refused: last.code };
-  let pid;
-  try { pid = Number(readFileSync(join(home, 'pairing.pid'), 'utf8')); } catch { /* an older pairing: taken as running */ }
-  return pid && !alive(pid) ? { state: 'ended' } : { state: 'waiting', code: last.code };
-}
-
-/**
- * #5024 finding 1: the home holds no creator until the detached pairing's next poll collects the token (the directory
- * answers polls every 5 s), so a `status` sent the moment the owner approved found none and was refused `which-creator`
- * ("name one with --creator"). While a pairing is waiting, a command waits for it for at most `within` ms: the
- * creator, once its token is kept; otherwise an answer that says what is happening. Null when no pairing is waiting.
- */
-export async function afterPairing(home, { within = 20_000, step = 100, alive = isAlive } = {}) {
-  for (const until = Date.now() + within; ;) {
-    const ids = soulsWithTokens(home).filter((id) => id.startsWith('c_'));
-    if (ids.length === 1) return { creator: ids[0] };
-    const p = pairingOf(home, alive);
-    if (!p) return null;
-    if (p.state === 'ended') return { ok: false, code: 'pairing-ended', detail: p.refused ? `the pairing was refused (${p.refused})` : 'the pairing stopped with no answer' };
-    if (Date.now() >= until) return { ok: false, code: 'pairing-waiting', detail: `the pairing${p.code ? ` (code ${p.code})` : ''} is waiting for the world's owner to approve it` };
-    await new Promise((r) => setTimeout(r, step));
-  }
-}
-
 
 // ---------------------------------------------------------------- #3700: ownership, access and land-use zones
 // Today's `own`, `access`, `zone`, `zone-suggest`, `layers` and `secret` (tools/god-skill/lib/layers.mjs). Owner and
@@ -1145,7 +1103,12 @@ if (isMain(import.meta.url)) {
     const asked = requestOf(process.argv.slice(2));
     // 0.133 Q2: a creator's pairing adds to a home, so it never takes a parent folder's
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: asked.pair !== undefined });
-    if (asked.pair !== undefined) { out(await pairing(home, asked.pair, asked.creator)); process.exit(0); }
+    if (asked.pair !== undefined) { out(await godPair(home, asked.pair, asked.creator)); process.exit(0); }
+    if (asked.start) {
+      const { exit, ...answer } = await startWait({ home, within: asked.within, words: CREATOR_WORDS, tell: (t) => process.stderr.write(t) });
+      out(answer);
+      process.exit(exit);
+    }
     if (asked.look || asked.space) {
       // The picture needs no creator. The words with no picture, and where, clear and free, come from the creator's
       // copy (the daemon's `space`) when the home has a creator, with no browser (#5006 finding 5).
@@ -1163,12 +1126,9 @@ if (isMain(import.meta.url)) {
       if (said?.ok === false) process.exitCode = 1;
       process.exit();
     }
-    if (!creator && creators.length === 0) {
-      const p = await afterPairing(home);
-      if (p?.ok === false) { out(withFix(p)); process.exit(1); }
-      creator = p?.creator;
-    }
-    if (!creator && creators.length === 0) throw Object.assign(new Error('no creator is paired in this folder yet'), { code: 'no-creator' });
+    // First day (28 Nov): no creator yet. A request waiting is answered by `god start`; with none, pair first.
+    if (!creator && creators.length === 0 && waitingIn(home)?.secret) throw Object.assign(new Error(`the pairing (code ${waitingIn(home).code}) is waiting for the world's owner to answer it`), { code: 'pairing-waiting' });
+    if (!creator && creators.length === 0) throw Object.assign(new Error('no creator is paired in this folder yet'), { code: 'pairing-none' });
     if (!creator) throw Object.assign(new Error(`creators here: ${creators.join(', ')}`), { code: 'which-creator' });
     if (asked.directory) {
       const said = await askDirectory(home, creator, asked.directory, asked.body);

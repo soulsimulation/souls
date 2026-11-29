@@ -60,46 +60,42 @@ pub const STAND_HAND_HALF: i64 = 150_000;
 /// holds it upright.
 pub const STAND_HOLD: i64 = 1_050_000;
 
-/// How high above a standing part's foot each holder's two hands are, µm (#5067): on its post's outer face, where a
-/// standing body holds a frame upright (not on all fours at the foot, nor overhead).
+/// How high above a standing part's foot each holder's two hands are, µm (#5067): on its end, where a standing body
+/// holds a frame upright (not on all fours at the foot, nor overhead).
 pub const HOLD_HANDS: [i64; 2] = [1_050_000, 1_350_000];
 
-/// How far off a standing part's outer face its holders stand, µm (#5067): behind its posts, outside the bay.
+/// How far beyond a standing part's end its holders stand, µm (#5067, E209): beside it in its own plane, never where a
+/// part joining its faces goes.
 pub const HOLD_STAND: i64 = 350_000;
 
-/// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067): each holder keeps its post (the
-/// side of the part its hands are on now) and holds it from the part's outer side, `outer` (its own +z, 1, or −z, −1:
-/// away from its bay's other upright, else its back), both hands on that post's outward face at [`HOLD_HANDS`]
-/// above its foot, the lower first: out of the space between the frames, where the beams go. `half` is half the part
-/// in its own frame: a post's middle is its thickness in from the part's edge.
-pub fn standing(holds: &[Hold], half: Vec3, outer: i64) -> Vec<Hold> {
+/// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067, E209): each holder keeps its end
+/// (the side of the part its hands are on now) and holds it there, in the part's own plane, as it is held when carried
+/// standing ([`assign`]): both hands on that end's outer edge at [`HOLD_HANDS`] above its foot, the lower first. `half`
+/// is half the part in its own frame, its plane its x and y.
+pub fn standing(holds: &[Hold], half: Vec3) -> Vec<Hold> {
     holds
         .iter()
         .map(|h| {
-            let x = (half.x - half.z)
+            let x = half.x
                 * if h.hands[0].x + h.hands[1].x < 0 {
                     -1
                 } else {
                     1
                 };
             Hold {
-                hands: HOLD_HANDS.map(|y| Vec3::new(x, y, outer * half.z)),
+                hands: HOLD_HANDS.map(|y| Vec3::new(x, y, 0)),
                 ..h.clone()
             }
         })
         .collect()
 }
 
-/// Where the holder of `hold` (a [`standing`] hold) stands in the part's own frame, and the point it faces (#5067):
-/// [`HOLD_STAND`] off the part's outer face, behind its post, on the floor.
-pub fn stance(hold: &Hold, half: Vec3) -> (Vec3, Vec3) {
-    let (x, z) = (hold.hands[0].x, hold.hands[0].z);
-    // On its outer face by `standing`; a hold on no face (z 0) is taken to be on the back.
-    let out = if z > 0 { 1 } else { -1 };
-    (
-        Vec3::new(x, 0, z + out * HOLD_STAND),
-        Vec3::new(x, 0, out * half.z),
-    )
+/// Where the holder of `hold` (a [`standing`] hold) stands in the part's own frame, and the point it faces (#5067,
+/// E209): [`HOLD_STAND`] beyond the end its hands are on, in the part's plane, on the floor, facing that end.
+pub fn stance(hold: &Hold) -> (Vec3, Vec3) {
+    let x = hold.hands[0].x;
+    let out = if x < 0 { -1 } else { 1 };
+    (Vec3::new(x + out * HOLD_STAND, 0, 0), Vec3::new(x, 0, 0))
 }
 
 /// The phases a carry's holds are in: on a take's track into their hands, carried, on a seating's set-in track, on
