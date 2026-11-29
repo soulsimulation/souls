@@ -5882,6 +5882,11 @@ fn stand_crew(tag: &str) -> StandCrew {
 
 /// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
 fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew {
+    stand_crew_from(tag, souls, bay_at, FRAME_FROM)
+}
+
+/// [`stand_crew_in`], its two carriers taking the frame `from` either side of its middle (#5547).
+fn stand_crew_from(tag: &str, souls: u64, bay_at: Option<(i64, i64)>, from: i64) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
@@ -5959,7 +5964,8 @@ fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew
     });
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let (front, back) = frame_ends(where_is(&w, fa).2);
+    let at = where_is(&w, fa).2;
+    let (front, back) = (v3(at.x + from, 0, at.z), v3(at.x - from, 0, at.z));
     hands[0].walk_to(g, front);
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
