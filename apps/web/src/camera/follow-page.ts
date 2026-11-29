@@ -31,6 +31,8 @@ import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
 import { OwnSpace, ownHit, RidePlaces, rideSubject, type Own } from './rides.ts';
 
 type Entity = { p: readonly number[]; yaw?: number };
+/** Seconds over which a travelling ride's place from its rider follows what its course says (C12). */
+const RIDE_EASE = 1.5;
 /** A chunk as the page keeps it: ticks, and a take whose tracks hold `[tick from the take's start, x mm, y mm, z mm, …]`. */
 type ChunkLike = { fromTick: number; toTick: number; take: { startTick: number; tracks: Record<string, number[][]> } };
 export type FollowFrame = {
@@ -122,6 +124,7 @@ export class NewFollow {
   /** The space map without the ride the subject is on, and that ride's bounds this frame (rides.ts). */
   private readonly space: OwnSpace;
   private own: Own[] = [];
+  private rideOf = ''; private readonly rideOff: Vec3 = [0, 0, 0];
   private id = '';
   /** The planner's own time: ms in all, frames, and the worst frame. */
   private spent = 0; private frames = 0; private worst = 0;
@@ -165,6 +168,19 @@ export class NewFollow {
       if (facts.ride?.moving) {
         // a ride (C10): known from the tree; world time is the shown tick's
         const r = rideSubject(facts.ride, w.places.held, f.tick * f.dt * 1e6, lead.p);
+        // C12: a ride that travels is placed by its rider as the page draws it, plus where the course has the ride
+        // from its rider, eased: the course's places come a part at a time, and when one came late the ride's centre
+        // stood and then jumped, the camera with it (the balloon's jolts and zigzags against its rider on the reel)
+        const c = r.carrier;
+        if (c?.future) {
+          const fresh = this.rideOf !== facts.ride.id; this.rideOf = facts.ride.id;
+          for (let i = 0; i < 3; i++) {
+            const d = c.p[i] - lead.p[i]; this.rideOff[i] = fresh ? d : this.rideOff[i] + (d - this.rideOff[i]) * Math.min(1, f.step / RIDE_EASE);
+            const shift = lead.p[i] + this.rideOff[i] - c.p[i]; c.p[i] += shift;
+            for (let k = 1 + i; k < c.future.length; k += 4) (c.future as number[])[k] += shift;
+            const o = r.own[r.own.length - 1]; if (i === 0) o.x += shift; else if (i === 2) o.z += shift; else { o.y0 += shift; o.y1 += shift; }
+          }
+        } else this.rideOf = '';
         kind = 'ride'; carrier = r.carrier; this.own = r.own; things.push(...(r.things ?? []));
       } else {
         const box = facts.ride?.box ?? (still ? facts.reserved?.box : null) ?? null;

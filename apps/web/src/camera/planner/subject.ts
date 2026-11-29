@@ -46,6 +46,9 @@ const JUMP = 6;
 /** A ride is framed whole up to this height and half this across (metres); a larger one is framed as if it were this. */
 export const RIDE_MOST = 14;
 const AIM_RATE = 0.6;
+/** A ride's look point, as a share of its height over its base (C12: at its middle, 0.5, a sailor sat at the bottom
+ *  edge of the frame under the mast). */
+const RIDE_AIM = 0.42;
 
 export type Subject = {
   kind: SubjectKind;
@@ -211,7 +214,7 @@ export class SubjectModel {
     }
     if (ride) {
       radius = Math.min(radius, RIDE_MOST / 2); shell = Math.min(shell, RIDE_MOST / 2 + 0.3);
-      const goal = 0.5 * height;
+      const goal = RIDE_AIM * height;
       if (this.aim === null) this.aim = this.seen && !this.wasRide ? Math.min(goal, 0.62 * 1.75) : goal;
       this.aim += Math.max(-AIM_RATE * dt, Math.min(AIM_RATE * dt, goal - this.aim));
     } else this.aim = null;

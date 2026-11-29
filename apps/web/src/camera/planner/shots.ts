@@ -54,7 +54,8 @@ export const PREFS: Record<SubjectKind, Prefs> = {
   // (C12: 0.3 put a carry crew 12 m off, its Souls a tenth of the frame's height)
   group: { az: 30 * DEG, down: 10 * DEG, fill: 0.44 },
   // C10: a ride is seen from its side, a little from above so the ground under it is in the picture, and whole
-  ride: { az: 70 * DEG, down: 12 * DEG, fill: 0.55 },
+  // (C12: fill 0.55 stood 15 m from a sailboat, its sailor a tenth of the frame; 0.7 is 12 m)
+  ride: { az: 70 * DEG, down: 12 * DEG, fill: 0.7 },
 };
 /** The ride profile (C10, §4.10, §10): the eye-level band does not apply. A ride's shots stand level with its middle
  *  or above it, looking down by one of `downs`; at one of `fills` times the preferred share of the frame. */
