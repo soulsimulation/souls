@@ -137,8 +137,8 @@ test('C6 A2 A3: A says a sentence and B gets it with its words; a whisper from A
   // A2: A says again; B's next brief (look) shows what was said near it since its last turn, and not the whisper.
   const again = 'the lamp is lit';
   souls(A, 'say', again);
-  await sleep(1000);
-  const look = souls(B, 'look');
+  // B's daemon has it once its stream brings it, however loaded the machine: B looks until it is there.
+  const look = await waitFor(() => { const l = souls(B, 'look'); return l.heard?.length ? l : null; });
   assert.deepEqual(look.heard?.map((h) => h.words), [again], JSON.stringify(look));
   assert.ok(look.note, 'quoted as data');
   // Nothing B was given, by wait, look or read, ever holds the whisper.
