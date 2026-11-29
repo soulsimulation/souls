@@ -7547,6 +7547,21 @@ mod s10c_lockstep {
             )
         }
 
+        /// [`Self::walk`] by a carrier of `crew` while its load is lifted: the walk names the crew (#5373, walk
+        /// parameter `crate::engine::CREW_WALK`), as the client's `carry to` does.
+        fn walk_in(&mut self, soul: Id, at: Vec3, crew: Id) -> Receiver<Vec<u8>> {
+            let g = self.built.ground;
+            self.soul(
+                soul,
+                "eden:walk",
+                Some(g),
+                BTreeMap::from([
+                    (1, Value::Array(vec![int(at.x), int(0), int(at.z)])),
+                    (crate::engine::CREW_WALK, crew.to_value()),
+                ]),
+            )
+        }
+
         /// Runs ticks until each of `rxs` has its final answer, in order.
         fn answers(&mut self, rxs: Vec<Receiver<Vec<u8>>>) -> Vec<Got> {
             let mut got: Vec<Option<Got>> = rxs.iter().map(|_| None).collect();
@@ -7717,7 +7732,7 @@ mod s10c_lockstep {
         // The crew carries frame A 2 m south first, clear of the stand and of beam 3 (#5067: they stand beside its
         // edges, in file along x, so straight east from the stand the load meets it).
         let (p, q) = ends(v3(at_a.x, at_a.z - 2_000_000));
-        let walks = vec![w.walk(souls[0], p), w.walk(souls[1], q)];
+        let walks = vec![w.walk_in(souls[0], p, crew), w.walk_in(souls[1], q, crew)];
         for got in w.answers(walks) {
             assert_eq!(got.kind, 1, "carried clear: {got:?}");
         }
@@ -7760,8 +7775,8 @@ mod s10c_lockstep {
         let planned = w.replay().version();
         // Body-reading jobs in consecutive ticks (the set-down, then two edits): each reads its own tick's bodies.
         let mut rxs = vec![
-            w.walk(souls[0], p),
-            w.walk(souls[1], q),
+            w.walk_in(souls[0], p, crew),
+            w.walk_in(souls[1], q, crew),
             w.soul(
                 souls[2],
                 "hands:set-down",
