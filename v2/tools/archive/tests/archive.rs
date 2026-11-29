@@ -1638,7 +1638,12 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
         let effects = match i % 4 {
             0 => vec![
                 (at, cup, Audience::Everyone, motion(at, x)),
-                (at, h.zone, Audience::Everyone, set(h.zone, 77, Value::Uint(i))),
+                (
+                    at,
+                    h.zone,
+                    Audience::Everyone,
+                    set(h.zone, 77, Value::Uint(i)),
+                ),
             ],
             1 => vec![(
                 at,
@@ -1648,7 +1653,12 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
             )],
             2 => vec![
                 (at, cup, Audience::Everyone, motion(at, x)),
-                (at + 100_000, cup, Audience::Everyone, motion(at + 100_000, x + 1)),
+                (
+                    at + 100_000,
+                    cup,
+                    Audience::Everyone,
+                    motion(at + 100_000, x + 1),
+                ),
             ],
             _ => vec![
                 (at, cup, Audience::Everyone, motion(at, x)),
@@ -1686,10 +1696,7 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
         again.extend(b.bytes());
     }
     assert_eq!(
-        (
-            m20_store_sum(&store),
-            to_hex(&replica::ids::sha256(&again))
-        ),
+        (m20_store_sum(&store), to_hex(&replica::ids::sha256(&again))),
         (
             "6c315cf3e476aa9764010da10bb745d3b4e6f9dbbb8c27b9e603d3af103f3969".to_owned(),
             "60ece502a22c46faa18d0b32ba154768bb9fbedfec74410032964b0c717098c9".to_owned()
