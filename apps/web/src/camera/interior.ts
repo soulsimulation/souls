@@ -65,6 +65,9 @@ export const INTERIOR = {
   gap: 2, out: 0.4,
   /** A room that gave no vantage is tried again after this long. */
   retry: 0.5,
+  /** Stairs: a forecast that rises or falls `climb` m in `stay` seconds is on a flight; the floor it goes to is the
+   *  nearest room that way over or under its end, within `storey` m. */
+  climb: 0.4, storey: 4.5,
   /** Settled: still `settle` s within `uses` m of the thing it has reserved (it sits, it uses it), or still `idle` s
    *  without one. The close view is cut to once then (keeping the limiter's spacing). It stands about `closeDists[0]` m
    *  from the Soul (tried in `closeDists`, nearer in a small room), at `closeTurns` from its front (profile only as a
@@ -355,6 +358,19 @@ export class Interior {
 
   private set(v: Vantage | null): void { this.held = v?.shot ?? null; this.kind = v?.kind ?? null; this.fill = v?.fill ?? INTERIOR.fill; }
 
+  /** The room over (`dir` 1) or under (-1) the point (x, z) from height y: the nearest floor that way whose outline
+   *  holds it, within `storey` m, other than `not`. */
+  private floorTo(x: number, y: number, z: number, dir: number, not: number): number {
+    const m = this.map, t = m.tileAt(Math.floor(x / TILE), Math.floor(z / TILE));
+    if (!t) return 0;
+    let best = 0, gap = Infinity;
+    for (let n = 0; n < t.rooms.length; n++) {
+      const i = t.rooms[n], d = (m.rooms.y0[i] - y) * dir;
+      if (i !== not && d > 0.5 && d < INTERIOR.storey && d < gap && inRing(m.rooms.rings[i], x, z)) { best = i; gap = d; }
+    }
+    return best;
+  }
+
   /** Where the Soul is headed in room `want`: its reserved thing when that is in the room, else the farthest point of
    *  its forecast in the room, else `door`. */
   private target(s: Subject, want: number, door: Vec3): Vec3 {
@@ -378,7 +394,12 @@ export class Interior {
     const now = m.roomAt(c[0], c[1] + 1, c[2]);
     const k1 = Math.round(I.lead / STEP) * 3, k2 = Math.round(I.stay / STEP) * 3;
     const a1 = m.roomAt(p[k1], p[k1 + 1] + 1, p[k1 + 2]), ahead = a1 && s.known >= I.lead && a1 === m.roomAt(p[k2], p[k2 + 1] + 1, p[k2 + 2]) ? a1 : 0;
-    const want = ahead || now;
+    // a flight of stairs (C16, the owner's note): as the forecast starts to climb or descend, the room on the floor it
+    // goes to, over or under where the forecast ends, so the cut is made as the flight starts and the Soul comes up (or
+    // down) into the shot
+    const rise = s.known >= I.lead ? p[k2 + 1] - c[1] : 0;
+    const flight = Math.abs(rise) >= I.climb ? this.floorTo(p[k2], c[1], p[k2 + 2], Math.sign(rise), now) : 0;
+    const want = flight || ahead || now;
     this.stillSince = s.moving ? null : this.stillSince ?? t;
     if (want !== this.released) this.released = 0;
     if (!want || this.released) {
@@ -414,7 +435,8 @@ export class Interior {
     if (this.held && this.used && t - this.at < I.gap) return this.held;
     if (t - this.tried < I.retry) return this.held && now === this.room ? this.held : null;
     let door: Vec3 = [c[0], c[1], c[2]];
-    if (now !== want) for (let k = 3; k <= k2; k += 3) if (m.roomAt(p[k], p[k + 1] + 1, p[k + 2]) === want) { door = [p[k], p[k + 1], p[k + 2]]; break; }
+    // the forecast's first place in the room; on a flight, over or under where it ends, on that floor
+    if (now !== want) { door = [p[k2], m.rooms.y0[want], p[k2 + 2]]; for (let k = 3; k <= k2; k += 3) if (m.roomAt(p[k], p[k + 1] + 1, p[k + 2]) === want) { door = [p[k], p[k + 1], p[k + 2]]; break; } }
     const v = this.pick(want, this.target(s, want, door), now !== want ? door : null, null);
     if (!v) { this.tried = t; return this.held && now === this.room ? this.held : null; }
     this.set(v); this.room = want; this.at = t; this.lostSince = null; this.used = false; this.settled = false;
