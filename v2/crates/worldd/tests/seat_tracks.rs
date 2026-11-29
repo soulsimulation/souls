@@ -119,8 +119,9 @@ fn world_of(
         node: ground,
         slot: None,
     };
-    // Facing west, away from the way the chair faces (+z), so a turn to the seat's way is seen.
-    let west = Quat::from_yaw_mdeg(-90_000).expect("a turn");
+    // Facing west (-x, a half turn from +x), a quarter turn from the way the chair faces (+z), so a turn to the seat's
+    // way is seen.
+    let west = Quat::from_yaw_mdeg(180_000).expect("a turn");
     let first = town.surfaces[&ground].place(body(), frame, first, west)?;
     let mut more = Vec::new();
     for &(id, p) in others {
@@ -163,6 +164,23 @@ fn world_of(
 
 fn pose(b: &Bodies) -> Pose {
     b.runner.controller.body(body()).expect("the body").pose
+}
+
+/// Whether facing `q` faces the way the chair faces, its +z (toward its stand point): a body faces along its +x
+/// turned by `q`, to within 1 mm at 1 m (the page draws a body's heading from it, `-rotation.y`).
+fn faces_out(q: Quat) -> bool {
+    let f = q.rotate(Vec3::new(1_000_000, 0, 0)).expect("a turn");
+    f.x.abs() <= 1_000 && (f.z - 1_000_000).abs() <= 1_000
+}
+
+/// The way the body faces: its pose's turn on the floor, its facing input in the chair (a seated pose is the slot's
+/// frame, turned by nothing).
+fn facing_now(b: &Bodies) -> Quat {
+    if in_chair(b) {
+        b.runner.controller.input(body()).expect("the body").facing
+    } else {
+        pose(b).orientation
+    }
 }
 
 fn in_chair(b: &Bodies) -> bool {
@@ -248,9 +266,8 @@ fn at_the_chair() -> (Bodies, i64) {
     now += TICK;
     b.step(now);
     println!("at the chair: {:?}", pose(&b));
-    assert_ne!(
-        pose(&b).orientation,
-        Quat::IDENTITY,
+    assert!(
+        !faces_out(pose(&b).orientation),
         "not facing the seat's way"
     );
     (b, now)
@@ -314,13 +331,13 @@ fn a_sit_glides_onto_the_seat_over_its_start_up() {
     );
     ask(&mut b, 2, Ask::Sit { thing: chair() }, &mut now).expect("the sit starts");
     let started = now;
-    let mut was = (place(&b), pose(&b).orientation);
+    let mut was = (place(&b), facing_now(&b));
     let mut contact = None;
     let mut facing = None;
     while contact.is_none_or(|c| now < c + 2 * TICK) {
         now += TICK;
         b.step(now);
-        let here = (place(&b), pose(&b).orientation);
+        let here = (place(&b), facing_now(&b));
         let d = dist(was.0, here.0);
         println!(
             "sit t+{} ms: {:?} moved {d} µm",
@@ -339,10 +356,15 @@ fn a_sit_glides_onto_the_seat_over_its_start_up() {
         was = here;
         assert!(now < started + 2_000_000, "never in the chair");
     }
-    assert_eq!(
-        facing,
-        Some(Quat::IDENTITY),
-        "facing the way the seat faces"
+    assert!(
+        facing.is_some_and(faces_out),
+        "facing the way the seat faces, its +z: {facing:?}"
+    );
+    // Seated, it faces that way still: the facing the page draws the body with at contact.
+    let seated = b.runner.controller.input(body()).expect("the body").facing;
+    assert!(
+        faces_out(seated),
+        "seated facing the seat's way: {seated:?}"
     );
     let contact = contact.unwrap();
     assert!(
@@ -391,10 +413,10 @@ fn a_rise_glides_off_the_seat_and_stands_facing_the_seats_way() {
             landed = Some(now);
         }
         if let Some(l) = landed {
-            assert_eq!(
-                pose(&b).orientation,
-                Quat::IDENTITY,
-                "facing the seat's way at {now}"
+            assert!(
+                faces_out(pose(&b).orientation),
+                "facing the seat's way, its +z, at {now}: {:?}",
+                pose(&b).orientation
             );
             if now >= l + 10 * TICK {
                 break;

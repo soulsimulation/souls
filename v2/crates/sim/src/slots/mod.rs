@@ -494,6 +494,21 @@ impl PlaceAt {
             })?;
         Ok(Vec3::new(self.point.x + d.x, 0, self.point.z + d.z))
     }
+
+    /// The facing of a body that sits in this place, or stands up from it: the way the seat faces, its +z turned by
+    /// [`PlaceAt::facing`] (its out, toward its stand point: [`rise_point`]), as a body faces, its +x turned on the
+    /// level ([`crate::controller::facing_toward`]). Not the seat's own turn, which would face the body along the
+    /// seat's +x, a quarter turn off.
+    pub fn sat_facing(&self) -> R<Quat> {
+        let out = self
+            .facing
+            .rotate(Vec3::new(0, 0, 1_000_000))
+            .map_err(|e| Refusal {
+                name: e.name(),
+                detail: "a slot's facing".into(),
+            })?;
+        crate::activity::carry::yaw_toward([out.x, out.z])
+    }
 }
 
 /// One request of a tick: `body` asks to take the seat of `thing` in `slot` by move `mv`, to be held there in
@@ -1221,7 +1236,7 @@ impl Slots {
         if r.stance == Stance::Sit
             && let Some(d) = moves.driver(instance)
         {
-            c.set(r.body, d, Part::Facing(at.facing))?;
+            c.set(r.body, d, Part::Facing(at.sat_facing()?))?;
         }
         let from = self.glide_on(c, moves, floors, at, spot, r.body, instance, now);
         let key = (r.thing, slot, spot);
@@ -1725,7 +1740,7 @@ impl Slots {
             .and_then(|k| self.held.get(k))
             .is_some_and(|h| h.stance == Stance::Sit);
         if sat {
-            c.set(body, driver, Part::Facing(at.facing))?;
+            c.set(body, driver, Part::Facing(at.sat_facing()?))?;
         }
         Ok(())
     }

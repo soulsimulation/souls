@@ -483,7 +483,7 @@ struct Waiting {
 /// the tree), the point in its parent's frame; a body standing in another frame has it carried over through the tree.
 /// None for a body in a slot, a node gone, or nothing to turn to. A walk right before a `sit` (not a `lie`, not a
 /// standing slot) into a slot of the thing it walked to ends with the body's back to the seat (P4d D4): the way the
-/// seat faces ([`crate::slots::PlaceAt::facing`]), whatever its stand point says.
+/// seat faces ([`crate::slots::PlaceAt::sat_facing`]), whatever its stand point says.
 fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica::pose::Quat> {
     let Some(Step::WalkTo { at, on, face, .. }) = fr.runner.step() else {
         return None;
@@ -504,7 +504,7 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
             .as_ref()
             .and_then(|p| p.slots.place_in(place.unwrap_or(fr.node), *slot))
     {
-        return Some(place_at.facing);
+        return place_at.sat_facing().ok();
     }
     let node = on.unwrap_or(fr.node);
     let (parent, origin) = match w.geometry.read(node) {
