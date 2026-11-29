@@ -248,7 +248,10 @@ share one concurrency group, `ci-main`, and a newer push cancels an older one st
 quickly only the newest main commit is tested. The full battery, every leg, runs once a day on main: the scheduled run
 at 06:23 UTC (`schedule` in `ci.yml`), in its own group, `ci-daily`, which nothing cancels. A manual run
 (`gh workflow run ci.yml --ref main`) is full scope too. Main's CI blocks nothing: the merge queue doesn't read it. A
-red daily run gets a same-day fix lane. Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
+red daily run gets a same-day fix lane: a red full run (daily, or manual with no `pr`) posts one comment on the open
+issue titled "Nightly battery", naming each failed job and the tests that failed in it (`nightly-report` in `ci.yml`,
+`.github/scripts/nightly-report.mjs`). GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
+28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
 then a push, then a merge group. A candidate with only a light run there leaves the heavy steps to the remote gate,
@@ -272,7 +275,9 @@ on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that
 restores it; `v2-rust` saves it on a miss); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
 and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
 worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
-worldd's tests came within minutes of the 45-minute limit); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
+worldd's tests came within minutes of the 45-minute limit). A test over about 5 minutes is
+`#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
+on `v2-worldd-edit`): since 29 Nov a3 and a4, the bay builds, about 6 and 15 to 23 minutes; `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
 wait on an open fix run under a named `PENDING #<issue>` marker: printed while they fail, and failing the run once
