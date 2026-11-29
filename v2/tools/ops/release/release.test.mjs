@@ -115,7 +115,7 @@ test('move: the directory and the origin go on the release once, after the world
   exe(join(bins, 'gatewayd'), 'exit 0');
   exe(join(bins, 'directoryd'), '# the release\'s directoryd');
   exe(join(bins, 'deploy'), 'echo "deploy $1" >> "$LOG"');
-  exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"');
+  exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"; echo "$*" >> "$LOG.gateways"');
   exe(join(bins, 'world-aside'), 'exit 0');
   exe(join(bins, 'assets-check'), 'exit 0');
   exe(join(bins, 'store-copy'), 'exit 0');
@@ -145,7 +145,11 @@ test('move: the directory and the origin go on the release once, after the world
     writeFileSync(join(units, 'souls-directory.service'), '# the previous unit\n');
     writeFileSync(join(units, 'souls-origin.service'), readFileSync(join(unitsDir, 'souls-origin.service')));
     writeFileSync(join(etc, 'directory.args'), 'DIRECTORYD_ARGS=--listen 127.0.0.1:7999 --store /nowhere\n');
-    exe(join(shim, 'systemctl'), 'echo "systemctl $*" >> "$LOG"');
+    // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
+    exe(join(shim, 'systemctl'), [
+      'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled; exit 0 ;; esac',
+      'echo "systemctl $*" >> "$LOG"',
+    ].join('\n'));
     exe(join(shim, 'curl'), [
       'for a in "$@"; do url=$a; done',
       'echo "curl $url" >> "$LOG"',
@@ -185,6 +189,17 @@ test('move: the directory and the origin go on the release once, after the world
   const before = ok.lines().length;
   assert.equal(run(['move', sha], ok.env).status, 0);
   assert.equal(ok.lines().slice(before).filter((l) => l.startsWith('systemctl')).length, 0);
+
+  // A world whose worldd unit is disabled was stopped on purpose (29 Nov): the move leaves it stopped. It is not
+  // deployed (a deploy restarts the world), its gateway is not upgraded, and the move still ends moved.
+  const off = machine('off');
+  off.env.DISABLED = `worldd@${off.worlds[1]}`;
+  const skipped = run(['move', sha], off.env);
+  assert.equal(skipped.status, 0, skipped.stdout + skipped.stderr);
+  assert.deepEqual(off.lines().filter((l) => l.startsWith('deploy')), [`deploy ${off.worlds[0]}`]);
+  assert.doesNotMatch(read(`${off.env.LOG}.gateways`), new RegExp(off.worlds[1]));
+  assert.match(skipped.stdout, new RegExp(`move: ${off.worlds[1]} stays stopped: worldd@${off.worlds[1]} is disabled`));
+  assert.match(skipped.stdout, /is live on 1 worlds/);
 
   // An unhealthy directory: its previous program and unit go back, it is restarted on them, and the release stops
   // before the origin.

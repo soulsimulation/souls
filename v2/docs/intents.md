@@ -118,7 +118,15 @@ kind's `proposal_lasts`, unchanged), or started, when the joiner's role claims a
 not joined while its load is lifted (`carry-lifted`). A join at a full role is refused `role-taken` naming who holds
 it and the free places (`free: mars:back, mars:side (4)`), one at a full activity `activity-full`. A joiner stands within its
 role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
-refused `together.too-far`. A lapsed proposal is gone and is proposed again.
+refused `together.too-far`; one resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
+the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
+
+While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
+whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done
+(a lift, a take, a put, a set-down, a goal, a walk while the crew walks) is answered `souls:already-done`. `carry:goal`
+(target the crew; 1 the bay, 2 the slot's number), from the crew's first member only, sets the crew node's field 148 to
+`[bay, slot]`, refused for a filled slot or one that does not admit the load, and `[]` once a part is seated there or
+the load is set down.
 
 ## Versions and the checker
 

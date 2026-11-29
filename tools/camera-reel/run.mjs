@@ -109,11 +109,15 @@ async function setupStep(step, ctx, poll = true) {
   const seat = ctx.seats[step.who];
   let words = substitute(step.cmd, ctx);
   let { answer, state } = await toEnd(seat, words, { ...ctx, poll });
+  // a ride away from its stop (`boarding-frame-away`) is asked again every 10 s until it is back or setup runs out
+  while (state === 'refused' && /boarding-frame-away/.test(answer?.code ?? answer?.reason ?? '') && Date.now() < ctx.until - 10_000) { await sleep(10_000); ({ answer, state } = await toEnd(seat, words, { ...ctx, poll })); }
   const code = answer?.code ?? answer?.reason ?? '';
   if (state === 'refused' && /no-ground-there/.test(code) && words[1]?.startsWith('walk:')) {
     const m = nearestWalk(answer);
     if (m) { words = [...words]; words[1] = `walk:${m[1]},${m[2]}`; ({ answer, state } = await toEnd(seat, words, ctx)); }
   }
+  // a walk that ends a step short of its point (`walk.stopped-short`) is sent once more, as its refusal says
+  if (state === 'refused' && /stopped-short/.test(code)) ({ answer, state } = await toEnd(seat, words, ctx));
   if (state === 'timeout') failStage(`setup ran past setup_max_s at ${step.who}: ${step.cmd.join(' ')}`);
   if (state === 'refused') failStage(`setup refused at ${step.who}: ${step.cmd.join(' ')} → ${code || JSON.stringify(answer).slice(0, 200)}`);
   for (const [v, key] of Object.entries(step.capture ?? {})) {

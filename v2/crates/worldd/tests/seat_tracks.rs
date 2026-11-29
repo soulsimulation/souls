@@ -102,6 +102,18 @@ fn town() -> (Town, Id) {
 /// A world as a start builds it (K18c): the body added where `placed` last had it (else at [`start`]), the chair
 /// added, and the body seated again when `placed` had it in the chair's slot.
 fn world(placed: &Placed, at: i64) -> Result<Bodies, Refusal> {
+    world_of(placed, at, start(), &[], false)
+}
+
+/// [`world`] with the body first placed at `first`, the bodies `others` standing where each is given (P4e), and with
+/// `bench`, the two-seat bench ([`bench`]).
+fn world_of(
+    placed: &Placed,
+    at: i64,
+    first: Vec3,
+    others: &[(Id, Vec3)],
+    bench: bool,
+) -> Result<Bodies, Refusal> {
     let (town, ground) = town();
     let frame = Frame {
         node: ground,
@@ -110,18 +122,42 @@ fn world(placed: &Placed, at: i64) -> Result<Bodies, Refusal> {
     // Facing west (-x, a half turn from +x), a quarter turn from the way the chair faces (+z), so a turn to the seat's
     // way is seen.
     let west = Quat::from_yaw_mdeg(180_000).expect("a turn");
-    let first = town.surfaces[&ground].place(body(), frame, start(), west)?;
+    let first = town.surfaces[&ground].place(body(), frame, first, west)?;
+    // The others face +z, the chair's way, as they stood when these tests were written.
+    let others_facing = Quat::from_yaw_mdeg(-90_000).expect("a turn");
+    let mut more = Vec::new();
+    for &(id, p) in others {
+        more.push(town.surfaces[&ground].place(id, frame, p, others_facing)?);
+    }
     let mut b = Bodies::new(town, TICK)?;
     b.add_body_at(humanoid(), first, placed)?;
+    for m in more {
+        b.add_body_at(humanoid(), m, &Placed::new())?;
+    }
     let place = Place::from_value(&decode(&fixture_bytes(CHAIR)?).unwrap().value)?;
     b.add_place(PlaceAt {
         thing: chair(),
-        place,
+        place: place.clone(),
         point: seat(),
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
     })?;
+    if bench {
+        for (slot, point) in [(1, bench_seat(1)), (2, bench_seat(2))] {
+            b.add_place(PlaceAt {
+                thing: self::bench(),
+                place: Place {
+                    slot,
+                    ..place.clone()
+                },
+                point,
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+            })?;
+        }
+    }
     let refused = b.seat_placed(placed, at);
     assert!(refused.is_empty(), "seated again: {refused:?}");
     b.begin(at);
@@ -172,9 +208,14 @@ fn dist(a: (i64, i64), b: (i64, i64)) -> i64 {
 /// Asks `ask` as intent `n` at `now`. A sit or rise waits for its reach from the planner (K18b) and comes back from a
 /// later call, so the world is stepped a tick at a time until it does; `now` is left at the tick it started.
 fn ask(b: &mut Bodies, n: u64, ask: Ask, now: &mut i64) -> Result<(), Refusal> {
+    ask_by(b, body(), n, ask, now)
+}
+
+/// [`ask`] by body `who`.
+fn ask_by(b: &mut Bodies, who: Id, n: u64, ask: Ask, now: &mut i64) -> Result<(), Refusal> {
     let asked = Asked {
-        body: body(),
-        actor: Actor::Soul(body()),
+        body: who,
+        actor: Actor::Soul(who),
         ask,
         fallbacks: Vec::new(),
     };
@@ -582,5 +623,291 @@ fn restarts_and_walks(what: &str, placed: &Placed, at: i64) {
         until_ended(&mut r, 9, &mut now),
         Ok(()),
         "{what}: the walk ends done"
+    );
+}
+
+/// P4e: a second body.
+fn other() -> Id {
+    id(3)
+}
+
+/// P4e: a bench of two seats, 600 mm apart, each as the chair's (450 mm up, its stand point 300 mm in front).
+fn bench() -> Id {
+    id(4)
+}
+
+/// The bench's seat `slot`: 3 m north of the chair, 300 mm either side of the chair's line.
+fn bench_seat(slot: u64) -> Vec3 {
+    let x = if slot == 1 { -300_000 } else { 300_000 };
+    Vec3::new(seat().x + x, seat().y, seat().z + 3_000_000)
+}
+
+/// A body's place on the floor's axes, x and z.
+fn place_of(b: &Bodies, who: Id) -> (i64, i64) {
+    let p = b.runner.controller.body(who).expect("the body").pose;
+    (p.position.x, p.position.z)
+}
+
+/// The distance, x and z, from `q` to the segment from `a` to `b`.
+fn to_segment(q: (i64, i64), a: (i64, i64), b: (i64, i64)) -> i64 {
+    let (ux, uz) = (i128::from(b.0 - a.0), i128::from(b.1 - a.1));
+    let (wx, wz) = (i128::from(q.0 - a.0), i128::from(q.1 - a.1));
+    let len2 = ux * ux + uz * uz;
+    let t = (wx * ux + wz * uz).clamp(0, len2);
+    let (ex, ez) = (wx - ux * t / len2, wz - uz * t / len2);
+    (ex * ex + ez * ez).isqrt() as i64
+}
+
+/// P4e R1: a body standing still 200 mm in front of the chair's seat, between it and the first body at the stand
+/// point, refuses the first's sit `place-way-taken`, naming it; the seat stays free and the first does not move. Once
+/// the second has walked 1 m away the same sit is accepted and seats it. Before: seated through the second.
+#[test]
+fn a_sit_through_a_body_standing_in_the_way_is_refused_by_name() {
+    let between = Vec3::new(seat().x, 0, seat().z + 200_000);
+    let mut b =
+        world_of(&Placed::new(), 0, stand(), &[(other(), between)], false).expect("the world");
+    let mut now = 4 * TICK;
+    b.step(now);
+    let was = place(&b);
+    let r = ask(&mut b, 1, Ask::Sit { thing: chair() }, &mut now).expect_err("refused");
+    println!("refused: {r}");
+    assert_eq!(r.name, "place-way-taken");
+    assert!(
+        r.detail.contains(&replica::world_model::show(other())),
+        "names the body in the way: {}",
+        r.detail
+    );
+    for _ in 0..10 {
+        now += TICK;
+        b.step(now);
+    }
+    assert_eq!(b.slots.holder(chair()), None, "the seat free");
+    assert_eq!(place(&b), was, "the first has not moved");
+    let away = Ask::Walk {
+        node: pose(&b).frame.node,
+        point: Some(Vec3::new(seat().x + 1_000_000, 0, seat().z + 200_000)),
+        gait: None,
+    };
+    ask_by(&mut b, other(), 2, away, &mut now).expect("the walk away starts");
+    assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()), "walked away");
+    ask(&mut b, 3, Ask::Sit { thing: chair() }, &mut now).expect("the same sit is accepted");
+    assert_eq!(until_ended(&mut b, 3, &mut now), Ok(()), "seated");
+    assert!(in_chair(&b));
+}
+
+/// Main's decision (28 Nov): a body walking across the sit's way holds the sit in place, unanswered, and the sit
+/// starts once the walker is clear of the line by `LANDING_ROOM`, then seats the body. The walker passes 100 mm behind
+/// the seat's point, along x.
+#[test]
+fn a_sit_waits_while_a_body_walks_across_its_way_then_seats() {
+    let room = sim::controller::LANDING_ROOM;
+    let from = Vec3::new(seat().x - 1_500_000, 0, seat().z - 100_000);
+    let mut b = world_of(&Placed::new(), 0, stand(), &[(other(), from)], false).expect("the world");
+    let mut now = 4 * TICK;
+    b.step(now);
+    let line = ((stand().x, stand().z), (seat().x, seat().z));
+    let across = Ask::Walk {
+        node: pose(&b).frame.node,
+        point: Some(Vec3::new(seat().x + 1_500_000, 0, seat().z - 100_000)),
+        gait: None,
+    };
+    ask_by(&mut b, other(), 1, across, &mut now).expect("the walk starts");
+    // Step until the walker is in the way.
+    while to_segment(place_of(&b, other()), line.0, line.1) >= room {
+        now += TICK;
+        b.step(now);
+        assert!(now < 20_000_000, "never in the way");
+    }
+    let asked = now;
+    println!(
+        "asked at {} ms with the walker {} µm from the line",
+        asked / 1000,
+        to_segment(place_of(&b, other()), line.0, line.1)
+    );
+    ask(&mut b, 2, Ask::Sit { thing: chair() }, &mut now).expect("the sit starts");
+    let gap = to_segment(place_of(&b, other()), line.0, line.1);
+    println!(
+        "started {} ms after it was asked, the walker {gap} µm from the line",
+        (now - asked) / 1000
+    );
+    assert!(gap >= room, "started only once the way was clear: {gap} µm");
+    assert!(now - asked > 2 * TICK, "it waited");
+    assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()), "seated");
+    assert!(in_chair(&b));
+}
+
+/// P4e R2: a body seated, a second standing on its stand point (a walk there is refused `spot-none-near` while the
+/// seat is held, so the world is restarted from the seated one's checkpoint with the second placed there); the first
+/// rises. It climbs out (handed onto the floor at the seat's point and carried in a straight line), lands at least
+/// `LANDING_ROOM` from the second, and from the hand-out on no tick brings the two centres nearer than they were at the
+/// hand-out. Before: it landed on the stand point, on the second.
+#[test]
+fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
+    let room = sim::controller::LANDING_ROOM;
+    let (sat, at) = seated();
+    let placed = sat.placed();
+    let mut b = world_of(&placed, at, start(), &[(other(), stand())], false).expect("the world");
+    let mut now = at + TICK;
+    b.step(now);
+    assert!(in_chair(&b), "seated again");
+    let there = place_of(&b, other());
+    println!(
+        "the second stands at {there:?}, the stand point {:?}",
+        (stand().x, stand().z)
+    );
+    assert!(
+        dist(there, (stand().x, stand().z)) < 10_000,
+        "at the stand point"
+    );
+    ask(&mut b, 4, Ask::Rise, &mut now).expect("the rise starts");
+    while in_chair(&b) {
+        now += TICK;
+        b.step(now);
+        assert!(now < 60_000_000, "never out of the chair");
+    }
+    let handed = place(&b);
+    let at_hand_out = dist(handed, place_of(&b, other()));
+    println!("handed out at {handed:?}, {at_hand_out} µm from the second");
+    // Handed onto the floor at the seat's point, and carried from there: by the tick it is seen out of the chair, at
+    // most one tick's walk along its line (the path below starts at the seat's point).
+    let tick_walk = sim::gaits::WALK.speed * TICK / 1_000_000 + 1_000;
+    assert!(
+        dist(handed, (seat().x, seat().z)) <= tick_walk,
+        "handed onto the floor at the seat's point, carried at most a tick: {handed:?}"
+    );
+    let mut path = vec![(seat().x, seat().z), handed];
+    let mut landed = None;
+    for _ in 0..200 {
+        now += TICK;
+        b.step(now);
+        let here = place(&b);
+        let d = dist(here, place_of(&b, other()));
+        assert!(
+            d >= at_hand_out,
+            "{d} µm at {now}, nearer than {at_hand_out} at the hand-out"
+        );
+        path.push(here);
+        if landed.is_none() && !b.runner.controller.carried(body()) {
+            landed = Some(here);
+        }
+        if landed.is_some() && path.len() > 20 {
+            break;
+        }
+    }
+    let to = landed.expect("landed");
+    let d = dist(to, place_of(&b, other()));
+    println!("landed at {to:?}, {d} µm from the second; path {path:?}");
+    assert!(d >= room, "landed {d} µm from the second");
+    assert_ne!(to, (stand().x, stand().z), "not on the stand point");
+    // A straight line from the seat's point: every point of the path on the line to the landing, within 1 mm.
+    for p in &path {
+        assert!(
+            to_segment(*p, (seat().x, seat().z), to) <= 1_000,
+            "{p:?} off the line to {to:?}"
+        );
+    }
+}
+
+/// P4e R1, no false refusal: two bodies at the bench's two stand points, 600 mm apart, sit at once: both accepted and
+/// both seated, each in its own seat.
+#[test]
+fn two_bodies_sit_at_once_on_a_two_seat_bench_from_its_stand_points() {
+    let stand_of = |slot| {
+        let s = bench_seat(slot);
+        Vec3::new(s.x, 0, s.z + STAND)
+    };
+    let mut b = world_of(
+        &Placed::new(),
+        0,
+        stand_of(1),
+        &[(other(), stand_of(2))],
+        true,
+    )
+    .expect("the world");
+    let mut now = 4 * TICK;
+    b.step(now);
+    let sit = |who: Id, n: u64| {
+        (
+            id(100 + n),
+            Asked {
+                body: who,
+                actor: Actor::Soul(who),
+                ask: Ask::Sit { thing: bench() },
+                fallbacks: Vec::new(),
+            },
+        )
+    };
+    let mut got = b.start(vec![sit(body(), 1), sit(other(), 2)]);
+    for _ in 0..100 {
+        if got.len() == 2 {
+            break;
+        }
+        now += TICK;
+        b.step(now);
+        got.extend(b.start(Vec::new()));
+    }
+    println!("answers: {got:?}");
+    assert_eq!(got.len(), 2, "both answered");
+    assert!(got.iter().all(|(_, r)| r.is_ok()), "both accepted: {got:?}");
+    let mut ended = BTreeMap::new();
+    while ended.len() < 2 {
+        now += TICK;
+        ended.extend(b.step(now));
+        assert!(now < 30_000_000, "never seated: {ended:?}");
+    }
+    assert!(ended.values().all(Result::is_ok), "both seated: {ended:?}");
+    for who in [body(), other()] {
+        let p = b.runner.controller.body(who).expect("a body").pose;
+        assert!(
+            p.support == Support::Slot && p.frame.node == bench(),
+            "{who:?} on the bench: {p:?}"
+        );
+    }
+}
+
+/// Main's decision (28 Nov), R2: a body walking across the stand point holds the rise in place, seated and
+/// unanswered; it starts once the walker is clear of the stand point by `LANDING_ROOM`, and the body steps off onto
+/// the stand point (no climb out). The walker crosses 100 mm in front of the stand point, along x (at 20 mm it would
+/// pass the seated body, facing the seat's way, nearer than a walk keeps two bodies, and goes round behind the chair).
+#[test]
+fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
+    let room = sim::controller::LANDING_ROOM;
+    let (sat, at) = seated();
+    let placed = sat.placed();
+    let from = Vec3::new(seat().x - 1_500_000, 0, stand().z + 100_000);
+    let mut b = world_of(&placed, at, start(), &[(other(), from)], false).expect("the world");
+    let mut now = at + TICK;
+    b.step(now);
+    assert!(in_chair(&b), "seated again");
+    let across = Ask::Walk {
+        node: b.runner.controller.body(other()).unwrap().pose.frame.node,
+        point: Some(Vec3::new(seat().x + 1_500_000, 0, stand().z + 100_000)),
+        gait: None,
+    };
+    ask_by(&mut b, other(), 1, across, &mut now).expect("the walk starts");
+    let near = |b: &Bodies| dist(place_of(b, other()), (stand().x, stand().z));
+    while near(&b) >= room {
+        now += TICK;
+        b.step(now);
+        assert!(now < at + 20_000_000, "never at the stand point");
+    }
+    let asked = now;
+    ask(&mut b, 2, Ask::Rise, &mut now).expect("the rise starts");
+    let gap = near(&b);
+    println!(
+        "rise started {} ms after it was asked, the walker {gap} µm from the stand point",
+        (now - asked) / 1000
+    );
+    assert!(gap >= room, "started only once the stand point was clear");
+    assert!(now - asked > 2 * TICK, "it waited");
+    assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()), "stood up");
+    for _ in 0..20 {
+        now += TICK;
+        b.step(now);
+    }
+    assert_eq!(
+        place(&b),
+        (stand().x, stand().z),
+        "stepped off onto the stand point"
     );
 }

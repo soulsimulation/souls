@@ -255,7 +255,15 @@ stage() {
   verify "$sha"
 }
 
-worlds() { find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
+every_world() { find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
+# A world whose worldd unit is disabled was stopped on purpose, its data kept (29 Nov: five test worlds, Gene's
+# choice). A release leaves it stopped: it is not deployed (which restarts), its gateway is not upgraded, and it is not
+# a world the release must move.
+stopped() { [ "$(systemctl is-enabled "worldd@$1.service" 2> /dev/null)" = disabled ]; }
+worlds() {
+  local w
+  for w in $(every_world); do stopped "$w" || echo "$w"; done
+}
 # The directory's store for deploy's pins: the one worldd@'s launcher reads (#1960 B6). The install's drop-in gives
 # worldd@ the secrets file after the unit's directory.env, so its store settings (only those) come from there and win,
 # as systemd reads them (0.133 ST2: the store is set in secrets.env only).
@@ -488,6 +496,7 @@ move() {
   worldd=$(artifact "$rel/manifest.json" worldd) gw=$(artifact "$rel/manifest.json" gatewayd)
   page=$(artifact "$rel/manifest.json" page.tar) client=$(artifact "$rel/manifest.json" client.tar)
   all=$(worlds)
+  for w in $(every_world); do ! stopped "$w" || echo "move: $w stays stopped: worldd@$w is disabled"; done
   [ -n "$all" ] || refuse "release.no-worlds: nothing under $WORLDS_ROOT/worlds"
   # @eden: Eden's world (the cut-over's, $ETC/cutover.env), the canary of a release that reseeded it (0.133 R13)
   if [ "$canary" = @eden ]; then
@@ -538,7 +547,7 @@ move() {
   if [ -f "$rel/moved/gateway" ]; then
     echo "move: the gateway already moved by this release"
     for w in $changed; do
-      case $w in key | directory) ;; *) echo "move: souls-gateway@$w restarts for its mailbox"; systemctl restart "souls-gateway@$w" || true ;; esac
+      case $w in key | directory) ;; *) stopped "$w" || { echo "move: souls-gateway@$w restarts for its mailbox"; systemctl restart "souls-gateway@$w" || true; } ;; esac
     done
   else
     echo "move: gateway-upgrade to ${gw:0:16}…"

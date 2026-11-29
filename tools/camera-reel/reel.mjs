@@ -82,7 +82,7 @@ export function receiptState(reply) {
 /** The catalogue's things that match `spec` among `find` rows: the exact name, not a body, and with `in`, inside it. */
 export function matchThing(rows, spec) {
   return (rows ?? []).filter((r) => r.name === spec.name && !String(r.kind ?? '').startsWith('souls:body')
-    && (!spec.in || String(r.in ?? '').split(', ').includes(spec.in)));
+    && (!spec.in || String(r.in ?? '').split(', ').includes(spec.in)) && (!spec.kind || r.kind === spec.kind));
 }
 
 // ---- Tick alignment -----------------------------------------------------------------------------------------------

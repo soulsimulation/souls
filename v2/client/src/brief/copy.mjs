@@ -229,7 +229,7 @@ export const plainKind = (k) => String(k).replace(/@.*$/, '');
 /** A bay's field (sim `structure::F_WAITS`, #5374): what each of its empty slots waits on. */
 export const F_WAITS = 147;
 /** A crew activity's field (#5373, T3 of #5269): its goal, `[bay id, slot number]`. */
-export const F_GOAL = 7;
+export const F_GOAL = 148;
 /** A node's Soul Actions entry field (import-eden `F_ENTRY`): the entry its world's map names for its kind. */
 export const F_ENTRY = 27;
 /** The kind name a node's entry goes by: the entry its fields name (`F_ENTRY`: a Mars chair borrows `eden:chair`), else its own kind's. */
