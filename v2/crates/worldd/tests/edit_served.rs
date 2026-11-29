@@ -11280,7 +11280,11 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
                 ev.name.as_str() == "souls:hold-kept"
                     && ev.fields.get(&3)
                         == Some(&Value::Text(Name::new("souls:member-gone").unwrap()))
-                    && ev.fields.get(&4).and_then(|v| read_id(v).ok()) == Some(soul)
+                    && ev
+                        .fields
+                        .get(&4)
+                        .and_then(|v| replica::effects::read_id(v).ok())
+                        == Some(soul)
             })
     };
     let wait = |what: &str, done: &dyn Fn() -> bool| {
@@ -11302,7 +11306,7 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
         .flat_map(|p| p.effects.iter())
         .flat_map(|e| e.events.iter().flatten())
         .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
-        .filter_map(|ev| read_id(&ev.fields[&3]).ok())
+        .filter_map(|ev| replica::effects::read_id(&ev.fields[&3]).ok())
         .collect();
     assert_eq!(gone, vec![w.souls[0]], "the crew is told Soul 1 is gone");
     println!("t8.4: Soul 1 out of the crew, frame A held on by Soul 2 and the kept share");

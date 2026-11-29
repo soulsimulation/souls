@@ -3301,7 +3301,7 @@ impl Engine {
             let mut kept = false;
             if left.as_ref().is_err_and(|r| r.name == "support.holders") {
                 // Its share of the hold stays on the crew's node, so the rest hold the part as B18 had it.
-                let share = kept_of(&tree, activity) + 1;
+                let share = kept_of(tree, activity) + 1;
                 let saved = (
                     tree.frozen(),
                     self.activities.stream.len(),
