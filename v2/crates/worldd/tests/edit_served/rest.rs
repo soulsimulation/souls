@@ -330,10 +330,13 @@ fn conjured_parts_rest_as_their_kind_says() {
             "a carrier walks to its end of the frame: {end:?}"
         );
     }
+    let stood = body_at(&c.w, body_of(&c.w, c.w.souls[0]));
+    println!("the front carrier stands at {stood:?}");
+    // The sheet's west edge 4 mm beyond the frame's east end, the Soul 115 mm inside it.
     let got = c.edit(vec![c.on_ground(
         1,
         PARTS[4],
-        Vec3::new(fx + 1_338_000, 0, fz - 600_000),
+        Vec3::new(fx + 2_138_000, 0, fz),
         Quat::IDENTITY,
     )]);
     println!("a sheet conjured where a Soul stands: {got:?}");

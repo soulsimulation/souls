@@ -72,6 +72,13 @@
 //   place <kind> --in <id> --at x,y,z --row <n> --gap <m> [--along x|z]   a row of n, centred on --at (R8a)
 //   place <kind> --in <id> --at x,y,z --grid <C>x<R> --gap <m>[,<m>]      a grid: C along x, R along z; one batch,
 //                                                all or none (at most 64); with --facing n|e|s|w they all face it
+//   a part that stands only seated or held (a frame) placed loose lies flat, front face up, its top along +x; a beam,
+//   a 2x4 and a sheet lie as drawn. As they rest, and a row that clears them (--facing or a yaw turns each as it lies):
+//     mars:rack_upright       lies along x, 2.44 by 1.22 m   --row 4 --along z --gap 1.6
+//     mars:rack_upright_12ft  lies along x, 3.66 by 1.22 m   --row 4 --along z --gap 1.6
+//     mars:deck_beam          lies along z, 0.05 by 2.74 m   --row 4 --gap 0.5
+//     mars:two_by_four        lies along x, 1.83 by 0.04 m   --row 4 --along z --gap 0.3
+//     mars:plywood_sheet      lies along x, 1.83 by 1.22 m   --row 4 --along z --gap 1.5
 //   any edit verb --build <name> --step <name>  a build's step (#3694): one batch the world keeps under that name
 //   souls-god.mjs undo [--build <name>] | redo   the newest edit undone (a whole build, step by step), or redone
 //   souls-god.mjs build start <name> --steps a,b,c [--brief '<words>']   a build session (R8e): until `build done`,
