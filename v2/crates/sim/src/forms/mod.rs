@@ -1158,6 +1158,11 @@ impl Forms {
                 detail: show(body),
             });
         };
+        // A sit held while a body crosses its way (P4e) has no move to finish: it ends `left` now, never seated later.
+        if self.seat_way.contains_key(&run) {
+            self.finish(w, run, name("left"), now);
+            return Ok(());
+        }
         self.wake(w, run, Woke::Leave, now);
         Ok(())
     }

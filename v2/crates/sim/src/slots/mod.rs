@@ -1186,12 +1186,20 @@ impl Slots {
         // A sit whose way is taken is refused (P4e R1): a body standing still on the seat's floor within LANDING_ROOM
         // of the line from where this one stands to its place in the seat. One moving across that line (a walk, a
         // glide or a carry in progress) makes it wait: refused `seat-way-crossing`, which the caller holds and asks
-        // again the next tick (main's decision, 28 Nov). Nothing is reserved and no move starts.
-        match way_taken(c, at, spot, r.body) {
+        // again the next tick (main's decision, 28 Nov). Nothing is reserved and no move starts. A sit the move's own
+        // reach refuses is left to it (`out-of-reach`, below), never held or refused for the way (review of #5409).
+        let beyond = geo
+            .distance(r.body, &r.mv.effector, None, r.thing, &r.mv.contact)
+            .is_some_and(|d| d > r.mv.reach);
+        match (!beyond).then(|| way_taken(c, at, spot, r.body)).flatten() {
             Some((by, false)) => {
                 return refuse(
                     "seat-way-taken",
-                    format!("{}: {} stands in the way", show(r.thing), show(by)),
+                    format!(
+                        "{}: {} stands in the way; ask again once it has moved, or ask it to move",
+                        show(r.thing),
+                        show(by)
+                    ),
                 );
             }
             Some((by, true)) => {

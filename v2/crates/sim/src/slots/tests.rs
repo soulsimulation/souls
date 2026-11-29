@@ -1604,7 +1604,13 @@ fn e16_a_slot_of_two_holds_two_bodies_each_at_its_own_place() {
         "only b0's place"
     );
     assert_eq!(at(&w, b[1]), other, "b1 never moved");
-    // b0, standing at the stand point, is in the way of any sit into the slot's point (P4e R1): it leaves.
+    // b0, stood up at the stand point, is in the way of any sit into the slot's point (P4e R1): refused by name until
+    // it has gone.
+    stepped_off(&mut w, b[0], 2_000_000);
+    let out = w.sit(&[2], &sit);
+    let r = out[0].1.as_ref().expect_err("b0 in the way");
+    assert_eq!(r.name, "seat-way-taken");
+    assert!(r.detail.contains(&show(b[0])), "names b0: {r}");
     assert!(w.c.remove(b[0]), "b0 leaves");
     w.bodies.remove(0);
     let out = w.sit(&[1], &sit);
@@ -2026,4 +2032,28 @@ fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
     step_until_landed(&mut w, b, contact + 1);
     let p = w.c.body(b).unwrap().pose.position;
     assert!(apart(p) >= crate::controller::LANDING_ROOM, "landed clear");
+}
+
+/// Review of #5409: a sit beyond the move's reach is refused `out-of-reach` by the move, as before, whoever stands on
+/// its long line to the seat; the way is judged only for a sit that would otherwise start.
+#[test]
+fn p4e_a_sit_out_of_reach_is_refused_out_of_reach_not_for_its_way() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    for z in [3_000_000, 1_500_000] {
+        let id = w.mint.mint().expect("id");
+        let placed = w.floors[&fixture(1)]
+            .place(id, frame, Vec3::new(0, 0, z), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+    }
+    let out = w.sit(&[2], &sit);
+    let r = out[0].1.as_ref().expect_err("refused");
+    assert_eq!(r.name, "out-of-reach", "{r}");
+    assert_eq!(w.slots.holder(w.chair), None);
 }
