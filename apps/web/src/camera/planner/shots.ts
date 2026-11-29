@@ -316,7 +316,10 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false, later = 0;
   const room = space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]);
   for (let i = 0; i < TIMES.length; i++) {
-    const at = TIMES[i], k = Math.round(at / STEP) * 3, cx = s.path[k], cz = s.path[k + 2], cy = i === 0 ? s.centre[1] : s.path[k + 1];
+    // (a subject that goes nowhere will not be where a straight line has it: past what is known of its future, a
+    // standing camera is judged against the middle of where it has been)
+    const at = TIMES[i], k = Math.round(at / STEP) * 3, mid = shot.anchor && s.roam && at > s.known ? s.roam : null;
+    const cx = mid ? mid[0] : s.path[k], cz = mid ? mid[2] : s.path[k + 2], cy = i === 0 ? s.centre[1] : s.path[k + 1];
     eyeOf(shot, cx, cy, cz, eye);
     let good = true, v = 0;
     const flat = Math.hypot(eye[0] - cx, eye[2] - cz);
@@ -399,7 +402,7 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   // best, and at an opening a high wide that has a view; a moment later neither does.
   const beside = side > 60 * DEG, lane = ctx.room && beside ? (Math.sin(wrap(bearing - s.front)) > 0 ? ctx.room.right : ctx.room.left) / Math.max(1, ctx.room.length) : 1;
   const plain = s.moving ? (shot.anchor ? (s.roam ? 1 : 0.4) : s.roam ? 0.35 : 0.55 + 0.45 * Math.min(1, lane)) : shot.anchor ? 1 : 0.5;
-  const fits = wide ? (ctx.wide ? ((back ?? 0.6) >= 0.55 ? 1 : 0.5) : 0.2) : close ? (!s.moving && (ctx.beat ?? Infinity) < BEAT ? 1 : 0.2) : plain * (ctx.close ? 0.6 : ctx.wide ? 0.78 : 1);
+  const fits = wide ? (ctx.wide ? ((back ?? 0.6) >= 0.55 ? 1 : 0.5) : 0.2) : close ? (!s.moving && (ctx.beat ?? Infinity) < BEAT ? 1 : 0.2) : plain * (ctx.close || ctx.wide ? 0.6 : 1);
   // the thing in use beside the body; and a destination near ahead is shown from behind the walker (in front or
   // behind, the owner's note: behind when a known destination is near and worth showing)
   let thing: number | null = null, faceW = profile.face, thingW = profile.thing;

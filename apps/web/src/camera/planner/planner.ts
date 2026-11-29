@@ -117,7 +117,7 @@ export class FollowPlanner {
   private types: string[] = [];
   private lastClose = -Infinity; private lastVista = -Infinity; private fromWide = false;
   private readonly seed: number; private side = 0;
-  private arrivingSince: number | null = null;
+  private arrivingSince: number | null = null; private roamSince: number | null = null;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -131,7 +131,7 @@ export class FollowPlanner {
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
-    this.types = []; this.lastClose = this.lastVista = -Infinity; this.fromWide = false; this.side = 0; this.arrivingSince = null;
+    this.types = []; this.lastClose = this.lastVista = -Infinity; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = null;
   }
 
   /** What a decision knows beyond the subject (shots.ts `Scene`). `opening`: the camera is being set down afresh. */
@@ -430,8 +430,9 @@ export class FollowPlanner {
     // time; in the middle of a stretch only a clearly better shot takes over. A close shot, and any slow move, is
     // left to finish.
     // (a destination coming near is a moment too; a subject that goes nowhere turns all the time, and has none)
-    this.arrivingSince = arriving(s) ? this.arrivingSince ?? t : null;
-    const still = !s.moving && s.kind !== 'ride', beat = t - s.beat <= BEAT, came = this.arrivingSince !== null && t - this.arrivingSince <= T.moment;
+    this.arrivingSince = arriving(s) ? this.arrivingSince ?? t : null; this.roamSince = s.roam ? this.roamSince ?? t : null;
+    const still = !s.moving && s.kind !== 'ride', beat = t - s.beat <= BEAT;
+    const came = (this.arrivingSince !== null && t - this.arrivingSince <= T.moment) || (this.roamSince !== null && t - this.roamSince <= T.moment);
     const moment = (!s.roam && t - s.moment <= T.moment) || (still && beat) || came;
     // (the first shot is the best from where the page's camera happened to be: the camera settles from it at once)
     const settling = this.reason === 'start' || this.reason === 'exit';

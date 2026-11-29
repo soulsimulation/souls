@@ -303,7 +303,8 @@ export class Rig {
       if (!fit(Math.min(0, oa, ob), Math.max(0, oa, ob)) && !fit(Math.min(0, oa), Math.max(0, oa))) want = clamp(want, lo - oa, hi - oa);
       return want;
     };
-    const wx = place(f[0], mx, M.slackX * hw, safe.left + M.inside, safe.right - M.inside, hd[0], ft[0]);
+    // (with lead room asked for, the slack across narrows: else the subject rests at the slack's edge, in the middle)
+    const wx = place(f[0], mx, M.slackX * hw * (1 - 0.7 * Math.min(1, Math.abs(across) / M.lead)), safe.left + M.inside, safe.right - M.inside, hd[0], ft[0]);
     const wy = place(f[1], my, M.slackY * hh, safe.bottom + M.inside, safe.top - M.inside, hd[1], ft[1]);
     // the turn of the look that puts the focus there
     const gy = Math.atan(f[0] * tx) - Math.atan(wx * tx), gp = Math.atan(f[1] * ty) - Math.atan(wy * ty);
