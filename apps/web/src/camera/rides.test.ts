@@ -157,6 +157,13 @@ function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; boar
   }
   return out;
 }
+/** The most the camera's distance to its rider changed within 0.3 s with no cut (the reel's jolt is 0.5 m). */
+function jolt(frames: Frame[]): number {
+  const far = (f: Frame) => Math.hypot(f.eye[0] - f.p[0], f.eye[1] - f.p[1] - 1, f.eye[2] - f.p[2]);
+  let most = 0;
+  for (let i = 0; i < frames.length; i++) for (let j = i - 1; j >= 0 && j > i - 18 && !frames[j + 1].cut; j--) most = Math.max(most, Math.abs(far(frames[i]) - far(frames[j])));
+  return most;
+}
 /** The most the camera rose over its rider within any two seconds with no cut in them (the reel's forced climb is 2 m). */
 function climb(frames: Frame[]): number {
   let most = 0;
@@ -256,6 +263,11 @@ test('a ride at rest is framed for its rider: near, from a side that shows the r
   assert.ok(Math.min(...moored.map((f) => size(f))) > 0.25, `near enough to read (${Math.min(...moored.map((f) => size(f))).toFixed(2)})`);
   for (const f of away) assert.ok(Math.hypot(f.eye[0] - f.c[0], f.eye[2] - f.c[2]) > 4 + 0.9, `under way it is framed whole, from outside it, at ${f.t.toFixed(1)} s`);
   assert.ok(climb(frames) < 2, `leaving is no forced climb (${climb(frames).toFixed(2)} m in 2 s)`);
+  // with no cut to be had as the boat leaves (one was made a second before), the camera draws back to the whole
+  // boat gently: by its rider it never opens half a metre in 0.3 s (the reel's jolt)
+  const slow = film({ frames: 30 * 60, facts: boat, rider, course: at, facing: 0, view: { eye: [-14, 4, 12], look: [-2, 1, 0], fov: 45, aspect: 16 / 9 }, spent: 12.5 }).filter((f) => f.t >= 1);
+  assert.ok(!slow.some((f) => f.cut) && Math.hypot(slow.at(-1)!.eye[0] - slow.at(-1)!.c[0], slow.at(-1)!.eye[2] - slow.at(-1)!.c[2]) > 4 + 0.9, 'no cut, and it is framed whole in the end');
+  assert.ok(jolt(slow) < 0.5, `no jolt by the rider (${jolt(slow).toFixed(2)} m in 0.3 s)`);
 });
 
 test('getting on a ride is never a forced climb: a turning carousel is taken up by a cut, or with no cut to be had by a rise no faster than the rig moves', () => {

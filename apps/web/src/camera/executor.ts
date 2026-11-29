@@ -50,6 +50,9 @@ export const MOTION = {
   /** Peak speeds of a move: turning round the subject (rad/s) and along that arc (m/s), in distance, in height,
    *  and to a hold's place (m/s). */
   turn: 38 * DEG, arc: 4, reach: 2, rise: 0.8, slide: 4,
+  /** …and in distance and to a hold's place while the subject is aboard a ride (m/s): by its rider a camera that
+   *  closes or opens half a metre in 0.3 s is the jolt the reel counts, the "juts in and out" of rides. */
+  aboard: 1.2,
   /** Peak accelerations of a move: the same five, a second. */
   turnAccel: 60 * DEG, arcAccel: 4, reachAccel: 3, riseAccel: 1.2, slideAccel: 3,
   /** A slow move (a cut was the answer and none was to be had) takes at most this long. */
@@ -202,16 +205,17 @@ export class Rig {
     const b1 = Math.atan2(to[2] - k[2], to[0] - k[0]), d1 = Math.hypot(to[0] - k[0], to[2] - k[2]), h1 = to[1] - k[1];
     const db = d0 > 1e-3 && d1 > 1e-3 ? wrap(b1 - b0) : 0;
     let T: number, clear = true;
-    // a ride's shots stand at any height (no eye-level band), so on a ride every move keeps the rise limit, a slide to
-    // a standing camera and a slow move too: a slide went 3 m up in 2 s to a carousel's high view, a forced climb
-    const up = s.kind === 'ride' ? needs(to[1] - e[1], M.rise, M.riseAccel) : 0;
+    // a ride's shots stand at any height (no eye-level band), so aboard a ride every move keeps the rise limit, a slide
+    // to a standing camera and a slow move too (a slide went 3 m up in 2 s to a carousel's high view, a forced climb);
+    // and it comes nearer or draws back gently, however long that takes
+    const aboard = s.kind === 'ride' || !!s.rider, up = aboard ? needs(to[1] - e[1], M.rise, M.riseAccel) : 0;
     if (shot.anchor) {
       const far = Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]);
-      T = Math.max(up, needs(far, M.slide, M.slideAccel));
+      T = Math.max(up, needs(far, aboard ? M.aboard : M.slide, M.slideAccel));
       clear = space.sight(e[0], e[1], e[2], to[0], to[1], to[2]) !== 1 && space.clearance((e[0] + to[0]) / 2, (e[1] + to[1]) / 2, (e[2] + to[2]) / 2, 1) >= ROOM;
     } else {
       const mid = Math.max(1, (d0 + d1) / 2);
-      T = Math.max(needs(db, Math.min(M.turn, M.arc / mid), Math.min(M.turnAccel, M.arcAccel / mid)), needs(d1 - d0, M.reach, M.reachAccel), needs(h1 - h0, M.rise, M.riseAccel));
+      T = Math.max(needs(db, Math.min(M.turn, M.arc / mid), Math.min(M.turnAccel, M.arcAccel / mid)), needs(d1 - d0, aboard ? M.aboard : M.reach, M.reachAccel), needs(h1 - h0, M.rise, M.riseAccel));
       // the way: the arc the blend rides, at four places, each with room and in sight of the one before
       let px = e[0], py = e[1], pz = e[2];
       for (let i = 1; i <= 4 && clear; i++) {
@@ -226,7 +230,7 @@ export class Rig {
     // the way is not clear on the map and the limiter has no cut to give: a cut all the same, once the spacing allows
     // (C12: the slow move went through buildings in Eden's streets)
     if (!clear && this.running && this.cuts.urgent(t)) { this.cut(t, shot, s); return 'cut'; }
-    this.begin(shot, clamp(T, M.blendMin, Math.max(M.slowMost, up)), dt); this.counts.slow++;
+    this.begin(shot, clamp(T, M.blendMin, aboard ? Math.max(M.slowMost, T) : M.slowMost), dt); this.counts.slow++;
     return 'slow';
   }
 
