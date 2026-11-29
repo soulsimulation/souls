@@ -134,7 +134,7 @@ export class FollowPlanner {
     const lead = input.members[0], feet: Vec3 = [lead.p[0], lead.p[1], lead.p[2]], head: Vec3 = [feet[0], feet[1] + 0.93 * (lead.height ?? 1.75), feet[2]];
     const { eye, look, change } = this.rig.step(t, dt, shot, s, this.space, view, head, feet);
     const cut = set || change === 'cut';
-    return { eye, look, fov: view.fov, cut, shot: shot.anchor ? 'hold' : kindOf(shot.frame + shot.az - s.front, s.moving), reason: this.waiting ? 'wait' : this.reason, high: s.kind === 'ride' && eye[1] - s.centre[1] > BAND.high };
+    return { eye, look, fov: view.fov, cut, shot: shot.anchor ? 'hold' : kindOf(shot.frame + shot.az - s.front, s.moving), reason: this.waiting ? 'wait' : this.reason, high: (s.kind === 'ride' || !!s.rider?.down) && eye[1] - s.centre[1] > BAND.high };
   }
 
   /** Indoors (C11): the room's vantage is the shot, taken by a cut whatever the limiter says (going in is a cut's first
@@ -280,8 +280,9 @@ export class FollowPlanner {
       const waited = t - this.threatened;
       if (waited < T.wait && (cur.ok ? waited < 1 : cur.clears <= T.wait)) { this.waiting = true; return; }
       this.waiting = false;
-      // (a ride's shots are high on purpose, §10: among them any height may answer)
-      const level = (c: Shot) => s.kind === 'ride' || eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[1] - s.centre[1] <= height + 0.05;
+      // (a ride's shots are high on purpose, §10: among them any height may answer; so are those of a rider that
+      // shows only from above)
+      const level = (c: Shot) => s.kind === 'ride' || !!s.rider?.down || eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[1] - s.centre[1] <= height + 0.05;
       // blind through one answer after another for `blind` seconds: a cut, as soon as the spacing allows one
       if (t - this.blindSince >= T.blind && this.rig.cuts.urgent(t)) { const cut = this.confirmed(t, s, best, (c) => level(c.shot)); if (cut) return this.take(t, cut.shot, 'cut'); }
       const ease = this.confirmed(t, s, list, (c) => !c.shot.anchor === !shot.anchor && Math.abs(c.shot.height - shot.height) < 0.05 && Math.abs(c.shot.dist - shot.dist) <= T.easeDist * shot.dist && turnTo(c.shot) <= T.ease);
