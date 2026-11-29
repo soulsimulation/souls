@@ -884,6 +884,7 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
         "bent 1 in the new site's bent_a",
     );
     assert_eq!(where_is(&w, bent).0, Some(site), "bent 1 in the new site");
+    still(&w, w.souls[1]);
     let b = body_at(&w, back);
     println!("the back after: {b:?}");
     assert!(

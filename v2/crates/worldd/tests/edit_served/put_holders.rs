@@ -73,6 +73,7 @@ fn put_holders_a_back_where_the_frame_goes_is_walked_to_its_place_and_the_frame_
     println!("the front puts frame A in upright_a: {got:?}");
     assert_eq!(got.kind, 1, "seated: {got:?}");
     assert_eq!(where_is(&c.w, c.fa).0, c.bay, "frame A in the bay");
+    still(&c.w, c.w.souls[1]);
     let b = body_at(&c.w, c.bb);
     assert!(
         (b.x - ua.x).abs() >= INSIDE,
@@ -218,6 +219,8 @@ fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
     println!("the front lays frame A out: {got:?}");
     assert_eq!(got.kind, 1, "laid: {got:?}");
     assert_eq!(where_is(&c.w, c.fa).0, Some(g), "frame A on the ground");
+    still(&c.w, c.w.souls[0]);
+    still(&c.w, c.w.souls[1]);
     let s = stretch(&c);
     println!("after: {s} µm over its span");
     assert!(s.abs() <= 50_000, "each end on its place: {s} µm");
