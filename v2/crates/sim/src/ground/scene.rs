@@ -29,6 +29,8 @@ pub const F_TILES: u64 = 25;
 /// A floor that is ground only while a part joined to its thing sits at its height (racks T6: a frame's standing place,
 /// there while a beam braces the frame at that level; [`braced`]). Import-eden's `F_WHILE_JOINED`.
 pub const F_WHILE_JOINED: u64 = 104;
+/// A thing given no box under its slots ([`under_slots`]): its kind's entry says `geometry.under: "open"`.
+pub use replica::kinds::defined::F_UNDER_OPEN;
 
 pub const GROUND: &str = "eden:ground";
 pub const FLOOR: &str = "eden:floor";
@@ -581,10 +583,6 @@ fn yaw(mdeg: i64) -> Result<Quat, String> {
 /// a campfire's ring of logs (4.5 m), a swing set or a hammock between its posts stay walkable among their own boxes.
 pub const UNDER_MOST: i64 = 3_000_000;
 
-/// The kinds never given a box under their slots ([`under_slots`]), by the start of their plain name (any namespace):
-/// the rack family (`rack_bay`, `rack_beam`, `rack_upright`, `rack_upright_6m`, …), frame stands and pallet racks.
-pub const UNDER_NEVER: &[&str] = &["rack_", "frame_stand", "pallet_rack"];
-
 thread_local! {
     /// Set only by [`without_under_boxes`]: the ground as it was before the boxes under slots, to measure them.
     static UNDER_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -655,21 +653,19 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
 /// things close together (a bench 950 mm from its table) block the strip between them as one, never leaving a pocket
 /// of ground sealed off by their legs (measured: a 140 mm inset sealed 13 pockets on Eden and Mars camp, none
 /// without; `tests/under_seats.rs`). Not a thing with fewer than two legs (its one box is all it spans), one more than
-/// [`UNDER_MOST`] across, one that holds a floor (a building), one of [`UNDER_NEVER`]'s kinds, nor one with a slot
+/// [`UNDER_MOST`] across, one that holds a floor (a building), one whose kind's entry says `geometry.under: "open"`
+/// (it carries [`F_UNDER_OPEN`]: a rack's parts, a frame stand), nor one with a slot
 /// inside that box no higher than a step (a place to stand in it: a kiosk's vendor, a bookshelf's bottom shelf). A
 /// walk to it ends beside it, as at any box (N9's spots, C15's reach), and its seats' stand points, measured against
 /// this ground when they are registered, are moved clear of it, never into a sealed pocket.
 fn under_slots(tree: &Tree, h: Handle, legs: &[([Xz; 4], i64)]) -> Option<([i64; 4], i64, i64)> {
-    // A rack's parts (a bay, its frames and beams, a frame stand) hold joined parts in their slots, never a seat or a
-    // top, and Souls build and take them down from inside: never a box under them, whatever their slots' heights.
-    let k = kind_of(tree, h);
-    let name = k.rsplit(':').next().unwrap_or("");
-    if UNDER_NEVER.iter().any(|n| name.starts_with(n)) || UNDER_OFF.with(|c| c.get()) {
+    // A thing whose kind says its ground stays open (a rack's parts hold joined parts in their slots, never a seat or a
+    // top, and Souls build and take them down from inside): never a box under it, whatever its slots' heights.
+    let fields = tree.node(h)?.fields();
+    if fields.contains_key(&F_UNDER_OPEN) || UNDER_OFF.with(|c| c.get()) {
         return None;
     }
-    let slots: Vec<Vec3> = tree
-        .node(h)?
-        .fields()
+    let slots: Vec<Vec3> = fields
         .get(&F_SLOTS)
         .map(row)?
         .iter()
