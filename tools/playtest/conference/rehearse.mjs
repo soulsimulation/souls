@@ -264,6 +264,11 @@ export async function performConference({ seats, lecture, benches, question, rec
     await sleep(200);
   }
   await observe('introduction-done', { seat: presenter, guest: next });
+  // The first speaker walks off the lectern's standing place, to the bench it sits on next, before the next speaker
+  // takes it: the world refuses a step onto a place another body stands on (seat-way-taken, #5409).
+  await observe('speaker-walk-off-start', { seat: presenter });
+  await body(presenter, `walk:${benches[0]}`);
+  await observe('speaker-walk-off-done', { seat: presenter });
   const listeners = [presenter, ...seats.slice(2)];
   await assemble(next, listeners);
   await explain(next);
