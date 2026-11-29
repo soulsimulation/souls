@@ -181,9 +181,10 @@ change its ground), and a form's approach to a thing in a slot walks to the slot
 
 **Aimed moves** (0.134 B1). A move that touches nothing says so with the effector `aim` (`{1: 4}`): a point, a wave, a
 nod, a bow and a look aim at their target instead of reaching it. An aimed move that takes one hand takes the free hand
-on its target's side (P4e, `Reach::side`): worldd compares the body's forward (its facing turning +x) with the line to
-the thing it aims at; within about 10° of straight ahead or behind, for a body riding a moving thing, or when that hand
-is held, it takes the first free hand as before. The record's `limbs` name the hand, and the page raises that arm. An aimed move has no contact, and its reach is the
+on its target's side (P4e, `Reach::side`): worldd compares the body's forward (its facing turning +x; in a slot, the
+thing's +z, the way its seat faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
+for a body in a slot of a thing whose entry has a `ride` (a thing with only a `vehicle` is not excluded), or when a
+running move holds that hand (a thing carried in it does not), it takes the first free hand as before. The record's `limbs` name the hand, and the page raises that arm. An aimed move has no contact, and its reach is the
 target's distance, as the geometry measures it, up to `AIM_MOST` (20 m). Every other move touches, and its reach
 stays at most `REACH_MOST` (700 mm), so a hand still reaches no farther than an arm. Within 20 m distance alone is
 checked; a wall between does not block an aim. Beyond it, up to `SIGHT` (60 m, the client's sight), an aim at a thing
@@ -213,7 +214,10 @@ support stays the floor throughout. Each glide's line is a way out, as a climb o
 pushed under a table) the body is handed over at contact as before. A sit (not a lie) turns the body the way the seat
 faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
 seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
-body stood up from a sit faces that way too. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
+body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the
+thing's +z: right for a chair, an armchair, a bench, a pew or a theatre row, wrong for a seat whose stand point is on
+another side (a picnic table's far seats, a chess table's, logs round a fire, amphitheatre steps); a facing per slot
+is its own task. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
 Each sit, lie and rise is written as a `souls:form-move` record (the move, the seat's thing as its target, its start
 and phase ends), and again with how it ended when it is cut short, so a viewer plays its clip over the world's time.
 
@@ -228,7 +232,8 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   progress, or any velocity: a walk) holds the request in place, unanswered (`slots::WAY_CROSSING`,
   `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and ended `left` if the Soul
   leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and the sit is refused by
-  name. A walker paused for a tick counts as still. No timeout is added. A sit beyond the move's reach is refused
+  name. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
+within it behind or beside the seat's place is in the way too. No timeout is added. A sit beyond the move's reach is refused
   `out-of-reach` by the move, never for its way, and boarding a cabin at its stop is never judged for the way.
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering

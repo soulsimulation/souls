@@ -1454,7 +1454,10 @@ impl Forms {
         }
         // An act that waits behind its run's seat step (below) keeps its steps as asked: it is turned and fitted to the
         // body's place once, when it starts and is opened again, never twice.
+        // A run whose sit or rise a crossing body holds (P4e) has no move under way: it is left at once, below, and the
+        // new act starts now, never queued behind a sit that would seat the body after its Soul asked otherwise.
         let asked = running
+            .filter(|old| !self.seat_way.contains_key(old) && !self.rise_way.contains(old))
             .and_then(|old| self.runs.get(&old))
             .and_then(|fr| fr.runner.step())
             .is_some_and(posture)

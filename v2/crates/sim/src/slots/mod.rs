@@ -498,7 +498,8 @@ impl PlaceAt {
     /// The facing of a body that sits in this place, or stands up from it: the way the seat faces, its +z turned by
     /// [`PlaceAt::facing`] (its out, toward its stand point: [`rise_point`]), as a body faces, its +x turned on the
     /// level ([`crate::controller::facing_toward`]). Not the seat's own turn, which would face the body along the
-    /// seat's +x, a quarter turn off.
+    /// seat's +x, a quarter turn off. Entries give no facing per slot, so a seat whose stand point is on another side of
+    /// its thing (a picnic table's far seats) is faced the thing's +z all the same (`v2/docs/bodies.md`).
     pub fn sat_facing(&self) -> R<Quat> {
         let out = self
             .facing
