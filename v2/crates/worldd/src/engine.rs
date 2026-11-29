@@ -259,8 +259,8 @@ pub struct Engine {
     /// Why and when each crew's carry last broke off, its part set down (#5067): a put by a crew that holds nothing
     /// says so, never a bare `part.not-held`.
     set_down_why: BTreeMap<Id, (&'static str, Micros)>,
-    /// Crews holding a standing part whose holders are to go to their stance behind its posts (#5067), and each holder
-    /// on its way there: where it stands then and the point it faces.
+    /// Crews holding a standing part whose holders are to go to their stance beside its ends (#5067, E209), and each
+    /// holder on its way there: where it stands then and the point it faces.
     stances: BTreeSet<Id>,
     stance_face: BTreeMap<Id, (Id, Vec3, Vec3)>,
     /// Acts held while a carry's node is on a lift's or a set-down's track (#5067), by the carry: a set-down or a put
@@ -2633,7 +2633,7 @@ impl Engine {
                 );
             }
         }
-        // #5067: the holders of a part just held standing walk to their stances behind its posts, outside its bay, and
+        // #5067, E209: the holders of a part just held standing walk to their stances beside its ends, in its plane, and
         // face it once there.
         if !self.stances.is_empty() || !self.stance_face.is_empty() {
             self.stance_walks(live, c, town);
@@ -3937,7 +3937,7 @@ impl Engine {
         });
     }
 
-    /// Half of `part` in its own frame, µm (its entry's bounds): where its posts and faces are.
+    /// Half of `part` in its own frame, µm (its entry's bounds): where its ends and faces are.
     fn half_width(&self, tree: &Tree, part: Id) -> Option<Vec3> {
         let n = tree.handle(part).and_then(|h| tree.node(h))?;
         Some(self.loads.get(plain(n.kind().as_str()))?.half)

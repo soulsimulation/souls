@@ -358,9 +358,8 @@ async fn raise_and_lower(tag: &str, restart: bool) {
     let g = grips_said(&dir, carry);
     assert!(g.contains(&("souls:raise".to_owned(), 2)), "{g:?}");
     assert_eq!(g.last(), Some(&("souls:held".to_owned(), 2)), "{g:?}");
-    // #5067 item 2: each holder's two hands on its own post's outward face, 1.05 m and 1.35 m above the frame's foot
-    // (on the ground), from the frame's outer side (standing on its own, its back): where a standing body holds it
-    // upright, out of the space between frames, not at the foot or overhead.
+    // #5067 item 2, E209: each holder's two hands on its own end of the frame, in its plane, 1.05 m and 1.35 m above
+    // the frame's foot (on the ground): where a standing body holds it upright, not at the foot or overhead.
     let held = effects(&dir)
         .iter()
         .flat_map(|e| e.events.iter().flatten())

@@ -71,7 +71,7 @@ pub fn with_joins(
             } => {
                 let k = at.slot?;
                 let bay = kind_of(*parent)?;
-                (structure.is_bay(bay.as_str()) && structure.is_part(kind.as_str()))
+                (structure.is_assembly(bay.as_str()) && structure.is_part(kind.as_str()))
                     .then(|| (i, *name, kind.clone(), *parent, k))
             }
             _ => None,
@@ -189,7 +189,18 @@ pub fn with_joins(
             .clone()
             .ok_or_else(|| refused(Some(i), "joint-undeclared", pk.as_str().to_owned()))?;
         let mut seen = BTreeSet::new();
-        for other in joins.into_iter().filter(|o| seen.insert(*o)) {
+        // A joint the batch names already, from the other part's own place, is not made twice (E209 review).
+        let named_to = |o: &Id| {
+            order.get(o).is_some_and(|(_, n)| {
+                named
+                    .get(n)
+                    .is_some_and(|l| l.iter().any(|(_, r)| *r == Ref::New(name)))
+            })
+        };
+        for other in joins
+            .into_iter()
+            .filter(|o| seen.insert(*o) && !named_to(o))
+        {
             let ok = tree
                 .handle(other)
                 .and_then(|h| tree.node(h))

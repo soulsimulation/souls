@@ -233,6 +233,16 @@ impl Site {
         panic!("the edit stayed stale")
     }
 
+    /// The creator's undo or redo (`asked`), the next of `sequence`, planned on the served copy as it is; accepted.
+    async fn ask(&mut self, sequence: &mut u64, what: &str, asked: Asked) {
+        *sequence += 1;
+        let planned = served_copy(&self.w).0.version();
+        let bytes = asked_intent(&self.w, self.actor, *sequence, planned, &asked);
+        let (got, _) = send(&mut self.maker, bytes).await;
+        println!("{what}: {got:?}");
+        assert_eq!(got.kind, 1, "{what}: {got:?}");
+    }
+
     async fn edit(&mut self, sequence: u64, ops: Vec<Op>) -> Got {
         let bytes = edit_batch_intent(&self.w, self.actor, sequence, 0, ops);
         let (got, _) = send(&mut self.maker, bytes).await;
@@ -971,4 +981,54 @@ async fn the_rows_facts_are_written_after_each_creators_edit_and_agree_with_real
         "the facts after a restart"
     );
     assert_eq!(logged(&w).len(), before, "the start writes nothing");
+}
+
+/// E209 review: the world's facts after a creator's edit never make that edit's undo a conflict, and an undo or a redo
+/// has the facts written again. The creator places the empty row, then fills it in one batch; undoes the fill (the
+/// row's facts go back to the empty row's), redoes it (back to the full row's), undoes it again and undoes the row's
+/// place (the row is gone).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creators_row_and_its_fill_are_undone_and_redone_with_their_facts() {
+    let mut site = Site::serve_plan("creator-row-undo", 1, false).await;
+    let plan = RowPlan::read();
+    let all: BTreeSet<u64> = plan.places.iter().map(|p| p.1).collect();
+    let frames: BTreeSet<u64> = ["frame_1", "frame_2", "frame_3"]
+        .map(|f| plan.number(f))
+        .into();
+    let mut sequence = 0;
+    let got = site.edit_next(&mut sequence, vec![the_row(&site, 1)]).await;
+    assert_eq!(got.kind, 1, "the empty row placed: {got:?}");
+    let row = got.names[&1];
+    let empty = facts_for(&site.w, row, &BTreeSet::new(), &all);
+    let ops: Vec<Op> = plan
+        .places
+        .iter()
+        .enumerate()
+        .map(|(k, (_, n, kind, _))| into(&site, k as u64 + 1, kind, Ref::Node(row), *n))
+        .collect();
+    let got = site.edit_next(&mut sequence, ops).await;
+    assert_eq!(got.kind, 1, "the row filled: {got:?}");
+    let full = facts_for(&site.w, row, &all, &all);
+    assert_eq!(full.1, frames, "the full row's frames braced");
+    site.ask(&mut sequence, "the fill undone", Asked::Undo)
+        .await;
+    assert_eq!(
+        facts_for(&site.w, row, &BTreeSet::new(), &all),
+        empty,
+        "the empty row's facts again"
+    );
+    site.ask(&mut sequence, "the fill redone", Asked::Redo)
+        .await;
+    assert_eq!(
+        facts_for(&site.w, row, &all, &all),
+        full,
+        "the full row's facts again"
+    );
+    site.ask(&mut sequence, "the fill undone again", Asked::Undo)
+        .await;
+    facts_for(&site.w, row, &BTreeSet::new(), &all);
+    site.ask(&mut sequence, "the row's place undone", Asked::Undo)
+        .await;
+    let (copy, _) = served_copy(&site.w);
+    assert!(copy.tree().handle(row).is_none(), "the row is gone");
 }

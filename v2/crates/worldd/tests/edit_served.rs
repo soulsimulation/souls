@@ -3409,8 +3409,8 @@ fn a2_parts_rest_at_the_grounds_height() {
     // the world): Soul `ab.1` keeps the hold alone (a seated frame's holder may not just let go).
     let seat = |hands: &mut [Hand], ab: (usize, usize), fa: Id, what: &str| {
         // A frame on its yard stand is taken from beside its edges; one left standing on the ground at its slot, or in
-        // it, from where its holders stood, behind its posts (`grips::stance`: its posts 571.5 mm either side of its
-        // middle, 0.35 m off its 38 mm back face): the world keeps a walker off its edges' places there.
+        // it, from behind its posts (571.5 mm either side of its middle, 0.35 m off its 38 mm back face): the world
+        // keeps a walker off its edges' places there.
         let (p, q) = if [Some(bay), Some(g)].contains(&where_is(&w, fa).0) {
             let (copy, _) = served_copy(&w);
             let t = copy.tree();
@@ -5404,8 +5404,7 @@ fn a_crew_takes_a_frame_off_a_live_placed_stand_and_seats_it_in_a_live_placed_ba
 /// #5067 (raise into a slot): a creator places a rack bay and a rack frame lying with its foot 80 mm from the bay's
 /// `upright_a`, its length outward. Raised with no slot named it would stand on the ground; raised into `upright_a` it
 /// stands, slides the 80 mm into the slot a sample a tick, and is seated there, held by both: its holders' hands on its
-/// posts' outward faces at 1.05 and 1.35 m, on the side away from `upright_b`, and they walk round to stand behind its
-/// posts. A raise into `upright_b`, 2.9 m off, is refused `raise.not-at-slot` before anything moves.
+/// two ends at 1.05 and 1.35 m, in its plane, and they walk round to stand 0.35 m beyond its ends (E209). A raise into `upright_b`, 2.9 m off, is refused `raise.not-at-slot` before anything moves.
 #[test]
 fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() {
     use replica::effects::{Body, Change};
@@ -7060,8 +7059,8 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
         (fa, ua, (4, 5), "Souls 5 and 6 to frame A"),
         (fb, ub, (2, 3), "Souls 3 and 4 to frame B"),
     ] {
-        // Behind its posts, outside the bay, where its holders stood (`grips::stance`: its posts 571.5 mm either side
-        // of its middle, 0.35 m off its 38 mm face): the bay's seated parts keep a walker off its edges' places.
+        // Behind its posts, outside the bay (571.5 mm either side of its middle, 0.35 m off its 38 mm face): the bay's
+        // seated parts keep a walker off its edges' places. Once they hold it, the world walks them beside its ends.
         let out = if at.z < (ua.z + ub.z) / 2 { -1 } else { 1 };
         let (f0, f1) = (
             v3(at.x + 571_500, 0, at.z + out * 388_000),
@@ -8053,8 +8052,8 @@ async fn frame_home(
 }
 
 /// A hold crew of `a`, `b` on frame `f`, standing in its bay at `at` on its joints: from behind its posts, outside
-/// the bay (`out` -1 for `upright_a`, +1 for `upright_b`), where its holders stood (`grips::stance`: its posts 571.5 mm
-/// either side of its middle, 0.35 m off its 38 mm face); the bay's seated parts keep a walker off its edges' places.
+/// the bay (`out` -1 for `upright_a`, +1 for `upright_b`; 571.5 mm either side of its middle, 0.35 m off its 38 mm
+/// face); the bay's seated parts keep a walker off its edges' places. Holding it, the world walks them beside its ends.
 #[allow(clippy::too_many_arguments)]
 async fn hold_two(
     s: &Site<'_>,
@@ -9974,7 +9973,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
             ("souls:held".to_owned(), vec![a, b]),
             "frame in {slot}: both still hold it"
         );
-        // Each holder walks round to behind its post, its hands on that face. The beams' puts wait for the world to
+        // Each holder walks round to beside its end, its hands on that end (E209). The beams' puts wait for the world to
         // have ended those walks: a holder still on its way round stood where a beam is set in (`site.occupied`, a load
         // race on a busy runner).
         at_stances(&w, c, frame, slot);
