@@ -65,7 +65,10 @@ const LEFT = 0.75;
 /** The point of the subject the camera looks at: over its centre, a little above half its height. */
 export const aimHeight = (s: Pick<Subject, 'height' | 'aim'>) => s.aim ?? 0.62 * Math.min(s.height, 2.6);
 /** What the frame must hold, metres: the subject's height, or its width when that is the tighter fit. */
-const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * s.radius) / Math.max(0.4, aspect) + 0.6);
+/** One Soul with a thing in use is framed for the Soul: the thing (a bench) counts for this much of the width at most
+ *  (C12: a Soul on a bench was filmed from 24 to 37 m in an upright frame, a twentieth of its height). */
+const SOLO_WIDE = 0.7;
+const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * (s.kind === 'soul' ? Math.min(s.radius, SOLO_WIDE) : s.radius)) / Math.max(0.4, aspect) + 0.6);
 /** In an upright frame the subject takes this much more of the part that shows (C12: under a phone's Soul card the
  *  part that shows is short, and a lead stood 10 to 15 m off). */
 const UPRIGHT = 1.25;

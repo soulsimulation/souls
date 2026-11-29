@@ -24,6 +24,8 @@ export const CABIN = { radius: 1.6, height: 2.6 };
 /** A drawn ride is wider than its solids (a balloon's envelope over its basket): at least this share of its height. */
 const WIDE = 0.4;
 const FUTURE_STEP = 0.1;
+/** A rider farther than this beyond its ride's own reach is filmed by its cabin (metres). */
+const AWAY = 1.5;
 
 /** A vertical cylinder of the ride's own: centre, radius, and the heights it spans. */
 export type Own = { x: number; z: number; r: number; y0: number; y1: number };
@@ -66,7 +68,9 @@ export function rideSubject(ride: Ride, places: ReadonlyMap<string, number[]>, n
     own.push({ x: at[0], z: at[2], r: wide, y0: at[1] - 1, y1: at[1] + height });
     return { things: [{ id: ride.id, p: at, radius: Math.min(radius, 8), height }], own, whole: false };
   }
-  if (home && radius <= WHOLE) return { carrier: { p: [home.x, home.y0, home.z] }, things: [{ id: ride.id, p: [home.x, home.y0, home.z], radius, height }], own, whole: true };
+  // (C12: only while the rider is on it: a cable car's cabin is a child of its station, which is small, and stood 60 m
+  // from it on the reel, so the camera framed the empty station with the Soul behind it)
+  if (home && radius <= WHOLE && Math.hypot(at[0] - home.x, at[2] - home.z) <= radius + AWAY) return { carrier: { p: [home.x, home.y0, home.z] }, things: [{ id: ride.id, p: [home.x, home.y0, home.z], radius, height }], own, whole: true };
   const cabin: ThingIn = { id: ride.slot === null ? ride.id : seatKey(ride.id, ride.slot), p: at, radius: CABIN.radius, height: CABIN.height };
   return { things: [cabin], own, whole: false };
 }

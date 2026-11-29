@@ -60,7 +60,7 @@ export const MOTION = {
    *  keeps one for a view that fails; and only for this change of bearing, or of size, at least. */
   cutQuiet: 30, cutAngle: 30 * DEG, cutSize: 1.3,
   /** The carrier's spring period, seconds: how softly the camera's place follows the subject's. */
-  carry: 0.7,
+  carry: 1.0, // (C12: 0.7 copied a walker's every sidestep into the camera's path: the reversals the scorecard counts)
   /** Slack: the share of the safe area's half width and half height the subject may drift from its middle. */
   slackX: 0.14, slackY: 0.1,
   /** The whole body is kept this far inside the safe area where it fits (the head where it does not); the head is
@@ -80,6 +80,9 @@ export class CutLimiter {
     const last = this.at[this.at.length - 1];
     return this.at.length < MOTION.cutsPerMinute && (last === undefined || (t - last >= MOTION.cutGap && t - last >= quiet));
   }
+  /** Whether a cut may be made at `t` for a view that has no clear way to its next (C12): the spacing holds, the
+   *  count a minute does not, since the other answers are a camera that stays blind or one that goes through a wall. */
+  urgent(t: number): boolean { const last = this.at[this.at.length - 1]; return last === undefined || t < last || t - last >= MOTION.cutGap; }
   record(t: number): void { this.at.push(t); }
 }
 
@@ -214,6 +217,9 @@ export class Rig {
     if (T <= M.blendMax && clear) { this.begin(shot, Math.max(M.blendMin, T), dt); this.counts.blend++; return 'blend'; }
     const size = d0 > 1e-3 ? Math.max(d1 / d0, d0 / Math.max(d1, 1e-3)) : Infinity;
     if ((Math.abs(db) >= M.cutAngle || size >= M.cutSize) && (!this.running || this.cuts.available(t, M.cutQuiet))) { this.cut(t, shot, s); return 'cut'; }
+    // the way is not clear on the map and the limiter has no cut to give: a cut all the same, once the spacing allows
+    // (C12: the slow move went through buildings in Eden's streets)
+    if (!clear && this.running && this.cuts.urgent(t)) { this.cut(t, shot, s); return 'cut'; }
     this.begin(shot, clamp(T, M.blendMin, M.slowMost), dt); this.counts.slow++;
     return 'slow';
   }
