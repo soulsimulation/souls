@@ -204,20 +204,30 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
   await joists(1);
   await walks(['cy', [3.5, -4.5]], ['di', [3.5, -5.7]]);
   await sheets(1, 'ada', 'bo');
-  // The flight, carried 0.8 m west of its place and put in.
+  // The flight, carried 0.8 m west of its place and put in. Runs 14 and 15: its front carrier never moved along z and
+  // the carry broke off (souls:crew-held-up, then souls:carriers-apart), so a refused flight is let go where it is.
   const f = ids.stair;
-  await all(['ada', 'carry', 'grip', f, 'back'], ['bo', 'carry', 'grip', f, 'front']);
-  const sc = await crew('ada', 'bo');
-  await step('ada', 'part', 'take', sc, f);
-  await step('ada', 'carry', 'to', sc, xz([P.stair.at[0] - 0.8, P.stair.at[1]]));
-  await step('ada', 'part', 'put', sc, row, 'stair');
-  await all(['ada', 'carry', 'leave', sc], ['bo', 'carry', 'leave', sc]);
-  await mark('stair-in');
-  // Ada walks up the stair onto bay 1's deck and across it: the first bay is a building.
-  await step('ada', 'act', ids['sheet 1 1'], '--wait');
-  await mark('a-soul-on-the-deck');
-  await step('ada', 'act', ids['sheet 1 2'], '--wait');
-  await sleep(2000); await mark('bay-1-built-a-soul-on-its-deck');
+  let sc = null;
+  try {
+    await all(['ada', 'carry', 'grip', f, 'back'], ['bo', 'carry', 'grip', f, 'front']);
+    sc = await crew('ada', 'bo');
+    await step('ada', 'part', 'take', sc, f);
+    await step('ada', 'carry', 'to', sc, xz([P.stair.at[0] - 0.8, P.stair.at[1]]));
+    await step('ada', 'part', 'put', sc, row, 'stair');
+    await mark('stair-in');
+    out.stair = 'in';
+  } catch (e) { out.stair = { failed: e.message }; log(`the flight stopped: ${e.message}`); }
+  if (sc) for (const who of ['ada', 'bo']) await seats[who].cli('carry', 'leave', sc);
+  // Ada onto bay 1's deck: up the stair if it is in, else up the middle frame's ladder (its own `climb to` offer).
+  if (out.stair === 'in') { await step('ada', 'act', ids['sheet 1 1'], '--wait'); await step('ada', 'act', ids['sheet 1 2'], '--wait'); }
+  else {
+    const o = await seats.ada.cli('object', ids['frame 2']);
+    const offer = (o.offers ?? []).find((x) => /^climb to /.test(x.name ?? ''));
+    out.climb = offer?.name ?? 'no climb offer';
+    if (offer) await step('ada', 'object', ids['frame 2'], ...offer.name.split(' '));
+    for (let i = 0; i < 90; i++) { const l = await seats.ada.cli('look'); if (l.room?.kind === 'eden:floor') { out.onDeck = l.room.name; break; } await sleep(500); }
+  }
+  await sleep(2500); await mark('bay-1-built-a-soul-on-its-deck');
   // Bay 2 on the standing middle frame: frame 3 raised and held by Cy and Di while Ed and Fy put its beams in; its
   // 2x4s fed; its sheets by Bo and Ed. A refusal here ends the run with bay 1 built (the refusal is in the record).
   try {
