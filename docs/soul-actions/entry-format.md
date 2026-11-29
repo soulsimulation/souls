@@ -435,13 +435,19 @@ kind whose link names a kind that itself bears rests on it, a tier up, and needs
 link names a beam, a sheet whose link names the joist, a tread whose link names its flight. A part is held up when it
 is held by its crew or joined to enough held-up parts of the kinds its link names; a joint to any other kind holds
 nothing up (a sheet joined to a beam rests on nothing), and a part with something resting on it is not taken out
-(`support.none`, naming what would be left). Only a standing kind's bracing is still rack-shaped: by the kinds that
-join it directly, on a left and a right column, at one height or two. A part with a body on it, in a standing place it
-gives or on a floor it holds, is not taken out either (`part.stood-on`).
+(`support.none`, naming what would be left). A standing part stands while its crew holds it, or once it is braced
+(End goal E201, [#5423](https://github.com/soulsimulation/souls/issues/5423)): every brace its kind's join points name
+is joined at `brace_levels` or more different heights. A join counts for the brace of the join point it mates on the
+standing part (the plan's `its` or `own`, below), at that point's own height, when the part joined there is also joined
+to another standing part of the assembly, whichever one; joins are counted over all the parts joined there, so a frame
+two bays share is braced by either bay, or by a low beam from one and a high beam from the other. A standing kind that
+names no brace stands only while held; a joint between places the plan does not list together braces nothing. A part
+with a body on it, in a standing place it gives or on a floor it holds, is not taken out either (`part.stood-on`).
 
 **Plans: joins and braces** (End goal E301, [#5431](https://github.com/soulsimulation/souls/issues/5431); design E101,
 [#5415](https://github.com/soulsimulation/souls/issues/5415#issuecomment-7249327304)). An assembly is one thing made from
-a plan, a kind whose slots are its places. Three keys say how its parts join; until E201 the engine reads none of them.
+a plan, a kind whose slots are its places. Three keys say how its parts join; the support rule reads all three (E201,
+above), from the world's entries by name. What an empty place waits on (`F_WAITS`) is judged with its plan's joins.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
