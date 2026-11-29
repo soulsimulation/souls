@@ -14,7 +14,9 @@
 #                                                      two unit files) are the directory and the viewers' origin;
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
 #                                                      Eden's stock with its libraries (reseed/stock, #4837); ops/
-#                                                      the placement scripts (install.sh ops), for `placement`
+#                                                      the placement scripts (install.sh ops), for `placement`;
+#                                                      templates/ the repository's own templates (worlds/templates/
+#                                                      <name>/facts.json and entry.json: `empty`, E105)
 #   bash release.sh publish <version> <sha> <date>     in a checkout of main: the tag, the GitHub Release and the
 #                                                      changelog pull request, each only if it is not there yet
 #   RELEASE_TARGET=<ssh target> bash release.sh remote stage <bundle>
@@ -58,7 +60,9 @@
 #                                  world-aside and kinds); with <label>, resumes that reseed. check changes nothing
 #   reseed-undo <label> check|run  undoes that reseed, with the undo the release it moved to carried
 #   placement <sha> check|run      New world on this release's build ($ETC/placement.json; with none, nothing to do):
-#                                  each template of the catalogue (a folder with a `template` file) seeded, published
+#                                  each template of the catalogue (a folder with a `template` file) and each of the
+#                                  repository's the release carries (templates/, from its facts with the release's
+#                                  kinds as its entries, E105) seeded, published
 #                                  by the release's publish-template and dry-run forked by its worldd, in a folder
 #                                  beside the catalogue; check stops there and changes nothing. run then, with
 #                                  souls-place.path stopped (a placement in flight waited for) and the directory down
@@ -181,6 +185,14 @@ bundle() {
   mkdir -p "$out/reseed/stock/library"
   cp "$(dirname "$0")/../../../../content/worlds/eden/stock.json" "$out/reseed/stock/stock.json"
   cp "$(dirname "$0")/../../../../content/library/"*.json "$out/reseed/stock/library/"
+  # The repository's own templates (E105, #5419): each worlds/templates/<name>/ holding a facts.json, with its entry
+  # point, which `placement` seeds with the whole kind library (reseed/kinds) and publishes into the catalogue.
+  mkdir -p "$out/templates"
+  for t in "$(dirname "$0")"/../../../../worlds/templates/*/facts.json; do
+    [ -f "$t" ] || continue
+    mkdir -p "$out/templates/$(basename "$(dirname "$t")")"
+    cp "$(dirname "$t")"/{facts,entry}.json "$out/templates/$(basename "$(dirname "$t")")/"
+  done
   for a in "${ARTIFACTS[@]}"; do
     lines+=("$(printf '{"name":"%s","hash":"%s","bytes":%s}' "$a" "$(hash "$out/artifacts/$a")" "$(wc -c < "$out/artifacts/$a" | tr -d ' ')")")
   done
@@ -236,9 +248,10 @@ stage() {
   install -m 644 "$from/manifest.json" "$rel/manifest.json"
   install -m 755 "$from/release.sh" "$rel/release.sh"
   for n in "${TOOLS[@]}"; do install -m 755 "$from/bin/$n" "$rel/bin/$n"; done
-  rm -rf "$rel/reseed" "$rel/ops"
+  rm -rf "$rel/reseed" "$rel/ops" "$rel/templates"
   cp -R "$from/reseed" "$rel/reseed"
   cp -R "$from/ops" "$rel/ops"
+  if [ -d "$from/templates" ]; then cp -R "$from/templates" "$rel/templates"; fi
   verify "$sha"
 }
 
@@ -761,6 +774,13 @@ catalogue() (
     if [ -f "$t/template" ]; then echo "$(basename "$t") $(hash "$t/template")"; fi
   done
 )
+# The repository's templates a staged release carries (bundle: worlds/templates/<name>/facts.json), one name a line.
+repository() (
+  shopt -s nullglob
+  for t in "$1"/templates/*/facts.json; do
+    basename "$(dirname "$t")"
+  done
+)
 # swap <new> <live> <prev>: the previous <live> kept as <prev> (replacing an older one), then <new> renamed to <live>,
 # over a file in one rename, so it is never missing. Returns 1 at the first failure, with what it did recorded.
 swap() {
@@ -839,7 +859,7 @@ republish() {
 }
 
 placement() {
-  local sha=${1:-} act=${2:-} cfg=$ETC/placement.json rel lib tpl pin h w next was now names t s dir= plan=()
+  local sha=${1:-} act=${2:-} cfg=$ETC/placement.json rel lib tpl pin h w next was now names own t s dir= plan=()
   [[ $sha =~ ^[0-9a-f]{40}$ ]] && { [ "$act" = check ] || [ "$act" = run ]; } || die "placement <sha> check|run"
   rel=$DATA/releases/$sha
   [ -f "$rel/manifest.json" ] || refuse "release.not-staged: $sha"
@@ -863,12 +883,29 @@ placement() {
   rm -rf "$next"
   mkdir -p "$next"
   was=$(catalogue "$tpl")
-  names=$(awk '{print $1}' <<< "$was" | paste -sd ' ' -)
-  echo "placement: ${sha:0:12}: worldd ${h:0:16}…, templates: ${names:-none}"
+  # The catalogue's templates, and the repository's own the release carries (E105: `empty`), which are made again from
+  # the repository each release, with the release's whole kind library as their entries, whether or not one is there.
+  own=$(repository "$rel")
+  names=$({ awk '{print $1}' <<< "$was"; printf '%s\n' $own; } | awk 'NF' | sort -u | paste -sd ' ' -)
+  echo "placement: ${sha:0:12}: worldd ${h:0:16}…, templates: ${names:-none}${own:+ (from the repository: $(paste -sd ' ' - <<< "$own"))}"
   for t in $names; do
     [[ $t != .* ]] || refuse "release.placement-stray: $tpl/$t is listed by the directory as a template no release can name: move it out"
   done
-  for t in $names; do republish "$t" "$tpl/$t" "$next/$t" "$w" "$rel/bin/templates"; done
+  for t in $own; do
+    [[ $t =~ ^[a-z0-9][a-z0-9-]*$ ]] || refuse "release.template-unreadable: the repository's template '$t' is not a name the directory lists"
+  done
+  for t in $names; do
+    if [ -f "$rel/templates/$t/facts.json" ]; then
+      # its facts and entry point as the repository has them, its entries the release's kinds (reseed/kinds)
+      [ -d "$rel/reseed/kinds" ] || refuse "release.template-unreadable: $t: this release carries no kinds"
+      mkdir -p "$next/$t/source"
+      cp "$rel/templates/$t/"*.json "$next/$t/source/"
+      cp -R "$rel/reseed/kinds" "$next/$t/source/entries"
+      republish "$t" "$next/$t/source" "$next/$t" "$w" "$rel/bin/templates"
+    else
+      republish "$t" "$tpl/$t" "$next/$t" "$w" "$rel/bin/templates"
+    fi
+  done
   cmp -s "$w" "$lib/worldd" || plan+=("the library's worldd")
   diff -rq "$rel/ops" "$lib/ops" > /dev/null 2>&1 || plan+=("its ops/")
   [ "$pin" = "$h" ] || plan+=("the pin (was ${pin:0:16}…)")
