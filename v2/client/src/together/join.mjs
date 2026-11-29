@@ -236,7 +236,8 @@ export const HOLD_WAIT = 'you are in it and do not lead it: hold `wait` until it
  */
 export function memberNext(rows, id, what, { mine, opened = () => null, entryOf, kinds = {} }) {
   const row = rows.get(id);
-  if (!row?.members) return what === 'ended' || what === 'expired' ? 'it is over: `look`' : null;
+  // Over: `look`, unless this Soul is in another activity still (its events say what to do there).
+  if (!row?.members) return (what === 'ended' || what === 'expired') && !busyIn(rows, mine) ? 'it is over: `look`' : null;
   const k = row.members.findIndex((m) => mine.includes(m.body) || mine.includes(m.soul));
   if (k < 0) return null;
   if (k > 0) return HOLD_WAIT;
