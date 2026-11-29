@@ -86,7 +86,7 @@ pub const F_KEPT: u64 = 5;
 pub const F_WAITS: u64 = 147;
 /// An assembly's field (E101.3, E209): its filled places whose standing parts are braced now ([`Structure::braced`]),
 /// sorted: they stand with no holder. Written with [`F_WAITS`], in the same part. Absent: not stated.
-pub const F_BRACED: u64 = 149;
+pub const F_BRACED: u64 = 150;
 
 type R<T> = Result<T, Refusal>;
 

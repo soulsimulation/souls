@@ -433,7 +433,7 @@ above), from the world's entries by name. What an empty place waits on (`F_WAITS
 A put into a place, and a creator's place into one, makes every joint the plan lists between that place and a filled
 one, whichever of the two lists it (E209), so the finished assembly is joined the same whatever order it is filled in;
 joins named by hand (`--joins`) stay as named. The world writes an assembly's facts, `F_WAITS` and the filled places
-whose standing parts are braced now (`F_BRACED`, field 149), in the same part as each change to what fills it, right
+whose standing parts are braced now (`F_BRACED`, field 150), in the same part as each change to what fills it, right
 after a creator's edit that places it or changes what fills it, and at its start.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
