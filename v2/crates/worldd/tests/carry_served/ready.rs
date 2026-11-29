@@ -143,9 +143,10 @@ async fn ready_n(dir: &Path, crew: Id, n: usize, secs: u64) -> Vec<(Value, Strin
 /// - a beam's slot with the beam: `F_GOAL` and `F_LOAD` set in one entry (T3b.1).
 ///
 /// One member only: not ready. Two, the back out of its grip's reach: not ready. The back at its place: ready, once,
-/// of the beam, for `part:take` (T3b.2). The world restarts: the load is still the crew's field, and the crew is ready
-/// again of it. The crew takes the beam: its load field is cleared (it holds it now). It sets the beam down: its goal
-/// and its load are both empty.
+/// of the beam, for `part:take` (T3b.2). The crew takes the beam: its load field is cleared (it holds it now), and it
+/// is not ready while it holds it. It sets the beam down: its goal and its load are both empty, and it is not ready.
+/// Its goal named again with the beam: ready again. The world restarts: the load is still the crew's field, and the
+/// crew is ready of it once more.
 #[tokio::test(flavor = "multi_thread")]
 async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_held() {
     let d = scratch("cready");
@@ -264,47 +265,17 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         vec![(beam.to_value(), "part:take".to_owned())],
         "ready once, of the beam, for its take"
     );
-    // A restart: the load is still the crew's field, and the crew is ready of it again.
-    drop((a, b));
-    drop(served);
-    let socket2 = d.join("s2");
-    let served = super::grips::serve_again(&dir, &socket2);
-    served.line("listening ", 180);
-    assert_eq!(
-        last_set(&dir, crew, F_LOAD),
-        Some(loaded),
-        "the load through the restart"
-    );
-    let (url, tokens) = gateway(&socket2, &ids).await;
-    let mut a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
-    let again = ready_n(&dir, crew, 2, 30).await;
-    println!("after the restart: {again:?}");
-    assert_eq!(
-        again.get(1),
-        Some(&(beam.to_value(), "part:take".to_owned())),
-        "ready again after the restart, of the load its field names"
-    );
     // The crew takes the beam: it holds its load, so the field is cleared; set down, its goal is too.
     a.act("part:take", crew, BTreeMap::from([(1, beam.to_value())]))
         .await
         .expect("the crew takes the beam");
+    let empty = Some(Value::Array(Vec::new()));
     let end = Instant::now() + Duration::from_secs(20);
-    while last_set(&dir, crew, F_LOAD) != Some(Value::Array(Vec::new())) {
-        if Instant::now() > end {
-            while let Ok(l) = served.lines.try_recv() {
-                println!("served: {l}");
-            }
-            println!("goal {:?}, moves {:?}", last_set(&dir, crew, F_GOAL), moves_of(&dir, beam));
-            for e in effects(&dir).iter().rev().take(12) {
-                let names: Vec<_> = e.events.iter().flatten().map(|v| v.name.as_str().to_owned()).collect();
-                let changes = match &e.body {
-                    Body::Changes(cs) => cs.iter().map(|c| format!("{:?}", c.change).chars().take(160).collect::<String>()).collect::<Vec<_>>(),
-                    other => vec![format!("{other:?}").chars().take(160).collect()],
-                };
-                println!("log: {names:?} {changes:?}");
-            }
-            panic!("the load field cleared once the crew holds the beam");
-        }
+    while last_set(&dir, crew, F_LOAD) != empty {
+        assert!(
+            Instant::now() < end,
+            "the load field cleared once the crew holds the beam"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(
@@ -316,17 +287,45 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         .await
         .expect("set down");
     let end = Instant::now() + Duration::from_secs(20);
-    while last_set(&dir, crew, F_GOAL) != Some(Value::Array(Vec::new())) {
+    while last_set(&dir, crew, F_GOAL) != empty {
         assert!(
             Instant::now() < end,
             "the goal cleared once the beam is set down"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    assert_eq!(last_set(&dir, crew, F_LOAD), empty, "no load beside no goal");
     assert_eq!(
         readies(&dir, crew).len(),
-        2,
-        "never ready while it holds the beam"
+        1,
+        "never ready while it holds the beam, nor once it knows no load"
+    );
+    // The goal named again with the beam, lying where it was set down: ready again. Then a restart: the load is still
+    // the crew's field, and the crew is ready of it once more.
+    a.act("carry:goal", crew, goal("beam_low_l", Some(beam)))
+        .await
+        .expect("the goal and the load again");
+    assert_eq!(last_set(&dir, crew, F_LOAD), Some(loaded.clone()));
+    let said = ready_n(&dir, crew, 2, 20).await;
+    assert_eq!(said.len(), 2, "ready again of the beam set down: {said:?}");
+    drop((a, b));
+    drop(served);
+    let socket2 = d.join("s2");
+    let served = super::grips::serve_again(&dir, &socket2);
+    served.line("listening ", 180);
+    assert_eq!(
+        last_set(&dir, crew, F_LOAD),
+        Some(loaded),
+        "the load through the restart"
+    );
+    let (url, tokens) = gateway(&socket2, &ids).await;
+    let _a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
+    let again = ready_n(&dir, crew, 3, 30).await;
+    println!("after the restart: {again:?}");
+    assert_eq!(
+        again.get(2),
+        Some(&(beam.to_value(), "part:take".to_owned())),
+        "ready again after the restart, of the load its field names"
     );
     drop(served);
 }
