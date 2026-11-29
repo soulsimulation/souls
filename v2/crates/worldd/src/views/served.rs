@@ -385,11 +385,11 @@ mod tests {
 
         // Each commit's record reaches the tier after its sync; the first read after the subscription opens it. The
         // node's count is sent once a world second (subscription rule 3): the toggles go on until it comes, whatever
-        // the load, the deadline only a bound on a broken tier.
+        // the load. Each is answered after its own tick, so 1000 of them span at least 10 world seconds: the bound is
+        // world time, never the machine's clock.
         let mut kinds = Vec::new();
-        let end = std::time::Instant::now() + Duration::from_secs(60);
         let mut seq = 0;
-        while !kinds.contains(&4) && std::time::Instant::now() < end {
+        while !kinds.contains(&4) && seq < 1000 {
             seq += 1;
             let (reply, answer) = channel();
             assert!(world.door().arrive(toggle(body, thing, seq), reply));

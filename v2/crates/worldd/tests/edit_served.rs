@@ -8540,6 +8540,26 @@ fn still(w: &Seeded, soul: Id) {
     }
 }
 
+/// Where crew `crew`'s node is once it has settled after its carriers' walks: read twice 0.3 s apart and exactly the
+/// same (each walk's receipt comes when its carrier arrives, and the world still brings the crew to rest between them
+/// for a few ticks after). Exact, so a move it waits out is never mistaken for none; at most 30 s.
+fn crew_settled(w: &Seeded, crew: Id) -> (Option<Id>, Option<u64>, Vec3) {
+    let t0 = Instant::now();
+    let mut last = where_is(w, crew);
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let here = where_is(w, crew);
+        if here == last {
+            return here;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "the crew {crew:?} never settled: {last:?} then {here:?}"
+        );
+        last = here;
+    }
+}
+
 /// Where Souls `a` and `b` stand now, when they carry a part between them: a crew's node on the open ground with a
 /// part riding it, within 0.5 m of their middle. None for a pair that carries nothing (its front's walk leads nobody).
 fn crew_now(w: &Seeded, a: Id, b: Id) -> Option<(Vec3, Vec3)> {
@@ -9110,7 +9130,7 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
         },
     );
     walk_two(&s, s4, s5, frame_ends(wait_a), "team 2 up to upright_a").await;
-    let was = where_is(&w, crew_mb);
+    let was = crew_settled(&w, crew_mb);
     let got = s4.act("part:put", crew_mb, into_slot(bm, ua)).await;
     refused(
         &got,
@@ -9136,7 +9156,7 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
         s3.act("eden:walk", g, to_point(column)),
     );
     assert_eq!(got.kind, 1, "Soul 3 to upright_b: {got:?}");
-    let was = where_is(&w, crew_mb);
+    let was = crew_settled(&w, crew_mb);
     let got = s4.act("part:put", crew_mb, into_slot(bm, ub)).await;
     refused(
         &got,
