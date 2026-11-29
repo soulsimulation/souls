@@ -13,7 +13,7 @@
 // What it reads, the contract with the client (T5 builds `to_join`; on main it is absent):
 //   - `look`'s `to_join`: lines, each a string or {line|text, command}. A line's command is its `command`, else its
 //     last `backquoted` span, else the words after its last ": ". A command starting with `join` joins an open
-//     activity; any other is a wanted step that opens one.
+//     activity; a `look <id>` reads (an assembly's count line, E303); any other is a wanted step that opens one.
 //   - an answer's `next`, and a refusal's `try` (`try` or `receipt.try`; a string, or {act} as `act <act>`): run only
 //     when they are a command by the same rule. A line that still holds a `<placeholder>` or a choice (`a | b`) is
 //     advice for an agent, not a command, and is never run.
@@ -102,7 +102,7 @@ export function decide({ look = null, message = null, pending = null, refused = 
   const join = lines.find((x) => x.joins);
   if (join) return { command: join.command, why: 'to_join', line: join.line };
   if (message) {
-    const best = lines.filter((x) => !x.joins).map((x) => ({ ...x, run: named(message, x.line), score: shared(message, x.line) })).filter((x) => x.run > 0).sort((a, b) => b.run - a.run || b.score - a.score)[0];
+    const best = lines.filter((x) => !x.joins && !/^look /.test(x.command)).map((x) => ({ ...x, run: named(message, x.line), score: shared(message, x.line) })).filter((x) => x.run > 0).sort((a, b) => b.run - a.run || b.score - a.score)[0];
     if (best) return { command: best.command, why: 'wanted step for the owner\'s goal', line: best.line };
   }
   return { command: 'wait', why: lines.length ? 'nothing here fits the owner\'s goal' : 'look lists nothing to join' };
