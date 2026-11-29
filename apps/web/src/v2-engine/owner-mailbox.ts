@@ -179,6 +179,12 @@ type Sock = { onText: ((t: string) => void) | null; onOpen?: ((open: boolean) =>
 export const OUTAGE_MS = 3000;
 /** #1330: what a send says while the box's socket is down; the words stay in the box. */
 export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
+/** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
+ *  whose socket drops signs in again within 5 s (v2/client/src/daemon/reconnect.mjs `WAIT_MOST`), and while its world
+ *  restarts it does so over and over (signed in, its sync refused `world.restarting`, dropped): on soul.game the card
+ *  went Connected, Disconnected and back 12 to 14 times in each 45 s restart. Longer than one such wait and its sign-in,
+ *  so a client that is coming back stays Connected; one that stopped is said so this much later. */
+export const AGENT_GONE_MS = 8000;
 
 /** One Soul's box on the gateway mailbox. */
 export class V2OwnerMailbox {
@@ -194,6 +200,11 @@ export class V2OwnerMailbox {
   /** #1330: since when the box's socket has been down (null while it is open or still making its first connection); a
    *  first connection that fails counts, so a page opened during an outage says so too. */
   private downSince: number | null = null;
+  /** Since when the gateway has said the agent's client is gone, having said it was connected (`AGENT_GONE_MS`); null
+   *  while it is connected, or was never said to be. `heldListening`: what its client last said of a reader. */
+  private goneSince: number | null = null;
+  private held = false;
+  private heldListening = false;
   private readonly now: () => number;
 
   constructor(ready: (self: V2OwnerMailbox) => Promise<void>, now: () => number = Date.now) {
@@ -203,7 +214,7 @@ export class V2OwnerMailbox {
   /** Called once the view token is held: the box, its socket and the Soul's grant. */
   attach(box: Box, sock: Sock, grant: string): void {
     this.box = box; this.sock = sock; this.grant = grant;
-    box.onChange = () => { for (const f of this.changed) f(); for (const f of this.watchers) f(); };
+    box.onChange = () => { this.presence(); for (const f of this.changed) f(); for (const f of this.watchers) f(); };
     sock.onText = (t) => void box.text(t);
     sock.onOpen = (open) => { this.downSince = open ? null : this.downSince ?? this.now(); };
     sock.start();
@@ -216,10 +227,30 @@ export class V2OwnerMailbox {
   /** #1330: whether the world is unavailable to this box: its socket has been down for `OUTAGE_MS` or more. */
   unavailable(): boolean { return this.downSince !== null && this.now() - this.downSince >= OUTAGE_MS; }
 
-  /** Whether the Soul's agent is connected now, as the gateway said; null until it did. */
-  private agent(): boolean | null { return this.box!.agents.get(this.grant!) ?? null; }
-  /** Whether its client said a reader of its messages is open now. */
-  private listens(): boolean { return this.box!.listening.get(this.grant!) === true; }
+  /** Notes, at each frame, when the gateway's word on the agent's client changed (`AGENT_GONE_MS`). */
+  private presence(): void {
+    const said = this.box!.agents.get(this.grant!);
+    if (said === true) { this.held = true; this.goneSince = null; this.heldListening = this.box!.listening.get(this.grant!) === true; }
+    else if (said === false && this.held) this.goneSince ??= this.now();
+  }
+  /** Whether a client the gateway says is gone is still within `AGENT_GONE_MS` of going: the card keeps it Connected. */
+  private returning(): boolean {
+    if (this.goneSince === null) return false;
+    if (this.now() - this.goneSince < AGENT_GONE_MS) return true;
+    this.held = false; this.goneSince = null;
+    return false;
+  }
+  /** Whether the Soul's agent is connected now, as the gateway said (gone only once it has been for `AGENT_GONE_MS`);
+   *  null until it did. */
+  private agent(): boolean | null {
+    const said = this.box!.agents.get(this.grant!) ?? null;
+    return said === false && this.returning() ? true : said;
+  }
+  /** Whether its client said a reader of its messages is open now (while it is coming back: what it last said). */
+  private listens(): boolean {
+    if (this.box!.agents.get(this.grant!) === false && this.returning()) return this.heldListening;
+    return this.box!.listening.get(this.grant!) === true;
+  }
 
   /** The box as the old card reads it; throws while the mailbox cannot be reached (the card then shows nothing). While
    *  the world is unavailable (#1330) it says so, and nothing of the agent: the last word on it is from before. */
