@@ -5,12 +5,17 @@ mod compactor;
 mod entries_upgrade;
 mod fork;
 mod gateway_link;
+// What a world's memory is, on a test box only (M12, #5511): built with `heap-count` or `heap-profile` alone.
+#[cfg(any(feature = "heap-count", feature = "heap-profile"))]
+mod heap;
 mod serve;
 mod sleep;
 mod stopped;
 mod watchdog;
 
 fn main() {
+    #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
+    heap::start();
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),
