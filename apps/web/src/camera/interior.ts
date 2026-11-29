@@ -166,7 +166,7 @@ export class RoomPlans {
     if (!p) return null;
     const I = INTERIOR, m = this.map, most = Math.min(I.height, p.y1 - p.y0 - I.under);
     const least = p.short < I.smallSide ? I.leastSmall : I.least, ideal = Math.max(least, Math.min(I.ideal, 0.6 * Math.hypot(p.short, p.area / Math.max(1, p.short))));
-    let best: Vantage | null = null, top = -Infinity;
+    const list: { e: Vec3; score: number }[] = [];
     for (const s of p.spots) {
       if (s.kind !== 'corner') continue;
       let x = s.x, z = s.z;
@@ -181,9 +181,16 @@ export class RoomPlans {
       if (front !== null) score += 0.5 * Math.cos(Math.atan2(z - target[2], x - target[0]) - front);
       if (s.leaf < I.leaf) score -= 0.6;
       if (s.clear < I.clutter) score -= 0.4;
-      if (score > top) { top = score; best = hold(e, target, I.fill, 'corner'); }
+      list.push({ e, score });
     }
-    return best;
+    if (!list.length) return null;
+    list.sort((a, b) => b.score - a.score);
+    // the best corner the drawn scene agrees with, where the page gives its word (an open door leaf is not on the map:
+    // one stood before a corner's lens and hid a Soul for 3 s); where it agrees with none, the map's best
+    const dx = (e: Vec3) => target[0] - e[0], dz = (e: Vec3) => target[2] - e[2];
+    const clear = (e: Vec3) => { const u = Math.max(0.1, 1 - 0.3 / (Math.hypot(dx(e), dz(e)) || 1)); return this.look!(e[0], e[1], e[2], e[0] + dx(e) * u, e[1] + (target[1] + 1.5 - e[1]) * u, e[2] + dz(e) * u); };
+    const pick = (this.look ? list.slice(0, 4).find((c) => clear(c.e)) : null) ?? list[0];
+    return hold(pick.e, target, I.fill, 'corner');
   }
 
   /** Whether a room's floor lies between the camera at `e` and the point (x, y, z): another storey's, which the map
@@ -214,6 +221,13 @@ export class RoomPlans {
     return true;
   }
 
+  /** The best corner for `target`; where none sees it (a place under a stair, behind a thing) and the room is not a
+   *  small one, the best for the room's middle. */
+  corner(i: number, target: Vec3, entry: Vec3 | null, front: number | null): Vantage | null {
+    const p = this.of(i);
+    return this.choose(i, target, entry, front) ?? (p && p.size !== 'tiny' ? this.choose(i, [p.cx, p.y0, p.cz], entry, null) : null);
+  }
+
   /** Whether a lens may stand at (x, y, z) in room plan `p`: inside its outline, `nearWall` from its walls, and (away
    *  from the walls, where the map's cells are the room's own) `nearClear` from what stands there at that height. */
   private stands(p: RoomPlan, x: number, y: number, z: number): boolean {
@@ -224,9 +238,9 @@ export class RoomPlans {
   }
 
   /** A small room's view of a Soul on the move there, by `INTERIOR.small`'s order (or `order`). */
-  small(i: number, target: Vec3, entry: Vec3 | null, front: number | null, order = INTERIOR.small, central = false): Vantage | null {
+  small(i: number, target: Vec3, entry: Vec3 | null, front: number | null, order = INTERIOR.small, central = false, soul: Vec3 | null = null): Vantage | null {
     for (const k of order) {
-      const v = k === 'doorway' ? this.doorwayView(i, target, entry) : k === 'inside' ? this.insideView(i, target, entry, front, central) : this.highView(i, target, front);
+      const v = k === 'doorway' ? this.doorwayView(i, target, entry) : k === 'inside' ? this.insideView(i, target, entry, front, central) : this.highView(i, target, front, soul);
       if (v) return v;
     }
     return null;
@@ -303,7 +317,7 @@ export class RoomPlans {
   /** From just over room `i`'s ceiling and under its roof, off the Soul across the floor (face side first). The last
    *  resort: never looking down on the Soul's middle by more than `highDown`, never under another storey (its floor
    *  would stand between), never past a thing hung from the ceiling (the drawn scene's word, from under the ceiling). */
-  highView(i: number, target: Vec3, front: number | null): Vantage | null {
+  highView(i: number, target: Vec3, front: number | null, soul: Vec3 | null = null): Vantage | null {
     const p = this.of(i), m = this.map, I = INTERIOR;
     if (!p || p.roof - p.y1 < 2 * I.over) return null;
     const y = p.y1 + I.over, f = front ?? Math.atan2(p.cz - target[2], p.cx - target[0]), off = (y - target[1] - I.aim) / Math.tan(I.highDown);
@@ -313,6 +327,8 @@ export class RoomPlans {
     for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI]) {
       const x = target[0] + Math.cos(f + turn) * off, z = target[2] + Math.sin(f + turn) * off;
       if (!inRing(p.ring, x, z) || under(x, z)) continue;
+      // (nor steeply on the Soul where it is now, when that is elsewhere in the room)
+      if (soul && Math.abs(soul[1] - target[1]) < 0.5 && Math.hypot(x - soul[0], z - soul[2]) < off - 0.05) continue;
       // the roof and the ceiling over the camera are not drawn: the look from just under the ceiling stands in (to a
       // seated head: lower, a chair's own cell blocks the line on the map)
       const u = (y - (p.y1 - 0.1)) / (y - target[1] - 1.3), e: Vec3 = [x + (target[0] - x) * u, p.y1 - 0.1, z + (target[2] - z) * u];
@@ -535,15 +551,18 @@ export class Interior {
       // cells close most lines there); else the map's, and never through another storey's floor
       if (small && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = P.shows(e, feet, [uses ? 1.2 : 1.5]); }
       const hidden = small && P.look ? !this.seen : space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED || P.floorBetween(e, c[0], c[1] + 1.5, c[2]);
+      const b = Math.atan2(e[2] - c[2], e[0] - c[0]) - s.front, face = Math.abs(Math.atan2(Math.sin(b), Math.cos(b)));
       // settled: once, a close steady view from the face side (when the limiter's spacing has a cut, or the Soul is hidden)
       if (still && !this.settled && (spaced || hidden) && t - this.at >= I.gap) {
         this.settled = true;
-        const b = Math.atan2(e[2] - c[2], e[0] - c[0]) - s.front, face = Math.abs(Math.atan2(Math.sin(b), Math.cos(b)));
-        // (a hold that is already close on its face side stays: no cut for a like view)
-        const v = small ? (near && !hidden && flat >= I.nearMin && flat <= 2 && face <= 75 * DEG ? null : P.nearView(want, feet, s.front, uses)) : closeView(m, want, feet, s.front, P.of(want)?.doors);
+        // (a hold that is already close on its face side stays: no cut for a like view. A room with a corner vantage
+        // gets the close view about 2 m off; where that has no place, the nearer hold)
+        const v = small ? (near && !hidden && flat >= I.nearMin && flat <= 2 && face <= 75 * DEG ? null : P.nearView(want, feet, s.front, uses)) : closeView(m, want, feet, s.front, P.of(want)?.doors) ?? (P.of(want)?.size === 'tiny' ? P.nearView(want, feet, s.front, uses) : null);
         if (v && Math.hypot(v.shot.anchor![0] - e[0], v.shot.anchor![2] - e[2]) > (small ? 0.4 : 0.8)) { this.set(v); this.at = t; this.lostSince = null; return this.held; }
       }
       if (s.moving && this.stillSince === null) this.settled = this.settled && flat < I.away && (this.kind === 'close' || near);
+      // a small room's hold closes its lens on a settled Soul, slowly, and opens it again when the Soul moves off
+      if (near) this.fill = still && face <= 90 * DEG ? I.nearFill : s.moving ? I.fill : this.fill;
       // the same room: set down again only when the Soul is far off, too near or out of sight, and a cut is to be had
       const poor = flat > I.away || flat < (near ? I.nearMin : I.near) || hidden;
       this.lostSince = poor ? this.lostSince ?? t : null;
@@ -552,7 +571,7 @@ export class Interior {
         // a hall hands over to the ordinary shots
         if (P.of(want)?.size === 'hall') { this.released = want; this.set(null); return null; }
         const front = s.moving ? null : s.front;
-        const again = P.choose(want, feet, null, front) ?? (!s.moving ? P.nearView(want, feet, s.front, uses) : null) ?? P.small(want, feet, null, front, this.small);
+        const again = P.choose(want, feet, null, front) ?? (!s.moving ? P.nearView(want, feet, s.front, uses) : null) ?? P.small(want, feet, null, front, this.small, false, feet);
         if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > (small ? 0.4 : 1) && (hidden || flat >= I.near || near || off(again.shot.anchor!) >= flat + I.step)) { this.set(again); this.at = t; this.settled = !s.moving && again.kind === 'near'; }
       }
       return this.held;
@@ -569,7 +588,7 @@ export class Interior {
     // the forecast's first place in the room
     if (now !== want) { door = [p[k2], y0, p[k2 + 2]]; for (let k = 3; k <= k2; k += 3) if (m.roomAt(p[k], p[k + 1] + I.head, p[k + 2]) === want) { door = [p[k], Math.max(p[k + 1], y0), p[k + 2]]; break; } }
     const target = this.target(s, want, door), entry = now !== want ? door : null;
-    let v = P.choose(want, target, entry, null), once = false;
+    let v = P.corner(want, target, entry, null), once = false;
     if (!v) {
       // a small room (no corner vantage). Settled there: the close hold on its face side. Headed for a thing in it: no
       // cut on the way in, one when it has settled (while the camera has a view to keep). Else a view on the move.
@@ -577,7 +596,7 @@ export class Interior {
       const inRoom = !!g && m.roomAt(g[0], g[1] + 1, g[2]) === want;
       if (still && !storey) v = P.nearView(want, feet, s.front, uses);
       else if (inRoom && t - this.wantedAt < I.settleWait) return keep();
-      v ??= P.small(want, target, entry, s.moving ? null : s.front, this.small, storey);
+      v ??= P.small(want, target, entry, s.moving ? null : s.front, this.small, storey, now === want ? feet : null);
     }
     // nothing stands: the camera keeps the shot it has
     if (!v) { this.tried = t; return keep(); }

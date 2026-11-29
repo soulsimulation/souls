@@ -130,6 +130,31 @@ test('a Soul that goes into a small room for a thing in it is cut to once, when 
   assert.ok(last!.fov > 45 && last!.fov <= INTERIOR.nearFov);
 });
 
+test('a Soul that walks into a small room and stops is held at eye level from its face side, close, with no high view', () => {
+  const map = house(true), planner = new FollowPlanner(map, null, new Interior(map)), dt = 1 / 60;
+  // in by the west door, through the kitchen door, to a stop at (7.2, 1) facing on east (no thing reserved)
+  const pts: [number, number][] = [[-10, 1.5], [5, 1], [7.2, 1]];
+  const at = (t: number): Vec3 => { let d = t * 1.4; for (let i = 0; i + 1 < pts.length; i++) { const [ax, az] = pts[i], [bx, bz] = pts[i + 1], l = Math.hypot(bx - ax, bz - az); if (d <= l) return [ax + ((bx - ax) * d) / l, 0, az + ((bz - az) * d) / l]; d -= l; } return [7.2, 0, 1]; };
+  const inp = (t: number): SubjectIn => { const f: number[] = []; for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) f.push(s, ...at(t + s)); return { kind: 'soul', members: [{ id: 'a', p: at(t), future: f, facing: 0 }] }; };
+  let view: View = { eye: [-14, 2, 6], look: [-10, 1, 1.5], fov: 45, aspect: 16 / 9 };
+  const cuts: { t: number; eye: Vec3; shot: string }[] = [];
+  let last: Pose | null = null;
+  for (let i = 0; i < 34 * 60; i++) {
+    const t = i * dt, pose = planner.update(t, dt, inp(t), view);
+    if (pose.cut) cuts.push({ t, eye: pose.eye, shot: pose.shot });
+    assert.ok(pose.shot !== 'room-high', `a high view at ${t.toFixed(2)}`);
+    view = { ...view, eye: pose.eye, look: pose.look }; last = pose;
+  }
+  // into the kitchen, and at most once more when it has settled; never two cuts under the limiter's 8 s there
+  const inKitchen = cuts.filter((c) => c.eye[0] > 6.2);
+  assert.ok(inKitchen.length >= 1 && inKitchen.length <= 2, JSON.stringify(cuts));
+  if (inKitchen.length === 2) assert.ok(inKitchen[1].t - inKitchen[0].t >= 8 - 1e-6, JSON.stringify(cuts));
+  const e = last!.eye, d = Math.hypot(e[0] - 7.2, e[2] - 1);
+  assert.equal(last!.shot, 'room-near');
+  assert.ok(e[0] > 7.2 && e[1] > 1.3 && e[1] < 1.6 && d >= INTERIOR.nearMin - 1e-6 && d <= 2, `${e}`);
+  assert.ok(last!.fov < 70 && last!.fov >= 45, `${last!.fov}`);
+});
+
 test('another storey hides: its floor between the camera and the Soul is not seen through, and the room is the one the head is in', () => {
   const st = new SpaceWorkerState(), map = new SpaceMap(), ring = [[0, 0], [6000, 0], [6000, 5000], [0, 5000]];
   map.apply(st.receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), node('r', 'eden:room', [0, 0, 0], { outline: ring, fields: { 9: 2600 } }), node('r2', 'eden:room', [0, 2.9, 0], { outline: ring, fields: { 9: 2600 } })], removed: [] } })!);
