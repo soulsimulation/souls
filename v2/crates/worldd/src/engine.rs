@@ -5224,6 +5224,10 @@ fn off_place(
 /// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a walking body meets within a
 /// body's radius and 0.1 m of a carrier at `at` (#5441): what holds it off its place, when it is fixed. Its subtree's
 /// boxes count as its own (a frame in a stand is the stand's).
+/// How high above a carrier's feet a box is in its way (#5441, [`in_the_way`]), µm: a stand's 0.1 m base holds a walker
+/// off, though a carried load passes over it.
+const STEP_OVER: i64 = 50_000;
+
 fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3) -> Option<Id> {
     let gh = tree.handle(ground)?;
     let r = sim::ground::HUMAN_RADIUS * 1000 + 100_000;
@@ -5239,7 +5243,8 @@ fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3) -> Option<Id> {
         let solids = sim::ground::scene::solids_under(tree, *h, gh).ok()?;
         let heights = solids.iter().map(|s| [s.y0 - at.y, s.y1 - at.y]).collect();
         let g = Fixed::with_heights(solids.iter().map(|s| s.ring).collect(), heights);
-        (id != but && g.hit(&probe).is_some()).then_some(id)
+        let band = [STEP_OVER, sim::ground::BODY_HIGH * 1000];
+        (id != but && g.hit_but(&probe, band, &[]).is_some()).then_some(id)
     })
 }
 

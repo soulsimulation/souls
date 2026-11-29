@@ -8748,50 +8748,41 @@ async fn frame_home(
     let got = a.act("part:unseat", c, part_of(f)).await;
     println!("{what}: {got:?}");
     assert_eq!(got.kind, 1, "{what}: out");
-    // Each carrier on its own walk, first to beside the frame's edge where it goes but 1 m out of its plane on its outer
-    // side ([`FRAME_OUT`]), then in. Walked straight to its place at the stand, the one that passes the stand goes round
-    // it and the two part (`souls:carriers-apart`); led ([`heading_walk`]), the crew keeps the 1.143 m it took the frame
-    // at from behind its posts, which puts the one behind on the stand.
-    let (pa, pb) = frame_ends(home);
-    let oz = home.z
-        + if home.z < YARD_MID_Z {
-            -FRAME_OUT
-        } else {
-            FRAME_OUT
-        };
-    // #5441: past another bay on its way home the crew goes round beyond the bays' ends, led by `a` its line kept: the
-    // one behind keeps its place straight from its leader, so led past a bay it was held on the bay's boxes and the
-    // carry broke off (`souls:carriers-apart`; now `souls:crew-held-up`).
+    // #5373, #5441: bound while loaded, its holders cannot step from its posts to its edges with it in their hands, and
+    // led home at its posts' span the one behind is held on the stand (`souls:crew-held-up`; before, it was pressed on
+    // it and the walk ended). As a3's crews do, they set it down, walk to its edges and take it up again.
+    let got = a.act("carry:set-down", c, BTreeMap::new()).await;
+    assert_eq!(
+        got.kind, 1,
+        "{what}: set down to hold it by its edges: {got:?}"
+    );
+    walk_two(s, a, b, frame_ends_of(s.w, f), what).await;
+    let got = a.act("part:take", c, part_of(f)).await;
+    assert_eq!(got.kind, 1, "{what}: taken up by its edges: {got:?}");
+    // Past another bay on its way home the crew goes round beyond the bays' ends on its own side, its line kept: the one
+    // behind keeps its place straight from its leader, so led past a bay it was held on the bay's boxes (the middle
+    // bay's frames: `souls:carriers-apart` before #5441).
     let (p, q) = crew_now(s.w, a.soul, b.soul).expect("the crew holds its frame");
     let from_x = (p.x + q.x) / 2;
     let between = |x: i64| (x - from_x).abs() > 2 * M && (x - from_x) * (home.x - x) > 0;
     if SITE_BAYS_X.iter().any(|x| between(*x)) {
-        let far = YARD_MID_Z
-            + if oz < YARD_MID_Z {
-                -BAYS_ROUND
-            } else {
-                BAYS_ROUND
-            };
+        let out = if p.z + q.z < 2 * YARD_MID_Z {
+            -BAYS_ROUND
+        } else {
+            BAYS_ROUND
+        };
         for x in [from_x, home.x] {
-            let (fa, fb) = (v3(x + p.x - from_x, 0, far), v3(x + q.x - from_x, 0, far));
+            let (fa, fb) = (
+                v3(x + p.x - from_x, 0, YARD_MID_Z + out),
+                v3(x + q.x - from_x, 0, YARD_MID_Z + out),
+            );
             let got = a.act("eden:walk", s.g, heading_walk(fa, fb)).await;
             println!("{what}: round the bays to {fa:?}: {got:?}");
             assert_eq!(got.kind, 1, "{what}: round the bays: {got:?}");
             still(s.w, b.soul);
         }
     }
-    for (pa, pb) in [(v3(pa.x, 0, oz), v3(pb.x, 0, oz)), (pa, pb)] {
-        a.send("eden:walk", s.g, to_point(pa)).await;
-        b.send("eden:walk", s.g, to_point(pb)).await;
-        let (x, y) = (a.end().await, b.end().await);
-        assert_eq!(
-            (x.kind, y.kind),
-            (1, 1),
-            "{what}: sent to {pa:?} and {pb:?}, at {:?} and {:?}: {x:?} {y:?}",
-            body_at(s.w, body_of(s.w, a.soul)),
-            body_at(s.w, body_of(s.w, b.soul))
-        );
-    }
+    walk_two(s, a, b, frame_ends(home), what).await;
     let got = put_part(a, c, into_slot(stand, k)).await;
     assert_eq!(got.kind, 1, "{what}: on its stand: {got:?}");
     leave_crew(a, c, what).await;
