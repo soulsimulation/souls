@@ -202,9 +202,12 @@ export class Rig {
     const b1 = Math.atan2(to[2] - k[2], to[0] - k[0]), d1 = Math.hypot(to[0] - k[0], to[2] - k[2]), h1 = to[1] - k[1];
     const db = d0 > 1e-3 && d1 > 1e-3 ? wrap(b1 - b0) : 0;
     let T: number, clear = true;
+    // a ride's shots stand at any height (no eye-level band), so on a ride every move keeps the rise limit, a slide to
+    // a standing camera and a slow move too: a slide went 3 m up in 2 s to a carousel's high view, a forced climb
+    const up = s.kind === 'ride' ? needs(to[1] - e[1], M.rise, M.riseAccel) : 0;
     if (shot.anchor) {
       const far = Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]);
-      T = needs(far, M.slide, M.slideAccel);
+      T = Math.max(up, needs(far, M.slide, M.slideAccel));
       clear = space.sight(e[0], e[1], e[2], to[0], to[1], to[2]) !== 1 && space.clearance((e[0] + to[0]) / 2, (e[1] + to[1]) / 2, (e[2] + to[2]) / 2, 1) >= ROOM;
     } else {
       const mid = Math.max(1, (d0 + d1) / 2);
@@ -223,7 +226,7 @@ export class Rig {
     // the way is not clear on the map and the limiter has no cut to give: a cut all the same, once the spacing allows
     // (C12: the slow move went through buildings in Eden's streets)
     if (!clear && this.running && this.cuts.urgent(t)) { this.cut(t, shot, s); return 'cut'; }
-    this.begin(shot, clamp(T, M.blendMin, M.slowMost), dt); this.counts.slow++;
+    this.begin(shot, clamp(T, M.blendMin, Math.max(M.slowMost, up)), dt); this.counts.slow++;
     return 'slow';
   }
 

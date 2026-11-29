@@ -133,7 +133,7 @@ test('take-off is handed over as the balloon leaves, not after it has drawn away
 /** The planner as follow-page.ts feeds it: the ride subject by what `Carried` says (at rest: the rider, a Soul), and on
  *  a ride the camera's time from `RideClock`. `world(i)`: the moment the page shows at frame i (60 frames a second);
  *  `rider(t)`: the body's feet at a world time; `board`: aboard from then; `places`: the course's places, if any. */
-function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; board?: number; world?: (i: number) => number; course?: (t: number) => Vec3; space?: OwnSpace; facing?: number; real?: boolean; view?: View }): Frame[] {
+function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; board?: number; world?: (i: number) => number; course?: (t: number) => Vec3; space?: OwnSpace; facing?: number; real?: boolean; view?: View; spent?: number }): Frame[] {
   const space = o.space ?? new OwnSpace(new SpaceMap()), planner = new FollowPlanner(space), places = new RidePlaces(), carried = new Carried(), clock = new RideClock();
   const world = o.world ?? ((i: number) => i / 60), out: Frame[] = [], dt = 1 / 60;
   if (o.course) places.keep(coursePlaces(courseOf(o.course), [{ id: o.facts.id, course: new Uint8Array(1) }], 0, (world(o.frames) + 1) * 1e6));
@@ -149,6 +149,8 @@ function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; boar
     }
     const step = input.kind === 'ride' && !o.real ? played : dt;
     t += step;
+    // (a cut made at `spent` seconds, for whatever reason: the limiter has none to give for 8 s)
+    if (o.spent !== undefined && i === Math.round(o.spent * 60)) (planner as unknown as { rig: { cuts: { record(t: number): void } } }).rig.cuts.record(t);
     const pose = planner.update(t, step, input, view);
     out.push({ ...pose, t: i * dt, p, c: o.course ? o.course(now) : p });
     view = { ...view, eye: pose.eye, look: pose.look };
@@ -215,15 +217,18 @@ test('a ride at rest is framed for its rider: near, from a side that shows the r
   assert.ok(climb(frames) < 2, `leaving is no forced climb (${climb(frames).toFixed(2)} m in 2 s)`);
 });
 
-test('boarding is never a climb: a turning carousel is taken up by a cut or from near the camera\'s own height', () => {
-  // a carousel 6.4 m across that turns once in 12 s; a Soul walks up and is on a horse (3 m out, 0.6 m up) from 5 s
-  const carousel = ride('carousel', 3.2, 3.2, 4, { seat: true, slot: 2 }), board = 5;
+test('getting on a ride is never a forced climb: a turning carousel is taken up by a cut, or with no cut to be had by a rise no faster than the rig moves', () => {
+  // a carousel 8 m across under a 6 m canopy that turns once in 12 s; a Soul walks up and is on a horse (3 m out, 0.6 m up) from 5 s
+  const carousel = ride('carousel', 4, 4, 6, { seat: true, slot: 2 }), board = 5;
   const rider = (t: number): Vec3 => t < board ? [-3 - 1.4 * (board - t), 0, 0] : [-3 * Math.cos(((t - board) * 2 * Math.PI) / 12), 0.6, -3 * Math.sin(((t - board) * 2 * Math.PI) / 12)];
-  const run = (view: View) => film({ frames: 20 * 60, facts: carousel, rider, board, space: new OwnSpace(mapOf(box('carousel', 0, 0, 3.2, 3.2, 4))), view });
-  // from a view the camera can cut from, and with its cuts spent it takes the ride's low view
-  const frames = run({ eye: [-14, 2, 6], look: [-10, 1, 0], fov: 45, aspect: 16 / 9 });
-  assert.ok(frames.some((f) => f.t > board && f.shot === 'hold' && Math.hypot(f.eye[0], f.eye[2]) > 3.2), 'the turning carousel is framed whole, from outside it');
-  assert.ok(climb(frames) < 2, `no forced climb at boarding (${climb(frames).toFixed(2)} m in 2 s)`);
-  const cuts = frames.filter((f) => f.cut);
-  assert.ok(cuts.length <= 1 && cuts.every((f) => f.t >= board - 0.5 && f.t < board + 2), `at most the one cut, at boarding (${cuts.map((f) => f.t.toFixed(1)).join(', ')})`);
+  const run = (spent?: number) => film({ frames: 24 * 60, facts: carousel, rider, board, space: new OwnSpace(mapOf(box('carousel', 0, 0, 4, 4, 6))), view: { eye: [-14, 2, 6], look: [-10, 1, 0], fov: 45, aspect: 16 / 9 }, spent });
+  const free = run(), cuts = free.filter((f) => f.cut);
+  assert.ok(free.some((f) => f.t > board + 6 && f.shot === 'hold' && Math.hypot(f.eye[0], f.eye[2]) > 4), 'the turning carousel is framed whole, from outside it');
+  assert.ok(climb(free) < 2, `no forced climb at boarding (${climb(free).toFixed(2)} m in 2 s)`);
+  assert.ok(cuts.length <= 1 && cuts.every((f) => f.t >= board - 0.7 && f.t < board + 2), `at most the one cut, at boarding (${cuts.map((f) => f.t.toFixed(1)).join(', ')})`);
+  // a cut was made a second before (the limiter has none to give): the camera goes up to the ride's view slowly
+  const spent = run(4);
+  assert.ok(!spent.some((f) => f.cut), 'no cut');
+  assert.ok(climb(spent) < 2, `no forced climb with the cuts spent (${climb(spent).toFixed(2)} m in 2 s)`);
+  assert.ok(spent.some((f) => f.t > board + 6 && f.shot === 'hold' && Math.hypot(f.eye[0], f.eye[2]) > 4), 'and the carousel is still framed whole');
 });

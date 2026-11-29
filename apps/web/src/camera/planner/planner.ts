@@ -64,9 +64,6 @@ export const TUNING = {
   /** A cut changes the bearing by at least this (§4.8). How often one may be made, and how the camera moves, is the
    *  executor's (executor.ts MOTION). */
   cutAngle: 30 * DEG,
-  /** Getting on a ride, or a ride that starts: the shot taken stands at most this far over the camera (metres),
-   *  unless it is cut to. */
-  board: 1.5,
   /** A place the drawn scene contradicted is not trusted for this long, within this radius. */
   distrust: 8, distrustRadius: 1.5,
 };
@@ -120,7 +117,7 @@ export class FollowPlanner {
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) return indoors;
     if (!this.shot || s.jumped || changed) this.pending = null;
-    if (changed) this.board(t, s, view);
+    if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
     else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
     else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
@@ -187,19 +184,6 @@ export class FollowPlanner {
     const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]);
     if (best && (jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5))) this.pendingCut = true;
     this.count(this.reason);
-  }
-
-  /** Getting on or off a ride, or a ride that starts or stops (C10): the shot is chosen afresh. It is never taken by
-   *  a climb: a shot more than `board` over the camera is cut to when a cut may be made (boarding may cut), else the
-   *  best the camera reaches without that rise is eased to; only where neither stands does it rise, as slowly as the
-   *  rig moves. (On the reel a Soul getting on a carousel took the camera 2 m up in 2 s to the ride's high view.) */
-  private board(t: number, s: Subject, view: View): void {
-    const list = this.scored(t, s, view, this.rig.eye), over = (c: Shot) => eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[1] - this.rig.eye[1];
-    const best = this.confirmed(t, s, list);
-    if (!best) return;
-    if (over(best.shot) <= TUNING.board) return this.take(t, best.shot, 'start');
-    if (this.rig.cuts.urgent(t)) return this.take(t, best.shot, 'cut');
-    this.take(t, (this.confirmed(t, s, list, (c) => over(c.shot) <= TUNING.board) ?? best).shot, 'start');
   }
 
   private count(reason: string): void { this.stats.changes[reason] = (this.stats.changes[reason] ?? 0) + 1; }
