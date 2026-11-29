@@ -1,4 +1,4 @@
 ---
 type: perf
 ---
-A world made from a template starts without a minute-long burst of memory work in its history archive, and holds less memory afterwards.
+A world made from a template does about half the memory work in its history archive when it starts, finishes it in a third of the time, and holds less memory afterwards.
