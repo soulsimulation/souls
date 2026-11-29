@@ -40,7 +40,6 @@ import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
 import { WORLD, freePorts, startWorld, stopWorld, runOwnedCommand } from './world.mjs';
 import { REPLICA_PKG } from './seat.mjs';
-import { engineBuild } from '../../../../v2/tools/dev/engine-build.mjs';
 
 export const FRONT_FILE = join(REPO_ROOT, 'v2/tools/ops/proxy/soul-game.caddy');
 export const MARS_WEB = join(REPO_ROOT, 'mars/viewer/dist/client');
@@ -114,7 +113,8 @@ const v2Bin = () => process.env.V2_BIN ?? join(process.env.CARGO_TARGET_DIR ?? j
  *  after); with V2_BIN set, nothing is built and those are run. → the folder */
 export function releaseBin() {
   if (process.env.V2_BIN) return process.env.V2_BIN;
-  if (!process.env.CI) return engineBuild({ checkout: REPO_ROOT }).bin;
+  // a program's answer, not an import: nothing outside v2/ imports from it (K14)
+  if (!process.env.CI) return JSON.parse(execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/dev/engine-build.mjs'), '--checkout', REPO_ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })).bin;
   const cargo = (...a) => execFileSync('cargo', ['build', '--release', '--locked', ...a], { cwd: join(REPO_ROOT, 'v2'), stdio: 'inherit' });
   cargo('-p', 'worldd', '-p', 'gatewayd', '-p', 'directoryd', '-p', 'testworld');
   cargo('-p', 'assets', '--bin', 'assets-check');
