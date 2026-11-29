@@ -6,7 +6,7 @@
 //   space.map.sight(ax, ay, az, bx, by, bz)
 
 import { SpaceMap } from './space-map.ts';
-import type { SpaceIn, SpaceOut } from './worker.ts';
+import type { SpaceIn, SpaceOut } from './space-map.worker.ts';
 
 export type SpaceMapClient = {
   map: SpaceMap;
@@ -17,7 +17,7 @@ export type SpaceMapClient = {
   stop(): void;
 };
 
-export function startSpaceMap(make: () => Worker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })): SpaceMapClient {
+export function startSpaceMap(make: () => Worker = () => new Worker(new URL('./space-map.worker.ts', import.meta.url), { type: 'module' })): SpaceMapClient {
   const map = new SpaceMap(), worker = make(), stats = { lastMs: 0, updates: 0 };
   worker.addEventListener('message', (e: MessageEvent<SpaceOut>) => {
     if (e.data?.t !== 'tiles') return;
