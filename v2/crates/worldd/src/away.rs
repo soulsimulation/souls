@@ -158,24 +158,43 @@ impl Away {
         })
     }
 
-    /// Takes a recorded presence word at `now`; `embodied` are the world's Souls (a whole word makes each one it does
-    /// not name away). Any other input is passed over.
-    pub fn apply(&mut self, input: &Input, embodied: impl IntoIterator<Item = Id>, now: Micros) {
+    /// A gateway's whole word as it is recorded: its `away` names each Soul it makes away, every one of `embodied` (the
+    /// world's Souls) and every Soul here before that it does not name here, so the recorded word is applied, replayed
+    /// and restored alike without the world's Souls. Any other word is as it was.
+    pub fn resolve(&self, input: Input, embodied: impl IntoIterator<Item = Id>) -> Input {
+        let Input::Presence {
+            here,
+            away,
+            whole: true,
+        } = input
+        else {
+            return input;
+        };
+        let listed: BTreeSet<Id> = here.iter().copied().collect();
+        let away: BTreeSet<Id> = away
+            .into_iter()
+            .chain(embodied)
+            .chain(self.here.iter().copied())
+            .filter(|s| !listed.contains(s))
+            .collect();
+        Input::Presence {
+            here,
+            away: away.into_iter().collect(),
+            whole: true,
+        }
+    }
+
+    /// Takes a recorded presence word ([`Away::resolve`]) at `now`. Any other input is passed over.
+    pub fn apply(&mut self, input: &Input, now: Micros) {
         let Input::Presence { here, away, whole } = input else {
             return;
         };
         if *whole {
             self.known = true;
             let now_here: BTreeSet<Id> = here.iter().copied().collect();
-            // Away: each embodied Soul, and each Soul here before, that the word does not name.
-            let gone: Vec<Id> = embodied
-                .into_iter()
-                .chain(std::mem::take(&mut self.here))
-                .filter(|s| !now_here.contains(s))
-                .collect();
             self.since.retain(|s, _| !now_here.contains(s));
-            for s in gone {
-                self.left(s, now);
+            for s in away {
+                self.left(*s, now);
             }
             self.here = now_here;
         } else {
@@ -229,6 +248,58 @@ impl Away {
         }
     }
 
+    /// What a checkpoint carries of it: `{1: 1 known | 0, 2: [Soul here, ...], 3: [[Soul, since µs], ...]}`. Which
+    /// gateway connection speaks is not carried (a new start has none yet).
+    pub fn to_value(&self) -> Value {
+        let ids = |s: &mut dyn Iterator<Item = Id>| Value::Array(s.map(|i| i.to_value()).collect());
+        let since = self
+            .since
+            .iter()
+            .map(|(s, t)| {
+                Value::Array(vec![
+                    s.to_value(),
+                    Value::Uint(u64::try_from(*t).unwrap_or(0)),
+                ])
+            })
+            .collect();
+        Value::Map(BTreeMap::from([
+            (1, Value::Uint(u64::from(self.known))),
+            (2, ids(&mut self.here.iter().copied())),
+            (3, Value::Array(since)),
+        ]))
+    }
+
+    /// Takes back what [`Away::to_value`] carried, each Soul away due again from its since; `None` when it does not
+    /// read.
+    pub fn carried(&mut self, v: &Value) -> Option<()> {
+        let Value::Map(m) = v else { return None };
+        let list = |k| match m.get(&k) {
+            Some(Value::Array(a)) => Some(a.as_slice()),
+            None => Some(&[][..]),
+            _ => None,
+        };
+        let mut here = BTreeSet::new();
+        for v in list(2)? {
+            here.insert(replica::effects::read_id(v).ok()?);
+        }
+        let mut since = BTreeMap::new();
+        for r in list(3)? {
+            let Value::Array(r) = r else { return None };
+            let [s, Value::Uint(t)] = r.as_slice() else {
+                return None;
+            };
+            since.insert(
+                replica::effects::read_id(s).ok()?,
+                Micros::try_from(*t).ok()?,
+            );
+        }
+        self.known = matches!(m.get(&1), Some(Value::Uint(1)));
+        self.here = here;
+        self.due = since.iter().map(|(s, t)| (t + self.after, *s)).collect();
+        self.since = since;
+        Some(())
+    }
+
     /// The next time a Soul is due, for a clock that sleeps between ticks (O2).
     pub fn next_due(&self) -> Option<Micros> {
         self.known.then(|| self.due.first().map(|d| d.0)).flatten()
@@ -274,7 +345,8 @@ mod tests {
         let i = w.told(1, vec![(a, false)], false);
         assert_eq!(i, None, "a change from a connection that never spoke whole");
         let i = w.told(1, vec![(a, true)], true).expect("a whole word");
-        w.apply(&i, [a, b, c], 0);
+        let i = w.resolve(i, [a, b, c]);
+        w.apply(&i, 0);
         assert_eq!((w.since(a), w.since(b)), (None, Some(0)));
         assert!(w.gone(GONE_AFTER - 1).is_empty());
         assert_eq!(w.gone(GONE_AFTER), vec![(b, 0), (c, 0)]);
@@ -284,19 +356,28 @@ mod tests {
         assert_eq!(w.gone(GONE_AFTER + AGAIN), vec![(c, 0)]);
         // a goes at 10 s and comes back before its two minutes: never gone.
         let i = w.told(1, vec![(a, false)], false).expect("a change");
-        w.apply(&i, [a, b, c], 10_000_000);
+        let i = w.resolve(i, [a, b, c]);
+        w.apply(&i, 10_000_000);
         let i = w.told(1, vec![(a, true)], false).expect("a change");
-        w.apply(&i, [a, b, c], 20_000_000);
+        let i = w.resolve(i, [a, b, c]);
+        w.apply(&i, 20_000_000);
         assert!(w.gone(10_000_000 + GONE_AFTER).is_empty());
         // The connection ends: everyone away from then.
         let i = w.ended(1).expect("the gateway's");
-        w.apply(&i, [a, b, c], 30_000_000);
+        let i = w.resolve(i, [a, b, c]);
+        w.apply(&i, 30_000_000);
         assert_eq!(w.since(a), Some(30_000_000));
         assert_eq!(w.gone(30_000_000 + GONE_AFTER), vec![(a, 30_000_000)]);
         // A replaced gateway's end is passed over.
         let i = w.told(2, vec![(a, true)], true).expect("the new gateway");
-        w.apply(&i, [a, b, c], 40_000_000);
+        let i = w.resolve(i, [a, b, c]);
+        w.apply(&i, 40_000_000);
         assert_eq!(w.ended(1), None);
         assert_eq!(w.since(a), None);
+        // What a checkpoint carries reads back whole: the same Souls here, away since the same times.
+        let mut back = Away::default();
+        back.carried(&w.to_value()).expect("it reads");
+        assert_eq!(back.to_value(), w.to_value());
+        assert_eq!((back.since(a), back.since(b)), (None, Some(0)));
     }
 }
