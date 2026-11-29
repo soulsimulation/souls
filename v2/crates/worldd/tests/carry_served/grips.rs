@@ -471,6 +471,20 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
     .await;
     assert_eq!(down.holds, lifted.holds, "the same holds let go");
     assert_eq!(broke(&dir).len(), broken, "set down by the crew, not broken off");
+    // #5496: the crew formed before the restart takes the beam again, at fresh sequences: written, not only answered.
+    crew[0]
+        .act("part:take", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("the crew takes the beam after the restart");
+    let taken = word_that(&dir, carry, "taken after the restart", |h| {
+        h.phase == grips::CARRY && h.since > down.since
+    })
+    .await;
+    assert_eq!(field(&dir, carry), Some(taken), "the take is written");
+    crew[0]
+        .act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("set down again");
     drop(served);
 }
 
