@@ -7087,7 +7087,14 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
             v3(at.x + 571_500, 0, at.z + out * 388_000),
             v3(at.x - 571_500, 0, at.z + out * 388_000),
         );
+        let before = [a, b].map(|k| walks_started(&w, body_of(&w, w.souls[k])));
         both(&w, &mut souls, g, (a, b), f0, f1, what).await;
+        // A walk the crowd ended short of its post (the other holder, or one leaving frame A, still on its way there)
+        // is walked again, as the Soul's agent would: each holds from its own post, not from where it was stopped, or
+        // one stopped at the beam's end keeps crew D off it.
+        for (k, to, n) in [(a, f0, before[0]), (b, f1, before[1])] {
+            walk_to_its_point(&w, &mut souls[k], g, to, n, what).await;
+        }
         holds.push(crew(&mut souls, (a, b), f).await);
     }
     let [hold_a, hold_b] = [holds[0], holds[1]];
@@ -7665,10 +7672,62 @@ fn walked(w: &Seeded, soul: Id, got: &Got, _at: Vec3, what: &str) {
     }
 }
 
+/// Soul `soul`'s walk to `at`, the `n`th of its walks the world started or later: when the world ended it as near as
+/// the crowd allows, the Soul asks it again (its agent would once the crowd has moved), up to three times, until the
+/// world ends one at its point. Each end is the world's own ([`walk_end`]), read once it is written.
+async fn walk_to_its_point(w: &Seeded, soul: &mut GwSoul, g: Id, at: Vec3, n: usize, what: &str) {
+    let body = body_of(w, soul.soul);
+    let mut n = n;
+    for again in 0..=3 {
+        let t0 = Instant::now();
+        let how = loop {
+            if walks_started(w, body) > n
+                && let Some(how) = walk_end(w, body)
+            {
+                break how;
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(90),
+                "{what}: the world has not ended the walk"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        if how != answers::DONE_SHORT {
+            return;
+        }
+        assert!(
+            again < 3,
+            "{what}: the world ended four walks to {at:?} as near as the crowd allows"
+        );
+        println!("{what}: the world ended the walk {how}; the Soul walks to its point again");
+        n = walks_started(w, body);
+        let got = soul
+            .act(
+                "eden:walk",
+                g,
+                BTreeMap::from([(1, Value::Array(vec![int(at.x), int(0), int(at.z)]))]),
+            )
+            .await;
+        walked(w, soul.soul, &got, at, what);
+    }
+}
+
+/// How many walks the world has started for body `body` (`souls:move-started`).
+fn walks_started(w: &Seeded, body: Id) -> usize {
+    moves_of(w, body).iter().filter(|(started, _)| *started).count()
+}
+
 /// How the world ended body `body`'s last walk (`souls:move-ended` after its last `souls:move-started`, field 2), once
 /// it has.
 fn walk_end(w: &Seeded, body: Id) -> Option<String> {
-    let moves: Vec<(bool, Option<String>)> = logged(w)
+    let moves = moves_of(w, body);
+    let last = moves.iter().rposition(|(started, _)| *started)?;
+    moves[last + 1..].iter().find_map(|(_, how)| how.clone())
+}
+
+/// Body `body`'s walks as the world logged them: each start (true) and each end (false, with how it ended).
+fn moves_of(w: &Seeded, body: Id) -> Vec<(bool, Option<String>)> {
+    logged(w)
         .iter()
         .flat_map(|p| p.effects.iter())
         .flat_map(|e| e.events.iter().flatten())
@@ -7684,9 +7743,7 @@ fn walk_end(w: &Seeded, body: Id) -> Option<String> {
             )),
             _ => None,
         })
-        .collect();
-    let last = moves.iter().rposition(|(started, _)| *started)?;
-    moves[last + 1..].iter().find_map(|(_, how)| how.clone())
+        .collect()
 }
 
 /// Waits until Soul `soul`, kept in its place by the world as its crew's front walks ([`heading_walk`]), stands within
