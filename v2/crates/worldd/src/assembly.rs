@@ -1881,15 +1881,18 @@ impl Assembly {
         // Judged with the room the walkers' ground keeps a body from a box (its radius and the margin), as the commit's
         // BUILDSAFE judges whether the part buries it: one the site's body radius lets stand within that margin of
         // the part is left on no walkable spot, and the seating would be refused `edit.would-bury` at its commit.
+        // #5547: judged by the ground's own cut (`cut_round`), not a circle of the radius and margin: the strangers'
+        // back stood 341 mm from a post, clear of that circle and off the cut ground, and the put was refused
+        // `off-surface` at its commit.
         let inside = |at: Vec3| {
-            sim::ground::scene::stands_in_at(
+            sim::ground::scene::cut_at(
                 tree,
                 ground,
                 part,
                 target.to,
                 place,
                 seat_turn,
-                sim::ground::HUMAN_RADIUS + sim::ground::MARGIN,
+                sim::ground::HUMAN_RADIUS,
                 at,
             )
             .map_err(|e| refusal("seating.unread", e))

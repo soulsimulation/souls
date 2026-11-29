@@ -50,15 +50,6 @@ fn back_inside_then_put(tag: &str, past: i64) {
     println!("the front puts frame A in upright_a: {got:?}");
     assert_eq!(got.kind, 1, "seated, not refused off-surface: {got:?}");
     assert_eq!(where_is(&c.w, c.fa).0, c.bay, "frame A in the bay");
-    {
-        let (copy, _) = served_copy(&c.w);
-        let t = copy.tree();
-        for s in sim::ground::scene::solids_under(t, t.handle(c.fa).unwrap(), t.handle(c.g).unwrap()).unwrap() {
-            let xs: Vec<i64> = s.ring.iter().map(|p| (p[0] - ua.x) / 1000).collect();
-            let zs: Vec<i64> = s.ring.iter().map(|p| (p[1] - ua.z) / 1000).collect();
-            println!("DIAG solid x {xs:?} z {zs:?} y {}..{} mm", s.y0 / 1000, s.y1 / 1000);
-        }
-    }
     still(&c.w, c.w.souls[1]);
     let b = body_at(&c.w, c.bb);
     let column = v3(ua.x - 572_000, 0, ua.z);
