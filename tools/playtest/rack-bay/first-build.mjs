@@ -25,8 +25,10 @@ import { pairCreator } from './rack-bay.mjs';
 export const TEMPLATE = 'worlds/templates/empty/genesis.json';
 export const FACTS = 'worlds/templates/empty/facts.json';
 export const PLAN = 'content/kinds/construction/deck_row_2.json';
-/** The row's middle on the plain, metres (the entry point is 0,0). */
-export const ROW = [0, 10];
+/** The row's middle on the plain, metres (the entry point is 0,0). At z 10, the third frame's top raise station (z 16.6)
+ *  was refused walk.no-ground-there on the empty plain (run 10; the nearest point 0.7 m short, out of the lifter's reach),
+ *  so the row stands nearer the entry. */
+export const ROW = [0, 6];
 /** Each place of the plan: its kind and its point, metres from the row's middle [x, z], read from the plan's entry. */
 export function places(entry = JSON.parse(readFileSync(join(REPO_ROOT, PLAN), 'utf8'))) {
   return Object.fromEntries(Object.entries(entry.slots).map(([name, s]) => [name, { kind: s.kinds[0], at: [s.at_mm[0] / 1000, s.at_mm[2] / 1000] }]));
@@ -59,7 +61,7 @@ const BEAM_FROM = '0.76';
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
 /** The wide camera (both bays, the piles and the crews, from the south-east) and the closer one on bay 1 from the
  *  north-east, the stair beyond it, for stills; the old page's eye and at, metres. */
-export const CAMERAS = { wide: ['10.5,5.5,18', '0,1.3,10'], close: ['6,3.6,5.5', '-0.5,1.4,9'] };
+export const CAMERAS = { wide: ['10.5,5.5,14', '0,1.3,6'], close: ['6,3.6,1.5', '-0.5,1.4,5'] };
 /** E305.2: what the driver had to know from outside `look`, `next` and `try` (each answer's own words). */
 export const OUTSIDE = [
   'where the creator lays each part (beams 2.4 and 3 m outside the row level with their places, 2x4s 4.7 m east, the flight 0.8 m west and 2.4 m south of its place): the plan names places, not piles',
