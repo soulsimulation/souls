@@ -364,7 +364,8 @@ impl Row {
     fn conjure(&mut self, ops: Vec<Op>, what: &str) -> Got {
         for _ in 0..20 {
             self.edits += 1;
-            let bytes = edit_batch_intent(&self.w, self.actor, self.edits, self.planned, ops.clone());
+            let bytes =
+                edit_batch_intent(&self.w, self.actor, self.edits, self.planned, ops.clone());
             self.maker
                 .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
                 .unwrap();
@@ -420,7 +421,16 @@ impl Row {
                         at.z / 1000 - testworld::YARD_Z
                     );
                 }
-                println!("  sent to {:?}", to.iter().map(|(n, p)| (n + 1, p.x / 1000 - testworld::SITE_X, p.z / 1000 - testworld::YARD_Z)).collect::<Vec<_>>());
+                println!(
+                    "  sent to {:?}",
+                    to.iter()
+                        .map(|(n, p)| (
+                            n + 1,
+                            p.x / 1000 - testworld::SITE_X,
+                            p.z / 1000 - testworld::YARD_Z
+                        ))
+                        .collect::<Vec<_>>()
+                );
             }
             assert_eq!(got.kind, 1, "{what}: Soul {}: {got:?}", k + 1);
         }
@@ -453,7 +463,8 @@ impl Row {
     fn leave(&mut self, k: usize, c: Id, what: &str) {
         let got = self.hands[k].act("activity:leave", c, BTreeMap::new());
         self.ok(&got, &format!("{what}: Soul {} leaves", k + 1));
-        self.acts.push((format!("{what}: Soul {} leaves", k + 1), got.entries));
+        self.acts
+            .push((format!("{what}: Soul {} leaves", k + 1), got.entries));
     }
 
     fn take(&mut self, k: usize, c: Id, part: Id, what: &str) {
@@ -515,7 +526,10 @@ impl Row {
         loop {
             let b = self.braced();
             if want.is_subset(&b) {
-                println!("braced: {:?}", b.iter().map(|n| self.plan.name(*n)).collect::<Vec<_>>());
+                println!(
+                    "braced: {:?}",
+                    b.iter().map(|n| self.plan.name(*n)).collect::<Vec<_>>()
+                );
                 return;
             }
             assert!(Instant::now() < end, "{frames:?} never braced: {b:?}");
@@ -549,16 +563,29 @@ impl Row {
         // The lifter on the frame's +x side when its top is toward −z, else on its −x side (as the frame lies).
         let side = -dir;
         let stations = [
-            (lifter, v3(foot.x + side * beside, 0, foot.z + dir * spec.height)),
+            (
+                lifter,
+                v3(foot.x + side * beside, 0, foot.z + dir * spec.height),
+            ),
             (footer, v3(foot.x - side * beside, 0, foot.z)),
         ];
         // First 0.8 m further out beside the frame, then in to the stations: a straight way along the lying frame's
         // side from where a Soul held another frame passes too near it.
         let wide = [
-            (lifter, v3(foot.x + side * (beside + 800_000), 0, foot.z + dir * spec.height)),
+            (
+                lifter,
+                v3(
+                    foot.x + side * (beside + 800_000),
+                    0,
+                    foot.z + dir * spec.height,
+                ),
+            ),
             (footer, v3(foot.x - side * (beside + 800_000), 0, foot.z)),
         ];
-        self.walk(&wide, &format!("{place}'s raise stations, from further out"));
+        self.walk(
+            &wide,
+            &format!("{place}'s raise stations, from further out"),
+        );
         self.walk(&stations, &format!("{place}'s raise stations"));
         let crew = self.crew(lifter, &[footer]);
         let into = BTreeMap::from([
@@ -598,7 +625,12 @@ impl Row {
             } else {
                 HIGH_PILE
             };
-            let ends = |px: i64| [(4, Row::at(px, z + BEAM_END)), (5, Row::at(px, z - BEAM_END))];
+            let ends = |px: i64| {
+                [
+                    (4, Row::at(px, z + BEAM_END)),
+                    (5, Row::at(px, z - BEAM_END)),
+                ]
+            };
             self.walk(&ends(side * pile), &format!("Souls 5 and 6 to {b}'s pile"));
             let c = match crew {
                 Some(c) => c,
@@ -655,7 +687,11 @@ impl Row {
                 );
                 self.put_ok(2, c, &place);
             }
-            assert_eq!(joints_at(&self.w, joist), 2, "{place} rests on both 1.8 m beams");
+            assert_eq!(
+                joints_at(&self.w, joist),
+                2,
+                "{place} rests on both 1.8 m beams"
+            );
             self.leave(2, c, &place);
             self.leave(3, c, &place);
         }
@@ -863,7 +899,11 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         }
     }
     let made: BTreeSet<(u64, u64)> = joints.iter().copied().collect();
-    println!("{} joints; the plan lists {}", joints.len(), k.plan.pairs().len());
+    println!(
+        "{} joints; the plan lists {}",
+        joints.len(),
+        k.plan.pairs().len()
+    );
     assert_eq!(joints.len(), made.len(), "each pair joined once");
     assert_eq!(made, k.plan.pairs(), "every joint as the plan lists it");
     let state = t.to_state();
@@ -898,8 +938,17 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         k.hands[5].send("eden:walk", *deck, to);
         let got = socket_end(&mut k.hands[5].s);
         let at = super::deck::body_on(&k.w, walker);
-        println!("Soul 6 onto sheet {}: {got:?}, on {} at {:?}", n + 1, show(at.0), at.1);
-        walked.push((got.kind == 1 && at.0 == *deck, got.reason.clone(), got.detail.clone()));
+        println!(
+            "Soul 6 onto sheet {}: {got:?}, on {} at {:?}",
+            n + 1,
+            show(at.0),
+            at.1
+        );
+        walked.push((
+            got.kind == 1 && at.0 == *deck,
+            got.reason.clone(),
+            got.detail.clone(),
+        ));
         if got.kind != 1 {
             k.says();
             break;
@@ -911,14 +960,33 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     // E302.4's way: once on the first sheet, every row of the walker is on a sheet's top, a part of the row (a frame's
     // ladder or the stair) or a joint between them: never back on the open ground.
     let on: Vec<(Id, Vec3)> = rows_in(&log, walker, before, log.len() - 1);
-    let first = on.iter().position(|(n, _)| *n == decks[0]).expect("on the first sheet");
+    let first = on
+        .iter()
+        .position(|(n, _)| *n == decks[0])
+        .expect("on the first sheet");
     let nodes_on: BTreeSet<Id> = on[first..].iter().map(|(n, _)| *n).collect();
     println!(
         "Soul 6 across the decks: {} rows on {:?}",
         on.len() - first,
         nodes_on.iter().map(|n| show(*n)).collect::<Vec<_>>()
     );
-    assert!(!nodes_on.contains(&g), "Soul 6 never back on the open ground on its way across");
+    let mut legs: Vec<(Id, Vec3, usize)> = Vec::new();
+    for (n, p) in &on[first..] {
+        match legs.last_mut() {
+            Some(l) if l.0 == *n => l.2 += 1,
+            _ => legs.push((*n, *p, 1)),
+        }
+    }
+    for (n, p, rows) in &legs {
+        println!(
+            "  on {} from ({}, {}, {}) mm, {rows} rows",
+            show(*n),
+            p.x / 1000,
+            p.y / 1000,
+            p.z / 1000
+        );
+    }
+    let off_deck = nodes_on.contains(&g);
     let from = part_of_entry(&log, middle_raised[0]);
     let row_x = testworld::SITE_X * 1000;
     let lets_go = |what: &str| -> Vec<usize> {
@@ -983,7 +1051,12 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         for e in &p.effects {
             let Body::Changes(cs) = &e.body else { continue };
             for c in cs {
-                if let Change::Set { node, field, to: Value::Array(a), .. } = &c.change
+                if let Change::Set {
+                    node,
+                    field,
+                    to: Value::Array(a),
+                    ..
+                } = &c.change
                     && *node == k.row
                     && *field == sim::structure::F_BRACED
                 {
@@ -996,7 +1069,11 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
             }
         }
     }
-    for (f, crew) in [("frame_1", "frame_1's crew"), ("frame_2", "frame_2's crew"), ("frame_3", "frame_3's crew")] {
+    for (f, crew) in [
+        ("frame_1", "frame_1's crew"),
+        ("frame_2", "frame_2's crew"),
+        ("frame_3", "frame_3's crew"),
+    ] {
         let at = braced_at[&k.plan.number(f)];
         let frame = k.nodes[f];
         let joined_here = log[at].effects.iter().any(|e| match &e.body {
@@ -1006,11 +1083,20 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
             }),
             _ => false,
         });
-        assert!(joined_here, "{f}: F_BRACED names it in the part that joins its bracing beam");
+        assert!(
+            joined_here,
+            "{f}: F_BRACED names it in the part that joins its bracing beam"
+        );
         for go in lets_go(crew) {
-            assert!(go > at, "{f}: its crew lets go (part {go}) after it is braced (part {at})");
+            assert!(
+                go > at,
+                "{f}: its crew lets go (part {go}) after it is braced (part {at})"
+            );
         }
-        println!("{f}: braced in part {at}; its crew let go in {:?}", lets_go(crew));
+        println!(
+            "{f}: braced in part {at}; its crew let go in {:?}",
+            lets_go(crew)
+        );
     }
 
     // E302.3: the log replays to the same bytes twice.
@@ -1024,9 +1110,17 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     assert_eq!(a.0, b.0, "the same version");
     assert!(a.1 == b.1, "the same bytes, {} records", a.1.len());
     assert!(a.2 == b.2, "the same state, {} nodes", a.2.nodes.len());
-    println!("replayed twice: version {}, {} records the same", a.0, a.1.len());
+    println!(
+        "replayed twice: version {}, {} records the same",
+        a.0,
+        a.1.len()
+    );
 
     // E302.4's verdict last, so the rest is read whatever it says.
+    assert!(
+        !off_deck,
+        "Soul 6 never back on the open ground on its way across"
+    );
     for (n, (ok, reason, detail)) in walked.iter().enumerate() {
         assert!(ok, "Soul 6 onto sheet {}: {reason} {detail}", n + 1);
     }
