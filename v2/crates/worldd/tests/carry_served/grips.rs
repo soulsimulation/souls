@@ -558,6 +558,13 @@ async fn grips_a_seating_track_never_takes_the_part_out_of_a_carriers_reach() {
     souls[0]
         .send("part:put", carry, here(Vec3::new(at.x + 500_000, 0, at.z)))
         .await;
+    // Only once the world says the set-in (`souls:fit`): a walk the engine takes before the put starts it is the
+    // lifted crew's own walk, rightly taken.
+    let end = Instant::now() + Duration::from_secs(20);
+    while said_at(&dir, carry, "souls:fit").0.is_none() {
+        assert!(Instant::now() < end, "the set-in is said");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let back = stood(&dir)[&bodies[1]];
     let off = souls[1]
         .act(
