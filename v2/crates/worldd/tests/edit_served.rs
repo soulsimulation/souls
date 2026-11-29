@@ -8235,6 +8235,10 @@ const BEAM_LINE: i64 = 572_000;
 const FRAME_OUT: i64 = 1_000_000;
 /// How far west of a bay a frame's crew walks round it from one of its ends to the other, µm.
 const FRAME_ROUND: i64 = 3_500_000;
+/// The three bays' middles (`three_bays_world`), x µm, and how far from the bays' middle line a frame's crew passes
+/// beyond their ends (each 1.486 m from it) when it carries a frame home past one, µm (#5441).
+const SITE_BAYS_X: [i64; 3] = [61_000_000, 65_000_000, 69_000_000];
+const BAYS_ROUND: i64 = 2_600_000;
 /// The middle line of the test worlds' stands and bays, z µm (`testworld::YARD_Z`): a frame's outer side is away from it.
 const YARD_MID_Z: i64 = -24_000_000;
 
@@ -8755,6 +8759,27 @@ async fn frame_home(
         } else {
             FRAME_OUT
         };
+    // #5441: past another bay on its way home the crew goes round beyond the bays' ends, led by `a` its line kept: the
+    // one behind keeps its place straight from its leader, so led past a bay it was held on the bay's boxes and the
+    // carry broke off (`souls:carriers-apart`; now `souls:crew-held-up`).
+    let (p, q) = crew_now(s.w, a.soul, b.soul).expect("the crew holds its frame");
+    let from_x = (p.x + q.x) / 2;
+    let between = |x: i64| (x - from_x).abs() > 2 * M && (x - from_x) * (home.x - x) > 0;
+    if SITE_BAYS_X.iter().any(|x| between(*x)) {
+        let far = YARD_MID_Z
+            + if oz < YARD_MID_Z {
+                -BAYS_ROUND
+            } else {
+                BAYS_ROUND
+            };
+        for x in [from_x, home.x] {
+            let (fa, fb) = (v3(x + p.x - from_x, 0, far), v3(x + q.x - from_x, 0, far));
+            let got = a.act("eden:walk", s.g, heading_walk(fa, fb)).await;
+            println!("{what}: round the bays to {fa:?}: {got:?}");
+            assert_eq!(got.kind, 1, "{what}: round the bays: {got:?}");
+            still(s.w, b.soul);
+        }
+    }
     for (pa, pb) in [(v3(pa.x, 0, oz), v3(pb.x, 0, oz)), (pa, pb)] {
         a.send("eden:walk", s.g, to_point(pa)).await;
         b.send("eden:walk", s.g, to_point(pb)).await;
@@ -8844,8 +8869,8 @@ fn bay_holds(w: &Seeded, bay: Id) -> (usize, usize) {
 /// - **Take down**, in reverse: the west bay, then the east, then the middle; in each, two hold each frame again from
 ///   behind its posts while the third pair takes the beams out and lays each where it lay, and then each hold crew
 ///   takes its frame home to its stand. Every part goes back where it lay in its yard, under its id; every node of the
-///   world as built is still there; the checks read the world as its log replays from the start. The middle bay's take
-///   down runs only with `A4_MIDDLE_TAKE_DOWN=1` for now (its beam 1 is refused on its way home; see there).
+///   world as built is still there; the checks read the world as its log replays from the start. A frame carried
+///   home past another bay goes round beyond the bays' ends (#5441).
 #[tokio::test(flavor = "multi_thread")]
 async fn a4_two_teams_build_three_bays_and_take_them_down() {
     let d = scratch("a4bays");
@@ -9252,11 +9277,8 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
     )
     .await;
     // The middle bay: team 1 holds its frame A and team 2 its frame B; Souls 3 and 6 take its beams out; then each
-    // team takes its frame home. Not yet run by default (`A4_MIDDLE_TAKE_DOWN=1` runs it): carried to the west yard,
-    // beam 1's crew is refused `souls:carriers-apart` on the way, its front 1.8 m off its line between the bays at
-    // (62.9, -24.4) m while its back is at its place (N11, 28 Nov); the checks below then cover the west and east bays.
-    let middle = std::env::var_os("A4_MIDDLE_TAKE_DOWN").is_some();
-    if middle {
+    // team takes its frame home, round the bays it passes ([`frame_home`], #5441).
+    {
         let hold_ma = hold_two(&s, s1, s2, ma, m_a, -1, "team 1 holds frame A again").await;
         let hold_mb = hold_two(&s, s4, s5, mb, m_b, 1, "team 2 holds frame B again").await;
         beam_out(
@@ -9302,14 +9324,7 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
     }
 
     // Every part where it started, under its id; every node of the world as built still there; the log replays.
-    // The middle bay's parts: its frames 0, 1 and its beams 6, 7.
-    let checked = |k: &usize| middle || ![0, 1, 6, 7].contains(k);
-    for (_, (p, was)) in parts
-        .iter()
-        .zip(&start)
-        .enumerate()
-        .filter(|(k, _)| checked(k))
-    {
+    for (p, was) in parts.iter().zip(&start) {
         let now = where_is(&w, *p);
         println!(
             "part {}: was in {:?} slot {:?} at ({}, {}) mm, now in {:?} slot {:?} at ({}, {}) mm",
