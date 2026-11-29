@@ -178,6 +178,9 @@ The machine is never named in git. `.local/camera-reel/remote.env` (ignored) or 
 | `REEL_JOBS` | worlds at once | 3 |
 | `REEL_SKIP` | more names left on the machine when streaming back, such as `aligned` (about 50 MB a take; `sheet.mjs` needs them) | none |
 
+One run at a time per `REEL_DIR`: a second run checks out its own commit in the same clone and uses the same ports.
+Give a second lane its own `REEL_DIR` (and `--port`), or wait.
+
 Once per machine: clone the repository into `$REEL_DIR/src`, write `env.sh`, have caddy on its `PATH`, and install
 Playwright's Chromium for the user. Headless Chromium uses the machine's GPU through EGL with the flags `take.mjs`
 already passes (no display needed); every scene's log line and `takes[].gl` name the renderer, so a fall back to
