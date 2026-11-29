@@ -195,9 +195,11 @@ export class SubjectModel {
       const k = i * 3, d = (i - last) * STEP;
       path[k] = path[last * 3] + ex * d; path[k + 1] = path[last * 3 + 1] + ey * d; path[k + 2] = path[last * 3 + 2] + ez * d;
     }
-    // the ground height eases (a step, a kerb): the camera rides on it
+    // the ground height eases (a step, a kerb): the camera rides on it. A ride's does not: it is where its course has
+    // it (under a balloon climbing at 6 m/s the eased height, and the camera on it, hung 2 m low until the climb ended,
+    // level with the basket's rail, and then caught up)
     const gy = path[1];
-    this.ground = this.ground === null ? gy : this.ground + (gy - this.ground) * (1 - Math.exp(-dt / 0.35));
+    this.ground = this.ground === null || ride ? gy : this.ground + (gy - this.ground) * (1 - Math.exp(-dt / 0.35));
 
     // a ride's front is its line of travel over the ground, kept while it only rises or waits (its riders' facing is theirs)
     if (ride) { if (speed > MOVING_ON) { this.front = Math.atan2(vz, vx); this.hasFront = true; } else if (!this.hasFront) this.front = 0; }

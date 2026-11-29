@@ -185,6 +185,15 @@ test("the camera's clock on a ride is the world's as the page plays it: the page
   assert.equal(clock.step(500, 0.016), 0.016, "a moved clock (a seek) is not a step: the frame's own");
 });
 
+test('a climbing balloon keeps the camera at its height by the ride: it does not hang low until the climb ends', () => {
+  // on the ground 6 s, then straight up at 6 m/s for 10 s, then it stands in the air
+  const up = (t: number): Vec3 => [0, 6 * Math.min(10, Math.max(0, t - 6)), 0], rider = (t: number): Vec3 => [0.5, up(t)[1] + 1, 0.3];
+  const frames = film({ frames: 26 * 60, facts: ride('balloon', 2, 2, 6, { course: true }), rider, course: up, view: { eye: [-5, 2, -7], look: [0.5, 1, 0.3], fov: 45, aspect: 16 / 9 } });
+  const over = (t: number) => { const f = frames[Math.round(t * 60)]; return f.eye[1] - f.c[1]; };
+  assert.ok(Math.abs(over(13) - over(25)) < 1, `as high over the ride in the climb as after it (${over(13).toFixed(2)} m and ${over(25).toFixed(2)} m)`);
+  assert.ok(climb(frames) < 2, `the end of the climb is no forced climb (${climb(frames).toFixed(2)} m in 2 s)`);
+});
+
 test('Carried: a ride carries its rider from 0.3 m/s, and is at rest again after a second under 0.15 m/s', () => {
   const c = new Carried();
   assert.equal(c.update('boat', 0, [0, 0, 0], [0.5, 0.02, 0, 0]), false, 'a moored boat rocks');
