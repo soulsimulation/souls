@@ -396,6 +396,19 @@ pub fn ways_turning(
                 speed: 0,
             });
         } else if let Err(r) = stands {
+            // #5528: one a few centimetres out of reach where the track ends (its walk ended that far off its mark)
+            // steps toward its hold, there, until it is [`ADMIT_MARGIN`] inside its reach, over ground it can walk.
+            if let Some(p) = step_in(c, (to, turn))
+                && walkable(c.body, c.feet, p)
+            {
+                walks.push(Walk {
+                    body: c.body,
+                    from: c.feet,
+                    to: p,
+                    speed: 0,
+                });
+                continue;
+            }
             return Err(refusal(
                 r.name,
                 format!(
@@ -408,6 +421,31 @@ pub fn ways_turning(
         }
     }
     Ok(walks)
+}
+
+/// The farthest a carrier steps toward its hold where a set-in ends, µm (#5528): a crew walk ends within 0.3 m of its
+/// goal; one farther off is refused as before.
+const STEP_IN: i64 = 300_000;
+
+/// Where carrier `c`, out of reach of its hold with the crew's node at `node`, stands [`ADMIT_MARGIN`] inside its reach
+/// on the straight way from its feet toward the hold on the plan (#5528); none when that is more than [`STEP_IN`] away
+/// or the hold is above its standing reach.
+fn step_in(c: &Carrier, node: (Vec3, Quat)) -> Option<Vec3> {
+    let g = node.1.rotate(c.grip).ok()?;
+    let at = Vec3::new(node.0.x + g.x, node.0.y + g.y, node.0.z + g.z);
+    if at.y - c.feet.y > c.reach {
+        return None;
+    }
+    let (dx, dz) = (c.feet.x - at.x, c.feet.z - at.z);
+    let off = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt()).ok()?;
+    let want = GRIP_REACH - ADMIT_MARGIN;
+    if off <= want || off - want > STEP_IN {
+        return None;
+    }
+    let p = Vec3::new(at.x + dx * want / off, c.feet.y, at.z + dz * want / off);
+    out_of_reach(&[Carrier { feet: p, ..*c }], node)
+        .is_ok()
+        .then_some(p)
 }
 
 /// The parts a part of kind `pk` put into bay `th`'s slot `k` joins by default, a Soul's `part:put` and a creator's
@@ -2238,6 +2276,38 @@ mod tests {
     use super::*;
 
     /// #5067 item 3: a carrier whose grip a track would take beyond its reach, on the plan or above it, is named.
+    /// #5528 (six_beam under load): an end that would stand 7 mm out of reach where the set-in ends, with no ground
+    /// beside the part, steps toward its hold until it is 50 mm inside its reach; with no ground that way either, it is
+    /// refused by name as before.
+    #[test]
+    fn an_end_a_little_out_of_reach_at_the_tracks_end_steps_toward_its_hold() {
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let c = Carrier {
+            body: id(5),
+            feet: Vec3::ZERO,
+            reach: 2_060_000,
+            grip: Vec3::ZERO,
+        };
+        let (from, to) = (Vec3::new(600_000, 0, 0), Vec3::new(707_000, 0, 0));
+        let turns = (Quat::IDENTITY, Quat::IDENTITY);
+        // Beside the part is x = 107 mm; toward the hold, 57 mm.
+        let toward = |_: Id, _: Vec3, b: Vec3| b.x < 100_000;
+        let walks = ways_turning(&[c], [id(5), id(6)], from, to, turns, &toward).expect("admitted");
+        assert_eq!(
+            walks,
+            vec![Walk {
+                body: id(5),
+                from: Vec3::ZERO,
+                to: Vec3::new(57_000, 0, 0),
+                speed: 0
+            }]
+        );
+        let nowhere = |_: Id, _: Vec3, _: Vec3| false;
+        let r = ways_turning(&[c], [id(5), id(6)], from, to, turns, &nowhere).expect_err("refused");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert!(r.detail.contains("707 mm"), "{}", r.detail);
+    }
+
     #[test]
     fn a_carrier_out_of_reach_of_its_grip_is_named() {
         let body = Id::new(replica::ids::Scope([1; 16]), 5).expect("an id");
