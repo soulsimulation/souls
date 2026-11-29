@@ -95,7 +95,10 @@ fn last_set(dir: &Path, node: Id, field: u64) -> Option<Value> {
         .flatten()
         .filter_map(|c| match &c.change {
             Change::Set {
-                node: n, field: f, to, ..
+                node: n,
+                field: f,
+                to,
+                ..
             } if *n == node && *f == field => Some(to.clone()),
             _ => None,
         })
@@ -108,14 +111,15 @@ fn readies(dir: &Path, crew: Id) -> Vec<(Value, String)> {
         .iter()
         .flat_map(|e| e.events.iter().flatten())
         .filter(|ev| {
-            ev.name.as_str() == "souls:activity-ready" && ev.fields.get(&1) == Some(&crew.to_value())
+            ev.name.as_str() == "souls:activity-ready"
+                && ev.fields.get(&1) == Some(&crew.to_value())
         })
         .map(|ev| {
             let step = match ev.fields.get(&3) {
                 Some(Value::Text(t)) => t.as_str().to_owned(),
                 other => format!("{other:?}"),
             };
-            (ev.fields.get(&2).cloned().unwrap_or(Value::Null), step)
+            (ev.fields.get(&2).cloned().unwrap_or(Value::Array(Vec::new())), step)
         })
         .collect()
 }
@@ -168,7 +172,9 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
     a.send("eden:walk", ground, point(pf)).await;
     b.send("eden:walk", ground, point(off)).await;
     a.answer().await.expect("Soul 1 walks to the beam's front");
-    b.answer().await.expect("Soul 2 walks to 2 m short of its back");
+    b.answer()
+        .await
+        .expect("Soul 2 walks to 2 m short of its back");
     let partner = body_of(&dir, b.id);
     let offered = a
         .act(
@@ -191,24 +197,47 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         p
     };
     // T3b.3: a slot that does not admit the crew's load is refused by name, nothing written.
-    let got = a.act("carry:goal", crew, goal("upright_a", Some(beam))).await;
+    let got = a
+        .act("carry:goal", crew, goal("upright_a", Some(beam)))
+        .await;
     println!("a frame's slot, the beam as the load: {got:?}");
     assert_eq!(got, Err("child-not-admitted".to_owned()));
     let gone = Id::new(beam.scope(), 9_999_999).unwrap();
-    let got = a.act("carry:goal", crew, goal("beam_low_l", Some(gone))).await;
-    assert_eq!(got, Err("goal.load-unknown".to_owned()), "a load not in the world");
-    assert_eq!(last_set(&dir, crew, F_GOAL), None, "no goal written by a refusal");
-    assert_eq!(last_set(&dir, crew, F_LOAD), None, "no load written by a refusal");
+    let got = a
+        .act("carry:goal", crew, goal("beam_low_l", Some(gone)))
+        .await;
+    assert_eq!(
+        got,
+        Err("goal.load-unknown".to_owned()),
+        "a load not in the world"
+    );
+    assert_eq!(
+        last_set(&dir, crew, F_GOAL),
+        None,
+        "no goal written by a refusal"
+    );
+    assert_eq!(
+        last_set(&dir, crew, F_LOAD),
+        None,
+        "no load written by a refusal"
+    );
     // T3b.1: the beam's slot and the beam: the goal and the load, in one entry.
     let set = a
         .act("carry:goal", crew, goal("beam_low_l", Some(beam)))
         .await
         .expect("the crew's goal and load");
     let loaded = Value::Array(vec![beam.to_value()]);
-    assert_eq!(last_set(&dir, crew, F_LOAD), Some(loaded.clone()), "F_LOAD on the crew's node");
+    assert_eq!(
+        last_set(&dir, crew, F_LOAD),
+        Some(loaded.clone()),
+        "F_LOAD on the crew's node"
+    );
     assert_eq!(
         last_set(&dir, crew, F_GOAL),
-        Some(Value::Array(vec![bay.to_value(), Value::Uint(slots["beam_low_l"])])),
+        Some(Value::Array(vec![
+            bay.to_value(),
+            Value::Uint(slots["beam_low_l"])
+        ])),
         "F_GOAL beside it"
     );
     println!("goal and load set by the entries {set:?}");
@@ -219,7 +248,10 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         .await
         .expect("Soul 2 accepts");
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(readies(&dir, crew).is_empty(), "the back out of its grip's reach: not ready");
+    assert!(
+        readies(&dir, crew).is_empty(),
+        "the back out of its grip's reach: not ready"
+    );
     b.act("eden:walk", ground, point(pb))
         .await
         .expect("Soul 2 walks to its place at the beam's back");
@@ -238,7 +270,11 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
     let socket2 = d.join("s2");
     let served = super::grips::serve_again(&dir, &socket2);
     served.line("listening ", 180);
-    assert_eq!(last_set(&dir, crew, F_LOAD), Some(loaded), "the load through the restart");
+    assert_eq!(
+        last_set(&dir, crew, F_LOAD),
+        Some(loaded),
+        "the load through the restart"
+    );
     let (url, tokens) = gateway(&socket2, &ids).await;
     let mut a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
     let again = ready_n(&dir, crew, 2, 30).await;
@@ -254,7 +290,10 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         .expect("the crew takes the beam");
     let end = Instant::now() + Duration::from_secs(20);
     while last_set(&dir, crew, F_LOAD) != Some(Value::Array(Vec::new())) {
-        assert!(Instant::now() < end, "the load field cleared once the crew holds the beam");
+        assert!(
+            Instant::now() < end,
+            "the load field cleared once the crew holds the beam"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(
@@ -267,7 +306,10 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         .expect("set down");
     let end = Instant::now() + Duration::from_secs(20);
     while last_set(&dir, crew, F_GOAL) != Some(Value::Array(Vec::new())) {
-        assert!(Instant::now() < end, "the goal cleared once the beam is set down");
+        assert!(
+            Instant::now() < end,
+            "the goal cleared once the beam is set down"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(

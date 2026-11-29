@@ -1489,7 +1489,8 @@ impl Engine {
                 };
                 let known = held.or_else(|| self.opened_on(&tree, activity));
                 let field = named_load(&tree, activity);
-                if named.as_ref() == Some(&goal) && asked.is_none_or(|l| Some(l) == known.or(field)) {
+                if named.as_ref() == Some(&goal) && asked.is_none_or(|l| Some(l) == known.or(field))
+                {
                     let load = known.or(field).unwrap_or(bay);
                     return self.already(&mut tree, a, now, (activity, load), "carry:goal");
                 }
@@ -1519,7 +1520,10 @@ impl Engine {
                 asm.goal_admits(&tree, &self.rules, bay, *slot, load)?;
                 let mut sets = vec![(sim::activity::carry::F_GOAL, goal)];
                 if let (None, Some(l)) = (known, asked) {
-                    sets.push((sim::activity::carry::F_LOAD, Value::Array(vec![l.to_value()])));
+                    sets.push((
+                        sim::activity::carry::F_LOAD,
+                        Value::Array(vec![l.to_value()]),
+                    ));
                 }
                 self.set_goal(&mut tree, now, activity, sets)?;
                 self.goals.insert(activity, held.is_some());
@@ -3444,7 +3448,7 @@ impl Engine {
     /// back where they stand and its sides at `sides`, lifting `board` off `ground`. The load as it will be carried
     /// (turned round when the front stands at its − end), where it lay, and each carrier's hold to face; or the lift's
     /// refusal. #5412: a crew's `ready` is judged by these ([`Engine::ready_check`]).
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn lift_check(
         &self,
         tree: &Tree,
@@ -3465,13 +3469,12 @@ impl Engine {
             .and_then(|h| tree.node(h))
             .ok_or_else(|| refusal("lift-needs-a-thing", show(board)))?;
         // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried.
-        let mut load =
-            *self.loads.get(plain(node.kind().as_str())).ok_or_else(|| {
-                refusal(
-                    "lift-not-a-load",
-                    format!("{} ({})", show(board), plain(node.kind().as_str())),
-                )
-            })?;
+        let mut load = *self.loads.get(plain(node.kind().as_str())).ok_or_else(|| {
+            refusal(
+                "lift-not-a-load",
+                format!("{} ({})", show(board), plain(node.kind().as_str())),
+            )
+        })?;
         let pose = |e| refusal("carry-pose", format!("{e:?}"));
         // Its middle, wherever its origin is (a laid-flat upright's is at its end).
         let (middle, axis, lay) = match (node.parent(), node.place()) {
@@ -3487,10 +3490,7 @@ impl Engine {
             _ => {
                 return Err(refusal(
                     "carry-grip-out-of-reach",
-                    format!(
-                        "{} is not on the floor its carriers stand on",
-                        show(board)
-                    ),
+                    format!("{} is not on the floor its carriers stand on", show(board)),
                 ));
             }
         };
@@ -3508,8 +3508,7 @@ impl Engine {
         };
         let xz = |v: Vec3| [v.x, v.z];
         load.check_lift(crew, xz(f), xz(k), xz(middle), axis)?;
-        let on_plan: Vec<(Id, [i64; 2])> =
-            sides.iter().map(|(b, at)| (*b, xz(*at))).collect();
+        let on_plan: Vec<(Id, [i64; 2])> = sides.iter().map(|(b, at)| (*b, xz(*at))).collect();
         load.check_sides(crew, xz(f), xz(k), xz(middle), axis, &on_plan)?;
         let mut facing = None;
         // #5067: and each carrier within reach of the hold it will be said to have, the load lifted between
@@ -3539,7 +3538,12 @@ impl Engine {
     /// The part or load crew `activity` was opened on (#5373, #5412): its node's parent, when that is a part or a load.
     fn opened_on(&self, tree: &Tree, activity: Id) -> Option<Id> {
         let p = tree.handle(activity).and_then(|h| tree.node(h))?.parent()?;
-        let kind = tree.handle(p).and_then(|h| tree.node(h))?.kind().as_str().to_owned();
+        let kind = tree
+            .handle(p)
+            .and_then(|h| tree.node(h))?
+            .kind()
+            .as_str()
+            .to_owned();
         let part = self.asm.as_ref().is_some_and(|s| s.is_part(&kind));
         (part || self.loads.contains_key(plain(&kind))).then_some(p)
     }
@@ -3621,10 +3625,16 @@ impl Engine {
         if let Some(l) = self.loads.get(&kind) {
             let n = members.len();
             if (n as u64) < l.crew {
-                return Err(refusal("carry-crew-too-small", format!("{n}; it takes {}", l.crew)));
+                return Err(refusal(
+                    "carry-crew-too-small",
+                    format!("{n}; it takes {}", l.crew),
+                ));
             }
             if n > l.most() {
-                return Err(refusal("carry-crew-too-large", format!("{n}; its grips take {}", l.most())));
+                return Err(refusal(
+                    "carry-crew-too-large",
+                    format!("{n}; its grips take {}", l.most()),
+                ));
             }
         }
         let stood = |body: Id, feet: Vec3| crate::assembly::Stood {
@@ -3690,9 +3700,9 @@ impl Engine {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.activities.next = tr.next();
             let by = (now, Actor::World, Cause::World);
-            if let Err(r) =
-                self.activities
-                    .load_word(tr, a, load, "souls:activity-ready", step, by)
+            if let Err(r) = self
+                .activities
+                .load_word(tr, a, load, "souls:activity-ready", step, by)
             {
                 eprintln!("worldd: {} did not say it is ready: {r}", show(a));
             }

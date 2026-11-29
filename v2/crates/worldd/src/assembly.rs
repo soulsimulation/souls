@@ -1066,7 +1066,10 @@ impl Assembly {
             reach,
             crew,
         )?;
-        let was = tree.handle(part).and_then(|h| tree.node(h)).and_then(|n| n.parent());
+        let was = tree
+            .handle(part)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
         self.aim(tree, activity, ground)?;
         self.seating
             .take(tree, acts, mint, now, activity, part, taken.from, held)?;
