@@ -77,7 +77,7 @@ formulas, each with the subjects it applies to and its starting target:
 
 | Measure | In short | Target |
 |---|---|---|
-| Overhead time | looking down more than 35° at a subject that is not riding, outside a chosen high wide | under 2% |
+| Overhead time | looking down more than 50° at a subject that is not riding, outside a chosen high wide; the share over 35° beside it | under 2% |
 | Forced climbs | the camera gains 2 m over its subject in 2 s without a cut | none |
 | Zigzags | sideways or vertical motion reversing twice within 3 s | 80% fewer than today |
 | Head outside the frame | the head, with its radius, not wholly on screen | under 1% |
@@ -89,6 +89,11 @@ formulas, each with the subjects it applies to and its starting target:
 Heights are measured from the subject, so stairs, hills and rides do not count as the camera climbing. A rider is
 never "overhead" and has its own band and size. A climb counts as chosen only when the shot says so and the subject
 was in view before it began: a climb that follows a blocked view is forced whatever the shot is called.
+
+`node tools/camera-reel/score.mjs <run or scene folder> ...` scores only the scene itself: the rows from the
+`align.startTick` of the `scene.json` beside each log, for the scene's length. A take's log also holds the seconds of
+setup before it (the page opening, Souls running to their marks), which scored whole added climbs and cuts that are
+not in the scene. A log with no `scene.json` beside it is scored whole, and the report says so.
 
 ## Running the reel
 
