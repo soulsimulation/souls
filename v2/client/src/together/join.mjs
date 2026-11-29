@@ -62,13 +62,16 @@ export const freeText = (places) => places.filter((p) => p.free > 0).map((p) => 
 /** The things the copy holds directly under a node (a crew's load). */
 const childrenOf = (rows, id) => [...rows.values()].filter((r) => r.parent === id && !r.soul);
 
-/** How many carry the part a crew is for: its load's entry, else the part kinds its goal slot takes; null if unknown. */
-function handsOf(rows, crew, { kinds, entryOf }) {
+/** How many carry the part a crew is for: its load's entry, else the part kinds its goal slot takes, else (`at`
+ *  given) the load its opener stands at (`crewLoad`: a crew set down has no goal any more); null if unknown. */
+function handsOf(rows, crew, { kinds, entryOf, at = null }) {
   const held = childrenOf(rows, crew.id)[0];
   if (held) return crewNeeds(entryOf(held));
   const slot = goalSlot(rows, crew, entryOf);
   const each = (slot?.kinds ?? []).map((k) => kinds[plainKind(k)]).filter(Boolean).map(crewNeeds);
-  return each.length ? Math.max(...each) : null;
+  if (each.length) return Math.max(...each);
+  const load = at && crewLoad(rows, crew, { at, entryOf });
+  return load ? crewNeeds(entryOf(rows.get(load.id))) : null;
 }
 
 /** A crew's goal slot: `{bay, n, name, kinds}` from its goal (#5373) and the bay's entry, or null. */
@@ -85,7 +88,7 @@ function goalSlot(rows, crew, entryOf) {
  * Soul's ids; `metres(id)`: from this Soul (undefined unplaced); `entryOf(row)`: a row's kind entry.
  * → [{id, word, crew, lead, members, places, started, m, need?, slot?}], nearest first
  */
-export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, within = JOIN_NEAR_M }) {
+export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, at = null, within = JOIN_NEAR_M }) {
   const out = [];
   for (const r of rows.values()) {
     if (!r.members?.length || !/_activity$/.test(plainKind(r.kind))) continue;
@@ -98,7 +101,7 @@ export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, with
     const a = { id: r.id, word: activityWord(r.kind) ?? local(record.kind), crew, lead: r.members[0], members: r.members, places, started: Boolean(r.started), m };
     if (crew) {
       if (childrenOf(rows, r.id).length) continue;
-      const need = handsOf(rows, r, { kinds, entryOf });
+      const need = handsOf(rows, r, { kinds, entryOf, at });
       if (need !== null && r.members.length >= need) continue;
       Object.assign(a, { need, slot: goalSlot(rows, r, entryOf) });
     }
@@ -183,7 +186,7 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
   if (crew) {
     if (childrenOf(rows, id).length) return no('carry-lifted', `${id} holds its load: nobody joins a lifted load; join it at a set-down`);
     // More hands than its load takes are refused at the take (`carry-crew-too-large`): none is added here.
-    const need = handsOf(rows, row, { kinds, entryOf });
+    const need = handsOf(rows, row, { kinds, entryOf, at });
     if (need !== null && row.members.length >= need) return no('carry-crew-full', `${id} has the ${need} hands its load takes: \`look\` for another`);
     const load = crewLoad(rows, row, { at, entryOf, kinds });
     const sides = row.members.filter((m) => local(m.role) === 'side').length;

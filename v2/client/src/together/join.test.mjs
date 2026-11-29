@@ -82,6 +82,10 @@ test('T5.2: join plans the place, by its plain name or any, and where to walk; i
   assert.equal(joinPlan(rows, { activity: crew, place: 'top' }, ctx).code, 'role-unknown');
   const two = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: ada }, { role: 'mars:back', body: bo }] }, { bay, slot: 1 })]]);
   assert.equal(joinPlan(two, { activity: crew }, { ...ctx, at: atOf(two) }).code, 'carry-crew-full', 'a frame takes two');
+  // Set down, its goal is cleared: the frame its opener stands at still says it takes two.
+  const down = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: ada }, { role: 'mars:back', body: bo }] }]]);
+  assert.equal(joinPlan(down, { activity: crew }, { ...ctx, at: atOf(down) }).code, 'carry-crew-full');
+  assert.deepEqual(openNear(down, { served, kinds, mine, metres: metresOf(down), entryOf, at: atOf(down) }), []);
   // Another activity: beside its opener, 1 m short of it, the world walking the joiner to its stand.
   const d = joinPlan(rows, { activity: dance, place: 'any' }, ctx);
   assert.deepEqual({ ...d, walk: d.walk.point.map((v) => Math.round(v / 1e3)) }, { activity: dance, word: 'dance-together', role: 'eden:partner', place: 'partner', crew: false, walk: [29000, 0] });

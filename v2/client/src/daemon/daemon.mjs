@@ -1282,12 +1282,12 @@ function toJoinOf(rows, metres) {
   // In an activity already (its `in` line says which): nothing else to join or open until it is done or left.
   if (busyIn(rows, mine)) return [];
   const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
-  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf });
+  const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
+  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf, at });
   // The structures near that the world states waits for (sim `structure::F_WAITS`, #5374), each read as `inspect` does.
   const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
     .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
   // The loads the open crews holding nothing yet are for: no second crew is asked to bring one.
-  const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
   const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length).map((r) => crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
   return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed }), { nameOf: (id) => nameIn(rows, id, mine) });
 }
