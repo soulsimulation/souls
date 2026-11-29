@@ -1297,7 +1297,16 @@ function toJoinOf(rows, metres) {
     const part = isCrew(busy.kind) ? rows.get(busy.parent) : null, site = part && poses.get(part.id)?.slot != null ? rows.get(part.parent) : null;
     const names = Object.keys(kinds[site?.entry ?? site?.kind]?.slots ?? {});
     const filled = site ? new Set([...rows.values()].filter((r) => r.parent === site.id).map((r) => poses.get(r.id)?.slot).filter((n) => n != null)).size : 0;
-    return names.length && filled >= names.length ? [`${site.name ?? 'the structure'} (${site.id}) is built, every slot filled: ${part.name ?? 'the part'} your crew holds stands in it, so let go: \`carry leave ${busy.id}\``] : [];
+    if (names.length && filled >= names.length) return [`${site.name ?? 'the structure'} (${site.id}) is built, every slot filled: ${part.name ?? 'the part'} your crew holds stands in it, so let go: \`carry leave ${busy.id}\``];
+    // #5377: a seated part that joins on to others (its entry's links name a kind they come `from`: a beam) rests on
+    // them and needs no holder; a part others join to (a frame) stands by itself once seated parts join it on the left
+    // and the right of the structure (its slots' x), as the rack bay's how-to says. The world refuses a leave it would
+    // not stand by (`support.holders`), naming what it still needs.
+    const entry = (r) => kinds[r?.entry ?? r?.kind], bears = (r) => Object.values(entry(r)?.links ?? {}).some((l) => l?.from);
+    if (names.length && bears(part)) return [`${site.name ?? 'the structure'} (${site.id}): ${part.name ?? 'the part'} your crew holds is seated and rests on what it joins, so nobody needs to hold it: let go: \`carry leave ${busy.id}\``];
+    const sides = new Set([...rows.values()].filter((r) => r.parent === site?.id && poses.get(r.id)?.slot != null && bears(r))
+      .map((r) => Math.sign(entry(site).slots[names[poses.get(r.id).slot - 1]]?.at_mm?.[0] ?? 0)).filter(Boolean));
+    return names.length && sides.size === 2 ? [`${site.name ?? 'the structure'} (${site.id}) has parts seated on its left and its right that join its frames, so ${part.name ?? "the part"} your crew holds stands by itself: let go: \`carry leave ${busy.id}\``] : [];
   }
   const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
   const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
