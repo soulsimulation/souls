@@ -73,6 +73,14 @@ fn carry_blocked_names_what_blocks_and_its_next_runs() {
     let crew_id = c.crew;
     let got = c.hands[0].act("part:take", crew_id, BTreeMap::from([(1, c.fa.to_value())]));
     println!("taken again: {got:?}");
+    for p in logged(&c.w).iter().rev().take(40).rev() {
+        for e in &p.effects {
+            let names: Vec<_> = e.events.iter().flatten().map(|ev| ev.name.as_str().to_owned()).collect();
+            if !names.is_empty() {
+                println!("  events: {names:?}");
+            }
+        }
+    }
     assert_eq!(got.kind, 1, "taken again: {got:?}");
     assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "frame A rides its crew");
     still(&c.w, c.w.souls[1]);
