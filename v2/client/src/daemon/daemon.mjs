@@ -201,7 +201,7 @@ import { KIND as GIVE_KIND, giveIntents } from '../give/give.mjs';
 import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/together.mjs';
 import { GO_MOST_MS, NEAR_WORDS, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
-import { fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
+import { crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
@@ -1284,7 +1284,10 @@ function toJoinOf(rows, metres) {
   // The structures near that the world states waits for (sim `structure::F_WAITS`, #5374), each read as `inspect` does.
   const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
     .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
-  return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds }), { nameOf: (id) => nameIn(rows, id, mine) });
+  // The loads the open crews holding nothing yet are for: no second crew is asked to bring one.
+  const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
+  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length).map((r) => crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
+  return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed }), { nameOf: (id) => nameIn(rows, id, mine) });
 }
 
 function groupWork(rows, metres) {

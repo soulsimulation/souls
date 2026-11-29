@@ -53,6 +53,8 @@ test('T5.1: look lists each open activity near with its exact join, and each wan
     // upright_a has a crew bringing it: upright_b is the step wanted, with the frame nearest that fits.
     `rack bay (${bay}, 11 m) slot upright_b wants a rack upright, 2 hands, and can be seated now; rack frame 1 (${frame}, 6 m) fits it: \`carry open ${frame} --to ${bay} upright_b\``,
   ]);
+  // The frame an open crew is for is not offered to a second crew.
+  assert.deepEqual(wantedNear(rows, cards, { metres, entryOf, kinds, claimed: new Set([frame]) }).map((w) => w.part.id), [frame2]);
   // A crew this Soul is in, one whose load is up, or one with all the hands its load takes is not listed.
   const full = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: ada }, { role: 'mars:back', body: bo }] }],
     [frame, { id: frame, name: 'rack frame 1', kind: 'mars:rack_upright', parent: crew }]]);

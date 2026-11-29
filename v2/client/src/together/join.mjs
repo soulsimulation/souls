@@ -100,10 +100,11 @@ export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, with
  * The slots near this Soul that want a part now, each with a loose part that fits: an empty slot of a structure
  * (`../together/members.mjs` `slotsCard`'s `can_seat: now`, the world's own check, else with no such statement in the
  * copy the first empty slot), no crew bringing it, and the nearest part of a kind it takes that is not in this bay, a
- * bay of its kind or a crew. One per structure. `cards`: [{row, card, entry}] of the structures near (slotsCard each).
+ * bay of its kind or a crew, nor the load an open crew is for (`claimed`, `crewLoad`'s ids). One per structure.
+ * `cards`: [{row, card, entry}] of the structures near (slotsCard each).
  * → [{bay, slot, takes, hands, part, m, pm}]
  */
-export function wantedNear(rows, cards, { metres, entryOf, kinds = {}, within = JOIN_NEAR_M }) {
+export function wantedNear(rows, cards, { metres, entryOf, kinds = {}, claimed = new Set(), within = JOIN_NEAR_M }) {
   const out = [];
   for (const { row, card, entry } of cards) {
     const m = metres(row.id);
@@ -112,7 +113,7 @@ export function wantedNear(rows, cards, { metres, entryOf, kinds = {}, within = 
     const s = card.slots.find((x) => x.empty && !x.bringing && (stated ? x.can_seat === 'now' : true));
     if (!s) continue;
     const takes = new Set((entry.slots[s.slot]?.kinds ?? []).map(plainKind));
-    const parts = [...rows.values()].filter((r) => takes.has(plainKind(r.entry ?? r.kind)) && r.parent !== row.id && !isCrew(rows.get(r.parent)?.kind)
+    const parts = [...rows.values()].filter((r) => takes.has(plainKind(r.entry ?? r.kind)) && r.parent !== row.id && !isCrew(rows.get(r.parent)?.kind) && !claimed.has(r.id)
       && plainKind(rows.get(r.parent)?.entry ?? rows.get(r.parent)?.kind) !== plainKind(row.entry ?? row.kind))
       .map((r) => ({ r, pm: metres(r.id) })).filter((x) => x.pm <= within).sort((a, b) => a.pm - b.pm);
     if (!parts.length) continue;
