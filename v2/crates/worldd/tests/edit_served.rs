@@ -5625,15 +5625,15 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
         "the seeded bay's waits, from the start"
     );
     assert!(apart_mm(pos, ua) <= 2, "where the slot is: {pos:?} {ua:?}");
-    // Held from outside the bay: away from upright_b, which is at the bay's +z of upright_a, so the frame's own -z.
+    // E209: held at its two ends, in its own plane.
     assert_eq!(held.holds.len(), 2);
     for h in &held.holds {
         assert_eq!([h.hands[0].y, h.hands[1].y], HOLD_HANDS, "{h:?}");
-        assert!(h.hands[0].z < 0, "on the outer face: {h:?}");
+        assert_eq!(h.hands[0].z, 0, "in its plane: {h:?}");
     }
     assert!(
         held.holds[0].hands[0].x == -held.holds[1].hands[0].x,
-        "one on each post"
+        "one on each end"
     );
     // The track: no sample of the crew's node more than 0.1 m from the last, the slide included.
     let samples: Vec<Vec3> = logged(&w)
@@ -5657,25 +5657,9 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
         samples.len()
     );
     assert!(jump <= 100, "no jump: {jump} mm");
-    // The holders walk round behind its posts: each 0.35 m off its outer face, outside the bay.
-    let t0 = std::time::Instant::now();
-    loop {
-        let z: Vec<i64> = w.souls[..2]
-            .iter()
-            .map(|s| body_at(&w, body_of(&w, *s)).z)
-            .collect();
-        if z.iter().all(|z| *z < ua.z - 300_000) {
-            println!("the holders stand outside the bay, z {z:?} mm off {}", ua.z);
-            hands_on_the_face_held_from(&w, crew, frame);
-            break;
-        }
-        assert!(
-            t0.elapsed() < Duration::from_secs(20),
-            "holders behind its posts: {z:?} {}",
-            ua.z
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    // The holders walk round beside its ends: each 0.35 m beyond its end, in its plane.
+    at_stances(&w, crew, frame, "upright_a's holders");
+    hands_on_the_end_held_from(&w, crew, frame);
 }
 
 /// FOR-FABLE 15 (#5067, `edit.body-stale`): a raise into a slot is never turned back by another body's change. Crew A
@@ -6178,10 +6162,11 @@ fn a_frame_turned_a_half_turn_is_raised_into_upright_b_the_same_either_way() {
     assert_eq!(held.holds.len(), 2);
     for h in &held.holds {
         assert_eq!([h.hands[0].y, h.hands[1].y], HOLD_HANDS, "{h:?}");
+        assert_eq!(h.hands[0].z, 0, "in its plane: {h:?}");
     }
     assert!(
         held.holds[0].hands[0].x == -held.holds[1].hands[0].x,
-        "one on each post"
+        "one on each end"
     );
     // The track: no sample of the crew's node more than 0.1 m from the last, the slide included.
     let samples: Vec<Vec3> = logged(&w)
@@ -6205,26 +6190,9 @@ fn a_frame_turned_a_half_turn_is_raised_into_upright_b_the_same_either_way() {
         samples.len()
     );
     assert!(jump <= 100, "no jump: {jump} mm");
-    // The holders walk round behind its posts: each 0.35 m off its outer face, outside the bay.
-    let t0 = std::time::Instant::now();
-    loop {
-        let z: Vec<i64> = w
-            .souls
-            .iter()
-            .map(|s| body_at(&w, body_of(&w, *s)).z)
-            .collect();
-        if z.iter().all(|z| *z > ub.z + 300_000) {
-            println!("the holders stand outside the bay, z {z:?} mm off {}", ub.z);
-            hands_on_the_face_held_from(&w, crew, frame);
-            break;
-        }
-        assert!(
-            t0.elapsed() < Duration::from_secs(20),
-            "holders behind its posts: {z:?} {}",
-            ub.z
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    // The holders walk round beside its ends: each 0.35 m beyond its end, in its plane.
+    at_stances(&w, crew, frame, "upright_b's holders");
+    hands_on_the_end_held_from(&w, crew, frame);
 }
 
 /// #5067 (orienting, the first third of the build): a rack frame lies on the pile 6 m east of a placed bay, its length
@@ -6513,9 +6481,10 @@ fn a_frame_carried_from_the_pile_is_turned_set_down_at_its_slot_and_raised_into_
     );
 }
 
-/// #5067: each holder of crew `crew`'s standing `part` has its hands on the face it stands at: the hands' side of the
-/// part's plane (its own z, as it is seated) is the side its feet are on, and its hands are on that face.
-fn hands_on_the_face_held_from(w: &Seeded, crew: Id, part: Id) {
+/// #5067, E209: each holder of crew `crew`'s standing `part` holds it at the end it stands beside: its hands in the
+/// part's own plane (its own z 0, as it is seated), at the end on the side of its own x its feet are on, and its feet
+/// beyond that end.
+fn hands_on_the_end_held_from(w: &Seeded, crew: Id, part: Id) {
     use sim::activity::carry::grips::{GRIPS, Holds};
     let (copy, _) = served_copy(w);
     let t = copy.tree();
@@ -6530,33 +6499,42 @@ fn hands_on_the_face_held_from(w: &Seeded, crew: Id, part: Id) {
         .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
         .next_back()
         .expect("its holds");
-    let n = x.rot.rotate(Vec3::new(0, 0, M)).unwrap();
-    let side = |p: Vec3| {
+    let n = x.rot.rotate(Vec3::new(M, 0, 0)).unwrap();
+    let along = |p: Vec3| {
         (i128::from(p.x - x.pos.x) * i128::from(n.x) + i128::from(p.z - x.pos.z) * i128::from(n.z))
-            .signum()
+            / i128::from(M)
     };
     for hold in &h.holds {
         let hand = x.point(hold.hands[0]).unwrap();
         let feet = body_at(w, hold.body);
         println!(
-            "{} holds at {hand:?} (its face {}), stands at {feet:?} (side {})",
+            "{} holds at {hand:?} ({} µm along it), stands at {feet:?} ({} µm along it)",
             hold.grip,
-            side(hand),
-            side(feet)
+            along(hand),
+            along(feet)
         );
-        assert_eq!(
-            side(hand),
-            side(feet),
-            "{}'s hands on the face it stands at: {hold:?}",
+        assert!(
+            hold.hands.iter().all(|p| p.z == 0),
+            "{}'s hands in the part's plane: {hold:?}",
             hold.grip
         );
-        assert_ne!(side(hand), 0, "on a face, not in the frame's plane");
+        assert_ne!(along(hand), 0, "at an end, not its middle");
+        assert_eq!(
+            along(hand).signum(),
+            along(feet).signum(),
+            "{}'s hands on the end it stands beside: {hold:?}",
+            hold.grip
+        );
+        assert!(
+            along(feet).abs() > along(hand).abs(),
+            "{} stands beyond its end: {hold:?}",
+            hold.grip
+        );
     }
 }
 
-/// Waits (at most 60 s) until each holder of crew `crew`'s standing `part` has come to its stance behind its post
-/// (`grips::stance`): within 100 mm of it on the plan (a holder's hands sit on its post, a little off the stance's
-/// own line on a frame not centred on its slot), and standing still there across two reads of the world. Fails
+/// Waits (at most 60 s) until each holder of crew `crew`'s standing `part` has come to its stance beyond its end
+/// (`grips::stance`): within 100 mm of it on the plan, and standing still there across two reads of the world. Fails
 /// otherwise, naming how far.
 fn at_stances(w: &Seeded, crew: Id, part: Id, what: &str) {
     use sim::activity::carry::grips::{GRIPS, Holds, stance};
@@ -6582,7 +6560,7 @@ fn at_stances(w: &Seeded, crew: Id, part: Id, what: &str) {
             .holds
             .iter()
             .zip(&feet)
-            .map(|(hold, f)| apart_mm(*f, x.point(stance(hold, Vec3::ZERO).0).unwrap()))
+            .map(|(hold, f)| apart_mm(*f, x.point(stance(hold).0).unwrap()))
             .collect();
         if offs.iter().all(|o| *o <= 100) && last.as_ref() == Some(&feet) {
             return;
@@ -9995,7 +9973,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
         // have ended those walks: a holder still on its way round stood where a beam is set in (`site.occupied`, a load
         // race on a busy runner).
         at_stances(&w, c, frame, slot);
-        hands_on_the_face_held_from(&w, c, frame);
+        hands_on_the_end_held_from(&w, c, frame);
     }
 
     // Each beam by the front's commands alone. The crew's places at the take, in the carry's frame from its middle
