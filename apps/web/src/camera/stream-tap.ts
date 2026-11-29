@@ -1,10 +1,10 @@
-// Camera C08 (#5348): the new camera's ear on the live stream. With `?camera=new` the stream reader's snapshot and
-// parts are also handed to the camera (world-facts.ts and the space map read them); without the flag this is one check
-// when the reader starts. Messages that come before the camera's own chunk has loaded are kept for it.
+// Camera C08 (#5348): the new camera's ear on the live stream. The new Follow is the default (C13, #5353; `?camera=new`
+// still works): the stream reader's snapshot and parts are also handed to the camera (world-facts.ts and the space map
+// read them); with `?camera=old` (the old Follow) this is one check when the reader starts. Messages that come before the camera's own chunk has loaded are kept for it.
 type StreamMsg = { t: string; s?: unknown; p?: unknown };
 
-export const newCamera = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera') === 'new';
-/** `?camera-log=1` without the new camera (C12): the camera log takes the stream itself, to read riding and rooms
+export const newCamera = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera') !== 'old';
+/** `?camera-log=1` with `?camera=old` (C12): the camera log takes the stream itself, to read riding and rooms
  *  from the world's tree on the old camera too (log.ts). With the new camera the log reads the new Follow's tree. */
 export const logTakesStream = (): boolean => typeof location !== 'undefined' && !newCamera() && new URLSearchParams(location.search).get('camera-log') === '1';
 

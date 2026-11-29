@@ -112,8 +112,9 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
 node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet --blind
 ```
 
-- **Variants** are named query strings: `old` (no flag) and `new` (`camera=new`, C08), or `name=query` for any
-  other (`old,old-b=` films two pages of the old camera). A new variant needs no code.
+- **Variants** are named query strings: `old` (`camera=old`, the old Follow) and `new` (no flag: the new Follow is
+  the page's default since C13), or `name=query` for any other (`old,old-b=camera=old` films two pages of the old
+  camera). A new variant needs no code.
 - **One world per template, several pages.** A run starts each world template once (`old-page.mjs`, facts exported
   with the world's map) and runs that world's scenes back to back on it, with the same seats (paired and joined when a
   scene first needs them; a seat an earlier scene used is sent `stop` and `act rise` first). Each scene's `setup` runs
