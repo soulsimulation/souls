@@ -3477,3 +3477,190 @@ fn a_form_that_only_waits_at_a_thing_holds_nothing() {
     assert_eq!(slots.holder_in(bench, right), Some(bea));
     b.clean();
 }
+
+/// P4d D4: a walk right before a `sit` into a slot of the thing it walks to ends with the body's back to the seat,
+/// facing the way the seat faces, though the stand point (`yaw_mdeg` 180, facing the chair) says otherwise (before:
+/// facing the chair, the seat's opposite). A `lie` there, and a walk to that point with no sit after, keep the stand
+/// point's way. Another body already sits in the chair, so the sit step after the walk is refused `place-taken` and
+/// its own turn (D3) never runs: the facing read is the walk's end alone.
+#[test]
+fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
+    use skills::form_runner::Step;
+    // The stand point's way: its `yaw_mdeg` 180 turning the chair's +z, toward the chair.
+    let face = Vec3::new(0, 0, -1_000_000);
+    let mut facings = Vec::new();
+    for then in ["sit", "lie", "wait"] {
+        let (mut b, body, chair, slot, stand) = seat_bench();
+        b.snap.things.insert(chair, (Vec3::ZERO, BTreeMap::new()));
+        // The body 2 m to the side of the stand point, so it walks in.
+        b.c.remove(body);
+        let frame = Frame {
+            node: fixture(1),
+            slot: None,
+        };
+        let from = Vec3::new(stand.x + 2_000_000, 0, stand.z);
+        let placed = b.surfaces[&fixture(1)]
+            .place(body, frame, from, Quat::IDENTITY)
+            .expect("placed");
+        b.c.add(family(), placed).expect("added");
+        let other = b.mint.mint().expect("id");
+        let away = b.surfaces[&fixture(1)]
+            .place(
+                other,
+                frame,
+                Vec3::new(-2_000_000, 0, 2_000_000),
+                Quat::IDENTITY,
+            )
+            .expect("placed");
+        b.c.add(family(), away).expect("added");
+        b.slots
+            .as_mut()
+            .expect("slots")
+            .restore(
+                &mut b.c,
+                other,
+                (chair, Some(slot)),
+                None,
+                crate::controller::Stance::Sit,
+                0,
+            )
+            .expect("another body sits in the chair");
+        let walk = Step::WalkTo {
+            point: Name::new("stand").expect("a name"),
+            at: stand,
+            on: None,
+            approach: false,
+            face: Some(face),
+        };
+        let next = match then {
+            "wait" => Step::Wait(500_000),
+            lie => Step::Sit {
+                slot,
+                lie: lie == "lie",
+                stand: false,
+                on: None,
+            },
+        };
+        let started = b.steps(
+            body,
+            chair,
+            vec![walk, next],
+            intent(body, 0),
+            Limits::default(),
+        );
+        assert!(matches!(started, Ok(Asked::Started(_))), "{started:?}");
+        while b.forms.at(body) == Some(0) && b.now < 8_000_000 {
+            b.tick();
+        }
+        assert_ne!(b.forms.at(body), Some(0), "{then}: the walk is done");
+        let facing = b.c.input(body).expect("the body").facing;
+        println!("then {then}: faces {facing:?}");
+        facings.push(facing);
+        b.run(30_000_000);
+    }
+    // The chair's +z, its out (its stand point's side): a body faces along its +x.
+    let sits_facing = crate::activity::carry::yaw_toward([0, 1_000_000]).expect("a way");
+    let stand_way = crate::controller::facing_toward(Vec3::ZERO, face).expect("a way");
+    assert_ne!(
+        stand_way, sits_facing,
+        "the stand point faces the chair, opposite the way it sits"
+    );
+    assert_eq!(facings[0], sits_facing, "a sit: its back to the chair");
+    assert_eq!(facings[1], stand_way, "a lie keeps the stand point's way");
+    assert_eq!(
+        facings[2], stand_way,
+        "a walk with no sit keeps the stand point's way"
+    );
+}
+
+/// P4e (review of #5409): a form's sit that a body moving across its way holds (`place-way-crossing`) has no move under
+/// way, so its Soul leaving it, or asking for something else, ends it `left` at once: the body is never seated after
+/// that, once the way clears. Before: the leave waited for a move that never came, and a new act was queued behind
+/// the held sit, which then seated the body.
+#[test]
+fn p4e_a_held_sit_left_or_replaced_never_seats_the_body() {
+    use skills::form_runner::Step;
+    for then in ["leave", "new act"] {
+        let (mut b, body, chair, slot, stand) = seat_bench();
+        // Another body carried slowly across the line from the stand point to the seat, half way along it.
+        let other = b.mint.mint().expect("id");
+        let frame = Frame {
+            node: fixture(1),
+            slot: None,
+        };
+        let placed = b.surfaces[&fixture(1)]
+            .place(
+                other,
+                frame,
+                Vec3::new(-200_000, 0, stand.z / 2),
+                Quat::IDENTITY,
+            )
+            .expect("placed");
+        b.c.add(family(), placed).expect("added");
+        b.c.carry(
+            other,
+            crate::controller::Track {
+                link: None,
+                line: vec![Vec3::new(1_200_000, 0, stand.z / 2)],
+                speed: 100_000,
+                to: fixture(1),
+                arrive: None,
+                hold: false,
+            },
+        )
+        .expect("carried");
+        let sit = Step::Sit {
+            slot,
+            lie: false,
+            stand: false,
+            on: None,
+        };
+        b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+            .expect("started");
+        b.tick();
+        b.tick();
+        let run = *b.forms.by_body.get(&body).expect("its run");
+        assert!(
+            b.forms.seat_way.contains_key(&run),
+            "{then}: the sit is held"
+        );
+        assert!(b.moves.is_empty(), "{then}: no move under way");
+        match then {
+            "leave" => {
+                let now = b.now;
+                let (mut w, forms) = b.world();
+                forms.leave(&mut w, body, None, now).expect("left");
+            }
+            _ => {
+                b.steps(
+                    body,
+                    chair,
+                    vec![Step::Wait(300_000)],
+                    intent(body, 1),
+                    Limits::default(),
+                )
+                .expect("the new act starts");
+            }
+        }
+        let e = b
+            .forms
+            .ended
+            .iter()
+            .find(|e| e.run == run)
+            .unwrap_or_else(|| panic!("{then}: the held run ended: {:?}", b.forms.ended));
+        assert_eq!(e.how.as_str(), "left", "{then}");
+        assert!(
+            !b.forms.seat_way.contains_key(&run),
+            "{then}: no longer held"
+        );
+        // Long past the walker's crossing: never seated.
+        while b.now < 15_000_000 {
+            b.tick();
+        }
+        assert_ne!(
+            b.c.body(body).expect("the body").pose.support,
+            replica::pose::Support::Slot,
+            "{then}: never seated"
+        );
+    }
+}

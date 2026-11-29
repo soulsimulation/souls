@@ -346,6 +346,52 @@ pub struct Track {
     pub hold: bool,
 }
 
+/// A short straight move of a body's root by a time, with no driver (P4d, 28 Nov): a sit onto its seat over its
+/// start-up, a step off a seat, a sit cut short back to where it began. The world carries it from where it is when the
+/// glide begins to `to` (the frame it stands in), eased: at a fraction `u` of the time from `from_at` to `by`, `u² (3 -
+/// 2u)` of the way (it starts and stops without a jerk, and the page plays its clip straight over it). It is at `to`
+/// from the step that reaches `by`. With `land`, it is then stood on that node's surface, as a track's end stands it;
+/// without, it stays there, still the world's, until the body is handed into a slot or another glide replaces it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Glide {
+    pub to: Vec3,
+    pub from_at: Micros,
+    pub by: Micros,
+    pub land: Option<Id>,
+}
+
+impl Glide {
+    /// Where the glide has the body after the step that ends at `t`, from `from`: `from + (to - from) * (3k²n - 2k³) /
+    /// n³` on each axis, `k` the time since `from_at` and `n` the glide's length, in whole µs, rounded toward zero;
+    /// exactly `to` once `k >= n` (and for a glide of no length).
+    fn at(&self, from: Vec3, t: Micros) -> Vec3 {
+        let mut n = i128::from(self.by.saturating_sub(self.from_at));
+        let mut k = i128::from(t.saturating_sub(self.from_at)).max(0);
+        if n <= 0 || k >= n {
+            return self.to;
+        }
+        // A glide of more than 2^30 µs (18 minutes; none the world makes) is timed coarser so n³ stays in range.
+        let shift = (128 - n.leading_zeros()).saturating_sub(30);
+        (n, k) = ((n >> shift).max(1), k >> shift);
+        // k < n here, so the eased part k²(3n - 2k) is within [0, n³].
+        let s = k * k * (3 * n - 2 * k);
+        let n3 = n * n * n;
+        let part = |a: i64, b: i64| {
+            let d = i128::from(b) - i128::from(a);
+            // Exact while d·s fits; else by a 30-bit fraction of the way.
+            let off = d
+                .checked_mul(s)
+                .map_or_else(|| (d * ((s << 30) / n3)) >> 30, |ds| ds / n3);
+            (i128::from(a) + off) as i64
+        };
+        Vec3::new(
+            part(from.x, self.to.x),
+            part(from.y, self.to.y),
+            part(from.z, self.to.z),
+        )
+    }
+}
+
 /// How long a line is from `from` through each of `line`'s points, µm.
 fn line_len(from: Vec3, line: &[Vec3]) -> i64 {
     let mut at = from;
@@ -439,6 +485,8 @@ struct Slot {
     /// The ground it stands on (#3225), and the one its carry lands it on when the world named it.
     ground: Ground,
     lands: Option<Ground>,
+    /// The glide under way, and where the body was when it began ([`Controller::glide`]).
+    glide: Option<(Glide, Vec3)>,
 }
 
 /// Immutable admission basis. Resource claims, input and crossing state are checked again before a change.
@@ -449,6 +497,7 @@ pub struct BuildBasis {
     claims: Claims,
     input: Input,
     track: Option<Track>,
+    gliding: bool,
 }
 
 /// A captured admission basis and one opaque off-clock target-triangle certificate.
@@ -507,6 +556,7 @@ fn hand(
     s.moved.pose = pose;
     s.moved.linear = Vec3::ZERO;
     s.touched = true;
+    s.glide = None;
     to.insert(body, s);
     let (from, to) = if into_slot {
         (Owner::Mover, Owner::Slot)
@@ -687,6 +737,7 @@ impl Controller {
                 voice: Voice::default(),
                 ground: Ground::Dry,
                 lands: None,
+                glide: None,
             },
         );
         Ok(())
@@ -737,6 +788,7 @@ impl Controller {
             claims: s.claims.clone(),
             input: s.input.clone(),
             track: s.track.clone(),
+            gliding: s.glide.is_some(),
         })
     }
 
@@ -748,7 +800,7 @@ impl Controller {
                 "the body, claims, input or class changed",
             );
         }
-        if basis.track.is_some() || basis.moved.pose.support == Support::Slot {
+        if basis.track.is_some() || basis.gliding || basis.moved.pose.support == Support::Slot {
             return refuse("body-change-in-use", "the occupied support is in use");
         }
         Ok(())
@@ -816,6 +868,7 @@ impl Controller {
                 || current.claims != before.claims
                 || current.track != before.track
                 || current.track.is_some()
+                || current.gliding
                 || current.moved.pose.frame != before.moved.pose.frame
                 || current.moved.pose.support != before.moved.pose.support
                 || !self.bodies.contains_key(&before.moved.id)
@@ -997,7 +1050,7 @@ impl Controller {
     /// its velocity input goes to still. `crossing-under-way` when it is already carried.
     pub fn carry(&mut self, body: Id, track: Track) -> R<()> {
         let s = self.slot(body)?;
-        if s.track.is_some() {
+        if s.track.is_some() || s.glide.is_some() {
             return refuse("crossing-under-way", replica::world_model::show(body));
         }
         s.input.velocity = Vec3::ZERO;
@@ -1016,7 +1069,10 @@ impl Controller {
     /// with it). `crossing-under-way` when it is being carried across a link.
     pub fn carry_on(&mut self, body: Id, track: Track) -> R<()> {
         let s = self.slot(body)?;
-        if s.track.as_ref().is_some_and(|t| t.link.is_some()) || track.link.is_some() {
+        if s.track.as_ref().is_some_and(|t| t.link.is_some())
+            || track.link.is_some()
+            || s.glide.is_some()
+        {
             return refuse("crossing-under-way", replica::world_model::show(body));
         }
         s.input.velocity = Vec3::ZERO;
@@ -1024,6 +1080,20 @@ impl Controller {
         s.landing = 0;
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
+        Ok(())
+    }
+
+    /// The world glides `body` by its own rule, with no driver ([`Glide`]): from where it is now, which the glide keeps
+    /// as its beginning; its velocity input goes to still. A glide under way is replaced, the new one beginning where
+    /// the body is. `crossing-under-way` while it is carried along a track.
+    pub fn glide(&mut self, body: Id, g: Glide) -> R<()> {
+        let s = self.slot(body)?;
+        if s.track.is_some() {
+            return refuse("crossing-under-way", replica::world_model::show(body));
+        }
+        s.input.velocity = Vec3::ZERO;
+        s.touched = true;
+        s.glide = Some((g, s.moved.pose.position));
         Ok(())
     }
 
@@ -1116,9 +1186,11 @@ impl Controller {
         self.bodies.get(&body)?.track.as_ref().and_then(|t| t.link)
     }
 
-    /// Whether `body` is being carried, across a link or by the world's own rule.
+    /// Whether `body` is being carried, across a link or by the world's own rule (a track or a glide).
     pub fn carried(&self, body: Id) -> bool {
-        self.bodies.get(&body).is_some_and(|s| s.track.is_some())
+        self.bodies
+            .get(&body)
+            .is_some_and(|s| s.track.is_some() || s.glide.is_some())
     }
 
     /// The spatial index of the bodies not being carried across a link, as the mover last left them (N16).
@@ -1464,6 +1536,80 @@ impl Slot {
         }
     }
 
+    /// One step of the glide `g` begun at `from` ([`Glide`]): the body to where the glide has it at `at`, the time this
+    /// step brings it to (the runner steps the controller with its tick's end), moving at the step's displacement over
+    /// `dt`; at its end, landed on `g.land`'s surface as a track's end lands it, or
+    /// held at `to` with no land. A refused landing ends the glide by that name.
+    #[allow(clippy::too_many_arguments)]
+    fn glide_one(
+        &mut self,
+        id: Id,
+        g: Glide,
+        from: Vec3,
+        surfaces: &BTreeMap<Id, Surface>,
+        dt: Micros,
+        at: Micros,
+        o: &mut Gave,
+    ) {
+        if dt <= 0 {
+            self.glide = None;
+            o.refused.push((
+                id,
+                Refusal {
+                    name: "tick-not-positive",
+                    detail: format!("{dt} µs"),
+                },
+            ));
+            return;
+        }
+        let end = at;
+        let p = g.at(from, end);
+        let old = self.moved.pose.position;
+        let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
+        self.moved.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
+        self.moved.pose.position = p;
+        let Some(floor) = g.land.filter(|_| end >= g.by) else {
+            return;
+        };
+        // Landed as a track's end lands a body (`Track::advance`): on the node's surface at `to`, its hover kept.
+        let landed = surfaces
+            .get(&floor)
+            .ok_or_else(|| Refusal {
+                name: "no-surface",
+                detail: replica::world_model::show(floor),
+            })
+            .and_then(|on| {
+                let height = match self.moved.pose.support {
+                    Support::Surface { height, .. } => height,
+                    Support::Slot | Support::Volume { .. } | Support::Track | Support::None => 0,
+                };
+                on.place_built(
+                    id,
+                    Frame {
+                        node: floor,
+                        slot: None,
+                    },
+                    g.to,
+                    self.moved.pose.orientation,
+                    Build {
+                        hover_mm: height / 1000,
+                        ..Build::STANDARD
+                    },
+                )
+            });
+        self.glide = None;
+        match landed {
+            Ok(b) => {
+                let linear = self.moved.linear;
+                self.moved = b;
+                self.moved.linear = linear;
+                self.input.velocity = Vec3::ZERO;
+                self.touched = true;
+            }
+            Err(r) => o.refused.push((id, r)),
+        }
+    }
+
     /// One body's step on its surface, as [`Controller::step`] gives it; whether it takes its new place in "who is
     /// near".
     fn step_one(
@@ -1477,6 +1623,10 @@ impl Slot {
         self.speak(id, at, &mut o.said);
         self.log(id, at, &mut o.log);
         self.moved.pose.orientation = self.input.facing;
+        if let Some((g, from)) = self.glide {
+            self.glide_one(id, g, from, surfaces, dt, at, o);
+            return true;
+        }
         if let Some(t) = self.track.as_mut() {
             match t.advance(&mut self.moved, surfaces, dt) {
                 Ok(true) => {
@@ -2059,5 +2209,235 @@ mod class_tests {
         );
         assert!(!called.get());
         assert_eq!(c.build_basis(id).unwrap(), current);
+    }
+
+    /// A body on the fixture's floor at `x` µm, its legs claimed by a walk, and the floors to step it on (P4d).
+    fn gliding() -> (Id, Controller, BTreeMap<Id, Surface>) {
+        let (id, family, surface) = fixture();
+        let body = surface
+            .place(
+                id,
+                Frame {
+                    node: id,
+                    slot: None,
+                },
+                Vec3::ZERO,
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        let mut c = Controller::new();
+        c.add(family, body).unwrap();
+        (id, c, BTreeMap::from([(id, surface)]))
+    }
+
+    /// Steps `c` from `from` to `to` (µs) a 50 ms tick at a time, each step's body position and orientation kept.
+    fn glide_ticks(
+        c: &mut Controller,
+        id: Id,
+        floors: &BTreeMap<Id, Surface>,
+        from: Micros,
+        to: Micros,
+    ) -> Vec<(Micros, Vec3, Quat)> {
+        let mut out = Vec::new();
+        let mut at = from;
+        while at < to {
+            // Stepped as the runner steps it: with the time the step brings the bodies to.
+            let stepped = c.step(floors, 50_000, at + 50_000);
+            assert!(stepped.refused.is_empty(), "{:?}", stepped.refused);
+            let b = c.body(id).unwrap();
+            out.push((at + 50_000, b.pose.position, b.pose.orientation));
+            at += 50_000;
+        }
+        out
+    }
+
+    const GLIDE_TO: Vec3 = Vec3 {
+        x: 0,
+        y: 0,
+        z: 554_000,
+    };
+
+    /// (a) A glide of 554 mm over 600 ms moves the body at most 70 mm in any one 50 ms step (the eased curve's peak
+    /// is 1.5 times the mean, 69.25 mm), only ever toward its end, and is exactly at it after the step at 550 ms.
+    #[test]
+    fn a_glide_is_eased_bounded_and_ends_exactly_at_its_point() {
+        let (id, mut c, floors) = gliding();
+        c.glide(
+            id,
+            Glide {
+                to: GLIDE_TO,
+                from_at: 0,
+                by: 600_000,
+                land: None,
+            },
+        )
+        .unwrap();
+        let ticks = glide_ticks(&mut c, id, &floors, 0, 800_000);
+        let mut was = Vec3::ZERO;
+        for (t, p, _) in &ticks {
+            let d = p.z - was.z;
+            assert!((0..=70_000).contains(&d), "a step of {d} µm to {t}");
+            assert_eq!((p.x, p.y), (0, 0));
+            was = *p;
+        }
+        assert_eq!(ticks[11].0, 550_000 + 50_000, "the step at 550 ms");
+        assert_eq!(
+            ticks[11].1, GLIDE_TO,
+            "at its point after the step at 550 ms"
+        );
+        assert_ne!(ticks[10].1, GLIDE_TO, "not before");
+        assert!(
+            ticks[12..].iter().all(|(_, p, _)| *p == GLIDE_TO),
+            "held there"
+        );
+        assert!(c.carried(id), "with no land, still the world's");
+        assert_eq!(
+            c.body(id).unwrap().linear,
+            Vec3::ZERO,
+            "standing still at its point"
+        );
+    }
+
+    /// (b) With a land it is stood on that floor at its end and no longer carried; with none it stays carried at `to`.
+    #[test]
+    fn a_glide_with_a_land_stands_the_body_and_one_without_holds_it() {
+        let (id, mut c, floors) = gliding();
+        c.glide(
+            id,
+            Glide {
+                to: GLIDE_TO,
+                from_at: 0,
+                by: 600_000,
+                land: Some(id),
+            },
+        )
+        .unwrap();
+        glide_ticks(&mut c, id, &floors, 0, 600_000);
+        assert!(!c.carried(id), "landed");
+        let b = *c.body(id).unwrap();
+        let placed = floors[&id]
+            .place(
+                id,
+                Frame {
+                    node: id,
+                    slot: None,
+                },
+                GLIDE_TO,
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        assert_eq!(b.pose, placed.pose, "stood as the floor places it");
+        assert_eq!((b.piece, b.tri), (placed.piece, placed.tri));
+        assert_eq!(c.input(id).unwrap().velocity, Vec3::ZERO);
+
+        let (id, mut c, floors) = gliding();
+        c.glide(
+            id,
+            Glide {
+                to: GLIDE_TO,
+                from_at: 0,
+                by: 600_000,
+                land: None,
+            },
+        )
+        .unwrap();
+        glide_ticks(&mut c, id, &floors, 0, 1_000_000);
+        assert!(c.carried(id), "no land: still carried");
+        assert_eq!(c.body(id).unwrap().pose.position, GLIDE_TO);
+    }
+
+    /// (c) A glide asked while one is under way replaces it, beginning where the body is.
+    #[test]
+    fn a_replacing_glide_begins_where_the_body_is() {
+        let (id, mut c, floors) = gliding();
+        c.glide(
+            id,
+            Glide {
+                to: GLIDE_TO,
+                from_at: 0,
+                by: 600_000,
+                land: None,
+            },
+        )
+        .unwrap();
+        let ticks = glide_ticks(&mut c, id, &floors, 0, 200_000);
+        let mid = ticks.last().unwrap().1;
+        assert!(mid.z > 0 && mid.z < GLIDE_TO.z, "part way: {mid:?}");
+        c.glide(
+            id,
+            Glide {
+                to: Vec3::ZERO,
+                from_at: 200_000,
+                by: 400_000,
+                land: Some(id),
+            },
+        )
+        .unwrap();
+        let back = glide_ticks(&mut c, id, &floors, 200_000, 400_000);
+        let mut was = mid;
+        for (_, p, _) in &back {
+            assert!(
+                p.z <= was.z && was.z - p.z <= mid.z,
+                "back from {mid:?}: {p:?}"
+            );
+            was = *p;
+        }
+        assert_eq!(back.last().unwrap().1, Vec3::ZERO);
+        assert!(!c.carried(id));
+    }
+
+    /// (d) A track is refused while a glide is under way, and a glide while a track is.
+    #[test]
+    fn a_carry_is_refused_while_a_body_glides() {
+        let (id, mut c, _) = gliding();
+        let g = Glide {
+            to: GLIDE_TO,
+            from_at: 0,
+            by: 600_000,
+            land: None,
+        };
+        c.glide(id, g).unwrap();
+        let track = Track {
+            link: None,
+            line: vec![GLIDE_TO],
+            speed: 1_000_000,
+            to: id,
+            arrive: None,
+            hold: false,
+        };
+        assert_eq!(
+            c.carry(id, track.clone()).unwrap_err().name,
+            "crossing-under-way"
+        );
+        assert_eq!(
+            c.carry_on(id, track.clone()).unwrap_err().name,
+            "crossing-under-way"
+        );
+        let (id, mut c, _) = gliding();
+        c.carry(id, track).unwrap();
+        assert_eq!(c.glide(id, g).unwrap_err().name, "crossing-under-way");
+    }
+
+    /// (e) Two runs of the same glide give byte-equal poses at every step.
+    #[test]
+    fn a_glide_is_the_same_every_run() {
+        let run = || {
+            let (id, mut c, floors) = gliding();
+            c.glide(
+                id,
+                Glide {
+                    to: Vec3::new(-123_457, 0, 554_321),
+                    from_at: 25_000,
+                    by: 625_000,
+                    land: Some(id),
+                },
+            )
+            .unwrap();
+            glide_ticks(&mut c, id, &floors, 0, 800_000)
+                .into_iter()
+                .map(|(t, p, q)| format!("{t} {p:?} {q:?}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(), run());
     }
 }

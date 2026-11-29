@@ -25,6 +25,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use replica::bodies::{Class, Want};
 use replica::effects::{Refusal, fixture_bytes};
 use replica::encode::{Name, decode};
 use replica::ids::{Id, Minter};
@@ -51,6 +52,23 @@ fn name(s: &'static str) -> Name {
 /// How far a body sees a thing an aimed move is made at from afar (#5063), µm: the client's sight by day outdoors
 /// (`client/src/view/sight.mjs`, `sightRange`), past which it makes out nothing.
 pub const SIGHT: i64 = 60_000_000;
+
+/// A side of a body: the hand on it (P4e R3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    /// The hand on this side, as a body's family names it.
+    pub fn hand(self) -> Name {
+        match self {
+            Side::Left => name("souls:hand-left"),
+            Side::Right => name("souls:hand-right"),
+        }
+    }
+}
 
 /// The geometry's answer to the one question a move asks: the straight distance, µm, from `body`'s effector (`limb`
 /// is the resource the move holds, for [`Effector::Held`] and [`Effector::HeldPoint`]) to the point named `point` of
@@ -82,6 +100,12 @@ pub trait Reach {
     /// beyond the move's reach, within [`SIGHT`], is made from afar. The N lane answers it; none is seen otherwise.
     fn seen(&self, _body: Id, _thing: Id) -> bool {
         false
+    }
+
+    /// Which side of `body` the thing its aimed move at `point` of `target` aims at lies on (P4e R3): an aimed move
+    /// takes the free hand on that side. None: straight ahead or behind, or not known. The N lane answers it.
+    fn side(&self, _body: Id, _target: Id, _point: &Name) -> Option<Side> {
+        None
     }
 }
 
@@ -236,10 +260,25 @@ impl Moves {
         target: Id,
         now: Micros,
     ) -> R<Instance> {
-        let shape = mv.shape();
+        let mut shape = mv.shape();
         let Some(claims) = c.claims(body) else {
             return refuse("body-unknown", replica::world_model::show(body));
         };
+        // An aimed move with one hand takes the free hand on its target's side (P4e R3); else the first free, as before.
+        let one_hand = Want::One(Class::Manipulator);
+        if mv.effector == Effector::Aim
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
+            && let Some(side) = geo.side(body, target, &mv.contact)
+        {
+            let hand = side.hand();
+            let has = claims.family().resources.iter().any(|r| r.name == hand);
+            if has
+                && claims.holder(&hand).is_none()
+                && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+            {
+                *w = Want::Named(hand);
+            }
+        }
         let holds = claims.plan(Driver::MAX, &shape)?.holds;
         let limb = holds.first();
         let reach_from = effector(mv, geo, body, limb);

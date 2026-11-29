@@ -1243,7 +1243,45 @@ impl Activities {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
-        self.load_word(tree, activity, load, "souls:carry-set-down", why, by)
+        self.carry_set_down_with(tree, activity, load, why, by, BTreeMap::new())
+    }
+
+    /// [`Activities::carry_set_down`] with the fields `more` after its three (worldd #5441: who was off its place).
+    pub fn carry_set_down_with(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+        more: BTreeMap<u64, Value>,
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let mut fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, load.to_value()),
+            (3, Value::Text(name(why))),
+        ]);
+        for (n, v) in more {
+            fields.entry(n).or_insert(v);
+        }
+        let node = if tree.handle(activity).is_some() {
+            activity
+        } else {
+            load
+        };
+        self.emit(
+            tree,
+            node,
+            audience,
+            by,
+            "souls:carry-set-down",
+            fields,
+            Vec::new(),
+        )
     }
 
     /// The world's word of the way `activity`'s carriers walk `load` (0.135 R2: one that turns it, found at the lift):
