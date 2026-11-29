@@ -5,7 +5,8 @@
 //
 // The first version of a vantage (C16 replaces it with scored ones per room): the corner of the room's outline
 // diagonal to the door used (the corner farthest from where the Soul comes in that sees that place), set in from both
-// walls, under the ceiling. In a hall the camera stands on the way to that corner, no farther than `far` from the
+// walls, under the ceiling. A room too small for a camera to stand back in has no vantage: the camera stays where it
+// is (the last room's vantage, looking through the doorway where it can) until an ordinary shot sees the Soul. In a hall the camera stands on the way to that corner, no farther than `far` from the
 // door, and is set down again, by a cut the limiter allows, when the Soul has gone far from it or out of its sight.
 //
 // Which room: the room that holds the subject's centre on the map (space-map.ts `roomAt`, the rooms' own outlines),
@@ -22,8 +23,9 @@ export const INTERIOR = {
    *  ceiling by `under`, at most `height` over the floor and at least `low`; and no higher than looks down on the
    *  Soul's middle (`aim` over its feet) by `down`, so a small room is filmed from eye level, not from over its head. */
   inset: 0.7, tight: 0.45, more: 0.5, under: 0.35, height: 2.3, low: 1.5, aim: 1.1, down: 20 * DEG,
-  /** The camera needs this much room round it on the map. */
-  room: 0.3,
+  /** The camera needs this much room round it on the map, and stands at least `least` from the Soul's place: a room
+   *  with no such corner (a pantry, a shed) has no vantage, and is filmed from where the camera already is. */
+  room: 0.3, least: 1.8,
   /** The lens widens to at most `fov` degrees, so that a Soul at the door takes about `fill` of the frame's height. */
   fov: 70, fill: 0.3,
   /** In a large room the camera stands at most this far from the door. It is set down again in the same room when
@@ -61,7 +63,7 @@ export function vantage(space: Space, rooms: Rooms, i: number, at: Vec3, fov: nu
       let px = vx + ux * inset, pz = vz + uz * inset;
       const d = Math.hypot(px - at[0], pz - at[2]);
       if (d > I.far) { px = at[0] + ((px - at[0]) * I.far) / d; pz = at[2] + ((pz - at[2]) * I.far) / d; }
-      if (!inRing(ring, px, pz)) continue;
+      if (!inRing(ring, px, pz) || Math.hypot(px - at[0], pz - at[2]) < I.least) continue;
       const y = y0 + Math.max(I.low, Math.min(most, I.aim + Math.tan(I.down) * Math.min(d, I.far)));
       const gap = space.clearance(px, y, pz, 1);
       if (gap < I.room) continue;
