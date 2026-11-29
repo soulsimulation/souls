@@ -1164,6 +1164,7 @@
    ],
    "steps": [
     {"t": 0, "who": "a", "cmd": ["carry", "to", "{crew}", "0,31"]},
+    {"t": 0.5, "who": "b", "cmd": ["carry", "to", "{crew}", "0,31"]},
     {"t": 32, "who": "a", "cmd": ["carry", "set-down", "{crew}"]}
    ]
   },
@@ -1210,12 +1211,12 @@
    "why": "Six walk west in a line through the stones and tufts south of the yard, the leader followed, on a phone at dusk.",
    "gap": "As group-line-six-lm: staggered walks stand in for a parade.",
    "setup": [
-    {"who": "f", "cmd": ["act", "walk:26.0,34", "gait=run", "--wait"]},
-    {"who": "e", "cmd": ["act", "walk:24.4,34", "gait=run", "--wait"]},
-    {"who": "d", "cmd": ["act", "walk:22.8,34", "gait=run", "--wait"]},
-    {"who": "c", "cmd": ["act", "walk:21.2,34", "gait=run", "--wait"]},
+    {"who": "a", "cmd": ["act", "walk:18.0,34", "gait=run", "--wait"]},
     {"who": "b", "cmd": ["act", "walk:19.6,34", "gait=run", "--wait"]},
-    {"who": "a", "cmd": ["act", "walk:18.0,34", "gait=run", "--wait"]}
+    {"who": "c", "cmd": ["act", "walk:21.2,34", "gait=run", "--wait"]},
+    {"who": "d", "cmd": ["act", "walk:22.8,34", "gait=run", "--wait"]},
+    {"who": "e", "cmd": ["act", "walk:24.4,34", "gait=run", "--wait"]},
+    {"who": "f", "cmd": ["act", "walk:26.0,34", "gait=run", "--wait"]}
    ],
    "steps": [
     {"t": 0.0, "who": "a", "cmd": ["act", "walk:-12,34"]},
