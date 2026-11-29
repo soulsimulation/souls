@@ -156,9 +156,9 @@
    "id": "overhead",
    "name": "Overhead time",
    "unit": "share of frames",
-   "formula": "Frames with down > 35 and high = 0, over valid frames with riding = 0.",
+   "formula": "Frames with down > 50 and high = 0, over valid frames with riding = 0.",
    "applies": "A walking or still subject and a group, in Follow and in Broadcast. Not a rider (riding = 1), and not a high wide chosen on purpose (high = 1).",
-   "also": "The share of frames with high = 1 is printed beside it; above 10% of a Follow scene it is marked.",
+   "also": "Printed beside it, with no pass mark: the share with down > 35 (the same frames), and the share of frames with high = 1, marked above 10% of a Follow scene. The line was 35 until the baseline (C04, #5340): today's Follow rests at 37-42 degrees on open ground, so 35 could not tell the resting tilt from the complaint (55-85 degrees).",
    "target": "under 2%"
   },
   {
@@ -221,7 +221,7 @@
  "detectors_about": "One per named failure that the eight measures do not already name: counts that show the baseline reel catches the complaint (C04). They carry no target.",
  "detectors": [
   {"id": "glide", "name": "Glide round something", "formula": "A stretch of 4 s or more with no cut in which bearing changes one way by 60 degrees or more, and either the subject is not visible for 30% of it or the camera's path is at least twice as long as the subject's.", "unit": "count"},
-  {"id": "jutting", "name": "In and out on a ride", "formula": "Over frames with riding = 1, the zigzag rule applied to the rate of change of dist (threshold 0.3 m/s, 0.5 m of travel for a lobe).", "unit": "count"},
+  {"id": "jutting", "name": "In and out on a ride", "formula": "Over frames with riding = 1 and user = 0, never across a cut. A jolt: dist changes by 0.5 m or more, toward or away, in under 0.3 s; jolts less than 1 s apart are one. A slow in and out: the zigzag rule applied to the rate of change of dist (threshold 0.3 m/s, 0.5 m of travel for a lobe). The count is every jolt and every slow in and out with no jolt in it.", "unit": "count"},
   {"id": "wall-pass", "name": "Through a wall", "formula": "Frames with blocked = 1 that are not cut frames, grouped into one event when less than 1 s apart. Without the optional field it is judged by eye on the dense strips round each entry into a building.", "unit": "count"}
  ],
  "scenes": [
