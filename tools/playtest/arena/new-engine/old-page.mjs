@@ -216,7 +216,8 @@ export function oldPageBodyArgs(bodies) {
 }
 
 /** `childRange` ('<from>-<to>'): the ports the launcher may give the page's shell world; default 100 above its own. */
-/** `shellWaitMs`: how long the launcher waits for that shell world to start (its default, 90 s, when not given). */
+/** `shellWaitMs`: how long the launcher waits for that shell world to start, and lets its boot go without progress (its
+ *  defaults, 90 s and 60 s, when not given). */
 export async function startOldPage({ template = 'worlds/templates/hello-hamlet.json', add = [], facts = null, dir, marsWeb = MARS_WEB, pkg = REPLICA_PKG, history = true, create = false, bodies = null, log = () => {}, checkout = REPO_ROOT, bin = null, port: requestedPort = null, signal, onSpawn, onCommand, timeoutMs = 180000, caddy = process.env.CADDY ?? 'caddy', pinnedArtifacts = false, childRange = null, shellWaitMs = null } = {}) {
   dir = resolve(dir);
   const bodyArgs=oldPageBodyArgs(bodies);
