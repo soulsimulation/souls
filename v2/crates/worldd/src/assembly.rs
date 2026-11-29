@@ -1838,6 +1838,9 @@ impl Assembly {
         // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
         // it goes. One that would end there is walked to its place beside the part (`places`, as a crew walk keeps
         // it); one whose place is there too, or that cannot walk or reach from it, is refused by name, with its place.
+        // Judged with the room the walkers' ground keeps a body from a box (its radius and the margin), as the commit's
+        // BUILDSAFE judges whether the part buries it: one the site's body radius lets stand within that margin of
+        // the part is left on no walkable spot, and the seating would be refused `edit.would-bury` at its commit.
         let inside = |at: Vec3| {
             sim::ground::scene::stands_in_at(
                 tree,
@@ -1846,7 +1849,7 @@ impl Assembly {
                 target.to,
                 place,
                 seat_turn,
-                sim::ground::HUMAN_RADIUS,
+                sim::ground::HUMAN_RADIUS + sim::ground::MARGIN,
                 at,
             )
             .map_err(|e| refusal("seating.unread", e))
