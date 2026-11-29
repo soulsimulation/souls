@@ -215,13 +215,16 @@ impl Site {
         }
     }
 
-    /// [`Site::edit`] as the next of `sequence`, asked again (for at most 10 s) while the world answers
-    /// `edit.stale`: the world writes an assembly's facts right after each edit, so the copy an edit is made on can be a
-    /// part behind.
+    /// [`Site::edit`] as the next of `sequence`, planned on the served copy as it is now (its version the edit's
+    /// basis: an edit that reads a part placed since an older basis is `edit.stale`), asked again (for at most 10 s)
+    /// while the world answers `edit.stale`: the world writes an assembly's facts right after each edit.
     async fn edit_next(&mut self, sequence: &mut u64, ops: Vec<Op>) -> Got {
         for _ in 0..20 {
             *sequence += 1;
-            let got = self.edit(*sequence, ops.clone()).await;
+            let planned = served_copy(&self.w).0.version();
+            let bytes = edit_batch_intent(&self.w, self.actor, *sequence, planned, ops.clone());
+            let (got, _) = send(&mut self.maker, bytes).await;
+            println!("the batch: {got:?}");
             if got.reason != "edit.stale" {
                 return got;
             }
