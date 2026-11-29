@@ -12,8 +12,11 @@
 //! - **A gateway that goes** is taken as a whole word with nobody here: its Souls' clients cannot reach the world. Only
 //!   the connection that sent the newest whole word speaks for the gateway; a word or an end on an older one (a
 //!   gateway being replaced) is passed over.
-//! - **Asked once, then again.** A Soul away [`GONE_AFTER`] is given to the engine once; one it could not free (it is
-//!   the only holder of a part) is asked again every [`AGAIN`] while it stays away.
+//! - **Asked once.** A Soul away [`GONE_AFTER`] is given to the engine once. One that is the only holder of a part is
+//!   asked again by the engine when its crew changes; one refused for a passing reason (its part on its way up) is
+//!   asked again after [`AGAIN`].
+//! - **Awake while one is due.** A world with a Soul due here does not go to sleep (at most [`GONE_AFTER`]): this
+//!   state is not kept over a sleep or a restart, after which the gateway's next whole word starts the count again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,7 +31,7 @@ pub use replica::activity::GONE_AFTER;
 /// the grant `soul-<scope hex>-<counter>` as the tokens file writes it (as `crate::answers::STATES`' rows).
 pub const PRESENCE: u64 = 33;
 
-/// How long after a Soul the engine could not free is asked again.
+/// How long after a Soul the engine could not free for a passing reason is asked again.
 pub const AGAIN: Micros = 10 * MICROS_PER_SECOND;
 
 /// A presence frame's rows (Soul, here) and whether it is whole; `None` when `bytes` is not one. A grant that is not a

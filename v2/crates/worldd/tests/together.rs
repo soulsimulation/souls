@@ -2353,11 +2353,7 @@ fn t8_1_a_member_away_too_long_is_taken_out_and_its_place_is_free() {
     tell(&mut gw, &[(1, true)], false);
     // Soul 2's client goes.
     tell(&mut gw, &[(2, false)], false);
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    while gones(&run).is_empty() {
-        assert!(std::time::Instant::now() < end, "Soul 2 never gone");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    assert!(until(&run, |r| !gones(r).is_empty()), "Soul 2 never gone");
     std::thread::sleep(Duration::from_millis(2_000));
     let g = gones(&run);
     println!("t8.1: gone {g:?}");
@@ -2407,11 +2403,7 @@ fn t8_3_an_activity_with_nobody_connected_ends() {
             _ => false,
         })
     };
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    while !removed(&run) {
-        assert!(std::time::Instant::now() < end, "the activity never ended");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    assert!(until(&run, removed), "the activity never ended");
     let who: BTreeSet<Id> = gones(&run).iter().map(|g| g.1).collect();
     println!("t8.3: gone {who:?}; the activity's node removed");
     assert_eq!(who, BTreeSet::from([soul(1), soul(2)]));

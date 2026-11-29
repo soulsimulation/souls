@@ -6471,14 +6471,18 @@ impl Clock {
             && self.engine_acts.is_empty()
             && self.inputs.is_empty()
             && self.presence.is_empty()
+            // #5378: a Soul away is freed on time, never after a sleep that forgot it (at most two minutes awake).
+            && self.away.next_due().is_none()
             && self.bodies.as_ref().is_none_or(Bodies::still)
     }
 
     /// #5378 (T8 of #5269): the gateway's words of whose clients are connected since the last tick, each recorded as
     /// an input and taken ([`crate::away::Away::apply`]); then each Soul whose client has been away
-    /// [`crate::away::GONE_AFTER`] leaves its activities ([`Engine::gone`], a membership change only), asked again
-    /// later while a part it alone holds up would fall.
+    /// [`crate::away::GONE_AFTER`] leaves its activities ([`Engine::gone`], a membership change only, all on one copy
+    /// of the tree); one holding a part alone is asked again when its crew changes ([`Engine::kept_changed`]), one
+    /// refused for a passing reason (a part on its way up) shortly ([`crate::away::AGAIN`]).
     fn take_presence(&mut self, now: Micros) {
+        let mut told = false;
         for i in std::mem::take(&mut self.presence) {
             let embodied: Vec<Id> = self
                 .life
@@ -6487,21 +6491,23 @@ impl Clock {
                 .unwrap_or_default();
             self.away.apply(&i, embodied, now);
             self.inputs.push(i);
+            told = true;
         }
-        let gone = self.away.gone(now);
         let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {
             return;
         };
-        for (soul, since) in gone {
-            if !e.gone(
-                self.replica.tree(),
-                &mut b.runner.controller,
-                soul,
-                since,
-                now,
-            ) {
-                self.away.again(soul, now);
-            }
+        let away = &self.away;
+        if told {
+            e.kept_retain(|soul| away.since(soul));
+        }
+        // Due now, and those holding a part alone whose crew changed since (still away since then).
+        let mut gone = self.away.gone(now);
+        gone.extend(e.kept_changed());
+        if gone.is_empty() {
+            return;
+        }
+        for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
+            self.away.again(soul, now);
         }
     }
 
