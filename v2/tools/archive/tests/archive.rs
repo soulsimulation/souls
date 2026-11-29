@@ -1797,8 +1797,14 @@ fn m20_records_sent_again_over_several_objects_are_checked_against_the_store() {
     );
     let next = w3c_set(&fork.header, &mut fork.tree, 80_000_000, 99);
     w3c_append(&mut fork, &next);
-    a.push(sent.len() as u64, next).unwrap();
+    a.push(sent.len() as u64, next.clone()).unwrap();
+    a.push(3, sent[3].clone()).unwrap();
     a.flush().unwrap();
+    assert_eq!(
+        a.push(sent.len() as u64, next).map_err(|e| e.name),
+        Ok(()),
+        "a record sent again after its object closed"
+    );
     let f = fetch(&store, PREFIX).unwrap();
     assert_eq!(
         state_hash(&mut restore(&f).unwrap()).unwrap(),

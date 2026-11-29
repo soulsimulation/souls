@@ -741,7 +741,10 @@ impl<S: Store> Packer<S> {
             self.read = Some((s.first, s.records));
         }
         Ok(self.read.as_ref().is_some_and(|(first, records)| {
-            records.get((n - first) as usize).map(Vec::as_slice) == Some(bytes)
+            n.checked_sub(*first)
+                .and_then(|i| records.get(i as usize))
+                .map(Vec::as_slice)
+                == Some(bytes)
         }))
     }
 
@@ -754,6 +757,8 @@ impl<S: Store> Packer<S> {
     }
 
     fn close(&mut self) -> R<()> {
+        // A closed object gains a manifest row: read the rows again when a record is next sent again.
+        self.rows = None;
         let seg = Segment {
             header: self.header.clone(),
             first: self.open_first,
