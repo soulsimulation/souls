@@ -70,17 +70,80 @@ test('the vantage is chosen for where the Soul is going and the side it will fac
   }
 });
 
-test('a tiny room has no corner vantage; its fallbacks are the view through its doorway and a high view over its ceiling', () => {
+test('a small room has no corner vantage; on the move its views are through its doorway, an eye-level hold inside, and last a high view', () => {
   const map = house(true), plans = new RoomPlans(map), k = map.roomAt(7.4, 1, 1), seat: [number, number, number] = [8, 0, 1.2];
   assert.equal(plans.of(k)!.size, 'tiny');
   assert.equal(plans.choose(k, seat, null, null), null);
-  const d = plans.doorwayView(k, seat)!, h = plans.highView(k, seat, Math.PI)!;
+  const d = plans.doorwayView(k, seat)!, n = plans.insideView(k, seat, null, Math.PI)!;
   assert.equal(d.kind, 'doorway');
   assert.ok(d.shot.anchor![0] < 6.1 && map.roomAt(d.shot.anchor![0], 1, d.shot.anchor![2]) === map.roomAt(3, 1, 3), `${d.shot.anchor}`);
-  assert.equal(h.kind, 'high');
-  assert.ok(h.shot.anchor![1] > 2.6 && h.shot.anchor![1] < map.rooms.roof[k] && map.roomAt(h.shot.anchor![0], 1, h.shot.anchor![2]) === k, `${h.shot.anchor}`);
-  assert.equal(plans.fallback(k, seat, null, ['high', 'doorway'])!.kind, 'high');
-  assert.equal(plans.fallback(k, seat, null)!.kind, INTERIOR.small[0]);
+  // inside: at eye level, in the room, as far from the Soul as the room gives, on its face side
+  const e = n.shot.anchor!;
+  assert.equal(n.kind, 'near');
+  assert.ok(map.roomAt(e[0], 1, e[2]) === k && e[1] > 1.3 && e[1] < 1.6 && e[0] < 8 && Math.hypot(e[0] - 8, e[2] - 1.2) >= INTERIOR.nearMin, `${e}`);
+  // the high view never looks down on the Soul by more than 45°: in a room this small it stands only where that fits
+  const h = plans.highView(k, seat, Math.PI);
+  if (h) { const q = h.shot.anchor!; assert.ok(Math.atan2(q[1] - INTERIOR.aim, Math.hypot(q[0] - 8, q[2] - 1.2)) <= INTERIOR.highDown + 1e-6, `${q}`); }
+  assert.equal(plans.small(k, seat, null, null)!.kind, 'doorway');
+  assert.equal(plans.small(k, seat, null, Math.PI, ['inside', 'doorway'])!.kind, 'near');
+  // the drawn scene's word counts where the page gives one: a door it draws shut leaves the hold inside
+  plans.look = (ax) => ax > 6.2;
+  assert.equal(plans.small(k, seat, null, Math.PI)!.kind, 'near');
+});
+
+test('settled in a small room, the Soul gets a close hold at eye level on its face side, 0.8 to 1.4 m off', () => {
+  const map = house(true), plans = new RoomPlans(map), k = map.roomAt(7.4, 1, 1);
+  for (const [seat, front] of [[[7.8, 0, 1], Math.PI], [[7, 0, 0.6], Math.PI / 2], [[7.4, 0, 1.5], -Math.PI / 2]] as const) {
+    const v = plans.nearView(k, [...seat], front, true)!, e = v.shot.anchor!, d = Math.hypot(e[0] - seat[0], e[2] - seat[2]);
+    assert.equal(v.kind, 'near');
+    assert.ok(map.roomAt(e[0], 1, e[2]) === k && Math.abs(e[1] - INTERIOR.closeEye) < 1e-6, `${e}`);
+    assert.ok(d >= 0.8 - 1e-6 && d <= 1.4 + 1e-6, `${seat}: ${d}`);
+    assert.ok(Math.cos(Math.atan2(e[2] - seat[2], e[0] - seat[0]) - front) >= Math.cos(75 * Math.PI / 180) - 1e-6, `face side: ${seat} ${e}`);
+    assert.ok(v.shot.fov > 45 && v.shot.fov <= INTERIOR.nearFov, `${v.shot.fov}`);
+  }
+});
+
+test('a Soul that goes into a small room for a thing in it is cut to once, when it has settled: the close hold, and held', () => {
+  const map = house(true), interior = new Interior(map), planner = new FollowPlanner(map, null, interior), dt = 1 / 60;
+  interior.goal = [7.8, 0, 1];
+  // in by the west door, across the room, through the kitchen door to its seat at (7.8, 1), facing back west
+  const pts: [number, number][] = [[-10, 1.5], [5, 1], [7.8, 1]];
+  const at = (t: number): Vec3 => { let d = t * 1.4; for (let i = 0; i + 1 < pts.length; i++) { const [ax, az] = pts[i], [bx, bz] = pts[i + 1], l = Math.hypot(bx - ax, bz - az); if (d <= l) return [ax + ((bx - ax) * d) / l, 0, az + ((bz - az) * d) / l]; d -= l; } return [7.8, 0, 1]; };
+  const inp = (t: number): SubjectIn => { const f: number[] = []; for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) f.push(s, ...at(t + s)); return { kind: 'soul', members: [{ id: 'a', p: at(t), future: f, facing: Math.PI }] }; };
+  let view: View = { eye: [-14, 2, 6], look: [-10, 1, 1.5], fov: 45, aspect: 16 / 9 };
+  const cuts: { t: number; eye: Vec3; shot: string }[] = [];
+  let last: Pose | null = null;
+  for (let i = 0; i < 30 * 60; i++) {
+    const t = i * dt, pose = planner.update(t, dt, inp(t), view);
+    if (pose.cut) cuts.push({ t, eye: pose.eye, shot: pose.shot });
+    assert.ok(pose.shot !== 'room-high', `a high view at ${t.toFixed(2)}`);
+    view = { ...view, eye: pose.eye, look: pose.look }; last = pose;
+  }
+  // going into the house, then one cut in the kitchen
+  const inKitchen = cuts.filter((c) => c.eye[0] > 6.2);
+  assert.equal(inKitchen.length, 1, JSON.stringify(cuts));
+  const e = inKitchen[0].eye, d = Math.hypot(e[0] - 7.8, e[2] - 1);
+  assert.equal(inKitchen[0].shot, 'room-near');
+  assert.ok(inKitchen[0].t > 12.7 && inKitchen[0].t < 15, `${inKitchen[0].t}`);
+  assert.ok(Math.abs(e[1] - INTERIOR.closeEye) < 1e-6 && d >= 0.8 - 1e-6 && d <= 1.4 + 1e-6 && e[0] < 7.8, `${e}`);
+  assert.deepEqual(last!.eye.map((n) => +n.toFixed(3)), e.map((n) => +n.toFixed(3)));
+  assert.ok(last!.fov > 45 && last!.fov <= INTERIOR.nearFov);
+});
+
+test('another storey hides: its floor between the camera and the Soul is not seen through, and the room is the one the head is in', () => {
+  const st = new SpaceWorkerState(), map = new SpaceMap(), ring = [[0, 0], [6000, 0], [6000, 5000], [0, 5000]];
+  map.apply(st.receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), node('r', 'eden:room', [0, 0, 0], { outline: ring, fields: { 9: 2600 } }), node('r2', 'eden:room', [0, 2.9, 0], { outline: ring, fields: { 9: 2600 } })], removed: [] } })!);
+  const plans = new RoomPlans(map), low = map.roomAt(3, 1, 3), up = map.roomAt(3, 4, 3);
+  assert.ok(low && up && low !== up);
+  // the map itself sees through (it holds no floor between storeys)
+  assert.equal(map.sight(3, 1.5, 3, 4, 4.4, 4), 0);
+  assert.equal(plans.floorBetween([3, 1.5, 3], 4, 4.4, 4), true);
+  assert.equal(plans.shows([3, 1.5, 3], [4, 2.9, 4]), false);
+  assert.equal(plans.shows([3, 1.5, 3], [4, 0, 4]), true);
+  assert.equal(plans.shows([3, 4.4, 3], [4, 2.9, 4]), true);
+  // on a flight: the floor above from when the head comes through it, the floor below until then
+  assert.equal(map.roomAt(3, 1 + INTERIOR.head, 3), low);
+  assert.equal(map.roomAt(3, 1.4 + INTERIOR.head, 3), up);
 });
 
 test('the close view stands on the face side at eye level, about 2 m off, clear of the table', () => {
