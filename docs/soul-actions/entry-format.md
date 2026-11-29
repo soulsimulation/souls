@@ -213,8 +213,9 @@ standing reach above its feet. No carrier is exempt, at any step:
   set-in track starts. A carrier who stepped away walks back to its grip and the crew puts again. A carrier only off
   its place in the crew (the front half the span ahead of the load's middle, the back half behind, a side where it
   stood at the take), and within reach from that place, is walked from where it stands to its place as the part is
-  set in. The crew's own carriers never count as standing where the part goes: one that would stand there is walked
-  to its place too, and one whose place is there as well, or that cannot walk there, refuses the put `site.occupied`
+  set in. The crew's own carriers never count as standing where the part goes: one that would stand there (within
+  the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too,
+  and one whose place is there as well, or that cannot walk there, refuses the put `site.occupied`
   by name with its place and `next: carry to …, then part put …`. Any other body there refuses it `site.occupied`,
   `next: part put … when it has stepped out`; one that cannot walk to its place refuses `part.grip-out-of-reach`, saying
   why, with the same `next`. On the track each
