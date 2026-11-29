@@ -224,6 +224,27 @@ standing reach above its feet. No carrier is exempt, at any step:
   line, so nobody can stand on it within reach of an end grip). Its two end carriers stand, 0.57 m from their holds
   when it is seated; its side carriers walk in beside it, those on the bay's side into the open bay. A side carrier's
   place is 0.45 m off the load's side, so it still stands on ground when the part is seated beside it.
+- **A long part fed over what it rests on** (`part:put`, a part that rests on others: a joist on two beams). Once a
+  bay's frames and beams stand, a joist cannot be set in from between its carriers: they would stand either side of
+  the bay, and nothing takes it there but through a frame or a beam. So when the straight set-in is not admitted, the
+  same put feeds it. The crew stands in line beside the bay, the part pointing at its slot, its near end outside what
+  it will rest on. The world raises it straight up to the slot's height, then slides it level to the slot, over the
+  top of the near beam and onto both. Both legs are checked against everything fixed on the ground at the part's own
+  height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
+  carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
+  (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
+  then on and another carrier holds it to the end (`part.feed-unborne`, `part.feed-unheld`). Once it lets go, the
+  world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
+  that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
+  is no time). A part held across its
+  slot's line is not swung in (`part.feed-turned`), and a feed slides at most the part's length and 1 m. A put that
+  can be neither set in nor fed keeps the straight set-in's name; its detail starts with where it would work, then why
+  not from here: `it would be fed with the crew's node at x=<mm> z=<mm> mm, its crew's front|back toward its slot`.
+  A fed set-in that is stopped goes back the way it came; the carrier who let go steps back onto the line as the
+  part comes back, and takes its hold again once it reaches it from where it stands (one who walked off does not, and the carry breaks off where the part comes back).
+  The feed is not limited to joists: any part that rests on others (a sheet, a beam) is fed the same way wherever
+  both legs are clear and the support rule holds, from up to its length and 1 m off in any direction. A part that
+  needs someone on the far side to receive it is refused by the same rules (nobody behind it holds it to the end).
 - Not checked yet: where the part is before a take. It still goes to its carriers' middle in one change of parent.
 
 While it is carried (0.135 C7), with or without a destination named, every step is checked: a step that would take the
