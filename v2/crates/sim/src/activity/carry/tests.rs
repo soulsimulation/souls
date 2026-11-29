@@ -1828,7 +1828,9 @@ mod turning {
     }
 
     /// #2814 A2: twenty starts along the wall (moved along it and away from it, either end first), each carried into
-    /// the room through the doorway; no move of any of them meets fixed geometry.
+    /// the room through the doorway; no move of any of them meets fixed geometry. E202 (#5424): the beam's end carriers
+    /// stand 0.34 m off its ends, 3.42 m apart, and from start 15 the search finds no way within its budget: that lift
+    /// is refused `carry-unproven` before anything moves, and the other nineteen are carried in.
     #[test]
     fn r2_twenty_runs_never_meet_fixed_geometry() {
         let (load, fixed) = (beam(), room(1_200_000));
@@ -1843,12 +1845,19 @@ mod turning {
             };
             let to = [(k % 3 - 1) * 500_000, 5 * M];
             let (way, n) = search(&load, &fixed, front, back, to, BUDGET);
+            if k == 15 {
+                let r = way.expect_err("run 15: no way within the budget");
+                assert_eq!(r.name, "carry-unproven", "run 15: {r:?}");
+                continue;
+            }
             let way = way.unwrap_or_else(|r| panic!("run {k}: {r:?}"));
             tried = tried.max(n);
             poses += walked(&fixed, &load, &way);
             assert!(way.last().unwrap().1[1] > 200_000, "run {k}: inside");
         }
-        println!("R2: 20 runs, {poses} poses, none meeting fixed geometry; at most {tried} tried");
+        println!(
+            "R2: 19 runs carried in, {poses} poses, none meeting fixed geometry; at most {tried} tried"
+        );
     }
 
     /// An L of corridors `width` wide: east along z 0 to a corner at the origin, then north.
