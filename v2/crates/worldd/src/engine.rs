@@ -2667,9 +2667,12 @@ impl Engine {
                 };
                 if let Some(e) = unread.get(&carry.ground) {
                     eprintln!("worldd: the carry {} stopped: {e}", show(activity));
-                    blocked.push(activity);
+                    let said = format!("its ground's geometry could not be read ({e})");
+                    blocked.push((activity, said, None));
                     continue;
                 }
+                // #5533: where its carriers had it, and where this step would take it.
+                let from = carry.ends().ok().flatten();
                 let lifting = carry.hoist.filter(|_| carry.lifting());
                 let done = match self.fixed.get(&carry.ground) {
                     Some((_, _, g)) => carry.step(tr, now, f, k, g),
@@ -2708,18 +2711,37 @@ impl Engine {
                     Ok(()) => {}
                     Err(r) if r.name == "carry-load-blocked" || r.name == "carry-geometry" => {
                         eprintln!("worldd: the carry {} stopped: {r}", show(activity));
-                        blocked.push(activity);
+                        let to = ([f.x, f.z], [k.x, k.z]);
+                        let way = from.map(|from| (from, to, f.y));
+                        blocked.push((activity, r.detail, way));
                     }
                     Err(r) => eprintln!("worldd: a carry's sample was not written: {r}"),
                 }
             }
-            for a in blocked {
+            for (a, said, way) in blocked {
                 let Some(mut carry) = self.carries.remove(&a) else {
                     continue;
                 };
-                match self.broke_off(&mut carry, tr, now, None, "souls:carry-blocked", None) {
+                // #5533: what the load meets, and a way a metre or two aside that is clear, for its leader.
+                let lead = self
+                    .led
+                    .get(&a)
+                    .and_then(|l| stands(c, l.front).ok())
+                    .map(|(_, at)| at);
+                let g = self.fixed.get(&carry.ground).map(|(_, _, g)| g);
+                let (thing, aside) = match (way, g) {
+                    (Some(w), Some(g)) => blocked_by(tr, g, &carry, w, lead),
+                    _ => (None, Vec::new()),
+                };
+                let more = thing.map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
+                match self.broke_off_with(&mut carry, tr, now, None, "souls:carry-blocked", None, more) {
                     // A crew's part set down is no longer its own (0.135 A2).
                     Ok(()) => {
+                        let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
+                        self.broke_said.insert(
+                            a,
+                            blocked_words(&carry, thing, &said, rest, &aside),
+                        );
                         if carry.lowering() {
                             self.carries.insert(a, carry);
                         }
@@ -5577,6 +5599,89 @@ fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3, place: Vec3) -> Option
         let band = [STEP_OVER, sim::ground::BODY_HIGH * 1000];
         (id != but && g.hit_but(&probe, band, &[]).is_some()).then_some(id)
     })
+}
+
+/// What a carry stopped by fixed geometry meets (#5533): the thing on its ground (not the carry itself) whose boxes the
+/// load's way from carriers at `from` to `to` meets, as [`sim::activity::carry::way`] checks it, `floor` the carriers'
+/// feet; and the leader's points (`lead`, where it stands) a metre, then two, either side of that way or back along it,
+/// whose way the load, carried from where it was set down, keeps clear of every box: at most two, nearest first.
+fn blocked_by(
+    tree: &Tree,
+    fixed: &Fixed,
+    carry: &Carry,
+    (from, to, floor): (([i64; 2], [i64; 2]), ([i64; 2], [i64; 2]), i64),
+    lead: Option<Vec3>,
+) -> (Option<Id>, Vec<[i64; 2]>) {
+    use sim::activity::carry::way;
+    let but = carry.began_in.clone().unwrap_or_default();
+    let thing = tree.handle(carry.ground).and_then(|gh| {
+        tree.children(gh)?.iter().find_map(|h| {
+            let id = tree.node(*h)?.id();
+            let solids = sim::ground::scene::solids_under(tree, *h, gh).ok()?;
+            let heights = solids.iter().map(|s| [s.y0 - floor, s.y1 - floor]).collect();
+            let g = Fixed::with_heights(solids.iter().map(|s| s.ring).collect(), heights);
+            (id != carry.activity && way(&g, &carry.load, from, to, &but).is_err()).then_some(id)
+        })
+    });
+    let Some(l) = lead else {
+        return (thing, Vec::new());
+    };
+    // The way the load was going (its heading when it did not move), a metre long, and square to it.
+    let mid = |e: ([i64; 2], [i64; 2])| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
+    let (m0, m1) = (mid(from), mid(to));
+    let mut u = [m1[0] - m0[0], m1[1] - m0[1]];
+    if u == [0, 0] {
+        u = [from.0[0] - from.1[0], from.0[1] - from.1[1]];
+    }
+    let n = apart(Vec3::new(u[0], 0, u[1]), Vec3::ZERO).max(1);
+    let u = [u[0] * 1_000_000 / n, u[1] * 1_000_000 / n];
+    let mut aside = Vec::new();
+    for m in [1, 2] {
+        for d in [[-u[1], u[0]], [u[1], -u[0]], [-u[0], -u[1]]] {
+            let d = [d[0] * m, d[1] * m];
+            let shifted = (
+                [from.0[0] + d[0], from.0[1] + d[1]],
+                [from.1[0] + d[0], from.1[1] + d[1]],
+            );
+            if aside.len() < 2 && way(fixed, &carry.load, from, shifted, &but).is_ok() {
+                aside.push([l.x + d[0], l.z + d[1]]);
+            }
+        }
+    }
+    (thing, aside)
+}
+
+/// The words of a carry stopped by fixed geometry (#5533): what it met and where the load stopped, where it was set down
+/// and the crew's next: take it again, then carry it to a point whose way is clear ([`blocked_by`]).
+fn blocked_words(
+    carry: &Carry,
+    thing: Option<Id>,
+    said: &str,
+    rest: Vec3,
+    aside: &[[i64; 2]],
+) -> String {
+    let what = thing.map_or_else(
+        || format!("the load met fixed geometry ({said})"),
+        |t| format!("the load met {} ({said})", show(t)),
+    );
+    let again = format!("part take {} {}", show(carry.activity), show(carry.board));
+    let then = match aside {
+        [] => " (no point a metre or two aside is clear of it: take it, then carry it another way)".to_owned(),
+        _ => format!(
+            ", then carry to {} {}, then on",
+            show(carry.activity),
+            aside
+                .iter()
+                .map(|p| format!("{},{}", metres(p[0]), metres(p[1])))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        ),
+    };
+    format!(
+        "{what}; set down at {},{} m; next: {again}{then}",
+        metres(rest.x),
+        metres(rest.z)
+    )
 }
 
 /// µm as metres, to the mm: `-6.951`.
