@@ -133,7 +133,15 @@ test('T5.2, T5.5: join walks to the place, joins and starts it in one call, then
   assert.deepEqual(await joinSteps(no.ask, { activity: crew, place: 'back' }, no.end), { ok: false, code: 'together.too-far', detail: 'far', joined: false, note: `not joined: carry (${crew}) is as it was` });
   // A walk the crowd stopped short still joins, from where it ended; the world checks the distance.
   const short = recorder((r) => (r.step === 'plan' ? plan : r.op === 'carry' ? { ok: false, phase: 'refused', code: 'walk.stopped-short' } : r.step === 'start' ? { ok: true, start: false } : { ok: true }));
-  assert.equal((await joinSteps(short.ask, { activity: crew }, short.end)).walked, 'walk.stopped-short: joined from where the walk ended');
+  const now = { sleep: async () => {} };
+  assert.equal((await joinSteps(short.ask, { activity: crew }, short.end, now)).walked, 'walk.stopped-short: joined from where the walk ended');
+  // #5377: joined short, it walks on to its end once more after the join (twice at most), so the take is not refused
+  assert.equal(short.asked.filter((r) => r.op === 'carry').length, 3);
+  let grips = 0;
+  const clears = recorder((r) => (r.step === 'plan' ? plan : r.op === 'carry' ? (grips++ ? { ok: true } : { ok: false, phase: 'refused', code: 'walk.stopped-short' }) : r.step === 'start' ? { ok: true, start: false } : { ok: true }));
+  const c = await joinSteps(clears.ask, { activity: crew }, clears.end, now);
+  assert.equal(c.walked, undefined, 'at its end after all');
+  assert.deepEqual(clears.asked.map((r) => r.op + (r.step ?? r.do)), ['joinplan', 'carrygrip', 'jointake', 'carrygrip', 'joinstart']);
   const stuck = recorder((r) => (r.step === 'plan' ? plan : { ok: false, phase: 'refused', code: 'move.blocked' }));
   assert.match((await joinSteps(stuck.ask, { activity: crew }, stuck.end)).note, /could not walk to the back place: not joined/);
 });
