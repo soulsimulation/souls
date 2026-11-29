@@ -51,20 +51,31 @@ export const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export type Prefs = { az: number; down: number; fill: number };
 export const PREFS: Record<SubjectKind, Prefs> = {
   soul: { az: 40 * DEG, down: 6 * DEG, fill: 0.36 },
-  group: { az: 30 * DEG, down: 10 * DEG, fill: 0.3 },
+  // (C12: 0.3 put a carry crew 12 m off, its Souls a tenth of the frame's height)
+  group: { az: 30 * DEG, down: 10 * DEG, fill: 0.44 },
   // C10: a ride is seen from its side, a little from above so the ground under it is in the picture, and whole
-  ride: { az: 70 * DEG, down: 12 * DEG, fill: 0.55 },
+  // (C12: fill 0.55 stood 15 m from a sailboat, its sailor a tenth of the frame; 0.7 is 12 m)
+  ride: { az: 70 * DEG, down: 12 * DEG, fill: 0.7 },
 };
 /** The ride profile (C10, §4.10, §10): the eye-level band does not apply. A ride's shots stand level with its middle
  *  or above it, looking down by one of `downs`; at one of `fills` times the preferred share of the frame. */
 export const RIDE = { downs: [5 * DEG, 12 * DEG, 19 * DEG], fills: [1.2, 1, 0.8] };
+/** A rider that shows only from above (`Subject.rider.down`): the second of its two camera heights looks down this much
+ *  more, and a shot that looks down this much less than `down` does not show it. */
+const INTO = 8 * DEG, UNDER = 5 * DEG;
 /** A ride that stands has left a standing camera's shot once it is this far from where it stood (metres). */
 const LEFT = 0.75;
 
 /** The point of the subject the camera looks at: over its centre, a little above half its height. */
 export const aimHeight = (s: Pick<Subject, 'height' | 'aim'>) => s.aim ?? 0.62 * Math.min(s.height, 2.6);
 /** What the frame must hold, metres: the subject's height, or its width when that is the tighter fit. */
-const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * s.radius) / Math.max(0.4, aspect) + 0.6);
+/** One Soul with a thing in use is framed for the Soul: the thing (a bench) counts for this much of the width at most
+ *  (C12: a Soul on a bench was filmed from 24 to 37 m in an upright frame, a twentieth of its height). */
+const SOLO_WIDE = 0.7;
+const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * (s.kind === 'soul' ? Math.min(s.radius, SOLO_WIDE) : s.radius)) / Math.max(0.4, aspect) + 0.6);
+/** In an upright frame the subject takes this much more of the part that shows (C12: under a phone's Soul card the
+ *  part that shows is short, and a lead stood 10 to 15 m off). */
+const UPRIGHT = 1.25;
 /** The distance at which the subject takes `fill` of the frame's height. */
 export const distanceFor = (s: Subject, fill: number, fov: number, aspect: number) => sizeOf(s, aspect) / (2 * Math.tan((fov * DEG) / 2) * fill);
 
@@ -93,8 +104,12 @@ export function candidates(s: Subject, fov: number, aspect: number): Shot[] {
   const out: Shot[] = [], pref = PREFS[s.kind], aim = aimHeight(s), [cx, cy, cz] = s.centre;
   const ride = s.kind === 'ride';
   // a ride is framed from outside it: never nearer than its own reach
-  const dists = (ride ? RIDE.fills : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f, fov, aspect)));
-  const heights = (d: number) => ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : HEIGHTS.map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
+  // (a rider on a ride at rest is framed to be read: on the reel the widest framing stood 11 m from a moored boat,
+  // its sailor a seventh of the frame's height in a cockpit, the next boat larger in the picture)
+  const dists = (ride ? RIDE.fills : s.rider ? FILLS.slice(0, 2) : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f * (aspect < 1 && !ride ? UPRIGHT : 1), fov, aspect)));
+  // (and a rider sat in an open car is looked at over the car's side: from `rider.down` above it, and a little more)
+  const into = s.rider?.down ? [s.rider.down, s.rider.down + INTO] : null;
+  const heights = (d: number) => into ? into.map((a) => aim + Math.tan(a) * d) : ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : HEIGHTS.map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
   for (let i = 0; i < BEARINGS; i++) {
     const az = wrap((i * 2 * Math.PI) / BEARINGS);
     for (const dist of dists) for (const height of heights(dist)) {
@@ -152,7 +167,7 @@ const eye: Vec3 = [0, 0, 0];
  *  closeness to the view in hand, and the subject kind's preferences). `from`: where the camera is now, or null.
  *  Without `whole`, a shot that fails now is given up at once (its score is not worked out). */
 export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t = 0, distrust: readonly Distrust[] = [], whole = true): Verdict {
-  const aim = aimHeight(s), head = Math.min(s.height, 2.6) * 0.9, pref = PREFS[s.kind], ride = s.kind === 'ride';
+  const aim = aimHeight(s), head = Math.min(s.height, 2.6) * 0.9, pref = PREFS[s.kind], ride = s.kind === 'ride', into = s.rider?.down ?? 0;
   let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false;
   const room = space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]);
   for (let i = 0; i < TIMES.length; i++) {
@@ -170,7 +185,9 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
     if (gap < ROOM) good = false;
     // never inside a room the subject is not in (from outside, a doorway may still give a view in: §4.9)
     if (i === 0 && good) { const r = space.roomAt(eye[0], eye[1], eye[2]); if (r !== 0 && r !== room) good = false; }
-    if (shot.anchor && (flat < HOLD_RANGE[0] * shot.dist || flat > HOLD_RANGE[1] * shot.dist || Math.atan2(eye[1] - cy - aim, flat) > BAND.down + HOLD_DOWN)) good = false;
+    if (shot.anchor && (flat < HOLD_RANGE[0] * shot.dist || flat > HOLD_RANGE[1] * shot.dist || Math.atan2(eye[1] - cy - aim, flat) > (into ? into + INTO : BAND.down) + HOLD_DOWN)) good = false;
+    // a rider sat in an open car: from lower than this the car's side is all there is to see
+    if (into && Math.atan2(eye[1] - cy - aim, flat) < into - UNDER) good = false;
     if (good) {
       for (const d of distrust) if (d.until > t && Math.hypot(eye[0] - d.x, eye[1] - d.y, eye[2] - d.z) < d.r) good = false;
     }
@@ -197,7 +214,7 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   const side = off > 90 * DEG ? 180 * DEG - off : off;
   const face = ride ? 1 - Math.min(1, Math.abs(side - pref.az) / (90 * DEG))
     : Math.max((1 + cos) / 2, 0.8 * Math.sqrt(Math.max(0, 1 - cos * cos))) * (1 - 0.25 * Math.min(1, Math.abs(off - pref.az) / (90 * DEG)));
-  const down = Math.atan2(eye[1] - s.centre[1] - aim, flat), level = 1 - Math.min(1, Math.abs(down - pref.down) / (20 * DEG));
+  const down = Math.atan2(eye[1] - s.centre[1] - aim, flat), level = 1 - Math.min(1, Math.abs(down - (into || pref.down)) / (20 * DEG));
   const fill = sizeOf(s, 1.6) / (2 * Math.hypot(flat, eye[1] - s.centre[1] - aim) * Math.tan((shot.fov * DEG) / 2));
   const size = 1 - Math.min(1, Math.abs(fill - pref.fill) / pref.fill);
   const fits = s.moving ? (shot.anchor ? 0.35 : 1) : shot.anchor ? 1 : 0.5;

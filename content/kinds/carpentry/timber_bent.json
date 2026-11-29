@@ -29,11 +29,11 @@
   },
   "grip_low": {
    "role": "grip",
-   "at_mm": [0, 400, 0]
+   "at_mm": [0, 300, 0]
   },
   "grip_high": {
    "role": "grip",
-   "at_mm": [0, 1500, 0]
+   "at_mm": [0, 1850, 0]
   },
   "seat_front_l": {
    "role": "joint",

@@ -116,6 +116,7 @@ jobs:
           .github/scripts/guards.test.mjs
           tools/test-harness/browser-channel.test.mjs
           .github/scripts/merge-train.test.mjs
+          .github/scripts/nightly-report.test.mjs
           .github/scripts/restack.test.mjs
           .github/scripts/install-hooks.test.mjs
           tools/proof/tier.test.mjs
@@ -268,6 +269,9 @@ jobs:
           SERVER_SHARD: ${{ matrix.shard }}
           TEST_LEG: ${{ matrix.shard }}
           GOD_SKILL: ${{ matrix.godSkill || false }}
+          # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
+          # too; the daily run sets them by its event.
+          V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -282,7 +286,9 @@ jobs:
               node tools/assets/mars-web.mjs --check
               ;;
             packages)
-              pnpm -r --filter '!mars-campus-viewer' --filter '!@souls/server' test
+              # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
+              # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
+              pnpm -r --no-bail --filter '!mars-campus-viewer' --filter '!@souls/server' test
               ;;
             native)
               pnpm test:mars
@@ -513,6 +519,27 @@ jobs:
           pnpm install --frozen-lockfile
           npx tsc --noEmit -p apps/web
           echo "install and tsc: $(( $(date +%s) - start )) s"
+
+  # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
+  # naming each failed job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). Green or
+  # cancelled, nothing is posted. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
+  nightly-report:
+    needs: [ci-ok]
+    if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { sparse-checkout: .github/scripts }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/nightly-report.mjs
 
   # The one required check: passes when every selected job passed (or none was needed). A deferred run (a draft with
   # heavy jobs selected) fails it: skipped heavy jobs never count as passing. On a pull_request and on a push the

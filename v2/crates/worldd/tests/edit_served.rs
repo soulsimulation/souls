@@ -4862,7 +4862,7 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
 ///   where it was, and Soul 1 may leave the crew.
 /// - Taking frame A out from under beam 1 is refused `support.none`, and nothing changes.
 #[test]
-#[ignore = "N4 item 5: passes under the two-holder rule up to frame B laid down beside its bay; taking it up again from where it lies and putting it back is refused part.grip-out-of-reach (a lying frame's grip places lie on it: FOR-FABLE 20)"]
+#[ignore = "E202 (#5424): passes through frame B set down beside its bay, taken up again lying from off its ends and put in upright_b; then Soul 4, its partner gone, lays frame B down alone (part:unseat) and is refused part.not-seated, not part.out-of-reach: a lone holder's unseat under the two-holder rule (#5067), not E202's"]
 fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     const H: i64 = 1_200_000;
     let d = scratch("a2seat");
@@ -5026,14 +5026,17 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         Some(crew_b),
         "frame B still rides crew B"
     );
-    // Its node goes back along a track to where its set-in started; its carriers walk 2.5 m apart meanwhile, each its
-    // own way along their line, so its carry, if it starts again there, breaks off (`souls:carriers-apart`): frame B
-    // is set down where its set-in started, never pulled after them.
-    let (p, q) = ends(ua, -400_000);
-    hands[2].walk_to(g, v3(p.x + 2_500_000, 0, p.z));
-    hands[3].walk_to(g, v3(q.x - 2_500_000, 0, q.z));
-    let (x, y) = (socket_end(&mut hands[2].s), socket_end(&mut hands[3].s));
-    println!("crew B walks apart while frame B comes back: {x:?} {y:?}");
+    // Its node goes back along a track to where its set-in started; there crew B sets it down (#5413: a loaded crew's
+    // walks now walk it together, so walking apart no longer breaks the carry off; a set-down asked while the frame is
+    // on its way back is refused until it is held again): frame B lies where its set-in started.
+    for _ in 0..60 {
+        let got = hands[2].act("carry:set-down", crew_b, BTreeMap::new());
+        println!("crew B sets frame B down once it is back: {got:?}");
+        if got.kind == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
     std::thread::sleep(Duration::from_secs(3));
     let (parent, _, laid) = where_is(&w, fb);
     println!(
@@ -5842,6 +5845,309 @@ fn a_crew_takes_a_frame_off_a_live_placed_stand_and_seats_it_in_a_live_placed_ba
         "frame A in the bay: {:?}",
         where_is(&w, fa)
     );
+}
+
+/// #5441: a served world with a frame stand holding two frames, and a crew of two that has taken frame A from it, its
+/// front east of the stand and its back west of it, past the stand's end.
+struct StandCrew {
+    w: Seeded,
+    _s: Served,
+    hands: Vec<Hand>,
+    g: Id,
+    stand: Id,
+    fa: Id,
+    crew: Id,
+    fb: Id,
+    bb: Id,
+}
+
+fn stand_crew(tag: &str) -> StandCrew {
+    let d = scratch(tag);
+    let (facts, _) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 2, (52, -20), Some(&d.join("entries")));
+    let (creator_id, creator_actor) = creator(0xa8);
+    static_creator(&w, creator_id);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let mut world = connect_socket(&socket);
+    world
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let (mut edits, mut planned) = (0, 0);
+    let mut creator_edit = |op: Op| loop {
+        edits += 1;
+        let bytes = edit_intent(&w, creator_actor, edits, planned, op.clone());
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            assert_eq!(got.kind, 1, "placed: {got:?}");
+            return got.names[&1];
+        }
+    };
+    let g = w.ground;
+    let stand_kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with("mars:frame_stand@"))
+        .unwrap();
+    let stand = creator_edit(Op::Place {
+        name: 1,
+        kind: Name::new(stand_kind).unwrap(),
+        parent: Ref::Node(g),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(48 * M, 0, -24 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: g,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    });
+    let fa = creator_edit(upright(&w, &rules, Some((stand, 1)), 0, 0));
+    creator_edit(upright(&w, &rules, Some((stand, 2)), 0, 0));
+
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let (front, back) = frame_ends(where_is(&w, fa).2);
+    hands[0].walk_to(g, front);
+    hands[1].walk_to(g, back);
+    let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
+    assert_eq!((x.kind, y.kind), (1, 1), "to frame A's edges: {x:?} {y:?}");
+    let (fb, bb) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
+    let got = hands[0].act(
+        "activity:offer",
+        g,
+        BTreeMap::from([
+            (1, pinned_activity(&w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![bb.to_value()])),
+        ]),
+    );
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let crew = created_by(&w, &got.entries, "mars:carry_activity@");
+    let got = hands[1].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "accepted: {got:?}");
+    let got = hands[0].act("part:take", crew, BTreeMap::from([(1, fa.to_value())]));
+    assert_eq!(got.kind, 1, "taken: {got:?}");
+    assert_eq!(where_is(&w, fa).0, Some(crew), "frame A rides its crew");
+    still(&w, w.souls[1]);
+    StandCrew {
+        g,
+        stand,
+        fa,
+        crew,
+        fb,
+        bb,
+        hands,
+        _s: s,
+        w,
+    }
+}
+
+impl StandCrew {
+    /// Both carriers each tick from `mark` in the log (its part count, and where the two stood then): (front, back), as
+    /// the log's body rows have them.
+    fn rows(&self, (from, mut f, mut b): (usize, Vec3, Vec3)) -> Vec<(Vec3, Vec3)> {
+        let mut out = Vec::new();
+        for p in &logged(&self.w)[from..] {
+            if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
+                for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
+                    match id {
+                        id if id == self.fb => f = pose.position,
+                        id if id == self.bb => b = pose.position,
+                        _ => continue,
+                    }
+                    out.push((f, b));
+                }
+            }
+        }
+        out
+    }
+
+    /// The front's crew walk to `to`, the load's heading east, its back `span` behind: its end and its mark ([`Self::rows`]).
+    fn led(&mut self, to: Vec3, span: i64) -> (Got, (usize, Vec3, Vec3)) {
+        let mark = (
+            logged(&self.w).len(),
+            body_at(&self.w, self.fb),
+            body_at(&self.w, self.bb),
+        );
+        self.hands[0].send(
+            "eden:walk",
+            self.g,
+            heading_walk(to, v3(to.x - span, 0, to.z)),
+        );
+        (socket_end(&mut self.hands[0].s), mark)
+    }
+
+    /// The crew's `souls:carry-set-down` words: each one's fields.
+    fn set_downs(&self) -> Vec<BTreeMap<u64, Value>> {
+        logged(&self.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:carry-set-down"
+                    && ev.fields.get(&1) == Some(&self.crew.to_value())
+            })
+            .map(|ev| ev.fields.clone())
+            .collect()
+    }
+}
+
+/// #5441 E311.5 (the strangers' stop, PR #5494): a crew of two takes a frame from its stand, the front east of it and
+/// the back west of it, past the stand's end, with no step out of the frame's plane ([`frame_legs`]' `FRAME_OUT`).
+/// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place runs through the
+/// stand (1.42 m long, 0.3 m high), so it is held against the stand's west face. Half a metre off its place the walk
+/// stops, refused `souls:crew-held-up` naming the back and the stand, and the crew keeps holding the frame (before,
+/// the front walked on and 1 m over its span the carry broke off `souls:carriers-apart`, the frame set down). The front
+/// then walks the crew a metre square to the frame on its outer side and 3 m east: both done, the frame held, the
+/// back within 0.3 m of its span from the end of the step aside on.
+#[test]
+fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
+    let mut c = stand_crew("e311st");
+    let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let span = apart_mm(f0, b0) * 1000;
+    // The front's crew walk, 3 m straight east along the frame's line, the load's heading east.
+    let (end, mark) = c.led(v3(f0.x + 3 * M, 0, f0.z), span);
+    println!("the front's crew walk east: {end:?}");
+    let ticks = c.rows(mark);
+    for (f, b) in &ticks {
+        println!(
+            "front x={} z={}  back x={} z={}  apart {} mm",
+            f.x,
+            f.z,
+            b.x,
+            b.z,
+            apart_mm(*f, *b)
+        );
+    }
+    assert_eq!(
+        (end.kind, end.reason.as_str()),
+        (2, "souls:crew-held-up"),
+        "{end:?}"
+    );
+    // Held up within a second of world time: 20 ticks of 50 ms, each with a row for the front.
+    assert!(ticks.len() <= 40, "held up at once: {} rows", ticks.len());
+    let who = replica::world_model::show(c.bb);
+    let stand = replica::world_model::show(c.stand);
+    assert!(
+        end.detail.starts_with(&who) && end.detail.contains(&format!("in its way: {stand}")),
+        "the refusal names the back ({who}) and the stand: {}",
+        end.detail
+    );
+    let most = ticks
+        .iter()
+        .map(|(f, b)| (apart_mm(*f, *b) * 1000 - span).abs())
+        .max()
+        .unwrap_or(0);
+    println!("most off its span: {most} µm");
+    assert!(most <= 700_000, "within 0.7 m of its span: {most} µm");
+    assert!(c.set_downs().is_empty(), "nothing set down");
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(c.crew),
+        "the crew still holds frame A"
+    );
+
+    // A metre square to the frame on its outer side (away from the stand's middle), then 3 m east.
+    let f1 = body_at(&c.w, c.fb);
+    let (end, _) = c.led(v3(f1.x, 0, f1.z - M), span);
+    assert_eq!(end.kind, 1, "the step aside: {end:?}");
+    still(&c.w, c.w.souls[1]);
+    let (f2, b2) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let closed = (apart_mm(f2, b2) * 1000 - span).abs();
+    println!("after the step aside: {closed} µm off its span");
+    assert!(closed <= 300_000, "closed up: {closed} µm");
+    let (end, mark) = c.led(v3(f2.x + 3 * M, 0, f2.z), span);
+    assert_eq!(end.kind, 1, "3 m east: {end:?}");
+    let most = c
+        .rows(mark)
+        .iter()
+        .map(|(f, b)| (apart_mm(*f, *b) * 1000 - span).abs())
+        .max()
+        .unwrap_or(0);
+    println!("3 m east: most {most} µm off its span");
+    assert!(most <= 300_000, "within 0.3 m of its span: {most} µm");
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(c.crew),
+        "the crew still holds frame A"
+    );
+}
+
+/// #5441: the same crew held up by the stand, its front's walk sent again and again into it: each walk is held up
+/// [`worldd::engine::HELD_SLACK`] further off than the last began, so a few walks on the back is 1 m off its span and
+/// the carry breaks off `souls:carriers-apart` (the backstop), the frame set down. The refusal names the back, how far
+/// off its place, the stand in its way, where the frame was set down and the next step; the `souls:carry-set-down`
+/// says the back (field 4), how far (5) and the stand (6).
+#[test]
+fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
+    let mut c = stand_crew("e311ap");
+    let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let span = apart_mm(f0, b0) * 1000;
+    let mut ends = Vec::new();
+    for _ in 0..10 {
+        let f = body_at(&c.w, c.fb);
+        let (end, _) = c.led(v3(f.x + 3 * M, 0, f.z), span);
+        println!("the front's crew walk east again: {end:?}");
+        let apart = end.reason == "souls:carriers-apart";
+        ends.push(end);
+        if apart {
+            break;
+        }
+    }
+    let end = ends.last().unwrap();
+    assert_eq!(
+        end.reason, "souls:carriers-apart",
+        "pushed on, the carry breaks off: {ends:?}"
+    );
+    assert!(
+        ends[..ends.len() - 1]
+            .iter()
+            .all(|e| e.reason == "souls:crew-held-up"),
+        "held up till then: {ends:?}"
+    );
+    let (who, stand) = (
+        replica::world_model::show(c.bb),
+        replica::world_model::show(c.stand),
+    );
+    assert!(
+        end.detail.starts_with(&who)
+            && end.detail.contains(&format!("in its way: {stand}"))
+            && end.detail.contains("set down at ")
+            && end.detail.contains(&format!(
+                "next: part take {} {}",
+                replica::world_model::show(c.crew),
+                replica::world_model::show(c.fa)
+            )),
+        "the refusal names the back, the stand, the set-down and the next step: {}",
+        end.detail
+    );
+    let downs = c.set_downs();
+    assert_eq!(downs.len(), 1, "set down once: {downs:?}");
+    let over = match downs[0].get(&5) {
+        Some(Value::Uint(u)) => *u,
+        other => panic!("field 5: {other:?}"),
+    };
+    assert_eq!(
+        (downs[0].get(&3), downs[0].get(&4), downs[0].get(&6)),
+        (
+            Some(&Value::Text(Name::new("souls:carriers-apart").unwrap())),
+            Some(&c.bb.to_value()),
+            Some(&c.stand.to_value())
+        ),
+        "{:?}",
+        downs[0]
+    );
+    assert!(over > 1_000_000, "over 1 m off its span: {over} µm");
 }
 
 /// #5067 (raise into a slot): a creator places a rack bay and a rack frame lying with its foot 80 mm from the bay's
@@ -7286,6 +7592,7 @@ fn a_crew_puts_a_frame_back_into_a_live_placed_stand() {
 /// - Every part ends where it started, under the same id, and every node of the world as built is still there. The
 ///   checks read the world as its log replays from the start, so the history plays back.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
 async fn a3_four_souls_build_a_bay_and_take_it_down() {
     const H: i64 = 1_200_000;
     let d = scratch("a3bay");
@@ -8042,6 +8349,10 @@ const BEAM_LINE: i64 = 572_000;
 const FRAME_OUT: i64 = 1_000_000;
 /// How far west of a bay a frame's crew walks round it from one of its ends to the other, µm.
 const FRAME_ROUND: i64 = 3_500_000;
+/// The three bays' middles (`three_bays_world`), x µm, and how far from the bays' middle line a frame's crew passes
+/// beyond their ends (each 1.486 m from it) when it carries a frame home past one, µm (#5441).
+const SITE_BAYS_X: [i64; 3] = [61_000_000, 65_000_000, 69_000_000];
+const BAYS_ROUND: i64 = 2_600_000;
 /// The middle line of the test worlds' stands and bays, z µm (`testworld::YARD_Z`): a frame's outer side is away from it.
 const YARD_MID_Z: i64 = -24_000_000;
 
@@ -8269,8 +8580,9 @@ fn stand_now(w: &Seeded, a: Id, b: Id) -> Option<(Vec3, Vec3)> {
 }
 
 /// Rack frame `frame`'s two carriers where it is now: beside its edges when it stands ([`frame_ends`]); when it lies (a
-/// lone holder laid it flat), at its two ends along its length, `sim::activity::carry::REACH` beyond its grips
-/// (0.78 m either side of its middle), where a take holds it by its middle.
+/// lone holder laid it flat), off its two ends along its length, at the places its entry gives
+/// (`sim::activity::carry::Load::places`, E202: 1.559 m either way from its middle, 0.34 m beyond each end),
+/// the top end's first, where a take holds it by its middle.
 fn frame_ends_of(w: &Seeded, frame: Id) -> (Vec3, Vec3) {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
@@ -8280,12 +8592,19 @@ fn frame_ends_of(w: &Seeded, frame: Id) -> (Vec3, Vec3) {
     if up.y.abs() >= 600_000 {
         return frame_ends(x.pos);
     }
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/construction/rack_upright.json");
+    let load = sim::activity::carry::Load::of(
+        &json::parse(&std::fs::read_to_string(entry).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let [foot, top] = load.places();
     let far = ((up.x as f64).hypot(up.z as f64)).max(1.0);
-    let out = |v: i64| (v as f64 * 1_130_000.0 / far) as i64;
+    let out = |v: i64, by: i64| (v as f64 * by as f64 / far) as i64;
     let mid = v3(x.pos.x + up.x, 0, x.pos.z + up.z);
     (
-        v3(mid.x + out(up.x), 0, mid.z + out(up.z)),
-        v3(mid.x - out(up.x), 0, mid.z - out(up.z)),
+        v3(mid.x + out(up.x, top), 0, mid.z + out(up.z, top)),
+        v3(mid.x + out(up.x, foot), 0, mid.z + out(up.z, foot)),
     )
 }
 
@@ -8551,29 +8870,41 @@ async fn frame_home(
     let got = a.act("part:unseat", c, part_of(f)).await;
     println!("{what}: {got:?}");
     assert_eq!(got.kind, 1, "{what}: out");
-    // Each carrier on its own walk, first to beside the frame's edge where it goes but 1 m out of its plane on its outer
-    // side ([`FRAME_OUT`]), then in. Walked straight to its place at the stand, the one that passes the stand goes round
-    // it and the two part (`souls:carriers-apart`); led ([`heading_walk`]), the crew keeps the 1.143 m it took the frame
-    // at from behind its posts, which puts the one behind on the stand.
-    let (pa, pb) = frame_ends(home);
-    let oz = home.z
-        + if home.z < YARD_MID_Z {
-            -FRAME_OUT
+    // #5373, #5441: bound while loaded, its holders cannot step from its posts to its edges with it in their hands, and
+    // led home at its posts' span the one behind is held on the stand (`souls:crew-held-up`; before, it was pressed on
+    // it and the walk ended). As a3's crews do, they set it down, walk to its edges and take it up again.
+    let got = a.act("carry:set-down", c, BTreeMap::new()).await;
+    assert_eq!(
+        got.kind, 1,
+        "{what}: set down to hold it by its edges: {got:?}"
+    );
+    walk_two(s, a, b, frame_ends_of(s.w, f), what).await;
+    let got = a.act("part:take", c, part_of(f)).await;
+    assert_eq!(got.kind, 1, "{what}: taken up by its edges: {got:?}");
+    // Past another bay on its way home the crew goes round beyond the bays' ends on its own side, its line kept: the one
+    // behind keeps its place straight from its leader, so led past a bay it was held on the bay's boxes (the middle
+    // bay's frames: `souls:carriers-apart` before #5441).
+    let (p, q) = crew_now(s.w, a.soul, b.soul).expect("the crew holds its frame");
+    let from_x = (p.x + q.x) / 2;
+    let between = |x: i64| (x - from_x).abs() > 2 * M && (x - from_x) * (home.x - x) > 0;
+    if SITE_BAYS_X.iter().any(|x| between(*x)) {
+        let out = if p.z + q.z < 2 * YARD_MID_Z {
+            -BAYS_ROUND
         } else {
-            FRAME_OUT
+            BAYS_ROUND
         };
-    for (pa, pb) in [(v3(pa.x, 0, oz), v3(pb.x, 0, oz)), (pa, pb)] {
-        a.send("eden:walk", s.g, to_point(pa)).await;
-        b.send("eden:walk", s.g, to_point(pb)).await;
-        let (x, y) = (a.end().await, b.end().await);
-        assert_eq!(
-            (x.kind, y.kind),
-            (1, 1),
-            "{what}: sent to {pa:?} and {pb:?}, at {:?} and {:?}: {x:?} {y:?}",
-            body_at(s.w, body_of(s.w, a.soul)),
-            body_at(s.w, body_of(s.w, b.soul))
-        );
+        for x in [from_x, home.x] {
+            let (fa, fb) = (
+                v3(x + p.x - from_x, 0, YARD_MID_Z + out),
+                v3(x + q.x - from_x, 0, YARD_MID_Z + out),
+            );
+            let got = a.act("eden:walk", s.g, heading_walk(fa, fb)).await;
+            println!("{what}: round the bays to {fa:?}: {got:?}");
+            assert_eq!(got.kind, 1, "{what}: round the bays: {got:?}");
+            still(s.w, b.soul);
+        }
     }
+    walk_two(s, a, b, frame_ends(home), what).await;
     let got = put_part(a, c, into_slot(stand, k)).await;
     assert_eq!(got.kind, 1, "{what}: on its stand: {got:?}");
     leave_crew(a, c, what).await;
@@ -8651,9 +8982,10 @@ fn bay_holds(w: &Seeded, bay: Id) -> (usize, usize) {
 /// - **Take down**, in reverse: the west bay, then the east, then the middle; in each, two hold each frame again from
 ///   behind its posts while the third pair takes the beams out and lays each where it lay, and then each hold crew
 ///   takes its frame home to its stand. Every part goes back where it lay in its yard, under its id; every node of the
-///   world as built is still there; the checks read the world as its log replays from the start. The middle bay's take
-///   down runs only with `A4_MIDDLE_TAKE_DOWN=1` for now (its beam 1 is refused on its way home; see there).
+///   world as built is still there; the checks read the world as its log replays from the start. A frame carried
+///   home past another bay goes round beyond the bays' ends (#5441).
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
 async fn a4_two_teams_build_three_bays_and_take_them_down() {
     let d = scratch("a4bays");
     let (facts, slots) = three_bays_world(&d);
@@ -9059,11 +9391,8 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
     )
     .await;
     // The middle bay: team 1 holds its frame A and team 2 its frame B; Souls 3 and 6 take its beams out; then each
-    // team takes its frame home. Not yet run by default (`A4_MIDDLE_TAKE_DOWN=1` runs it): carried to the west yard,
-    // beam 1's crew is refused `souls:carriers-apart` on the way, its front 1.8 m off its line between the bays at
-    // (62.9, -24.4) m while its back is at its place (N11, 28 Nov); the checks below then cover the west and east bays.
-    let middle = std::env::var_os("A4_MIDDLE_TAKE_DOWN").is_some();
-    if middle {
+    // team takes its frame home, round the bays it passes ([`frame_home`], #5441).
+    {
         let hold_ma = hold_two(&s, s1, s2, ma, m_a, -1, "team 1 holds frame A again").await;
         let hold_mb = hold_two(&s, s4, s5, mb, m_b, 1, "team 2 holds frame B again").await;
         beam_out(
@@ -9109,14 +9438,7 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
     }
 
     // Every part where it started, under its id; every node of the world as built still there; the log replays.
-    // The middle bay's parts: its frames 0, 1 and its beams 6, 7.
-    let checked = |k: &usize| middle || ![0, 1, 6, 7].contains(k);
-    for (_, (p, was)) in parts
-        .iter()
-        .zip(&start)
-        .enumerate()
-        .filter(|(k, _)| checked(k))
-    {
+    for (p, was) in parts.iter().zip(&start) {
         let now = where_is(&w, *p);
         println!(
             "part {}: was in {:?} slot {:?} at ({}, {}) mm, now in {:?} slot {:?} at ({}, {}) mm",
