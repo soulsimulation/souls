@@ -497,7 +497,6 @@ fn let_go(activities: &mut Activities, tree: &mut Tree, activity: Id, by: (Micro
 /// entries are stamped with `by`'s intent and Soul, or the world's, and go in the activities' stream, so every entry
 /// leaves the engine in the order it was written.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn break_off(
     carry: &mut Carry,
     activities: &mut Activities,
@@ -2591,7 +2590,7 @@ impl Engine {
                     // #5441: who is off its place, how far, and what is in its way.
                     let lead = self.led.get(activity).map(|l| l.front);
                     if let Some(o) = off_place(carry, [(fb, f), (kb, k)], &sides, lead) {
-                        let thing = in_the_way(tr, carry.ground, *activity, o.at, o.place);
+                        let thing = in_the_way(tr, carry.ground, *activity, o.at);
                         offs.insert(*activity, (o, thing));
                     }
                 } else {
@@ -2614,8 +2613,7 @@ impl Engine {
                             if let Some((o, t)) = off {
                                 let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
                                 let next = format!(
-                                    "its load was set down at x={} z={} m; next: part take {} {}, every carrier at \
-                                     its grip",
+                                    "set down at {},{} m; next: part take {} {}",
                                     metres(rest.x),
                                     metres(rest.z),
                                     show(a),
@@ -5098,7 +5096,7 @@ impl Engine {
             if moving(led.front) != Some(led.walk) || o.over <= HELD_UP.max(led.from) {
                 continue;
             }
-            let thing = in_the_way(tree, carry.ground, *a, o.at, o.place);
+            let thing = in_the_way(tree, carry.ground, *a, o.at);
             let (Ok((_, l)), Ok(Some((f, b)))) = (stands(c, led.front), carry.ends()) else {
                 continue;
             };
@@ -5106,15 +5104,12 @@ impl Engine {
             let (dx, dz) = (f[0] - b[0], f[1] - b[1]);
             let n = apart(Vec3::new(dx, 0, dz), Vec3::ZERO).max(1);
             let (sx, sz) = (-dz * 1_000_000 / n, dx * 1_000_000 / n);
-            let clear = thing.map_or("it".to_owned(), show);
             out.push((
                 *a,
                 led.walk,
                 format!(
-                    "{}; the crew still holds {}; next: carry to {} {},{} or {},{} (a metre square to the load), \
-                     clear of {clear}, then on",
+                    "{}; still held; next: carry to {} {},{} or {},{}, then on",
                     off_words(&o, thing),
-                    show(carry.board),
                     show(*a),
                     metres(l.x + sx),
                     metres(l.z + sz),
@@ -5216,29 +5211,23 @@ fn off_place(
     Some(worst.filter(|o| o.over > end.over).unwrap_or(end))
 }
 
-/// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a walking body meets a body's
-/// radius and 0.1 m ahead of `at`, toward `place` (#5441): what holds a carrier off its place, when it is fixed.
-fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3, place: Vec3) -> Option<Id> {
+/// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a walking body meets within a
+/// body's radius and 0.1 m of a carrier at `at` (#5441): what holds it off its place, when it is fixed. Its subtree's
+/// boxes count as its own (a frame in a stand is the stand's).
+fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3) -> Option<Id> {
     let gh = tree.handle(ground)?;
-    let (d, r) = (
-        apart(at, place).max(1),
-        sim::ground::HUMAN_RADIUS * 1000 + 100_000,
-    );
-    let (x, z) = (
-        at.x + (place.x - at.x) * r / d,
-        at.z + (place.z - at.z) * r / d,
-    );
-    let q = 25_000;
+    let r = sim::ground::HUMAN_RADIUS * 1000 + 100_000;
+    let (x, z) = (at.x, at.z);
     let probe = [
-        [x - q, z - q],
-        [x + q, z - q],
-        [x + q, z + q],
-        [x - q, z + q],
+        [x - r, z - r],
+        [x + r, z - r],
+        [x + r, z + r],
+        [x - r, z + r],
     ];
     tree.children(gh)?.iter().find_map(|h| {
         let id = tree.node(*h)?.id();
         let solids = sim::ground::scene::solids_under(tree, *h, gh).ok()?;
-        let heights = solids.iter().map(|s| [s.y0, s.y1]).collect();
+        let heights = solids.iter().map(|s| [s.y0 - at.y, s.y1 - at.y]).collect();
         let g = Fixed::with_heights(solids.iter().map(|s| s.ring).collect(), heights);
         (id != but && g.hit(&probe).is_some()).then_some(id)
     })
@@ -5256,7 +5245,7 @@ fn off_words(o: &Off, thing: Option<Id>) -> String {
         format!("in its way: {}", show(t))
     });
     format!(
-        "{} is {} mm off its place: it stands at x={} z={} m, its place x={} z={} m; {way}",
+        "{} is {} mm off its place (at {},{} m; place {},{}); {way}",
         show(o.who),
         o.over / 1000,
         metres(o.at.x),
