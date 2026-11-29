@@ -333,9 +333,20 @@ impl Surface {
         &self.cut.pieces
     }
 
+    /// Whether `other` holds this very cut, not a copy (M15's tests).
+    #[cfg(test)]
+    pub(crate) fn same_cut(&self, other: &Surface) -> bool {
+        Arc::ptr_eq(&self.cut, &other.cut)
+    }
+
     /// Whether `p` (µm, x and z) lies in triangle `t` of piece `q`, its edges included.
     pub fn inside(&self, q: u32, t: u32, p: [i64; 2]) -> bool {
-        let Some((v, ..)) = self.cut.tris.get(q as usize).and_then(|l| l.get(t as usize)) else {
+        let Some((v, ..)) = self
+            .cut
+            .tris
+            .get(q as usize)
+            .and_then(|l| l.get(t as usize))
+        else {
             return false;
         };
         let p = [i128::from(p[0]), i128::from(p[1])];
@@ -406,7 +417,12 @@ impl Surface {
     /// Captures a fixed triangle off-clock, retaining only its authoritative terrain handle.
     pub fn rebind_triangle(&self, q: u32, t: u32, piece_offset: u32) -> R<RebindTriangle> {
         crate::commit::off_clock();
-        let Some((v, idx, _)) = self.cut.tris.get(q as usize).and_then(|l| l.get(t as usize)) else {
+        let Some((v, idx, _)) = self
+            .cut
+            .tris
+            .get(q as usize)
+            .and_then(|l| l.get(t as usize))
+        else {
             return refuse("edit.body-stale", "prepared triangle missing");
         };
         if orient(v[0], v[1], v[2]) <= 0 {

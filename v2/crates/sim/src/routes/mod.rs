@@ -1217,6 +1217,17 @@ impl Map {
         (self.pieces.len(), self.portals.len(), self.links.len())
     }
 
+    /// How many of its pieces this map holds as one copy with `other` (M15's tests).
+    #[cfg(test)]
+    pub(crate) fn pieces_shared_with(&self, other: &Map) -> usize {
+        let one = |(a, b): (&Arc<PieceRec>, &Arc<PieceRec>)| Arc::ptr_eq(a, b);
+        self.pieces
+            .iter()
+            .zip(&other.pieces)
+            .filter(|e| one(*e))
+            .count()
+    }
+
     /// The patch a piece belongs to.
     pub fn patch_of(&self, piece: u32) -> PatchAt {
         self.pieces[piece as usize].at
