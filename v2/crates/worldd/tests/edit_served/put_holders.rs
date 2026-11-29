@@ -100,6 +100,18 @@ fn put_holders_a_held_up_back_is_on_its_place_at_the_next_crew_walks_end() {
         "the step aside's end: the back {} µm off its place",
         off_place(&c, span)
     );
+    let t0 = std::time::Instant::now();
+    for _ in 0..30 {
+        let b = body_at(&c.w, c.bb);
+        println!(
+            "DIAG {} ms: the back {} µm off, at {} {}",
+            t0.elapsed().as_millis(),
+            off_place(&c, span),
+            b.x,
+            b.z
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     still(&c.w, c.w.souls[1]);
     let off = off_place(&c, span);
     println!("after the step aside: the back {off} µm off its place");
