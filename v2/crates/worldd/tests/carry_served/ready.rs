@@ -282,6 +282,10 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         matches!(last_set(&dir, crew, F_GOAL), Some(Value::Array(v)) if v.len() == 2),
         "the goal stays while the beam is carried"
     );
+    // A goal naming another load than the one it holds is refused by name.
+    let other = im.nodes["yard-beam-3"];
+    let got = a.act("carry:goal", crew, goal("beam_low_l", Some(other))).await;
+    assert_eq!(got, Err("goal.load-not-the-crews".to_owned()), "another load than its own");
     tokio::time::sleep(Duration::from_secs(2)).await;
     a.act("carry:set-down", crew, BTreeMap::new())
         .await

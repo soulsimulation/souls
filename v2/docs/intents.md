@@ -132,9 +132,10 @@ opened on another. The crew's load is the part it holds, else the part or load i
 none known, only a filled slot is refused.
 
 A crew says `souls:activity-ready`, `{1: crew, 2: load, 3: the step}`, to its members wherever they stand, once its
-load's next step would be taken as its members stand (#5412): `part:take` (or `part:unseat` from a bay or a stand) for
-a part, judged by the take's own checks, and `carry:lift` for any other load, judged by the lift's. It says it again
-only after it has stopped being ready. A crew that knows no load, or holds its load already, never says it.
+load's next step passes that step's own checks as its members stand (#5412): `part:take` for a part, judged by the
+take's checks, and `carry:lift` for any other load, judged by the lift's. It says it again only after it has stopped
+being ready. A crew that is not started, knows no load, or holds its load already never says it, nor one whose part is
+seated in a bay (its unseat is judged by the structure rule at its commit).
 
 ## Versions and the checker
 

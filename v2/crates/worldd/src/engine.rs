@@ -1881,6 +1881,13 @@ impl Engine {
                         .map(|b| stands(c, *b).map(|(_, at)| (*b, at)))
                         .collect::<R<Vec<_>>>()?;
                     let board = param_id(&a.params, 1, "lift-needs-a-thing")?;
+                    let to = param_point(&a.params, 2, "lift-destination")?;
+                    let fixed = match to {
+                        Some(_) => Some(
+                            Fixed::of(&tree, ground).map_err(|e| refusal("carry-geometry", e))?,
+                        ),
+                        None => None,
+                    };
                     // #5412: the lift's own checks, by which a crew's `ready` is judged too.
                     let (load, lay, facing) = self.lift_check(
                         &tree,
@@ -1891,13 +1898,6 @@ impl Engine {
                         crew,
                         board,
                     )?;
-                    let to = param_point(&a.params, 2, "lift-destination")?;
-                    let fixed = match to {
-                        Some(_) => Some(
-                            Fixed::of(&tree, ground).map_err(|e| refusal("carry-geometry", e))?,
-                        ),
-                        None => None,
-                    };
                     let xz = |v: Vec3| [v.x, v.z];
                     // 0.135 R2, off the clock: the way to a destination is swept, and when the straight way clips one
                     // that turns the load is searched, on the way thread; the lift waits for it, nothing written, and
@@ -3565,10 +3565,10 @@ impl Engine {
     /// holder stands where the load's next step takes it from, judged by that step's own checks against the crew's
     /// load: the part it holds, else the load it was opened on ([`Engine::opened_on`]), else its load field
     /// ([`named_load`]). A crew that holds or is taking its load already, is setting it in, or knows no load, is not
-    /// ready. The step is `part:take` (or `part:unseat`, for a part seated in a bay or a stand) for a part, judged by
-    /// the take's checks (its crew's size, then [`crate::assembly::Assembly::take_check`]), and `carry:lift` for any
-    /// other load ([`Engine::lift_check`], after the lift's own start check). → the load and its step, or the refusal
-    /// that step would get now.
+    /// ready, nor is one not started (the lift and the take both ask for that). The step is `part:take` for a part,
+    /// judged by the take's checks (its crew's size, then [`crate::assembly::Assembly::take_check`]; a part seated in
+    /// a bay is never ready, its unseat being judged by the structure rule at its commit), and `carry:lift` for any
+    /// other load ([`Engine::lift_check`]). → the load and its step, or the refusal that step would get now.
     fn ready_check(
         &self,
         tree: &Tree,
@@ -3596,20 +3596,21 @@ impl Engine {
             [f, b, ..] => (f.body, b.body),
             _ => return Err(refusal("carry-needs-two", show(activity))),
         };
+        // Both steps ask for a started crew: the lift itself, the take at its commit (`Seating::take`'s crew check).
+        if !self.activities.started(activity) {
+            return Err(refusal("activity-not-started", show(activity)));
+        }
         let ((ground, f), (_, k)) = (stands(c, front)?, stands(c, back)?);
         let sides = members[2..]
             .iter()
             .map(|m| stands(c, m.body).map(|(_, at)| (m.body, at)))
             .collect::<R<Vec<_>>>()?;
-        let (kind, parent) = tree
+        let kind = tree
             .handle(load)
             .and_then(|h| tree.node(h))
-            .map(|n| (plain(n.kind().as_str()).to_owned(), n.parent()))
+            .map(|n| plain(n.kind().as_str()).to_owned())
             .ok_or_else(|| refusal("crew.no-load", show(load)))?;
         let Some(asm) = self.asm.as_ref().filter(|s| s.is_part(&kind)) else {
-            if !self.activities.started(activity) {
-                return Err(refusal("activity-not-started", show(activity)));
-            }
             self.lift_check(
                 tree,
                 slots,
@@ -3653,10 +3654,9 @@ impl Engine {
             }),
             _ => None,
         };
-        let seated = parent
-            .and_then(|p| tree.handle(p))
-            .and_then(|h| tree.node(h))
-            .is_some_and(|n| asm.is_bay(n.kind().as_str()));
+        // A part seated in a bay is never said ready (#5412 review): its unseat is judged at its commit by the
+        // structure rule (B18, `Seating::write`), which this check does not run; `take_check` refuses it
+        // `part.seated`.
         asm.take_check(
             tree,
             &self.activities,
@@ -3664,11 +3664,11 @@ impl Engine {
             load,
             (f, k),
             ground,
-            seated,
+            false,
             slots.reach_of(front).min(slots.reach_of(back)),
             crew.as_ref(),
         )?;
-        Ok((load, if seated { "part:unseat" } else { "part:take" }))
+        Ok((load, "part:take"))
     }
 
     /// #5412 (T3b.2): each crew that has become ready ([`Engine::ready_check`]) says so once, the world's word
@@ -3694,17 +3694,21 @@ impl Engine {
                 self.ready.remove(&a);
                 continue;
             };
-            if !self.ready.insert(a) {
+            if self.ready.contains(&a) {
                 continue;
             }
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.activities.next = tr.next();
             let by = (now, Actor::World, Cause::World);
-            if let Err(r) = self
+            // Kept as said only once written: a word not written is tried again at the next tick.
+            match self
                 .activities
                 .load_word(tr, a, load, "souls:activity-ready", step, by)
             {
-                eprintln!("worldd: {} did not say it is ready: {r}", show(a));
+                Ok(()) => {
+                    self.ready.insert(a);
+                }
+                Err(r) => eprintln!("worldd: {} did not say it is ready: {r}", show(a)),
             }
         }
     }
