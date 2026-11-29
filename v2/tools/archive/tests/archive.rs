@@ -571,6 +571,7 @@ fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
         assert!(store.put(&key, b"changed", When::Absent).is_err());
         assert_eq!(store.get(&key).unwrap().unwrap().bytes, bytes);
     }
+    assert_eq!(m20_store_sum(&store), "pending", "M20: the bytes the whole-world bundler wrote");
 }
 
 fn w3c_effect(
@@ -919,6 +920,7 @@ fn w3c_carried_public_state_return_settle_arrive_duplicate_and_private_frontier_
     );
     let bundles = stored_bundles(&store, PREFIX, &f).unwrap();
     assert_eq!(bundles, rebuild_bundles(&f).unwrap());
+    assert_eq!(m20_store_sum(&store), "pending", "M20: the bytes the whole-world bundler wrote");
     for (at, state) in truth {
         let got = archive::seek(&store, PREFIX, &h, at).unwrap();
         // Existing public history displays live nodes; carry/opaque context remains in its reader between rows.
@@ -1116,6 +1118,7 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
         Archiver::open_based_with_redactions(&store, PREFIX, &base, text.redactions()).unwrap();
     drop(reopened);
     assert_eq!(stored_bundles(&store, PREFIX, &fetched).unwrap(), fresh);
+    assert_eq!(m20_store_sum(&store), "pending", "M20: the bytes the whole-world bundler wrote");
     for bundle in old {
         let key = format!(
             "{PREFIX}bundles/{:08}/{:020}-{}",
