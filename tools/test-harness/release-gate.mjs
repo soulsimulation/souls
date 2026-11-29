@@ -139,14 +139,16 @@ export function validateQuarantine(manifest) {
 }
 
 /** renames.json: reviewed renames and replacements of baseline assertions. A listed baseline id that is gone from the
- * candidate is satisfied only when every replacement id ran and passed there (compareRuns); nothing unlisted is. */
+ * candidate is satisfied only when every replacement id ran and passed there (compareRuns); nothing unlisted is.
+ * A recorded removal (`removed: true`, no `to`) retires an id with its reason and PR, for a test deleted on purpose. */
 export function validateRenames(manifest) {
   if (manifest?.schemaVersion !== 1 || !Array.isArray(manifest.entries)) throw Error('renames.json must use schemaVersion 1 and entries[]');
   const text = v => typeof v === 'string' && v.trim().length > 0;
   const out = new Map();
   for (const e of manifest.entries) {
-    const to = typeof e.to === 'string' ? [e.to] : e.to;
-    if (![e.step, e.from, e.reason].every(text) || !Array.isArray(to) || !to.length || !to.every(text)) throw Error('every rename needs step, from, to (an id or a list of ids) and reason');
+    if (e.removed !== undefined && (e.removed !== true || e.to !== undefined || ![e.step, e.from, e.reason].every(text))) throw Error('a recorded removal needs step, from, removed: true and reason, and no to');
+    const to = e.removed ? [] : typeof e.to === 'string' ? [e.to] : e.to;
+    if (!e.removed && (![e.step, e.from, e.reason].every(text) || !Array.isArray(to) || !to.length || !to.every(text))) throw Error('every rename needs step, from, to (an id or a list of ids) and reason');
     if (typeof e.pr !== 'string' || !/^#\d+$/.test(e.pr)) throw Error(`rename ${e.step}/${e.from}: pr must be "#<number>"`);
     if (!REQUIRED_STEPS.includes(e.step)) throw Error(`unknown rename step ${e.step}`);
     if (CASE_STEPS.has(e.step)) throw Error(`V6 scenarios cannot be renamed away: ${e.step}`);
@@ -357,14 +359,15 @@ function recoverAssetCollisions(dir, m, requiredSteps, read, root) {
 /** options.driverTestsChanged: the cached baseline ran other laptop-side driver files (same suite tree, see DRIVER_ONLY);
  * their own V3-harness self-tests may then be renamed or removed without that counting as lost coverage.
  * options.renames: validateRenames() of renames.json; a listed baseline id gone from the candidate is renamed, not
- * removed, only when every replacement id is new (absent from the baseline) and ran and passed in the candidate's same step. */
+ * removed, only when every replacement id is new (absent from the baseline) and ran and passed in the candidate's same step;
+ * one recorded as removed (`removed: true`, with its reason) is listed under `retired` and does not block. */
 export function compareRuns(baseline, candidate, manifest, candidateSourceFiles = new Set(), options = {}) {
   const q = validateQuarantine(manifest);
   const blockers = [...baseline.errors.map(e => `baseline: ${e}`), ...candidate.errors.map(e => `candidate: ${e}`)];
   if (baseline.metadata && candidate.metadata) for (const field of ['nodeVersion', 'pnpmVersion']) {
     if (baseline.metadata[field] !== candidate.metadata[field]) blockers.push(`baseline/candidate runtime mismatch: ${field}`);
   }
-  const fixed = [], quarantined = [], newFailures = [], removed = [], unexpectedSkips = [], added = [], driverTestsRemoved = [], renamed = [];
+  const fixed = [], quarantined = [], newFailures = [], removed = [], unexpectedSkips = [], added = [], driverTestsRemoved = [], renamed = [], retired = [];
   const renames = options.renames ?? new Map();
   for (const [step, b] of Object.entries(baseline.steps)) {
     const c = candidate.steps[step]; if (!c) continue;
@@ -387,6 +390,7 @@ export function compareRuns(baseline, candidate, manifest, candidateSourceFiles 
       if (!now) {
         const rename = renames.get(key(step, t.id));
         if (options.driverTestsChanged && step === 'V3-harness' && DRIVER_ONLY.some(f => t.source === `tools/test-harness/${f}`)) driverTestsRemoved.push({ step, id: t.id, source: t.source });
+        else if (rename?.removed) retired.push({ step, id: t.id, reason: rename.reason, pr: rename.pr });
         else if (rename) {
           // a replacement must be new: folding a deleted assertion onto one the baseline already ran is coverage loss
           const notPassing = rename.to.filter(id => ct.get(id)?.status !== 'pass'), inBaseline = rename.to.filter(id => bt.has(id));
@@ -426,7 +430,7 @@ export function compareRuns(baseline, candidate, manifest, candidateSourceFiles 
   if (newFailures.length) blockers.push(`${newFailures.length} new test failure(s)`);
   if (removed.length) blockers.push(`${removed.length} baseline assertions removed`);
   if (unexpectedSkips.length) blockers.push(`${unexpectedSkips.length} unexpected test skip(s)/TODO(s)`);
-  return { status: blockers.length ? 'blocked' : quarantined.length ? 'quarantined' : 'pass', blockers, fixed, quarantined, newFailures, removed, renamed, unexpectedSkips, added, ...(options.driverTestsChanged && { driverTestsRemoved }) };
+  return { status: blockers.length ? 'blocked' : quarantined.length ? 'quarantined' : 'pass', blockers, fixed, quarantined, newFailures, removed, renamed, retired, unexpectedSkips, added, ...(options.driverTestsChanged && { driverTestsRemoved }) };
 }
 
 const MAX_BUFFER = 64 * 1024 * 1024;

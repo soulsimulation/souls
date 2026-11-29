@@ -81,6 +81,19 @@ test('a moved test is not removed; a deleted file needs every title; a package e
   assert.equal(checkRenames(pkg, R(ren('V3-packages', 'music > k old', 'music > k new')), Q).ok, false);
 });
 
+test('a test deleted on purpose passes with a recorded removal (removed: true and a reason); never without the reason (#5539)', () => {
+  const gone = [{ path: WEB, base: src("test('a', () => {}); test('b', () => {});"), head: src("test('a', () => {});") }];
+  const removal = (extra = {}) => ({ step: 'V4-web', from: 'b', removed: true, reason: 'tests code nothing live runs', pr: '#9', ...extra });
+  const r = checkRenames(gone, R(removal()), Q);
+  assert.equal(r.ok, true, JSON.stringify(r.problems));
+  assert.deepEqual(r.declared, [{ step: 'V4-web', title: 'b', from: 'b', to: [], removed: true, pr: '#9' }]);
+  assert.deepEqual(r.notes, [], 'a removal names no replacement to look for');
+  assert.equal(checkRenames(gone, R(removal({ step: 'V5-server-full' })), Q).ok, false, 'another step does not cover it');
+  for (const bad of [{ reason: ' ' }, { reason: undefined }, { removed: 'yes' }, { to: 'x' }])
+    assert.throws(() => checkRenames(gone, R(removal(bad)), Q), /recorded removal needs/);
+  assert.throws(() => checkRenames(gone, R(removal({ pr: undefined })), Q), /pr must be/);
+});
+
 test('a renamed suite needs entries under it; run-time titles are reported as unchecked and never fail', () => {
   const suite = [{ path: WEB, base: src("describe('old suite', () => { it('t', () => {}); });"), head: src("describe('new suite', () => { it('t', () => {}); });") }];
   const r = checkRenames(suite, R(), Q);
