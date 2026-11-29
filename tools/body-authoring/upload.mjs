@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-import { isMain } from '../lib/is-main.mjs';
-import {readFileSync} from 'node:fs';
+import {readFileSync,realpathSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+
+// Downloaded on its own (/body-authoring/upload.mjs), so it imports nothing local: tools/lib/is-main.mjs's check, inline.
+const isMain=(url)=>{try{return !!process.argv[1]&&realpathSync(process.argv[1])===realpathSync(fileURLToPath(url));}catch{return false;}};
 
 /** Works with the existing paired folder, including clients predating --manifest. Never prints credentials. */
 export async function uploadBody(model,manifest,{read=readFileSync,fetcher=fetch}={}) {

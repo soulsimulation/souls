@@ -6,8 +6,9 @@ import { alignFrames, alignTakes, drawnFps, findKey, pickList, loadCatalogue, ma
 import { parseRange } from './sheet.mjs';
 
 test('variants are named query strings; new ones need no code', () => {
-  assert.deepEqual(parseVariants('old,new'), [{ name: 'old', query: '' }, { name: 'new', query: 'camera=new' }]);
-  assert.deepEqual(parseVariants('old,old-b='), [{ name: 'old', query: '' }, { name: 'old-b', query: '' }]);
+  assert.deepEqual(parseVariants('old,new'), [{ name: 'old', query: 'camera=old' }, { name: 'new', query: '' }]);
+  assert.deepEqual(parseVariants('old,old-b=camera=old'), [{ name: 'old', query: 'camera=old' }, { name: 'old-b', query: 'camera=old' }]);
+  assert.deepEqual(parseVariants('new,new-b='), [{ name: 'new', query: '' }, { name: 'new-b', query: '' }]);
   assert.deepEqual(parseVariants('wide=camera=new&shot=wide'), [{ name: 'wide', query: 'camera=new&shot=wide' }]);
   assert.throws(() => parseVariants('old,old'), /each name once/);
   assert.throws(() => parseVariants('mystery'), /no variant mystery/);

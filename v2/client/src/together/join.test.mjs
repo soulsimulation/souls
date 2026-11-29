@@ -14,7 +14,7 @@ const commandIn = (line) => {
   return cmd && !/[<>|]/.test(cmd) && /^[a-z][a-z-]*( |$)/.test(cmd) ? cmd : null;
 };
 import { slotsCard } from './members.mjs';
-import { HOLD_WAIT, busyIn, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
+import { HOLD_WAIT, busyIn, crewLoad, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
 
 const ROOT = join(import.meta.dirname, '../../../../content/kinds');
 const read = (f) => JSON.parse(readFileSync(join(ROOT, 'construction', `${f}.json`), 'utf8'));
@@ -133,7 +133,15 @@ test('T5.2, T5.5: join walks to the place, joins and starts it in one call, then
   assert.deepEqual(await joinSteps(no.ask, { activity: crew, place: 'back' }, no.end), { ok: false, code: 'together.too-far', detail: 'far', joined: false, note: `not joined: carry (${crew}) is as it was` });
   // A walk the crowd stopped short still joins, from where it ended; the world checks the distance.
   const short = recorder((r) => (r.step === 'plan' ? plan : r.op === 'carry' ? { ok: false, phase: 'refused', code: 'walk.stopped-short' } : r.step === 'start' ? { ok: true, start: false } : { ok: true }));
-  assert.equal((await joinSteps(short.ask, { activity: crew }, short.end)).walked, 'walk.stopped-short: joined from where the walk ended');
+  const now = { sleep: async () => {} };
+  assert.equal((await joinSteps(short.ask, { activity: crew }, short.end, now)).walked, 'walk.stopped-short: joined from where the walk ended');
+  // #5377: joined short, it walks on to its end once more after the join (twice at most), so the take is not refused
+  assert.equal(short.asked.filter((r) => r.op === 'carry').length, 3);
+  let grips = 0;
+  const clears = recorder((r) => (r.step === 'plan' ? plan : r.op === 'carry' ? (grips++ ? { ok: true } : { ok: false, phase: 'refused', code: 'walk.stopped-short' }) : r.step === 'start' ? { ok: true, start: false } : { ok: true }));
+  const c = await joinSteps(clears.ask, { activity: crew }, clears.end, now);
+  assert.equal(c.walked, undefined, 'at its end after all');
+  assert.deepEqual(clears.asked.map((r) => r.op + (r.step ?? r.do)), ['joinplan', 'carrygrip', 'jointake', 'carrygrip', 'joinstart']);
   const stuck = recorder((r) => (r.step === 'plan' ? plan : { ok: false, phase: 'refused', code: 'move.blocked' }));
   assert.match((await joinSteps(stuck.ask, { activity: crew }, stuck.end)).note, /could not walk to the back place: not joined/);
 });
@@ -142,7 +150,9 @@ test('T5.3: carry open walks to the front, proposes the crew, joins it at the fr
   // The intents: the crew proposed on the open ground by the name the world serves it by; the goal as bay and slot number.
   const ctx = { ns: 'mars', ground, kinds, me, served, placeOf: atOf(rowsOf()), kindOf: (k) => rowsOf().get(k)?.kind };
   assert.deepEqual(carryIntents({ do: 'open', load: frame }, ctx), [{ verb: 'activity:propose', target: ground, params: { 1: 'mars:carry_activity@1220aa' } }]);
-  assert.deepEqual(carryIntents({ do: 'goal', crew, into: bay, slot: 'upright_b', load: frame }, ctx), [{ verb: 'carry:goal', target: crew, params: { 1: bay, 2: 2 } }]);
+  // #5377: the load goes with the goal (parameter 3), so the world writes it on the crew for every Soul near to read
+  assert.deepEqual(carryIntents({ do: 'goal', crew, into: bay, slot: 'upright_b', load: frame }, ctx), [{ verb: 'carry:goal', target: crew, params: { 1: bay, 2: 2, 3: frame } }]);
+  assert.deepEqual(carryIntents({ do: 'goal', crew, into: bay, slot: 'upright_b' }, ctx), [{ verb: 'carry:goal', target: crew, params: { 1: bay, 2: 2 } }]);
   assert.equal(carryIntents({ do: 'goal', crew, into: bay, slot: 'nowhere' }, ctx).code, 'part-slot-unknown');
   const d = recorder((r) => (r.do === 'list' ? { ok: true, crews: [{ id: id(40), with: [{ name: 'Bo' }] }, { id: crew, with: [] }] }
     : r.do === 'open' ? { ok: true, phase: 'done', before: [id(40)] } : { ok: true, phase: 'done', next: r.do === 'goal' ? 'you lead it: hold `wait`' : undefined }));
@@ -191,4 +201,25 @@ test('T5.5: a member who does not lead holds wait; the opener waits for its hand
   const near = { served, kinds, mine: [id(103), bo], metres: metresOf(seated), entryOf, at: atOf(seated) };
   assert.deepEqual(openNear(seated, near), []);
   assert.equal(joinPlan(seated, { activity: crew }, { ...near, me: bo }).code, 'carry-holding');
+});
+
+test('#5377: a crew whose node names its load is for that load, not the nearest one to its opener', () => {
+  const near = { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ body: ada, role: 'mars:front' }] };
+  const rows = rowsOf([[crew, near]]);
+  // with no load named, the nearest to its opener (the frame on the stand, 2 m off Ada)
+  assert.equal(crewLoad(rows, rows.get(crew), { at: atOf(rows), entryOf })?.id, frame);
+  Object.defineProperty(near, 'load', { value: frame2 });
+  assert.equal(crewLoad(rows, rows.get(crew), { at: atOf(rows), entryOf })?.id, frame2);
+});
+
+test('#5377: a put refused for one of its own holders on the site says to walk the crew to its places, then put', async () => {
+  const { nextOf } = await import('../cli/souls.mjs');
+  const req = { kind: 'part', do: 'put', crew, into: bay, slot: 'upright_b' };
+  const answer = { ok: false, code: 'site.occupied', try: { act: `walk:${crew}` }, detail: `Di (x) holds rack-frame-1 (y) and would stand where it goes (at 6.650,21.444 m; its place 6.646,21.280 m); next: carry to carry_activity 8 (${crew}) rack-bay (${bay}) 2, then part put` };
+  await nextOf(async () => ({ ok: true }), req, answer);
+  assert.equal(answer.try, undefined);
+  assert.match(answer.next, new RegExp(`\`carry to ${crew} ${bay} upright_b\``));
+  const other = { ok: false, code: 'site.occupied', detail: 'Bo stands where rack-frame-1 would be' };
+  await nextOf(async () => ({ ok: true }), req, other);
+  assert.doesNotMatch(String(other.next ?? ''), /carry to/);
 });

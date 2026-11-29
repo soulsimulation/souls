@@ -120,8 +120,9 @@ export function loadOf(entry) {
   if (!Array.isArray(b) || b.length !== 3 || !b.every(Number.isInteger)) return null;
   const axis = [0, 1, 2].reduce((best, i) => (b[i] > b[best] ? i : best), 0);
   const middle = axis === 1 ? b[1] / 2 : 0;
-  const along = Object.values(entry.points ?? {}).filter((p) => p?.role === 'grip' && Number.isInteger(p.at_mm?.[axis]))
-    .map((p) => (p.at_mm[axis] - middle) * 1000).sort((x, y) => x - y);
+  const grips = Object.values(entry.points ?? {}).filter((p) => p?.role === 'grip' && [0, 1, 2].every((k) => Number.isInteger(p.at_mm?.[k])))
+    .map((p) => ({ a: (p.at_mm[axis] - middle) * 1000, at: p.at_mm })).sort((x, y) => x.a - y.a);
+  const along = grips.map((g) => g.a);
   if (along.length < 2 || along.at(-1) <= along[0]) return null;
   const long = [0, 0, 0]; long[axis] = b[axis] * 500;
   // its grips between its ends, from the back toward the front (a side carrier's each, at most four), and half its
@@ -139,7 +140,17 @@ export function loadOf(entry) {
   const up = (axis === 1 ? b[2] : b[1]) * 1000, half = b[axis] * 500;
   const low = up > 0 && up <= 220_000, end = (over) => (low ? Math.max(over + END_CLEAR, 250_000) : REACH);
   const reach = [end(half + along[0]), end(half - along.at(-1))];
-  return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]] };
+  return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]], carried: carriedOf(b, axis, grips[0].at, grips.at(-1).at) };
+}
+
+/** sim::activity::carry::Load::carried_at for a load lifted as its entry lies (E210, E103 D4): its carry's node above
+ *  its carriers' feet, µm, so its two end grips (`back`, `front`, mm in its own frame) are HEIGHT up; its lowest side
+ *  never under LOW_CLEAR; a load whose top would then be above TOP_CLEAR at HEIGHT. Laid as `Load::of` lays it, its own
+ *  y is up, or its own z for one whose length is its height. */
+function carriedOf(b, axis, back, front) {
+  const k = axis === 1 ? 2 : 1, g = ((back[k] + front[k]) * 500) - (axis === 1 ? 0 : b[1] * 500), e = b[k] * 500;
+  const node = Math.max(HEIGHT - g, LOW_CLEAR + e);
+  return node + e > TOP_CLEAR ? HEIGHT : node;
 }
 
 /** `v` turned by the quaternion `q` ([w, x, y, z], any scale), as the copy's poses hold it. */
@@ -627,12 +638,14 @@ function intentsOf(req, ctx) {
       if (!carry) return no('carry-kind-unknown', 'no carry entry among the kinds this machine holds (`kinds/`)');
       return [{ verb: 'activity:propose', target: ground, params: { 1: crewPin(carry, ctx.served) } }];
     }
-    // #5373's goal, from the crew's opener: the bay and its slot's number (field 148 on the crew's node).
+    // #5373's goal, from the crew's opener: the bay and its slot's number (field 148 on the crew's node). With its
+    // load (#5412's parameter 3, `carry open`'s), the world writes the load on the crew's node (field 149), so every
+    // Soul near reads which load the crew is for (#5377: two frames on one stand are otherwise the same distance off).
     case 'goal': {
       if (!id(req.crew) || !id(req.into)) return usage;
       const at = placeOf(req.into), s = at && slotPoint(at, kinds[kindOf(req.into)], req.slot);
       if (!s) return no('part-slot-unknown', `${req.into} has no slot ${req.slot ?? '(none named)'} in its entry here`);
-      return [{ verb: 'carry:goal', target: req.crew, params: { 1: req.into, 2: s.n } }];
+      return [{ verb: 'carry:goal', target: req.crew, params: { 1: req.into, 2: s.n, ...(id(req.load) ? { 3: req.load } : {}) } }];
     }
     case 'accept': case 'decline': case 'leave':
       return id(req.crew) ? [{ verb: `activity:${req.do}`, target: req.crew }] : usage;
@@ -804,8 +817,11 @@ export async function putFromAdmitted(answer, req, ask) {
   return { ...again, retried: `moved to ${at[0]},${at[1]} and asked again; refused again: ${again?.code ?? 'no answer'}; ${state}` };
 }
 
-/** sim::activity::carry::HEIGHT: a carried load's middle above its carriers' feet, µm. */
+/** sim::activity::carry::HEIGHT: a carried load's grips above its carriers' feet, µm (E210). */
 export const HEIGHT = 1_050_000;
+/** sim::activity::carry::LOW_CLEAR and TOP_CLEAR: the least a carried load's lowest side and the most its top is above
+ *  its carriers' feet, µm, carried by its grips (E210). */
+export const LOW_CLEAR = 50_000, TOP_CLEAR = 2_100_000;
 /** sim::activity::carry::STAND_LIFT: how high above its carriers' feet the foot of a load held standing is, µm. */
 export const STAND_LIFT = 150_000;
 /** The furthest ahead a `--go` moment may be, ms: a command waits for it within its daemon's patience (30 s). */
@@ -837,8 +853,9 @@ function heldExtent(ctx, crew) {
   const hb = b.map((v) => v * 500);
   const corners = [-1, 1].flatMap((a) => [-1, 1].flatMap((c) => [-1, 1].map((e) => turn(hp.rot ?? [ONE, 0, 0, 0], [a * hb[0], c * hb[1], e * hb[2]]))));
   const ext = [0, 1, 2].map((k) => Math.max(...corners.map((v) => Math.abs(v[k]))));
-  // held standing (taller than it is long on the plan), it is lifted by its foot; else carried by its middle
-  const band = ext[1] > Math.max(ext[0], ext[2]) ? [STAND_LIFT, STAND_LIFT + 2 * ext[1]] : [HEIGHT - ext[1], HEIGHT + ext[1]];
+  // held standing (taller than it is long on the plan), it is lifted by its foot; else carried by its grips (E210)
+  const mid = loadOf(kinds[kindOf(id)])?.carried ?? HEIGHT;
+  const band = ext[1] > Math.max(ext[0], ext[2]) ? [STAND_LIFT, STAND_LIFT + 2 * ext[1]] : [mid - ext[1], mid + ext[1]];
   return { id, ext, band, long: Math.max(ext[0], ext[2]), across: Math.min(ext[0], ext[2]) };
 }
 

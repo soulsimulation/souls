@@ -49,9 +49,9 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 2 | `owner` | `thing`, `family` (a body's family) or `place` (a kind of ground or place) (E21, [#2791](https://github.com/soulsimulation/souls/issues/2791)) |
 | 3 | `state` | Fields: `n` (a stable number), `type` (`bool`, `enum` with `values`, `int` with `unit`, `duration` in µs, `text` by reference, `list`, `schedule`, `timed`), `default`, `audience` (a rule); an `int` or `timed` value may have `min` / `max` (below) |
 | 4 | `links` | Link types this kind takes part in: `n`, `from` (`soul`, `body`, `thing`, `place` or a kind), `most`, `most_per`, `per`, `audience` (below). A body's family declares `soul`, its link to its Soul |
-| 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`), `at_mm`, `yaw_mdeg` |
-| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, and for a row of places `row`, `place`, `end` (below) |
-| 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `floors`, `stairs` or `ladders` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below) |
+| 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `joint` point's `connector`, `mates` and `brace` (below) |
+| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, and for a row of places `row`, `place`, `end` (below) |
+| 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `floors`, `stairs` or `ladders` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name |
 | 8 | `forms` | What can be done with it (below) |
 | 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/souls/issues/2849)) |
 | 10 | (referenced kinds) | Engine v2 T3's table of the kinds this one names, written by the encoder, never in the file |
@@ -186,13 +186,14 @@ said as a track of its own: `souls:carry-track` `souls:fit` with its start and e
 times at the commit (`souls:set-in` is no longer said for a put). The set-in moves the crew's node a motion sample a tick
 to the pose that seats the part exactly, its turn blended, at 0.4 m/s and at least 0.6 s; an unseat's way out goes at the
 same pace. A carrier who leaves while the crew goes on holding takes only its own hold away. A load that stands as it
-is held (a frame taken standing) is lifted 0.15 m, not carried at the 1.05 m of a load held by its middle, and is held by
+is held (a frame taken standing) is lifted 0.15 m, not carried by its grips at 1.05 m, and is held by
 its front and its back at its edge on the line they stand on (a rack frame's posts, a timber bent's), its hands 0.9 m
 and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 1200, 0]` mm in its own frame, 1.05 m and
 1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
 `hold_crew` 2), each holder holds its own post from the frame's outer side (away from its bay's other upright, else its
 back), both hands on the post's outward face: `[±571.5, 1050, ±38]` and `[±571.5, 1350, ±38]` mm; the world walks each
-round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip
+round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried with its end grips 1.05 m above its carriers' feet, where a standing body holds a load (E210): its middle that much less how far those grips are above it as it is held (a generator or a pallet, gripped at its skid, 1.54 m and 1.525 m; a beam, a sheet, a 2x4 or a frame laid flat 1.05 m), never with its lowest side under 50 mm; a load whose top would then be above 2.1 m (a stair flight, gripped at its foot) is carried with its middle at 1.05 m. A part taken where its origin is (a beam taken by `part take`, its origin its
+underside) is carried that much higher, as before. An end carrier stands 0.35 m beyond its end grip
 for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
 load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
@@ -443,9 +444,38 @@ kind whose link names a kind that itself bears rests on it, a tier up, and needs
 link names a beam, a sheet whose link names the joist, a tread whose link names its flight. A part is held up when it
 is held by its crew or joined to enough held-up parts of the kinds its link names; a joint to any other kind holds
 nothing up (a sheet joined to a beam rests on nothing), and a part with something resting on it is not taken out
-(`support.none`, naming what would be left). Only a standing kind's bracing is still rack-shaped: by the kinds that
-join it directly, on a left and a right column, at one height or two. A part with a body on it, in a standing place it
-gives or on a floor it holds, is not taken out either (`part.stood-on`).
+(`support.none`, naming what would be left). A standing part stands while its crew holds it, or once it is braced
+(End goal E201, [#5423](https://github.com/soulsimulation/souls/issues/5423)): every brace its kind's join points name
+is joined at `brace_levels` or more different heights. A join counts for the brace of the join point it mates on the
+standing part (the plan's `its` or `own`, below), at that point's own height, when the part joined there is also joined
+to another standing part of the assembly, whichever one; joins are counted over all the parts joined there, so a frame
+two bays share is braced by either bay, or by a low beam from one and a high beam from the other. A standing kind that
+names no brace stands only while held; a joint between places the plan does not list together braces nothing. A part
+with a body on it, in a standing place it gives or on a floor it holds, is not taken out either (`part.stood-on`).
+
+**Plans: joins and braces** (End goal E301, [#5431](https://github.com/soulsimulation/souls/issues/5431); design E101,
+[#5415](https://github.com/soulsimulation/souls/issues/5415#issuecomment-7249327304)). An assembly is one thing made from
+a plan, a kind whose slots are its places. Three keys say how its parts join; the support rule reads all three (E201,
+above), from the world's entries by name. What an empty place waits on (`F_WAITS`) is judged with its plan's joins.
+
+- **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
+  another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
+  the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose
+  join points name braces, and names a point with a brace. A part that rests on another meets it along a length (a joist
+  on beams, a sheet on joists, a flight on a beam), so its joins name the place only.
+- **A join point's `brace`**: on a `joint` point of a standing kind, the name of the brace a join there counts toward,
+  the kind's own (a rack frame's seats say `left` or `right`, its two posts).
+- **`state.brace_levels`**: an `int` field, at how many different heights each brace must be joined; absent means 1
+  (`mars:rack_upright_12ft` says 2).
+
+The format refuses, by path: a `to` that is no other place, a `brace` on a point that is no joint point, a
+`brace_levels` below 1; and, with the kinds loaded (`joinErrors`, which `node tools/entry/format.mjs` runs over the files
+it is given): an `own` or `its` that is no joint point of a kind the place admits, two named points whose connectors do
+not mate, and a join toward a kind with braces that names no `its`, or an `its` that names no brace.
+`node tools/entry/plan.mjs` writes the library's rows of deck bays (`mars:deck_row_2`, `mars:deck_row_3`) from numbers
+(bays, deck height, stair) and every plan's `looks.shape`: a flat mark on the ground where each standing part's foot
+goes, and an outline round every place's footprint; `--check` says whether the files are as it writes them.
+
 A point or slot more than 100 mm outside the bounds is refused (a handle may stand proud of the box); a `stand` point
 may lie up to 2000 mm outside, within a body's reach of the thing. A kind with any point (other than a stand) or slot
 declares its bounds.

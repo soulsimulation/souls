@@ -400,6 +400,22 @@ pub fn effects_checked(
     Ok(())
 }
 
+/// The field a thing carries when its kind's entry says `geometry.under: "open"` (`Uint(1)`): the ground gives it no box
+/// under its slots (`sim::ground::scene`'s `under_slots`), as a rack's parts get none, since Souls build and take them
+/// down from inside. Written where the thing's solids and slots are: the import for a seeded thing, the place for one
+/// placed live.
+pub const F_UNDER_OPEN: u64 = 105;
+
+/// Whether `entry` says the ground under its slots stays open (`geometry.under: "open"`); `"boxed"`, the default, is
+/// what an entry that says nothing gets.
+pub fn under_open(entry: &Json) -> bool {
+    entry
+        .get("geometry")
+        .and_then(|g| g.get("under"))
+        .and_then(Json::str)
+        == Some("open")
+}
+
 /// A placed thing's solids field (N1's field 12) for a kind of this record: its walk outline, from `geometry.bounds_mm`
 /// as a boot kind's section 7 gives one ([`super::place::Geometry`]), so walkers go round it and the safety rule
 /// judges it. `None` for a record with no bounds, or a thing lower than [`super::place::FLAT`] (walked over).
