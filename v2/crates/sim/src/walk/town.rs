@@ -1596,6 +1596,8 @@ impl Town {
         // on at most `threads` threads, and the buildings the map read, in the same order as reading them again gave.
         let open = OpenGround::of(tree, ground, size.radius_mm())?;
         let cuts = open.cut_all(threads);
+        // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
+        let terrain = open.terrain().cloned().map(Arc::new);
         // The map and the open ground's own surface, from the same cut: on two threads when it may fan out.
         let ground_of = || {
             let (mut pieces, mut meets, mut squares) = (Vec::new(), Vec::new(), BTreeMap::new());
@@ -1612,8 +1614,8 @@ impl Town {
             }
             let on = open.on_terrain(&pieces);
             let mut surface = Surface::new(ground, pieces);
-            if let Some(t) = open.terrain() {
-                surface = surface.on_terrain(t.clone(), on);
+            if let Some(t) = &terrain {
+                surface = surface.on_terrain_shared(Arc::clone(t), on);
             }
             (surface, meets, squares, square_pieces, square_flags)
         };
@@ -1643,7 +1645,6 @@ impl Town {
         let (map, mut read, joins) = built?;
         let (surface, meets, squares, square_pieces, square_flags) = ground_part;
         let mut surfaces = BTreeMap::new();
-        let terrain = open.terrain().cloned().map(Arc::new);
         let gdoors = ground_doors(tree, ground)?;
         surfaces.insert(ground, surface);
         // The map's reads end with the open ground's gates (its `of_ground`).
@@ -1691,13 +1692,13 @@ impl Town {
             ),
             size,
             classes: BTreeMap::new(),
+            index: Index::of(tree, ground, terrain.clone())?,
             open: Arc::new(OpenCut {
                 squares,
                 meets,
                 doors: gdoors,
                 terrain,
             }),
-            index: Index::of(tree, ground)?,
             known: Arc::new(known),
             reach: Arc::new(reach),
             joined: Arc::new(joined),

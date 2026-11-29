@@ -244,10 +244,10 @@ fn square_bb((i, j): (i32, i32)) -> [i64; 4] {
 }
 
 impl Index {
-    /// The open ground `ground` of `tree`, by child.
-    pub fn of(tree: &Tree, ground: Id) -> Result<Index, String> {
+    /// The open ground `ground` of `tree`, by child, on `terrain`: the ground's terrain as the town read it, shared, not
+    /// read again (M15, #5514).
+    pub fn of(tree: &Tree, ground: Id, terrain: Option<Arc<Terrain>>) -> Result<Index, String> {
         let gh = tree.handle(ground).ok_or("no such ground")?;
-        let terrain = Terrain::of(tree, ground)?.map(Arc::new);
         let mut parts = BTreeMap::new();
         for &c in tree.children(gh).ok_or("the ground")? {
             let id = tree.node(c).ok_or("a node that is gone")?.id();
