@@ -70,5 +70,12 @@ fn carry_blocked_names_what_blocks_and_its_next_runs() {
     let (end, _) = c.led(to, span);
     println!("carried to {to:?}: {end:?}");
     assert_eq!(end.kind, 1, "carried to the point named: {end:?}");
+    println!(
+        "frame A: {:?}; crew {:?}; ground {:?}; set-downs {:?}",
+        where_is(&c.w, c.fa),
+        c.crew,
+        c.g,
+        c.set_downs()
+    );
     assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "the crew holds frame A");
 }

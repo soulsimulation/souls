@@ -5427,21 +5427,25 @@ impl Engine {
             let (Ok((_, l)), Ok(Some((f, b)))) = (stands(c, led.front), carry.ends()) else {
                 continue;
             };
-            // A metre square to the load either side of where its leader stands.
+            // A metre square to the load either side of where its leader stands; #5533: only those (or one further
+            // aside or back) whose way keeps the load clear of every box, when its ground's geometry is read.
             let (dx, dz) = (f[0] - b[0], f[1] - b[1]);
             let n = apart(Vec3::new(dx, 0, dz), Vec3::ZERO).max(1);
             let (sx, sz) = (-dz * 1_000_000 / n, dx * 1_000_000 / n);
+            let aside = self
+                .fixed
+                .get(&carry.ground)
+                .map(|(_, _, g)| clear_aside(g, carry, (f, b), [dx, dz], l))
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| vec![[l.x + sx, l.z + sz], [l.x - sx, l.z - sz]]);
             out.push((
                 *a,
                 led.walk,
                 format!(
-                    "{}; still held; next: carry to {} {},{} or {},{}, then on",
+                    "{}; still held; next: carry to {} {}, then on",
                     off_words(&o, thing),
                     show(*a),
-                    metres(l.x + sx),
-                    metres(l.z + sz),
-                    metres(l.x - sx),
-                    metres(l.z - sz)
+                    points(&aside)
                 ),
             ));
         }
@@ -5626,13 +5630,21 @@ fn blocked_by(
     let Some(l) = lead else {
         return (thing, Vec::new());
     };
-    // The way the load was going (its heading when it did not move), a metre long, and square to it.
+    // The way the load was going (its heading when it did not move).
     let mid = |e: ([i64; 2], [i64; 2])| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
     let (m0, m1) = (mid(from), mid(to));
     let mut u = [m1[0] - m0[0], m1[1] - m0[1]];
     if u == [0, 0] {
         u = [from.0[0] - from.1[0], from.0[1] - from.1[1]];
     }
+    (thing, clear_aside(fixed, carry, from, u, l))
+}
+
+/// The leader's points (it stands at `l`) a metre, then two, either side of `u` (a way on the plan) or back along it,
+/// whose way the load, its carriers at `from` moved with it, keeps clear of `fixed` but what it began in, as
+/// [`sim::activity::carry::way`] checks it (#5533): at most two, nearest first.
+fn clear_aside(fixed: &Fixed, carry: &Carry, from: ([i64; 2], [i64; 2]), u: [i64; 2], l: Vec3) -> Vec<[i64; 2]> {
+    let but = carry.began_in.clone().unwrap_or_default();
     let n = apart(Vec3::new(u[0], 0, u[1]), Vec3::ZERO).max(1);
     let u = [u[0] * 1_000_000 / n, u[1] * 1_000_000 / n];
     let mut aside = Vec::new();
@@ -5643,12 +5655,22 @@ fn blocked_by(
                 [from.0[0] + d[0], from.0[1] + d[1]],
                 [from.1[0] + d[0], from.1[1] + d[1]],
             );
-            if aside.len() < 2 && way(fixed, &carry.load, from, shifted, &but).is_ok() {
+            if aside.len() < 2
+                && sim::activity::carry::way(fixed, &carry.load, from, shifted, &but).is_ok()
+            {
                 aside.push([l.x + d[0], l.z + d[1]]);
             }
         }
     }
-    (thing, aside)
+    aside
+}
+
+/// Points on the plan as a next names them: `x,z or x,z` (metres).
+fn points(p: &[[i64; 2]]) -> String {
+    p.iter()
+        .map(|p| format!("{},{}", metres(p[0]), metres(p[1])))
+        .collect::<Vec<_>>()
+        .join(" or ")
 }
 
 /// The words of a carry stopped by fixed geometry (#5533): what it met and where the load stopped, where it was set down
@@ -5667,15 +5689,7 @@ fn blocked_words(
     let again = format!("part take {} {}", show(carry.activity), show(carry.board));
     let then = match aside {
         [] => " (no point a metre or two aside is clear of it: take it, then carry it another way)".to_owned(),
-        _ => format!(
-            ", then carry to {} {}, then on",
-            show(carry.activity),
-            aside
-                .iter()
-                .map(|p| format!("{},{}", metres(p[0]), metres(p[1])))
-                .collect::<Vec<_>>()
-                .join(" or ")
-        ),
+        _ => format!(", then carry to {} {}, then on", show(carry.activity), points(aside)),
     };
     format!(
         "{what}; set down at {},{} m; next: {again}{then}",
