@@ -25,7 +25,11 @@
     "mars:timber_rail"
    ],
    "most": 1,
-   "at_mm": [-850, 1900, 0]
+   "at_mm": [-850, 1900, 0],
+   "joins": [
+    {"to": "bent_a", "own": "end_l", "its": "seat_front_l"},
+    {"to": "bent_b", "own": "end_r", "its": "seat_back_l"}
+   ]
   },
   "rail_r": {
    "admits": "thing",
@@ -33,7 +37,11 @@
     "mars:timber_rail"
    ],
    "most": 1,
-   "at_mm": [850, 1900, 0]
+   "at_mm": [850, 1900, 0],
+   "joins": [
+    {"to": "bent_a", "own": "end_l", "its": "seat_front_r"},
+    {"to": "bent_b", "own": "end_r", "its": "seat_back_r"}
+   ]
   },
   "cloth": {
    "admits": "thing",
@@ -41,7 +49,11 @@
     "mars:shade_cloth"
    ],
    "most": 1,
-   "at_mm": [0, 2000, 0]
+   "at_mm": [0, 2000, 0],
+   "joins": [
+    {"to": "rail_l"},
+    {"to": "rail_r"}
+   ]
   }
  },
  "geometry": {
