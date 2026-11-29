@@ -115,6 +115,18 @@ rule is the carry's: a side's leave with the load's crew left closes up, its ord
 cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the
 orders.
 
+**Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
+whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks
+on. When a carrier is more than half a metre off its place (`engine::HELD_UP`, half of `STRETCH`: an end's distance from
+the other against the span at the lift or take, a side's drift from its place) and further off than when the walk began,
+the leader's walk stops, refused `souls:crew-held-up`, and the carriers' orders are cancelled (`Engine::held_up`, read in
+worldd's `keep_carry_orders`). Nothing is set down: the crew keeps holding its load, and any member may walk it another
+way or leave. The refusal names the carrier, how far off its place it is, where it stands and where its place is, the
+thing in its straight way (or `nothing in its way`), and the next step: a metre square to the load either side of the
+leader, clear of that thing, then on. Past 1 m the carry still breaks off `souls:carriers-apart` as above, with the same
+facts in its refusal, where the load was set down and `next: part take <crew> <part>`; its `souls:carry-set-down` adds
+fields 4 (the carrier), 5 (how far off its place, µm) and 6 (the thing in its way, absent when none).
+
 
 **Others keep apart from a carried load.** The walkers' map learns where a load rests only when it is set down or
 seated, so while it is carried it stands among the bodies a walker keeps apart from (`sim::host::Carried`, the route

@@ -16,7 +16,10 @@
 // the opener's every answer and event says its one next command.
 
 import { crewNeeds, isCrew, loadOf } from '../carry/carry.mjs';
+import { assemblyLines } from './assembly.mjs';
 import { activityWord, nameIn } from './members.mjs';
+
+export { wantedNear } from './assembly.mjs';
 
 /** The world's name for "the first free place" (`replica::activity::ANY`). */
 export const ANY = 'souls:any';
@@ -115,35 +118,9 @@ export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, at =
 }
 
 /**
- * The slots near this Soul that want a part now, each with a loose part that fits: an empty slot of a structure
- * (`../together/members.mjs` `slotsCard`'s `can_seat: now`, the world's own check, else with no such statement in the
- * copy the first empty slot), no crew bringing it, and the nearest part of a kind it takes that is not in this bay, a
- * bay of its kind or a crew, nor the load an open crew is for (`claimed`, `crewLoad`'s ids). One per structure.
- * `cards`: [{row, card, entry}] of the structures near (slotsCard each).
- * → [{bay, slot, takes, hands, part, m, pm}]
- */
-export function wantedNear(rows, cards, { metres, entryOf, kinds = {}, claimed = new Set(), within = JOIN_NEAR_M }) {
-  const out = [];
-  for (const { row, card, entry } of cards) {
-    const m = metres(row.id);
-    if (!card?.slots || !(m <= within)) continue;
-    const stated = card.slots.some((s) => s.can_seat || s.waits_on);
-    const s = card.slots.find((x) => x.empty && !x.bringing && (stated ? x.can_seat === 'now' : true));
-    if (!s) continue;
-    const takes = new Set((entry.slots[s.slot]?.kinds ?? []).map(plainKind));
-    const parts = [...rows.values()].filter((r) => takes.has(plainKind(r.entry ?? r.kind)) && r.parent !== row.id && !isCrew(rows.get(r.parent)?.kind) && !claimed.has(r.id)
-      && plainKind(rows.get(r.parent)?.entry ?? rows.get(r.parent)?.kind) !== plainKind(row.entry ?? row.kind))
-      .map((r) => ({ r, pm: metres(r.id) })).filter((x) => x.pm <= within).sort((a, b) => a.pm - b.pm);
-    if (!parts.length) continue;
-    const part = parts[0].r;
-    out.push({ bay: row, slot: s.slot, takes: s.takes ?? local(part.kind).replace(/_/g, ' '), hands: crewNeeds(entryOf(part) ?? kinds[plainKind(part.kind)]), part, m, pm: parts[0].pm });
-  }
-  return out.sort((a, b) => a.m - b.m);
-}
-
-/**
- * `look`'s `to_join`: one plain line for each open activity near and each wanted step, each ending in its exact
- * command. `open`: `openNear`; `wanted`: `wantedNear`; `nameOf(id)`: a body's or thing's name.
+ * `look`'s `to_join`: one plain line for each open activity near, then each assembly near in a few (E303,
+ * `./assembly.mjs`: its count line, then the places that can be filled now that no crew is bringing), each ending in
+ * its exact command, at most `most`. `open`: `openNear`; `wanted`: `wantedNear`; `nameOf(id)`: a body's or thing's name.
  */
 export function toJoinLines(open, wanted, { nameOf, most = TO_JOIN_MOST }) {
   const lines = open.map((a) => {
@@ -155,11 +132,7 @@ export function toJoinLines(open, wanted, { nameOf, most = TO_JOIN_MOST }) {
     }
     return `${who}'s ${a.word} (${a.id}, ${metresText(a.m)}, ${a.started ? 'started' : 'not started yet'}) has free places: ${free}: \`join ${a.id}\``;
   });
-  for (const w of wanted) {
-    lines.push(`${w.bay.name ?? 'a structure'} (${w.bay.id}, ${metresText(w.m)}) slot ${w.slot} wants a ${w.takes}, ${w.hands} hands, and can be seated now; `
-      + `${w.part.name ?? 'a part'} (${w.part.id}, ${metresText(w.pm)}) fits it: \`carry open ${w.part.id} --to ${w.bay.id} ${w.slot}\``);
-  }
-  return lines.slice(0, most);
+  return [...lines, ...assemblyLines(wanted, most - lines.length)].slice(0, most);
 }
 
 /**
@@ -208,11 +181,14 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
 }
 
 /**
- * The load a crew that holds nothing yet is for: among the things near its opener (6 m) a part its goal slot takes
+ * The load a crew that holds nothing yet is for: the load its node names (#5412's field), else among the things near its opener (6 m) a part its goal slot takes
  * (#5373's goal), else any thing that is carried (`loadOf` of its entry), the one whose middle is nearest the opener
  * (who stands at its front). Null when none.
  */
 export function crewLoad(rows, crew, { at, entryOf }) {
+  // #5377: the load the world writes on the crew (#5412's field, from its goal) is the one; two frames stacked on one
+  // stand are the same distance from the opener, so the nearest is a guess
+  if (crew.load && rows.has(crew.load) && !isCrew(rows.get(rows.get(crew.load).parent)?.kind)) return { id: crew.load, d: 0 };
   const lead = crew.members?.[0] && at(crew.members[0].body);
   if (!lead) return null;
   const slot = goalSlot(rows, crew, entryOf), takes = slot ? new Set(slot.kinds.map(plainKind)) : null;
@@ -267,7 +243,7 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
  * A place asked as `any` taken by another while this Soul walked is asked once more (the next free place); any other
  * refusal is the answer, with `joined: false` and a note that the activity is as it was.
  */
-export async function joinSteps(ask, req, end) {
+export async function joinSteps(ask, req, end, { sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   const asked = { op: 'join', step: 'plan', activity: req.activity, ...(req.place !== undefined ? { place: req.place } : {}) };
   let plan = await ask(asked), short = null;
   for (let tries = 0; ; tries++) {
@@ -286,6 +262,13 @@ export async function joinSteps(ask, req, end) {
     const any = req.place === undefined || req.place === 'any';
     if (tries === 0 && any && j?.code === 'role-taken') { plan = await ask({ ...asked, place: 'any' }); continue; }
     return { ...j, ok: false, joined: false, note: `not joined: ${as} is as it was` };
+  }
+  // #5377: joined from short of its end of a load (another walker or a box in the way): the take would be refused
+  // `part.grip-out-of-reach` naming this Soul, which only it can mend, so it walks on to its end once the way may be clear
+  for (let k = 0; short && plan.walk?.carry && k < 2; k++) {
+    await sleep(1500);
+    const w = await end({ op: 'carry', do: 'grip', thing: plan.walk.carry.thing, end: plan.walk.carry.end });
+    if (w?.ok === true) short = null;
   }
   const s = await end({ op: 'join', step: 'start', activity: plan.activity });
   const started = s?.started === true || (s?.ok === true && s.sequence !== undefined);

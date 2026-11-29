@@ -753,9 +753,9 @@ pub struct Config {
     pub lockstep: bool,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
-    /// The newest checkpoint of that folder, already being read on another thread (S5: a serve reads it while it
-    /// builds the world's facts); none: [`start`] reads it itself.
-    pub restoring: Option<std::thread::JoinHandle<R<Option<checkpoint::Restored>>>>,
+    /// The newest checkpoint of that folder, already read (S5: a serve reads it once while it builds the world's facts,
+    /// #5513); none: [`start`] reads it itself.
+    pub restoring: Option<Option<checkpoint::Restored>>,
     /// Starts the view tier (R3) on the log, which each synced tick is handed to.
     pub views: bool,
     /// Nodes the auditor checks a tick (K11).
@@ -1953,6 +1953,10 @@ pub const MOVE_ENDED: &str = "souls:move-ended";
 pub const TIMED_OUT: &str = "act.timed-out";
 /// How an act its own Soul stopped ends (#3705, a `souls:cancel` naming it), and the walk it drove with it.
 pub const STOPPED: &str = "act.stopped";
+/// How a crew's walk ends when one of its carriers is held up off its place (#5441, `Engine::held_up`): the walk
+/// stops, the crew keeps holding its load, and the refusal names the carrier, how far, its place, what is in its way
+/// and the next step.
+pub const CREW_HELD_UP: &str = "souls:crew-held-up";
 /// How a walk ends `done` short of its goal, as near as the crowd there allows (0.133 A2-4): the receipt is a done. Its
 /// end says how far from its point it stood (field 7, mm) and the other body nearest that point there (field 11).
 pub const DONE_SHORT: &str = "done.as-near-as-the-crowd-allows";
@@ -3337,6 +3341,10 @@ impl Clock {
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.parts.push(c.part);
+                    // E209: an undo or redo changes what fills an assembly as an edit does.
+                    if let Some(e) = self.engine.as_mut() {
+                        e.edited();
+                    }
                     if weather {
                         self.weather_back(now);
                     }
@@ -3485,6 +3493,10 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.parts.push(c.part);
+                    // E209: the assemblies' facts, written again at the next tick where the edit changed them.
+                    if let Some(e) = self.engine.as_mut() {
+                        e.edited();
+                    }
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }
@@ -5660,12 +5672,47 @@ impl Clock {
             return;
         };
         let over = e.led_over();
+        // #5441: a crew held up (a carrier half a metre off its place and further off than as the walk began) stops
+        // its leader's walk, refused `souls:crew-held-up`, and its carriers' orders, before the carry would break off;
+        // the crew keeps holding its load.
+        let held = e.held_up(&b.runner.controller, self.replica.tree(), |x| b.moving(x));
+        let mut cancel: Vec<sim::orders::Order> = Vec::new();
+        let mut held_walks = Vec::new();
+        for (a, walk, said) in held {
+            if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
+                held_walks.push((walk, said));
+            }
+            let crew: Vec<(Id, Id)> = self
+                .carry_follows
+                .keys()
+                .filter(|k| k.0 == a)
+                .copied()
+                .collect();
+            for k in crew {
+                let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+                    continue;
+                };
+                if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
+                    cancel.push(o.clone());
+                }
+            }
+        }
         let running = e.carry_follows();
-        if running.is_empty() && self.carry_follows.is_empty() && over.is_empty() {
+        if running.is_empty()
+            && self.carry_follows.is_empty()
+            && over.is_empty()
+            && cancel.is_empty()
+        {
+            for (walk, detail) in held_walks {
+                let said = Refusal {
+                    name: CREW_HELD_UP,
+                    detail,
+                };
+                self.settle_with(walk, Err(CREW_HELD_UP.to_owned()), Some(&said), now);
+            }
             return;
         }
         let keep: BTreeSet<(Id, Id)> = running.iter().map(|r| (r.activity, r.walker)).collect();
-        let mut cancel: Vec<sim::orders::Order> = Vec::new();
         let gone: Vec<(Id, Id)> = self
             .carry_follows
             .keys()
@@ -5800,13 +5847,22 @@ impl Clock {
         }
         // The front's walk stops where it is, ended by why its carry broke off.
         let mut stopped = Vec::new();
-        for (_, walk, why) in over {
+        for (_, walk, why, said) in over {
             if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
-                stopped.push((walk, why));
+                stopped.push((walk, why, said));
             }
         }
-        for (walk, why) in stopped {
-            self.settle(walk, Err(why.to_owned()), now);
+        // #5441: a carriers-apart stop names who was off its place, how far, and what was in its way.
+        for (walk, why, said) in stopped {
+            let said = said.map(|detail| Refusal { name: why, detail });
+            self.settle_with(walk, Err(why.to_owned()), said.as_ref(), now);
+        }
+        for (walk, detail) in held_walks {
+            let said = Refusal {
+                name: CREW_HELD_UP,
+                detail,
+            };
+            self.settle_with(walk, Err(CREW_HELD_UP.to_owned()), Some(&said), now);
         }
     }
 
@@ -6799,15 +6855,12 @@ fn timeline(
 /// durable place (K4b) and only the records after it replayed ([`World::restart`] says how many).
 pub fn start<S: Storage + 'static>(
     mut world: Replica,
-    rules: Rules,
+    mut rules: Rules,
     storage: S,
     mut cfg: Config,
 ) -> R<World> {
     let restored = match (&cfg.checkpoints, cfg.restoring.take()) {
-        (Some(_), Some(reading)) => reading.join().map_err(|_| Refusal {
-            name: "checkpoint-restore-panicked",
-            detail: "the checkpoint's reader stopped".into(),
-        })??,
+        (Some(_), Some(read)) => read,
         (Some((dir, _)), None) if dir.exists() => restore(dir)?,
         _ => None,
     };
@@ -7164,10 +7217,16 @@ pub fn start<S: Storage + 'static>(
         world.version(),
     )?;
     let publisher = Arc::new(Publisher::new(&world));
-    let (kinds, library) = (rules.kinds.clone(), acts::library()?);
-    let engine_entries = rules.kinds.clone();
     let structure = Arc::new(sim::structure::Structure::from_entries(&rules.kinds));
     let (header, engine_header) = (world.header().clone(), world.header().clone());
+    // The world holds its kind library once (M13, #5512): a form's `create` pinned here as the header pins it, as the
+    // forms make things (#3703; no other reader of the entries reads it), and every holder keeps the one parsed copy.
+    rules.kinds = Arc::new(acts::pin_made(
+        Arc::unwrap_or_clone(rules.kinds),
+        &header.kinds,
+    ));
+    let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
+    let engine_entries = Arc::clone(&rules.kinds);
     // The ids the forms and the engine mint (links, transfers, things made): a scope of their own for each start,
     // from the zone and the version the world starts at, so ids minted before a restart are never minted again.
     let scope = |purpose: &str| {
@@ -7239,7 +7298,7 @@ pub fn start<S: Storage + 'static>(
                 Arc::clone(&publisher),
                 Arc::clone(&m),
                 events.clone(),
-                rules.kinds.clone(),
+                Arc::clone(&rules.kinds),
                 // Lockstep waits for the bodies with no deadline (S10c); a free-running clock at most FRESH_WAIT.
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
@@ -7391,7 +7450,7 @@ pub fn start<S: Storage + 'static>(
         undone: Vec::new(),
         walkers,
         forms: {
-            let mut acts = Acts::new(kinds, library, header, forms_scope);
+            let mut acts = Acts::pinned(kinds, library, header, forms_scope);
             acts.stocks(Arc::clone(&cfg.stocks));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
             let _ = acts.hatches(&hatches);
@@ -7817,7 +7876,7 @@ fn edit_checker(
     publisher: Arc<Publisher>,
     walkers: Arc<buildsafe::Moving>,
     events: Sender<Event>,
-    entries: replica::rules::json::Value,
+    entries: Arc<replica::rules::json::Value>,
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
 ) -> R<Sender<(u64, CheckJob)>> {

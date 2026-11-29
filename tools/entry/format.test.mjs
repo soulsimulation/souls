@@ -137,3 +137,46 @@ test('A5: a form owned by the body\'s family and one owned by a kind of ground b
   const loop = copy(castle); loop.forms.crumble = {who: 'anyone', starts: 'act', needs: [], steps: [], effects: [{change: 'create', kind: 'eden:sand', into: 'here', event: 'crumbled'}]};
   assert.throws(() => F.hashKinds([sand, loop]), /circle: eden:sand -> eden:sandcastle -> eden:sand/);
 });
+
+test('E107: a kind says whether the ground under its slots is blocked, "boxed" (the default) or "open"; nothing else', () => {
+  const stand = load('content/kinds/construction/frame_stand.json');
+  assert.equal(stand.geometry.under, 'open');
+  assert.deepEqual(F.validateEntry(stand), []);
+  const bad = copy(stand); bad.geometry.under = 'never';
+  refused(bad, 'geometry.under', 'open');
+});
+
+const row0 = kinds => kinds.get('mars:deck_row_2');
+test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accepted; bad joins are refused by name', () => {
+  const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
+  // every entry of the library, so a later plan with a bad join fails here
+  for (const [k, e] of kinds) assert.deepEqual(F.joinErrors(e, kinds), [], k);
+  for (const k of ['mars:rack_bay', 'mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:shade_site', 'mars:rack_upright', 'mars:rack_upright_12ft', 'mars:timber_bent']) assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
+  // a join is never passed unchecked: kinds it names that are not loaded are refused
+  assert.ok(F.joinErrors(row0(kinds), new Map()).some(x => x.path === 'slots.beam_1_low_l.joins.0' && x.reason.includes('none of them loaded')));
+  const row = kinds.get('mars:deck_row_2');
+  const joinRefused = (edit, path, word) => {
+    const e = copy(row); edit(e.slots);
+    const errors = [...F.validateEntry(e), ...F.joinErrors(e, kinds)];
+    assert.ok(errors.some(x => x.path === path && x.reason.includes(word)), `expected ${path} (${word}), got ${JSON.stringify(errors)}`);
+  };
+  // a `to` that is no place of the plan
+  joinRefused(s => { s.beam_1_low_l.joins[0].to = 'frame_9'; }, 'slots.beam_1_low_l.joins.0.to', 'no other place');
+  // an `own` or `its` that is no joint point of a kind the place admits
+  joinRefused(s => { s.beam_1_low_l.joins[0].own = 'grip_mid'; }, 'slots.beam_1_low_l.joins.0.own', 'no joint point');
+  joinRefused(s => { s.beam_1_low_l.joins[0].its = 'seat_front_l_7'; }, 'slots.beam_1_low_l.joins.0.its', 'no joint point');
+  // connectors that do not mate: a joist's end is a beam seat, as a frame's is
+  joinRefused(s => { s.joist_1_1.joins[0] = {to: 'frame_1', own: 'end_l', its: 'seat_front_l_0'}; }, 'slots.joist_1_1.joins.0', 'do not mate');
+  // a join toward a kind with braces that names no `its`, or one whose point names no brace
+  joinRefused(s => { delete s.beam_2_high_r.joins[1].its; }, 'slots.beam_2_high_r.joins.1.its', 'names braces');
+  const bent = copy(kinds.get('mars:timber_bent'));
+  delete bent.points.seat_back_l.brace;
+  const site = kinds.get('mars:shade_site'), braced = new Map([...kinds, ['mars:timber_bent', bent]]);
+  assert.ok(F.joinErrors(site, braced).some(x => x.path === 'slots.rail_l.joins.1.its' && x.reason.includes('names no brace')));
+  // a `brace` on a point that is no joint, and a brace_levels below 1
+  const frame = copy(kinds.get('mars:rack_upright_12ft'));
+  frame.points.grip_low.brace = 'left';
+  refused(frame, 'points.grip_low.brace', 'joint point only');
+  const flat = copy(kinds.get('mars:rack_upright_12ft')); flat.state.brace_levels.default = 0;
+  refused(flat, 'state.brace_levels', 'from 1');
+});

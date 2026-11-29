@@ -202,6 +202,7 @@ import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/t
 import { GO_MOST_MS, NEAR_WORDS, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
 import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
+import { assemblyLook, holderLines } from '../together/assembly.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
@@ -1201,7 +1202,15 @@ function shownOf(rows, e) {
   // #5375: a member event's one next command: `wait` for one who does not lead, the take for a crew's opener once
   // every hand is in.
   if (e.kind === 'activity' && shownE.activity) {
-    const kinds = heldKinds(), next = memberNext(rows, shownE.activity, e.what, { mine: mineIn(rows), opened: (id) => state.opened?.[id] ?? null, entryOf: (r) => (r ? kinds[r.entry ?? r.kind] : null), kinds });
+    const kinds = heldKinds();
+    let next = memberNext(rows, shownE.activity, e.what, { mine: mineIn(rows), opened: (id) => state.opened?.[id] ?? rows.get(id)?.load ?? null, entryOf: (r) => (r ? kinds[r.entry ?? r.kind] : null), kinds });
+    // #5377: this Soul now leads a crew that holds nothing and whose goal slot is filled (its opener left, another
+    // crew seated the part): nothing is left for it, and the one command is to leave
+    const led = rows.get(shownE.activity), g = led?.goal, slotsNow = g && posesOf(copy);
+    if (g && isCrew(led.kind) && mineIn(rows).includes(led.members?.[0]?.body) && ![...rows.values()].some((r) => r.parent === led.id && !r.soul)
+      && [...rows.values()].some((r) => r.parent === g.bay && slotsNow.get(r.id)?.slot === g.slot)) next = `the slot this crew was for is filled: nothing is left for it: \`carry leave ${led.id}\``;
+    // #5377: and one this Soul is in whose part is seated (its goal cleared, its slot filled), lead or not
+    else if (led?.members?.some((m) => mineIn(rows).includes(m.body)) && doneCrew(rows, led, posesOf(copy))) next = `the part this crew carried is seated and it holds nothing now: let go: \`carry leave ${led.id}\``;
     if (next) shownE.next = next;
   }
   return shownE;
@@ -1274,21 +1283,65 @@ function soulsAround(rows, metres) {
     .map((r) => ({ id: r.id, name: r.name, m: metres(r) })).filter((b) => Number.isFinite(b.m)).sort((a, b) => a.m - b.m);
 }
 
+/** #5377: each crew's goal as this Soul last saw it (crew id → {bay, slot}): the world clears a goal when its part is
+ *  seated or set down, and a seated beam leaves its crew on the ground holding nothing. */
+const goalsSeen = new Map();
+function seeGoals(rows) {
+  for (const r of rows.values()) if (r.goal && isCrew(r.kind)) { goalsSeen.delete(r.id); goalsSeen.set(r.id, r.goal); }
+  while (goalsSeen.size > 64) goalsSeen.delete(goalsSeen.keys().next().value);
+}
+/** A crew on its ground that holds nothing and has no goal now, whose goal slot as seen before is filled: its bay row. */
+function doneCrew(rows, crew, poses) {
+  const g = !crew.goal && isCrew(crew.kind) && groundIn(rows) === crew.parent && goalsSeen.get(crew.id);
+  if (!g || !rows.has(g.bay) || [...rows.values()].some((r) => r.parent === crew.id && !r.soul)) return null;
+  return [...rows.values()].some((r) => r.parent === g.bay && poses.get(r.id)?.slot === g.slot) ? rows.get(g.bay) : null;
+}
 /** #5375: `look`'s `to_join` (`../together/join.mjs`): each open activity near this Soul and each wanted step, a line
  *  each ending in its command. */
 function toJoinOf(rows, metres) {
   if (!metres) return [];
   const mine = mineIn(rows), kinds = heldKinds(), served = activitiesServed(home, seat.world), poses = posesOf(copy);
+  seeGoals(rows);
   // In an activity already (its `in` line says which): nothing else to join or open until it is done or left.
-  if (busyIn(rows, mine)) return [];
+  const busy = busyIn(rows, mine);
+  if (busy) {
+    // #5377: but a crew this Soul leads that holds nothing and whose goal slot is filled has nothing left to bring
+    const g = busy.goal, bay = g && rows.get(g.bay);
+    const dead = bay && isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) && ![...rows.values()].some((r) => r.parent === busy.id && !r.soul)
+      && [...rows.values()].some((r) => r.parent === g.bay && poses.get(r.id)?.slot === g.slot);
+    if (dead) return [`${bay.name ?? 'the structure'} (${bay.id}) has the slot your crew (${busy.id}) was for filled: nothing is left for this crew to bring: \`carry leave ${busy.id}\``];
+    // #5377: a crew that holds a part seated in a structure whose every slot is filled: it is built, and holds nothing up
+    const part = isCrew(busy.kind) ? rows.get(busy.parent) : null, site = part && poses.get(part.id)?.slot != null ? rows.get(part.parent) : null;
+    const names = Object.keys(kinds[site?.entry ?? site?.kind]?.slots ?? {});
+    const filled = site ? new Set([...rows.values()].filter((r) => r.parent === site.id).map((r) => poses.get(r.id)?.slot).filter((n) => n != null)).size : 0;
+    if (names.length && filled >= names.length) return [`${site.name ?? 'the structure'} (${site.id}) is built, every slot filled: ${part.name ?? 'the part'} your crew holds stands in it, so let go: \`carry leave ${busy.id}\``];
+    // #5377: a seated part that joins on to others (its entry's links name a kind they come `from`: a beam) rests on
+    // them and needs no holder; a part others join to (a frame) stands by itself once seated parts join it on the left
+    // and the right of the structure (its slots' x), as the rack bay's how-to says. The world refuses a leave it would
+    // not stand by (`support.holders`), naming what it still needs.
+    const entry = (r) => kinds[r?.entry ?? r?.kind], bears = (r) => Object.values(entry(r)?.links ?? {}).some((l) => l?.from);
+    // #5377: a crew whose goal slot, as this Soul saw it, is filled now that its goal is cleared: its part is seated (a
+    // seated beam leaves its crew on the ground), so nothing is left for it
+    const done = doneCrew(rows, busy, poses);
+    if (done) return [`${done.name ?? 'the structure'} (${done.id}) has the slot your crew (${busy.id}) was bringing a part to filled; the crew holds nothing now: let go: \`carry leave ${busy.id}\``];
+    // E303: a standing part the world states braced or not (F_BRACED): that fact, not the left-and-right guess below
+    const held = holderLines(rows, busy, { slotOf: (id) => poses.get(id)?.slot ?? null, kinds, mine, metres: (id) => (rows.get(id) ? metres(rows.get(id)) : undefined) });
+    if (held) return held;
+    if (names.length && bears(part)) return [`${site.name ?? 'the structure'} (${site.id}): ${part.name ?? 'the part'} your crew holds is seated and rests on what it joins, so nobody needs to hold it: let go: \`carry leave ${busy.id}\``];
+    const sides = new Set([...rows.values()].filter((r) => r.parent === site?.id && poses.get(r.id)?.slot != null && bears(r))
+      .map((r) => Math.sign(entry(site).slots[names[poses.get(r.id).slot - 1]]?.at_mm?.[0] ?? 0)).filter(Boolean));
+    return names.length && sides.size === 2 ? [`${site.name ?? 'the structure'} (${site.id}) has parts seated on its left and its right that join its frames, so ${part.name ?? "the part"} your crew holds stands by itself: let go: \`carry leave ${busy.id}\``] : [];
+  }
   const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
   const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
-  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf, at });
+  // #5377: a crew whose goal slot has been filled since (another crew seated its part) wants no hands
+  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf, at }).filter((a) => (!a.slot || ![...rows.values()].some((r) => r.parent === a.slot.bay && poses.get(r.id)?.slot === a.slot.n)) && !doneCrew(rows, rows.get(a.id), poses));
   // The structures near that the world states waits for (sim `structure::F_WAITS`, #5374), each read as `inspect` does.
   const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
     .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
   // The loads the open crews holding nothing yet are for: no second crew is asked to bring one.
-  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length && groundIn(rows) === r.parent && ![...rows.values()].some((c) => c.parent === r.id && !c.soul)).map((r) => crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
+  // #5377: the load the world writes on the crew (#5412's field) first; the nearest to its opener only when it has none
+  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length && groundIn(rows) === r.parent && ![...rows.values()].some((c) => c.parent === r.id && !c.soul)).map((r) => r.load ?? crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
   return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed }), { nameOf: (id) => nameIn(rows, id, mine) });
 }
 
@@ -2033,7 +2086,11 @@ async function answer(req, conn = null) {
         beatLateMs: Math.max(beatLate.worst, beatLate.last),
       };
     }
-    case 'look': return closing({ ok: true }, (rows, changes) => {
+    case 'look': if (req.this !== undefined) { // E303: `look <assembly id>`, every place of it
+      const age = await ageAfter(), rows = rowsOf(copy), row = rows.get(String(req.this)), kinds = heldKinds(), poses = posesOf(copy);
+      const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
+      return closing(card ? { ok: true, ...card } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
+    } return closing({ ok: true }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
       const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
       delete b.changed; // the answer's own closes it
@@ -2818,6 +2875,7 @@ async function carry(req) {
   const rows = rowsOf(copy), all = [...rows.values()], kinds = heldKinds(), poses = posesOf(copy);
   const me = all.find((r) => r.soul === ME)?.id ?? null;
   const crews = crewsIn(rows), mine = mineIn(rows);
+  seeGoals(rows); // #5377
   // A Soul named by its name (a body's name in the copy), as `together offer` takes it; `anyone` asks every Soul near.
   if (req.do === 'offer' && Array.isArray(req.to)) {
     if (req.to.length === 1 && NEAR_WORDS.has(String(req.to[0]).toLowerCase())) {
@@ -2868,8 +2926,11 @@ async function carry(req) {
   const loose = () => all.filter((r) => r.parent === ground && !r.soul && !isCrew(r.kind) && !/:(place|humanoid|body)$/.test(String(r.kind ?? '').split('@')[0])).map((r) => r.id);
   // What a part is seated in (its parent): `carry grip <part> back --out <m>` stands outside it.
   const parentOf = (id) => rows.get(id)?.parent ?? null;
-  const intents = carryIntents(req, { ns: NS, ground, kinds, me, placeOf: at, kindOf, parentOf, crewMiddle, crewEnds, crewSize, loose, seated, heldBy, served: activitiesServed(home, seat.world) });
+  const crewBodies = (crew) => (rows.get(crew)?.members ?? []).map((m) => m.body);
+  const intents = carryIntents(req, { ns: NS, ground, kinds, me, placeOf: at, kindOf, parentOf, crewMiddle, crewEnds, crewSize, crewBodies, loose, seated, heldBy, served: activitiesServed(home, seat.world) });
   if (intents.code) return closing({ ok: false, code: intents.code, detail: intents.detail }, null, { age });
+  // #5501: where `carry to` would step the crew clear first, from the copy, sending nothing (`clearNext`).
+  if (req.plan) return closing({ ok: true, via: intents.via ?? null, where: req.where, ...(req.slot !== undefined ? { slot: req.slot } : {}) }, null, { age });
   // `--go <time>`: sent at the moment the crew's leader named, so every carrier sets off together. Carriers that set off
   // a second apart (each its own command, on a busy machine) drift past the world's 1 m stretch and the carry breaks off.
   let late = 0;
@@ -2881,18 +2942,40 @@ async function carry(req) {
   }
   const basis = shownVersion ?? state.cursor;
   // An offer makes the crew's node: the crews already in the copy, so the command can name the new one once it is done.
+  // #5377: a load an open crew is for already (its `load`, #5412), or that a crew holds, gets no second crew: two
+  // Souls who both read the same wanted step would each lead one, and the second could never take its part.
+  // Checked again when its goal is named (`carry open`'s last step): both walked to the load at once, and the first
+  // to name its goal keeps it; the other's open then leaves the crew it made (`openSteps`).
+  if (req.kind !== 'part' && (req.do === 'open' || req.do === 'goal') && req.load) {
+    // the slot this goal names, by its number in the bay's entry; a crew that holds a load is past its claim
+    const slotNo = req.do === 'goal' ? Object.keys(kinds[kindOf(req.into)]?.slots ?? {}).indexOf(req.slot) + 1 : 0;
+    const childrenUnder = (id) => [...rows.values()].some((c) => c.parent === id && !c.soul);
+    const holder = rows.get(rows.get(req.load)?.parent), other = isCrew(holder?.kind) ? holder : [...rows.values()].find((r) => r.id !== req.crew && isCrew(r.kind) && r.members?.length && !childrenUnder(r.id)
+      && ((r.load ? r.load === req.load : r.goal && crewLoad(rows, r, { at, entryOf: (x) => (x ? kinds[x.entry ?? x.kind] : null) })?.id === req.load) || (r.goal && r.goal.bay === req.into && r.goal.slot === slotNo)));
+    if (other) {
+      const whose = `${nameIn(rows, other.members?.[0]?.body, mine)}'s crew (${other.id})`;
+      return closing({ ok: false, code: 'carry-load-claimed', detail: other === holder ? `${whose} holds it: \`look\` for another` : `${whose} is for it already`, ...(other === holder ? {} : { next: `join it: \`join ${other.id}\`` }) }, null, { age });
+    }
+  }
   const before = req.do === 'offer' || req.do === 'open' ? crews.map((c) => c.id) : null;
   const sent = intents.map((i) => ({ verb: i.verb, ...sendIntent([i.verb], { target: i.target, params: i.params, basis }) }));
   const walked = intents.find((i) => /:walk$/.test(i.verb));
   // #5375: the load a crew was opened for (`carry open`), for its opener's take once every hand is in.
   if (req.kind === 'part' && req.do === 'put' && state.opened?.[req.crew] !== undefined) { delete state.opened[req.crew]; save(); }
-  if (req.do === 'goal') { state.opened = Object.fromEntries([...Object.entries(state.opened ?? {}), [req.crew, req.load ?? null]].slice(-8)); save(); }
+  if (req.do === 'goal') {
+    state.opened = Object.fromEntries([...Object.entries(state.opened ?? {}), [req.crew, req.load ?? null]].slice(-8));
+    // #5377: the goal this Soul named, kept here too: the world's crew has none after a set-down on the way, and the
+    // take that follows still says where its load goes.
+    state.goals = Object.fromEntries([...Object.entries(state.goals ?? {}), [req.crew, { bay: req.into, slot: req.slot }]].slice(-8));
+    save();
+  }
   // What to do next, plainly; the command drops it when the step is refused. With the crew's goal (#5373), each step's
   // one command toward it (#5375).
   const g = rows.get(req.crew)?.goal, slotName = g ? Object.keys(kinds[kindOf(g.bay)]?.slots ?? {})[g.slot - 1] : null;
-  const goal = slotName && (req.do !== 'to' || req.where === g.bay) ? { bay: g.bay, slot: slotName } : null;
+  const kept = !g && state.goals?.[req.crew]?.bay && rows.has(state.goals[req.crew].bay) ? state.goals[req.crew] : null;
+  const goal = slotName && (req.do !== 'to' || req.where === g.bay) ? { bay: g.bay, slot: slotName } : kept && (req.do !== 'to' || req.where === kept.bay) ? kept : null;
   const next = nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null, goal });
-  return closing({ ok: true, sequence: sent.at(-1).sequence, sent, basis: sequenceOf(basis), ...(req.crew ? { crew: req.crew } : {}), ...(before ? { before } : {}), ...(walked ? { to: walked.params[1].filter((_, k) => k !== 1).map((v) => Math.round(v / 1000) / 1000) } : {}), ...(late > 50 ? { late_ms: late } : {}), ...(next ? { next } : {}), ...(intents.bay ? { bay: intents.bay } : {}) }, null, { now: true });
+  return closing({ ok: true, sequence: sent.at(-1).sequence, sent, basis: sequenceOf(basis), ...(req.crew ? { crew: req.crew } : {}), ...(before ? { before } : {}), ...(walked ? { to: walked.params[1].filter((_, k) => k !== 1).map((v) => Math.round(v / 1000) / 1000) } : {}), ...(late > 50 ? { late_ms: late } : {}), ...(next ? { next } : {}), ...(intents.bay ? { bay: intents.bay } : {}), ...(intents.then ? { then: intents.then, via: intents.via, ...(intents.clear ? { clear: intents.clear } : {}) } : {}) }, null, { now: true });
 }
 
 /**

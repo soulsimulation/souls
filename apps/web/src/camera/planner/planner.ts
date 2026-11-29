@@ -23,7 +23,7 @@
 // for a while.
 import { Rig, visibleLens, type Safe } from '../executor.ts';
 import { SubjectModel, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
-import type { Interior } from '../interior.ts';
+import { INTERIOR, lensFor, type Interior } from '../interior.ts';
 import { BAND, candidates, DEG, eyeOf, judge, kindOf, NEVER, ROOM, wrap, type Distrust, type Shot, type Space, type Verdict } from './shots.ts';
 
 /** The camera as the page has it. `safe`: the part of the frame no panel covers (-1 to 1 across and up; the whole
@@ -53,6 +53,8 @@ export const TUNING = {
   ahead: 1.5,
   /** A cut view is waited out when the forecast clears it within this (§4.7). */
   wait: 1.5,
+  /** Blind for this long, whatever was tried meanwhile, is answered by a cut (C12). */
+  blind: 3,
   /** A better successor takes over only by this much score, held for `steady` seconds, from a shot this old. */
   margin: 0.04, steady: 0.9, age: 4,
   /** Behind the subject: more than `back` off its front, for `behind` seconds. */
@@ -86,7 +88,7 @@ export class FollowPlanner {
   private subject: Subject | null = null;
   private kind = '';
   private decideAt = -Infinity; private since = 0; private failAt = Infinity;
-  private threatened: number | null = null; private waiting = false;
+  private threatened: number | null = null; private waiting = false; private blindSince: number | null = null;
   private betterSince: number | null = null;
   private behindSince: number | null = null;
   private unconfirmed = 0;
@@ -97,12 +99,13 @@ export class FollowPlanner {
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
   private room: Shot | null = null;
+  private lens = 45;
 
   constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null) { this.space = space; this.probe = probe; this.interior = interior; }
 
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
-    this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = [];
+    this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
   }
 
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
@@ -131,7 +134,7 @@ export class FollowPlanner {
     const lead = input.members[0], feet: Vec3 = [lead.p[0], lead.p[1], lead.p[2]], head: Vec3 = [feet[0], feet[1] + 0.93 * (lead.height ?? 1.75), feet[2]];
     const { eye, look, change } = this.rig.step(t, dt, shot, s, this.space, view, head, feet);
     const cut = set || change === 'cut';
-    return { eye, look, fov: view.fov, cut, shot: shot.anchor ? 'hold' : kindOf(shot.frame + shot.az - s.front, s.moving), reason: this.waiting ? 'wait' : this.reason, high: s.kind === 'ride' && eye[1] - s.centre[1] > BAND.high };
+    return { eye, look, fov: view.fov, cut, shot: shot.anchor ? 'hold' : kindOf(shot.frame + shot.az - s.front, s.moving), reason: this.waiting ? 'wait' : this.reason, high: (s.kind === 'ride' || !!s.rider?.down) && eye[1] - s.centre[1] > BAND.high };
   }
 
   /** Indoors (C11): the room's vantage is the shot, taken by a cut whatever the limiter says (going in is a cut's first
@@ -143,19 +146,26 @@ export class FollowPlanner {
     if (s.jumped) { I.reset(); this.room = null; }
     const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t));
     if (!want && !this.room) return null;
-    if (want && want !== this.room) {
+    // C12: going in or out waits for the limiter while the camera still sees the Soul from where it is (through the
+    // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says
+    const e = this.rig.eye, wait = !this.rig.cuts.available(t) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1;
+    if (want && want !== this.room && wait) { if (!this.room) return null; }
+    else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
       this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0;
-      this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true;
-    } else if (!want && t >= this.decideAt) {
+      this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true; I.took(t);
+    } else if (!want && !wait && t >= this.decideAt) {
       this.decideAt = t + TUNING.decide;
       const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye));
       if (best) { this.room = null; I.left(); this.take(t, best.shot, 'exit'); return null; }
     }
     const shot = this.room!, cut = this.pendingCut; this.pendingCut = false;
     const lead = s.centre, feet: Vec3 = [lead[0], lead[1], lead[2]], head: Vec3 = [lead[0], lead[1] + 0.93 * Math.min(s.height, 1.75), lead[2]];
-    const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: shot.fov }, head, feet);
-    return { eye, look, fov: shot.fov, cut, shot: 'room', reason: this.reason, high: false };
+    // the lens follows the Soul's distance, slowly (never on the frame of a cut: the vantage's own lens is set there)
+    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), goal = lensFor(far);
+    if (cut) this.lens = shot.fov; else this.lens += Math.max(-INTERIOR.zoom * dt, Math.min(INTERIOR.zoom * dt, goal - this.lens));
+    const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: this.lens }, head, feet);
+    return { eye, look, fov: this.lens, cut, shot: 'room', reason: this.reason, high: false };
   }
 
   private scored(t: number, s: Subject, view: View, from: Vec3): { shot: Shot; v: Verdict }[] {
@@ -183,6 +193,13 @@ export class FollowPlanner {
     this.betterSince = null; this.threatened = null; this.waiting = false; this.unconfirmed = 0; this.pending = null;
     if (reason === 'cut' || reason === 'exit') this.pendingCut = true;
     this.count(reason);
+  }
+
+  /** Whether the forecast has the subject in a room within a second and a half (with rooms to go into: C11). */
+  private entering(s: Subject): boolean {
+    if (!this.interior) return false;
+    for (const i of [2, 4, 6]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) !== 0) return true;
+    return false;
   }
 
   private mayCut(t: number): boolean {
@@ -214,11 +231,25 @@ export class FollowPlanner {
   }
 
   /** Whether the camera can go from where it is to `to` without passing through something (the map's word). */
-  private wayClear(to: Vec3): boolean {
+  private wayClear(to: Vec3, arc = true): boolean {
     const a = this.rig.eye, sp = this.space;
     if (sp.sight(a[0], a[1], a[2], to[0], to[1], to[2]) === 1) return false;
     const mx = (a[0] + to[0]) / 2, my = (a[1] + to[1]) / 2, mz = (a[2] + to[2]) / 2;
-    return sp.clearance(mx, my, mz, 1) >= ROOM;
+    if (sp.clearance(mx, my, mz, 1) < ROOM) return false;
+    // and the arc the rig would ride round the subject (executor.ts `change` tests the same four places): a shot is
+    // within reach only when that is clear too, so a smooth change never asks for a move through what stands between
+    const c = this.subject?.centre;
+    if (!c || !arc) return true; // (a hold is slid to in a straight line)
+    const b0 = Math.atan2(a[2] - c[2], a[0] - c[0]), d0 = Math.hypot(a[0] - c[0], a[2] - c[2]), b1 = Math.atan2(to[2] - c[2], to[0] - c[0]), d1 = Math.hypot(to[0] - c[0], to[2] - c[2]);
+    if (d0 < 1e-3 || d1 < 1e-3) return true;
+    const db = wrap(b1 - b0);
+    let px = a[0], py = a[1], pz = a[2];
+    for (let i = 1; i <= 4; i++) {
+      const u = i / 4, b = b0 + db * u, d = d0 + (d1 - d0) * u, x = c[0] + Math.cos(b) * d, y = a[1] + (to[1] - a[1]) * u, z = c[2] + Math.sin(b) * d;
+      if (sp.sight(px, py, pz, x, y, z) === 1 || (i < 4 && sp.clearance(x, y, z, 1) < ROOM)) return false;
+      px = x; py = y; pz = z;
+    }
+    return true;
   }
 
   private decide(t: number, s: Subject, list: { shot: Shot; v: Verdict }[]): void {
@@ -235,28 +266,38 @@ export class FollowPlanner {
     const turnTo = (c: Shot) => Math.abs(wrap(Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0]) - bearing));
     // the successor: the best shot the camera can reach by a smooth move (else the best there is), kept fresh here
     // (the 48 best are looked at: a shot further down the list is not worth a move)
-    const reach = list.slice(0, 48).filter((c) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2)));
+    const reach = list.slice(0, 48).filter((c) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor));
     const heir = reach[0] ?? list[0] ?? null;
     this.next = heir?.shot ?? null; this.following = heir?.v ?? null;
 
+    // a cut sets the camera down anywhere, so it is chosen by the shot itself, never by how near it is to the view in
+    // hand (C12: a cut in Eden's streets went to a hold 15 m off, beside the old view, and lost the Soul for 8 s)
+    const best = cutNow || cur.lasts <= T.ahead || this.behindSince !== null ? [...list].sort((a, b) => b.v.quality - a.v.quality) : list;
+    if (!cutNow) this.blindSince = null;
     if (cutNow) {
       // the ladder (§4.7): wait, ease, re-plan, cut. Every rung keeps the camera at its height or lower.
-      this.threatened ??= t; this.betterSince = null;
+      this.threatened ??= t; this.betterSince = null; this.blindSince ??= t;
       const waited = t - this.threatened;
       if (waited < T.wait && (cur.ok ? waited < 1 : cur.clears <= T.wait)) { this.waiting = true; return; }
       this.waiting = false;
-      // (a ride's shots are high on purpose, §10: among them any height may answer)
-      const level = (c: Shot) => s.kind === 'ride' || eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[1] - s.centre[1] <= height + 0.05;
+      // (a ride's shots are high on purpose, §10: among them any height may answer; so are those of a rider that
+      // shows only from above)
+      const level = (c: Shot) => s.kind === 'ride' || !!s.rider?.down || eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[1] - s.centre[1] <= height + 0.05;
+      // blind through one answer after another for `blind` seconds: a cut, as soon as the spacing allows one
+      if (t - this.blindSince >= T.blind && this.rig.cuts.urgent(t)) { const cut = this.confirmed(t, s, best, (c) => level(c.shot)); if (cut) return this.take(t, cut.shot, 'cut'); }
       const ease = this.confirmed(t, s, list, (c) => !c.shot.anchor === !shot.anchor && Math.abs(c.shot.height - shot.height) < 0.05 && Math.abs(c.shot.dist - shot.dist) <= T.easeDist * shot.dist && turnTo(c.shot) <= T.ease);
       if (ease) return this.take(t, ease.shot, 'ease');
-      const replan = this.confirmed(t, s, list, (c) => level(c.shot) && turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2)));
+      const replan = this.confirmed(t, s, list, (c) => level(c.shot) && turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor));
       if (replan) return this.take(t, replan.shot, 'replan');
       if (this.mayCut(t)) {
-        const cut = this.confirmed(t, s, list, (c) => level(c.shot) && turnTo(c.shot) >= T.cutAngle);
+        const cut = this.confirmed(t, s, best, (c) => level(c.shot) && turnTo(c.shot) >= T.cutAngle);
         if (cut) return this.take(t, cut.shot, 'cut');
       }
-      const any = this.confirmed(t, s, list, (c) => level(c.shot));
+      // (C12: any shot at all only by a clear way; where there is none, a cut once the spacing allows, and until then
+      // the camera stands and watches: it never moves through what stands between)
+      const any = this.confirmed(t, s, list, (c) => level(c.shot) && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor));
       if (any) return this.take(t, any.shot, 'replan');
+      if (this.rig.cuts.urgent(t)) { const cut = this.confirmed(t, s, best, (c) => level(c.shot)); if (cut) return this.take(t, cut.shot, 'cut'); }
       // nothing stands (a Soul gone indoors, before C11's vantages): a travelling camera stops where it is and
       // watches from there, never riding on through a wall
       if (!shot.anchor) { this.take(t, { kind: 'hold', az: wrap(bearing - s.front), frame: s.front, dist: Math.max(2.4, Math.hypot(eye[0] - s.centre[0], eye[2] - s.centre[2])), height, fov: shot.fov, anchor: [eye[0], eye[1], eye[2]] }, 'stuck'); this.threatened = t; }
@@ -271,8 +312,9 @@ export class FollowPlanner {
     if (cur.lasts <= T.ahead) {
       const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1);
       if (smooth) return this.take(t, smooth.shot, 'ahead');
-      if (this.mayCut(t)) {
-        const cut = this.confirmed(t, s, list, (c) => c.v.lasts > cur.lasts + 1 && turnTo(c.shot) >= T.cutAngle);
+      // (C12: not when the Soul is about to go into a room: the cut inside is coming, and this one fell 1.2 s before it)
+      if (this.mayCut(t) && !this.entering(s)) {
+        const cut = this.confirmed(t, s, best, (c) => c.v.lasts > cur.lasts + 1 && turnTo(c.shot) >= T.cutAngle);
         if (cut) return this.take(t, cut.shot, 'cut');
       }
       return;
@@ -289,7 +331,7 @@ export class FollowPlanner {
     let better: { shot: Shot; v: Verdict } | null = null;
     for (const c of reach) if (c.v.quality > cur.quality + margin && (!tired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.15 * c.v.parts.near > better.v.quality + 0.15 * better.v.parts.near)) better = c;
     if (!better && tired && this.mayCut(t)) {
-      const cut = this.confirmed(t, s, list, (c) => c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= cur.lasts);
+      const cut = this.confirmed(t, s, best, (c) => c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= cur.lasts);
       if (cut) return this.take(t, cut.shot, 'cut');
     }
     if (!better) { this.betterSince = null; return; }

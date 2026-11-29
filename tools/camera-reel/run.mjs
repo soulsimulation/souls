@@ -7,8 +7,9 @@
 //   node tools/camera-reel/run.mjs (--scene <id>[,<id>…] | --set tuning|held-out) [--variants old,new]
 //        [--out <folder>] [--port 7440] [--jobs N] [--software]
 //
-// --variants  comma-separated names: `old` (today's page), `new` (`?camera=new`), or `name=query` for any other
-//             (`old,old-b=` films two pages of the old camera; `new,wide=camera=new&shot=wide`). Left to right in the
+// --variants  comma-separated names: `old` (the old Follow, `?camera=old`), `new` (the page's default, the new Follow
+//             since C13), or `name=query` for any other (`old,old-b=camera=old` films two pages of the old camera;
+//             `new,wide=shot=wide`). Left to right in the
 //             side-by-side clip in this order.
 // --out       default .local/camera-reel/runs/<UTC stamp>/; one folder per scene.
 // --port      the first of 20 loopback ports (default 7440): the page's front door and launcher, the engine's four,

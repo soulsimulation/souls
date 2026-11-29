@@ -10,6 +10,7 @@ You build one task issue on its own branch and stop.
 2. Work in your own worktree on `agent/<issue>-<slug>`. Change the files the task needs.
 3. Check it the cheapest way that proves it: the tests for the area you touched, and for a `v2/` change
    `v2/tools/ci.sh quick`. If a viewer would see the change, take one short clip on the old page.
+   A lane that does not touch `v2/` never builds it; it uses the shared build (`v2/tools/dev/engine-build.mjs`).
 4. Follow the end-goal rules in AGENTS.md's Engine invariants (one family, general names); the reviewer blocks on them.
 5. Open a pull request: the issue, one line on what changed, how you checked it. Push and stop.
 

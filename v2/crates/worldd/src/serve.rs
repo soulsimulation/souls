@@ -507,6 +507,8 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 /// by `serve` from the world as its log leaves it, once (#3672).
 pub(crate) struct Built {
     header: replica::effects::Header,
+    /// The import encoded as the log's first part: only `seed` writes it (and tests read it), so a build `serve`
+    /// starts from leaves it empty (M16, #5515): 16.8 MB of an Eden-content world, held for the world's life unread.
     part: Vec<u8>,
     ground: Id,
     root: Id,
@@ -987,21 +989,24 @@ fn thing_slots(
 }
 
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
-    build_stocked(facts, entries, None)
+    build_stocked(facts, entries, None, true)
 }
 
 /// [`build`] with the world's stock (#4837, `worldd::stock`): its containers' piles worked out from the facts, and
-/// each placed copy of a yielded kind given its row's fields in the import.
+/// each placed copy of a yielded kind given its row's fields in the import. `part`: the import encoded as
+/// [`Built::part`] (`seed`'s first record), or left empty (`serve`, which never reads it).
 fn build_stocked(
     facts: &str,
     entries: &[(String, Json)],
     stock: Option<&worldd::stock::Data>,
+    part: bool,
 ) -> R<Built> {
     build_from(
         COURSES_CACHE.get().map(PathBuf::as_path),
         facts,
         entries,
         stock,
+        part,
     )
 }
 
@@ -1011,7 +1016,7 @@ pub(crate) fn build_with(
     facts: &str,
     entries: &[(String, Json)],
 ) -> R<Built> {
-    build_from(cache, facts, entries, None)
+    build_from(cache, facts, entries, None, true)
 }
 
 fn build_from(
@@ -1019,6 +1024,7 @@ fn build_from(
     facts: &str,
     entries: &[(String, Json)],
     stock: Option<&worldd::stock::Data>,
+    part: bool,
 ) -> R<Built> {
     let (prepared, kept) = courses_cached(cache, facts, entries)?;
     stamp("facts: courses");
@@ -1140,17 +1146,20 @@ fn build_from(
         _ => return Err("the facts have no world or no ground".into()),
     };
     let header = import_eden::header(root, &im.rules)?;
-    let part = encode(&Value::Map(
-        [
-            (1, Value::Bytes(header.hash().to_bytes())),
-            (
-                2,
-                Value::Array(im.effects.iter().map(Effect::to_value).collect()),
-            ),
-        ]
-        .into(),
-    ))
-    .map_err(|e| e.to_string())?;
+    let part = match part {
+        true => encode(&Value::Map(
+            [
+                (1, Value::Bytes(header.hash().to_bytes())),
+                (
+                    2,
+                    Value::Array(im.effects.iter().map(Effect::to_value).collect()),
+                ),
+            ]
+            .into(),
+        ))
+        .map_err(|e| e.to_string())?,
+        false => Vec::new(),
+    };
     let rules = im.rules;
     Ok(Built {
         header,
@@ -1758,7 +1767,7 @@ fn seed_in(args: &[String]) -> R<String> {
     let stock = arg(args, "--stock")
         .map(|p| worldd::stock::Data::load(Path::new(p)))
         .transpose()?;
-    let built = build_stocked(&text, &found, stock.as_ref())?;
+    let built = build_stocked(&text, &found, stock.as_ref(), true)?;
     // The place Souls arrive at (`--arrival`), checked against the facts now: a seed never names one they lack.
     let arrival_field = match arg(args, "--arrival") {
         Some(place) => {
@@ -3769,17 +3778,15 @@ fn serve(args: &[String]) -> R<()> {
     }
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
-    // S5: a world's newest checkpoint is read while its facts are built (a fork reads its own below), once for the
-    // towns and the stream and once for the engine, which takes its own copy.
-    let read_newest = || {
+    // S5: a world's newest checkpoint is read while its facts are built, once (#5513): the engine takes what is read,
+    // and the towns and the stream a frozen copy of its tree, which shares the nodes' fields with it.
+    let restoring = {
         let d = dir.join("checkpoints");
         std::thread::spawn(move || match d.is_dir() {
             true => answers::restore(&d),
             false => Ok(None),
         })
     };
-    let restoring = (meta.get("fork") != Some(&Json::Bool(true))).then(read_newest);
-    let engine_restoring = Some(read_newest());
     // The world's stock (#4837): one that does not read is said, and the world serves with none.
     let stock = worldd::stock::Data::read(&dir).unwrap_or_else(|e| {
         eprintln!("worldd: stock not read ({e}); a take carries nothing");
@@ -3789,6 +3796,7 @@ fn serve(args: &[String]) -> R<()> {
         &std::fs::read_to_string(&facts).map_err(io(&facts))?,
         &kinds,
         stock.as_ref(),
+        false,
     )?;
     if stock.is_some() {
         println!(
@@ -3847,20 +3855,27 @@ fn serve(args: &[String]) -> R<()> {
     // The newest checkpoint first, so the log is read from its place (K4b): only the records after it are read and
     // held, so a restart's read follows the log since the last checkpoint, never the world's age (#2803). A fork's
     // checkpoint is its authoritative base; any other world's is the one the engine resumes from.
-    let fork_restored = match &stored_header {
-        Some(_) => Some(
-            answers::restore(&dir.join("checkpoints"))
-                .map_err(refusal)?
-                .ok_or("served-fork-checkpoint-missing")?,
-        ),
-        None => None,
+    let engine_restored = restoring
+        .join()
+        .map_err(|_| "checkpoint-restore-panicked")?
+        .map_err(refusal)?;
+    let copy = |r: &sim::checkpoint::Restored| sim::checkpoint::Restored {
+        tree: r.tree.frozen(),
+        root: r.root.clone(),
+        rejected: Vec::new(),
+        blobs: Default::default(),
     };
-    let newest = match restoring {
-        Some(r) => r
-            .join()
-            .map_err(|_| "checkpoint-restore-panicked")?
-            .map_err(refusal)?,
-        None => None,
+    let (fork_restored, newest) = match &stored_header {
+        Some(_) => (
+            Some(
+                engine_restored
+                    .as_ref()
+                    .map(copy)
+                    .ok_or("served-fork-checkpoint-missing")?,
+            ),
+            None,
+        ),
+        None => (None, engine_restored.as_ref().map(copy)),
     };
     let place = fork_restored
         .as_ref()
@@ -4171,8 +4186,10 @@ fn serve(args: &[String]) -> R<()> {
         &built.activities,
         &worldd::moves::library().map_err(refusal)?,
     );
+    // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
+    // keep this copy, never their own.
     let rules = Rules {
-        kinds: Json::Obj(kinds),
+        kinds: Arc::new(Json::Obj(kinds)),
         moves,
     };
     // The joined-part rule the world checks every write on (B18, B20 #3356), read from its entries.
@@ -4244,7 +4261,7 @@ fn serve(args: &[String]) -> R<()> {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
     cfg.checkpoints = Some((dir.join("checkpoints"), every));
-    cfg.restoring = engine_restoring;
+    cfg.restoring = Some(engine_restored);
     let compact_after = arg(args, "--compact-after")
         .map_or(Ok(crate::compactor::MIN_DEAD), |n| {
             n.parse::<u64>().map_err(|_| "--compact-after <bytes>")
@@ -7475,7 +7492,7 @@ mod s10c_lockstep {
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
-                kinds: Json::Obj(kinds),
+                kinds: Arc::new(Json::Obj(kinds)),
                 moves: Json::Obj(Vec::new()),
             };
             let mut cfg = Config::new(built.header.lineage, EPOCH);

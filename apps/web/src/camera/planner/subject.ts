@@ -34,6 +34,10 @@ export type SubjectIn = {
   /** A ride that carries the members (C10): the subject's centre is the ride's own (its base, with its future from its
    *  course), so the camera frames the ride and travels as it does, whatever its riders do aboard. */
   carrier?: { p: Vec3; future?: ArrayLike<number> };
+  /** A Soul aboard a ride that is framed for the rider (rides.ts: a ride at rest, or a cabin): the widest framing is
+   *  left out. `down`: the look down from which it shows (radians): a rider sat in an open car is seen over the car's
+   *  side, from above; 0 where it shows from eye level. */
+  rider?: { down: number };
 };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
@@ -46,6 +50,9 @@ const JUMP = 6;
 /** A ride is framed whole up to this height and half this across (metres); a larger one is framed as if it were this. */
 export const RIDE_MOST = 14;
 const AIM_RATE = 0.6;
+/** A ride's look point, as a share of its height over its base (C12: at its middle, 0.5, a sailor sat at the bottom
+ *  edge of the frame under the mast). */
+const RIDE_AIM = 0.42;
 
 export type Subject = {
   kind: SubjectKind;
@@ -73,6 +80,8 @@ export type Subject = {
   path: Float64Array;
   /** True on the update that found the subject somewhere else entirely. */
   jumped: boolean;
+  /** A Soul aboard a ride, framed for the rider (`SubjectIn.rider`). */
+  rider?: { down: number };
 };
 
 /** Where a member is `s` seconds from now (its future, held at the last sample; before now, where it is). */
@@ -192,9 +201,11 @@ export class SubjectModel {
       const k = i * 3, d = (i - last) * STEP;
       path[k] = path[last * 3] + ex * d; path[k + 1] = path[last * 3 + 1] + ey * d; path[k + 2] = path[last * 3 + 2] + ez * d;
     }
-    // the ground height eases (a step, a kerb): the camera rides on it
+    // the ground height eases (a step, a kerb): the camera rides on it. A ride's does not: it is where its course has
+    // it (under a balloon climbing at 6 m/s the eased height, and the camera on it, hung 2 m low until the climb ended,
+    // level with the basket's rail, and then caught up)
     const gy = path[1];
-    this.ground = this.ground === null ? gy : this.ground + (gy - this.ground) * (1 - Math.exp(-dt / 0.35));
+    this.ground = this.ground === null || ride ? gy : this.ground + (gy - this.ground) * (1 - Math.exp(-dt / 0.35));
 
     // a ride's front is its line of travel over the ground, kept while it only rises or waits (its riders' facing is theirs)
     if (ride) { if (speed > MOVING_ON) { this.front = Math.atan2(vz, vx); this.hasFront = true; } else if (!this.hasFront) this.front = 0; }
@@ -211,14 +222,14 @@ export class SubjectModel {
     }
     if (ride) {
       radius = Math.min(radius, RIDE_MOST / 2); shell = Math.min(shell, RIDE_MOST / 2 + 0.3);
-      const goal = 0.5 * height;
+      const goal = RIDE_AIM * height;
       if (this.aim === null) this.aim = this.seen && !this.wasRide ? Math.min(goal, 0.62 * 1.75) : goal;
       this.aim += Math.max(-AIM_RATE * dt, Math.min(AIM_RATE * dt, goal - this.aim));
     } else this.aim = null;
     this.wasRide = ride; this.seen = true;
     return {
       kind: input.kind, id: lead.id, centre: [cx, this.ground, cz], radius, height, ...(this.aim !== null ? { aim: this.aim } : {}), shell, front: this.front,
-      speed, vel: [vx, vz], moving: this.moving, known, path, jumped,
+      speed, vel: [vx, vz], moving: this.moving, known, path, jumped, ...(input.rider ? { rider: input.rider } : {}),
     };
   }
 }
