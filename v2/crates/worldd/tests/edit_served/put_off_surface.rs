@@ -1,71 +1,30 @@
-//! #5547 diagnostic: a Soul not in the crew walks into where the frame's west column goes while the frame is set in.
+//! #5547 diagnostic: walks whose goal is off the walkable surface (inside the frame stand's box).
 use super::*;
 
-fn slot_at(c: &StandCrew, name: &str) -> Vec3 {
-    let (copy, _) = served_copy(&c.w);
-    let t = copy.tree();
-    let bay = t.handle(c.bay.unwrap()).unwrap();
-    sim::ground::scene::slot_points(t, bay, t.handle(c.g).unwrap())
-        .unwrap()
-        .into_iter()
-        .find(|(n, _)| *n == c.slots[name])
-        .unwrap()
-        .1
-}
-
-fn race(tag: &str, from: i64, short: i64) {
-    let mut c = stand_crew_in(tag, 3, Some((60, -24)));
+#[test]
+fn probe_walks_into_the_stand() {
+    let mut c = stand_crew_in("p5547w", 3, Some((60, -24)));
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
-    let ua = slot_at(&c, "upright_a");
     let g = c.g;
-    for to in [
-        v3(f0.x, 0, f0.z - FRAME_OUT),
-        v3(ua.x + FRAME_FROM, 0, ua.z - FRAME_OUT),
-        v3(ua.x + FRAME_FROM, 0, ua.z - short),
-    ] {
-        let (end, _) = c.led(to, span);
-        println!("RACE {from} {short}: walk to {to:?}: {} {}", end.kind, end.reason);
-    }
-    still(&c.w, c.w.souls[1]);
-    c.hands[2].walk_to(g, v3(ua.x - 450_000, 0, ua.z + from));
+    // Soul 3, alone, to the stand's middle.
+    c.hands[2].walk_to(g, v3(48 * M, 0, -24 * M));
     let got = socket_end(&mut c.hands[2].s);
-    println!("RACE {from} {short}: Soul 3 in the bay: {} {}", got.kind, got.reason);
-    let p = BTreeMap::from([
-        (1, c.bay.unwrap().to_value()),
-        (2, Value::Uint(c.slots["upright_a"])),
-    ]);
-    let crew = c.crew;
-    c.hands[0].send("part:put", crew, p);
-    c.hands[2].walk_to(g, v3(ua.x - 450_000, 0, ua.z));
-    let put = socket_end(&mut c.hands[0].s);
-    let walk = socket_end(&mut c.hands[2].s);
-    let third = body_at(&c.w, body_of(&c.w, c.w.souls[2]));
-    println!(
-        "RACE {from} {short}: put {} {} [{}]; walk {} {} [{}]; Soul 3 at {third:?}; frame in {:?}",
-        put.kind,
-        put.reason,
-        put.detail,
-        walk.kind,
-        walk.reason,
-        walk.detail,
-        where_is(&c.w, c.fa)
+    println!("PROBE lone walk into the stand: {} {} [{}]", got.kind, got.reason, got.detail);
+    // The crew walk to a point inside the stand, the load's heading east.
+    let (end, _) = c.led(v3(48 * M + 300_000, 0, -24 * M), span);
+    println!("PROBE crew walk into the stand: {} {} [{}]", end.kind, end.reason, end.detail);
+    // The crew walk with a way point inside the stand (`--via`).
+    let to = v3(f0.x + 2 * M, 0, f0.z - M);
+    let mut p = heading_walk(to, v3(to.x - span, 0, to.z));
+    p.insert(
+        replica::walk::P_VIA,
+        Value::Array(vec![Value::Map(BTreeMap::from([
+            (1, int(48 * M)),
+            (2, int(-24 * M)),
+        ]))]),
     );
-}
-
-#[test]
-fn race_put_a() {
-    race("r5547a", 1_200_000, 500_000);
-}
-#[test]
-fn race_put_b() {
-    race("r5547b", 2_000_000, 500_000);
-}
-#[test]
-fn race_put_c() {
-    race("r5547c", 3_000_000, 500_000);
-}
-#[test]
-fn race_put_d() {
-    race("r5547d", 2_000_000, 0);
+    c.hands[0].send("eden:walk", g, p);
+    let end = socket_end(&mut c.hands[0].s);
+    println!("PROBE crew walk via the stand: {} {} [{}]", end.kind, end.reason, end.detail);
 }
