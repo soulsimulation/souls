@@ -1089,18 +1089,7 @@ pub fn stands_in_but(
     but: &[Id],
 ) -> Result<Option<Id>, String> {
     let g = tree.handle(ground).ok_or("no such ground")?;
-    let th = tree.handle(to.node).ok_or("no such frame")?;
-    let ph = tree.handle(part).ok_or("no such part")?;
-    let at = match to.slot {
-        Some(sl) => slot_point(tree, th, sl).ok_or("a slot its parent does not have")?,
-        None => Vec3::ZERO,
-    };
-    let x = xform_to(tree, th, g)?.then(Xform {
-        pos: at.plus(place).map_err(|e| format!("{e:?}"))?,
-        rot: turn,
-    })?;
-    let mut boxes = Vec::new();
-    solids_of(tree, ph, &x, &mut boxes)?;
+    let boxes = site_boxes(tree, g, part, to, place, turn)?;
     let mut stack = vec![g];
     while let Some(h) = stack.pop() {
         let n = tree.node(h).ok_or("a node that is gone")?;
@@ -1116,17 +1105,64 @@ pub fn stands_in_but(
         let Ok(w) = xform_to(tree, h, g) else {
             continue;
         };
-        let p = w.pos;
-        let hit = boxes.iter().any(|s| {
-            s.y1 > p.y + BODY_LOW * 1000
-                && s.y0 < p.y + BODY_HIGH * 1000
-                && within(&s.ring, [p.x, p.z], radius * 1000)
-        });
-        if hit {
+        if body_in(&boxes, w.pos, radius) {
             return Ok(Some(n.id()));
         }
     }
     Ok(None)
+}
+
+/// Whether a body whose feet are at `at` (in the frame of `ground`) would stand where `part` would be with the pose
+/// `place`, `turn` in the frame `to`, as [`stands_in`] judges one that stands there now (#5528: where a crew's own
+/// carrier would stand when its part is seated).
+#[allow(clippy::too_many_arguments)]
+pub fn stands_in_at(
+    tree: &Tree,
+    ground: Id,
+    part: Id,
+    to: Frame,
+    place: Vec3,
+    turn: Quat,
+    radius: i64,
+    at: Vec3,
+) -> Result<bool, String> {
+    let g = tree.handle(ground).ok_or("no such ground")?;
+    let boxes = site_boxes(tree, g, part, to, place, turn)?;
+    Ok(body_in(&boxes, at, radius))
+}
+
+/// The boxes of `part` with the pose `place`, `turn` in the frame `to`, in the frame of the ground `g`.
+fn site_boxes(
+    tree: &Tree,
+    g: Handle,
+    part: Id,
+    to: Frame,
+    place: Vec3,
+    turn: Quat,
+) -> Result<Vec<Solid>, String> {
+    let th = tree.handle(to.node).ok_or("no such frame")?;
+    let ph = tree.handle(part).ok_or("no such part")?;
+    let at = match to.slot {
+        Some(sl) => slot_point(tree, th, sl).ok_or("a slot its parent does not have")?,
+        None => Vec3::ZERO,
+    };
+    let x = xform_to(tree, th, g)?.then(Xform {
+        pos: at.plus(place).map_err(|e| format!("{e:?}"))?,
+        rot: turn,
+    })?;
+    let mut boxes = Vec::new();
+    solids_of(tree, ph, &x, &mut boxes)?;
+    Ok(boxes)
+}
+
+/// Whether a body of `radius` mm whose feet are at `p` meets one of `boxes`: its centre within `radius` of a box whose
+/// height span meets the body's ([`BODY_LOW`] to [`BODY_HIGH`] above its feet).
+fn body_in(boxes: &[Solid], p: Vec3, radius: i64) -> bool {
+    boxes.iter().any(|s| {
+        s.y1 > p.y + BODY_LOW * 1000
+            && s.y0 < p.y + BODY_HIGH * 1000
+            && within(&s.ring, [p.x, p.z], radius * 1000)
+    })
 }
 
 /// The doorway rows (N1's `F_DOORWAYS`, at each link's owning end) of every doorway link at `ends`, in `frame`.

@@ -2383,6 +2383,9 @@ mod teardown;
 #[path = "edit_served/rest.rs"]
 mod rest;
 
+#[path = "edit_served/put_holders.rs"]
+mod put_holders;
+
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
@@ -5865,12 +5868,20 @@ struct StandCrew {
     crew: Id,
     fb: Id,
     bb: Id,
+    /// #5528: a rack bay placed with the stand, and the yard's slot numbers by name.
+    bay: Option<Id>,
+    slots: BTreeMap<String, u64>,
 }
 
 fn stand_crew(tag: &str) -> StandCrew {
+    stand_crew_in(tag, 2, None)
+}
+
+/// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
+fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew {
     let d = scratch(tag);
-    let (facts, _) = yard_world(&d);
-    let w = seed_entries(&d, &facts, 2, (52, -20), Some(&d.join("entries")));
+    let (facts, slots) = yard_world(&d);
+    let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
@@ -5920,6 +5931,29 @@ fn stand_crew(tag: &str) -> StandCrew {
     });
     let fa = creator_edit(upright(&w, &rules, Some((stand, 1)), 0, 0));
     creator_edit(upright(&w, &rules, Some((stand, 2)), 0, 0));
+    let bay = bay_at.map(|(x, z)| {
+        let kind = rules
+            .kinds
+            .keys()
+            .find(|k| k.starts_with("mars:rack_bay@"))
+            .unwrap();
+        creator_edit(Op::Place {
+            name: 1,
+            kind: Name::new(kind).unwrap(),
+            parent: Ref::Node(g),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(x * M, 0, z * M),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: g,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        })
+    });
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let (front, back) = frame_ends(where_is(&w, fa).2);
@@ -5952,6 +5986,8 @@ fn stand_crew(tag: &str) -> StandCrew {
         crew,
         fb,
         bb,
+        bay,
+        slots,
         hands,
         _s: s,
         w,
