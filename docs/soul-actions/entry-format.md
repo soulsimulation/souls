@@ -190,9 +190,11 @@ is held (a frame taken standing) is lifted 0.15 m, not carried at the 1.05 m of 
 its front and its back at its edge on the line they stand on (a rack frame's posts, a timber bent's), its hands 0.9 m
 and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 1200, 0]` mm in its own frame, 1.05 m and
 1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
-`hold_crew` 2), each holder holds its own post from the frame's outer side (away from its bay's other upright, else its
-back), both hands on the post's outward face: `[±571.5, 1050, ±38]` and `[±571.5, 1350, ±38]` mm; the world walks each
-round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip
+`hold_crew` 2), each holder holds its own end of the part, in its own plane, as it is held when carried standing (End
+goal E209, [#5460](https://github.com/soulsimulation/souls/issues/5460)): both hands on that end's outer edge,
+`[±609.5, 1050, 0]` and `[±609.5, 1350, 0]` mm for the rack frame; the world walks each round that end to stand 0.35 m
+beyond it, in the part's plane, facing it. So a frame two bays share is held from beside its ends, and no holder
+stands where a part joining its faces goes. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip
 for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
 load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
@@ -448,6 +450,11 @@ with a body on it, in a standing place it gives or on a floor it holds, is not t
 [#5415](https://github.com/soulsimulation/souls/issues/5415#issuecomment-7249327304)). An assembly is one thing made from
 a plan, a kind whose slots are its places. Three keys say how its parts join; the support rule reads all three (E201,
 above), from the world's entries by name. What an empty place waits on (`F_WAITS`) is judged with its plan's joins.
+A put into a place, and a creator's place into one, makes every joint the plan lists between that place and a filled
+one, whichever of the two lists it (E209), so the finished assembly is joined the same whatever order it is filled in;
+joins named by hand (`--joins`) stay as named. The world writes an assembly's facts, `F_WAITS` and the filled places
+whose standing parts are braced now (`F_BRACED`, field 150), in the same part as each change to what fills it, right
+after a creator's edit that places it or changes what fills it, and at its start.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on

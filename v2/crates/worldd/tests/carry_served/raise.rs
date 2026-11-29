@@ -358,9 +358,8 @@ async fn raise_and_lower(tag: &str, restart: bool) {
     let g = grips_said(&dir, carry);
     assert!(g.contains(&("souls:raise".to_owned(), 2)), "{g:?}");
     assert_eq!(g.last(), Some(&("souls:held".to_owned(), 2)), "{g:?}");
-    // #5067 item 2: each holder's two hands on its own post's outward face, 1.05 m and 1.35 m above the frame's foot
-    // (on the ground), from the frame's outer side (standing on its own, its back): where a standing body holds it
-    // upright, out of the space between frames, not at the foot or overhead.
+    // #5067 item 2, E209: each holder's two hands on its own end of the frame, in its plane, 1.05 m and 1.35 m above
+    // the frame's foot (on the ground): where a standing body holds it upright, not at the foot or overhead.
     let held = effects(&dir)
         .iter()
         .flat_map(|e| e.events.iter().flatten())
@@ -371,20 +370,20 @@ async fn raise_and_lower(tag: &str, restart: bool) {
         .expect("the held word");
     let posts: Vec<i64> = held.holds.iter().map(|h| h.hands[0].x).collect();
     println!("held: {:?}", held.holds);
-    let post = spec.half_width - spec.half_thick;
+    // E209: each at its end, in the frame's own plane.
     assert!(
-        posts[0] == -posts[1] && posts[0].abs() == post,
-        "one on each post: {posts:?}"
+        posts[0] == -posts[1] && posts[0].abs() == spec.half_width,
+        "one on each end: {posts:?}"
     );
     for h in &held.holds {
         assert_eq!([h.hands[0].y, h.hands[1].y], grips::HOLD_HANDS, "{h:?}");
         assert_eq!(
             (h.hands[0].x, h.hands[0].z),
-            (h.hands[1].x, -spec.half_thick),
-            "its back: {h:?}"
+            (h.hands[1].x, 0),
+            "in its plane: {h:?}"
         );
     }
-    // Each holder walks round to behind its post, 0.35 m off the frame's back (`grips::stance`). The lowering waits for
+    // Each holder walks round to beside its end, 0.35 m beyond it (`grips::stance`). The lowering waits for
     // the world to have each one at its stance (within 30 mm, where the world counts it arrived): while the world
     // still carries the lifter there the lowering is refused `raise.way-blocked`, a load race on a busy runner.
     let end = Instant::now() + Duration::from_secs(20);
@@ -394,17 +393,17 @@ async fn raise_and_lower(tag: &str, restart: bool) {
             .holds
             .iter()
             .map(|h| {
-                let st = dir_of(stands.orientation, grips::stance(h, Vec3::ZERO).0);
+                let st = dir_of(stands.orientation, grips::stance(h).0);
                 let p = Vec3::new(stands.position.x + st.x, 0, stands.position.z + st.z);
                 let f = feet[&h.body];
                 (i128::from(f.x - p.x).pow(2) + i128::from(f.z - p.z).pow(2)).isqrt()
             })
             .collect();
         if offs.iter().all(|o| *o <= 30_000) {
-            println!("the holders stand behind its posts, {offs:?} µm off");
+            println!("the holders stand beside its ends, {offs:?} µm off");
             break;
         }
-        assert!(Instant::now() < end, "behind its posts: {offs:?} µm off");
+        assert!(Instant::now() < end, "beside its ends: {offs:?} µm off");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     // And their walks there are over (a holder still walking to its stance has no way to walk the lowering yet, and a
