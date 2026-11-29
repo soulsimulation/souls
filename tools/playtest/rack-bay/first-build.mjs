@@ -59,7 +59,7 @@ const BEAM_FROM = '0.76';
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
 /** The wide camera (both bays, the piles and the crews, from the south-east) and the closer one on bay 1 from the
  *  north-east, the stair beyond it, for stills; the old page's eye and at, metres. */
-export const CAMERAS = { wide: ['12,6.5,20', '0,1.2,10'], close: ['6,3.6,5.5', '-0.5,1.4,9'] };
+export const CAMERAS = { wide: ['10.5,5.5,18', '0,1.3,10'], close: ['6,3.6,5.5', '-0.5,1.4,9'] };
 /** E305.2: what the driver had to know from outside `look`, `next` and `try` (each answer's own words). */
 export const OUTSIDE = [
   'where the creator lays each part (beams 2.4 and 3 m outside the row level with their places, 2x4s 4.7 m east, the flight 0.8 m west and 2.4 m south of its place): the plan names places, not piles',
@@ -71,10 +71,10 @@ export const OUTSIDE = [
   'a 2x4\'s first put is refused with where it would be fed from: the driver reads x and z out of the refusal\'s words and walks the crew there',
   'the sheets are placed by the creator under their places only once the 2x4s are in (lying there earlier they stand in the beam crews\' way)',
   'the flight is carried 0.8 m west of its place before its put',
-  'a step the world refuses for a moment (walk.stopped-short, spot-none-free, part.out-of-reach, edit.body-stale, part.held, part.not-held) is asked again; a grip whose walk ended short (`away_m`) is asked again',
+  'a walk refused walk.no-ground-there goes to the nearest point the refusal names (the words, not a field); a step the world refuses for a moment (walk.stopped-short, spot-none-free, part.out-of-reach, edit.body-stale, part.held, part.not-held) is asked again; a grip whose walk ended short (`away_m`) is asked again',
 ];
 /** Refusals the driver asks again, as a Soul's own agent does, a few seconds later. */
-const AGAIN = /^(walk\.stopped-short|spot-none-free|part\.out-of-reach|part\.grip-out-of-reach|edit\.body-stale|part\.held|part\.not-held|edit\.stale)$/;
+const AGAIN = /^(walk\.stopped-short|walk\.no-ground-there|spot-none-free|part\.out-of-reach|part\.grip-out-of-reach|edit\.body-stale|part\.held|part\.not-held|edit\.stale)$/;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const xz = ([x, z]) => `${(ROW[0] + x).toFixed(3)},${(ROW[1] + z).toFixed(3)}`;
@@ -102,8 +102,12 @@ function driver(seats, out, log) {
       log(`${at.toFixed(1)}s ${who}: ${words.join(' ')} -> ${a.ok ? 'ok' : `REFUSED ${a.code} ${String(a.detail ?? '').slice(0, 200)}`}`);
       if (a.ok && !(words[1] === 'grip' && a.away_m > 0.05)) return a;
       if (k >= 8 || (!a.ok && !AGAIN.test(a.code ?? ''))) throw Object.assign(new Error(`${who}: ${words.join(' ')} refused ${a.code}`), { answer: a });
+      // a walk to a point with no ground (beside a lying frame's end) goes to the nearest point its refusal names
+      const near = a.code === 'walk.no-ground-there' && /nearest point to stand on: x=(-?\d+) z=(-?\d+) mm/.exec(String(a.detail ?? ''));
+      if (near) words = [words[0], `${(Number(near[1]) / 1000).toFixed(3)},${(Number(near[2]) / 1000).toFixed(3)}`, ...words.slice(2)];
+      else if (a.code === 'walk.no-ground-there') throw Object.assign(new Error(`${who}: ${words.join(' ')} refused ${a.code}`), { answer: a });
       out.again.push({ at, who, words, code: a.code ?? `away_m ${a.away_m}` });
-      await sleep(2000);
+      await sleep(near ? 0 : 2000);
     }
   };
   const all = (...steps) => Promise.all(steps.map((s) => step(...s)));
@@ -130,7 +134,7 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
     await all([lift, 'carry', 'grip', frame, 'top'], [foot, 'carry', 'grip', frame, 'foot']);
     const c = await crew(lift, foot);
     await step(lift, 'part', 'raise', c, frame, row, name);
-    for (let i = 0; i < 120; i++) { const o = await seats[lift].cli('object', frame); if (String(o.in ?? '').startsWith(row)) break; await sleep(500); }
+    for (let i = 0; i < 120; i++) { const o = await seats[lift].cli('object', frame); if (/deck row|deck_row/.test(JSON.stringify(o.in ?? ''))) break; await sleep(500); }
     await sleep(1500); await mark(`${name}-raised-and-held`);
     return () => all([lift, 'carry', 'leave', c], [foot, 'carry', 'leave', c]);
   };
