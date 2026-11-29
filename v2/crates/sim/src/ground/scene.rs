@@ -97,7 +97,9 @@ pub struct Scene {
     pub doorways: Vec<Doorway>,
     pub waters: Vec<Water>,
     /// The outlines of the open ground's other named places (a square, a park): open ground, which they only widen
-    /// the extent of, so an empty square is cut as well as one with things on it.
+    /// the extent of, so an empty square is cut as well as one with things on it. The open ground's own scene
+    /// ([`Scene::of`]) adds the box its terrain's tiles cover (#5582): a world with nothing on its ground yet (the
+    /// empty template) has ground to be born and walk on.
     pub areas: Vec<Vec<Xz>>,
     /// The open ground's terrain (N1b), on the open ground, or under a floor's thing that stands on it: what a
     /// footprint, a doorway or a step to the ground is measured from (#3227).
@@ -1555,6 +1557,12 @@ impl Scene {
                 for &c in tree.children(h).ok_or("the ground")? {
                     let part = Scene::of_child(tree, h, c, s.terrain.as_ref())?;
                     s.add(part);
+                }
+                // The terrain's tiles widen the squares cut, as a named place does (#5582): its far edges are not on
+                // it, so a tile edge on a square's edge adds no square past it.
+                if let Some([x0, z0, x1, z1]) = Terrain::extent(tree, id)? {
+                    let (x1, z1) = (x1 - 1, z1 - 1);
+                    s.areas.push(vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
                 }
                 doorways_at(tree, &[h], h, &mut s)?;
             }
