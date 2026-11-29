@@ -6786,7 +6786,11 @@ fn raise_beside_a_walking_crew(busy: bool) {
     );
     assert_eq!((again, slot_again), (parent, slot), "still in upright_a");
     assert!(apart_mm(pos_again, pos) <= 1, "not moved: {pos_again:?}");
-    assert_eq!(grips_of(crew), held, "still held by its crew, the same holds");
+    assert_eq!(
+        grips_of(crew),
+        held,
+        "still held by its crew, the same holds"
+    );
     drop(s);
 }
 

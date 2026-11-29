@@ -412,7 +412,12 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         "nothing let go at the restart: {:?}",
         broke(&dir)
     );
-    assert_eq!(broke(&dir).len(), broken, "no carry broke off: {:?}", broke(&dir));
+    assert_eq!(
+        broke(&dir).len(),
+        broken,
+        "no carry broke off: {:?}",
+        broke(&dir)
+    );
     assert_eq!(field(&dir, carry), Some(lifted.clone()), "the same holds");
     let now = stood(&dir);
     for b in &bodies[..2] {
@@ -424,7 +429,10 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         .into_iter()
         .filter(|(t, _)| *t > t0)
         .collect();
-    let first = after.first().expect("the carry steps on after the restart").1;
+    let first = after
+        .first()
+        .expect("the carry steps on after the restart")
+        .1;
     let off = (i128::from(first.position.x - last.position.x).pow(2)
         + i128::from(first.position.y - last.position.y).pow(2)
         + i128::from(first.position.z - last.position.z).pow(2))
@@ -433,7 +441,10 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         "after the restart: {} samples, the first {off} µm from the last before",
         after.len()
     );
-    assert!(off <= 10_000, "the node goes on from where it was: {off} µm");
+    assert!(
+        off <= 10_000,
+        "the node goes on from where it was: {off} µm"
+    );
     // Its next steps are the crew's: the front walks it 4 m on, and it is set down. New connections send past every
     // sequence their Souls sent before (#5496: an old sequence gets its old answer).
     let (url, tokens) = gateway(&socket2, &ids).await;
@@ -460,7 +471,12 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         (on.position.x - last.position.x) / 1000
     );
     assert!(on.position.x - last.position.x >= 3 * M, "carried on east");
-    assert_eq!(broke(&dir).len(), broken, "still carried: {:?}", broke(&dir));
+    assert_eq!(
+        broke(&dir).len(),
+        broken,
+        "still carried: {:?}",
+        broke(&dir)
+    );
     crew[0]
         .act("carry:set-down", carry, BTreeMap::new())
         .await
@@ -470,7 +486,11 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
     })
     .await;
     assert_eq!(down.holds, lifted.holds, "the same holds let go");
-    assert_eq!(broke(&dir).len(), broken, "set down by the crew, not broken off");
+    assert_eq!(
+        broke(&dir).len(),
+        broken,
+        "set down by the crew, not broken off"
+    );
     // #5496: the crew formed before the restart takes the beam again, at fresh sequences: written, not only answered.
     crew[0]
         .act("part:take", carry, BTreeMap::from([(1, beam.to_value())]))
