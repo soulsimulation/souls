@@ -5800,13 +5800,15 @@ impl Clock {
         }
         // The front's walk stops where it is, ended by why its carry broke off.
         let mut stopped = Vec::new();
-        for (_, walk, why) in over {
+        for (_, walk, why, said) in over {
             if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
-                stopped.push((walk, why));
+                stopped.push((walk, why, said));
             }
         }
-        for (walk, why) in stopped {
-            self.settle(walk, Err(why.to_owned()), now);
+        // #5441: a carriers-apart stop names who drifted and how far.
+        for (walk, why, said) in stopped {
+            let said = said.map(|detail| Refusal { name: why, detail });
+            self.settle_with(walk, Err(why.to_owned()), said.as_ref(), now);
         }
     }
 

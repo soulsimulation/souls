@@ -5844,6 +5844,148 @@ fn a_crew_takes_a_frame_off_a_live_placed_stand_and_seats_it_in_a_live_placed_ba
     );
 }
 
+/// #5441 E311.5 (the strangers' stop, PR #5494): a crew of two takes a frame from its stand, the front east of it and
+/// the back west of it, past the stand's end. The front's crew walk goes straight east, along the frame's line: the
+/// back's way to its place runs through the stand (1.42 m long, 0.3 m high), so it is held against the stand's west
+/// face while the front walks on, and 1 m over its span the carry breaks off `souls:carriers-apart`. The refusal names
+/// the back, how far apart they stand, and the fixed outlines beside it. The served tests step a crew out of the
+/// frame's plane first ([`frame_legs`]).
+#[test]
+fn e311_a_crew_walk_straight_through_its_frames_stand_breaks_off_at_the_back() {
+    let d = scratch("e311st");
+    let (facts, _) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 2, (52, -20), Some(&d.join("entries")));
+    let (creator_id, creator_actor) = creator(0xa8);
+    static_creator(&w, creator_id);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let mut world = connect_socket(&socket);
+    world
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let (mut edits, mut planned) = (0, 0);
+    let mut creator_edit = |op: Op| loop {
+        edits += 1;
+        let bytes = edit_intent(&w, creator_actor, edits, planned, op.clone());
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            assert_eq!(got.kind, 1, "placed: {got:?}");
+            return got.names[&1];
+        }
+    };
+    let g = w.ground;
+    let stand_kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with("mars:frame_stand@"))
+        .unwrap();
+    let stand = creator_edit(Op::Place {
+        name: 1,
+        kind: Name::new(stand_kind).unwrap(),
+        parent: Ref::Node(g),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(48 * M, 0, -24 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: g,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    });
+    let fa = creator_edit(upright(&w, &rules, Some((stand, 1)), 0, 0));
+    creator_edit(upright(&w, &rules, Some((stand, 2)), 0, 0));
+
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let (front, back) = frame_ends(where_is(&w, fa).2);
+    hands[0].walk_to(g, front);
+    hands[1].walk_to(g, back);
+    let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
+    assert_eq!((x.kind, y.kind), (1, 1), "to frame A's edges: {x:?} {y:?}");
+    let (fb, bb) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
+    let got = hands[0].act(
+        "activity:offer",
+        g,
+        BTreeMap::from([
+            (1, pinned_activity(&w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![bb.to_value()])),
+        ]),
+    );
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let crew = created_by(&w, &got.entries, "mars:carry_activity@");
+    let got = hands[1].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "accepted: {got:?}");
+    let got = hands[0].act("part:take", crew, BTreeMap::from([(1, fa.to_value())]));
+    assert_eq!(got.kind, 1, "taken: {got:?}");
+    assert_eq!(where_is(&w, fa).0, Some(crew), "frame A rides its crew");
+    still(&w, w.souls[1]);
+
+    // The front's crew walk, 6 m straight east along the frame's line, the load's heading east.
+    let mark = logged(&w).len();
+    let (f0, b0) = (body_at(&w, fb), body_at(&w, bb));
+    let to = v3(f0.x + 6 * M, 0, f0.z);
+    hands[0].send(
+        "eden:walk",
+        g,
+        heading_walk(to, v3(to.x - (f0.x - b0.x), 0, to.z)),
+    );
+    let end = socket_end(&mut hands[0].s);
+    println!("the front's crew walk east: {end:?}");
+    // Both carriers' places, each tick from the walk's start: the back held at the stand, the front walking on.
+    let (mut fx, mut bx) = (vec![f0.x], vec![b0.x]);
+    for p in &logged(&w)[mark..] {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                let at = pose.position;
+                if b == fb || b == bb {
+                    println!(
+                        "tick {:?}: {} x={} z={}",
+                        p.effects.first().map(|e| e.envelope.at),
+                        if b == fb { "front" } else { "back" },
+                        at.x,
+                        at.z
+                    );
+                }
+                match b {
+                    b if b == fb => fx.push(at.x),
+                    b if b == bb => bx.push(at.x),
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert_eq!(
+        (end.kind, end.reason.as_str()),
+        (2, "souls:carriers-apart"),
+        "{end:?}"
+    );
+    let (walked, held) = (
+        fx.iter().max().unwrap() - f0.x,
+        bx.iter().max().unwrap() - b0.x,
+    );
+    println!("the front walked {walked} µm east, the back {held} µm");
+    assert!(
+        walked > 900_000 && held < 100_000,
+        "front {walked} µm, back {held} µm"
+    );
+    let who = replica::world_model::show(bb);
+    assert!(
+        end.detail.starts_with(&who) && !end.detail.ends_with("within 0.4 m of it: 0"),
+        "the refusal names the back ({who}) and the stand beside it: {}",
+        end.detail
+    );
+}
+
 /// #5067 (raise into a slot): a creator places a rack bay and a rack frame lying with its foot 80 mm from the bay's
 /// `upright_a`, its length outward. Raised with no slot named it would stand on the ground; raised into `upright_a` it
 /// stands, slides the 80 mm into the slot a sample a tick, and is seated there, held by both: its holders' hands on its
@@ -10993,15 +11135,21 @@ fn e311_dump_log() {
     let hit = parts
         .iter()
         .position(|p| {
-            p.effects.iter().flat_map(|e| e.events.iter().flatten()).any(|ev| {
-                ev.fields
-                    .values()
-                    .any(|v| matches!(v, Value::Text(t) if t.as_str() == "souls:carriers-apart"))
-            })
+            p.effects
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|ev| {
+                    ev.fields.values().any(
+                        |v| matches!(v, Value::Text(t) if t.as_str() == "souls:carriers-apart"),
+                    )
+                })
         })
         .expect("a carriers-apart");
     for p in &parts[hit.saturating_sub(before)..(hit + 10).min(parts.len())] {
-        let at = p.effects.first().map(|e| (e.envelope.sequence, e.envelope.at));
+        let at = p
+            .effects
+            .first()
+            .map(|e| (e.envelope.sequence, e.envelope.at));
         println!("PART {at:?}");
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, st) in rows.iter().filter_map(worldd::bodies::read_row) {
@@ -11019,9 +11167,21 @@ fn e311_dump_log() {
                 for c in cs {
                     if let Change::Motion(h) = &c.change {
                         let q = h.pose.position;
-                        println!("  MOTION {} x={} z={} y={}", h.node.counter(), q.x, q.z, q.y);
+                        println!(
+                            "  MOTION {} x={} z={} y={}",
+                            h.node.counter(),
+                            q.x,
+                            q.z,
+                            q.y
+                        );
                     } else {
-                        println!("  CHANGE {}", format!("{:?}", c.change).chars().take(300).collect::<String>());
+                        println!(
+                            "  CHANGE {}",
+                            format!("{:?}", c.change)
+                                .chars()
+                                .take(300)
+                                .collect::<String>()
+                        );
                     }
                 }
             }
@@ -11030,7 +11190,10 @@ fn e311_dump_log() {
                     "  EVENT seq={} {} {}",
                     e.envelope.sequence,
                     ev.name.as_str(),
-                    format!("{:?}", ev.fields).chars().take(600).collect::<String>()
+                    format!("{:?}", ev.fields)
+                        .chars()
+                        .take(600)
+                        .collect::<String>()
                 );
             }
         }

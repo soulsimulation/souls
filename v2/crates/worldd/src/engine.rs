@@ -277,6 +277,8 @@ pub struct Engine {
     led: BTreeMap<Id, Led>,
     /// Why each led carry broke off (its load set down by the world), until [`Engine::led_over`] reads it.
     broke: BTreeMap<Id, &'static str>,
+    /// What each carry that broke off `souls:carriers-apart` says of it (#5441, [`apart_said`]), for its front's walk.
+    broke_said: BTreeMap<Id, String>,
     /// Why and when each crew's carry last broke off, its part set down (#5067): a put by a crew that holds nothing
     /// says so, never a bare `part.not-held`.
     set_down_why: BTreeMap<Id, (&'static str, Micros)>,
@@ -944,6 +946,7 @@ impl Engine {
             entries: Json::Null,
             led: BTreeMap::new(),
             broke: BTreeMap::new(),
+            broke_said: BTreeMap::new(),
             set_down_why: BTreeMap::new(),
             stances: BTreeSet::new(),
             stance_face: BTreeMap::new(),
@@ -2544,6 +2547,7 @@ impl Engine {
                     }
                 };
                 // A carrier with no body (retired, or gone from the world) has left (0.135 A2's review).
+                let (fb, kb) = (f, k);
                 let (Ok((_, f)), Ok((_, k))) = (stands(c, f), stands(c, k)) else {
                     gone.push(*activity);
                     continue;
@@ -2563,6 +2567,11 @@ impl Engine {
                 // drifted from its place.
                 if carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some() {
                     apart.push(*activity);
+                    // #5441: the refusal names who drifted, how far, and whether something fixed stands beside it.
+                    let lead = self.led.get(activity).map(|l| l.front);
+                    let g = self.fixed.get(&carry.ground).map(|(_, _, g)| g);
+                    let said = apart_said(carry, [(fb, f), (kb, k)], &sides, lead, g);
+                    self.broke_said.insert(*activity, said);
                 } else {
                     step.push((*activity, f, k));
                 }
@@ -5017,7 +5026,7 @@ impl Engine {
     /// The led carries that are over (set down, put, or broken off) since the last call, forgotten here: for each that
     /// broke off, its front's body, its walk and why (`souls:partner-left`, `souls:carriers-apart`,
     /// `souls:carry-blocked`), so the whole group stops with that one reason.
-    pub fn led_over(&mut self) -> Vec<(Id, Id, &'static str)> {
+    pub fn led_over(&mut self) -> Vec<(Id, Id, &'static str, Option<String>)> {
         // A carry on its way down (#5067) is over for its front: its walk stops now, not when the load rests.
         let over: Vec<Id> = self
             .led
@@ -5031,10 +5040,11 @@ impl Engine {
                 continue;
             };
             if let Some(why) = self.broke.remove(&a) {
-                out.push((led.front, led.walk, why));
+                out.push((led.front, led.walk, why, self.broke_said.remove(&a)));
             }
         }
         self.broke.retain(|a, _| self.led.contains_key(a));
+        self.broke_said.retain(|a, _| self.led.contains_key(a));
         out
     }
 
@@ -5047,6 +5057,35 @@ impl Engine {
     pub fn start_waits(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.waits)
     }
+}
+
+/// What a carry that broke off `souls:carriers-apart` says (#5441): the carrier off its place (a side drifted from its
+/// place at the lift, else the end that does not lead), how far, and whether a fixed outline a walker meets stands
+/// within 0.4 m of it (`fixed`, the walkers' geometry the carry's steps were last checked against).
+fn apart_said(
+    carry: &Carry,
+    [(fb, f), (kb, k)]: [(Id, Vec3); 2],
+    sides: &BTreeMap<Id, Vec3>,
+    lead: Option<Id>,
+    fixed: Option<&Fixed>,
+) -> String {
+    let (who, at, how) = match carry.side_apart(f, k, sides) {
+        Some(s) => (s, sides[&s], "drifted over 1 m from its place".to_owned()),
+        None if lead == Some(kb) => (fb, f, format!("is {} µm from the other end", apart(f, k))),
+        None => (kb, k, format!("is {} µm from the other end", apart(f, k))),
+    };
+    let r = 400_000;
+    let near = fixed.map_or(0, |g| {
+        g.within([at.x - r, at.z - r, at.x + r, at.z + r]).len()
+    });
+    format!(
+        "{} at x={} z={} µm {how}, {} at the lift (1 m either way is kept); fixed outlines a walker meets \
+         within 0.4 m of it: {near}",
+        show(who),
+        at.x,
+        at.z,
+        carry.span
+    )
 }
 
 /// The entry that sets ride `thing`'s fields `ends` back (N14, a trip's end): those that hold another value; none when
