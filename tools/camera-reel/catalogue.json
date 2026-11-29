@@ -614,7 +614,7 @@
    "camera": {"mode": "follow", "subject": "a"},
    "shape": "portrait",
    "light": "night",
-   "length_s": 40,
+   "length_s": 50,
    "space": "mixed",
    "provokes": ["wall-pass", "cropped-head"],
    "why": "Into the 3.2 by 3.2 m bedroom wing of house 1 and yoga there, at night.",
@@ -1342,11 +1342,11 @@
    "camera": {"mode": "follow", "subject": "a"},
    "shape": "landscape",
    "light": "day",
-   "length_s": 60,
+   "length_s": 58,
    "space": "mixed",
    "provokes": ["wall-pass", "forced-climb", "cropped-head"],
-   "why": "In at the village tower house's door (eden-tower-house-door-1 at 69.0, 22.4), up its spiral stair three flights (four floors of 2.8 m) to the top room's lamp, 6 s there, then down and out again. The tower is 5 by 5 m: every view from outside is blocked. 60 s, as the climb and the way down need it.",
-   "things": {"top": {"name": "top-lamp", "in": "eden-tower-house"}},
+   "why": "In at the village tower house's door (eden-tower-house-door-1 at 69.0, 22.4), up its spiral stair two flights (to the third of four floors, 5.6 m up) to the lamp of Room 2, 6 s there, then down and out again. The tower is 5 by 5 m: every view from outside is blocked. 58 s, as the stair is climbed at about 0.32 m of height a second each way; the top room (three flights) would need over 70 s.",
+   "things": {"top": {"name": "room-2-lamp", "in": "eden-tower-house"}},
    "setup": [
     {"who": "a", "cmd": ["act", "walk:69,26", "gait=run", "--wait"]}
    ],
@@ -1365,10 +1365,10 @@
    "camera": {"mode": "follow", "subject": "a"},
    "shape": "portrait",
    "light": "day",
-   "length_s": 40,
+   "length_s": 50,
    "space": "mixed",
    "provokes": ["wall-pass", "forced-climb", "cropped-head"],
-   "why": "In at the Wooden Garden House's door (eden-house-3-door-1 at 32.2, 25.1), up its inside stair one flight (two floors of 2.8 m) to the lamp of the second upstairs bedroom, 6 s there, then down and out again. No building in this world has more than two floors.",
+   "why": "In at the Wooden Garden House's door (eden-house-3-door-1 at 32.2, 25.1), up its inside stair one flight (two floors of 2.8 m) to the lamp of the second upstairs bedroom, 6 s there, then down and out again. No building in this world has more than two floors. 50 s, as the way back from the far bedroom to the door needs it.",
    "things": {"room": {"name": "bedroom-2-lamp", "in": "eden-house-3"}},
    "setup": [
     {"who": "a", "cmd": ["act", "walk:32.2,21", "gait=run", "--wait"]}
