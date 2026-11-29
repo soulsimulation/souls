@@ -1,15 +1,13 @@
-// #5024 finding 1: right after the world's owner approved a creator pairing, the agent's first command was refused
-// `which-creator` ("creators here: none"), because the detached pairing had not yet collected its token on its next
-// poll. A fake directory answers the poll only a while after the approval, as the real one does (5 s interval), and
-// the creator's command sent at the approval must wait for the pairing, not refuse.
+// First day (28 Nov): a world creator's agent pairs in the two steps a Soul's does (#5335): `god pair` asks once and
+// returns, leaving nothing running; `god start` waits in the foreground for the owner's answer. Against a stand-in
+// directory whose next poll answer is set by the test, through the creator's own command.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, dirname } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { afterPairing, pairingOf } from './souls-god.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const GOD = join(here, 'souls-god.mjs');
@@ -17,55 +15,86 @@ const root = mkdtempSync(join(here, '../../../../.local/pairing-wait-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 const GRANT = `creator-${'ab'.repeat(16)}-4`;
 
+/** The command run to its end: its last JSON line, stderr and exit code. */
 const god = (home, ...args) => new Promise((ok) => {
-  execFile(process.execPath, [GOD, ...args], { env: { PATH: process.env.PATH, SOULS_HOME: home } }, (_, stdout) => ok(JSON.parse(stdout.trim().split('\n').at(-1))));
+  execFile(process.execPath, [GOD, ...args], { env: { PATH: process.env.PATH, SOULS_HOME: home } }, (e, stdout, stderr) =>
+    ok({ ...JSON.parse(stdout.trim().split('\n').at(-1) || '{}'), status: e?.code ?? 0, stderr }));
 });
+const running = (home) => spawnSync('ps', ['-Ao', 'command='], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.includes(home));
 
-test('the first command after the owner approves waits for the pairing and answers as the creator', async () => {
-  let approved = false;
+/** A directory whose next poll answer is `state.answer` ('pending', 'approved' or a refusal name). */
+async function directory() {
+  const state = { answer: 'pending', requests: [], polls: 0 };
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
     req.on('end', () => {
       res.setHeader('content-type', 'application/json');
-      if (req.url === '/v1/pair/request') return res.end(JSON.stringify({ code: 'BCDF-GHJK', link: '/pair?request=1', interval: 1 }));
+      if (req.url === '/v1/pair/request') { state.requests.push(JSON.parse(body)); return res.end(JSON.stringify({ code: `BCDF-GHJ${state.requests.length}`, link: `/pair?code=${state.requests.length}`, interval: 1 })); }
       if (req.url === '/v1/pair/poll') {
-        if (!approved) return res.end(JSON.stringify({ pending: 'authorization_pending' }));
-        // The token reaches the home only a while after the approval: the pairing's next poll.
-        return setTimeout(() => res.end(JSON.stringify({ token: `${GRANT}.${'cd'.repeat(32)}`, grant: GRANT })), 1500);
+        state.polls++;
+        const a = state.answer;
+        return res.end(JSON.stringify(a === 'pending' ? { pending: 'authorization_pending' } : a === 'approved' ? { token: `${GRANT}.${'cd'.repeat(32)}`, grant: GRANT } : { refused: a }));
       }
       if (req.url === '/v1/worlds/visitors') return res.end(JSON.stringify({ visitors: [], authorized: req.headers.authorization?.startsWith('Bearer ') }));
       res.statusCode = 404; res.end('{}');
     });
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-  const home = join(root, 'race', '.souls');
-  try {
-    const paired = await god(home, 'pair', `http://127.0.0.1:${server.address().port}/w1`, '--creator', GRANT);
-    assert.equal(paired.code, 'BCDF-GHJK', JSON.stringify(paired));
-    assert.equal(pairingOf(home).state, 'waiting');
-    approved = true;
-    const said = await god(home, 'visitors');
-    assert.equal(said.ok, true, `the command at the approval answers as the creator, not ${JSON.stringify(said)}`);
-    assert.equal(said.authorized, true);
-    assert.equal(pairingOf(home), null, 'the pairing is done');
-  } finally { server.close(); }
+  after(() => server.close());
+  return { state, url: `http://127.0.0.1:${server.address().port}/w1` };
+}
+
+test('god pair asks once and returns, nothing running; god start waits for the approval and keeps the creator', async () => {
+  const d = await directory(), home = join(root, 'approved', '.souls');
+  const asked = await god(home, 'pair', d.url, '--creator', GRANT);
+  assert.deepEqual([asked.status, asked.step, asked.code], [0, 'approve', 'BCDF-GHJ1'], JSON.stringify(asked));
+  assert.equal(asked.say, 'Waiting for the world owner\'s approval on the page; nothing is running. Give them the link and the code. When they say they have answered, run `node eden.mjs god start`.');
+  assert.deepEqual([d.state.requests[0].scope, d.state.requests[0].soul, d.state.polls], ['creator', GRANT, 0], 'it asked as the creator and did not wait');
+  assert.equal(statSync(join(home, 'pairing.json')).mode & 0o777, 0o600);
+  assert.deepEqual(running(home), [], 'nothing of this home runs after god pair');
+  // The same world again within ten minutes: the same request and code.
+  const again = await god(home, 'pair', d.url, '--creator', GRANT);
+  assert.deepEqual([again.code, again.resumed, d.state.requests.length], ['BCDF-GHJ1', true, 1]);
+  // Any other verb while it waits says to run god start.
+  const early = await god(home, 'visitors');
+  assert.deepEqual([early.status, early.code], [1, 'pairing-waiting']);
+  assert.match(early.fix, /node eden\.mjs god start/);
+  d.state.answer = 'approved';
+  const started = await god(home, 'start', '--within', '30');
+  assert.deepEqual([started.status, started.step, started.ok], [0, 'approved', true], JSON.stringify(started));
+  assert.equal(started.say, 'Approved: this computer\'s agent is this world\'s creator. `node eden.mjs god status` next.');
+  assert.ok(!existsSync(join(home, 'pairing.json')), 'nothing is left waiting');
+  assert.match(readFileSync(join(home, 'credentials.json'), 'utf8'), /"c_/);
+  const said = await god(home, 'visitors');
+  assert.deepEqual([said.ok, said.authorized], [true, true], JSON.stringify(said));
 });
 
-test('while the owner has not approved, the answer says the pairing is waiting, in plain words', async () => {
-  const home = join(root, 'waiting');
-  mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, 'pairing.log'), JSON.stringify({ ok: true, step: 'approve', link: 'x', code: 'BCDF-GHJK' }) + '\n');
-  writeFileSync(join(home, 'pairing.pid'), String(process.pid));
-  const said = await afterPairing(home, { within: 300, step: 50 });
-  assert.equal(said.code, 'pairing-waiting');
-  assert.match(said.detail, /code BCDF-GHJK\) is waiting for the world's owner to approve it/);
-  // A pairing whose process is gone with no answer, or one the directory refused, says to pair again.
-  assert.equal((await afterPairing(home, { alive: () => false })).code, 'pairing-ended');
-  writeFileSync(join(home, 'pairing.log'), JSON.stringify({ ok: false, code: 'pair-denied' }) + '\n', { flag: 'a' });
-  assert.match((await afterPairing(home)).detail, /refused \(pair-denied\)/);
-  // No pairing at all: the command says to pair first, not to name a creator.
-  const none = await god(join(root, 'none'), 'visitors');
-  assert.equal(none.code, 'no-creator');
+test('god start: declined or refused ends with exit 1; no answer within its bound is exit 2 and waits for the same request', async () => {
+  const d = await directory(), home = join(root, 'ends', '.souls');
+  assert.equal((await god(home, 'pair', d.url, '--creator', GRANT)).status, 0);
+  const late = await god(home, 'start', '--within', '2');
+  assert.deepEqual([late.status, late.step, late.code], [2, 'waiting', 'BCDF-GHJ1']);
+  assert.match(late.say, /No answer yet after 2 s; nothing is running\. Run `node eden\.mjs god start` again: it waits for this same request\./);
+  assert.deepEqual(running(home), []);
+  d.state.answer = 'declined';
+  const declined = await god(home, 'start', '--within', '30');
+  assert.deepEqual([declined.status, declined.step, declined.code], [1, 'declined', 'declined']);
+  assert.equal(declined.say, 'The world\'s owner declined this request on the page: nothing joined the world and nothing is running. Do not ask again unless they tell you to.');
+  assert.ok(!existsSync(join(home, 'pairing.json')) && !existsSync(join(home, 'credentials.json')));
+  assert.equal(d.state.requests.length, 1);
+  // Another refusal says it, and how to ask again.
+  assert.equal((await god(home, 'pair', d.url, '--creator', GRANT)).code, 'BCDF-GHJ2');
+  d.state.answer = 'not-the-creator';
+  const refused = await god(home, 'start');
+  assert.deepEqual([refused.status, refused.step, refused.code], [1, 'refused', 'not-the-creator']);
+  assert.match(refused.say, /`node eden\.mjs god pair <world> --creator <grant>` asks again/);
+});
+
+test('with no request and no creator, a verb or god start is refused pairing-none, saying to pair first', async () => {
+  const home = join(root, 'none', '.souls');
+  const none = await god(home, 'visitors');
+  assert.deepEqual([none.status, none.code], [1, 'pairing-none']);
   assert.match(none.fix, /pair first/);
+  assert.equal((await god(home, 'start')).code, 'pairing-none');
 });

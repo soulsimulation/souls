@@ -202,6 +202,7 @@ import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/t
 import { GO_MOST_MS, NEAR_WORDS, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
 import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
+import { assemblyLook, holderLines } from '../together/assembly.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
@@ -1323,6 +1324,9 @@ function toJoinOf(rows, metres) {
     // seated beam leaves its crew on the ground), so nothing is left for it
     const done = doneCrew(rows, busy, poses);
     if (done) return [`${done.name ?? 'the structure'} (${done.id}) has the slot your crew (${busy.id}) was bringing a part to filled; the crew holds nothing now: let go: \`carry leave ${busy.id}\``];
+    // E303: a standing part the world states braced or not (F_BRACED): that fact, not the left-and-right guess below
+    const held = holderLines(rows, busy, { slotOf: (id) => poses.get(id)?.slot ?? null, kinds, mine, metres: (id) => (rows.get(id) ? metres(rows.get(id)) : undefined) });
+    if (held) return held;
     if (names.length && bears(part)) return [`${site.name ?? 'the structure'} (${site.id}): ${part.name ?? 'the part'} your crew holds is seated and rests on what it joins, so nobody needs to hold it: let go: \`carry leave ${busy.id}\``];
     const sides = new Set([...rows.values()].filter((r) => r.parent === site?.id && poses.get(r.id)?.slot != null && bears(r))
       .map((r) => Math.sign(entry(site).slots[names[poses.get(r.id).slot - 1]]?.at_mm?.[0] ?? 0)).filter(Boolean));
@@ -2082,7 +2086,11 @@ async function answer(req, conn = null) {
         beatLateMs: Math.max(beatLate.worst, beatLate.last),
       };
     }
-    case 'look': return closing({ ok: true }, (rows, changes) => {
+    case 'look': if (req.this !== undefined) { // E303: `look <assembly id>`, every place of it
+      const age = await ageAfter(), rows = rowsOf(copy), row = rows.get(String(req.this)), kinds = heldKinds(), poses = posesOf(copy);
+      const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
+      return closing(card ? { ok: true, ...card } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
+    } return closing({ ok: true }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
       const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
       delete b.changed; // the answer's own closes it

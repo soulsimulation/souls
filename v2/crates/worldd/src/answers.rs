@@ -3341,6 +3341,10 @@ impl Clock {
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.parts.push(c.part);
+                    // E209: an undo or redo changes what fills an assembly as an edit does.
+                    if let Some(e) = self.engine.as_mut() {
+                        e.edited();
+                    }
                     if weather {
                         self.weather_back(now);
                     }
@@ -3489,6 +3493,10 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.parts.push(c.part);
+                    // E209: the assemblies' facts, written again at the next tick where the edit changed them.
+                    if let Some(e) = self.engine.as_mut() {
+                        e.edited();
+                    }
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }

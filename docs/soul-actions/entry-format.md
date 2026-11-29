@@ -190,9 +190,11 @@ is held (a frame taken standing) is lifted 0.15 m, not carried by its grips at 1
 its front and its back at its edge on the line they stand on (a rack frame's posts, a timber bent's), its hands 0.9 m
 and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 1200, 0]` mm in its own frame, 1.05 m and
 1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
-`hold_crew` 2), each holder holds its own post from the frame's outer side (away from its bay's other upright, else its
-back), both hands on the post's outward face: `[±571.5, 1050, ±38]` and `[±571.5, 1350, ±38]` mm; the world walks each
-round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried with its end grips 1.05 m above its carriers' feet, where a standing body holds a load (E210): its middle that much less how far those grips are above it as it is held (a generator or a pallet, gripped at its skid, 1.54 m and 1.525 m; a beam, a sheet, a 2x4 or a frame laid flat 1.05 m), never with its lowest side under 50 mm; a load whose top would then be above 2.1 m (a stair flight, gripped at its foot) is carried with its middle at 1.05 m. A part taken where its origin is (a beam taken by `part take`, its origin its
+`hold_crew` 2), each holder holds its own end of the part, in its own plane, as it is held when carried standing (End
+goal E209, [#5460](https://github.com/soulsimulation/souls/issues/5460)): both hands on that end's outer edge,
+`[±609.5, 1050, 0]` and `[±609.5, 1350, 0]` mm for the rack frame; the world walks each round that end to stand 0.35 m
+beyond it, in the part's plane, facing it. So a frame two bays share is held from beside its ends, and no holder
+stands where a part joining its faces goes. A load is carried with its end grips 1.05 m above its carriers' feet, where a standing body holds a load (E210): its middle that much less how far those grips are above it as it is held (a generator or a pallet, gripped at its skid, 1.54 m and 1.525 m; a beam, a sheet, a 2x4 or a frame laid flat 1.05 m), never with its lowest side under 50 mm; a load whose top would then be above 2.1 m (a stair flight, gripped at its foot) is carried with its middle at 1.05 m. A part taken where its origin is (a beam taken by `part take`, its origin its
 underside) is carried that much higher, as before. An end carrier stands 0.35 m beyond its end grip
 for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
@@ -211,10 +213,18 @@ standing reach above its feet. No carrier is exempt, at any step:
 - **Lift** (`carry:lift`): the same check against the same holds, refused `carry-grip-out-of-reach`, naming the grip and
   ending `; next: stand at (x, z) mm` the same way.
 - **Put** (`part:put`): refused `part.grip-out-of-reach` before anyone moves when any carrier is out of reach where the
-  set-in track starts. A carrier who stepped away walks back to its grip and the crew puts again. On the track each
+  set-in track starts. A carrier who stepped away walks back to its grip and the crew puts again. A carrier only off
+  its place in the crew (the front half the span ahead of the load's middle, the back half behind, a side where it
+  stood at the take), and within reach from that place, is walked from where it stands to its place as the part is
+  set in. The crew's own carriers never count as standing where the part goes: one that would stand there (within
+  the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too,
+  and one whose place is there as well, or that cannot walk there, refuses the put `site.occupied`
+  by name with its place and `next: carry to …, then part put …`. Any other body there refuses it `site.occupied`,
+  `next: part put … when it has stepped out`; one that cannot walk to its place refuses `part.grip-out-of-reach`, saying
+  why, with the same `next`. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's
   own line at its pace, over ground it can stand on, so it is where its hold is all the way. A set-in that moves the
-  part less than 50 mm on the plan moves nobody. Beyond that a side carrier walks with the part where the straight way
+  part less than 50 mm on the plan moves nobody but those walked to their places. Beyond that a side carrier walks with the part where the straight way
   beside it is ground it can stand on, else it stands; the front and the back stand while they reach their holds at
   both ends of the track, else they walk with it. A carrier who can neither stand within reach nor walk beside the part
   refuses the put by the same name before anyone moves. While the set-in runs, a carrier who moves out of reach stops
@@ -449,6 +459,11 @@ with a body on it, in a standing place it gives or on a floor it holds, is not t
 [#5415](https://github.com/soulsimulation/souls/issues/5415#issuecomment-7249327304)). An assembly is one thing made from
 a plan, a kind whose slots are its places. Three keys say how its parts join; the support rule reads all three (E201,
 above), from the world's entries by name. What an empty place waits on (`F_WAITS`) is judged with its plan's joins.
+A put into a place, and a creator's place into one, makes every joint the plan lists between that place and a filled
+one, whichever of the two lists it (E209), so the finished assembly is joined the same whatever order it is filled in;
+joins named by hand (`--joins`) stay as named. The world writes an assembly's facts, `F_WAITS` and the filled places
+whose standing parts are braced now (`F_BRACED`, field 150), in the same part as each change to what fills it, right
+after a creator's edit that places it or changes what fills it, and at its start.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on

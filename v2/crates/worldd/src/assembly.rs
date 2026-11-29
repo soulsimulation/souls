@@ -61,22 +61,28 @@
 //!     at both ends of the track (on a straight track a carrier who stands is farthest from its hold at one end or the
 //!     other), else they walk with it. A carrier who can neither stand within reach nor walk beside the part refuses
 //!     the put by name before anyone moves. No carrier is exempt: none is named as holding on a track while out of
-//!     reach. A seating refused at its track's end or its commit takes its walkers back with the part.
+//!     reach; one off its place in the crew but in reach from it is walked there by the world as the part is set in,
+//!     and one that would stand where the part goes is walked to its place (#5528). A seating refused at its track's end or its commit takes its walkers back with the part.
 //!   - **While a set-in runs**, a carrier who moves out of reach stops it by name: it goes back as a refused seating
 //!     does, to where it started, which every carrier could reach; there its carry goes on, or breaks off when its
 //!     carriers have gone (`crate::engine`).
 //!
-//! - **What a bay's empty slots wait on** (#5374, [`sim::structure::F_WAITS`]): written in the same part as each change
-//!   to its slots, a take, an unseat, a raise into or a lowering out of a slot, a seating ([`Assembly::waits_written`];
-//!   `crate::engine` adds it to a lone holder's lay-down and a retiring holder's set-down), its value computed again
-//!   at that part's commit from the world as it is then ([`waits_at_commit`]), so a part for the same bay committed
-//!   meanwhile never leaves it stale; and at the start for every bay whose field is absent or differs
-//!   ([`Assembly::start_waits`]), each bay's entry a part of its own. A creator's edit does not write it.
+//! - **An assembly's facts** (#5374, E209): what its empty places wait on ([`sim::structure::F_WAITS`]) and its braced
+//!   places ([`sim::structure::F_BRACED`]), one entry, written in the same part as each change to its places, a take,
+//!   an unseat, a raise into or a lowering out of a place, a seating ([`Assembly::waits_written`]; `crate::engine` adds
+//!   it to a lone holder's lay-down and a retiring holder's set-down), its value computed again at that part's commit
+//!   from the world as it is then ([`waits_at_commit`]), so a part for the same assembly committed meanwhile never
+//!   leaves it stale; and, for every assembly whose fields are absent or differ, at the start
+//!   ([`Assembly::start_waits`]) and right after a creator's edit ([`Assembly::facts`]), each assembly's entry a part
+//!   of its own.
+//! - **A put's joins** (E209, [`default_joins`]): every joint its plan lists between the place and a filled one,
+//!   whichever of the two lists it; joins named by hand (`--joins`) stay as named.
 //!
-//! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint, more than one bay.
+//! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint.
 
 use std::collections::BTreeMap;
 
+use crate::engine::metres;
 use replica::effects::{Actor, Cause, Effect, Header, Refusal};
 use replica::encode::Name;
 use replica::ids::{Id, Minter};
@@ -178,8 +184,8 @@ impl Ready {
                 Body::Transfer(TransferRec::Arrive { transfer, .. }) => kept.contains(transfer),
                 Body::Changes(cs) => cs.iter().all(|c| match &c.change {
                     Change::Link { ends, .. } => !ends.contains(&crew),
-                    // A bay's waits (#5374) change nothing walkers go round.
-                    Change::Set { field, .. } => *field != sim::structure::F_WAITS,
+                    // An assembly's facts (#5374, E209) change nothing walkers go round.
+                    Change::Set { field, .. } => !is_fact(*field),
                     _ => true,
                 }),
                 _ => true,
@@ -208,6 +214,7 @@ pub struct Setting {
     /// Between its carriers along the ground when the put was asked, µm: the carry's span when it starts again.
     pub span: i64,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
+    /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
     /// Its carriers who walk beside the part on the track, each from where it stood to where it stands at the end.
     pub walks: Vec<Walk>,
@@ -393,6 +400,19 @@ pub fn ways_turning(
                 speed: 0,
             });
         } else if let Err(r) = stands {
+            // #5528: one a few centimetres out of reach where the track ends (its walk ended that far off its mark)
+            // steps toward its hold, there, until it is [`STEP_MARGIN`] inside its reach, over ground it can walk.
+            if let Some(p) = step_in(c, (to, turn))
+                && walkable(c.body, c.feet, p)
+            {
+                walks.push(Walk {
+                    body: c.body,
+                    from: c.feet,
+                    to: p,
+                    speed: 0,
+                });
+                continue;
+            }
             return Err(refusal(
                 r.name,
                 format!(
@@ -407,58 +427,83 @@ pub fn ways_turning(
     Ok(walks)
 }
 
-/// The parts a part of kind `pk` put into bay `th`'s slot `k` joins by default, a Soul's `part:put` and a creator's
-/// place alike: the bay's seated parts (those `seated` keeps) of the kinds its own kind rests on (a rail its frames, a
-/// sheet its joists), none for a standing part; a resting part only those at its own level (#5067: the ones whose
-/// slots are highest at or under its own, a joist the two beams it lies on, not the two below them).
+/// The farthest a carrier steps toward its hold where a set-in ends, µm (#5528): a crew walk ends within 0.3 m of its
+/// goal; one farther off is refused as before.
+const STEP_IN: i64 = 300_000;
+/// How far inside its reach a carrier stepping toward its hold stops, µm (#5528): its step is no longer than it
+/// needs; the world carries it there exactly.
+const STEP_MARGIN: i64 = 10_000;
+
+/// Where carrier `c`, out of reach of its hold with the crew's node at `node`, stands [`STEP_MARGIN`] inside its reach
+/// on the straight way from its feet toward the hold on the plan (#5528); none when that is more than [`STEP_IN`] away
+/// or the hold is above its standing reach.
+fn step_in(c: &Carrier, node: (Vec3, Quat)) -> Option<Vec3> {
+    let g = node.1.rotate(c.grip).ok()?;
+    let at = Vec3::new(node.0.x + g.x, node.0.y + g.y, node.0.z + g.z);
+    if at.y - c.feet.y > c.reach {
+        return None;
+    }
+    let (dx, dz) = (c.feet.x - at.x, c.feet.z - at.z);
+    let off = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt()).ok()?;
+    let want = GRIP_REACH - STEP_MARGIN;
+    if off <= want || off - want > STEP_IN {
+        return None;
+    }
+    let p = Vec3::new(at.x + dx * want / off, c.feet.y, at.z + dz * want / off);
+    out_of_reach(&[Carrier { feet: p, ..*c }], node)
+        .is_ok()
+        .then_some(p)
+}
+
+/// The parts a part put into assembly `th`'s place `k` joins by default, a Soul's `part:put` and a creator's place
+/// alike (E209): every part filling a place its plan lists a join with `k`, whichever of the two lists it
+/// ([`Structure::plan_joins`]), that `seated` keeps. So the finished assembly is joined the same whatever order it is
+/// filled in: a beam joins the two frames its place names, a frame put after its beams joins them, a joist the two
+/// beams under it, a sheet the joists its place names. None for a place the plan lists no join with.
 pub fn default_joins(
     tree: &Tree,
     s: &Structure,
     th: replica::tree::Handle,
-    pk: &str,
     k: u64,
     seated: &dyn Fn(Id) -> bool,
 ) -> Vec<Id> {
-    if s.stands(pk) {
+    let Some(plan) = tree.node(th).map(|n| n.kind().clone()) else {
         return Vec::new();
-    }
-    let joins = tree
+    };
+    let at: BTreeMap<u64, Id> = tree
         .children(th)
         .unwrap_or(&[])
         .iter()
         .filter_map(|h| tree.node(*h))
-        .filter(|n| n.slot().is_some() && s.rests_on(pk, n.kind().as_str()) && seated(n.id()))
-        .map(|n| n.id())
-        .collect::<Vec<_>>();
-    match s.rests(pk) {
-        true => at_level(tree, th, k, joins),
-        false => joins,
+        .filter_map(|n| Some((n.slot()?, n.id())))
+        .collect();
+    s.plan_joins(plan.as_str(), k)
+        .into_iter()
+        .filter_map(|p| at.get(&p).copied())
+        .filter(|id| seated(*id))
+        .collect()
+}
+
+/// What a Soul's client sends after `part put` (or `carry to`) to put crew `activity`'s part in `to` again (#5528, a
+/// refusal's next step): `<crew> <bay> <slot>`, or `<crew> x,z` (m, `at` on the crew's ground) for a point.
+fn put_words(activity: Id, to: Frame, at: Vec3) -> String {
+    match to.slot {
+        Some(k) => format!("{} {} {k}", show(activity), show(to.node)),
+        None => format!("{} {},{}", show(activity), metres(at.x), metres(at.z)),
     }
 }
 
-/// Of `parts` seated in `bay` (node `th`), those at the level under its slot `k` (#5067): whose slot points are the
-/// highest at or under slot `k`'s (within 10 mm), in the bay's own frame. All of them when none is under it.
-fn at_level(tree: &Tree, th: replica::tree::Handle, k: u64, parts: Vec<Id>) -> Vec<Id> {
-    let y = |n: u64| sim::ground::scene::slot_point(tree, th, n).map(|p| p.y);
-    let Some(own) = y(k) else { return parts };
-    let height = |id: &Id| {
-        tree.handle(*id)
-            .and_then(|h| tree.node(h))
-            .and_then(|n| n.slot())
-            .and_then(y)
-    };
-    let under = parts
-        .iter()
-        .filter_map(height)
-        .filter(|h| *h <= own + 10_000)
-        .max();
-    match under {
-        Some(top) => parts
-            .into_iter()
-            .filter(|p| height(p).is_some_and(|h| (h - top).abs() <= 10_000))
-            .collect(),
-        None => parts,
+/// A put's refusal `r` with its next step (#5528): a body not of the crew standing where the part goes
+/// (`site.occupied`) is waited out, and the same put asked again.
+fn next_put(mut r: Refusal, activity: Id, target: &Target) -> Refusal {
+    if r.name == "site.occupied" && !r.detail.contains("next: ") {
+        r.detail = format!(
+            "{}; next: part put {} when it has stepped out",
+            r.detail,
+            put_words(activity, target.to, target.at)
+        );
     }
+    r
 }
 
 /// The words a put's `part.grip-out-of-reach` ends with, then `x=<mm> z=<mm> mm`, when the put would be admitted with
@@ -873,42 +918,73 @@ pub fn turned_into_slots(
     }
 }
 
-/// The change that sets bay `bay`'s [`sim::structure::F_WAITS`] to what its empty slots wait on as `tree` has it
-/// (#5374), each slot judged with the joins its plan lists ([`Structure::waits`]); None when the field holds that
-/// already or `bay` is no bay.
-pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<replica::effects::Change> {
-    let (set, held) = waits_change(tree, s, bay)?;
-    (!held).then_some(set)
+/// The changes that set assembly `bay`'s facts to what they are as `tree` has it (#5374, E209): what its empty places
+/// wait on ([`sim::structure::F_WAITS`], each judged with the joins its plan lists, [`Structure::waits`]) and its
+/// braced places ([`sim::structure::F_BRACED`], [`Structure::braced`]), those the fields do not hold already; empty
+/// when both hold them, None when `bay` is no assembly.
+pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<Vec<replica::effects::Change>> {
+    let (sets, held) = waits_change(tree, s, bay)?;
+    Some(
+        sets.into_iter()
+            .zip(held)
+            .filter(|(_, h)| !h)
+            .map(|(c, _)| c)
+            .collect(),
+    )
 }
 
-/// The change that sets bay `bay`'s [`sim::structure::F_WAITS`] as `tree` has it, and whether the field holds it
-/// already; None when `bay` is no bay.
-fn waits_change(tree: &Tree, s: &Structure, bay: Id) -> Option<(replica::effects::Change, bool)> {
+/// The changes that set assembly `bay`'s [`sim::structure::F_WAITS`] and [`sim::structure::F_BRACED`] as `tree` has
+/// it, in that order, and whether each field holds it already; None when `bay` is no assembly.
+fn waits_change(
+    tree: &Tree,
+    s: &Structure,
+    bay: Id,
+) -> Option<(Vec<replica::effects::Change>, [bool; 2])> {
     let th = tree.handle(bay)?;
-    let to = Structure::waits_value(&s.waits(tree, bay)?);
-    let held = tree.node(th)?.fields().get(&sim::structure::F_WAITS) == Some(&to);
-    let set = replica::effects::Change::Set {
-        node: bay,
-        field: sim::structure::F_WAITS,
-        to,
-        by: None,
-    };
-    Some((set, held))
+    let braced = replica::encode::Value::Array(
+        s.braced(tree, bay)?
+            .into_iter()
+            .map(replica::encode::Value::Uint)
+            .collect(),
+    );
+    let to = [
+        (
+            sim::structure::F_WAITS,
+            Structure::waits_value(&s.waits(tree, bay)?),
+        ),
+        (sim::structure::F_BRACED, braced),
+    ];
+    let fields = tree.node(th)?.fields();
+    let held = to.clone().map(|(f, v)| fields.get(&f) == Some(&v));
+    let sets = to
+        .into_iter()
+        .map(|(field, to)| replica::effects::Change::Set {
+            node: bay,
+            field,
+            to,
+            by: None,
+        })
+        .collect();
+    Some((sets, held))
 }
 
-/// The bay an entry sets the [`sim::structure::F_WAITS`] of, when that is all it does.
+/// Whether `field` is one of an assembly's facts the world writes after each change to its places (E209).
+fn is_fact(field: u64) -> bool {
+    field == sim::structure::F_WAITS || field == sim::structure::F_BRACED
+}
+
+/// The assembly an entry sets the facts of ([`is_fact`]), when that is all it does.
 fn waits_entry(e: &Effect) -> Option<Id> {
     use replica::effects::{Body, Change};
-    match &e.body {
-        Body::Changes(cs) => match cs.as_slice() {
-            [c] => match c.change {
-                Change::Set { node, field, .. } if field == sim::structure::F_WAITS => Some(node),
-                _ => None,
-            },
-            _ => None,
-        },
+    let Body::Changes(cs) = &e.body else {
+        return None;
+    };
+    let mut nodes = cs.iter().map(|c| match c.change {
+        Change::Set { node, field, .. } if is_fact(field) => Some(node),
         _ => None,
-    }
+    });
+    let first = nodes.next()??;
+    nodes.all(|n| n == Some(first)).then_some(first)
 }
 
 /// A crew's part (`effects`, [`Ready::effects`]) at its commit on `live` (#5374 review): each bay's
@@ -953,12 +1029,18 @@ pub fn waits_at_commit(
         }
     };
     for mut w in waits {
-        let Some((set, false)) = waits_entry(&w).and_then(|b| waits_change(after, s, b)) else {
-            continue;
+        let sets = match waits_entry(&w).and_then(|b| waits_set(after, s, b)) {
+            Some(sets) if !sets.is_empty() => sets,
+            _ => continue,
         };
-        if let replica::effects::Body::Changes(cs) = &mut w.body {
-            cs[0].change = set;
-        }
+        w.body = replica::effects::Body::Changes(
+            sets.into_iter()
+                .map(|change| replica::effects::ChangeRec {
+                    change,
+                    rest: replica::effects::Rest::new(),
+                })
+                .collect(),
+        );
         rest.push(w);
     }
     rest
@@ -1106,7 +1188,7 @@ impl Assembly {
     /// value is computed again at the part's commit ([`waits_at_commit`]), which leaves it out where the field holds it.
     /// Nothing for a node not a bay; a write refused is said and left out.
     pub fn waits_written(&self, tree: &mut Tree, now: Micros, bay: Option<Id>) -> Vec<Effect> {
-        let Some((bay, (set, _))) =
+        let Some((bay, (sets, _))) =
             bay.and_then(|b| Some((b, waits_change(tree, &self.seating.structure, b)?)))
         else {
             return Vec::new();
@@ -1118,10 +1200,14 @@ impl Assembly {
         else {
             return Vec::new();
         };
-        let body = replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
-            change: set,
-            rest: replica::effects::Rest::new(),
-        }]);
+        let body = replica::effects::Body::Changes(
+            sets.into_iter()
+                .map(|change| replica::effects::ChangeRec {
+                    change,
+                    rest: replica::effects::Rest::new(),
+                })
+                .collect(),
+        );
         let mut log = sim::slots::hands::Log::new(
             self.seating.header.clone(),
             self.seating.rules.clone(),
@@ -1136,13 +1222,23 @@ impl Assembly {
         }
     }
 
-    /// At the world's start (#5374): every bay whose [`sim::structure::F_WAITS`] is absent or not what its slots wait
-    /// on now, its entry as the world's own: a seeded or imported bay, or one a creator's edit changed before a restart.
-    /// Each is written in a part of its own (`crate::answers`), its value computed again there ([`waits_at_commit`]), so
-    /// a bay the rule refuses as it stands takes nothing else of the tick with it. Once; a restart with nothing changed
-    /// writes nothing.
+    /// At the world's start (#5374, E209): every assembly whose facts ([`sim::structure::F_WAITS`],
+    /// [`sim::structure::F_BRACED`]) are absent or not what they are now ([`Assembly::facts`]): a seeded or imported
+    /// one, or one a creator's edit changed before a restart. Once; a restart with nothing changed writes nothing.
     pub fn start_waits(&mut self, tree: &Tree, now: Micros) -> Vec<Effect> {
-        if std::mem::replace(&mut self.waits_started, true) || !self.any() {
+        if std::mem::replace(&mut self.waits_started, true) {
+            return Vec::new();
+        }
+        self.facts(tree, now)
+    }
+
+    /// Every assembly in `tree` whose facts ([`sim::structure::F_WAITS`], [`sim::structure::F_BRACED`]) are absent or
+    /// not what they are now, its entry as the world's own: at the start ([`Assembly::start_waits`]) and right after a
+    /// creator's edit (E209: one that placed an assembly or changed what fills one; the fields of the others hold
+    /// already). Each is written in a part of its own (`crate::answers`), its value computed again there
+    /// ([`waits_at_commit`]), so an assembly the rule refuses as it stands takes nothing else of the tick with it.
+    pub fn facts(&self, tree: &Tree, now: Micros) -> Vec<Effect> {
+        if !self.any() {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -1150,13 +1246,14 @@ impl Assembly {
         while let Some(h) = todo.pop() {
             let Some(n) = tree.node(h) else { continue };
             todo.extend(tree.children(h).unwrap_or(&[]).iter().copied());
-            if !self.seating.structure.is_bay(n.kind().as_str()) {
+            if !self.seating.structure.is_assembly(n.kind().as_str()) {
                 continue;
             }
-            let Some(set) = waits_set(tree, &self.seating.structure, n.id()) else {
-                continue;
+            let sets = match waits_set(tree, &self.seating.structure, n.id()) {
+                Some(sets) if !sets.is_empty() => sets,
+                _ => continue,
             };
-            match crate::carrier::entry(tree, n.id(), vec![set], now, Cause::World, Actor::World) {
+            match crate::carrier::entry(tree, n.id(), sets, now, Cause::World, Actor::World) {
                 Ok(e) => out.push(e),
                 Err(r) => eprintln!("worldd: {}'s waits are not written: {r}", show(n.id())),
             }
@@ -1562,9 +1659,11 @@ impl Assembly {
     /// part to `to`'s slot `slot` (or to `point` in `to`'s frame), joined to `joins` (by default, a bearing part to the
     /// bay's standing parts, a resting part to its bearing ones). `carriers`: everyone holding the part, each within
     /// reach of its hold where the set-in track starts, and to its end standing within reach or walking beside the part
-    /// ([`ways`], `walkable` as there), or the put is refused `part.grip-out-of-reach` (#5067). Refused before anyone
-    /// moves; else the set-in track is written on `tree`, the seating waits for its end ([`Assembly::due`]), and the
-    /// walks returned are the caller's to start.
+    /// ([`ways`], `walkable` as there), or the put is refused `part.grip-out-of-reach` (#5067). `places`: each
+    /// carrier's place from the crew's node, in its frame (µm), where one that would stand where the part goes, or
+    /// one off its place and out of reach, is walked to (#5528). Refused before anyone moves; else the set-in track is
+    /// written on `tree`, the seating waits for its end ([`Assembly::due`]), and the walks returned are the caller's to
+    /// start.
     #[allow(clippy::too_many_arguments)]
     pub fn put(
         &mut self,
@@ -1581,6 +1680,7 @@ impl Assembly {
         ground: Id,
         apart: i64,
         carriers: &[Carrier],
+        places: &[(Id, Vec3)],
         walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
         let part = *self
@@ -1672,18 +1772,48 @@ impl Assembly {
         };
         // #5067: every carrier is within reach of its hold where the set-in starts, and to its end stands within reach
         // or walks beside the part. One who can do neither is refused by name, never named as holding.
-        let holding = carriers.to_vec();
         let ends = match acts.members(activity) {
             Some([f, b, ..]) => [f.body, b.body],
             _ => return Err(refusal("crew.size", show(activity))),
         };
-        let mut walks = match ways_turning(carriers, ends, from.0, end.0, (from.1, end.1), walkable)
-        {
+        // #5528: a carrier's place on the crew's ground with the crew's node at `node` (`places`, as a crew walk keeps
+        // it), on the plan at its feet's height.
+        let spot = |c: &Carrier, (p, q): (Vec3, Quat)| -> R<Option<Vec3>> {
+            let Some((_, o)) = places.iter().find(|(b, _)| *b == c.body) else {
+                return Ok(None);
+            };
+            let o = q.rotate(*o).map_err(pose)?;
+            Ok(Some(Vec3::new(p.x + o.x, c.feet.y, p.z + o.z)))
+        };
+        let moved = |c: &Carrier, feet: Vec3| Carrier { feet, ..*c };
+        // #5528: one off its place (a crew walk ends within 0.3 m of its goal; one held up catches up behind it) and
+        // so out of reach where the set-in starts is judged at its place there, and walked from where it stands to its
+        // place at the track's end.
+        let mut judged = carriers.to_vec();
+        let mut off = Vec::new();
+        for j in &mut judged {
+            if out_of_reach(&[*j], from).is_ok() {
+                continue;
+            }
+            if let Some(s) = spot(j, from)?
+                && out_of_reach(&[moved(j, s)], from).is_ok()
+            {
+                off.push(*j);
+                j.feet = s;
+            }
+        }
+        // Those walked to their places are not asked to stand or to walk beside the part from where they stand.
+        let rest: Vec<Carrier> = carriers
+            .iter()
+            .filter(|c| !off.iter().any(|o| o.body == c.body))
+            .copied()
+            .collect();
+        let mut walks = match ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable) {
             Ok(w) => w,
             // #5067: refused, it says where the crew's node would be admitted from, nearest where it is: the same
             // admission (`ways`) with the whole crew there, so a client carries it there and asks again.
             Err(mut r) if r.name == "part.grip-out-of-reach" => {
-                if let Some(p) = admitted_from(carriers, ends, from, end, walkable) {
+                if let Some(p) = admitted_from(&judged, ends, from, end, walkable) {
                     r.detail = format!(
                         "{}; {ADMITTED_AT} x={} z={} mm",
                         r.detail,
@@ -1695,10 +1825,51 @@ impl Assembly {
             }
             Err(r) => return Err(r),
         };
+        for c in &off {
+            match spot(c, end)? {
+                Some(to)
+                    if out_of_reach(&[moved(c, to)], end).is_ok()
+                        && walkable(c.body, c.feet, to) =>
+                {
+                    walks.retain(|w| w.body != c.body);
+                    walks.push(Walk {
+                        body: c.body,
+                        from: c.feet,
+                        to,
+                        speed: 0,
+                    });
+                }
+                // It cannot walk to its place: refused by its reach where it stands, saying why and what next.
+                there => {
+                    let mut r = out_of_reach(&[*c], from)
+                        .err()
+                        .unwrap_or_else(|| refusal("part.grip-out-of-reach", show(c.body)));
+                    let why = match there {
+                        Some(p) => format!(
+                            "its place at the track's end, {},{} m, is {}",
+                            metres(p.x),
+                            metres(p.z),
+                            if out_of_reach(&[moved(c, p)], end).is_ok() {
+                                "not ground it can walk to"
+                            } else {
+                                "out of its reach"
+                            }
+                        ),
+                        None => "it has no place in the crew".to_owned(),
+                    };
+                    let again = put_words(activity, Frame { node: to, slot }, at);
+                    r.detail = format!(
+                        "{}; off its place: {why}; next: carry to {again}, then part put {again}",
+                        r.detail
+                    );
+                    return Err(r);
+                }
+            }
+        }
         // Joins named by the put are its own (`--joins`): never filtered. Else the default ([`default_joins`]).
         let joins = match (joins, slot) {
             (Some(j), _) => j,
-            (None, Some(k)) if bay => default_joins(tree, s, th, pk.as_str(), k, &|_| true),
+            (None, Some(k)) if bay => default_joins(tree, s, th, k, &|_| true),
             (None, _) => Vec::new(),
         };
         let mut joined = Vec::new();
@@ -1719,19 +1890,84 @@ impl Assembly {
             hold: bay && s.stands(pk.as_str()),
         };
         self.aim(tree, activity, ground)?;
-        // Those who will walk beside the part are not where they stand now when it is seated: left out here, counted
-        // when its track ends ([`Assembly::due`]).
-        let walking: Vec<Id> = walks.iter().map(|w| w.body).collect();
-        self.seating.check(
-            tree,
-            acts,
-            &mut mint.clone(),
-            activity,
-            part,
-            &target,
-            reach,
-            &walking,
-        )?;
+        // The crew's own carriers are not where they stand now when it is seated (#5067: those who walk beside it),
+        // nor counted as standing where it goes (#5528): left out here, each judged just below; everyone is counted
+        // again when its track ends ([`Assembly::due`]).
+        let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
+        self.seating
+            .check(
+                tree,
+                acts,
+                &mut mint.clone(),
+                activity,
+                part,
+                &target,
+                reach,
+                &walking,
+            )
+            .map_err(|r| next_put(r, activity, &target))?;
+        // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
+        // it goes. One that would end there is walked to its place beside the part (`places`, as a crew walk keeps
+        // it); one whose place is there too, or that cannot walk or reach from it, is refused by name, with its place.
+        // Judged with the room the walkers' ground keeps a body from a box (its radius and the margin), as the commit's
+        // BUILDSAFE judges whether the part buries it: one the site's body radius lets stand within that margin of
+        // the part is left on no walkable spot, and the seating would be refused `edit.would-bury` at its commit.
+        let inside = |at: Vec3| {
+            sim::ground::scene::stands_in_at(
+                tree,
+                ground,
+                part,
+                target.to,
+                place,
+                seat_turn,
+                sim::ground::HUMAN_RADIUS + sim::ground::MARGIN,
+                at,
+            )
+            .map_err(|e| refusal("seating.unread", e))
+        };
+        for c in carriers {
+            let stands = walks
+                .iter()
+                .find(|w| w.body == c.body)
+                .map_or(c.feet, |w| w.to);
+            if !inside(stands)? {
+                continue;
+            }
+            let there = spot(c, end)?;
+            let walked = |to: Vec3| -> R<bool> {
+                Ok(!inside(to)?
+                    && out_of_reach(&[moved(c, to)], end).is_ok()
+                    && walkable(c.body, c.feet, to))
+            };
+            match there {
+                Some(to) if walked(to)? => {
+                    walks.retain(|w| w.body != c.body);
+                    walks.push(Walk {
+                        body: c.body,
+                        from: c.feet,
+                        to,
+                        speed: 0,
+                    });
+                }
+                _ => {
+                    let its = there.map_or("none".to_owned(), |p| {
+                        format!("{},{} m", metres(p.x), metres(p.z))
+                    });
+                    let again = put_words(activity, target.to, target.at);
+                    return Err(refusal(
+                        "site.occupied",
+                        format!(
+                            "{} holds {} and would stand where it goes (at {},{} m; its place {its}); next: carry \
+                             to {again}, then part put {again}",
+                            show(c.body),
+                            show(part),
+                            metres(stands.x),
+                            metres(stands.z),
+                        ),
+                    ));
+                }
+            }
+        }
         // The seating as it would be committed, on a copy: the world's own rules refuse it now, not at the track's end.
         let mut copy = tree.frozen();
         self.seating.put(
@@ -1764,7 +2000,7 @@ impl Assembly {
                 t0: now,
                 end,
                 span: apart,
-                holding: holding.iter().map(|c| c.body).collect(),
+                holding: rest.iter().map(|c| c.body).collect(),
                 walks: walks.clone(),
             },
         );
@@ -1897,16 +2133,18 @@ impl Assembly {
             }
             // Checked again as the world is now: another crew may have filled the slot, or a Soul stepped in.
             let done = self.aim(tree, activity, s.ground).and_then(|()| {
-                self.seating.check(
-                    tree,
-                    acts,
-                    &mut mint.clone(),
-                    activity,
-                    s.part,
-                    &s.target,
-                    s.reach,
-                    &[],
-                )?;
+                self.seating
+                    .check(
+                        tree,
+                        acts,
+                        &mut mint.clone(),
+                        activity,
+                        s.part,
+                        &s.target,
+                        s.reach,
+                        &[],
+                    )
+                    .map_err(|r| next_put(r, activity, &s.target))?;
                 self.seating
                     .put(tree, acts, mint, s.due, activity, s.part, &s.target)
             });
@@ -2071,6 +2309,38 @@ mod tests {
     use super::*;
 
     /// #5067 item 3: a carrier whose grip a track would take beyond its reach, on the plan or above it, is named.
+    /// #5528 (six_beam under load): an end that would stand 7 mm out of reach where the set-in ends, with no ground
+    /// beside the part, steps toward its hold until it is 10 mm inside its reach; with no ground that way either, it is
+    /// refused by name as before.
+    #[test]
+    fn an_end_a_little_out_of_reach_at_the_tracks_end_steps_toward_its_hold() {
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let c = Carrier {
+            body: id(5),
+            feet: Vec3::ZERO,
+            reach: 2_060_000,
+            grip: Vec3::ZERO,
+        };
+        let (from, to) = (Vec3::new(600_000, 0, 0), Vec3::new(707_000, 0, 0));
+        let turns = (Quat::IDENTITY, Quat::IDENTITY);
+        // Beside the part is x = 107 mm; toward the hold, 17 mm.
+        let toward = |_: Id, _: Vec3, b: Vec3| b.x < 100_000;
+        let walks = ways_turning(&[c], [id(5), id(6)], from, to, turns, &toward).expect("admitted");
+        assert_eq!(
+            walks,
+            vec![Walk {
+                body: id(5),
+                from: Vec3::ZERO,
+                to: Vec3::new(17_000, 0, 0),
+                speed: 0
+            }]
+        );
+        let nowhere = |_: Id, _: Vec3, _: Vec3| false;
+        let r = ways_turning(&[c], [id(5), id(6)], from, to, turns, &nowhere).expect_err("refused");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert!(r.detail.contains("707 mm"), "{}", r.detail);
+    }
+
     #[test]
     fn a_carrier_out_of_reach_of_its_grip_is_named() {
         let body = Id::new(replica::ids::Scope([1; 16]), 5).expect("an id");

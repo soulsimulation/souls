@@ -411,6 +411,7 @@ export function requestOf(argv) {
     if (look.refused) return look;
     return { req: { op: 'look-set', params: look.params }, soul: opts.soul, wait: true };
   }
+  if (op === 'look' && rest[0] !== undefined) req.this = rest[0]; // E303: `look <assembly id>`
   if (op === 'converse') {
     const words = rest.filter((w) => w !== '--private');
     const [does = 'list', who, ...said] = words;
