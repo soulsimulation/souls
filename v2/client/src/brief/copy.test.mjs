@@ -176,3 +176,17 @@ test('#5374, #5412, E303: a bay\'s waits and braced places and a crew\'s goal an
   assert.ok(!('waits' in JSON.parse(JSON.stringify(b))) && !('goal' in JSON.parse(JSON.stringify(c))), 'never printed');
   assert.ok(!('load' in JSON.parse(JSON.stringify(c))) && !('braced' in JSON.parse(JSON.stringify(b))), 'never printed');
 });
+
+// E305: an assembly's F_WAITS (147) maps each empty place's number to the places it waits on; on a plan of 21 or more
+// places (`mars:deck_row_2`) its place 21's row is a list of numbers under key 21, which is not a words reference
+// (`{21: [scope, counter]}`). Taken as one, the copy's sync threw and every Soul in the world was left unconnected.
+test('a field keyed by place numbers, place 21 among them, is not a words reference: the sync takes it', () => {
+  const held = new Map(), put = (m) => { const raw = encode(m), h = hashOf(raw); held.set(h, raw); return { raw, h }; };
+  const waits = new Map([[20, [10, 11]], [21, [10, 12, 13]]]);
+  const row = put(new Map([[1, [scope, 7]], [2, 'mars:deck_row_2@1220ab'], [3, [scope, 1]], [5, new Map([[1, 1]])], [6, new Map([[147, waits], [30, new Map([[21, [scope, 44]]])]])], [10, []]]));
+  const room = put(new Map([[1, [scope, 1]], [2, 'eden:place'], [10, [Buffer.from(row.h, 'hex')]]]));
+  const copy = { roots: () => JSON.stringify({ 0: room.h }), record: (h) => held.get(h) };
+  const frame = encode(new Map([[22, [row.raw]], [27, [[[scope, 44], Buffer.from('deck row')]]]]));
+  assert.doesNotThrow(() => takeRecords(copy, frame, encode(new Map([[22, [Buffer.from(row.h, 'hex')]]]))));
+  assert.equal(rowsOf(copy).get('73636f7065-7').name, 'deck row', 'its own words still name it');
+});
