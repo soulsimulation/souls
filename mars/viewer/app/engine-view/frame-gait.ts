@@ -251,8 +251,9 @@ export function framePose(ctx: FrameCtx, p: V3, yaw: number, hands: V3[] = []): 
       weight: 1,
     };
   }
-  // onto a beam end: the clip's legs take over as the body steps off the frame
-  return { ...ladder, feet: w < 0.5 ? ladder.feet : null, hands: w < 0.7 ? ladder.hands : [null, null] };
+  // onto a beam end or a floor: the clip takes over as the body steps off the frame, blended over the step (E205: it
+  // switched in one picture at half the step)
+  return { ...ladder, weight: Math.min(ladder.weight, 1 - w) };
 }
 
 function stancePose(s: Stance, turned: number | null = null): FramePose {

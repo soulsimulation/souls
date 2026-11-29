@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { frameCtx, framePose } from '../../../../mars/viewer/app/engine-view/frame-gait.ts';
+import { frameCtx, framePose, ladderOn } from '../../../../mars/viewer/app/engine-view/frame-gait.ts';
 import { wayRows } from './source/source.ts';
-import { chunkOf, ladderAt, laddersOf, TICK_US, type Body, type WorldSample } from './takes.ts';
+import { chunkOf, ladderAt, laddersOf, TICK_US, TURN_RATE, type Body, type WorldSample } from './takes.ts';
 
 const FROM = 2000;
 const t0 = FROM * TICK_US;
@@ -88,6 +88,42 @@ test('a body whose place is off the ladder\'s line is not drawn climbing: the dr
     const e = sampleTake(take, k * take.dt).entities.off;
     assert.ok(!e.activity?.startsWith('climb'), `tick ${k}: ${e.activity}`);
     assert.equal(e.state.on ?? null, null);
+  }
+});
+
+test('at the top the climb hands over to the clip over the step across, not in one picture', () => {
+  const on = ladderOn('link.7', { axis: [foot[0] / 1000, foot[1] / 1000], hold: [face[0] / 1000, face[1] / 1000], ground: 0, top: 2.01, exit: [face[0] / 1000, face[1] / 1000] });
+  const ctx = frameCtx(on, 'climb-up', () => undefined, [])!;
+  let prev = 1;
+  for (let i = 0; i <= 10; i++) {
+    const x = (foot[0] + (face[0] - foot[0]) * i / 10) / 1000, pose = framePose(ctx, [x, 2.01, foot[1] / 1000], 0);
+    assert.ok(pose.feet && pose.hands[0] && pose.hands[1], `step ${i}: feet and hands kept while they blend out`);
+    assert.ok(pose.weight <= prev + 1e-9 && prev - pose.weight <= 0.25, `step ${i}: weight ${prev} -> ${pose.weight}`);
+    prev = pose.weight;
+  }
+  assert.ok(prev < 1e-9, 'the clip alone at the face');
+});
+
+// The drawing turns no faster than a standing body turns to the world's facing (takes.ts turnFrom: its ease peaks at
+// 1.5 times TURN_RATE).
+test('stepping onto the rungs and off them turns the drawing over several pictures, never in one', () => {
+  for (const down of [false, true]) {
+    const b = climber(down ? 'downward' : 'upward', down);
+    // walking away from the foot once down (away from the frame: +x here), or up to the foot from there
+    const away = Array.from({ length: 10 }, (_, i) => [foot[0] + 200 * (i + 1), 0, foot[1]] as [number, number, number]);
+    const last = b.samples[b.samples.length - 1].at, first = b.samples[0].at;
+    b.samples = down ? [...b.samples, ...away.map((p, i) => ({ at: last + (i + 1) * 200_000, p }))]
+      : [...away.reverse().map((p, i) => ({ at: first - (10 - i) * 200_000, p })), ...b.samples];
+    const from = Math.floor(b.samples[0].at / TICK_US), ticks = Math.ceil((b.samples[b.samples.length - 1].at - b.samples[0].at) / TICK_US) + 20;
+    const take = chunkOf([b], from, frame, ticks, [], ladders).take as unknown as Take;
+    let prev: number | null = null, onRungs = 0;
+    for (let k = 0; k <= ticks; k++) {
+      const e = sampleTake(take, k * take.dt).entities[b.entity];
+      if (e.activity?.startsWith('climb')) onRungs++;
+      if (prev !== null) assert.ok(Math.abs(Math.atan2(Math.sin(e.yaw - prev), Math.cos(e.yaw - prev))) <= 1.5 * TURN_RATE * 0.05 + 1e-3, `${b.entity} tick ${k}: ${prev} -> ${e.yaw}`);
+      prev = e.yaw;
+    }
+    assert.ok(onRungs > 10, `${b.entity} drawn climbing`);
   }
 });
 

@@ -146,22 +146,30 @@ export function ladderAt(ladders: readonly Ladder[], p: readonly number[]): { li
   return null;
 }
 
-/** One climb: a run of a body's samples on one ladder's line that went up its rungs, with what the drawing needs. */
-type Climb = { ladder: Ladder; from: number; to: number; on: string };
+/** One climb: a run of a body's samples on one ladder's line that went up its rungs, with what the drawing needs:
+ *  `facing` the way the ladder faces (foot to face, radians, atan2(dz, dx)), `off` its last sample on the ladder (off
+ *  the foot, not past the face). */
+type Climb = { ladder: Ladder; from: number; to: number; off: number; facing: number; on: string };
+
+/** How high (mm) off the ladder's bottom a body is before it is drawn on the rungs: at its foot it stands. */
+const OFF_FOOT = 20;
+
+/** Whether a place on a ladder's line is on the ladder itself: off its foot, and not past its face (on the floor). */
+const onLadder = (l: Ladder, o: { up: number; across: number }) => o.up > OFF_FOOT && o.across <= Math.hypot(l.face[0] - l.foot[0], l.face[1] - l.foot[1]);
 
 /** E205: the climbs in a body's samples. A run of samples on one ladder's line is a climb only when one of them is on
  *  its rungs (at the foot, clear of its bottom and its top): a body that walks past a foot, or stands on the floor at
- *  the face, is not climbing. The climb's top is the highest it rose at the foot, its exit the furthest across. */
+ *  the face, is not climbing. The climb's top is the highest it rose at the foot; it is left at the face. */
 function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[]): Climb[] {
   const out: Climb[] = [];
   if (!ladders.length) return out;
-  let run: { l: Ladder; from: number; to: number; rungs: boolean; top: number; across: number } | null = null;
+  let run: { l: Ladder; from: number; to: number; off: number; rungs: boolean; top: number } | null = null;
   const close = () => {
     if (run?.rungs) {
-      const l = run.l, fx = l.face[0] - l.foot[0], fz = l.face[1] - l.foot[1], k = Math.hypot(fx, fz) || 1;
-      const reach = Math.max(run.across, k);
-      out.push({ ladder: l, from: run.from, to: run.to, on: ladderOn(l.link, { axis: [l.foot[0] / 1000, l.foot[1] / 1000], hold: [l.face[0] / 1000, l.face[1] / 1000],
-        ground: l.y0 / 1000, top: Math.max(l.y1, run.top) / 1000, exit: [(l.foot[0] + fx / k * reach) / 1000, (l.foot[1] + fz / k * reach) / 1000] }) });
+      const l = run.l;
+      out.push({ ladder: l, from: run.from, to: run.to, off: run.off, facing: Math.atan2(l.face[1] - l.foot[1], l.face[0] - l.foot[0]),
+        on: ladderOn(l.link, { axis: [l.foot[0] / 1000, l.foot[1] / 1000], hold: [l.face[0] / 1000, l.face[1] / 1000],
+          ground: l.y0 / 1000, top: Math.max(l.y1, run.top) / 1000, exit: [l.face[0] / 1000, l.face[1] / 1000] }) });
     }
     run = null;
   };
@@ -171,17 +179,14 @@ function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[]): Climb[
     if (!l) { close(); continue; }
     if (run && run.l !== l) close();
     const o = onLine(l, x.p)!;
-    run ??= { l, from: x.at, to: x.at, rungs: false, top: l.y0, across: 0 };
+    run ??= { l, from: x.at, to: x.at, off: x.at, rungs: false, top: l.y0 };
     run.to = x.at;
+    if (onLadder(l, o)) run.off = x.at;
     if (o.across === 0) { run.top = Math.max(run.top, x.p[1]); if (x.p[1] > l.y0 + 150 && x.p[1] < l.y1 - 150) run.rungs = true; }
-    run.across = Math.max(run.across, o.across);
   }
   close();
   return out;
 }
-
-/** How high (mm) off the ladder's bottom a body is before it is drawn on the rungs: at its foot it stands. */
-const OFF_FOOT = 20;
 
 /** The climb drawn at world time t, and which way it goes (+1 up, -1 down, 0 still): the body's place on its line now
  *  and how it moves along it. A place off the ladder's line (ON_LINE) is never drawn climbing: the drawing follows the
@@ -190,10 +195,26 @@ function climbAt(climbs: readonly Climb[], s: readonly WorldSample[], t: number)
   const c = climbs.find((x) => x.from <= t && t <= x.to);
   if (!c) return null;
   const here = positionAt(s, t), o = here && onLine(c.ladder, here);
-  if (!o || o.up <= OFF_FOOT) return null;
+  if (!o || !onLadder(c.ladder, o)) return null;
   const was = positionAt(s, t - 100_000), next = positionAt(s, t + 100_000);
   const a = was && onLine(c.ladder, was), b = next && onLine(c.ladder, next);
   return { on: c.on, way: Math.sign((b?.up ?? o.up) - (a?.up ?? o.up)) };
+}
+
+/** The heading a climb draws at t, or null: from the run's start the body turns to face the ladder (at TURN_RATE, as a
+ *  standing body turns to the world's facing), and once off it turns from there to `ordinary`, its heading as drawn
+ *  without the climb, so neither stepping onto the rungs nor off them turns it in one picture. */
+function climbHeading(climbs: readonly Climb[], s: readonly WorldSample[], t: number, heading: number, ordinary: number): number | null {
+  let c: Climb | undefined;
+  for (const x of climbs) if (x.from <= t) c = x;
+  if (!c) return null;
+  if (t <= c.off) {
+    const from = motionAt(s, c.from, heading).heading;
+    return turnFrom({ at: c.from, from, to: c.facing }, from, t);
+  }
+  const d = Math.abs(Math.atan2(Math.sin(ordinary - c.facing), Math.cos(ordinary - c.facing)));
+  if ((t - c.off) / 1e6 * TURN_RATE >= d) return null;
+  return turnFrom({ at: c.off, from: c.facing, to: ordinary }, c.facing, t);
 }
 
 /** Position (mm) at world time t, between the samples around it; the first before any, the newest after all. */
@@ -477,7 +498,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
-      track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round(drawn * ANG_Q)]);
+      // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
+      const climbed = climbs.length && !seatHere ? climbHeading(climbs, b.samples, t, b.heading, drawn) : null;
+      track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); }
       const seat = walking ? null : seatHere, nextSeat = seat && !seat.ride ? seat.height / POS_Q : null, nextProp = heldAt(b.held, t);
       if (k < ticks && nextSeat !== (seatH ?? null)) { changes.push([k, b.entity, 'seatHeight', nextSeat]); seatH = nextSeat; }
