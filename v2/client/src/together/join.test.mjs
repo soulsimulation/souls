@@ -211,3 +211,15 @@ test('#5377: a crew whose node names its load is for that load, not the nearest 
   Object.defineProperty(near, 'load', { value: frame2 });
   assert.equal(crewLoad(rows, rows.get(crew), { at: atOf(rows), entryOf })?.id, frame2);
 });
+
+test('#5377: a put refused for one of its own holders on the site says to walk the crew to its places, then put', async () => {
+  const { nextOf } = await import('../cli/souls.mjs');
+  const req = { kind: 'part', do: 'put', crew, into: bay, slot: 'upright_b' };
+  const answer = { ok: false, code: 'site.occupied', try: { act: `walk:${crew}` }, detail: `Di (x) holds rack-frame-1 (y) and would stand where it goes (at 6.650,21.444 m; its place 6.646,21.280 m); next: carry to carry_activity 8 (${crew}) rack-bay (${bay}) 2, then part put` };
+  await nextOf(async () => ({ ok: true }), req, answer);
+  assert.equal(answer.try, undefined);
+  assert.match(answer.next, new RegExp(`\`carry to ${crew} ${bay} upright_b\``));
+  const other = { ok: false, code: 'site.occupied', detail: 'Bo stands where rack-frame-1 would be' };
+  await nextOf(async () => ({ ok: true }), req, other);
+  assert.doesNotMatch(String(other.next ?? ''), /carry to/);
+});
