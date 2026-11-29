@@ -148,8 +148,8 @@ export class FollowPlanner {
     if (!want && !this.room) return null;
     // C12: going in or out waits for the limiter while the camera still sees the Soul from where it is (through the
     // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says.
-    // C16: a settled Soul's close view keeps only the limiter's spacing (it is one cut a settle)
-    const e = this.rig.eye, wait = !(I.kind === 'close' ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1;
+    // C16: a settled Soul's close view, and a tiny room's fallback, keep only the limiter's spacing
+    const e = this.rig.eye, wait = !(I.spacedOnly ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1;
     if (want && want !== this.room && wait) { if (!this.room) return null; }
     else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;

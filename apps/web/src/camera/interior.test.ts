@@ -88,12 +88,14 @@ test('the close view stands on the face side at eye level, about 2 m off, clear 
   const v = closeView(map, r, [3, 0, 2.5], Math.PI / 2)!, e = v.shot.anchor!;
   assert.equal(v.kind, 'close');
   assert.ok(e[2] > 2.5 + 1.4 && Math.abs(Math.hypot(e[0] - 3, e[2] - 2.5) - 2.1) < 0.5 && Math.abs(e[1] - INTERIOR.closeEye) < 1e-6, `${e}`);
-  assert.ok(v.shot.fov < lensOf(map, r));
+  // the Soul takes more of the frame than from the room's vantage
+  assert.ok(share(v.shot, [3, 0, 2.5]) > 1.5 * share(new RoomPlans(map).choose(r, [3, 0, 2.5], null, null)!.shot, [3, 0, 2.5]));
   // by the table, facing it: the place in front of the Soul is beyond the table, or nothing stands
   const w = closeView(map, r, [4.2, 0, 1.2], 0);
   if (w) assert.ok(map.clearance(w.shot.anchor![0], 0.8, w.shot.anchor![2], 1) >= 0.25);
 });
-const lensOf = (map: SpaceMap, r: number) => new RoomPlans(map).choose(r, [3, 0, 2.5], null, null)!.shot.fov;
+/** The share of the frame's height a 1.75 m Soul at `at` takes from shot `v`. */
+const share = (v: { anchor?: Vec3 | null; fov: number }, at: Vec3) => 1.75 / (2 * Math.hypot(v.anchor![0] - at[0], v.anchor![1] - at[1] - 0.9, v.anchor![2] - at[2]) * Math.tan((v.fov * Math.PI) / 360));
 
 test('settled, the Soul is given one close view from its face side, by a cut, and the camera holds it', () => {
   const map = house(), planner = new FollowPlanner(map, null, new Interior(map)), dt = 1 / 60;

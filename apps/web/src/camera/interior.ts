@@ -55,7 +55,7 @@ export const INTERIOR = {
   leaf: 1.1, clutter: 0.45,
   /** The lens widens to at most `fov` degrees, so that a Soul takes about `fill` of the frame's height (`closeFill` in a
    *  close view, `doorFill` through a doorway); never tighter than `tightFov`, at most `zoom` degrees a second. */
-  fov: 70, fill: 0.3, closeFill: 0.75, doorFill: 0.5, tightFov: 24, zoom: 5,
+  fov: 70, fill: 0.3, closeFill: 0.6, doorFill: 0.5, tightFov: 24, zoom: 5,
   /** In a large room the camera stands at most this far from the door. It is set down again in the same room when the
    *  Soul has been more than `away` from it, nearer than `near`, or out of its sight, for `lost` seconds: when the
    *  limiter has a cut, or the vantage has stood for `again` seconds. A Soul too near is answered only by a place at
@@ -65,9 +65,11 @@ export const INTERIOR = {
   gap: 2, out: 0.4,
   /** A room that gave no vantage is tried again after this long. */
   retry: 0.5,
-  /** Still this long in a room is settled: the close view is cut to once (when the limiter has a cut). It stands
-   *  `closeDist` m from the Soul (tried in `closeDists`), within `closeTurn` of its front, at `closeEye` over its feet. */
-  settle: 1.2, closeDists: [2.1, 1.8, 2.5], closeTurns: [0, 25 * DEG, -25 * DEG, 45 * DEG, -45 * DEG], closeEye: 1.35,
+  /** Settled: still `settle` s within `uses` m of the thing it has reserved (it sits, it uses it), or still `idle` s
+   *  without one. The close view is cut to once then (keeping the limiter's spacing). It stands about `closeDists[0]` m
+   *  from the Soul (tried in `closeDists`, nearer in a small room), at `closeTurns` from its front (profile only as a
+   *  last resort), at `closeEye` over its feet, `leaf` from any doorway. */
+  settle: 1.2, uses: 1.5, idle: 4, closeDists: [2.1, 1.8, 2.5, 1.6], closeTurns: [0, 25 * DEG, -25 * DEG, 45 * DEG, -45 * DEG, 70 * DEG, -70 * DEG], closeEye: 1.35,
   /** A hall: shorter side at least `hallSide` m and floor at least `hallArea` m². */
   hallSide: 7, hallArea: 70,
   /** Small-room fallbacks, in order of preference (C17 chooses by the reel). Doorway: stand-offs tried from the door, eye
@@ -198,14 +200,14 @@ export class RoomPlans {
 
 /** A close, steady view of a Soul at `feet` in room `i` facing `front`: about 2 m off, at eye level, on its face side,
  *  inside the room with room round it, seeing its head and middle. Null where none stands (a crowded or tiny corner). */
-export function closeView(map: RoomMap, i: number, feet: Vec3, front: number): Vantage | null {
+export function closeView(map: RoomMap, i: number, feet: Vec3, front: number, doors: readonly Door[] = []): Vantage | null {
   const I = INTERIOR, ring = map.rooms.rings[i];
   if (!ring || ring.length < 6) return null;
   const y = Math.min(feet[1] + I.closeEye, map.rooms.y1[i] - 0.25);
   let best: Vantage | null = null, top = -Infinity;
   for (const turn of I.closeTurns) for (const d of I.closeDists) {
     const x = feet[0] + Math.cos(front + turn) * d, z = feet[2] + Math.sin(front + turn) * d, e: Vec3 = [x, y, z];
-    if (!inRing(ring, x, z)) continue;
+    if (!inRing(ring, x, z) || doors.some((o) => Math.hypot(o.x - x, o.z - z) < I.leaf)) continue;
     const gap = map.clearance(x, y, z, 1);
     if (gap < 0.35 || map.clearance(x, feet[1] + 0.8, z, 1) < 0.25) continue;
     if (!sees(map, e, feet[0], feet[1] + 1.2, feet[2]) || !sees(map, e, feet[0], feet[1] + 0.7, feet[2])) continue;
@@ -327,6 +329,9 @@ export class Interior {
   /** The held vantage's kind and lens fill (the planner sizes the lens with it). */
   kind: Vantage['kind'] | null = null;
   fill = INTERIOR.fill;
+  /** Whether the held vantage needs only the limiter's spacing, not its count a minute: the close view (one a settle)
+   *  and a tiny room's fallbacks (the camera in the room before cannot show a Soul in a pantry). */
+  get spacedOnly(): boolean { return this.kind === 'close' || this.kind === 'doorway' || this.kind === 'high'; }
   /** Where the Soul is headed: the thing it has reserved (world-facts.ts), set by the page each frame; null for none. */
   goal: Vec3 | null = null;
   /** The small-room fallbacks' order (the page may put the high view first: `?camera-small=high`). */
@@ -386,9 +391,10 @@ export class Interior {
     if (this.held && want === this.room) {
       const e = this.held.anchor!, flat = Math.hypot(e[0] - c[0], e[2] - c[2]), feet: Vec3 = [c[0], c[1], c[2]];
       // settled: once, a close steady view from the face side (when the limiter has a cut)
-      if (!s.moving && !this.settled && now === want && this.stillSince !== null && t - this.stillSince >= I.settle && spaced && t - this.at >= I.gap) {
+      const g = this.goal, uses = !!g && Math.hypot(g[0] - c[0], g[2] - c[2]) < I.uses;
+      if (!s.moving && !this.settled && now === want && this.stillSince !== null && t - this.stillSince >= (uses ? I.settle : I.idle) && spaced && t - this.at >= I.gap) {
         this.settled = true;
-        const v = closeView(m, want, feet, s.front);
+        const v = closeView(m, want, feet, s.front, this.plans.of(want)?.doors);
         if (v && Math.hypot(v.shot.anchor![0] - e[0], v.shot.anchor![2] - e[2]) > 0.8) { this.set(v); this.at = t; this.lostSince = null; return this.held; }
       }
       if (s.moving && this.stillSince === null) this.settled = this.settled && flat < I.away && this.kind === 'close';
@@ -417,12 +423,12 @@ export class Interior {
 
   /** For a check or a proof: each room on the map, its size, and whether it has a corner vantage that sees half its
    *  floor or more (`usable`), else which fallback stands for a Soul at its middle. */
-  survey(): { rooms: number; usable: number; tiny: number; halls: number; fallback: { doorway: number; high: number; none: number }; none: { id: string; area: number; short: number }[] } {
-    const out = { rooms: 0, usable: 0, tiny: 0, halls: 0, fallback: { doorway: 0, high: 0, none: 0 }, none: [] as { id: string; area: number; short: number }[] };
+  survey() {
+    const out = { rooms: 0, usable: 0, tiny: 0, halls: 0, doors: 0, fallback: { doorway: 0, high: 0, none: 0 }, none: [] as { id: string; area: number; short: number }[], detail: [] as unknown[] };
     for (let i = 1; i < this.map.rooms.rings.length; i++) {
       const p = this.plans.of(i);
       if (!p) continue;
-      out.rooms++;
+      out.rooms++; out.doors += p.doors.length;
       if (p.size === 'hall') out.halls++;
       if (p.size === 'tiny') out.tiny++;
       const mid: Vec3 = [p.cx, p.y0, p.cz];
@@ -430,6 +436,7 @@ export class Interior {
       const d = this.plans.doorwayView(i, mid), h = this.plans.highView(i, mid, null);
       if (d) out.fallback.doorway++;
       if (h) out.fallback.high++;
+      if (out.detail.length < 8) out.detail.push({ id: this.map.rooms.ids[i], short: Math.round(p.short * 10) / 10, area: Math.round(p.area * 10) / 10, doors: p.doors.map((o) => [+o.x.toFixed(2), +o.z.toFixed(2), +o.nx.toFixed(2), +o.nz.toFixed(2)]), spots: p.spots.map((o) => [o.kind, +o.x.toFixed(2), +o.z.toFixed(2)]), doorway: !!d, high: !!h });
       if (!d && !h) { out.fallback.none++; if (out.none.length < 12) out.none.push({ id: this.map.rooms.ids[i], area: Math.round(p.area * 10) / 10, short: Math.round(p.short * 10) / 10 }); }
     }
     return out;
