@@ -129,7 +129,17 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    folder with a `template` file: `eden-2026`, `mars-camp`) is seeded again from what it carries (facts, entries,
    moves, entry point, body catalogue) by the release's `worldd`, published by its `publish-template` and dry-run
    forked by its `worldd`, all in `.templates.next` beside the catalogue, never in it (the directory lists every folder
-   in it holding a `template` file; a dot-named one is refused, `release.placement-stray`). A dry run stops there and
+   in it holding a `template` file; a dot-named one is refused, `release.placement-stray`). The repository's own
+   templates are made the same way, from the repository instead of the catalogue: each `worlds/templates/<name>/`
+   holding a `facts.json` and its `entry.json` (today `empty`, E105: open flat grass 200 m across, its entry point at
+   the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
+   `node v2/tools/import-eden/export/export.ts --template worlds/templates/empty/genesis.json --out
+   worlds/templates/empty/facts.json`) is carried in the bundle's `templates/`, seeded with the release's whole kind
+   library (`reseed/kinds`, content/kinds at its commit) as its entries, published and dry-run forked, and goes into
+   the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
+   to the library therefore reaches every empty world made after the next release, and **not an empty world made
+   before it**: that world is a fork, its boot pins the entries it was made with, and `entries stage` keeps a fork's
+   (above). Until that changes, such a world gets the new kind only if it is made again. A dry run stops there and
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
