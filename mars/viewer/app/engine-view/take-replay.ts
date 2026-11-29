@@ -8,7 +8,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // given t (spec §18: the take plays identically with any camera).
 import {CLIP_FADE} from './clip-library.ts';
 import {PIANO_FADE} from './activity-poses.ts';
-import {ACT_BLEND,lastPostureChange,postureKind} from './posture-transition.ts';
+import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
 import {seatTransition} from './seat-transition.ts';
 import {recordedBody,admittedBodyUrl} from './recorded-body.ts';
 import {recordedGame} from './recorded-games.ts';
@@ -178,6 +178,29 @@ const EMPTY_SCENE: SpatialScene = { bounds: [0, 0, 0, 0], levels: [], surfaces: 
  * on a usable stairs link walk it tread by tread — links from the base scene (optional) plus the
  * construction contributor over the frame's components (installed flights with all treads).
  */
+/** P5d: a sit or rise as v2's takes record it (takes.ts `seatMoveRec`), world µs. */
+type SeatMoveRec = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; land: number; cut?: number };
+function seatMoveRecOf(v: unknown): SeatMoveRec | null {
+  const r = v as Partial<SeatMoveRec> | null;
+  if (!r || typeof r !== 'object' || !['sit', 'lie', 'rise'].includes(r.kind as string) || ![r.start, r.contact, r.land].every(Number.isFinite)) return null;
+  return { kind: r.kind!, start: r.start!, contact: r.contact!, land: r.land!, ...(Number.isFinite(r.cut) ? { cut: r.cut } : {}) };
+}
+/**
+ * P5d D1b: the record a posture change at `tick` (a take tick, fractional allowed) is drawn over, as ages in seconds
+ * from the change: a sit into the seat or a rise out of it begun within a tick of the change (or, a sit whose seat
+ * reached the page late, up to its contact), or a sit cut before its contact, gliding back for as long as it had run.
+ */
+function seatTiming(moves: { t: number[]; v: (SeatMoveRec | null)[] }, tick: number, startTick: number, dt: number, leaving: boolean): PostureChange['timing'] | undefined {
+  let r: SeatMoveRec | null = null;
+  for (let i = 0; i < moves.t.length && moves.t[i] <= tick + 1e-6; i++) r = moves.v[i];
+  if (!r) return undefined;
+  const at = (startTick + tick) * dt * 1e6, one = dt * 1e6, s = (us: number) => (us - at) / 1e6;
+  if (leaving && r.kind === 'sit' && r.cut !== undefined && r.cut < r.contact && Math.abs(r.cut - at) < one)
+    return { start: s(r.cut), contact: s(r.cut), land: s(r.cut + Math.max(r.cut - r.start, one)) };
+  if ((leaving ? r.kind === 'rise' : r.kind === 'sit') && at > r.start - one && at < r.contact + one) return { start: s(r.start), contact: s(r.contact), land: s(r.land) };
+  return undefined;
+}
+
 export class TakePeople {
   private platformFloors:readonly PlatformFloor[]=[];
   private platformBaseY=0;
@@ -211,6 +234,8 @@ export class TakePeople {
   private clipFirstTick=Infinity;
   private clipChains = new Map<string,{boundary:number;origin:NonNullable<SampledHuman['clipOrigin']>}>();
   private acts = new Map<string, { t: number[]; v: string[]; pt: number[]; pv: string[]; bt: number[]; bv: (string | null)[]; it?:number[];iv?:(string|null)[] }>();
+  /** P5d: per person, the ticks at which the recorded sit or rise (`seatMove`, v2 takes.ts) changed, and the records. */
+  private seatMoves = new Map<string, { t: number[]; v: (SeatMoveRec | null)[] }>();
   private base: SpatialScene;
   private stairKey = '';
   private supplementalStairs:readonly SupplementalStair[]=[];
@@ -263,7 +288,7 @@ export class TakePeople {
 
   private indexWalks() {
     this.walks.clear();
-    this.acts.clear();
+    this.acts.clear();this.seatMoves.clear();
     this.gaits.clear();
     this.strides.clear();
     this.neighbours = this.adjacent(this.history);
@@ -363,6 +388,9 @@ export class TakePeople {
     const baseAt=(at:number,before:boolean)=>{for(let i=a.bt.length-1;i>=0;i--)if(before?a.bt[i]<at:a.bt[i]<=at)return a.bv[i]??undefined;return undefined;};
     let pk=a.pt.length-1;while(pk>=0&&a.pt[pk]>tick)pk--;
     const change=lastPostureChange(a.pt,a.pv,pk,tick,this.take.dt,baseAt);
+    // P5d D1b: a sit or rise the world recorded plays its seat clip over that record
+    const moves=this.seatMoves.get(id);
+    if(moves)for(let c:typeof change|undefined=change??undefined;c;c=c.before){const timing=seatTiming(moves,tick-c.age/this.take.dt,this.take.startTick,this.take.dt,postureKind(c.from,c.fromBase)==='seat');if(timing)c.timing=timing;}
     if(change){
       const track=this.walks.get(id),segments=track?this.gaitSteps(id):null;
       for(let c:typeof change|undefined=change;c;c=c.before)if(GAIT_ACTS.has(c.from)&&track&&segments){
@@ -572,7 +600,7 @@ export class TakePeople {
    *  the retained adjacent windows preserve interrupted transition origins (the live bridge retains twelve seconds): the new engine's live windows are half a second,
    *  and a posture change (posture-transition.ts) or a crossfade lost its age at the next window but one. */
   private indexActs() {
-    this.acts.clear();this.clipOwnerTicks.clear();this.seatSamples.clear();
+    this.acts.clear();this.seatMoves.clear();this.clipOwnerTicks.clear();this.seatSamples.clear();
     const pointStarts=new Map<string,number>();
     const windows: [Take, number][] = [[this.take, 0]];
     const ending = new Map<number, Take[]>();
@@ -590,7 +618,7 @@ export class TakePeople {
     this.clipFirstTick=Math.min(this.clipFirstTick,firstTick);
     const add=(take:Take,offset:number)=>{
       let parsed=this.activityStreams.get(take);
-      if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim');parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
+      if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim'||c[2]==='seatMove');parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
       const {activityAt}=parsed;
       for(const [tick,id,field,value]of parsed.changes){
         if(field==='pointAim'){
@@ -598,6 +626,7 @@ export class TakePeople {
           if(point){pointStarts.set(id,point.start);if(prior!==undefined&&prior!==point.start&&a?.v.at(-1)==='point'&&a.t.at(-1)!==tick+offset){a.t.push(tick+offset);a.v.push('point');a.pt.push(tick+offset);a.pv.push('point');}}
           continue;
         }
+        if(field==='seatMove'){let m=this.seatMoves.get(id);if(!m)this.seatMoves.set(id,(m={t:[],v:[]}));m.t.push(tick+offset);m.v.push(seatMoveRecOf(value));continue;}
         if(field!=='activity'&&field!=='baseActivity'&&field!=='instrument')continue;
         if(field==='instrument'&&value!=='piano'&&value!=='keyboard'&&!this.acts.get(id)?.it)continue;
         let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));
@@ -679,8 +708,29 @@ export class TakePeople {
     if (own) parts.push({ track: own, offset: 0, end: this.take.ticks });
     if (next?.tracks[id]) parts.push({ track: next.tracks[id], offset: next.startTick - this.take.startTick, end: next.ticks });
     const g = own ? gaitSegments(parts, this.take.dt) : null;
+    // P5d D1a: the world gliding a body onto or off its seat is not a walk; no Walk clip is drawn over it
+    const glides = this.glideTicks(id);
+    if (g && glides.length) {
+      for (let k = 0; k < g.g.length; k++) { const mid = (g.t[k] + g.t[k + 1]) / 2; if (glides.some(([a, b]) => a <= mid && mid < b)) g.g[k] = 0; }
+      g.peak = Math.max(0, ...g.g);
+    }
     this.gaits.set(id, g);
     return g;
+  }
+
+  /** P5d: the glides of `id`'s recorded sits, lies and rises (v2 takes.ts), on this take's tick axis. */
+  private glideTicks(id: string): [number, number][] {
+    const out: [number, number][] = [], tick = (us: number) => us / (this.take.dt * 1e6) - this.take.startTick;
+    // each record as last written (a later chunk may carry its cut), keyed by its kind and start
+    const newest = new Map<string, SeatMoveRec>();
+    for (const r of this.seatMoves.get(id)?.v ?? []) if (r) newest.set(r.kind + '@' + r.start, r);
+    for (const r of newest.values()) {
+      if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(r.land)]); }
+      // a sit cut before its contact glides back for as long as it had run (D1b)
+      else if (r.cut !== undefined && r.cut < r.contact) { if (r.cut > r.start) out.push([tick(r.start), tick(r.cut + Math.max(r.cut - r.start, this.take.dt * 1e6))]); }
+      else if (r.contact > r.start) out.push([tick(r.start), tick(r.contact)]);
+    }
+    return out;
   }
 
   /** Metres walked by `id` up to `tick` along its recorded track (horizontal). */
