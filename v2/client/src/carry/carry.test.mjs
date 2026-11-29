@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { offerNote } from '../converse/converse.mjs';
 import { requestOf } from '../cli/souls.mjs';
-import { MOUTH_CLEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
+import { CREW_WALK, MOUTH_CLEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
 import { newCrew, nextOf } from '../cli/souls.mjs';
 import { slotsCard } from '../together/members.mjs';
 
@@ -194,6 +194,9 @@ test('carry to walks this Soul so the load reaches the point or the slot, keepin
     [12e6, 0, 6e6 - 1_448_000 - Math.hypot(0.7e6, 2.35e6)], 'askew, into the slot');
   assert.equal(send({ do: 'to', crew: id(8), where: id(5), slot: 'roof' }).code, 'part-slot-unknown');
   assert.equal(carryIntents({ do: 'to', crew: id(8), where: '1,2' }, { ...ctx, crewMiddle: () => null }).code, 'carry-crew-unseen');
+  // #5373: the walk names its crew (parameter 4), so the world walks the whole crew with it, whoever of it sends it
+  assert.equal(send({ do: 'to', crew: id(8), where: '25,6' })[0].params[CREW_WALK], id(8));
+  assert.equal(send({ do: 'to', crew: id(8), where: id(5), slot: 'upright_a' })[0].params[4], id(8));
 });
 
 test('into a slot, the walk names the load\'s heading there, from its back toward this carrier\'s end: the front\'s turns the crew', () => {
@@ -366,8 +369,8 @@ test('each step says what comes next; a seated part says what is left of its bay
   const crew = id(8);
   assert.match(nextStep({ do: 'grip' }), /carry offer <name>.*carry accept/);
   assert.match(nextStep({ do: 'offer', crew }), new RegExp(`part take ${crew}`));
-  assert.match(nextStep({ do: 'accept', crew }), /carry grip <load> back.*you walk with it, keeping your place/);
-  assert.match(nextStep({ kind: 'part', do: 'take', crew }, { load: 'rack frame 1' }), new RegExp(`rack frame 1 is up: say where it goes; the front sends carry to ${crew}`));
+  assert.match(nextStep({ do: 'accept', crew }), /carry grip <load> back.*the whole crew walks, each in its place/);
+  assert.match(nextStep({ kind: 'part', do: 'take', crew }, { load: 'rack frame 1' }), new RegExp(`rack frame 1 is up: say where it goes; any of you sends carry to ${crew}`));
   assert.match(nextStep({ do: 'to', crew }), /part put/);
   assert.match(nextStep({ kind: 'part', do: 'put', crew, into: id(5) }, { bay: bayWith(['upright_a']) }), /1 of 6 slots filled; still to fill: upright_b: a rack upright/);
   assert.match(nextStep({ kind: 'part', do: 'put', crew, into: id(5) }, { bay: bayWith(['upright_a', 'upright_b', 'beam_high_l', 'beam_high_r', 'beam_low_l', 'beam_low_r']) }), /6 of 6 slots filled, so it is built/);

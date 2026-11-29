@@ -164,7 +164,7 @@ test('#5374: a bay\'s waits and a crew\'s goal are on their rows, not printed', 
   const held = new Map(), put = (m) => { const raw = encode(m), h = hashOf(raw); held.set(h, raw); return h; };
   const bay = put(new Map([[1, [scope, 2]], [2, 'mars:rack_bay@1220aa'], [3, [scope, 1]], [6, new Map([[147, new Map([[2, []], [3, [2]]])]])], [10, []]]));
   const member = [['mars:front', [scope, 9], [scope, 8], [scope, 7], [scope, 6]]];
-  const crew = put(new Map([[1, [scope, 3]], [2, 'mars:carry_activity@1220bb'], [3, [scope, 1]], [6, new Map([[2, 2], [4, member], [7, [[scope, 2], 3]]])], [10, []]]));
+  const crew = put(new Map([[1, [scope, 3]], [2, 'mars:carry_activity@1220bb'], [3, [scope, 1]], [6, new Map([[2, 2], [4, member], [148, [[scope, 2], 3]]])], [10, []]]));
   const room = put(new Map([[1, [scope, 1]], [2, 'eden:place'], [10, [bay, crew].map((h) => Buffer.from(h, 'hex'))]]));
   const rows = rowsOf({ roots: () => JSON.stringify({ 0: room }), record: (h) => held.get(h) });
   const b = rows.get('73636f7065-2'), c = rows.get('73636f7065-3');

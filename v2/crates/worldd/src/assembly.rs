@@ -240,6 +240,16 @@ pub struct Assembly {
     waits_started: bool,
 }
 
+/// What slot `slot` of `node` holds on `tree`, if anything (#5373).
+pub fn in_slot(tree: &Tree, node: Id, slot: u64) -> Option<Id> {
+    let h = tree.handle(node)?;
+    tree.children(h)?
+        .iter()
+        .filter_map(|c| tree.node(*c))
+        .find(|n| n.slot() == Some(slot))
+        .map(|n| n.id())
+}
+
 fn kind_of(tree: &Tree, id: Id) -> R<Name> {
     tree.handle(id)
         .and_then(|h| tree.node(h))
@@ -857,6 +867,53 @@ impl Assembly {
     /// Whether `kind` is a bay (B18's reading).
     pub fn is_bay(&self, kind: &str) -> bool {
         self.seating.structure.is_bay(kind)
+    }
+
+    /// Whether slot `slot` of `bay` on `tree` takes `load` as a crew's goal (#5373, T3 of #5269): refused
+    /// `goal.not-a-bay` for a node B18 reads as no bay, `slot.unknown` for a slot its kind has not, `slot.occupied`
+    /// naming what the slot holds, and `child-not-admitted` when the slot's kind does not admit the load's, as the
+    /// seating's own commit would refuse it ([`Assembly::put`]); with no `load` known, only a filled slot.
+    pub fn goal_admits(
+        &self,
+        tree: &Tree,
+        rules: &Rules,
+        bay: Id,
+        slot: u64,
+        load: Option<Id>,
+    ) -> R<()> {
+        let bk = kind_of(tree, bay)?;
+        if !self.is_bay(bk.as_str()) {
+            return Err(refusal("goal.not-a-bay", show(bay)));
+        }
+        let list = rules
+            .kinds
+            .get(bk.as_str())
+            .and_then(|k| k.slots.get(&slot))
+            .ok_or_else(|| refusal("slot.unknown", format!("{} has no slot {slot}", show(bay))))?;
+        if let Some(other) = in_slot(tree, bay, slot) {
+            return Err(refusal(
+                "slot.occupied",
+                format!("slot {slot} of {} holds {}", show(bay), show(other)),
+            ));
+        }
+        // A load not known yet (a crew on the open ground before its lift): only a filled slot is refused.
+        let Some(load) = load else {
+            return Ok(());
+        };
+        let lk = kind_of(tree, load)?;
+        let plain = replica::world_model::plain(lk.as_str());
+        let owner = rules.kinds.get(lk.as_str()).map(|k| k.owner.as_str());
+        if list.contains(plain) || (owner == Some("thing") && list.contains("thing")) {
+            return Ok(());
+        }
+        Err(refusal(
+            "child-not-admitted",
+            format!(
+                "slot {slot} of {} does not admit {plain} ({})",
+                show(bay),
+                show(load)
+            ),
+        ))
     }
 
     /// The joined-part rule (B18) the crews' seating is checked by.
@@ -1623,6 +1680,16 @@ impl Assembly {
             self.refused.push((s.by.0, s.by.1, why));
             self.stopped.push((activity, s));
         }
+    }
+
+    /// Where crew `activity`'s part is being set in, while it is on its set-in track or waits for its commit (#5373):
+    /// the node and the slot its put named.
+    pub fn setting_to(&self, activity: Id) -> Option<(Id, Option<u64>)> {
+        let s = self
+            .setting
+            .get(&activity)
+            .or_else(|| self.committing.get(&activity))?;
+        Some((s.target.to.node, s.target.to.slot))
     }
 
     /// Whether a crew is setting a part in.
