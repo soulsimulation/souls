@@ -5,6 +5,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {Finding} from './conformance.ts';
+import {findingSignature,loadConformanceSupplements} from './supplements.ts';
 
 test('EF4 measures canonical apartment geometry without counting its auxiliary shadow copies or waiving its documented overrun',{timeout:30_000},t=>{
  const dir=mkdtempSync(join(tmpdir(),'ef4-canonical-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));const out=join(dir,'report.json');
@@ -13,9 +14,9 @@ test('EF4 measures canonical apartment geometry without counting its auxiliary s
  const gallery=report.findings.filter(f=>f.stage==='gallery-budget'&&f.code==='triangles');
  assert.equal(gallery.find(f=>f.field==='defaults')?.detail,'6214 > 6000','The original measured budget failure remains visible');
  assert.equal(gallery.find(f=>f.field==='params.w.max')?.detail,'10598 > 6000','Endpoint source geometry remains counted');
- const known=JSON.parse(readFileSync(new URL('../conformance/bsgen-20261021.json',import.meta.url),'utf8')) as {findings:(Omit<Finding,'field'>&{fields:string[]})[]};
- const signature=(f:Finding)=>JSON.stringify([f.def,f.hash,f.field,f.stage,f.code,f.detail]);const allowed=new Set(known.findings.flatMap(f=>f.fields.map(field=>signature({...f,field}))));
- assert.deepEqual(gallery.filter(f=>!allowed.has(signature(f))),[],'Canonical capture must preserve the exact prior apartment findings, not a new triangle allowance');
+ // Exact findings from the supplements: bsgen-20261021.json's, and an intended geometry change's own record (shed roofs, #5069).
+ const {allowed}=loadConformanceSupplements();
+ assert.deepEqual(gallery.filter(f=>!allowed.has(findingSignature(f))),[],'Canonical capture must preserve the exact documented apartment findings, not a new triangle allowance');
 });
 
 test('EF4 figure keeps its normal kit context and measures source geometry without auxiliary shadow copies',{timeout:30_000},t=>{

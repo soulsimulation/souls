@@ -1,0 +1,166 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-11-29 (#5539). No def revision changed. PR #5069 (26 Nov, a shed roof slopes the way its walls do) changed the page's shed roof geometry in apps/web/src/gen-mesh/building-buffers.ts, which the gallery budget measures: each sample with a shed roof gains 4 triangles. Every finding here is a sample that already overran the 6000-triangle gallery budget and is documented in an earlier record with exactly 4 triangles fewer (for example core-apartment-block@1 params.roof=shed, 6134 in bsgen-20261021.json, now 6138); with building-buffers.ts as it was before #5069 the k=2 report has no undocumented finding. No sample newly crosses the budget, and no budget, sample or gap check was relaxed.",
+  "findings": [
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6138 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6126 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-cabin@1",
+      "hash": "67daa59b29e89af250a3eb638a8fe66cdb504add0a26c7a0d2f935ffa7010a20",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6244 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-factory@1",
+      "hash": "6baa358d881c10beae70b4ebb89649e1bbd74d04b95c2d9f4015090dd523ce3f",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6032 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-factory@1",
+      "hash": "6baa358d881c10beae70b4ebb89649e1bbd74d04b95c2d9f4015090dd523ce3f",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6678 > 6000",
+      "fields": [
+        "params.d.max"
+      ]
+    },
+    {
+      "def": "core-factory@1",
+      "hash": "6baa358d881c10beae70b4ebb89649e1bbd74d04b95c2d9f4015090dd523ce3f",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7482 > 6000",
+      "fields": [
+        "params.floors.max"
+      ]
+    },
+    {
+      "def": "core-factory@1",
+      "hash": "6baa358d881c10beae70b4ebb89649e1bbd74d04b95c2d9f4015090dd523ce3f",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6776 > 6000",
+      "fields": [
+        "params.windows.max"
+      ]
+    },
+    {
+      "def": "core-hospital@3",
+      "hash": "32113525e2f8b6cf1eb00f8992e70633c22cb81c8527bd2420ced9e869da76e2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8690 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7394 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7382 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7238 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-house@3",
+      "hash": "a4973e7bbdb51d8fed5deafc0cf706b5a497eb5e3b76994cbfba98f75f94b854",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7672 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6140 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6128 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6032 > 6000",
+      "fields": [
+        "params.roof=shed"
+      ]
+    },
+    {
+      "def": "core-townhouse@2",
+      "hash": "261535a8758be862b35b8a17f794bd30188ceb49816d69c92c3234a143cc1377",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9244 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    }
+  ]
+}
