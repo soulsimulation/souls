@@ -555,10 +555,12 @@ async fn grips_a_seating_track_never_takes_the_part_out_of_a_carriers_reach() {
     // is refused `in-a-crew` (its part is on its way in), so the set-in is never taken out of its reach: it is laid.
     let at = moves_of(&dir, beam).last().unwrap().position;
     let carry = take(&mut souls, &served, Vec3::new(at.x, 0, at.z)).await;
+    // Where the back stands is read before the put: read after it, under load the read outlasts the 1.25 s set-in and
+    // the walk comes once the beam is laid (taken, as it should be: nothing is lifted then).
+    let back = stood(&dir)[&bodies[1]];
     souls[0]
         .send("part:put", carry, here(Vec3::new(at.x + 500_000, 0, at.z)))
         .await;
-    let back = stood(&dir)[&bodies[1]];
     let off = souls[1]
         .act(
             "eden:walk",
