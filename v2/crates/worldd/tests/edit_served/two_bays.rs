@@ -891,6 +891,7 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         "Soul 6 to the flight's foot",
     );
     let walker = bodies[5];
+    let before = parts(&k.w).len();
     let mut walked = Vec::new();
     for (n, deck) in decks.iter().enumerate() {
         let to = BTreeMap::from([(1, Value::Array(vec![int(300_000), int(19_000), int(0)]))]);
@@ -907,6 +908,17 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
 
     // E302.2, from the log: the middle frame's holders, from its raise until each lets go.
     let log = parts(&k.w);
+    // E302.4's way: once on the first sheet, every row of the walker is on a sheet's top, a part of the row (a frame's
+    // ladder or the stair) or a joint between them: never back on the open ground.
+    let on: Vec<(Id, Vec3)> = rows_in(&log, walker, before, log.len() - 1);
+    let first = on.iter().position(|(n, _)| *n == decks[0]).expect("on the first sheet");
+    let nodes_on: BTreeSet<Id> = on[first..].iter().map(|(n, _)| *n).collect();
+    println!(
+        "Soul 6 across the decks: {} rows on {:?}",
+        on.len() - first,
+        nodes_on.iter().map(|n| show(*n)).collect::<Vec<_>>()
+    );
+    assert!(!nodes_on.contains(&g), "Soul 6 never back on the open ground on its way across");
     let from = part_of_entry(&log, middle_raised[0]);
     let row_x = testworld::SITE_X * 1000;
     let lets_go = |what: &str| -> Vec<usize> {
@@ -1004,12 +1016,14 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     // E302.3: the log replays to the same bytes twice.
     let seal = |w: &Seeded| {
         let (mut copy, _) = served_copy(w);
+        let state = copy.tree().to_state();
         let s = copy.seal().unwrap();
-        (copy.version(), s.nodes)
+        (copy.version(), s.nodes, state)
     };
     let (a, b) = (seal(&k.w), seal(&k.w));
     assert_eq!(a.0, b.0, "the same version");
     assert!(a.1 == b.1, "the same bytes, {} records", a.1.len());
+    assert!(a.2 == b.2, "the same state, {} nodes", a.2.nodes.len());
     println!("replayed twice: version {}, {} records the same", a.0, a.1.len());
 
     // E302.4's verdict last, so the rest is read whatever it says.
