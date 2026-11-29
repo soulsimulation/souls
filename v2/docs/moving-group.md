@@ -105,10 +105,11 @@ is set down there (`souls:carry-blocked`). A walk that names no heading and goes
 is.
 
 
-A carrier's own act takes its legs back (B2) and it walks its own way, still in the carry, as before (a late carrier's
-own `carry to` does not fight the group); once its own walk ends while the front's still goes, it stays where it chose
-(a scripted crew's carrier that arrives first is not dragged on past its place), and no turn of that walk moves it: it
-takes its place again at the front's next walk, where the carry's frame has it then, turned as the frame is. The leave
+**Bound while loaded (#5373).** From the lift (or take) until the load rests or is seated, a carrier walks only with
+its crew: a walk that names the crew (walk parameter 4, the crew's id: the client's `carry to`) leads it, whoever of
+the crew sends it ("the front" above is that leader), and one sent by another member while it goes is already done
+(`souls:already-done`). Any other walk or act is refused `in-a-crew`, try `activity:leave`. With the crew's goal
+(`F_GOAL`), one who did not open the crew walks it only to within the load's length and 2 m of the goal's slot. The leave
 rule is the carry's: a side's leave with the load's crew left closes up, its order cancelled; a carry that breaks off
 (`souls:partner-left`, `souls:carriers-apart`, `souls:carry-blocked`) stops the front's walk with that reason and
 cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the

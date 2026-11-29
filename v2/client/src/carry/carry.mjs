@@ -17,11 +17,11 @@
 //   carry grip <load> left|right <n>  beside its n-th grip between its ends, from its back: a side carrier's (spot.mjs)
 //   carry lift <crew id> <load id>    lifts a load with the crew (`carry:lift`)
 //   carry to <crew id> <x,z | thing id> [<slot>] [--go <time>]   walks this Soul so the crew's load reaches there (its
-//                                     middle, or a bay's slot), keeping this Soul's place at the load. The front's
-//                                     walks the whole crew (the world keeps each carrier's place) and, into a slot or
-//                                     a loading spot's bay, turns it square (the walk names the load's heading there,
-//                                     parameter 3); the others may send their own, at the moment --go names when it
-//                                     names one
+//                                     middle, or a bay's slot), keeping this Soul's place at the load. Its walk names
+//                                     the crew (parameter 4) and walks the whole crew, whoever of you sends it (the
+//                                     world keeps each carrier's place), and, into a slot or a loading spot's bay,
+//                                     turns it square (the walk names the load's heading there, parameter 3); sent
+//                                     while the crew walks, another's is already done
 //   carry to <crew id> the loading spot   into the spot's first free bay that takes the load (spot.mjs)
 //   carry set-down <crew id>          sets the lifted load down where it is
 //   carry list                        the crews in the copy, each with what it holds
@@ -315,9 +315,11 @@ export function byName(req, rows) {
   return out;
 }
 
+/** The walk parameter that names the crew a carrier walks with (#5373, worldd `engine::CREW_WALK`). */
+export const CREW_WALK = 4;
 const walk = (ns, ground, [x, z]) => ({ verb: `${ns}:walk`, target: ground, params: { 1: [Math.round(x), 0, Math.round(z)] } });
-/** A walk with the crew's load's heading at its end (parameter 3, from its back toward its front, µm on the plan): sent
- *  by the crew's front, the world turns the whole crew with it as it walks; from any other carrier it is not read. */
+/** A walk with the crew's load's heading at its end (parameter 3, from its back toward its front, µm on the plan): the
+ *  world turns the whole crew with it as it walks, whoever of the crew sends it. */
 const heading = (w, h) => {
   if (h) w.params[3] = [Math.round(h[0] * M) || 0, Math.round(h[1] * M) || 0];
   return w;
@@ -331,6 +333,16 @@ const heading = (w, h) => {
  * (where a crew's load is now, µm on the plan, or null).
  */
 export function carryIntents(req, ctx) {
+  const out = intentsOf(req, ctx);
+  // #5373: `carry to`'s walk names its crew (parameter 4, worldd `engine::CREW_WALK`): while a load is carried only such
+  // a walk moves a carrier, and it walks the whole crew, whoever of it sends it.
+  if (req.kind !== 'part' && req.do === 'to' && Array.isArray(out)) {
+    for (const w of out) if (/:walk$/.test(w.verb)) w.params[CREW_WALK] = req.crew;
+  }
+  return out;
+}
+
+function intentsOf(req, ctx) {
   const { ns, ground, kinds, me, placeOf, kindOf } = ctx;
   const usage = no(`${req.kind === 'part' ? 'part' : 'carry'}-usage`, USAGE[req.kind === 'part' ? 'part' : 'carry']);
   const id = (v) => ID.test(String(v ?? ''));
@@ -449,7 +461,7 @@ export function carryIntents(req, ctx) {
     case 'to': {
       if (!id(req.crew) || req.where === undefined) return usage;
       // `carry to <crew> x,z <degrees>`: the load's heading there (the world's yaw, from its back toward its front),
-      // named on the front's walk (parameter 3), the crew turned as it goes, a quarter turn at most a walk.
+      // named on the crew's walk (parameter 3), the crew turned as it goes, a quarter turn at most a walk.
       let turnTo = null;
       if (req.slot !== undefined && pointOf(req.where) && /^-?\d+(\.\d+)?$/.test(String(req.slot))) {
         turnTo = Number(req.slot);
@@ -544,7 +556,7 @@ export function crewHolds(list, crew) {
 
 /**
  * `part put` refused `part.grip-out-of-reach` with where it would be admitted from (#5067 item 4): the crew is carried
- * there (`carry to <crew> x,z`, the front's walk takes the whole crew) and the put asked once more. `ask(req)` sends a
+ * there (`carry to <crew> x,z`, its walk takes the whole crew) and the put asked once more. `ask(req)` sends a
  * request and waits for its end, as the command does. The refusal is shown only when the second ask is refused too;
  * a put admitted the second time says so (`moved`).
  * FOR-FABLE 7: a second refusal leaves the crew as it was before the first ask (a refused put moves nothing, so as
@@ -772,8 +784,8 @@ export function nextStep(req, { load = null, bay = null } = {}) {
   switch (req.kind === 'part' ? `part ${req.do}` : req.do) {
     case 'grip': return 'you are at your end: the one who leads offers the crew (carry offer <name>); each other accepts (carry accept <their name>)';
     case 'offer': return `wait for an accept (\`wait\` shows joined); then take or lift it (part take ${c} <part> | carry lift ${c} <load>) and say where it goes`;
-    case 'accept': return `you are in the crew: be at your end (carry grip <load> back) before it is taken; when the front walks it (carry to ${c} <where>), you walk with it, keeping your place`;
-    case 'lift': case 'part take': case 'part unseat': return `${load ?? 'it'} is up: say where it goes; the front sends carry to ${c} <x,z | bay id> [<slot>] and the crew walks with it, each in its place (into a slot, it turns the load square too)`;
+    case 'accept': return `you are in the crew: be at your end (carry grip <load> back) before it is taken; when one of you walks it (carry to ${c} <where>), the whole crew walks, each in its place`;
+    case 'lift': case 'part take': case 'part unseat': return `${load ?? 'it'} is up: say where it goes; any of you sends carry to ${c} <x,z | bay id> [<slot>] and the crew walks with it, each in its place (into a slot, it turns the load square too)`;
     case 'to': return `when every carrier has arrived, one of you seats it (part put ${c} <bay id> <slot>) or sets it down (carry set-down ${c})`;
     case 'part put':
       if (bay?.left?.length) return `seated: ${bay.built}; still to fill: ${bay.left.join(', ')}. A seated frame stays held while one of you stays in its crew; the others: carry leave ${c}`;
