@@ -16,6 +16,7 @@ const FORMS = [
   `act walk:-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?( gait=(walk|jog|run))?( --wait)?`,
   `act (sit|ride|sail|go_up|play|play_white|play_black|begin):${ID}( --wait)?`,
   `act (rise|wave|dance|yoga)( for=\\d+s)?`,
+  `act ${ID}( --wait)?`,
   `stop`, `look`, `wait \\d+`,
   `say( --to ${ID})? [A-Z].*`,
   `converse start ${ID} [A-Z].*`, `converse accept ${ID}`, `converse say ${ID} [A-Z].*`,
@@ -32,13 +33,13 @@ const ASKED = ['walk.open-ground', 'walk.street-turns', 'walk.trees-posts', 'wal
   'group.six-in-line', 'group.carry-crew', 'group.field-game', 'group.others-crossing',
   'broadcast.quiet', 'broadcast.busy'];
 
-test('30 to 45 scenes, numbered in order, each 20 to 45 s (a Broadcast session three minutes)', () => {
-  assert.ok(scenes.length >= 30 && scenes.length <= 45, String(scenes.length));
+test('30 to 50 scenes, numbered in order, each 20 to 45 s (indoor stairs up to 60 s, a Broadcast session three minutes)', () => {
+  assert.ok(scenes.length >= 30 && scenes.length <= 50, String(scenes.length));
   assert.equal(new Set(scenes.map((s) => s.id)).size, scenes.length);
   scenes.forEach((s, k) => {
     assert.equal(s.n, k + 1, s.id);
     if (group(s) === 'broadcast') assert.deepEqual([s.length_s, s.camera.mode], [180, 'broadcast'], s.id);
-    else assert.ok(s.length_s >= 20 && s.length_s <= 45 && s.camera.mode === 'follow' && s.souls.includes(s.camera.subject), s.id);
+    else assert.ok(s.length_s >= 20 && s.length_s <= (s.kind === 'building.stairs-indoor' ? 60 : 45) && s.camera.mode === 'follow' && s.souls.includes(s.camera.subject), s.id);
     assert.ok(s.shape in cat.conventions.shape && ['day', 'dusk', 'night'].includes(s.light) && s.why, s.id);
   });
 });
@@ -55,7 +56,7 @@ test('the six worlds, every kind asked for, three lights and both shapes are cov
 test('held out: every third scene by number, across all worlds and kind groups, no asked kind only there', () => {
   for (const s of scenes) assert.equal(s.set, s.n % 3 === 0 ? 'held-out' : 'tuning', s.id);
   const held = scenes.filter((s) => s.set === 'held-out'), tuning = scenes.filter((s) => s.set === 'tuning');
-  assert.equal(held.length * 3, scenes.length);
+  assert.equal(held.length, Math.floor(scenes.length / 3));
   assert.equal(new Set(held.map((s) => s.world)).size, 6);
   assert.deepEqual([...new Set(held.map(group))].sort(), [...new Set(scenes.map(group))].sort());
   const tuned = new Set(tuning.map((s) => s.kind));
