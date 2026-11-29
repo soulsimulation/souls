@@ -105,9 +105,20 @@ fn next_points(detail: &str, crew: Id) -> Vec<Vec3> {
         .collect()
 }
 
+/// [`none_through_of`] frame A.
+fn none_through(
+    c: &StandCrew,
+    mark: (usize, Vec3, Vec3),
+    parts: &[([Xz; 4], [i64; 2])],
+    what: &str,
+) {
+    none_through_of("rack_upright.json", c, mark, parts, what)
+}
+
 /// No sample since `mark` of the crew's carriers (a body of [`HUMAN_RADIUS`]) or of its load (frame A as it is held,
 /// from its crew node's samples) meets one of `parts` (boxes and heights above the flat ground) within its height.
-fn none_through(
+fn none_through_of(
+    load_entry: &str,
     c: &StandCrew,
     mark: (usize, Vec3, Vec3),
     parts: &[([Xz; 4], [i64; 2])],
@@ -129,8 +140,7 @@ fn none_through(
     }
     // The load: the crew node's samples, frame A held as its entry says.
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
-    let entry =
-        json::parse(&std::fs::read_to_string(kinds.join("rack_upright.json")).unwrap()).unwrap();
+    let entry = json::parse(&std::fs::read_to_string(kinds.join(load_entry)).unwrap()).unwrap();
     let load = Load::of(&entry).unwrap();
     let fixed = Fixed::with_heights(
         parts.iter().map(|(q, _)| *q).collect(),
@@ -242,6 +252,7 @@ fn a_crew_walk_across_a_bay_is_held_up_before_its_seated_beams() {
         .collect();
         let names = edit(ops);
         beams.extend((3..=6).map(|k| names[&k]));
+        None
     });
     let bay = c.bay.unwrap();
     let parts: Vec<_> = beams
@@ -300,6 +311,7 @@ fn a_crew_walk_across_a_trestle_is_held_up_before_its_seated_rail() {
                 Ok((trestle, slot)),
             )])[&1],
         );
+        None
     });
     let (trestle, rail) = (made[0], made[1]);
     assert_eq!(
@@ -316,5 +328,136 @@ fn a_crew_walk_across_a_trestle_is_held_up_before_its_seated_rail() {
         (&[rail], trestle),
         &parts,
         "the trestle",
+    );
+}
+
+/// The crew's walk led by its front to `to`, the load's heading there `h` (from its back to its front, any length), as
+/// the client's `carry to <crew> <bay> <slot>` sends it: its end and its mark ([`StandCrew::rows`]).
+fn led_heading(c: &mut StandCrew, to: Vec3, h: [i64; 2]) -> (Got, (usize, Vec3, Vec3)) {
+    let mark = (logged(&c.w).len(), body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    c.hands[0].send(
+        "eden:walk",
+        c.g,
+        heading_walk(to, v3(to.x - h[0], 0, to.z - h[1])),
+    );
+    (socket_end(&mut c.hands[0].s), mark)
+}
+
+/// The coordinator's case from the strangers' runs (#5576): a second beam carried into a bay whose frames stand, its
+/// first beam (`beam_high_l`) seated. The beam lies north of the bay, along it, a little west of its east posts' line;
+/// its crew is walked to `beam_high_r`'s mouth (450 mm east of the slot's line, the beam along it), as the client sends
+/// it, so its straight way passes the bay's north-east post. Whatever the world refuses on the way (held up, or the load
+/// set down `souls:carry-blocked` before the post), the crew takes the first point it names (taking the beam again
+/// when it was set down), then walks to the mouth again: the point leaves the way on clear, so the second walk gets
+/// there (before, the points were clear only for the step aside, and the walk on met the same post: 14 times in a
+/// run). At the mouth the beam is put in and seated; no body or load sample went through a post or the seated beam.
+#[test]
+fn a_second_beam_carried_into_a_bay_whose_frames_stand_gets_to_its_mouth() {
+    const REACH: i64 = 1_097_000 + 350_000;
+    let mut seated: Vec<Id> = Vec::new();
+    let mut c = stand_crew_by("c5571b", 2, Some((54, -25)), &|_| {}, &mut |edit, y| {
+        let bay = y.bay.unwrap();
+        let ops = [
+            ("mars:rack_upright", "upright_a"),
+            ("mars:rack_upright", "upright_b"),
+            ("mars:rack_beam", "beam_high_l"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(k, (kind, s))| place(k as u64 + 1, y.w, y.rules, kind, Ok((bay, y.slots[*s]))))
+        .collect();
+        let names = edit(ops);
+        seated.extend((1..=3).map(|k| names[&k]));
+        // The loose beam, along z, north of the bay.
+        let (x, z) = (53_600_000, -19_500_000);
+        let beam = edit(vec![place(1, y.w, y.rules, "mars:rack_beam", Err((x, z)))])[&1];
+        Some((beam, v3(x, 0, z - REACH), v3(x, 0, z + REACH)))
+    });
+    let (bay, beam) = (c.bay.unwrap(), c.fa);
+    let slot = {
+        let (copy, _) = served_copy(&c.w);
+        let t = copy.tree();
+        slot_points(t, t.handle(bay).unwrap(), t.handle(c.g).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| *n == c.slots["beam_high_r"])
+            .unwrap()
+            .1
+    };
+    // The parts in the way: the frames' posts (their solids) and the seated beam.
+    let mut parts: Vec<([Xz; 4], [i64; 2])> = Vec::new();
+    for f in &seated[..2] {
+        let (copy, _) = served_copy(&c.w);
+        let t = copy.tree();
+        let x = xform_to(t, t.handle(*f).unwrap(), t.handle(c.g).unwrap()).unwrap();
+        for px in [-572_000, 572_000] {
+            let q = |u: i64, v: i64| {
+                let p = x.point(Vec3::new(px + u, 0, v)).unwrap();
+                [p.x, p.z]
+            };
+            parts.push((
+                [
+                    q(-38_000, -38_000),
+                    q(38_000, -38_000),
+                    q(38_000, 38_000),
+                    q(-38_000, 38_000),
+                ],
+                [x.pos.y, x.pos.y + 2_438_000],
+            ));
+        }
+    }
+    parts.push(part_box(&c.w, seated[2], [51, 102, 2743]));
+    let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let span = apart_mm(f0, b0) * 1000;
+    // The mouth: on the slot's axis 450 mm east of its line, the beam along z, its front south.
+    let goal = v3(slot.x + 450_000, 0, slot.z - span / 2);
+    let heading = [0, -span];
+    let mut refused: Vec<String> = Vec::new();
+    loop {
+        let (end, mark) = led_heading(&mut c, goal, heading);
+        println!("to the mouth: {end:?}");
+        none_through_of("rack_beam.json", &c, mark, &parts, "to the mouth");
+        if end.kind == 1 {
+            break;
+        }
+        assert!(
+            refused.len() < 2,
+            "refused again after following the world's point: {refused:?}, then {end:?}"
+        );
+        refused.push(format!("{}: {}", end.reason, end.detail));
+        let to = next_points(&end.detail, c.crew)[0];
+        match end.reason.as_str() {
+            "souls:crew-held-up" => {}
+            "souls:carry-blocked" => {
+                still(&c.w, c.w.souls[0]);
+                let crew = c.crew;
+                let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, beam.to_value())]));
+                println!("taken again: {got:?}");
+                assert_eq!(got.kind, 1, "taken again: {got:?}");
+            }
+            other => panic!("refused {other}: {end:?}"),
+        }
+        let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+        let (end, mark) = led_heading(&mut c, to, [f.x - b.x, f.z - b.z]);
+        println!("the point named, {to:?}: {end:?}");
+        assert_eq!(end.kind, 1, "the point named is carried to: {end:?}");
+        none_through_of("rack_beam.json", &c, mark, &parts, "the point named");
+    }
+    println!("refused on the way: {refused:?}");
+    let crew = c.crew;
+    let got = c.hands[0].act(
+        "part:put",
+        crew,
+        BTreeMap::from([
+            (1, bay.to_value()),
+            (2, Value::Uint(c.slots["beam_high_r"])),
+        ]),
+    );
+    println!("put: {got:?}");
+    assert_eq!(got.kind, 1, "seated: {got:?}");
+    assert_eq!(
+        where_is(&c.w, beam).0,
+        Some(bay),
+        "the second beam in the bay"
     );
 }
