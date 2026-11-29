@@ -194,6 +194,8 @@ pub struct Engine {
     mint: Minter,
     /// Entries written and not yet applied.
     out: Vec<Effect>,
+    /// The start's bay waits (#5374), each to be written in a part of its own ([`Engine::start_waits`]).
+    waits: Vec<Effect>,
     /// The boats steered off their own loops (#3603).
     steered: BTreeSet<Id>,
     /// Whether the rides' seat courses (N14) were written to their things at this start.
@@ -861,6 +863,7 @@ impl Engine {
             moves: Moves::new(),
             mint: Minter::new(scope),
             out: Vec::new(),
+            waits: Vec::new(),
             steered: BTreeSet::new(),
 
             asm: None,
@@ -2118,7 +2121,7 @@ impl Engine {
         }
         // #5374: at the start's first tick, each bay's waits where they are absent or not what its slots wait on.
         if let Some(asm) = self.asm.as_mut() {
-            self.out.extend(asm.start_waits(live, now));
+            self.waits.extend(asm.start_waits(live, now));
         }
         // A ride that flies a loop from its stop and was seeded with no course (Eden's launch balloon on a world seeded
         // before its rides flew) is given its course at the start's first tick: from now, at its home, so it stands
@@ -4517,6 +4520,11 @@ impl Engine {
     /// The entries written since the last call, in order, to be numbered and applied.
     pub fn out(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.out)
+    }
+
+    /// The start's bay waits (#5374), each to be written in a part of its own, never with the tick's other entries.
+    pub fn start_waits(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.waits)
     }
 }
 

@@ -68,8 +68,10 @@
 //!
 //! - **What a bay's empty slots wait on** (#5374, [`sim::structure::F_WAITS`]): written in the same part as each change
 //!   to its slots, a take, an unseat, a raise into or a lowering out of a slot, a seating ([`Assembly::waits_written`];
-//!   `crate::engine` adds it to a lone holder's lay-down and a retiring holder's set-down), and at the start for every
-//!   bay whose field is absent or differs ([`Assembly::start_waits`]). A creator's edit does not write it.
+//!   `crate::engine` adds it to a lone holder's lay-down and a retiring holder's set-down), its value computed again
+//!   at that part's commit from the world as it is then ([`waits_at_commit`]), so a part for the same bay committed
+//!   meanwhile never leaves it stale; and at the start for every bay whose field is absent or differs
+//!   ([`Assembly::start_waits`]), each bay's entry a part of its own. A creator's edit does not write it.
 //!
 //! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint, more than one bay.
 
@@ -734,16 +736,92 @@ pub fn turned_into_slots(
 /// (#5374), each slot judged with the joins a put makes there by default ([`default_joins`]); None when the field holds
 /// that already or `bay` is no bay.
 pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<replica::effects::Change> {
+    let (set, held) = waits_change(tree, s, bay)?;
+    (!held).then_some(set)
+}
+
+/// The change that sets bay `bay`'s [`sim::structure::F_WAITS`] as `tree` has it, and whether the field holds it
+/// already; None when `bay` is no bay.
+fn waits_change(tree: &Tree, s: &Structure, bay: Id) -> Option<(replica::effects::Change, bool)> {
     let th = tree.handle(bay)?;
     let joins = |pk: &str, k: u64| default_joins(tree, s, th, pk, k, &|_| true);
     let to = Structure::waits_value(&s.waits(tree, bay, &joins)?);
-    let held = tree.node(th)?.fields().get(&sim::structure::F_WAITS);
-    (held != Some(&to)).then_some(replica::effects::Change::Set {
+    let held = tree.node(th)?.fields().get(&sim::structure::F_WAITS) == Some(&to);
+    let set = replica::effects::Change::Set {
         node: bay,
         field: sim::structure::F_WAITS,
         to,
         by: None,
-    })
+    };
+    Some((set, held))
+}
+
+/// The bay an entry sets the [`sim::structure::F_WAITS`] of, when that is all it does.
+fn waits_entry(e: &Effect) -> Option<Id> {
+    use replica::effects::{Body, Change};
+    match &e.body {
+        Body::Changes(cs) => match cs.as_slice() {
+            [c] => match c.change {
+                Change::Set { node, field, .. } if field == sim::structure::F_WAITS => Some(node),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A crew's part (`effects`, [`Ready::effects`]) at its commit on `live` (#5374 review): each bay's
+/// [`sim::structure::F_WAITS`] entry in it computed again from `live` as the rest of the part leaves it, so what the
+/// field says is true at the commit that writes it, whatever other parts for the same bay were committed since this one
+/// was prepared; an entry the field holds already is left out. The rest of the part as it was; the part is refused as a
+/// whole by the write when it would not apply.
+pub fn waits_at_commit(
+    live: &replica::apply::Replica,
+    s: &Structure,
+    effects: Vec<Effect>,
+) -> Vec<Effect> {
+    use replica::encode::{Value, encode};
+    let (waits, mut rest): (Vec<Effect>, Vec<Effect>) =
+        effects.into_iter().partition(|e| waits_entry(e).is_some());
+    if waits.is_empty() {
+        return rest;
+    }
+    for (k, e) in rest.iter_mut().enumerate() {
+        e.envelope.sequence = live.version() + k as u64;
+    }
+    let part = Value::Map(BTreeMap::from([
+        (1, Value::Bytes(live.header().hash().to_bytes())),
+        (2, Value::Array(rest.iter().map(Effect::to_value).collect())),
+    ]));
+    let applied;
+    let after: &Tree = match rest.is_empty() {
+        true => live.tree(),
+        false => {
+            let t = encode(&part)
+                .ok()
+                .and_then(|b| replica::effects::Part::read(&b).ok())
+                .and_then(|p| {
+                    let mut t = live.tree().clone();
+                    t.apply(live.header(), &p).ok().map(|()| t)
+                });
+            let Some(t) = t else {
+                return rest;
+            };
+            applied = t;
+            &applied
+        }
+    };
+    for mut w in waits {
+        let Some((set, false)) = waits_entry(&w).and_then(|b| waits_change(after, s, b)) else {
+            continue;
+        };
+        if let replica::effects::Body::Changes(cs) = &mut w.body {
+            cs[0].change = set;
+        }
+        rest.push(w);
+    }
+    rest
 }
 
 impl Assembly {
@@ -836,12 +914,13 @@ impl Assembly {
     }
 
     /// What bay `bay`'s empty slots wait on as `tree` has it now ([`sim::structure::F_WAITS`], #5374), written on
-    /// `tree` where it differs from the field held, its entries returned to go in the same part as the change to the
-    /// bay's slots (a seating, a take, a frame laid down, a retiring holder's set-down). Nothing for a node not a bay; a
-    /// write refused is said and left out.
+    /// `tree`, its entry returned to go in the same part as the change to the bay's slots (a seating, a take, a frame
+    /// laid down, a retiring holder's set-down), even when the field holds it already: the entry names the bay, and its
+    /// value is computed again at the part's commit ([`waits_at_commit`]), which leaves it out where the field holds it.
+    /// Nothing for a node not a bay; a write refused is said and left out.
     pub fn waits_written(&self, tree: &mut Tree, now: Micros, bay: Option<Id>) -> Vec<Effect> {
-        let Some((bay, set)) =
-            bay.and_then(|b| Some((b, waits_set(tree, &self.seating.structure, b)?)))
+        let Some((bay, (set, _))) =
+            bay.and_then(|b| Some((b, waits_change(tree, &self.seating.structure, b)?)))
         else {
             return Vec::new();
         };
@@ -871,8 +950,10 @@ impl Assembly {
     }
 
     /// At the world's start (#5374): every bay whose [`sim::structure::F_WAITS`] is absent or not what its slots wait
-    /// on now, its entry written on `tree`, as the world's own: a seeded or imported bay, or one a creator's edit changed
-    /// before a restart. Once; a restart with nothing changed writes nothing.
+    /// on now, its entry as the world's own: a seeded or imported bay, or one a creator's edit changed before a restart.
+    /// Each is written in a part of its own (`crate::answers`), its value computed again there ([`waits_at_commit`]), so
+    /// a bay the rule refuses as it stands takes nothing else of the tick with it. Once; a restart with nothing changed
+    /// writes nothing.
     pub fn start_waits(&mut self, tree: &Tree, now: Micros) -> Vec<Effect> {
         if std::mem::replace(&mut self.waits_started, true) || !self.any() {
             return Vec::new();

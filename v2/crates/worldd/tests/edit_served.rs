@@ -3043,6 +3043,155 @@ fn act(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, targ
     s.write_all(&bytes).unwrap();
 }
 
+/// #5374 review (finding 1): two crews' parts for one bay, sent together, each leave the bay's waits true at their own
+/// commit (`assembly::waits_at_commit`), whichever commits last: two frames put in at once, then a seating and a take
+/// (frame A back into upright_a while frame B comes out of upright_b). Whether the two parts are pending at the same
+/// time depends on the ticks they land in; either way the field says what the bay holds.
+#[test]
+fn t4_two_crews_in_one_bay_leave_its_waits_true_at_each_commit() {
+    let d = scratch("t4twocrews");
+    let (facts, slots) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 4, (36, -20), Some(&d.join("entries")));
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let (bay, fa, fb) = (
+        im.nodes["site-bay"],
+        im.nodes["yard-frame-1"],
+        im.nodes["yard-frame-2"],
+    );
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let both = |hands: &mut [Hand], (a, b): (usize, usize), pa: Vec3, pb: Vec3, what: &str| {
+        let legs = frame_legs(crew_now(&w, hands[a].soul, hands[b].soul), (pa, pb));
+        let led = legs.len() > 1;
+        for (pa, pb) in legs {
+            if led {
+                hands[a].send("eden:walk", g, heading_walk(pa, pb));
+                let x = socket_end(&mut hands[a].s);
+                assert_eq!(x.kind, 1, "{what}: {x:?}");
+                settled(&w, hands[b].soul, pb, what);
+                hands[b].walk_to(g, pb);
+                let y = socket_end(&mut hands[b].s);
+                assert_eq!(y.kind, 1, "{what}: {y:?}");
+                continue;
+            }
+            hands[a].walk_to(g, pa);
+            hands[b].walk_to(g, pb);
+            let x = socket_end(&mut hands[a].s);
+            let y = socket_end(&mut hands[b].s);
+            assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
+        }
+    };
+    let crew = |hands: &mut [Hand], (a, b): (usize, usize)| {
+        let body = body_of(&w, w.souls[b]);
+        let got = hands[a].act(
+            "activity:offer",
+            g,
+            BTreeMap::from([
+                (1, pinned_activity(&w, "mars:carry_activity")),
+                (2, Value::Text(Name::new("mars:front").unwrap())),
+                (3, Value::Array(vec![body.to_value()])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offered: {got:?}");
+        let made = created_by(&w, &got.entries, "mars:carry_activity@");
+        let got = hands[b].act("activity:accept", made, BTreeMap::new());
+        assert_eq!(got.kind, 1, "accepted: {got:?}");
+        made
+    };
+    let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
+    let into = |slot: &str| BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots[slot]))]);
+    let slot_at = |slot: &str| {
+        let k = slots[slot];
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        sim::ground::scene::slot_points(t, t.handle(bay).unwrap(), t.handle(g).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| *n == k)
+            .unwrap()
+            .1
+    };
+    let ends = |at: Vec3| frame_ends(v3(at.x, 0, at.z));
+    // Two answers sent together: each its own crew's, both admitted.
+    let together = |hands: &mut [Hand],
+                    x: (usize, &str, Id, BTreeMap<u64, Value>),
+                    y: (usize, &str, Id, BTreeMap<u64, Value>),
+                    what: &str| {
+        hands[x.0].send(x.1, x.2, x.3);
+        hands[y.0].send(y.1, y.2, y.3);
+        let (a, b) = (socket_end(&mut hands[x.0].s), socket_end(&mut hands[y.0].s));
+        println!("{what}: {a:?} {b:?}");
+        assert_eq!((a.kind, b.kind), (1, 1), "{what}: {a:?} {b:?}");
+    };
+
+    // Crews A (Souls 1, 2) and B (Souls 3, 4) each take a frame off the stand and carry it to its slot.
+    let (p, q) = ends(where_is(&w, fa).2);
+    both(&mut hands, (0, 1), p, q, "crew A to frame A");
+    let crew_a = crew(&mut hands, (0, 1));
+    assert_eq!(
+        hands[0].act("part:take", crew_a, part(fa)).kind,
+        1,
+        "frame A taken"
+    );
+    let (p, q) = ends(where_is(&w, fb).2);
+    both(&mut hands, (2, 3), p, q, "crew B to frame B");
+    let crew_b = crew(&mut hands, (2, 3));
+    assert_eq!(
+        hands[2].act("part:take", crew_b, part(fb)).kind,
+        1,
+        "frame B taken"
+    );
+    let (ua, ub) = (slot_at("upright_a"), slot_at("upright_b"));
+    let (p, q) = ends(ua);
+    both(&mut hands, (0, 1), p, q, "frame A to upright_a");
+    let (p, q) = ends(ub);
+    both(&mut hands, (2, 3), p, q, "frame B to upright_b");
+
+    // Two frames put in together: the beams wait on nothing, whichever seating committed last.
+    together(
+        &mut hands,
+        (0, "part:put", crew_a, into("upright_a")),
+        (2, "part:put", crew_b, into("upright_b")),
+        "both frames put in",
+    );
+    assert_eq!(
+        (where_is(&w, fa).0, where_is(&w, fb).0),
+        (Some(bay), Some(bay))
+    );
+    assert_eq!(
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &["upright_a", "upright_b"])),
+        "waits with both frames in"
+    );
+    // Frame A out again (crew A's unseat): each beam waits on upright_a.
+    let got = hands[0].act("part:unseat", crew_a, part(fa));
+    assert_eq!(got.kind, 1, "frame A out: {got:?}");
+    assert_eq!(
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &["upright_b"])),
+        "waits with frame B alone in"
+    );
+    // A seating and a take together: frame A back into upright_a while frame B comes out of upright_b.
+    together(
+        &mut hands,
+        (0, "part:put", crew_a, into("upright_a")),
+        (2, "part:unseat", crew_b, part(fb)),
+        "frame A in while frame B comes out",
+    );
+    assert_eq!(
+        (where_is(&w, fa).0, where_is(&w, fb).0),
+        (Some(bay), Some(crew_b))
+    );
+    assert_eq!(
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &["upright_a"])),
+        "waits with frame A alone in"
+    );
+}
+
 /// 0.135 A2, review round seven: parts rest at the ground's height. On ground raised 1 m (terrain tiles, as Eden's),
 /// a frame set down as a holder leaves the world rests on the raised ground, not 1 m under it. Under the two-holder
 /// rule and the coordinator's decision of 28 Nov (N4), a frame is put in its slot by two, and when one of them

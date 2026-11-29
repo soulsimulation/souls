@@ -707,10 +707,12 @@ impl Structure {
             else {
                 continue;
             };
-            let (How::Borne { .. }, Some(p)) = (role.how, unminted(0)) else {
+            if let How::Standing { .. } = role.how {
                 out.insert(slot, Vec::new());
                 continue;
-            };
+            }
+            // No would-be id: not stated, never a silent "waits on nothing".
+            let Some(p) = unminted(0) else { continue };
             let mut b = base.clone();
             b.parts.insert(p, (role, Some(slot)));
             for (i, j) in joins(pk, slot).into_iter().enumerate() {
