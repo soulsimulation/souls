@@ -1265,7 +1265,9 @@ impl Activities {
             (2, load.to_value()),
             (3, Value::Text(name(why))),
         ]);
-        fields.extend(more);
+        for (n, v) in more {
+            fields.entry(n).or_insert(v);
+        }
         let node = if tree.handle(activity).is_some() {
             activity
         } else {

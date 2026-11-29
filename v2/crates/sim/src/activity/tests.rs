@@ -897,8 +897,7 @@ fn a_carry_set_down_word_carries_who_was_off_its_place() {
         .stream
         .iter()
         .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| ev.name.as_str() == "souls:carry-set-down")
-        .next_back()
+        .rfind(|ev| ev.name.as_str() == "souls:carry-set-down")
         .expect("the word");
     let want = [
         (1, act.to_value()),

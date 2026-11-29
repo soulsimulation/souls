@@ -2590,7 +2590,7 @@ impl Engine {
                     // #5441: who is off its place, how far, and what is in its way.
                     let lead = self.led.get(activity).map(|l| l.front);
                     let o = off_place((carry.span, &carry.sides), [(fb, f), (kb, k)], &sides, lead);
-                    let thing = in_the_way(tr, carry.ground, *activity, o.at);
+                    let thing = in_the_way(tr, carry.ground, *activity, o.at, o.place);
                     offs.insert(*activity, (o, thing));
                 } else {
                     step.push((*activity, f, k));
@@ -5101,7 +5101,7 @@ impl Engine {
             if moving(led.front) != Some(led.walk) || o.over <= HELD_UP.max(led.from + HELD_SLACK) {
                 continue;
             }
-            let thing = in_the_way(tree, carry.ground, *a, o.at);
+            let thing = in_the_way(tree, carry.ground, *a, o.at, o.place);
             let (Ok((_, l)), Ok(Some((f, b)))) = (stands(c, led.front), carry.ends()) else {
                 continue;
             };
@@ -5190,53 +5190,81 @@ fn off_place(
     sides: &BTreeMap<Id, Vec3>,
     lead: Option<Id>,
 ) -> Off {
-    let d = apart(f, k);
-    let ((who, at), from) = if lead == Some(kb) {
-        ((fb, f), k)
-    } else {
-        ((kb, k), f)
+    // Each carrier's place in the carry's frame (`[along, across]` from its middle, as `Engine::carry_follows` keeps
+    // it), and where its place is now: kept from the leader as `carry_follows` keeps it; with none leading, from the
+    // ends' middle.
+    let h = [f.x - k.x, f.z - k.z];
+    let mut all: Vec<(Id, Vec3, [i64; 2])> = vec![(fb, f, [span / 2, 0]), (kb, k, [-span / 2, 0])];
+    all.extend(
+        placed
+            .iter()
+            .filter_map(|(b, was)| Some((*b, *sides.get(b)?, *was))),
+    );
+    let (from, at0) = match all.iter().find(|c| Some(c.0) == lead) {
+        Some(&(_, at, p)) => (p, [at.x, at.z]),
+        None => ([0, 0], [(f.x + k.x) / 2, (f.z + k.z) / 2]),
     };
-    let s = |v: i64| v.saturating_mul(span) / d.max(1);
-    let place = Vec3::new(from.x + s(at.x - from.x), at.y, from.z + s(at.z - from.z));
-    let end = Off {
-        who,
-        over: (d - span).abs(),
-        at,
-        place,
+    let place = |p: [i64; 2], y: i64| {
+        let o = on_plan([p[0] - from[0], p[1] - from[1]], h);
+        Vec3::new(at0[0] + o[0], y, at0[1] + o[1])
     };
-    let mid = [(f.x + k.x) / 2, (f.z + k.z) / 2];
-    let side = |(b, was): &(Id, [i64; 2])| {
-        let at = *sides.get(b)?;
+    // How far off: an end, its distance from the other against the span ([`Carry::stretched`]); the end named is the
+    // one further from its place (the back with none leading). A side, its drift from its place ([`Carry::side_apart`]).
+    let ends: Vec<_> = all[..2].iter().filter(|c| Some(c.0) != lead).collect();
+    let end = ends
+        .iter()
+        .max_by_key(|c| (apart(c.1, place(c.2, c.1.y)), c.0 == kb))
+        .map(|&&(who, at, p)| Off {
+            who,
+            over: (apart(f, k) - span).abs(),
+            at,
+            place: place(p, at.y),
+        });
+    let side = |&(who, at, was): &(Id, Vec3, [i64; 2])| {
         let now = Carry::place_of(f, k, at);
-        let o = on_plan(*was, [f.x - k.x, f.z - k.z]);
         let over = apart(Vec3::new(now[0], 0, now[1]), Vec3::new(was[0], 0, was[1]));
-        Some(Off {
-            who: *b,
+        Off {
+            who,
             over,
             at,
-            place: Vec3::new(mid[0] + o[0], at.y, mid[1] + o[1]),
-        })
+            place: place(was, at.y),
+        }
     };
-    let worst = placed.iter().filter_map(side).max_by_key(|o| o.over);
-    worst.filter(|o| o.over > end.over).unwrap_or(end)
+    let worst = all[2..]
+        .iter()
+        .filter(|c| Some(c.0) != lead)
+        .map(side)
+        .max_by_key(|o| o.over);
+    match (end, worst) {
+        (Some(e), Some(w)) if w.over > e.over => w,
+        (Some(e), _) => e,
+        (None, Some(w)) => w,
+        (None, None) => side(&all[0]),
+    }
 }
 
-/// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a walking body meets within a
-/// body's radius and 0.1 m of a carrier at `at` (#5441): what holds it off its place, when it is fixed. Its subtree's
-/// boxes count as its own (a frame in a stand is the stand's).
-/// How high above a carrier's feet a box is in its way (#5441, [`in_the_way`]), µm: a stand's 0.1 m base holds a walker
-/// off, though a carried load passes over it.
+/// The thing on `ground` (not `but`, the carry's own node with its load) whose boxes a carrier at `at` meets in its
+/// straight way toward `place`, within a body's radius and 0.1 m (#5441): what holds it off its place, when it is
+/// fixed. Its subtree's boxes count as its own (a frame in a stand is the stand's).
+/// How high above a carrier's feet a box is in its way (#5441, [`in_the_way`]), µm: lower than the walkers' band
+/// ([`sim::ground::BODY_LOW`], for a load's way), since the walkers' cut holds a body off a frame stand's 0.1 m base (the
+/// strangers' back stood still at the stand's face plus a body's radius, tick after tick).
 const STEP_OVER: i64 = 50_000;
 
-fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3) -> Option<Id> {
+fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3, place: Vec3) -> Option<Id> {
     let gh = tree.handle(ground)?;
-    let r = sim::ground::HUMAN_RADIUS * 1000 + 100_000;
-    let (x, z) = (at.x, at.z);
+    // A strip as wide as the body, from where it stands to a body's radius and 0.1 m beyond, toward its place.
+    let (r, d) = (sim::ground::HUMAN_RADIUS * 1000 + 100_000, apart(at, place));
+    if d == 0 {
+        return None;
+    }
+    let (ux, uz) = ((place.x - at.x) * r / d, (place.z - at.z) * r / d);
+    let (nx, nz) = (-uz * 2 / 3, ux * 2 / 3);
     let probe = [
-        [x - r, z - r],
-        [x + r, z - r],
-        [x + r, z + r],
-        [x - r, z + r],
+        [at.x - nx, at.z - nz],
+        [at.x + ux - nx, at.z + uz - nz],
+        [at.x + ux + nx, at.z + uz + nz],
+        [at.x + nx, at.z + nz],
     ];
     tree.children(gh)?.iter().find_map(|h| {
         let id = tree.node(*h)?.id();
@@ -5395,9 +5423,24 @@ mod off_tests {
             &at,
             Some(front),
         );
+        // Its place is kept from the front, as `carry_follows` keeps it: 1 m behind the front, 0.6 m across.
         assert_eq!(
             (o.who, o.over, o.place),
-            (side, 1_200_000, Vec3::new(1_550_000, 0, 600_000))
+            (side, 1_200_000, Vec3::new(2_100_000, 0, 600_000))
+        );
+        // A side leads (#5373) and the front is held 0.9 m short of its place while the back keeps its own: the front
+        // is named, never the leader.
+        let (f, k) = (Vec3::new(1_100_000, 0, 0), Vec3::ZERO);
+        let at = BTreeMap::from([(side, Vec3::new(1_000_000, 0, 600_000))]);
+        let o = off_place(
+            (2_000_000, &[(side, [0, 600_000])]),
+            [(front, f), (back, k)],
+            &at,
+            Some(side),
+        );
+        assert_eq!(
+            (o.who, o.over, o.place),
+            (front, 900_000, Vec3::new(2_000_000, 0, 0))
         );
     }
 }
