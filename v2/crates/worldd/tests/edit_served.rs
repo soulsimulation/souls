@@ -3252,7 +3252,27 @@ fn t4_the_start_pass_on_an_imported_built_bay() {
     let w = seed_entries(&d, &facts, 1, (36, -20), Some(&d.join("entries")));
     let socket = d.join("s");
     let s = serve_with(&w, &socket, None);
-    s.line("listening ", 120);
+    // The start's first tick may come before the world says it is listening: every line is read for the refusal.
+    let mut refused = None;
+    let seen = |l: &str, refused: &mut Option<String>| {
+        if l.starts_with("worldd: ") {
+            println!("served: {l}");
+        }
+        if l.starts_with("worldd: a bay's waits were not written") {
+            *refused = Some(l.to_owned());
+        }
+    };
+    let end = Instant::now() + Duration::from_secs(120);
+    loop {
+        let l = s
+            .lines
+            .recv_timeout(end - Instant::now())
+            .expect("listening");
+        seen(&l, &mut refused);
+        if l.starts_with("listening ") {
+            break;
+        }
+    }
     let bay = import_eden::load(&facts).unwrap().nodes["site-bay"];
     let held = {
         let (copy, _) = served_copy(&w);
@@ -3266,15 +3286,12 @@ fn t4_the_start_pass_on_an_imported_built_bay() {
     );
     // The start's pass: the field written, or its refusal said.
     let end = Instant::now() + Duration::from_secs(20);
-    let mut refused = None;
     let waits = loop {
         if let Some(v) = waits_of(&w, bay) {
             break Some(v);
         }
         while let Ok(l) = s.lines.try_recv() {
-            if l.starts_with("worldd: a bay's waits were not written") {
-                refused = Some(l);
-            }
+            seen(&l, &mut refused);
         }
         if refused.is_some() || Instant::now() > end {
             break None;
