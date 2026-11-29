@@ -7087,7 +7087,15 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
             v3(at.x + 571_500, 0, at.z + out * 388_000),
             v3(at.x - 571_500, 0, at.z + out * 388_000),
         );
+        // Each comes to its post from outside the bay, 0.7 m out, and stands there before its crew forms: walked
+        // straight from where it let go of the other frame, frame B's Soul 5 stopped 0.7 m short, 0.16 m from where
+        // crew D stands to take beam_low_r out, and crew D's walk there stalled to the world's act deadline.
+        let wide = |p: Vec3| v3(p.x, 0, p.z + out * 700_000);
+        both(&w, &mut souls, g, (a, b), wide(f0), wide(f1), what).await;
         both(&w, &mut souls, g, (a, b), f0, f1, what).await;
+        for (k, post) in [(a, f0), (b, f1)] {
+            settled(&w, w.souls[k], post, what);
+        }
         holds.push(crew(&mut souls, (a, b), f).await);
     }
     let [hold_a, hold_b] = [holds[0], holds[1]];
