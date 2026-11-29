@@ -9,7 +9,7 @@
   "capture": "A setup step with `capture: {var: key}` stores, as `{var}`, the first value found under `key` anywhere in that command's JSON answer (`crew` in `carry offer`'s answer; `conversation` in the invitation `wait` returns).",
   "setup": "Setup runs before recording, in order, each step to its end: a command with `--wait` that answers still-running is polled with `receipt <sequence>` until its phase is done. A refused setup step, or setup longer than `setup_max_s`, means the scene failed to stage; report it and go on. A setup walk refused `walk.no-ground-there` is sent once more to the nearest point the refusal names. A setup step refused `walk.stopped-short` (the body stopped about 0.7 m short of its point) is sent once more as it is.",
   "steps": "Steps run while recording, never blocking the clock on an answer. `t` is seconds after the recording starts. `after: \"prev\"` fires when the same Soul's previous step is done (its receipt), plus `delay_s`. The recording ends at `length_s` whatever the Souls are doing; the runner then sends `stop` to each Soul.",
-  "record": "Without `record`, recording starts when setup ends. `record.start: \"takeoff\"` is for rides: the last setup step boards (`ride:` or `sail:`), and its answer's `aboard` words say `takes off in N s`; recording starts `lead_s` seconds before that moment. If N is less than `lead_s + 3`, send `act rise`, wait 10 s and board again until it is not (a ride waits at its stop: a balloon one minute each lap). A boarding refused `boarding-frame-away` (the balloon is on its lap, six and a half minutes) is sent again every 10 s until it is accepted or setup runs out. Only a ride that flies its own course names its take-off. A ride whose seats move (cable car, big wheel, carousel, sailboat) stands three minutes at each station and its boarding answer names no take-off: those scenes have no `record`, board in `setup` and record from the moment the rider is aboard, so they show the take-off only by chance (their `gap` says so).",
+  "record": "Without `record`, recording starts when setup ends. `record.start: \"takeoff\"` is for rides: the last setup step boards (`ride:` or `sail:`), and its answer's `aboard` words say `takes off in N s`; recording starts `lead_s` seconds before that moment. If N is less than `lead_s + 3`, send `act rise`, wait 10 s and board again until it is not (a ride waits at its stop: a balloon one minute each lap). Any setup boarding refused `boarding-frame-away` (a balloon on its lap, six and a half minutes; a boat or cabin away from its station) is sent again every 10 s until it is accepted or setup runs out. Only a ride that flies its own course names its take-off. A ride whose seats move (cable car, big wheel, carousel, sailboat) stands three minutes at each station and its boarding answer names no take-off: those scenes have no `record`, board in `setup` and record from the moment the rider is aboard, so they show the take-off only by chance (their `gap` says so).",
   "camera": "`mode: follow` opens each variant's page following `subject`'s Soul (`?follow=1#soul/<id>`); `mode: broadcast` leaves the page in Broadcast, its default. `group` lists the Souls that form one subject: today's Follow frames only `subject`; event follow (C19, C20) frames them all, and the scorecard reports both.",
   "shape": {
    "landscape": [
@@ -953,7 +953,7 @@
    "things": {"ride": {"name": "alpine-cable-car"}},
    "gap": "Recorded from boarding: a cabin stands three minutes at a station and the boarding answer names no take-off, so the cabin leaves inside the scene only by chance.",
    "setup": [
-    {"who": "a", "cmd": ["act", "walk:-4,-188", "gait=run", "--wait"]},
+    {"who": "a", "cmd": ["act", "walk:-4,-180", "gait=run", "--wait"]},
     {"who": "a", "cmd": ["act", "ride:@ride", "--wait"]}
    ],
    "steps": []
@@ -1210,12 +1210,12 @@
    "why": "Six walk west in a line through the stones and tufts south of the yard, the leader followed, on a phone at dusk.",
    "gap": "As group-line-six-lm: staggered walks stand in for a parade.",
    "setup": [
-    {"who": "a", "cmd": ["act", "walk:18.0,34", "gait=run", "--wait"]},
-    {"who": "b", "cmd": ["act", "walk:19.6,34", "gait=run", "--wait"]},
-    {"who": "c", "cmd": ["act", "walk:21.2,34", "gait=run", "--wait"]},
-    {"who": "d", "cmd": ["act", "walk:22.8,34", "gait=run", "--wait"]},
+    {"who": "f", "cmd": ["act", "walk:26.0,34", "gait=run", "--wait"]},
     {"who": "e", "cmd": ["act", "walk:24.4,34", "gait=run", "--wait"]},
-    {"who": "f", "cmd": ["act", "walk:26.0,34", "gait=run", "--wait"]}
+    {"who": "d", "cmd": ["act", "walk:22.8,34", "gait=run", "--wait"]},
+    {"who": "c", "cmd": ["act", "walk:21.2,34", "gait=run", "--wait"]},
+    {"who": "b", "cmd": ["act", "walk:19.6,34", "gait=run", "--wait"]},
+    {"who": "a", "cmd": ["act", "walk:18.0,34", "gait=run", "--wait"]}
    ],
    "steps": [
     {"t": 0.0, "who": "a", "cmd": ["act", "walk:-12,34"]},
@@ -1311,7 +1311,7 @@
    "why": "Added kind: three minutes of Broadcast in a sparse-to-medium world with four Souls, some indoors in a roofless hall, at dusk.",
    "things": {"north": {"name": "fire-bench-north"}, "south": {"name": "fire-bench-south"}, "seat": {"name": "class-seat-1"}},
    "setup": [
-    {"who": "a", "cmd": ["act", "walk:-2,-2", "gait=run", "--wait"]},
+    {"who": "a", "cmd": ["act", "walk:-3,-3", "gait=run", "--wait"]},
     {"who": "b", "cmd": ["act", "walk:2,10", "gait=run", "--wait"]},
     {"who": "c", "cmd": ["act", "walk:-7,-3", "gait=run", "--wait"]},
     {"who": "d", "cmd": ["act", "walk:5,-4", "gait=run", "--wait"]}

@@ -109,6 +109,8 @@ async function setupStep(step, ctx, poll = true) {
   const seat = ctx.seats[step.who];
   let words = substitute(step.cmd, ctx);
   let { answer, state } = await toEnd(seat, words, { ...ctx, poll });
+  // a ride away from its stop (`boarding-frame-away`) is asked again every 10 s until it is back or setup runs out
+  while (state === 'refused' && /boarding-frame-away/.test(answer?.code ?? answer?.reason ?? '') && Date.now() < ctx.until - 10_000) { await sleep(10_000); ({ answer, state } = await toEnd(seat, words, { ...ctx, poll })); }
   const code = answer?.code ?? answer?.reason ?? '';
   if (state === 'refused' && /no-ground-there/.test(code) && words[1]?.startsWith('walk:')) {
     const m = nearestWalk(answer);
@@ -260,10 +262,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     if (ride) {
       const board = setup.at(-1), lead = scene.record.lead_s;
       for (;;) {
-        // away on its lap (`boarding-frame-away`): asked again until it is back at its stop
-        const answer = await setupStep(board, sctx, false).catch((e) => { if (!/boarding-frame-away/.test(e?.message) || Date.now() > until) throw e; return null; });
-        if (answer === null) { await sleep(10_000); continue; }
-        const at = Date.now(), n = takeoffIn(answer);
+        const answer = await setupStep(board, sctx, false), at = Date.now(), n = takeoffIn(answer);
         if (n === null) failStage(`boarding named no take-off ("takes off in N s"): ${JSON.stringify(answer?.aboard ?? answer).slice(0, 200)}`);
         if (n >= lead + 3) { startMs = at + (n - lead) * 1000; record.takeoff = { inS: n, leadS: lead }; break; }
         if (Date.now() > until) failStage(`setup ran past setup_max_s waiting for a take-off at least ${lead + 3} s away`);
