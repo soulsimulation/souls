@@ -82,9 +82,10 @@ export const INTERIOR = {
   /** Stairs: a forecast that rises or falls `climb` m in `stay` seconds is on a flight (no cut ahead of it then). The
    *  Soul's room is the one that holds the point `mid` m over its feet; on a flight up `midUp`, down `midDown`: between
    *  two storeys 2.8 m apart it is upstairs from 1.25 m up (its head is through the floor above: later, the camera below
-   *  looked up at that floor's underside for 2 s with nobody in sight) and downstairs from 1.6 m up on the way down
-   *  (its legs are under that floor: later, the camera upstairs looked down at its own floor). */
-  climb: 0.4, mid: 1, midUp: 1.25, midDown: 0.9,
+   *  looked up at that floor's underside for 2 s with nobody in sight) and downstairs from 1.9 m up on the way down
+   *  (its legs are under that floor: later, the camera upstairs looked down at its own floor for 2 s). `climb` is
+   *  under a slow stair's rise (a spiral's 0.32 m a second read as no flight at 0.4). */
+  climb: 0.25, mid: 1, midUp: 1.25, midDown: 0.6,
   /** Settled: still `settle` s within `uses` m of the thing it has reserved (it sits, it uses it), or still `idle` s
    *  without one. The close view is cut to once then (keeping the limiter's spacing). It stands about `closeDists[0]` m
    *  from the Soul (tried in `closeDists`, nearer in a small room), at `closeTurns` from its front (profile only as a

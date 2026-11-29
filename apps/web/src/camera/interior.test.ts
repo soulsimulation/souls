@@ -167,11 +167,11 @@ test('another storey hides: its floor between the camera and the Soul is not see
   assert.equal(plans.shows([3, 1.5, 3], [4, 0, 4]), true);
   assert.equal(plans.shows([3, 4.4, 3], [4, 2.9, 4]), true);
   // on a flight up: the floor above once the head is through it (here from 1.35 m up); on a flight down: the floor below
-  // once the legs are under it (here from 1.7 m up)
+  // once the legs are under it (here from 2 m up)
   assert.equal(map.roomAt(3, 1.25 + INTERIOR.midUp, 3), low);
   assert.equal(map.roomAt(3, 1.45 + INTERIOR.midUp, 3), up);
-  assert.equal(map.roomAt(3, 1.8 + INTERIOR.midDown, 3), up);
-  assert.equal(map.roomAt(3, 1.6 + INTERIOR.midDown, 3), low);
+  assert.equal(map.roomAt(3, 2.1 + INTERIOR.midDown, 3), up);
+  assert.equal(map.roomAt(3, 1.9 + INTERIOR.midDown, 3), low);
 });
 
 test('the close view stands on the face side at eye level, about 2 m off, clear of the table', () => {
