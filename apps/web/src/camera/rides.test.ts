@@ -9,7 +9,7 @@ import type { MapNode } from './space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import { BAND, DEG } from './planner/shots.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
-import { CABIN, OwnSpace, ownHit, RidePlaces, rideSubject } from './rides.ts';
+import { CABIN, Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSubject } from './rides.ts';
 import type { Ride } from './world-facts.ts';
 
 const Q = 2 ** 30;
@@ -126,4 +126,104 @@ test('take-off is handed over as the balloon leaves, not after it has drawn away
   const first = frames.find((f) => f.shot !== 'hold');
   assert.ok(first && first.c[1] < 0.75, `a travelling shot before the balloon is 0.75 m up (at ${first?.t.toFixed(1)} s, ${first?.c[1].toFixed(2)} m)`);
   assert.ok((planner.stats.changes.ahead ?? 0) >= 1 && !planner.stats.changes.cut && !planner.stats.changes.stuck);
+});
+
+// ---- the follow-up to C10: the camera's clock on a ride, a ride at rest framed for its rider, no climb at boarding
+
+/** The planner as follow-page.ts feeds it: the ride subject by what `Carried` says (at rest: the rider, a Soul), and on
+ *  a ride the camera's time from `RideClock`. `world(i)`: the moment the page shows at frame i (60 frames a second);
+ *  `rider(t)`: the body's feet at a world time; `board`: aboard from then; `places`: the course's places, if any. */
+function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; board?: number; world?: (i: number) => number; course?: (t: number) => Vec3; space?: OwnSpace; facing?: number; real?: boolean; view?: View }): Frame[] {
+  const space = o.space ?? new OwnSpace(new SpaceMap()), planner = new FollowPlanner(space), places = new RidePlaces(), carried = new Carried(), clock = new RideClock();
+  const world = o.world ?? ((i: number) => i / 60), out: Frame[] = [], dt = 1 / 60;
+  if (o.course) places.keep(coursePlaces(courseOf(o.course), [{ id: o.facts.id, course: new Uint8Array(1) }], 0, (world(o.frames) + 1) * 1e6));
+  let view: View = o.view ?? { eye: [-6, 2, 6], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, t = 0;
+  for (let i = 0; i < o.frames; i++) {
+    const now = world(i), p = o.rider(now), future: number[] = [], played = clock.step(now, dt);
+    for (let s = 0.1; s <= 0.601; s += 0.1) future.push(s, ...o.rider(now + s));
+    let input: SubjectIn = { kind: 'soul', members: [{ id: 'a', p, future, facing: o.facing ?? null }] };
+    space.own = [];
+    if (now >= (o.board ?? 0)) {
+      const r = rideSubject(o.facts, places.held, now * 1e6, p, carried.update(o.facts.id, now, p, future));
+      space.own = r.own; input = { kind: r.rest ? 'soul' : 'ride', members: input.members, things: r.things, ...(r.carrier ? { carrier: r.carrier } : {}) };
+    }
+    const step = input.kind === 'ride' && !o.real ? played : dt;
+    t += step;
+    const pose = planner.update(t, step, input, view);
+    out.push({ ...pose, t: i * dt, p, c: o.course ? o.course(now) : p });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return out;
+}
+/** The most the camera rose over its rider within any two seconds with no cut in them (the reel's forced climb is 2 m). */
+function climb(frames: Frame[]): number {
+  let most = 0;
+  for (let i = 0; i < frames.length; i++) {
+    for (let j = i - 1; j >= 0 && j >= i - 120 && !frames[j + 1].cut; j--) most = Math.max(most, (frames[i].eye[1] - frames[i].p[1]) - (frames[j].eye[1] - frames[j].p[1]));
+  }
+  return most;
+}
+const size = (f: Frame, tall = 1.62) => tall / (2 * Math.tan((45 * DEG) / 2) * Math.hypot(f.eye[0] - f.p[0], f.eye[1] - f.p[1] - 1, f.eye[2] - f.p[2]));
+
+test("the camera's clock on a ride is the world's as the page plays it: the page's clock stalls and catches up, the camera keeps its place by the rider", () => {
+  // a balloon drifting at 6 m/s, 60 m up; the page's clock stands 0.15 s at the end of every half-second part, then runs double
+  const drift = (t: number): Vec3 => [6 * t, 60, 0], rider = (t: number): Vec3 => [6 * t + 0.5, 61, 0.3];
+  const world = (i: number) => { const t = i / 60, part = Math.floor(t / 0.5), u = t - part * 0.5; return part * 0.5 + (u < 0.15 ? 0 : ((u - 0.15) * 0.5) / 0.35); };
+  const sway = (real: boolean) => {
+    const frames = film({ frames: 20 * 60, facts: ride('balloon', 2, 2, 6, { course: true }), rider, course: drift, world, real, view: { eye: [-4, 64, -9], look: [0.5, 62, 0.3], fov: 45, aspect: 16 / 9 } }).filter((f) => f.t >= 8);
+    const along = frames.map((f) => f.eye[0] - f.p[0]);
+    return Math.max(...along) - Math.min(...along);
+  };
+  assert.ok(sway(false) < 0.05, `on the world's clock the camera stays by its rider (it moves ${sway(false).toFixed(3)} m against it)`);
+  assert.ok(sway(true) > 0.3, `on the frames' clock it sways against the rider (${sway(true).toFixed(2)} m): what the reel counted`);
+  const clock = new RideClock();
+  assert.equal(clock.step(10, 0.016), 0.016, 'the first frame takes its own step');
+  assert.equal(clock.step(10, 0.016), 0, 'the world stood: so does the camera');
+  assert.ok(Math.abs(clock.step(10.04, 0.016) - 0.04) < 1e-9, 'the world caught up: so does the camera');
+  assert.equal(clock.step(500, 0.016), 0.016, "a moved clock (a seek) is not a step: the frame's own");
+});
+
+test('Carried: a ride carries its rider from 0.3 m/s, and is at rest again after a second under 0.15 m/s', () => {
+  const c = new Carried();
+  assert.equal(c.update('boat', 0, [0, 0, 0], [0.5, 0.02, 0, 0]), false, 'a moored boat rocks');
+  assert.equal(c.update('boat', 0.1, [0, 0, 0], [0.5, 0.5, 0, 0]), true, 'its future has it leave: carried before it shows');
+  assert.equal(c.update('boat', 0.2, [0.1, 0, 0], [0.5, 0.11, 0, 0]), true, 'slow for a moment: still under way');
+  assert.equal(c.update('boat', 1.3, [0.1, 0, 0], [0.5, 0.11, 0, 0]), false, 'at rest again');
+  // without a future: from how far it went
+  assert.equal(c.update('wheel', 5, [0, 0, 0]), false);
+  assert.equal(c.update('wheel', 5.25, [0, 0.3, 0]), true);
+});
+
+test('a ride at rest is framed for its rider: near, from a side that shows the rider; whole when it travels', () => {
+  // a sailboat at its pontoon, 8 m long with a 9 m mast; the sailor sits aft facing +x; it leaves at 14 s at 2 m/s
+  const boat = ride('boat', 4, 1.3, 9, { course: true }), leave = 14;
+  const at = (t: number): Vec3 => [2 * Math.max(0, t - leave) * ease((t - leave) / 3), 0, 0], rider = (t: number): Vec3 => [at(t)[0] - 2, 0.6, 0.2];
+  const r = rideSubject(boat, new Map(), 0, rider(0), false);
+  assert.ok(r.rest && !r.carrier && !r.whole, 'at rest the subject is the rider');
+  assert.deepEqual(r.things!.map((x) => [x.radius, x.height]), [[CABIN.radius, 1.75]], "the rider's own place, no taller than the rider: the mast sets no distance");
+  assert.ok(ownHit(r.near!, -2, 1.5, 0.5) && !ownHit(r.near!, 1.5, 4, 0), "a look may pass through the rider's place, not through the sail");
+  assert.ok(ownHit(r.own, 1.5, 4, 0), 'the map still counts none of the boat as a wall');
+  const frames = film({ frames: 30 * 60, facts: boat, rider, course: at, facing: 0, view: { eye: [-14, 4, 12], look: [-2, 1, 0], fov: 45, aspect: 16 / 9 } });
+  const moored = frames.filter((f) => f.t >= 6 && f.t < leave - 1), away = frames.filter((f) => f.t >= 26);
+  for (const f of moored) {
+    assert.ok(size(f) >= 0.12, `the rider is ${size(f).toFixed(2)} of the frame's height at ${f.t.toFixed(1)} s`);
+    if (f.t >= 10) assert.ok(Math.abs(Math.atan2(f.eye[2] - f.p[2], f.eye[0] - f.p[0])) <= 120 * DEG, `not from behind the rider at ${f.t.toFixed(1)} s`);
+    assert.ok(f.eye[1] - f.p[1] <= BAND.high + 0.01 && !f.high, 'at eye level');
+  }
+  assert.ok(Math.min(...moored.map((f) => size(f))) > 0.18, `near enough to read (${Math.min(...moored.map((f) => size(f))).toFixed(2)})`);
+  for (const f of away) assert.ok(Math.hypot(f.eye[0] - f.c[0], f.eye[2] - f.c[2]) > 4 + 0.9, `under way it is framed whole, from outside it, at ${f.t.toFixed(1)} s`);
+  assert.ok(climb(frames) < 2, `leaving is no forced climb (${climb(frames).toFixed(2)} m in 2 s)`);
+});
+
+test('boarding is never a climb: a turning carousel is taken up by a cut or from near the camera\'s own height', () => {
+  // a carousel 6.4 m across that turns once in 12 s; a Soul walks up and is on a horse (3 m out, 0.6 m up) from 5 s
+  const carousel = ride('carousel', 3.2, 3.2, 4, { seat: true, slot: 2 }), board = 5;
+  const rider = (t: number): Vec3 => t < board ? [-3 - 1.4 * (board - t), 0, 0] : [-3 * Math.cos(((t - board) * 2 * Math.PI) / 12), 0.6, -3 * Math.sin(((t - board) * 2 * Math.PI) / 12)];
+  const run = (view: View) => film({ frames: 20 * 60, facts: carousel, rider, board, space: new OwnSpace(mapOf(box('carousel', 0, 0, 3.2, 3.2, 4))), view });
+  // from a view the camera can cut from, and with its cuts spent it takes the ride's low view
+  const frames = run({ eye: [-14, 2, 6], look: [-10, 1, 0], fov: 45, aspect: 16 / 9 });
+  assert.ok(frames.some((f) => f.t > board && f.shot === 'hold' && Math.hypot(f.eye[0], f.eye[2]) > 3.2), 'the turning carousel is framed whole, from outside it');
+  assert.ok(climb(frames) < 2, `no forced climb at boarding (${climb(frames).toFixed(2)} m in 2 s)`);
+  const cuts = frames.filter((f) => f.cut);
+  assert.ok(cuts.length <= 1 && cuts.every((f) => f.t >= board - 0.5 && f.t < board + 2), `at most the one cut, at boarding (${cuts.map((f) => f.t.toFixed(1)).join(', ')})`);
 });

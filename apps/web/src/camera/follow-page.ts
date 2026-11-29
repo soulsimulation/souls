@@ -7,7 +7,8 @@
 //   behind what it has received: bridge.ts PLAY_DELAY and BEHIND_US), as `[s, x, y, z]` every 0.1 s;
 // - from world-facts.ts (C05): its partners in a joint activity or a conversation, as members that count less the
 //   farther they stand; the thing it has reserved and reached, as a thing in use; and the ride that holds it
-//   (rides.ts, C10): framed whole or by its cabin, with its future from its course's places, and never a wall;
+//   (rides.ts, C10): framed whole or by its cabin, with its future from its course's places, and never a wall; a
+//   ride at rest is framed for its rider; on a ride the planner's time is the world's as the page plays it;
 // - the space map (C06), built in its worker from the same stream;
 // - a probe of the drawn scene (WorldRenderedVisibility), which the planner asks a few times a second;
 // - the rooms' outlines (C11, interior.ts): indoors the camera stands at the room's vantage, with a wider lens
@@ -28,7 +29,7 @@ import { safeArea } from './executor.ts';
 import { Interior } from './interior.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
-import { OwnSpace, ownHit, RidePlaces, rideSubject, type Own } from './rides.ts';
+import { Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSubject, type Own } from './rides.ts';
 
 type Entity = { p: readonly number[]; yaw?: number };
 /** Seconds over which a travelling ride's place from its rider follows what its course says (C12). */
@@ -124,7 +125,12 @@ export class NewFollow {
   /** The space map without the ride the subject is on, and that ride's bounds this frame (rides.ts). */
   private readonly space: OwnSpace;
   private own: Own[] = [];
+  /** What of the ride a look at the subject may pass through in the drawn scene: all of it, or at rest the rider's place. */
+  private through: Own[] = [];
   private rideOf = ''; private readonly rideOff: Vec3 = [0, 0, 0];
+  private readonly carried = new Carried(); private readonly clock = new RideClock();
+  /** This frame's step on the world's clock (rides.ts RideClock). */
+  private played = 0;
   private id = '';
   /** The planner's own time: ms in all, frames, and the worst frame. */
   private spent = 0; private frames = 0; private worst = 0;
@@ -136,17 +142,17 @@ export class NewFollow {
         // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
         if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; }
         const d = this.visibility.reach([ax, ay, az], [bx, by, bz]);
-        if (d === Infinity || !this.own.length) return d === Infinity;
+        if (d === Infinity || !this.through.length) return d === Infinity;
         // the first thing met is the ride itself: its own meshes never block (the line ends inside its bounds)
         const u = d / (Math.hypot(bx - ax, by - ay, bz - az) || 1);
-        return ownHit(this.own, ax + (bx - ax) * u, ay + (by - ay) * u, az + (bz - az) * u);
+        return ownHit(this.through, ax + (bx - ax) * u, ay + (by - ay) * u, az + (bz - az) * u);
       } catch { return true; }
     }, new Interior(this.world.space.map));
     (window as unknown as { __soulsNewFollow?: unknown }).__soulsNewFollow = this;
   }
 
   /** The viewer took the camera, or Follow ended: the next `frame` starts again from the view it finds. */
-  release(): void { if (this.live) { this.live = false; this.planner.reset(); this.pose = null; } }
+  release(): void { if (this.live) { this.live = false; this.planner.reset(); this.pose = null; this.clock.reset(); } }
 
   /** The subject: the followed body, its near partners, and what it rides or uses (world-facts.ts). */
   subject(f: FollowFrame): SubjectIn | null {
@@ -156,7 +162,7 @@ export class NewFollow {
     const members: MemberIn[] = [lead], things: ThingIn[] = [];
     const w = this.world, node = nodeFor(w, f.id), facts = node ? w.facts.of(node) : null;
     let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'];
-    this.own = [];
+    this.own = []; this.through = [];
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
         const id = entityFor(f.entities, other), e = id ? f.entities[id] : null;
@@ -167,7 +173,7 @@ export class NewFollow {
       const fu = lead.future!, n = fu.length, still = n < 4 || Math.hypot(fu[n - 3] - lead.p[0], fu[n - 1] - lead.p[2]) < 0.2;
       if (facts.ride?.moving) {
         // a ride (C10): known from the tree; world time is the shown tick's
-        const r = rideSubject(facts.ride, w.places.held, f.tick * f.dt * 1e6, lead.p);
+        const now = f.tick * f.dt, r = rideSubject(facts.ride, w.places.held, now * 1e6, lead.p, this.carried.update(facts.ride.id, now, lead.p, lead.future));
         // C12: a ride that travels is placed by its rider as the page draws it, plus where the course has the ride
         // from its rider, eased: the course's places come a part at a time, and when one came late the ride's centre
         // stood and then jumped, the camera with it (the balloon's jolts and zigzags against its rider on the reel)
@@ -175,13 +181,15 @@ export class NewFollow {
         if (c?.future) {
           const fresh = this.rideOf !== facts.ride.id; this.rideOf = facts.ride.id;
           for (let i = 0; i < 3; i++) {
-            const d = c.p[i] - lead.p[i]; this.rideOff[i] = fresh ? d : this.rideOff[i] + (d - this.rideOff[i]) * Math.min(1, f.step / RIDE_EASE);
+            const d = c.p[i] - lead.p[i]; this.rideOff[i] = fresh ? d : this.rideOff[i] + (d - this.rideOff[i]) * Math.min(1, this.played / RIDE_EASE);
             const shift = lead.p[i] + this.rideOff[i] - c.p[i]; c.p[i] += shift;
             for (let k = 1 + i; k < c.future.length; k += 4) (c.future as number[])[k] += shift;
             const o = r.own[r.own.length - 1]; if (i === 0) o.x += shift; else if (i === 2) o.z += shift; else { o.y0 += shift; o.y1 += shift; }
           }
         } else this.rideOf = '';
-        kind = 'ride'; carrier = r.carrier; this.own = r.own; things.push(...(r.things ?? []));
+        // at rest the subject is the rider, a Soul with its place on the ride as the thing it uses
+        if (!r.rest) kind = 'ride';
+        carrier = r.carrier; this.own = r.own; this.through = r.near ?? r.own; things.push(...(r.things ?? []));
       } else {
         const box = facts.ride?.box ?? (still ? facts.reserved?.box : null) ?? null;
         if (box) things.push({ id: facts.ride?.id ?? facts.reserved!.id, p: lead.p, radius: Math.min(1.5, Math.hypot(box.hx, box.hz) / 1000), height: Math.max(0.5, (box.y1 - box.y0) / 1000) });
@@ -204,14 +212,17 @@ export class NewFollow {
 
   /** One frame: plan, and set the camera and the pivot. False when the followed body is not drawn (nothing is set). */
   frame(f: FollowFrame): boolean {
+    this.played = this.clock.step(f.tick * f.dt, f.step);
     const input = this.subject(f);
     if (!input) { this.release(); return false; }
     this.roots = f.roots;
-    this.t += f.step; this.live = true;
+    // on a ride the camera's time is the world's as the page plays it: it moves, and stands, as the ride is drawn to
+    const step = input.kind === 'ride' ? this.played : f.step;
+    this.t += step; this.live = true;
     const eye = f.camera.position, look = f.target;
     this.id = f.id;
     const t0 = performance.now();
-    const pose = this.pose = this.planner.update(this.t, f.step, input, { eye: [eye.x, eye.y, eye.z], look: [look.x, look.y, look.z], fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null });
+    const pose = this.pose = this.planner.update(this.t, step, input, { eye: [eye.x, eye.y, eye.z], look: [look.x, look.y, look.z], fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null });
     const ms = performance.now() - t0; this.spent += ms; this.frames++; this.worst = Math.max(this.worst, ms);
     eye.set(pose.eye[0], pose.eye[1], pose.eye[2]); look.set(pose.look[0], pose.look[1], pose.look[2]);
     f.camera.up.set(0, 1, 0); f.camera.lookAt(look);

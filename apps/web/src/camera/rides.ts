@@ -4,9 +4,12 @@
 //
 // - what to frame: a thing that travels (a balloon, a boat) or a small ride that stands while its seats turn (a
 //   carousel) is framed whole, round the ride's own centre, which moves as its course says; on a large ride that
-//   stands (a big wheel, a cable car line) the subject is the rider's cabin, which the camera travels with;
+//   stands (a big wheel, a cable car line) the subject is the rider's cabin, which the camera travels with; and while
+//   the ride is at rest (a boat at its pontoon, a carousel before it turns) the subject is its rider, with the ride
+//   as the place it is in: the whole ride is the framing for when it travels (`Carried` says which);
 // - the ride's future, from its course's places as far as the page holds them;
-// - the ride's own bounds, so neither the map nor the drawn scene counts it as a wall (`OwnSpace`, `ownHit`).
+// - the ride's own bounds, so neither the map nor the drawn scene counts it as a wall (`OwnSpace`, `ownHit`);
+// - the camera's clock on a ride (`RideClock`): the world's time as the page plays it.
 //
 // Plain data: no page, no three.js.
 import { keepPlaces, placeAt, seatKey } from '../v2-engine/course-samples.ts';
@@ -21,6 +24,8 @@ import type { Ride } from './world-facts.ts';
 export const WHOLE = 9;
 /** A cabin, as a subject: its reach round its rider and its height (metres). */
 export const CABIN = { radius: 1.6, height: 2.6 };
+/** A rider's standing height (metres): what a ride at rest is framed by. */
+const RIDER = 1.75;
 /** A drawn ride is wider than its solids (a balloon's envelope over its basket): at least this share of its height. */
 const WIDE = 0.4;
 const FUTURE_STEP = 0.1;
@@ -43,10 +48,53 @@ export class RidePlaces {
   clear(): void { this.held.clear(); }
 }
 
-export type RideSubject = Pick<SubjectIn, 'carrier' | 'things'> & { own: Own[]; whole: boolean };
+/** The camera's clock on a ride: the world's time as the page plays it, not the frames' own. The page's clock runs
+ *  unevenly (it stops at the end of the part it holds when the next one is late, then runs fast to catch up), and what
+ *  it draws moves with it: a rider's place is exact in that time. A camera eased in real time kept gliding while its
+ *  rider stood, and was caught up again: at a balloon's 6 m/s, half a metre to and fro against the rider about once a
+ *  second (the balloon's zigzags on the reel). On this clock the camera stands when the ride does. */
+export class RideClock {
+  private at: number | null = null;
+  /** `world`: the shown moment, seconds; `real`: seconds since the last frame. The step the camera takes on a ride:
+   *  the world's, or the frame's own when the world's time was moved (a seek, a tab that was hidden). Call every frame. */
+  step(world: number, real: number): number {
+    const d = this.at === null ? real : world - this.at;
+    this.at = world;
+    return d >= 0 && d <= 0.5 ? d : real;
+  }
+  reset(): void { this.at = null; }
+}
 
-/** The ride part of a subject. `ride`: what holds the followed body; `now`: world time, µs; `at`: the body's feet. */
-export function rideSubject(ride: Ride, places: ReadonlyMap<string, number[]>, now: number, at: Vec3): RideSubject {
+/** A ride carries its rider from this speed (m/s), and is at rest again below `REST[0]` for `REST[1]` seconds (a
+ *  moored boat rocks; a ride that slows at a turn is still under way). */
+const CARRIES = 0.3, REST = [0.15, 1];
+/** Whether the ride carries its rider now, from the rider's own places: the future the page holds of it, else how
+ *  far it went since it was last asked. */
+export class Carried {
+  private ride = ''; private from: Vec3 = [0, 0, 0]; private at = 0; private on = false; private slow: number | null = null;
+  /** `t`: world time, seconds; `p`: the rider's feet; `future`: flat `[s, x, y, z, …]` from now, when the page has it. */
+  update(ride: string, t: number, p: Vec3, future?: ArrayLike<number>): boolean {
+    if (ride !== this.ride || t < this.at) { this.ride = ride; this.from = [p[0], p[1], p[2]]; this.at = t; this.on = false; this.slow = null; }
+    let speed: number | null = null;
+    const n = future?.length ?? 0;
+    if (future && n >= 4 && future[n - 4] >= 0.2) speed = Math.hypot(future[n - 3] - p[0], future[n - 2] - p[1], future[n - 1] - p[2]) / future[n - 4];
+    else if (t - this.at >= 0.2) speed = Math.hypot(p[0] - this.from[0], p[1] - this.from[1], p[2] - this.from[2]) / (t - this.at);
+    if (t - this.at >= 0.2) { this.from = [p[0], p[1], p[2]]; this.at = t; }
+    if (speed === null) return this.on;
+    if (speed >= CARRIES) { this.on = true; this.slow = null; }
+    else if (this.on && speed < REST[0]) { this.slow ??= t; if (t - this.slow >= REST[1]) this.on = false; }
+    else this.slow = null;
+    return this.on;
+  }
+}
+
+/** `rest`: the ride is at rest and the subject is its rider (a Soul, with `things` as what it uses); `near` is then
+ *  the rider's own place on the ride, the only part of the ride a look at the rider may pass through. */
+export type RideSubject = Pick<SubjectIn, 'carrier' | 'things'> & { own: Own[]; whole: boolean; rest?: boolean; near?: Own[] };
+
+/** The ride part of a subject. `ride`: what holds the followed body; `now`: world time, µs; `at`: the body's feet;
+ *  `carried`: whether the ride is carrying it now (`Carried`; a ride at rest is framed for its rider). */
+export function rideSubject(ride: Ride, places: ReadonlyMap<string, number[]>, now: number, at: Vec3, carried = true): RideSubject {
   const box = ride.box, k = 1 / 1000;
   const radius = box ? Math.hypot(box.hx, box.hz) * k : 1.5, height = box ? Math.max(0.5, (box.y1 - box.y0) * k) : 2, base = box ? box.y0 * k : 0;
   const wide = Math.max(radius, WIDE * height);
@@ -61,18 +109,30 @@ export function rideSubject(ride: Ride, places: ReadonlyMap<string, number[]>, n
     const p = where(now), future: number[] = [], last = course[course.length - 4];
     for (let s = FUTURE_STEP; s <= HORIZON + 1e-9 && now + s * 1e6 <= last; s += FUTURE_STEP) future.push(s, ...where(now + s * 1e6));
     own.push({ x: p[0], z: p[2], r: wide, y0: p[1], y1: p[1] + height });
+    if (!carried) return rider(ride, at, own);
     return { carrier: { p, future }, things: [{ id: ride.id, p, radius, height }], own, whole: true };
   }
   if (ride.course) {
     // its places have not come yet: it is where its rider is
     own.push({ x: at[0], z: at[2], r: wide, y0: at[1] - 1, y1: at[1] + height });
+    if (!carried) return rider(ride, at, own);
     return { things: [{ id: ride.id, p: at, radius: Math.min(radius, 8), height }], own, whole: false };
   }
+  if (!carried) return rider(ride, at, own);
   // (C12: only while the rider is on it: a cable car's cabin is a child of its station, which is small, and stood 60 m
   // from it on the reel, so the camera framed the empty station with the Soul behind it)
   if (home && radius <= WHOLE && Math.hypot(at[0] - home.x, at[2] - home.z) <= radius + AWAY) return { carrier: { p: [home.x, home.y0, home.z] }, things: [{ id: ride.id, p: [home.x, home.y0, home.z], radius, height }], own, whole: true };
   const cabin: ThingIn = { id: ride.slot === null ? ride.id : seatKey(ride.id, ride.slot), p: at, radius: CABIN.radius, height: CABIN.height };
   return { things: [cabin], own, whole: false };
+}
+
+/** A ride at rest: its rider is the subject, framed as a Soul is (near enough to read, from a side that shows it),
+ *  and the ride is what it uses: the rider's own place on it, no taller than the rider, so the ride's size sets no
+ *  distance. The map still counts none of the ride as a wall (`own`), but the drawn scene must show the rider: only
+ *  what is at the rider's own place (`near`) may stand in the line, so a view through the boat's own sail is no view. */
+function rider(ride: Ride, at: Vec3, own: Own[]): RideSubject {
+  const place: ThingIn = { id: ride.slot === null ? ride.id : seatKey(ride.id, ride.slot), p: at, radius: CABIN.radius, height: RIDER };
+  return { things: [place], own, near: [{ x: at[0], z: at[2], r: CABIN.radius, y0: at[1] - 1, y1: at[1] + CABIN.height }], whole: false, rest: true };
 }
 
 /** Whether point (x, y, z) is inside one of the ride's own bounds, grown by `pad`. */
