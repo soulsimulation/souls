@@ -140,9 +140,23 @@ pub struct PatchAt {
     pub version: u64,
 }
 
+/// A piece on one map: where it is, with the version its node had when it was cut (the map's own, written in place),
+/// and the rest of it, shared by the maps cloned from this one (M15, #5514).
 #[derive(Clone)]
 struct PieceRec {
     at: PatchAt,
+    body: Arc<PieceBody>,
+}
+
+impl std::ops::Deref for PieceRec {
+    type Target = PieceBody;
+    fn deref(&self) -> &PieceBody {
+        &self.body
+    }
+}
+
+#[derive(Clone)]
+struct PieceBody {
     frame: u32,
     piece: Piece,
     /// The water a wet piece of the open ground is of (its index in the scene's waters).
@@ -267,10 +281,10 @@ pub struct Map {
     /// The size class its ground is cut for.
     pub size: Size,
     frames: Vec<Xform>,
-    /// Each piece, shared by the maps cloned from this one (M15, #5514): the clock's, the planner's and the build
-    /// check's towns hold one copy of the ground; a map writes a piece only through [`Arc::make_mut`], which copies
-    /// that piece first while another map shares it.
-    pieces: Vec<Arc<PieceRec>>,
+    /// Each piece, its body shared by the maps cloned from this one (M15, #5514): the clock's, the planner's and the
+    /// build check's towns hold one copy of the ground; a map writes a piece's body only through [`Arc::make_mut`],
+    /// which copies that piece first while another map shares it. Its version is the map's own.
+    pieces: Vec<PieceRec>,
     portals: Vec<Portal>,
     links: Vec<LinkRec>,
     by_patch: HashMap<PatchKey, Vec<u32>>,
@@ -873,8 +887,8 @@ impl Map {
             rec.blocked = blocked_by(&l, &rec.ends, radius);
         }
         for rec in &mut self.pieces {
-            if rec.at.node == ground && rec.at.square.is_some() && rec.at.version != version {
-                Arc::make_mut(rec).at.version = version;
+            if rec.at.node == ground && rec.at.square.is_some() {
+                rec.at.version = version;
             }
         }
         self.scratch.fit(self.portals.len());
@@ -885,8 +899,7 @@ impl Map {
     /// gets a record of its own, so one another map shares is not copied only to be emptied (M15, #5514).
     fn empty_piece(&mut self, q: u32) -> Vec<u32> {
         let old = &self.pieces[q as usize];
-        let rec = PieceRec {
-            at: old.at,
+        let body = PieceBody {
             frame: old.frame,
             piece: Piece {
                 outline: Vec::new(),
@@ -900,7 +913,7 @@ impl Map {
             bounds: Vec::new(),
             dist: HashMap::new(),
         };
-        let old = std::mem::replace(&mut self.pieces[q as usize], Arc::new(rec));
+        let old = std::mem::replace(&mut self.pieces[q as usize].body, Arc::new(body));
         Arc::try_unwrap(old).map_or_else(|o| o.portals.clone(), |o| o.portals)
     }
 
@@ -910,7 +923,7 @@ impl Map {
         self.portals[p as usize].link = NONE;
         for q in pieces {
             if q != NONE && self.pieces[q as usize].portals.contains(&p) {
-                Arc::make_mut(&mut self.pieces[q as usize])
+                Arc::make_mut(&mut self.pieces[q as usize].body)
                     .portals
                     .retain(|&r| r != p);
             }
@@ -982,16 +995,18 @@ impl Map {
         let list = self.by_patch.entry((at.node, at.square)).or_default();
         for pc in pieces {
             list.push(self.pieces.len() as u32);
-            self.pieces.push(Arc::new(PieceRec {
+            self.pieces.push(PieceRec {
                 at,
-                frame,
-                bounds: bounds_of(&pc),
-                piece: pc,
-                water: None,
-                portals: Vec::new(),
-                adj: None,
-                dist: HashMap::new(),
-            }));
+                body: Arc::new(PieceBody {
+                    frame,
+                    bounds: bounds_of(&pc),
+                    piece: pc,
+                    water: None,
+                    portals: Vec::new(),
+                    adj: None,
+                    dist: HashMap::new(),
+                }),
+            });
         }
     }
 
@@ -1015,16 +1030,18 @@ impl Map {
                     .entry((ground, Some((i, j))))
                     .or_default()
                     .push(q);
-                self.pieces.push(Arc::new(PieceRec {
+                self.pieces.push(PieceRec {
                     at,
-                    frame: 0,
-                    bounds: bounds_of(&pc),
-                    piece: pc,
-                    water: Some(w),
-                    portals: Vec::new(),
-                    adj: None,
-                    dist: HashMap::new(),
-                }));
+                    body: Arc::new(PieceBody {
+                        frame: 0,
+                        bounds: bounds_of(&pc),
+                        piece: pc,
+                        water: Some(w),
+                        portals: Vec::new(),
+                        adj: None,
+                        dist: HashMap::new(),
+                    }),
+                });
             }
         }
         for q in first_wet..self.pieces.len() as u32 {
@@ -1197,7 +1214,9 @@ impl Map {
         });
         for q in pieces {
             if q != NONE {
-                Arc::make_mut(&mut self.pieces[q as usize]).portals.push(id);
+                Arc::make_mut(&mut self.pieces[q as usize].body)
+                    .portals
+                    .push(id);
             }
         }
         id
@@ -1220,8 +1239,12 @@ impl Map {
     /// The node of each of its pieces this map does not hold as one copy with `other` (M15's tests).
     #[cfg(test)]
     pub(crate) fn pieces_not_shared_with(&self, other: &Map) -> Vec<Id> {
-        let one =
-            |q: usize, a: &Arc<PieceRec>| other.pieces.get(q).is_some_and(|b| Arc::ptr_eq(a, b));
+        let one = |q: usize, a: &PieceRec| {
+            other
+                .pieces
+                .get(q)
+                .is_some_and(|b| Arc::ptr_eq(&a.body, &b.body))
+        };
         let apart = self.pieces.iter().enumerate().filter(|(q, a)| !one(*q, a));
         apart.map(|(_, a)| a.at.node).collect()
     }
@@ -1612,11 +1635,11 @@ impl Map {
         for (q, adj) in scratch.adj.drain() {
             let p = &mut self.pieces[q as usize];
             if p.adj.is_none() {
-                Arc::make_mut(p).adj = Some(adj);
+                Arc::make_mut(&mut p.body).adj = Some(adj);
             }
         }
         for ((q, p, r), d) in scratch.dist.drain() {
-            Arc::make_mut(&mut self.pieces[q as usize])
+            Arc::make_mut(&mut self.pieces[q as usize].body)
                 .dist
                 .insert((p, r), d);
         }

@@ -4743,7 +4743,7 @@ mod shared_ground_tests {
         );
         assert!(
             on_ground * 20 < pieces,
-            "{on_ground} of {pieces} open ground pieces copied"
+            "{on_ground} of the map's {pieces} pieces copied on the open ground"
         );
         println!(
             "M15: {} of {pieces} pieces held apart after the edit ({on_ground} on the open ground)",
