@@ -82,7 +82,10 @@ fn the_first_births_on_the_empty_template_stand_by_the_entry_and_walk() {
             runner.tick(&mut t).expect("a tick");
             let granted = runner.granted.get(&b.body).copied();
             let ended = runner.ended.get(&b.body).cloned();
-            println!("born {}: to {p:?}: granted {granted:?}, ended {ended:?}", k + 1);
+            println!(
+                "born {}: to {p:?}: granted {granted:?}, ended {ended:?}",
+                k + 1
+            );
             assert!(
                 granted.is_some_and(|g| common::dist(g, p) <= 1_000_000),
                 "born {}: a place by {p:?}: granted {granted:?}, ended {ended:?}",
