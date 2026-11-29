@@ -755,7 +755,9 @@ impl Crew<'_> {
     /// Each place is reckoned from where the rest of the crew stands (#5580), as the crew will hold the load, centred
     /// between its front and its back: an end the crew's span (between [`Load::places`]) from the other end along the
     /// load's axis, a side beside its grip from the middle of the front and the back. So a carrier at its place reaches
-    /// its hold wherever the others stand, and one that ends its walk there within 0.3 m of it still does
+    /// its hold wherever the others stand (the other end within a walk's end, 0.3 m, of its own place off the load's
+    /// middle; farther, the named end's place is its own off the middle), and one that ends its walk there within 0.3 m
+    /// of it still does
     /// ([`sim::activity::carry::PLACE_SLACK`]). The carrier named is the one farthest from its place when one stands
     /// more than [`PLACED`] off it (the front and the back are as far off theirs, one end too far off taking the other's
     /// hold out of its reach as well: the one farther from its place off the load's middle is named, so the crew stays
@@ -813,6 +815,13 @@ impl Crew<'_> {
         let span = end(true)? - end(false)?;
         let mid = [(f.x + k.x) / 2, (f.z + k.z) / 2];
         let ends = plan([f.x, f.z], Load::stand_at([k.x, k.z], a, [span, 0]));
+        // The front's and the back's places off the load's middle; an end's place is reckoned from the other end only
+        // while that one stands within a walk's end of its own (else the crew would drift off the load: it is named
+        // its place off the middle, and the other end next if still out of reach).
+        let own = |front: bool| -> R<[i64; 2]> { Ok(Load::stand_at(middle, a, [end(front)?, 0])) };
+        let near = |at: Vec3, front: bool| -> R<bool> {
+            Ok(plan([at.x, at.z], own(front)?) <= i128::from(STEP_IN))
+        };
         // Each carrier with its role, its grip's name, its place from where the rest of its crew stands, how far it is
         // from it, and how far from its place off the load's middle.
         let mut placed = Vec::new();
@@ -822,10 +831,16 @@ impl Crew<'_> {
                 .find(|h| h.body == c.body)
                 .map_or("its grip".to_owned(), |h| h.grip.clone());
             let (role, place, at) = if c.body == self.front.body {
-                let at = Load::stand_at([k.x, k.z], a, [span, 0]);
+                let at = match near(k, false)? {
+                    true => Load::stand_at([k.x, k.z], a, [span, 0]),
+                    false => own(true)?,
+                };
                 ("the front".to_owned(), [end(true)?, 0], Some(at))
             } else if c.body == self.back.body {
-                let at = Load::stand_at([f.x, f.z], a, [-span, 0]);
+                let at = match near(f, true)? {
+                    true => Load::stand_at([f.x, f.z], a, [-span, 0]),
+                    false => own(false)?,
+                };
                 ("the back".to_owned(), [end(false)?, 0], Some(at))
             } else {
                 // Its grip between the ends, by its own order (the kind's grips: its ends first and last).

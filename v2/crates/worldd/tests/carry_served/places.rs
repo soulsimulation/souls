@@ -86,7 +86,7 @@ fn library_world(d: &Path) -> String {
         let upright = side(1) > side(0) && side(1) > side(2);
         let y = if upright { side(2) / 2 } else { 0 };
         things.push((
-            plain(kind).to_owned(),
+            format!("p5580-{}", plain(kind)),
             reference(kind),
             spot_of(k),
             y,
@@ -178,7 +178,7 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
     let mut taken = Vec::new();
     for (k, (_, kind, e)) in library().iter().enumerate() {
         let l = Load::of(e).unwrap();
-        let thing = im.nodes[plain(kind)];
+        let thing = im.nodes[format!("p5580-{}", plain(kind)).as_str()];
         // Its long axis on the plan and its middle: laid flat, along +x from its foot; else its own longest side.
         let b = l.half;
         let (axis, mid) = if b.y > b.x && b.y > b.z {
