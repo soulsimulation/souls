@@ -1288,7 +1288,7 @@ function toJoinOf(rows, metres) {
   const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
     .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
   // The loads the open crews holding nothing yet are for: no second crew is asked to bring one.
-  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length).map((r) => crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
+  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length && groundIn(rows) === r.parent && ![...rows.values()].some((c) => c.parent === r.id && !c.soul)).map((r) => crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
   return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed }), { nameOf: (id) => nameIn(rows, id, mine) });
 }
 
@@ -2885,6 +2885,7 @@ async function carry(req) {
   const sent = intents.map((i) => ({ verb: i.verb, ...sendIntent([i.verb], { target: i.target, params: i.params, basis }) }));
   const walked = intents.find((i) => /:walk$/.test(i.verb));
   // #5375: the load a crew was opened for (`carry open`), for its opener's take once every hand is in.
+  if (req.kind === 'part' && req.do === 'put' && state.opened?.[req.crew] !== undefined) { delete state.opened[req.crew]; save(); }
   if (req.do === 'goal') { state.opened = Object.fromEntries([...Object.entries(state.opened ?? {}), [req.crew, req.load ?? null]].slice(-8)); save(); }
   // What to do next, plainly; the command drops it when the step is refused. With the crew's goal (#5373), each step's
   // one command toward it (#5375).

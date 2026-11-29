@@ -5,7 +5,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { requestOf } from '../cli/souls.mjs';
-import { placer } from '../carry/carry.mjs';
+import { carryIntents, nextStep, placer } from '../carry/carry.mjs';
+/** The strangers' rule for the command in a line (tools/playtest/arena/new-engine/strangers-policy.mjs `commandIn`): its
+ *  last backquoted span, else the words after its last ": "; none with a placeholder or a choice. */
+const commandIn = (line) => {
+  const q = [...String(line).matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()), t = String(line);
+  const cmd = q.length ? q.at(-1) : t.includes(': ') ? t.slice(t.lastIndexOf(': ') + 2).trim() : null;
+  return cmd && !/[<>|]/.test(cmd) && /^[a-z][a-z-]*( |$)/.test(cmd) ? cmd : null;
+};
 import { slotsCard } from './members.mjs';
 import { HOLD_WAIT, busyIn, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
 
@@ -132,6 +139,11 @@ test('T5.2, T5.5: join walks to the place, joins and starts it in one call, then
 });
 
 test('T5.3: carry open walks to the front, proposes the crew, joins it at the front and names its goal', async () => {
+  // The intents: the crew proposed on the open ground by the name the world serves it by; the goal as bay and slot number.
+  const ctx = { ns: 'mars', ground, kinds, me, served, placeOf: atOf(rowsOf()), kindOf: (k) => rowsOf().get(k)?.kind };
+  assert.deepEqual(carryIntents({ do: 'open', load: frame }, ctx), [{ verb: 'activity:propose', target: ground, params: { 1: 'mars:carry_activity@1220aa' } }]);
+  assert.deepEqual(carryIntents({ do: 'goal', crew, into: bay, slot: 'upright_b', load: frame }, ctx), [{ verb: 'carry:goal', target: crew, params: { 1: bay, 2: 2 } }]);
+  assert.equal(carryIntents({ do: 'goal', crew, into: bay, slot: 'nowhere' }, ctx).code, 'part-slot-unknown');
   const d = recorder((r) => (r.do === 'list' ? { ok: true, crews: [{ id: id(40), with: [{ name: 'Bo' }] }, { id: crew, with: [] }] }
     : r.do === 'open' ? { ok: true, phase: 'done', before: [id(40)] } : { ok: true, phase: 'done', next: r.do === 'goal' ? 'you lead it: hold `wait`' : undefined }));
   const a = await openSteps(d.ask, { load: frame, bay, slot: 'upright_a' }, d.end, { sleep: async () => {} });
@@ -163,5 +175,20 @@ test('T5.5: a member who does not lead holds wait; the opener waits for its hand
   const held = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }], [frame, { id: frame, name: 'f', kind: 'mars:rack_upright', parent: crew }]]);
   assert.equal(memberNext(held, crew, 'joined', ctx), null);
   assert.equal(memberNext(new Map(), crew, 'ended', ctx), 'it is over: `look`');
+  // Each step's next reads, by the strangers' own rule, as the one command meant (the review of #5494).
+  const goal = { bay, slot: 'upright_a' };
+  assert.equal(commandIn(nextStep({ kind: 'part', do: 'take', crew }, { goal })), `carry to ${crew} ${bay} upright_a`);
+  assert.equal(commandIn(nextStep({ do: 'to', crew, where: bay }, { goal })), `part put ${crew} ${bay} upright_a`);
+  assert.equal(commandIn(nextStep({ kind: 'part', do: 'put', crew, into: bay }, { bay: { built: '1 of 6 slots filled', left: ['upright_b'] } })), 'wait');
+  assert.equal(commandIn(nextStep({ kind: 'part', do: 'put', crew, into: 'here' })), `carry leave ${crew}`);
+  assert.equal(commandIn(nextStep({ do: 'set-down', crew })), `carry leave ${crew}`);
+  assert.equal(commandIn(HOLD_WAIT), 'wait');
   assert.equal(memberNext(rows, mineCrew, 'joined', ctx), null);
+  // Seated, the crew's node is under the part, holding it (the review of #5494): no take for its opener, and no join
+  // line or join for anyone near.
+  const seated = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: frame, started: true, members: members.slice(0, 1) }]]);
+  assert.equal(memberNext(seated, crew, 'left', ctx), null);
+  const near = { served, kinds, mine: [id(103), bo], metres: metresOf(seated), entryOf, at: atOf(seated) };
+  assert.deepEqual(openNear(seated, near), []);
+  assert.equal(joinPlan(seated, { activity: crew }, { ...near, me: bo }).code, 'carry-holding');
 });

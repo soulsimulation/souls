@@ -814,11 +814,12 @@ export function nextStep(req, { load = null, bay = null, goal = null } = {}) {
     case 'accept': return `you are in the crew: be at your end (carry grip <load> back) before it is taken; when one of you walks it (carry to ${c} <where>), the whole crew walks, each in its place`;
     case 'lift': case 'part take': case 'part unseat': return `${load ?? 'it'} is up: say where it goes; any of you sends carry to ${c} <x,z | bay id> [<slot>] and the crew walks with it, each in its place (into a slot, it turns the load square too)`;
     case 'to': return `when every carrier has arrived, one of you seats it (part put ${c} <bay id> <slot>) or sets it down (carry set-down ${c})`;
+    // #5375: each says its one command in backquotes, so no other words read as one.
     case 'part put':
-      if (bay?.left?.length) return `seated: ${bay.built}; still to fill: ${bay.left.join(', ')}. A seated frame stays held while one of you stays in its crew; the others: carry leave ${c}`;
-      if (bay) return `seated: ${bay.built}, so it is built: everyone in its crews can let go (carry leave <crew id>)`;
-      return `laid down: carry leave ${c} when you are done`;
-    case 'set-down': return `set down: lift it again, or let go (carry leave ${c})`;
+      if (bay?.left?.length) return `seated: ${bay.built}; still to fill: ${bay.left.join(', ')}. A seated frame stays held while one of you stays in its crew (another may let go with carry leave ${c}); you hold \`wait\``;
+      if (bay) return `seated: ${bay.built}, so it is built: everyone in its crews lets go: \`carry leave ${c}\``;
+      return `laid down: when you are done, let go: \`carry leave ${c}\``;
+    case 'set-down': return `set down: lift it again (carry lift ${c} and the load), or let go: \`carry leave ${c}\``;
     case 'leave': return 'you let go: `look` shows the crews near that still want hands';
     default: return null;
   }

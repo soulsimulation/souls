@@ -59,6 +59,9 @@ export function placesOf(row, record) {
 /** The free places as the agent names them: `back, side (4)`. */
 export const freeText = (places) => places.filter((p) => p.free > 0).map((p) => (p.most > 1 ? `${p.place} (${p.free})` : p.place)).join(', ');
 
+/** Whether a crew stands on the open ground, where `carry open` and `carry offer` put it; a crew under a part holds
+ *  that part where it is (in its bay, standing). */
+const onGround = (rows, crew) => /:ground$/.test(plainKind(rows.get(crew.parent)?.kind));
 /** The things the copy holds directly under a node (a crew's load). */
 const childrenOf = (rows, id) => [...rows.values()].filter((r) => r.parent === id && !r.soul);
 
@@ -84,7 +87,8 @@ function goalSlot(rows, crew, entryOf) {
 /**
  * The open activities near this Soul that it is not in: each activity node of a kind the world serves, with a member
  * (its opener), a free place, within `within` metres; a crew only while it holds no load (none joins a lifted load,
- * `carry-lifted`) and has fewer than its load takes (more is refused at its take, `carry-crew-too-large`). `mine`: this
+ * `carry-lifted`), stands on the open ground (a crew under a part holds it seated or standing: the review of #5494) and
+ * has fewer than its load takes (more is refused at its take, `carry-crew-too-large`). `mine`: this
  * Soul's ids; `metres(id)`: from this Soul (undefined unplaced); `entryOf(row)`: a row's kind entry.
  * → [{id, word, crew, lead, members, places, started, m, need?, slot?}], nearest first
  */
@@ -100,7 +104,7 @@ export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, at =
     const crew = isCrew(r.kind);
     const a = { id: r.id, word: activityWord(r.kind) ?? local(record.kind), crew, lead: r.members[0], members: r.members, places, started: Boolean(r.started), m };
     if (crew) {
-      if (childrenOf(rows, r.id).length) continue;
+      if (childrenOf(rows, r.id).length || !onGround(rows, r)) continue;
       const need = handsOf(rows, r, { kinds, entryOf, at });
       if (need !== null && r.members.length >= need) continue;
       Object.assign(a, { need, slot: goalSlot(rows, r, entryOf) });
@@ -145,15 +149,15 @@ export function toJoinLines(open, wanted, { nameOf, most = TO_JOIN_MOST }) {
   const lines = open.map((a) => {
     const who = nameOf(a.lead.body), free = freeText(a.places);
     if (a.crew) {
-      const what = a.slot ? ` to bring a ${a.slot.kinds.map((k) => local(k).replace(/_/g, ' ')).join(' or ')} to ${a.slot.bayName}, slot ${a.slot.name}` : '';
+      const what = a.slot ? ` to bring a ${a.slot.kinds.map((k) => local(k).replace(/_/g, ' ')).join(' or ')} to ${a.slot.bayName ?? a.slot.bay}, slot ${a.slot.name}` : '';
       const hands = a.need ? `, ${a.members.length} of ${a.need} hands` : '';
       return `${who} opened a carry crew${what} (${a.id}, ${metresText(a.m)}${hands}); free places: ${free}: \`join ${a.id}\``;
     }
     return `${who}'s ${a.word} (${a.id}, ${metresText(a.m)}, ${a.started ? 'started' : 'not started yet'}) has free places: ${free}: \`join ${a.id}\``;
   });
   for (const w of wanted) {
-    lines.push(`${w.bay.name} (${w.bay.id}, ${metresText(w.m)}) slot ${w.slot} wants a ${w.takes}, ${w.hands} hands, and can be seated now; `
-      + `${w.part.name} (${w.part.id}, ${metresText(w.pm)}) fits it: \`carry open ${w.part.id} --to ${w.bay.id} ${w.slot}\``);
+    lines.push(`${w.bay.name ?? 'a structure'} (${w.bay.id}, ${metresText(w.m)}) slot ${w.slot} wants a ${w.takes}, ${w.hands} hands, and can be seated now; `
+      + `${w.part.name ?? 'a part'} (${w.part.id}, ${metresText(w.pm)}) fits it: \`carry open ${w.part.id} --to ${w.bay.id} ${w.slot}\``);
   }
   return lines.slice(0, most);
 }
@@ -185,6 +189,7 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
   const crew = isCrew(row.kind), out = { activity: id, word, role: p.role, place: p.place, crew };
   if (crew) {
     if (childrenOf(rows, id).length) return no('carry-lifted', `${id} holds its load: nobody joins a lifted load; join it at a set-down`);
+    if (!onGround(rows, row)) return no('carry-holding', `${id} holds a part where it stands: it wants no more hands`);
     // More hands than its load takes are refused at the take (`carry-crew-too-large`): none is added here.
     const need = handsOf(rows, row, { kinds, entryOf, at });
     if (need !== null && row.members.length >= need) return no('carry-crew-full', `${id} has the ${need} hands its load takes: \`look\` for another`);
@@ -247,7 +252,8 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
   const k = row.members.findIndex((m) => mine.includes(m.body) || mine.includes(m.soul));
   if (k < 0) return null;
   if (k > 0) return HOLD_WAIT;
-  if (!isCrew(row.kind) || childrenOf(rows, id).length) return null;
+  // A crew that holds its load, or holds a part where it stands (seated: its node is under the part), has no take.
+  if (!isCrew(row.kind) || childrenOf(rows, id).length || !onGround(rows, row)) return null;
   const need = handsOf(rows, row, { kinds, entryOf }), load = opened(id);
   if (!row.started || (need !== null && row.members.length < need)) {
     return `you lead it, ${row.members.length} of ${need ?? 2} hands in: hold \`wait\` until they join`;
