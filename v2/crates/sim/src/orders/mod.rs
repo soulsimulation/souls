@@ -86,6 +86,12 @@ pub const DONE: &str = "souls:done";
 pub const INPUT: &str = "souls:order-input";
 /// The act a queue's head took: `{1: intent, 2: slot's thing, 3: act}`.
 pub const TAKE: &str = "souls:order-take";
+/// A queue's take the world refused because a body is in the way (P4e: `place-way-taken`): the order waits at its
+/// line's head again and is offered the slot again the next tick. `{1: intent, 2: slot's thing, 3: the refusal's name,
+/// 4: its words}`, the order's last reason, for its Soul's agent to read why it waits.
+pub const WAITS: &str = "souls:order-waits";
+/// The refusals of a take that mean a body is in the way, after which a queue's order waits at its head (P4e).
+pub const IN_THE_WAY: [&str; 1] = ["place-way-taken"];
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
@@ -180,6 +186,9 @@ struct Open {
     order: Order,
     driver: Driver,
     last: Option<ControllerInput>,
+    /// A queue's take handed to the world, its legs released for the sit, until the world answers it (P4e):
+    /// [`Orders::took`] ends it done, [`Orders::take_refused`] makes it wait again.
+    taking: bool,
 }
 
 struct Line {
@@ -622,6 +631,7 @@ impl Orders {
                 order,
                 driver,
                 last: None,
+                taking: false,
             },
         );
         Ok(())
@@ -713,8 +723,10 @@ impl Orders {
             .open
             .iter()
             .filter(|(b, o)| {
-                !c.claims(**b)
-                    .is_some_and(|cl| cl.running().contains_key(&o.driver))
+                !o.taking
+                    && !c
+                        .claims(**b)
+                        .is_some_and(|cl| cl.running().contains_key(&o.driver))
             })
             .map(|(b, _)| *b)
             .collect();
@@ -817,7 +829,15 @@ impl Orders {
             if let Some(l) = self.lines.get_mut(&slot) {
                 l.free = false;
             }
-            self.end(c, w, head, DONE, now);
+            // Its legs are released for the sit and the order stays open, at its line's head, until the world answers
+            // the take (P4e): done, or refused because a body is in the way, when it waits and is offered it again.
+            if let Some(o) = self.open.get_mut(&head) {
+                o.taking = true;
+                let _ = c.release(head, o.driver);
+                let driver = o.driver;
+                self.runs
+                    .retain(|r| !(r.body == head && r.driver == driver));
+            }
             takes.push(Take {
                 intent: order.intent,
                 body: head,
@@ -865,6 +885,76 @@ impl Orders {
             );
         }
         takes
+    }
+
+    /// The queue's order of `body` whose take the world is answering, if it has one in hand (P4e).
+    pub fn taking(&self, body: Id) -> Option<Id> {
+        self.open
+            .get(&body)
+            .filter(|o| o.taking)
+            .map(|o| o.order.intent)
+    }
+
+    /// The world's answer to `body`'s take (P4e): the order ends done, as a take always did, unless the refusal is
+    /// one of [`IN_THE_WAY`] ([`Orders::take_refused`]).
+    pub fn took(&mut self, c: &mut Controller, w: &dyn Where, body: Id, now: Micros) {
+        if self.taking(body).is_some() {
+            self.end(c, w, body, DONE, now);
+        }
+    }
+
+    /// `body`'s take refused because a body is in the way (`refusal`, one of [`IN_THE_WAY`]; P4e): the order claims
+    /// the legs again and waits at its line's head, the slot still free, so it is offered the slot again the next tick;
+    /// a [`WAITS`] entry keeps the refusal as its last reason. A claim refused ends the order by that name, never
+    /// silently.
+    pub fn take_refused(
+        &mut self,
+        c: &mut Controller,
+        w: &dyn Where,
+        body: Id,
+        refusal: &Refusal,
+        now: Micros,
+    ) {
+        let Some(o) = self.open.get(&body).filter(|o| o.taking) else {
+            return;
+        };
+        let (order, until) = (o.order.clone(), o.order.expires);
+        let What::Queue { slot, .. } = order.what else {
+            return;
+        };
+        let skill: Box<dyn Skill> = Box::new(Queue { until });
+        let driver = match c.claim(body, &skill.shape()) {
+            Ok(d) => d,
+            Err(r) => {
+                self.end(c, w, body, r.name, now);
+                return;
+            }
+        };
+        if let Some(o) = self.open.get_mut(&body) {
+            o.driver = driver;
+            o.last = None;
+            o.taking = false;
+        }
+        self.runs.push(Run {
+            body,
+            driver,
+            skill,
+        });
+        if let Some(l) = self.lines.get_mut(&slot) {
+            l.free = true;
+        }
+        self.place(w, slot);
+        self.write(
+            &order,
+            now,
+            WAITS,
+            vec![
+                (1, order.intent.to_value()),
+                (2, slot.to_value()),
+                (3, Value::Text(named(refusal.name))),
+                (4, Value::Bytes(refusal.detail.as_bytes().to_vec())),
+            ],
+        );
     }
 
     /// After a restart: each order of the three kinds that `parts` (the log, in order) hold as accepted and not ended

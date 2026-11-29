@@ -2013,6 +2013,9 @@ impl Bodies {
             self.send(wants);
         }
         self.waiting.extend(asked);
+        // A queue's take answered goes to its order (P4e): done, or waiting again when a body is in the way.
+        let now = self.runner.now;
+        crate::orders::answered(self, &mut out, now);
         out
     }
 

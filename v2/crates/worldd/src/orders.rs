@@ -196,6 +196,51 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
     asked
 }
 
+/// The world's answers to queues' takes in `out` (P4e): an order's take answered ends the order done, as a take always
+/// did; one refused because a body is in the way (`sim::orders::IN_THE_WAY`) makes the order wait at its line's head,
+/// offered the slot again the next tick, its refusal kept as its last reason, and that answer is taken out of `out`:
+/// the order goes on, never dropped.
+pub(crate) fn answered(b: &mut Bodies, out: &mut Vec<(Id, R<()>)>, now: Micros) {
+    let taking: BTreeMap<Id, Id> = b
+        .orders
+        .opened()
+        .filter_map(|o| Some((b.orders.taking(o.body)?, o.body)))
+        .collect();
+    if taking.is_empty() {
+        return;
+    }
+    let mut keep = Vec::with_capacity(out.len());
+    for (id, r) in std::mem::take(out) {
+        let Some(&body) = taking.get(&id) else {
+            keep.push((id, r));
+            continue;
+        };
+        let wait = r
+            .as_ref()
+            .err()
+            .filter(|e| sim::orders::IN_THE_WAY.contains(&e.name))
+            .cloned();
+        let none = BTreeMap::new();
+        b.town.with_ground(|_, ground| {
+            let w = World {
+                ground,
+                slots: &b.slots,
+                approaches: &none,
+            };
+            match &wait {
+                Some(e) => b
+                    .orders
+                    .take_refused(&mut b.runner.controller, &w, body, e, now),
+                None => b.orders.took(&mut b.runner.controller, &w, body, now),
+            }
+        });
+        if wait.is_none() {
+            keep.push((id, r));
+        }
+    }
+    *out = keep;
+}
+
 /// Restore the accepted order records in log order, after the bodies and seats have been restored.
 pub fn resume(b: &mut Bodies, parts: &[Part], now: Micros) -> R<()> {
     b.town.with_ground(|_, ground| {
