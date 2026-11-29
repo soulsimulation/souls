@@ -7547,9 +7547,9 @@ mod s10c_lockstep {
             )
         }
 
-        /// [`Self::walk`] by a carrier of `crew` while its load is lifted: the walk names the crew (#5373, walk
-        /// parameter `worldd::engine::CREW_WALK`), as the client's `carry to` does.
-        fn walk_in(&mut self, soul: Id, at: Vec3, crew: Id) -> Receiver<Vec<u8>> {
+        /// A loaded carrier's walk (#5373): it names its crew ([`worldd::engine::CREW_WALK`]) and leads the whole
+        /// crew, the world keeping each other carrier in its place.
+        fn crew_walk(&mut self, soul: Id, at: Vec3, crew: Id) -> Receiver<Vec<u8>> {
             let g = self.built.ground;
             self.soul(
                 soul,
@@ -7730,9 +7730,10 @@ mod s10c_lockstep {
             assert_eq!(got.kind, 1, "taken: {got:?}");
         }
         // The crew carries frame A 2 m south first, clear of the stand and of beam 3 (#5067: they stand beside its
-        // edges, in file along x, so straight east from the stand the load meets it).
-        let (p, q) = ends(v3(at_a.x, at_a.z - 2_000_000));
-        let walks = vec![w.walk_in(souls[0], p, crew), w.walk_in(souls[1], q, crew)];
+        // edges, in file along x, so straight east from the stand the load meets it). Its front leads it (#5373: a
+        // loaded carrier's walk names its crew, and the world keeps the back in its place).
+        let (p, _) = ends(v3(at_a.x, at_a.z - 2_000_000));
+        let walks = vec![w.crew_walk(souls[0], p, crew)];
         for got in w.answers(walks) {
             assert_eq!(got.kind, 1, "carried clear: {got:?}");
         }
@@ -7747,7 +7748,7 @@ mod s10c_lockstep {
                 .unwrap()
                 .1
         };
-        let (p, q) = ends(ua);
+        let (p, _) = ends(ua);
         let upright = w
             .built
             .rules
@@ -7775,8 +7776,7 @@ mod s10c_lockstep {
         let planned = w.replay().version();
         // Body-reading jobs in consecutive ticks (the set-down, then two edits): each reads its own tick's bodies.
         let mut rxs = vec![
-            w.walk_in(souls[0], p, crew),
-            w.walk_in(souls[1], q, crew),
+            w.crew_walk(souls[0], p, crew),
             w.soul(
                 souls[2],
                 "hands:set-down",

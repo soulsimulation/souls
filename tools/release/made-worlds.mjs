@@ -1,0 +1,62 @@
+// Worlds a check made on the live site, archived before the check passes (memory M1, #5481). A world made by a
+// release's post-check or a first-day run is an empty world that otherwise runs, and holds about 1.9 GB, for ever
+// (28 Nov: walk-0148 to walk-0151 and fd-god-a were 9.5 GB of the 19.9 GB the worlds held; unlisting stopped none).
+//
+// Archive is the creator's own: the directory's `POST /v1/worlds/archive` {world, confirm} (God Mode's Forsake world
+// sends the same, apps/web/src/god-ui/v2-forsake.ts), which the placement oneshot `v2/tools/ops/archive-world.mjs`
+// carries out: it fences the world, stops its world and gateway and keeps all its data (v2/docs/runbook/world-archive.md).
+// An archived world is off the list and holds no memory. Nothing here deletes.
+//
+// Every call runs in a page of the site, signed in with that page's own session (the page's provider token as the
+// bearer, as the page itself sends it); the directory is the site's own origin (the page config's `v2Directory` is "/").
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The world names the signed-in account sees: the public list and its own unlisted worlds (directoryd `list_for`). */
+export async function seenWorlds(page) {
+  const r = await page.evaluate(async () => {
+    const token = await window.Clerk?.session?.getToken?.().catch(() => null);
+    if (!token) return { signedOut: true };
+    const res = await fetch('/v1/worlds', { headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  });
+  if (r.signedOut) throw new Error('made-worlds.signed-out: the profile is not signed in');
+  if (r.status !== 200 || !Array.isArray(r.body?.worlds)) throw new Error(`made-worlds.list-refused: ${r.status}`);
+  return r.body.worlds.map((w) => w.name).filter((n) => typeof n === 'string');
+}
+
+/** One archive ask: 'archived', 'pending' (the world is stopping), or the directory's refusal name. */
+async function askArchive(page, world) {
+  return page.evaluate(async (world) => {
+    const token = await window.Clerk?.session?.getToken?.().catch(() => null);
+    if (!token) return 'signed-out';
+    const res = await fetch('/v1/worlds/archive', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ world, confirm: world }), cache: 'no-store' });
+    const d = await res.json().catch(() => ({}));
+    return d.archived === true ? 'archived' : d.pending === true ? 'pending' : typeof d.refused === 'string' ? d.refused : `http-${res.status}`;
+  }, world);
+}
+
+/** Archives `world` and waits until the directory says it is archived (asking again reads the same request; it never
+ *  starts a second one). At most `waitMs` (the operator command waits 90 s for its own result). → the last answer. */
+export async function archiveWorld(page, world, { waitMs = 120_000, everyMs = 3000 } = {}) {
+  const until = Date.now() + waitMs;
+  let answer = await askArchive(page, world);
+  while (answer === 'pending' && Date.now() < until) { await sleep(everyMs); answer = await askArchive(page, world); }
+  return answer;
+}
+
+/** The worlds in `after` that were not in `before`, in order. */
+export const madeSince = (before, after) => { const had = new Set(before); return after.filter((w) => !had.has(w)); };
+
+/** Archives every world the account sees now that it did not see in `before`. A world someone else made in the
+ *  meantime is refused `not-the-creator` by the directory and left alone. → [{world, answer}] */
+export async function archiveMadeSince(page, before) {
+  const out = [];
+  for (const world of madeSince(before, await seenWorlds(page))) out.push({ world, answer: await archiveWorld(page, world) });
+  return out;
+}
+
+/** Whether every answer leaves no world of the check's running: archived, gone (`world-missing`), or not the
+ *  check's to archive (`not-the-creator`). */
+export const allArchived = (rows) => rows.every((r) => ['archived', 'world-missing', 'not-the-creator'].includes(r.answer));
