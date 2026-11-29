@@ -313,9 +313,16 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         support: Support::Slot,
     };
     let refused = b.seat_placed(&Placed::from([(soul(1), (pose, Some(Stance::Stand)))]), 0);
-    assert!(refused.is_empty(), "the speaker at the lectern: {refused:?}");
+    assert!(
+        refused.is_empty(),
+        "the speaker at the lectern: {refused:?}"
+    );
     let speaker = b.runner.controller.body(soul(1)).expect("the speaker").pose;
-    assert_eq!(speaker.support, Support::Slot, "the speaker is in the lectern's slot");
+    assert_eq!(
+        speaker.support,
+        Support::Slot,
+        "the speaker is in the lectern's slot"
+    );
     Ok(b)
 }
 
@@ -398,11 +405,7 @@ impl Client {
     }
 
     fn join(&mut self, open: Id, role: &str) -> Result<Vec<u64>, String> {
-        self.act(
-            "activity:join",
-            Some(open),
-            &[(1, Value::Text(name(role)))],
-        )
+        self.act("activity:join", Some(open), &[(1, Value::Text(name(role)))])
     }
 }
 
