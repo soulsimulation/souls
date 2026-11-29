@@ -520,6 +520,27 @@ jobs:
           npx tsc --noEmit -p apps/web
           echo "install and tsc: $(( $(date +%s) - start )) s"
 
+  # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
+  # naming each failed job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). Green or
+  # cancelled, nothing is posted. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
+  nightly-report:
+    needs: [ci-ok]
+    if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { sparse-checkout: .github/scripts }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/nightly-report.mjs
+
   # The one required check: passes when every selected job passed (or none was needed). A deferred run (a draft with
   # heavy jobs selected) fails it: skipped heavy jobs never count as passing. On a pull_request and on a push the
   # `heavy: true` legs are never selected (the daily run and the release gate run them), so there it covers the jobs
@@ -557,24 +578,3 @@ jobs:
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi
-
-  # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
-  # naming each failed job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). Green or
-  # cancelled, nothing is posted.
-  nightly-report:
-    needs: [ci-ok]
-    if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
-    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { sparse-checkout: .github/scripts }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 22 }
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/nightly-report.mjs
