@@ -134,7 +134,10 @@ each carry step checks the load against them with the rest of its ground's geome
 (`souls:crew-held-up`, the load still held) when a carrier, looked 0.1 s ahead on its walk (`engine::SEATED_AHEAD`, no
 further than the leader's goal), would newly meet one within a body's height. The refusal says `<carrier> would walk
 into <part>, seated in <holder>` and names points a metre or two aside whose ways keep bodies and load clear. A carrier
-that starts beside or inside a seated part may walk out of it.
+that starts beside or inside a seated part may walk out of it. When the leader's walk names a goal (a slot's mouth, say),
+every point named after a hold-up or a `souls:carry-blocked` also leaves the load's way on to that goal clear, the load
+turned with the leader as a crew walk turns it (`engine::swing_clear`); besides the points aside, points a metre to
+three short of the goal or beside its line are tried. With none such, the points whose step alone is clear are named.
 
 
 **Others keep apart from a carried load.** The walkers' map learns where a load rests only when it is set down or
