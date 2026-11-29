@@ -3,7 +3,10 @@
 //! it stand there, the seating's own check left the crew out, and the walkers' ground cut round the seated frame left
 //! the back on none: the put was refused at its commit `off-surface (59806662, -25450263) µm` (this test, the back
 //! 0.19 m from the slot's middle, on the engine before #5529), the strangers' sighting (`off-surface (5050648,
-//! 18553285) µm`, each the back's own point). Now the back is walked to its place beside the frame and the put is done.
+//! 18553285) µm`, each the back's own point). #5529 walks out a carrier within a body's radius and margin of the posts,
+//! but the ground is cut a millimetre further (and to an octagon at the corners): on main a back 340.66 mm from the west
+//! post's face was judged clear and the put still refused `off-surface (59806661, -25449689) µm` (one run of two). Now
+//! the put judges by the ground's own cut (`sim::ground::cut_round`): the back is walked out and the put is done.
 use super::*;
 
 fn slot_at(c: &StandCrew, name: &str) -> Vec3 {
