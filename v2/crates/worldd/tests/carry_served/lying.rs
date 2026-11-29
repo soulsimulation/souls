@@ -98,6 +98,7 @@ impl Soul {
             }
             let text = |k| match a.get(&k) {
                 Some(Value::Text(t)) => t.as_str().to_owned(),
+                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                 _ => String::new(),
             };
             match a.get(&3) {

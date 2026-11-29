@@ -5029,10 +5029,18 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     // own way along their line, so its carry, if it starts again there, breaks off (`souls:carriers-apart`): frame B
     // is set down where its set-in started, never pulled after them.
     let (p, q) = ends(ua, -400_000);
-    hands[2].walk_to(g, v3(p.x + 2_500_000, 0, p.z));
-    hands[3].walk_to(g, v3(q.x - 2_500_000, 0, q.z));
-    let (x, y) = (socket_end(&mut hands[2].s), socket_end(&mut hands[3].s));
-    println!("crew B walks apart while frame B comes back: {x:?} {y:?}");
+    // #5413: a loaded carrier's walk waits while its part is on its way back into its hands (`in-a-crew`): each walks
+    // apart once it is held again, so its carry breaks off there.
+    for _ in 0..60 {
+        hands[2].walk_to(g, v3(p.x + 2_500_000, 0, p.z));
+        hands[3].walk_to(g, v3(q.x - 2_500_000, 0, q.z));
+        let (x, y) = (socket_end(&mut hands[2].s), socket_end(&mut hands[3].s));
+        println!("crew B walks apart while frame B comes back: {x:?} {y:?}");
+        if x.reason != "in-a-crew" && y.reason != "in-a-crew" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
     std::thread::sleep(Duration::from_secs(3));
     let (parent, _, laid) = where_is(&w, fb);
     println!(
