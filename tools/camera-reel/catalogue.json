@@ -5,11 +5,11 @@
   "units": "Metres in the world's frame, x east and z south, as `souls.mjs walk <x>,<z>` takes them. Seconds. Positions come from the templates in worlds/templates/.",
   "souls": "A scene's Souls are seats a to f, paired and joined in that order (tools/playtest/arena/new-engine/seat.mjs `pairSeat`, then `join`). Fake minds only: every move is a command below.",
   "cmd": "Each `cmd` is the argument list of the Soul client (v2/client/src/cli/souls.mjs), sent by that seat's `cli(...cmd)`. Before sending, replace `@alias` (also inside a word, as in `sit:@bench`) by the id of the thing `things[alias]` names, `$a`..`$f` by that seat's body id, and `{name}` by a value captured earlier in the scene.",
-  "things": "A thing is named by its `name` in the world's template, with `in` (the template name of the thing it was placed in) when the name alone is not unique. Resolve it once per scene from seat a's copy: `find <name> --limit 50`, keep rows whose `name` is exactly that name and whose kind is not a body, then, with `in`, the one inside that thing. None or several left: the scene failed to stage.",
+  "things": "A thing is named by its `name` in the world's template, with `in` (the template name of the thing it was placed in) when the name alone is not unique. Resolve it once per scene from seat a's copy: `find <name> --limit 50`, keep rows whose `name` is exactly that name and whose kind is not a body, then, with `in`, the one inside that thing, and, with `kind`, the one whose kind in the copy is exactly that (a court and the place round it share a name). None or several left: the scene failed to stage.",
   "capture": "A setup step with `capture: {var: key}` stores, as `{var}`, the first value found under `key` anywhere in that command's JSON answer (`crew` in `carry offer`'s answer; `conversation` in the invitation `wait` returns).",
   "setup": "Setup runs before recording, in order, each step to its end: a command with `--wait` that answers still-running is polled with `receipt <sequence>` until its phase is done. A refused setup step, or setup longer than `setup_max_s`, means the scene failed to stage; report it and go on. A setup walk refused `walk.no-ground-there` is sent once more to the nearest point the refusal names.",
   "steps": "Steps run while recording, never blocking the clock on an answer. `t` is seconds after the recording starts. `after: \"prev\"` fires when the same Soul's previous step is done (its receipt), plus `delay_s`. The recording ends at `length_s` whatever the Souls are doing; the runner then sends `stop` to each Soul.",
-  "record": "Without `record`, recording starts when setup ends. `record.start: \"takeoff\"` is for rides: the last setup step boards (`ride:` or `sail:`), and its answer's `aboard` words say `takes off in N s`; recording starts `lead_s` seconds before that moment. If N is less than `lead_s + 3`, send `act rise`, wait 10 s and board again until it is not (a ride waits at its stop: a balloon one minute each lap, a cable car or big wheel three minutes at each station).",
+  "record": "Without `record`, recording starts when setup ends. `record.start: \"takeoff\"` is for rides: the last setup step boards (`ride:` or `sail:`), and its answer's `aboard` words say `takes off in N s`; recording starts `lead_s` seconds before that moment. If N is less than `lead_s + 3`, send `act rise`, wait 10 s and board again until it is not (a ride waits at its stop: a balloon one minute each lap). A boarding refused `boarding-frame-away` (the balloon is on its lap, six and a half minutes) is sent again every 10 s until it is accepted or setup runs out. Only a ride that flies its own course names its take-off. A ride whose seats move (cable car, big wheel, carousel, sailboat) stands three minutes at each station and its boarding answer names no take-off: those scenes have no `record`, board in `setup` and record from the moment the rider is aboard, so they show the take-off only by chance (their `gap` says so).",
   "camera": "`mode: follow` opens each variant's page following `subject`'s Soul (`?follow=1#soul/<id>`); `mode: broadcast` leaves the page in Broadcast, its default. `group` lists the Souls that form one subject: today's Follow frames only `subject`; event follow (C19, C20) frames them all, and the scorecard reports both.",
   "shape": {
    "landscape": [
@@ -29,7 +29,7 @@
   },
   "pace": "Lengths assume a walk of about 1.3 m/s and a jog of about 2.6 m/s. A Soul that arrives early stands still until the scene ends; that is part of the scene.",
   "fallback": "A scene's `fallback` replaces the named fields when its first staging fails. Use nothing else in its place.",
-  "setup_max_s": 300
+  "setup_max_s": 420
  },
  "worlds": {
   "eden-2026": {
@@ -235,12 +235,12 @@
    "camera": {"mode": "follow", "subject": "a"},
    "shape": "landscape",
    "light": "day",
-   "length_s": 35,
+   "length_s": 28,
    "space": "outdoors",
    "provokes": [],
-   "why": "Control: 50 m over empty grass from the orchard flag to the plaza flag. Nothing can block the view, so any climb, swing or cut here is unprovoked.",
+   "why": "Control: 30 m over empty grass from in front of the waterside hall (2, 30) north to the plaza flag. Nothing can block the view, so any climb, swing or cut here is unprovoked. (The orchard flag at -40, -30 has no ground to stand on within 7 m on the new engine's hamlet.)",
    "setup": [
-    {"who": "a", "cmd": ["act", "walk:-40,-30", "gait=run", "--wait"]}
+    {"who": "a", "cmd": ["act", "walk:2,30", "gait=run", "--wait"]}
    ],
    "steps": [
     {"t": 0, "who": "a", "cmd": ["act", "walk:0,0"]}
@@ -949,11 +949,11 @@
    "length_s": 45,
    "space": "outdoors",
    "provokes": ["balloon-jutting"],
-   "why": "A cabin of the alpine cable car leaving its valley station (5 m/s, air). The old camera uses balloon-sized assumptions for every carrier.",
+   "why": "A cabin of the alpine cable car at its valley station (5 m/s, air). The old camera uses balloon-sized assumptions for every carrier.",
    "things": {"ride": {"name": "alpine-cable-car"}},
-   "record": {"start": "takeoff", "lead_s": 5},
+   "gap": "Recorded from boarding: a cabin stands three minutes at a station and the boarding answer names no take-off, so the cabin leaves inside the scene only by chance.",
    "setup": [
-    {"who": "a", "cmd": ["act", "walk:-4,-190", "gait=run", "--wait"]},
+    {"who": "a", "cmd": ["act", "walk:-4,-188", "gait=run", "--wait"]},
     {"who": "a", "cmd": ["act", "ride:@ride", "--wait"]}
    ],
    "steps": []
@@ -996,9 +996,9 @@
    "length_s": 45,
    "space": "outdoors",
    "provokes": ["balloon-jutting", "zigzag"],
-   "why": "A gondola of the big wheel at the resort (184, 124) as the wheel turns one step, at night.",
+   "why": "A gondola of the big wheel at the resort (184, 124), at night; the wheel turns one step every three minutes.",
    "things": {"ride": {"name": "resort-ferris-wheel"}},
-   "record": {"start": "takeoff", "lead_s": 5},
+   "gap": "Recorded from boarding: the boarding answer names no take-off, so the wheel's step falls inside the scene only by chance.",
    "setup": [
     {"who": "a", "cmd": ["act", "walk:184,118", "gait=run", "--wait"]},
     {"who": "a", "cmd": ["act", "ride:@ride", "--wait"]}
@@ -1018,9 +1018,9 @@
    "length_s": 45,
    "space": "outdoors",
    "provokes": ["balloon-jutting"],
-   "why": "A sailboat leaving marina pontoon 1 (2 m/s on deep water): a carrier on the horizon line.",
+   "why": "Aboard a sailboat at marina pontoon 1 (2 m/s on deep water): a carrier on the horizon line.",
    "things": {"ride": {"name": "marina-sailboat-5"}},
-   "record": {"start": "takeoff", "lead_s": 5},
+   "gap": "Recorded from boarding: the boarding answer names no take-off, so the boat leaves inside the scene only by chance.",
    "fallback": {"things": {"ride": {"name": "land-harbour-sailboat"}}, "setup": [{"who": "a", "cmd": ["act", "walk:62,165", "gait=run", "--wait"]}, {"who": "a", "cmd": ["act", "sail:@ride", "--wait"]}], "note": "if marina-sailboat-5 cannot be reached from the pontoon"},
    "setup": [
     {"who": "a", "cmd": ["act", "walk:124,155", "gait=run", "--wait"]},
@@ -1043,7 +1043,7 @@
    "provokes": ["zigzag", "balloon-jutting"],
    "why": "Added kind: a horse on the resort carousel (164, 134), a tight level orbit under a canopy. A camera that chases the rider swings from side to side.",
    "things": {"ride": {"name": "resort-carousel"}},
-   "record": {"start": "takeoff", "lead_s": 5},
+   "gap": "Staging fault fixed (C04): the boarding answer names no take-off, so the scene records from boarding; the ring turns one step every three minutes.",
    "setup": [
     {"who": "a", "cmd": ["act", "walk:164,128", "gait=run", "--wait"]},
     {"who": "a", "cmd": ["act", "ride:@ride", "--wait"]}
@@ -1096,7 +1096,7 @@
    "space": "outdoors",
    "provokes": [],
    "why": "Four take the four places of tennis court 1 and play doubles: the field game.",
-   "things": {"court": {"name": "sports-tennis-1"}},
+   "things": {"court": {"name": "sports-tennis-1", "kind": "eden:tennis_court"}},
    "gap": "The football pitch offers no acts; tennis is the field game.",
    "setup": [
     {"who": "a", "cmd": ["act", "walk:91,100", "gait=run", "--wait"]},
@@ -1150,11 +1150,12 @@
    "length_s": 40,
    "space": "outdoors",
    "provokes": ["cropped-head"],
-   "why": "A crew of two lifts a pallet of crates (16.4, 24) and carries it 16 m west across the yard, then sets it down. The load is part of the subject.",
-   "things": {"load": {"name": "pallet-crates-1"}},
+   "why": "A crew of two lifts a pallet of crates (9.2, 24) and carries it 12 m west across the yard, then sets it down. The load is part of the subject.",
+   "things": {"load": {"name": "pallet-crates-2"}},
+   "fallback": {"things": {"load": {"name": "pallet-crates-1"}}, "note": "pallet-crates-1 (16.4, 24) stands 2.4 m from the generator and its back grip was refused walk.stopped-short on 28 Nov; tried only if the west pallet cannot be gripped"},
    "setup": [
-    {"who": "a", "cmd": ["carry", "grip", "@load", "front"]},
     {"who": "b", "cmd": ["carry", "grip", "@load", "back"]},
+    {"who": "a", "cmd": ["carry", "grip", "@load", "front"]},
     {"who": "a", "cmd": ["carry", "offer", "$b"], "capture": {"crew": "crew"}},
     {"who": "b", "cmd": ["carry", "accept", "{crew}"]},
     {"who": "a", "cmd": ["carry", "lift", "{crew}", "@load"]},
@@ -1245,7 +1246,7 @@
     {"who": "b", "cmd": ["act", "walk:14,-2", "gait=run", "--wait"]}
    ],
    "steps": [
-    {"t": 0, "who": "a", "cmd": ["act", "walk:-40,-30"]},
+    {"t": 0, "who": "a", "cmd": ["act", "walk:36,16"]},
     {"t": 50, "who": "a", "cmd": ["act", "walk:0,0"]},
     {"t": 95, "who": "a", "cmd": ["act", "sit:@bench"]},
     {"t": 150, "who": "a", "cmd": ["act", "rise"]},
