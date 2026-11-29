@@ -2390,6 +2390,8 @@ mod put_holders;
 mod carry_blocked;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
+#[path = "edit_served/carry_round.rs"]
+mod carry_round;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
@@ -5884,8 +5886,34 @@ fn stand_crew(tag: &str) -> StandCrew {
 
 /// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
 fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew {
+    stand_crew_by(tag, souls, bay_at, &|_| {}, &mut |_, _| {})
+}
+
+/// A creator's place of a thing, its edit's names: what [`stand_crew_by`]'s `build` places with.
+type PlaceEdit<'a> = dyn FnMut(Op) -> Id + 'a;
+
+/// What [`stand_crew_by`]'s `build` is given besides the creator's place: the served rules, the world, the bay (if
+/// placed) and the yard's slot numbers by name.
+struct Yard<'a> {
+    rules: &'a replica::tree::Rules,
+    w: &'a Seeded,
+    bay: Option<Id>,
+    slots: &'a BTreeMap<String, u64>,
+}
+
+/// [`stand_crew_in`] with `entries` run on the entries folder before the world is seeded (more kinds), and `build` run
+/// with the creator's place and the [`Yard`], before the crew is made (#5571: parts seated in the bay, an assembly of
+/// other kinds).
+fn stand_crew_by(
+    tag: &str,
+    souls: u64,
+    bay_at: Option<(i64, i64)>,
+    entries: &dyn Fn(&Path),
+    build: &mut dyn FnMut(&mut PlaceEdit<'_>, Yard<'_>),
+) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
+    entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
@@ -5959,6 +5987,15 @@ fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew
             fields: BTreeMap::new(),
         })
     });
+    build(
+        &mut creator_edit,
+        Yard {
+            rules: &rules,
+            w: &w,
+            bay,
+            slots: &slots,
+        },
+    );
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let (front, back) = frame_ends(where_is(&w, fa).2);
