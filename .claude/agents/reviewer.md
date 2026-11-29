@@ -26,6 +26,9 @@ Read `AGENTS.md` and `docs/process/PROOF-POLICY.yml`, then check, in order:
    measured where it matters? Are the limits honest? Is the proof from this head?
 4. **Docs and changelog**: changed behaviour is documented; a `changes/` fragment or `no-changelog`.
 5. **Hygiene**: `node .github/scripts/guards.mjs scrub --base <base> --head <head>`; no secrets or personal data.
+6. **One family** (AGENTS.md, Engine invariants), two blocking findings: engine code that names a kind or serves
+   one family only (a mechanism only racks could use); a new fact, field, record or refusal with a family's name in
+   it (bay, beam, joist) instead of a general one (assembly, place, join point, holder, contact).
 
 Report: a verdict (approve / changes requested / needs maintainer: always for T3+), then numbered blocking
 findings with file:line, evidence and the fix, then brief non-blocking notes. Only report what you are

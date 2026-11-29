@@ -19,7 +19,7 @@ command with `750` as its argument, once the first table is in.
 ## The topology it runs on (24 Nov 2026)
 
 - **The production machine** serves all 11 moved worlds. Each world is `worldd@<instance>.service` in
-  `souls.slice`. The slice's `MemoryMax` is 18G (14G until 24 Nov). Eden's own `MemoryMax` is 4G and its `MemoryLow` 2G
+  `souls.slice`. The slice's `MemoryMax` is 24G (14G until 24 Nov, 18G until 29 Nov). Eden's own `MemoryMax` is 4G and its `MemoryLow` 2G
   (`v2/tools/ops/units/world-limits.json`). Every other world keeps the unit's 2G
   ([world restarting](world-restarting.md)). Eden's gatewayd listens on loopback 7330, the viewers' origin on 7320.
   The front door sends `/s/*` to the origin with `/s` stripped, and `/w/eden/v2/*` to Eden's gatewayd

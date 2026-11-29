@@ -159,3 +159,18 @@ test('a screen and a calendar entry are named by their field 30 words; a book ne
   assert.equal(rows.get('73636f7065-6').name, 'Pancakes at nine in the commons', 'a calendar entry by its words');
   assert.equal(rows.get('73636f7065-7').name, 'book 7', 'a book not by its first page');
 });
+
+test('#5374, #5412: a bay\'s waits and a crew\'s goal and load are on their rows, not printed', () => {
+  const held = new Map(), put = (m) => { const raw = encode(m), h = hashOf(raw); held.set(h, raw); return h; };
+  const bay = put(new Map([[1, [scope, 2]], [2, 'mars:rack_bay@1220aa'], [3, [scope, 1]], [6, new Map([[147, new Map([[2, []], [3, [2]]])]])], [10, []]]));
+  const member = [['mars:front', [scope, 9], [scope, 8], [scope, 7], [scope, 6]]];
+  const crew = put(new Map([[1, [scope, 3]], [2, 'mars:carry_activity@1220bb'], [3, [scope, 1]], [6, new Map([[2, 2], [4, member], [148, [[scope, 2], 3]], [149, [[scope, 4]]]])], [10, []]]));
+  const room = put(new Map([[1, [scope, 1]], [2, 'eden:place'], [10, [bay, crew].map((h) => Buffer.from(h, 'hex'))]]));
+  const rows = rowsOf({ roots: () => JSON.stringify({ 0: room }), record: (h) => held.get(h) });
+  const b = rows.get('73636f7065-2'), c = rows.get('73636f7065-3');
+  assert.deepEqual([...b.waits], [[2, []], [3, [2]]]);
+  assert.deepEqual(c.goal, { bay: '73636f7065-2', slot: 3 });
+  assert.equal(c.load, '73636f7065-4', 'the load its goal names');
+  assert.ok(!('waits' in JSON.parse(JSON.stringify(b))) && !('goal' in JSON.parse(JSON.stringify(c))), 'never printed');
+  assert.ok(!('load' in JSON.parse(JSON.stringify(c))), 'never printed');
+});

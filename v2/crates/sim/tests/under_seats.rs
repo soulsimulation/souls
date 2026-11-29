@@ -144,6 +144,22 @@ fn a_campfires_ring_and_a_kiosk_stay_walkable_inside() {
     assert!(walkable(&p, 3500, 3500 - 250), "the kiosk's vendor point");
 }
 
+/// A kind whose entry says `geometry.under: "open"` (E107, #5421; a rack's parts) gets no box under its slots: the
+/// import marks the thing from its entry, and the ground reads the mark, never the kind's name.
+#[test]
+fn a_kind_whose_entry_says_open_gets_no_box_under_its_slots() {
+    // The import names the facts' `core:bench_seat` `eden:bench_seat`, as the world's entries do.
+    let entry = r#"{"format": "souls-entry/1", "kind": "eden:bench_seat", "owner": "thing",
+                    "geometry": {"under": "open"}}"#;
+    let im = import_eden::load_with(HALL, &[("bench_seat".into(), entry.into())]).unwrap();
+    assert_eq!(boxes(&im, "e_bench").len(), 2, "its two legs only");
+    assert_eq!(
+        boxes(&im, "e_table").len(),
+        5,
+        "a kind that says nothing keeps its box"
+    );
+}
+
 /// Mars camp's kitchen (`worlds/templates/mars-camp.json`): its long dining table and the bench seat 950 mm from it
 /// (today's rows). With a box under each, the strip between them must not become ground of its own, sealed off by
 /// their legs' cuts: a seat's stand point moved there would leave a Soul that rises there with no way out.

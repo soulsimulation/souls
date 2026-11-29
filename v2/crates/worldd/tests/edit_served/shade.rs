@@ -234,12 +234,13 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
         leave(&mut hands, k, five);
     }
 
-    // Bent 1: Souls 1 and 2 at its faces take it where it stands and put it in bent_a; Soul 1 lets go and Soul 2 holds
-    // it (a bent's hold crew is one).
+    // Bent 1: Souls 1 and 2 beside its edges, 0.45 m beyond each (#5067: a part that stands is held at its edges
+    // along its carriers' line, its posts, each carrier within reach of its hold and clear of the post), take it where
+    // it stands and put it in bent_a; Soul 1 lets go and Soul 2 holds it (a bent's hold crew is one).
     walk(
         &mut hands,
-        &[(0, at(0, 700)), (1, at(0, -3_700))],
-        "Souls 1 and 2 to bent 1's faces",
+        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
+        "Souls 1 and 2 beside bent 1's edges",
     );
     let hold_a = crew(&mut hands, 0, &[1], 1);
     ok(
@@ -254,8 +255,8 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
     // Bent 2: Souls 1 and 3; Soul 3 holds it.
     walk(
         &mut hands,
-        &[(0, at(0, -700)), (2, at(0, 3_700))],
-        "Souls 1 and 3 to bent 2's faces",
+        &[(0, at(1_350, 1_500)), (2, at(-1_350, 1_500))],
+        "Souls 1 and 3 beside bent 2's edges",
     );
     let hold_b = crew(&mut hands, 0, &[2], 1);
     ok(
@@ -281,7 +282,7 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
     {
         walk(
             &mut hands,
-            &[(0, at(dx, -2_200)), (3, at(dx, 2_200))],
+            &[(0, at(dx, -1_750)), (3, at(dx, 1_750))],
             "Souls 1 and 4 to a rail's ends",
         );
         let c = *rail.get_or_insert_with(|| crew(&mut hands, 0, &[3], 1));
@@ -300,14 +301,15 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
     leave(&mut hands, 3, rail);
     assert_eq!((crews_on(&w, bents[0]).0, crews_on(&w, bents[1]).0), (0, 0));
 
-    // The cloth: Souls 1 and 2 at its ends, 3 and 4 beside it. Three are too few: refused before anyone moves.
+    // The cloth: Souls 1 and 2 at its ends, 3 and 4 each beside its own grip (in join order from the back, Soul 2's
+    // end), 0.35 m off its edge. Three are too few: refused before anyone moves.
     walk(
         &mut hands,
         &[
-            (0, at(0, -2_000)),
-            (1, at(0, 2_000)),
-            (2, at(-2_000, -500)),
-            (3, at(2_000, 500)),
+            (0, at(0, -1_450)),
+            (1, at(0, 1_450)),
+            (2, at(-1_300, 700)),
+            (3, at(1_300, 250)),
         ],
         "four at the cloth",
     );
@@ -417,11 +419,11 @@ fn set_downs(w: &Seeded) -> Vec<String> {
 /// crew carried and the second bent still stood, it kept that bent there. In a served world whose bents have their
 /// posts' walk boxes, by the Souls' own intents:
 ///
-/// - Crew A (Souls 1 and 2) takes bent 1 where it stands and carries it 3 m west: its carry reads the ground's fixed
+/// - Crew A (Souls 1 and 2) takes bent 1 where it stands and carries it 3 m south: its carry reads the ground's fixed
 ///   geometry, bent 2 standing.
-/// - Crew B (Souls 3 and 4) stands 400 mm south of bent 2's faces, so the bent it takes is held clear of where its
+/// - Crew B (Souls 3 and 4) stands 500 mm south of bent 2, beside its edges, so the bent it takes is held clear of where its
 ///   own posts stood (on the plan it is 1.8 m by 0.1 m, its posts 100 mm square on its line), and takes it.
-/// - Both crews walk at once: A 1 m further west, B 1.2 m north, its bent across where it stood. Both bents ride their
+/// - Both crews walk at once: A 1 m further south, B 1.2 m north, its bent across where it stood. Both bents ride their
 ///   crews at the end, and the world set nothing down.
 #[test]
 fn shade_two_crews_carry_the_two_bents_at_once_neither_meets_where_its_bent_stood() {
@@ -448,8 +450,8 @@ fn shade_two_crews_carry_the_two_bents_at_once_neither_meets_where_its_bent_stoo
     walk_all(
         &mut hands,
         g,
-        &[(0, at(0, 700)), (1, at(0, -3_700))],
-        "crew A to bent 1's faces",
+        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
+        "crew A beside bent 1's edges",
     );
     let a = crew_of_all(&w, &mut hands, 0, &[1]);
     done(
@@ -459,15 +461,15 @@ fn shade_two_crews_carry_the_two_bents_at_once_neither_meets_where_its_bent_stoo
     walk_all(
         &mut hands,
         g,
-        &[(0, at(-3_000, 700)), (1, at(-3_000, -3_700))],
-        "crew A carries bent 1 3 m west",
+        &[(0, at(1_350, -4_500)), (1, at(-1_350, -4_500))],
+        "crew A carries bent 1 3 m south",
     );
 
     walk_all(
         &mut hands,
         g,
-        &[(2, at(0, 4_100)), (3, at(0, -300))],
-        "crew B 400 mm south of bent 2's faces",
+        &[(2, at(1_350, 2_000)), (3, at(-1_350, 2_000))],
+        "crew B 500 mm south of bent 2, beside its edges",
     );
     let (p, q) = (
         body_at(&w, body_of(&w, w.souls[2])),
@@ -492,10 +494,10 @@ fn shade_two_crews_carry_the_two_bents_at_once_neither_meets_where_its_bent_stoo
         &mut hands,
         g,
         &[
-            (0, at(-4_000, 700)),
-            (1, at(-4_000, -3_700)),
-            (2, at(0, 2_900)),
-            (3, at(0, -1_500)),
+            (0, at(1_350, -5_500)),
+            (1, at(-1_350, -5_500)),
+            (2, at(1_350, 800)),
+            (3, at(-1_350, 800)),
         ],
         "both crews carry at once, bent 2 across where it stood",
     );
@@ -517,8 +519,8 @@ fn shade_two_crews_carry_the_two_bents_at_once_neither_meets_where_its_bent_stoo
 }
 
 /// The same cache, one crew (the review's case): a crew's id outlives its carry. A crew of two takes bent 1, carries
-/// it 3 m west and sets it down there (`carry:set-down`, which changes no walker's map either), then takes bent 2,
-/// held 400 mm south of its faces as above, and carries it 1.2 m north across where it stood: bent 2 rides the crew,
+/// it 3 m south and sets it down there (`carry:set-down`, which changes no walker's map either), then takes bent 2,
+/// held 500 mm south of where it stood as above, and carries it 1.2 m north across where it stood: bent 2 rides the crew,
 /// its carry never stopped by its own posts where it stood.
 #[test]
 fn shade_one_crew_sets_one_bent_down_then_carries_the_other_across_where_it_stood() {
@@ -545,8 +547,8 @@ fn shade_one_crew_sets_one_bent_down_then_carries_the_other_across_where_it_stoo
     walk_all(
         &mut hands,
         g,
-        &[(0, at(0, 700)), (1, at(0, -3_700))],
-        "the crew to bent 1's faces",
+        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
+        "the crew beside bent 1's edges",
     );
     let c = crew_of_all(&w, &mut hands, 0, &[1]);
     done(
@@ -556,8 +558,8 @@ fn shade_one_crew_sets_one_bent_down_then_carries_the_other_across_where_it_stoo
     walk_all(
         &mut hands,
         g,
-        &[(0, at(-3_000, 700)), (1, at(-3_000, -3_700))],
-        "bent 1 carried 3 m west",
+        &[(0, at(1_350, -4_500)), (1, at(-1_350, -4_500))],
+        "bent 1 carried 3 m south",
     );
     done(
         hands[0].act("carry:set-down", c, BTreeMap::new()),
@@ -568,8 +570,8 @@ fn shade_one_crew_sets_one_bent_down_then_carries_the_other_across_where_it_stoo
     walk_all(
         &mut hands,
         g,
-        &[(0, at(0, 4_100)), (1, at(0, -300))],
-        "the crew 400 mm south of bent 2's faces",
+        &[(0, at(1_350, 2_000)), (1, at(-1_350, 2_000))],
+        "the crew 500 mm south of bent 2, beside its edges",
     );
     let (p, q) = (
         body_at(&w, body_of(&w, w.souls[0])),
@@ -586,7 +588,7 @@ fn shade_one_crew_sets_one_bent_down_then_carries_the_other_across_where_it_stoo
     walk_all(
         &mut hands,
         g,
-        &[(0, at(0, 2_900)), (1, at(0, -1_500))],
+        &[(0, at(1_350, 800)), (1, at(-1_350, 800))],
         "bent 2 carried across where it stood",
     );
     let set_down = set_downs(&w);
@@ -647,8 +649,8 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
 
     // The bents, each held by one of its crew: Soul 2 holds bent 1, Soul 3 bent 2.
     for (k, (faces, holder, slot)) in [
-        ([at(0, 700), at(0, -3_700)], 1, "bent_a"),
-        ([at(0, -700), at(0, 3_700)], 2, "bent_b"),
+        ([at(1_350, -1_500), at(-1_350, -1_500)], 1, "bent_a"),
+        ([at(1_350, 1_500), at(-1_350, 1_500)], 2, "bent_b"),
     ]
     .into_iter()
     .enumerate()
@@ -657,7 +659,7 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
             &mut hands,
             g,
             &[(0, faces[0]), (holder, faces[1])],
-            "to a bent's faces",
+            "beside a bent's edges",
         );
         let hold = crew_of_all(&w, &mut hands, 0, &[holder]);
         done(
@@ -679,7 +681,7 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         walk_all(
             &mut hands,
             g,
-            &[(0, at(dx, -2_200)), (3, at(dx, 2_200))],
+            &[(0, at(dx, -1_750)), (3, at(dx, 1_750))],
             "Souls 1 and 4 to a rail's ends",
         );
         let c = *rail.get_or_insert_with(|| crew_of_all(&w, &mut hands, 0, &[3]));
@@ -692,7 +694,7 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     walk_all(
         &mut hands,
         g,
-        &[(0, at(-1_750, -2_200)), (3, at(-1_750, 2_200))],
+        &[(0, at(-1_750, -1_750)), (3, at(-1_750, 1_750))],
         "the rail crew 0.9 m outside rail 1's posts",
     );
     done(
@@ -705,7 +707,16 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         Some(rail),
         "rail 1 rides its crew"
     );
-    let held = where_is(&w, rail).2;
+    // #5067: the take is a track from the rail's slot to its carriers' hands (an unseat's way out goes at a set-in's
+    // pace, 0.4 m/s: some three seconds here), not a jump.
+    let t0 = std::time::Instant::now();
+    let held = loop {
+        let held = where_is(&w, rail).2;
+        if ((x - 850) * 1000 - held.x) > 800_000 || t0.elapsed() > Duration::from_secs(10) {
+            break held;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
     println!("rail 1 unseated, held at {held:?}");
     assert!(
         ((x - 850) * 1000 - held.x) > 800_000,
@@ -714,7 +725,7 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     walk_all(
         &mut hands,
         g,
-        &[(0, at(-2_850, -2_200)), (3, at(-2_850, 2_200))],
+        &[(0, at(-2_850, -1_750)), (3, at(-2_850, 1_750))],
         "rail 1 carried 1.1 m on west",
     );
     let set_down = set_downs(&w);
@@ -746,4 +757,139 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     );
     let set_down = set_downs(&w);
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
+}
+
+/// #5528, the same rule on an assembly that is not a rack: a creator places a second shade site 8 m east of the first
+/// (the walkers' ground keeps the seeded bents' posts where they stand, so nobody can stand in the first site's bent
+/// places). A crew of two takes bent 1 (its posts' boxes on), its front walks it out of the bent's line, 8 m east and in
+/// to 0.45 m east of the new site's bent_a, and the back steps onto the bent's line, so as the bent goes in the back
+/// would stand inside the west post's clearance. The put is not refused `site.occupied` for the crew's own back: the
+/// back is walked to its place as the bent is set in, and the bent is seated.
+#[test]
+fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated() {
+    let d = scratch("shade5528");
+    let (facts, slots) = shade_world(&d, true);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        2,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let (creator_id, creator_actor) = creator(0xa9);
+    static_creator(&w, creator_id);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let im = import_eden::load(&facts).unwrap();
+    let bent = im.nodes["timber-bent-1"];
+    let g = w.ground;
+    let mut world = connect_socket(&socket);
+    world
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let (mut sequence, mut planned) = (0, 0);
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with("mars:shade_site@"))
+        .unwrap()
+        .clone();
+    let got = loop {
+        sequence += 1;
+        let op = Op::Place {
+            name: 1,
+            kind: Name::new(&kind).unwrap(),
+            parent: Ref::Node(g),
+            at: Spot {
+                slot: None,
+                position: Vec3::new((x + 8_000) * 1000, 0, z * 1000),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: g,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let bytes = edit_intent(&w, creator_actor, sequence, planned, op);
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            break got;
+        }
+    };
+    assert_eq!(got.kind, 1, "the second site: {got:?}");
+    let site = got.names[&1];
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
+        "the crew beside bent 1's edges",
+    );
+    let c = crew_of_all(&w, &mut hands, 0, &[1]);
+    done(
+        hands[0].act("part:take", c, BTreeMap::from([(1, bent.to_value())])),
+        "the crew takes bent 1",
+    );
+    for (front, what) in [
+        (at(1_350, -2_500), "a metre out of the bent's line"),
+        (at(9_800, -2_500), "8 m east"),
+        (
+            at(9_800, -1_500),
+            "in, 0.45 m east of the new site's bent_a",
+        ),
+    ] {
+        hands[0].send(
+            "eden:walk",
+            g,
+            heading_walk(front, v3(front.x - 2_700_000, 0, front.z)),
+        );
+        done(socket_end(&mut hands[0].s), what);
+    }
+    still(&w, w.souls[1]);
+    // The back steps onto the bent's line itself, the crew keeping its span.
+    hands[1].walk_to(g, at(7_100, -1_500));
+    done(socket_end(&mut hands[1].s), "the back onto the bent's line");
+    still(&w, w.souls[1]);
+    let back = body_of(&w, w.souls[1]);
+    let b = body_at(&w, back);
+    // From the west post's box where the new site's bent_a has it (100 mm square, 850 mm west of its middle), µm.
+    let post = at(8_000 - 850, -1_500);
+    let (dx, dz) = (
+        ((b.x - post.x).abs() - 50_000).max(0),
+        ((b.z - post.z).abs() - 50_000).max(0),
+    );
+    let off = ((dx as f64).hypot(dz as f64)) as i64;
+    println!("the back at {b:?}, {off} µm from the west post's box");
+    assert!(
+        off < 340_000,
+        "the back would stand at the west post: {b:?}"
+    );
+    done(
+        hands[0].act(
+            "part:put",
+            c,
+            BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots["bent_a"]))]),
+        ),
+        "bent 1 in the new site's bent_a",
+    );
+    assert_eq!(where_is(&w, bent).0, Some(site), "bent 1 in the new site");
+    // Seated, the back stays to hold it (a bent's hold crew is one), clear of the west post.
+    still(&w, w.souls[1]);
+    let b = body_at(&w, back);
+    println!("the back after: {b:?}");
+    assert!(
+        apart_mm(b, post) * 1000 >= 340_000,
+        "the back stands clear of the west post: {b:?}"
+    );
 }

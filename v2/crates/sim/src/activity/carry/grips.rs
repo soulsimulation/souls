@@ -3,11 +3,13 @@
 //!
 //! - **The rule** ([`assign`]): the load's two outermost grips along its own long axis are its ends' (as
 //!   [`Load::of`] has them), the back taking the one nearer the carry's back as the load is held in its slot, the front
-//!   the other; its grips between them ([`INNER`] at most) go to its side carriers in join order, from the back toward
-//!   the front ([`Load::side_places`]). A load lifted the other way round ([`Load::reversed`]) or taken turned as it
+//!   the other; each of its grips between them ([`INNER`] at most) goes to the side carrier standing nearest it along
+//!   the load, in join order, each taking the free one nearest it (E202, [`super::pair_sides`], as the lift checks it),
+//!   so a side beside a grip holds that grip whichever end the opener took. A load lifted the other way round ([`Load::reversed`]) or taken turned as it
 //!   lay is read as it is held, so its back carrier holds the grip at its back.
 //! - **Kept, not renumbered.** The holds are written on the carry's activity node ([`F_GRIPS`]) and said to its
-//!   audience ([`GRIPS`]) whenever they change: at the lift or a take ([`CARRY`]), a seating's set-in and its way back
+//!   audience ([`GRIPS`]) whenever they change: at the lift ([`CARRY`]), a take ([`LIFT`] on its track, [`CARRY`] once
+//!   lifted), a seating's set-in and its way back
 //!   ([`SET_IN`], [`RETURN`], each with when its track ends), a carry taken up again ([`CARRY`]), a part seated that
 //!   its crew stays on holding ([`HELD`]) and its end ([`RELEASED`], the last holds kept so a page can show the hands
 //!   letting go). A carrier who leaves while the crew goes on holding takes only its own hold away: every other carrier
@@ -18,9 +20,13 @@
 //!   within its length): an end carrier at its grip, a side carrier at the grip's edge on the side it stands. The hands
 //!   are in the order they lie along the carry, from its back toward its front, so a page gives each to the hand on that
 //!   side of the body as it is drawn. A hand's target is the load's drawn pose times its point. A load that stands as
-//!   it is held (a frame taken standing) is taken along the line its carriers stand on, as the lift's own check takes
-//!   it: each carrier holds where its grip lies along that line, kept to the load's edge, at the carry's height, its
-//!   hands above and below.
+//!   it is held (a frame taken standing) is taken along the line its carriers stand on: its front and its back each
+//!   hold its edge on that line toward them (a rack frame's post, a timber bent's: the outermost member of a part
+//!   whose bounds are its own), [`STAND_HOLD`] up it from its foot, its hands [`STAND_HAND_HALF`] above and below
+//!   (#5067: the edge, not the grip's distance along the line, which lay in the air between a bent's posts; and at a
+//!   height a standing body's hands reach with the load lifted [`super::STAND_LIFT`]: 1.05 m and 1.35 m above the
+//!   ground, not at the load's foot). A
+//!   side's stays where its grip lies along the line.
 //!
 //! The word and the field, `{1: activity, 2: load, 3: phase, 4: since µs (the phase's start, or a carrier's leave),
 //! 5?: until µs, 6: [hold, ...]}`, a hold
@@ -41,10 +47,64 @@ use super::{INNER, Load, R, pose_refusal};
 pub const F_GRIPS: u64 = 6;
 /// The world's word each time the holds or their phase change, to the carry's audience.
 pub const GRIPS: &str = "souls:carry-grips";
-/// How far either side of where a carrier holds its load its two hands are, along the load's long axis, µm.
-pub const HAND_HALF: i64 = 200_000;
+/// How far either side of where a carrier holds its load its two hands are, along the load's long axis, µm (#5067:
+/// 0.1 m; at 0.2 m the far hand was 0.55 m ahead of an end carrier, beyond a standing body's arm).
+pub const HAND_HALF: i64 = 100_000;
+/// How far either side of where it is held a load that stands has its carrier's two hands, up and down it, µm: 0.9 m
+/// and 1.2 m up it.
+pub const STAND_HAND_HALF: i64 = 150_000;
 
-/// The phases a carry's holds are in: carried, on a seating's set-in track, on its way back, let go.
+/// How far up from its foot a load that stands as it is held is held, µm (#5067), or at its top when it is shorter: its
+/// two hands [`STAND_HAND_HALF`] below and above that. A frame taken standing is lifted [`super::STAND_LIFT`] (its
+/// foot 0.15 m above its carriers' feet), so its hands are 1.05 m and 1.35 m above the ground, where a standing body
+/// holds it upright.
+pub const STAND_HOLD: i64 = 1_050_000;
+
+/// How high above a standing part's foot each holder's two hands are, µm (#5067): on its post's outer face, where a
+/// standing body holds a frame upright (not on all fours at the foot, nor overhead).
+pub const HOLD_HANDS: [i64; 2] = [1_050_000, 1_350_000];
+
+/// How far off a standing part's outer face its holders stand, µm (#5067): behind its posts, outside the bay.
+pub const HOLD_STAND: i64 = 350_000;
+
+/// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067): each holder keeps its post (the
+/// side of the part its hands are on now) and holds it from the part's outer side, `outer` (its own +z, 1, or −z, −1:
+/// away from its bay's other upright, else its back), both hands on that post's outward face at [`HOLD_HANDS`]
+/// above its foot, the lower first: out of the space between the frames, where the beams go. `half` is half the part
+/// in its own frame: a post's middle is its thickness in from the part's edge.
+pub fn standing(holds: &[Hold], half: Vec3, outer: i64) -> Vec<Hold> {
+    holds
+        .iter()
+        .map(|h| {
+            let x = (half.x - half.z)
+                * if h.hands[0].x + h.hands[1].x < 0 {
+                    -1
+                } else {
+                    1
+                };
+            Hold {
+                hands: HOLD_HANDS.map(|y| Vec3::new(x, y, outer * half.z)),
+                ..h.clone()
+            }
+        })
+        .collect()
+}
+
+/// Where the holder of `hold` (a [`standing`] hold) stands in the part's own frame, and the point it faces (#5067):
+/// [`HOLD_STAND`] off the part's outer face, behind its post, on the floor.
+pub fn stance(hold: &Hold, half: Vec3) -> (Vec3, Vec3) {
+    let (x, z) = (hold.hands[0].x, hold.hands[0].z);
+    // On its outer face by `standing`; a hold on no face (z 0) is taken to be on the back.
+    let out = if z > 0 { 1 } else { -1 };
+    (
+        Vec3::new(x, 0, z + out * HOLD_STAND),
+        Vec3::new(x, 0, out * half.z),
+    )
+}
+
+/// The phases a carry's holds are in: on a take's track into their hands, carried, on a seating's set-in track, on
+/// its way back, let go.
+pub const LIFT: &str = "souls:lift";
 pub const CARRY: &str = "souls:carry";
 pub const SET_IN: &str = "souls:set-in";
 pub const RETURN: &str = "souls:return";
@@ -108,6 +168,15 @@ pub struct Hold {
     pub grip: String,
     pub at: Vec3,
     pub hands: [Vec3; 2],
+}
+
+impl Hold {
+    /// Where the carrier holds the load: the middle of its two hands, µm in the load's own frame. A carrier's reach of
+    /// its hold is measured to here, at a take, a lift and a seating alike (#5067).
+    pub fn middle(&self) -> Vec3 {
+        let [a, b] = self.hands;
+        Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+    }
 }
 
 /// A carry's holds as said: its load, its phase, since when, until when (a track's end), and each carrier's hold.
@@ -246,27 +315,14 @@ pub fn assign(
     }
     // Where along the carry, from its back toward its front, a point of the load lies as it is held.
     let x = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.x + held.0.x) };
-    let along_carry = |a: Vec3, b: Vec3| -> R<std::cmp::Ordering> { Ok(x(a)?.cmp(&x(b)?)) };
     let (first, last) = (&grips[0], &grips[n - 1]);
     let (back_grip, front_grip) = if x(last.at)? < x(first.at)? {
         (last, first)
     } else {
         (first, last)
     };
-    // The grips between, as many as `Load::of` keeps, from the carry's back toward its front.
-    let mut inner: Vec<(usize, &Grip)> = grips[1..n - 1].iter().take(INNER).enumerate().collect();
-    let mut err = None;
-    inner.sort_by(|(i, a), (j, b)| match along_carry(a.at, b.at) {
-        Ok(std::cmp::Ordering::Equal) => i.cmp(j),
-        Ok(o) => o,
-        Err(e) => {
-            err.get_or_insert(e);
-            i.cmp(j)
-        }
-    });
-    if let Some(e) = err {
-        return Err(e);
-    }
+    // The grips between, as many as `Load::of` keeps, in the load's own order.
+    let inner: Vec<&Grip> = grips[1..n - 1].iter().take(INNER).collect();
     let unit = {
         let l = load.long;
         let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
@@ -282,9 +338,9 @@ pub fn assign(
             + i128::from(a.z) * i128::from(b.z))
             / 1_000_000
     };
-    // A load that stands as it is held (a frame taken standing) is taken along the line its carriers stand on
-    // (`Load::check_lift` with no axis): each grip at its place along that line from the load's middle, kept to the
-    // load's extent there, at the carry's height (its slot's), a side's at the load's edge on the side it stands.
+    // A load that stands as it is held (a frame taken standing) is taken along the line its carriers stand on: its
+    // front and its back at its edge on that line, a side where its grip lies along it and at the load's edge on the
+    // side it stands, each [`STAND_HOLD`] up it from its foot.
     let standing = load.lies_along(held.1)?.is_none();
     let middle_c = held
         .0
@@ -310,9 +366,15 @@ pub fn assign(
             Some(_) => middle_c.z + ext.z,
             None => middle_c.z,
         };
+        // Its front and its back at its edge on the line, toward each; a side where its grip lies along it.
+        let along = match across {
+            None if g.along < 0 => -ext.x,
+            None => ext.x,
+            Some(_) => g.along.clamp(-ext.x, ext.x),
+        };
         let c = Vec3::new(
-            middle_c.x + g.along.clamp(-ext.x, ext.x),
-            0.clamp(middle_c.y - ext.y, middle_c.y + ext.y),
+            middle_c.x + along,
+            (middle_c.y - ext.y + STAND_HOLD).min(middle_c.y + ext.y),
             z,
         );
         conj(held.1)?
@@ -350,7 +412,8 @@ pub fn assign(
                 contact.z + s(unit.z),
             )
         };
-        let (a, b) = (hand(-HAND_HALF), hand(HAND_HALF));
+        let apart = if standing { STAND_HAND_HALF } else { HAND_HALF };
+        let (a, b) = (hand(-apart), hand(apart));
         let hands = if x(b)? < x(a)? { [b, a] } else { [a, b] };
         Ok(Hold {
             body,
@@ -360,8 +423,14 @@ pub fn assign(
         })
     };
     let mut out = vec![hold(front, front_grip, None)?, hold(back, back_grip, None)?];
-    for ((body, place), (_, g)) in sides.iter().zip(inner.iter()) {
-        out.push(hold(*body, g, Some(place[1]))?);
+    // E202 (#5424): each side holds the free grip between the ends it stands nearest along the carry, ties to the lower
+    // number in the load's own order (`super::pair_sides`, as the lift checks it), not the k-th to join the k-th grip.
+    let along: Vec<i64> = inner.iter().map(|g| x(g.at)).collect::<R<_>>()?;
+    let stood: Vec<i64> = sides.iter().map(|(_, p)| p[0]).collect();
+    for ((body, place), k) in sides.iter().zip(super::pair_sides(&along, &stood)) {
+        if let Some(k) = k {
+            out.push(hold(*body, inner[k], Some(place[1]))?);
+        }
     }
     Ok(out)
 }
@@ -420,13 +489,14 @@ mod tests {
         let e = entry("construction", "rack_beam");
         let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
         let (front, back, side) = (id(1), id(2), id(3));
-        let sides = [(side, [0, -400_000])];
+        // E202: the side stands beside the grip nearest the carry's back between its ends, and holds that one.
+        let sides = [(side, [-650_000, -400_000])];
         let h = assign(&g, &load, load.held().unwrap(), front, back, &sides).unwrap();
-        assert_eq!(names(&h), ["grip_r", "grip_l", "grip_mid"]);
+        assert_eq!(names(&h), ["grip_r", "grip_l", "grip_l2"]);
         // Lifted the other way round, its + end behind: the front takes the other end.
         let r = load.reversed().unwrap();
         let h = assign(&g, &load, r.held().unwrap(), front, back, &sides).unwrap();
-        assert_eq!(names(&h), ["grip_l", "grip_r", "grip_mid"]);
+        assert_eq!(names(&h), ["grip_l", "grip_r", "grip_r2"]);
         for hold in &h {
             let [a, b] = hold.hands;
             // Its hands either side of its grip along the beam's length (its z), 0.4 m apart: an end's at its grip, the
@@ -448,14 +518,45 @@ mod tests {
         assert!(across(mid.hands[0]) <= across(mid.at));
     }
 
+    /// E202 (#5424): the generator lifted the other way round, its sides joined in either order: each side holds the
+    /// grip it stands beside, and the lift's check admits them by the same pairing (`super::super::pair_sides`).
+    #[test]
+    fn e202_sides_hold_the_grip_they_stand_beside_either_way_round_in_either_order() {
+        use crate::activity::carry::{Carry, SIDE_REACH};
+        let e = entry("construction", "generator");
+        let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+        let r = load.reversed().unwrap();
+        let [b, f] = r.places();
+        let off = r.half_width + SIDE_REACH;
+        // Reversed, its own grip_2 (−0.45 m) is 0.45 m toward the carry's front, grip_3 toward its back.
+        let by_2 = (id(3), [450_000, off]);
+        let by_3 = (id(4), [-450_000, -off]);
+        let (f3, b3) = (Vec3::new(f, 0, 0), Vec3::new(b, 0, 0));
+        for (sides, want) in [
+            ([by_2, by_3], ["grip_2", "grip_3"]),
+            ([by_3, by_2], ["grip_3", "grip_2"]),
+        ] {
+            let check = r.check_sides(4, [f, 0], [b, 0], [0, 0], None, &sides, &g);
+            assert!(check.is_ok(), "{check:?}");
+            let places: Vec<(Id, [i64; 2])> = sides
+                .iter()
+                .map(|(who, p)| (*who, Carry::place_of(f3, b3, Vec3::new(p[0], 0, p[1]))))
+                .collect();
+            let h = assign(&g, &load, r.held().unwrap(), id(1), id(2), &places).unwrap();
+            assert_eq!(names(&h), ["grip_1", "grip_4", want[0], want[1]]);
+        }
+    }
+
     #[test]
     fn a_crew_of_six_holds_each_grip_once_in_join_order_hands_within_its_length() {
         for (family, kind) in [
             ("construction", "timber_bundle"),
+            ("construction", "rack_beam"),
             ("carpentry", "shade_cloth"),
         ] {
             let e = entry(family, kind);
             let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+            assert_eq!(load.most(), 6, "{kind}: six grips, six carriers");
             let places = load.side_places();
             let sides: Vec<(Id, [i64; 2])> = places
                 .iter()
@@ -485,7 +586,13 @@ mod tests {
             for (hold, (_, place)) in h[2..].iter().zip(&sides) {
                 let edge = z(hold.hands[0]);
                 assert_eq!(edge.signum(), place[1].signum(), "{kind} {}", hold.grip);
-                assert_eq!(edge.abs(), load.half_width, "{kind} {}", hold.grip);
+                // The beam stands taller (102 mm) than it is wide (51 mm): its side's edge is half its width.
+                let half = if kind == "rack_beam" {
+                    25_500
+                } else {
+                    load.half_width
+                };
+                assert_eq!(edge.abs(), half, "{kind} {}", hold.grip);
             }
         }
     }
@@ -498,22 +605,139 @@ mod tests {
         let h = assign(&g, &load, (Vec3::ZERO, Quat::IDENTITY), id(1), id(2), &[]).unwrap();
         assert_eq!(names(&h), ["grip_high", "grip_low"]);
         for (hold, x) in h.iter().zip([609_500, -609_500]) {
-            // At its edge toward the carrier, at the carry's height (its foot), its hands up from there.
+            // At its edge toward the carrier (its post's outer face), its hands 0.9 m and 1.2 m up its post.
             assert_eq!(
                 hold.hands,
-                [Vec3::new(x, 0, 0), Vec3::new(x, HAND_HALF, 0)],
+                [Vec3::new(x, 900_000, 0), Vec3::new(x, 1_200_000, 0)],
                 "{}",
                 hold.grip
             );
         }
-        // Its foot held 0.9 m below the slot: its hands 0.2 m either side of the carry's height.
+        // Wherever it is held in the slot, the same points of the load: measured up it from its foot.
         let low = (Vec3::new(0, -900_000, 0), Quat::IDENTITY);
         let h = assign(&g, &load, low, id(1), id(2), &[]).unwrap();
         let want = [
-            Vec3::new(609_500, 700_000, 0),
-            Vec3::new(609_500, 1_100_000, 0),
+            Vec3::new(609_500, 900_000, 0),
+            Vec3::new(609_500, 1_200_000, 0),
         ];
         assert_eq!(h[0].hands, want);
+        // A timber bent, whose grips lie 0.55 m from its middle, is held at its edge too: its post, not the air
+        // between its posts.
+        let e = entry("carpentry", "timber_bent");
+        let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+        let h = assign(&g, &load, (Vec3::ZERO, Quat::IDENTITY), id(1), id(2), &[]).unwrap();
+        assert_eq!(
+            [h[0].middle(), h[1].middle()],
+            [
+                Vec3::new(900_000, 1_050_000, 0),
+                Vec3::new(-900_000, 1_050_000, 0)
+            ]
+        );
+    }
+
+    /// #5067: the lift's checks ([`Load::check_lift`], [`Load::check_sides`]) and the holds ([`assign`]) measure a
+    /// carrier's reach to the same place, for every load, lying or standing (a standing frame is lifted along the
+    /// line its carriers stand on and laid between them). Each carrier is moved off where it holds the load, to just
+    /// inside and just beyond [`GRIP_REACH`]: the checks admit it exactly when its hold, as it is said, is within reach.
+    #[test]
+    fn the_lifts_checks_and_the_holds_measure_reach_to_the_same_place() {
+        use crate::activity::carry::{Carry, GRIP_REACH};
+        let (front, back) = (id(1), id(2));
+        for (family, kind) in LOADS {
+            let e = entry(family, kind);
+            let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+            let held = load.held().unwrap();
+            // The carry's frame as the plan's: its back toward its front along +x, the load's middle at the origin.
+            let plan = |h: &Hold| {
+                let p = held.1.rotate(h.middle()).unwrap();
+                [held.0.x + p.x, held.0.z + p.z]
+            };
+            let far = |a: [i64; 2], b: [i64; 2]| {
+                (i128::from(a[0] - b[0]).pow(2) + i128::from(a[1] - b[1]).pow(2)).isqrt() as i64
+            };
+            let ends = [
+                load.hold_along(load.grips[1]),
+                load.hold_along(load.grips[0]),
+            ];
+            for d in [0, 350_000, 690_000, 710_000, 1_000_000] {
+                // Both ends as far out along the line: the load stays centred between them.
+                let (f, b) = ([ends[0] + d, 0], [ends[1] - d, 0]);
+                let h = assign(&g, &load, held, front, back, &[]).unwrap();
+                let within = far(f, plan(&h[0])) <= GRIP_REACH && far(b, plan(&h[1])) <= GRIP_REACH;
+                let check = load.check_lift(load.crew as usize, f, b, [0, 0], None, &g);
+                assert_eq!(
+                    check.is_ok(),
+                    within,
+                    "{kind}: its ends {d} µm out: {check:?}"
+                );
+                assert!(
+                    (far(f, plan(&h[0])) - d).abs() <= 2,
+                    "{kind}: the front's hold"
+                );
+            }
+            // Its sides, each off the load's edge on the side it stands.
+            let (f, b) = ([ends[0] + 350_000, 0], [ends[1] - 350_000, 0]);
+            let (f3, b3) = (Vec3::new(f[0], 0, 0), Vec3::new(b[0], 0, 0));
+            let edge = load.held_half().unwrap().z;
+            for d in [350_000, 690_000, 710_000, 1_000_000] {
+                let at: Vec<(Id, [i64; 2])> = load
+                    .side_places()
+                    .iter()
+                    .enumerate()
+                    .map(|(k, p)| {
+                        let z = (edge + d) * p[1].signum();
+                        (id(3 + k as u64), [load.hold_along(p[0]), z])
+                    })
+                    .collect();
+                if at.is_empty() {
+                    continue;
+                }
+                let places: Vec<(Id, [i64; 2])> = at
+                    .iter()
+                    .map(|(who, p)| (*who, Carry::place_of(f3, b3, Vec3::new(p[0], 0, p[1]))))
+                    .collect();
+                let h = assign(&g, &load, held, front, back, &places).unwrap();
+                let within = at
+                    .iter()
+                    .zip(&h[2..])
+                    .all(|((_, p), hold)| far(*p, plan(hold)) <= GRIP_REACH);
+                let crew = 2 + at.len();
+                let check = load.check_sides(crew, f, b, [0, 0], None, &at, &g);
+                assert_eq!(
+                    check.is_ok(),
+                    within,
+                    "{kind}: its sides {d} µm off: {check:?}"
+                );
+                for ((_, p), hold) in at.iter().zip(&h[2..]) {
+                    assert!(
+                        (far(*p, plan(hold)) - d).abs() <= 2,
+                        "{kind}: {}",
+                        hold.grip
+                    );
+                }
+            }
+        }
+    }
+
+    /// #5067: a frame taken standing is held at its edge along its carriers' line, so its carriers reach it from
+    /// beside its edges (its own x) and not from its faces (its own z), where its extent is its 76 mm thickness.
+    #[test]
+    fn a_standing_frame_is_within_reach_from_beside_its_edges_not_from_its_faces() {
+        use crate::activity::carry::{GRIP_REACH, REACH};
+        for (kind, half) in [("rack_upright", 609_500), ("rack_upright_6m", 609_500)] {
+            let e = entry("construction", kind);
+            let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+            // Along its x: the carry's frame is the frame's own.
+            let h = assign(&g, &load, (Vec3::ZERO, Quat::IDENTITY), id(1), id(2), &[]).unwrap();
+            assert_eq!(h[0].middle().x, half, "{kind}");
+            assert!(half + REACH - h[0].middle().x <= GRIP_REACH, "{kind}");
+            // Along its z: the carry's +x is the frame's z, so the frame is held a quarter turn round in its slot.
+            let quarter = Quat::from_yaw_mdeg(90_000).unwrap();
+            let h = assign(&g, &load, (Vec3::ZERO, quarter), id(1), id(2), &[]).unwrap();
+            let along = quarter.rotate(h[0].middle()).unwrap().x;
+            assert!((along.abs() - 38_000).abs() <= 2, "{kind}: at its face");
+            assert!(2_200_000 - along > GRIP_REACH, "{kind}: 2.2 m off its face");
+        }
     }
 
     #[test]

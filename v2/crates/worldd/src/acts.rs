@@ -68,7 +68,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-use replica::effects::{Actor, Body, Effect, Refusal, TimerRec};
+use replica::effects::{Actor, Body, Effect, Header, Refusal, TimerRec};
 use replica::encode::Name;
 use replica::host::{Answer, Ask, F_CROSSING, Seen};
 use replica::ids::{Id, Minter, Scope};
@@ -1424,6 +1424,69 @@ impl Reach for Sight<'_> {
             .flatten()
             .is_some_and(|(f, _)| f == floor)
     }
+
+    /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
+    /// `target`): the body's forward `f` is its facing turning +x on the level (in a slot, the thing's +z, the way
+    /// its seat faces), `d` runs from the body to the target,
+    /// both on the body's floor (x and z), `cross = f.x * d.z - f.z * d.x`; `cross > 0` is the right, `< 0` the left.
+    /// None within about 10° of straight ahead or behind (`cross² * 100 <= 3 * |f|² * |d|²`), for a body in a slot of
+    /// a thing that moves (a ride), or with no position for either.
+    fn side(&self, body: Id, target: Id, point: &Name) -> Option<sim::moves::Side> {
+        let me = self.bodies.get(&body)?;
+        if me.pose.support == replica::pose::Support::Slot
+            && self
+                .entry_at(me.pose.frame.node)
+                .is_some_and(|e| e.get("ride").is_some())
+        {
+            return None;
+        }
+        let target = self.aimed(body, point).unwrap_or(target);
+        // Where a pose of `body` stands on a floor, carried as a seated body's seat is ([`sim::reach::body_at`]).
+        let on = |pose: &replica::pose::Pose| {
+            let within = self.entry_at(pose.frame.node);
+            self.with_view(body, |view| {
+                sim::reach::body_at(pose, within.as_deref(), |n, p| {
+                    self.carry(view, n, p, &|_| true)
+                })
+            })
+            .flatten()
+        };
+        let (floor, a) = on(&me.pose)?;
+        // A body faces along its +x; one in a slot (seated, lying, or standing at a lectern) faces the way its seat
+        // faces, the thing's +z (`sim::slots::PlaceAt::sat_facing`), its pose being the slot's frame.
+        let forward = match me.pose.support {
+            replica::pose::Support::Slot => Vec3::new(0, 0, 1_000_000),
+            _ => Vec3::new(1_000_000, 0, 0),
+        };
+        let mut ahead = me.pose;
+        ahead.position = ahead
+            .position
+            .plus(me.pose.orientation.rotate(forward).ok()?)
+            .ok()?;
+        let (_, a2) = on(&ahead)?;
+        let b = match self.bodies.get(&target) {
+            Some(t) => on(&t.pose).filter(|(g, _)| self.same_frame(*g, floor))?.1,
+            None => {
+                self.with_view(body, |v| {
+                    self.carry(v, target, Vec3::ZERO, &|f| self.same_frame(f, floor))
+                })
+                .flatten()?
+                .1
+            }
+        };
+        let f = [i128::from(a2.x - a.x), i128::from(a2.z - a.z)];
+        let d = [i128::from(b.x - a.x), i128::from(b.z - a.z)];
+        let cross = f[0] * d[1] - f[1] * d[0];
+        let (ff, dd) = (f[0] * f[0] + f[1] * f[1], d[0] * d[0] + d[1] * d[1]);
+        if cross.checked_mul(cross)?.checked_mul(100)? <= ff.checked_mul(dd)?.checked_mul(3)? {
+            return None;
+        }
+        Some(if cross > 0 {
+            sim::moves::Side::Right
+        } else {
+            sim::moves::Side::Left
+        })
+    }
 }
 
 pub use sim::reach::{AT_ARG, AT_SELF};
@@ -1448,7 +1511,7 @@ use sim::reach::{obj_mut, targets};
 
 /// `kinds` (entries by kind) with each form's `create` kind written as `pinned` names it (`<kind>@<hash>`), where it
 /// pins one; any other is left as it is, and its make is refused by name (`name-not-pinned`).
-fn pin_made(kinds: Json, pinned: &[Name]) -> Json {
+pub(crate) fn pin_made(kinds: Json, pinned: &[Name]) -> Json {
     let pin = |k: &str| {
         pinned
             .iter()
@@ -1565,7 +1628,7 @@ impl HeldOf for Held {
 pub struct Acts {
     pub forms: Forms,
     /// The world's entries by kind (`souls-entry/1`).
-    kinds: Json,
+    kinds: Arc<Json>,
     due: DueList,
     mint: Minter,
     moves: Moves,
@@ -2262,7 +2325,12 @@ impl Acts {
         scope: Scope,
     ) -> Acts {
         // A form's `create` names its kind plainly; the world makes it as the header pins it (#3703).
-        let kinds = pin_made(kinds, &header.kinds);
+        let kinds = Arc::new(pin_made(kinds, &header.kinds));
+        Acts::pinned(kinds, library, header, scope)
+    }
+
+    /// [`Acts::new`] over entries already pinned by `header` ([`pin_made`]), kept shared (M13, #5512).
+    pub fn pinned(kinds: Arc<Json>, library: Vec<Move>, header: Header, scope: Scope) -> Acts {
         let mut forms = Forms::new();
         forms.kinds(&loaded(&kinds));
         forms.zone(header.clone());

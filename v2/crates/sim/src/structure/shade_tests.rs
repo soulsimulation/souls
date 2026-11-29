@@ -25,9 +25,14 @@ use crate::commit::write_guarded;
 const PLACE: &str =
     "souls:place@12200000000000000000000000000000000000000000000000000000000000000001";
 const HOLD: &str = "test:hold@12200000000000000000000000000000000000000000000000000000000000000003";
+/// A body, and a floor a part holds (racks T9), for the deck's checks.
+pub(super) const WALKER: &str =
+    "test:walker@12200000000000000000000000000000000000000000000000000000000000000002";
+pub(super) const FLOOR: &str =
+    "eden:floor@12200000000000000000000000000000000000000000000000000000000000000004";
 const JOINT: &str = "mars:joint";
 
-fn n(s: &str) -> Name {
+pub(super) fn n(s: &str) -> Name {
     Name::new(s).expect("a name")
 }
 
@@ -40,15 +45,23 @@ fn without_roles(json: &str) -> String {
 }
 
 /// The construction and carpentry entries, loaded as a world with both would load them.
-struct Shade {
-    structure: Structure,
-    full: BTreeMap<&'static str, String>,
-    slots: BTreeMap<String, u64>,
+pub(super) struct Shade {
+    pub(super) structure: Structure,
+    pub(super) full: BTreeMap<&'static str, String>,
+    pub(super) slots: BTreeMap<String, u64>,
+    site: &'static str,
 }
 
 fn shade() -> Shade {
+    shade_with(&[], "mars:shade_site")
+}
+
+/// The same with `extra` entries (a plain kind name and its entry's JSON) loaded beside them, and `site` the kind
+/// whose slots the steps name.
+pub(super) fn shade_with(extra: &[(&'static str, &str)], site: &'static str) -> Shade {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let mut files: Vec<(String, String)> = Vec::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     for family in ["construction", "carpentry"] {
         for e in std::fs::read_dir(root.join(family)).expect("the kinds") {
             let p = e.expect("an entry").path();
@@ -57,11 +70,19 @@ fn shade() -> Shade {
             }
             let json = std::fs::read_to_string(&p).expect("read");
             let name = format!("{family}/{}", p.file_name().unwrap().to_string_lossy());
+            texts.push((name.clone(), json.clone()));
             files.push((
                 name,
                 entry_to_kind(&without_roles(&json)).expect("an entry"),
             ));
         }
+    }
+    for (name, json) in extra {
+        texts.push((format!("test/{name}"), (*json).to_owned()));
+        files.push((
+            format!("test/{name}"),
+            entry_to_kind(&without_roles(json)).expect("an entry"),
+        ));
     }
     files.sort();
     let sources: Vec<(&str, &str)> = files
@@ -85,26 +106,38 @@ fn shade() -> Shade {
         "mars:shade_cloth",
         "mars:rack_upright",
         "mars:rack_beam",
+        // E201: the two-bay plan's kinds.
+        "mars:deck_row_2",
+        "mars:rack_upright_12ft",
+        "mars:deck_beam",
+        "mars:two_by_four",
+        "mars:plywood_sheet",
+        "mars:stair_flight",
     ]
     .into_iter()
+    .chain(extra.iter().map(|(name, _)| *name))
     .map(|k| (k, full_of(k)))
     .collect();
     let slots = kinds
-        .get(&full["mars:shade_site"])
+        .get(&full[site])
         .unwrap()
         .slots
         .iter()
         .map(|(k, s)| (s.name.as_ref().unwrap().as_str().to_owned(), *k))
         .collect();
     Shade {
-        structure: Structure::new(&kinds, &sources),
+        structure: Structure::from_entries(&super::entries_of(&texts)),
         full,
         slots,
+        site,
     }
 }
 
 fn header(zone: Id, s: &Shade) -> Vec<u8> {
-    let mut kinds: Vec<Value> = vec![Value::Text(n(PLACE)), Value::Text(n(HOLD))];
+    let mut kinds: Vec<Value> = [PLACE, HOLD, WALKER, FLOOR]
+        .into_iter()
+        .map(|k| Value::Text(n(k)))
+        .collect();
     kinds.extend(s.full.values().map(|k| Value::Text(n(k))));
     let v = Value::Map(BTreeMap::from([
         (
@@ -121,7 +154,7 @@ fn header(zone: Id, s: &Shade) -> Vec<u8> {
     encode(&v).expect("bytes")
 }
 
-fn pose(parent: Id, slot: Option<u64>) -> Pose {
+pub(super) fn pose(parent: Id, slot: Option<u64>) -> Pose {
     Pose {
         frame: Frame { node: parent, slot },
         position: Vec3::ZERO,
@@ -172,14 +205,14 @@ fn part(header: &Header, effects: &[Effect]) -> Part {
 }
 
 /// A world with the site in it, and the ids its steps use.
-struct World {
-    s: Shade,
+pub(super) struct World {
+    pub(super) s: Shade,
     live: Replica,
     mint: Minter,
     site: Id,
-    bents: [Id; 2],
-    rails: [Id; 2],
-    cloth: Id,
+    pub(super) bents: [Id; 2],
+    pub(super) rails: [Id; 2],
+    pub(super) cloth: Id,
     /// Each part's joints, (link, other end), as committed.
     joints: BTreeMap<Id, Vec<(Id, Id)>>,
     /// Each bent's hold: its activity and its members' links.
@@ -188,7 +221,11 @@ struct World {
 
 impl World {
     fn new() -> World {
-        let s = shade();
+        World::of(shade())
+    }
+
+    /// A world with `s`'s site in it.
+    pub(super) fn of(s: Shade) -> World {
         let mut mint = Minter::new(Scope([0x5a; 16]));
         let mut id = || mint.mint().expect("an id");
         let root = id();
@@ -204,7 +241,7 @@ impl World {
                 root,
                 vec![Change::Create {
                     node: site,
-                    kind: n(&s.full["mars:shade_site"]),
+                    kind: n(&s.full[s.site]),
                     pose: pose(root, None),
                     audience: Audience::Everyone,
                     fields: BTreeMap::new(),
@@ -225,12 +262,32 @@ impl World {
         }
     }
 
-    fn id(&mut self) -> Id {
+    pub(super) fn id(&mut self) -> Id {
         self.mint.mint().expect("an id")
     }
 
+    /// #5374: what each empty place of the site waits on ([`Structure::waits`]), by place name, a part judged with
+    /// the joins its plan lists (E201).
+    pub(super) fn waits(&self) -> BTreeMap<String, Vec<String>> {
+        let tree = self.live.tree();
+        let name = |k: u64| {
+            self.s
+                .slots
+                .iter()
+                .find(|(_, v)| **v == k)
+                .map_or_else(|| k.to_string(), |(s, _)| s.clone())
+        };
+        self.s
+            .structure
+            .waits(tree, self.site)
+            .expect("an assembly")
+            .into_iter()
+            .map(|(k, v)| (name(k), v.into_iter().map(name).collect()))
+            .collect()
+    }
+
     /// Commits `changes` through the rule (`write_guarded`); a refusal changes nothing.
-    fn write(&mut self, node: Id, changes: Vec<Change>) -> Result<(), (String, String)> {
+    pub(super) fn write(&mut self, node: Id, changes: Vec<Change>) -> Result<(), (String, String)> {
         self.write_all(vec![(node, changes)])
     }
 
@@ -257,7 +314,13 @@ impl World {
     }
 
     /// `part` of `kind` put in the site's `slot`, joined to `to`.
-    fn put(&mut self, part: Id, kind: &str, slot: &str, to: &[Id]) -> Result<(), (String, String)> {
+    pub(super) fn put(
+        &mut self,
+        part: Id,
+        kind: &str,
+        slot: &str,
+        to: &[Id],
+    ) -> Result<(), (String, String)> {
         let mut changes = vec![Change::Create {
             node: part,
             kind: n(&self.s.full[kind]),
@@ -282,8 +345,40 @@ impl World {
         Ok(())
     }
 
+    /// Two parts put in the site's slots in one change, joined to each other.
+    pub(super) fn put_both(
+        &mut self,
+        x: (Id, &str, &str),
+        y: (Id, &str, &str),
+    ) -> Result<(), (String, String)> {
+        let mut changes = Vec::new();
+        for (part, kind, slot) in [x, y] {
+            changes.push(Change::Create {
+                node: part,
+                kind: n(&self.s.full[kind]),
+                pose: pose(self.site, Some(self.s.slots[slot])),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            });
+        }
+        let link = self.id();
+        changes.push(Change::Link {
+            link,
+            ty: n(JOINT),
+            ends: [x.0, y.0],
+            owner: End::First,
+            audience: Audience::Everyone,
+        });
+        self.write(self.site, changes)
+    }
+
     /// A bent raised into `slot` and held by `crew` (a started hold under it, its members linked).
-    fn raise(&mut self, k: usize, slot: &str, crew: usize) -> Result<(), (String, String)> {
+    pub(super) fn raise(
+        &mut self,
+        k: usize,
+        slot: &str,
+        crew: usize,
+    ) -> Result<(), (String, String)> {
         let bent = self.bents[k];
         let mut changes = vec![Change::Create {
             node: bent,
@@ -323,6 +418,82 @@ impl World {
         changes
     }
 
+    /// A part of standing kind `kind` raised into the site's `slot` and held by `crew` (E201: any standing kind): the
+    /// hold's activity, for [`World::let_go`].
+    pub(super) fn stand(
+        &mut self,
+        part: Id,
+        kind: &str,
+        slot: &str,
+        crew: usize,
+    ) -> Result<Id, (String, String)> {
+        let act = self.id();
+        let mut changes = vec![Change::Create {
+            node: part,
+            kind: n(&self.s.full[kind]),
+            pose: pose(self.site, Some(self.s.slots[slot])),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }];
+        changes.push(Change::Create {
+            node: act,
+            kind: n(HOLD),
+            pose: pose(part, None),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
+        });
+        for _ in 0..crew {
+            let (body, link) = (self.id(), self.id());
+            changes.push(Change::Link {
+                link,
+                ty: n(MEMBER),
+                ends: [body, act],
+                owner: End::Second,
+                audience: Audience::Everyone,
+            });
+        }
+        self.write(self.site, changes)?;
+        Ok(act)
+    }
+
+    /// Every holder of hold `act` lets go: it ends.
+    pub(super) fn let_go(&mut self, act: Id) -> Result<(), (String, String)> {
+        self.write(act, vec![Change::Remove { node: act }])
+    }
+
+    /// The site's filled places whose standing parts are braced now ([`Structure::braced`]), by place name.
+    pub(super) fn braced(&self) -> Vec<String> {
+        let name = |k: u64| {
+            self.s
+                .slots
+                .iter()
+                .find(|(_, v)| **v == k)
+                .map_or_else(|| k.to_string(), |(s, _)| s.clone())
+        };
+        self.s
+            .structure
+            .braced(self.live.tree(), self.site)
+            .expect("an assembly")
+            .into_iter()
+            .map(name)
+            .collect()
+    }
+
+    /// Whether `changes` (written by the site) would be taken by the rule, as [`Structure::check`] judges them on the
+    /// tree as it is; nothing is written.
+    pub(super) fn judge(&mut self, changes: Vec<Change>) -> Result<(), (String, String)> {
+        let e = effect(self.live.version(), self.site, changes);
+        self.s
+            .structure
+            .check(self.live.tree(), &[e])
+            .map_err(|r| (r.name.to_owned(), r.detail))
+    }
+
+    /// The site's node.
+    pub(super) fn site(&self) -> Id {
+        self.site
+    }
+
     /// A hold taken up again on a standing bent.
     fn hold(&mut self, k: usize) -> Result<(), (String, String)> {
         let (bent, act) = (self.bents[k], self.id());
@@ -331,7 +502,7 @@ impl World {
     }
 
     /// Every holder of bent `k` lets go: its hold ends.
-    fn release(&mut self, k: usize) -> Result<(), (String, String)> {
+    pub(super) fn release(&mut self, k: usize) -> Result<(), (String, String)> {
         let (act, _) = self.holds[k].clone().expect("held");
         self.write(act, vec![Change::Remove { node: act }])?;
         self.holds[k] = None;
@@ -340,7 +511,17 @@ impl World {
 
     /// `part` taken out of the site: its joints undone (each by the part that owns it, the cloth's to a rail
     /// included) and the part removed, in one change.
-    fn take_out(&mut self, part: Id) -> Result<(), (String, String)> {
+    pub(super) fn take_out(&mut self, part: Id) -> Result<(), (String, String)> {
+        self.take_out_and(part, Vec::new())
+    }
+
+    /// As [`World::take_out`], with `first` written before the part goes, each node's changes by that node (what the
+    /// part holds removed with it).
+    pub(super) fn take_out_and(
+        &mut self,
+        part: Id,
+        first: Vec<(Id, Vec<Change>)>,
+    ) -> Result<(), (String, String)> {
         let mut changes: Vec<Change> = Vec::new();
         for (owner, js) in &self.joints {
             for (link, other) in js {
@@ -350,7 +531,7 @@ impl World {
             }
         }
         // A bent goes with its holders' hold, written by the hold: they carry it out.
-        let mut by = Vec::new();
+        let mut by = first;
         for (k, bent) in self.bents.iter().enumerate() {
             if *bent == part
                 && let Some((act, _)) = &self.holds[k]
@@ -374,7 +555,7 @@ impl World {
     }
 }
 
-fn refused(r: Result<(), (String, String)>, name: &str, says: &str, step: &str) {
+pub(super) fn refused(r: Result<(), (String, String)>, name: &str, says: &str, step: &str) {
     match r {
         Err((got, detail)) => {
             println!("{step}: refused {got}: {detail}");
@@ -385,7 +566,7 @@ fn refused(r: Result<(), (String, String)>, name: &str, says: &str, step: &str) 
     }
 }
 
-fn accepted(r: Result<(), (String, String)>, step: &str) {
+pub(super) fn accepted(r: Result<(), (String, String)>, step: &str) {
     println!("{step}: accepted");
     if let Err((name, detail)) = r {
         panic!("{step}: refused {name}: {detail}");
@@ -397,8 +578,8 @@ fn shade_kinds_read_as_a_bay_two_standing_two_bearing_and_one_resting_the_rack_a
     let s = shade();
     let (bays, standing, bearing) = s.structure.kinds();
     println!("bays {bays:?}\nstanding {standing:?}\nbearing or resting {bearing:?}");
-    assert!(s.structure.is_bay("mars:shade_site"));
-    assert!(s.structure.is_bay("mars:rack_bay"));
+    assert!(s.structure.is_assembly("mars:shade_site"));
+    assert!(s.structure.is_assembly("mars:rack_bay"));
     assert!(s.structure.stands("mars:timber_bent"));
     assert!(s.structure.bears("mars:timber_rail"));
     assert!(

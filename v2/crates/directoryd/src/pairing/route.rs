@@ -16,6 +16,10 @@
 //! - `POST /v1/pair/show` and `POST /v1/pair/approve` `{code, confirm: true}`, signed in: W1's session token as
 //!   `Authorization: Bearer`, or on a test world W1's test person as `test_person`. An approval records the Soul, and
 //!   its own body for the page to follow, under the approving account (V13c), for the session exchange.
+//! - `POST /v1/pair/decline` `{code}`, signed in the same way (first day, 28 Nov) → `{declined: true}` (also when it
+//!   was declined before), `{declined: false, refused: "<reason>"}` for a request refused before for another reason,
+//!   409 `{refused: "already-approved"}`, 404 `unknown-request` or 429 `code-guesses`. Its daemon's next poll is
+//!   `{refused: "declined"}`, and the world page's list drops it.
 //! - `POST /v1/account/souls` → `{souls: [{soul, device}]}` and `POST /v1/account/souls/revoke` `{soul}` →
 //!   `{ok: true, soul}`, signed in the same way (the account page, W9 #2827).
 //! - My Souls (W11, #2749): a new Soul's request may name its `world`. Each listed Soul also carries `world`, `name`,
@@ -30,7 +34,7 @@
 //! The log line notes a refusal's name or a short hash of the account, never a token, secret, code or name.
 
 use super::souls::{Mine, Profile};
-use super::{Ask, Poll, is_name};
+use super::{Ask, Declined, Poll, is_name};
 use crate::accounts::serve::{App, now};
 use crate::accounts::start::TEST_ISSUER;
 use crate::accounts::view::follow_of;
@@ -322,6 +326,28 @@ pub fn route(
                     Err((e @ "unknown-code", _)) => refuse(404, e),
                     Err((e, device)) => json(409, json!({"refused": e, "device": device}), e),
                 }
+            }
+        }
+        // First day (28 Nov): the owner declines a request on either card, and its agent's `start` ends with it.
+        ("POST", "/v1/pair/decline") => {
+            let b = body();
+            let account = match signed_in(app, bearer, &b) {
+                Ok(a) => a,
+                Err(e) => return Some(refuse(401, e)),
+            };
+            let note = format!("account#{}", correlate(&account));
+            let Some(code) = text(&b, "code") else {
+                return Some(refuse(400, "request"));
+            };
+            match p.decline(&account, &code, now()) {
+                Ok(Declined::Done) => json(200, json!({"declined": true}), note),
+                Ok(Declined::Refused(r)) => {
+                    json(200, json!({"declined": false, "refused": r}), note)
+                }
+                Ok(Declined::Approved) => refuse(409, "already-approved"),
+                Err(e @ "code-guesses") => refuse(429, e),
+                Err(e @ "store") => refuse(500, e),
+                Err(_) => refuse(404, "unknown-request"),
             }
         }
         // #3707: the agent sets its Soul's profile with the Soul's own token, as the page does signed in: `name`,

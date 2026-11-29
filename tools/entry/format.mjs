@@ -10,6 +10,7 @@ import { isMain } from '../lib/is-main.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 export const FORMAT = 'souls-entry/1';
 
@@ -186,19 +187,26 @@ export function validateEntry(entry) {
   for (const [name, pt] of Object.entries(points)) {
     const p = `points.${name}`;
     if (!isObj(pt)) { err(p, 'a point is an object'); continue; }
-    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates'], p, err);
+    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace'], p, err);
     if (!POINT_ROLES.includes(pt.role)) err(`${p}.role`, `must be one of ${POINT_ROLES.join(', ')}`);
     for (const k of ['connector', 'mates']) if ((pt.role === 'joint') !== (typeof pt[k] === 'string' && IDENT.test(pt[k]))) err(`${p}.${k}`, 'a joint point, and only one, names its connector kind and the kind it mates with, lower_snake_case');
     vec(pt.at_mm, `${p}.at_mm`, err);
     if (pt.yaw_mdeg !== undefined && !isInt(pt.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
+    // E101.1: the brace a join point counts toward, the kind's own name for it (a rack frame's two posts)
+    if (pt.brace !== undefined && pt.role !== 'joint') err(`${p}.brace`, 'a brace is named on a joint point only: the brace a join there counts toward');
+    else if (pt.brace !== undefined && !(typeof pt.brace === 'string' && IDENT.test(pt.brace))) err(`${p}.brace`, 'the brace\'s name, lower_snake_case');
   }
+  // E101.1: at how many different heights each brace must be joined; absent means 1
+  if (state.brace_levels !== undefined && !(isObj(state.brace_levels) && state.brace_levels.type === 'int' && isInt(state.brace_levels.default) && state.brace_levels.default >= 1)) err('state.brace_levels', 'an int field: at how many different heights each brace must be joined, a whole number from 1');
   for (const [name, s] of Object.entries(slots)) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'stand', 'board_mm', 'fits_mm', 'kinds', 'row', 'place', 'end'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
+    if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
+    if (s.turn_mdeg !== undefined && !isInt(s.turn_mdeg)) err(`${p}.turn_mdeg`, 'whole millidegrees');
     if (!SLOT_ADMITS.includes(s.admits)) err(`${p}.admits`, `must be one of ${SLOT_ADMITS.join(', ')}`);
     if (s.posture !== undefined && (s.admits !== 'body' || !POSTURES.includes(s.posture))) err(`${p}.posture`, `a body's slot only, one of ${POSTURES.join(', ')}`);
     if (!(isInt(s.most) && s.most > 0)) err(`${p}.most`, 'how many it admits, a whole number above zero');
@@ -213,11 +221,13 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm'], 'geometry', err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'floors', 'stairs', 'ladders', 'under'], 'geometry', err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
+      // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
+      if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
     }
   }
 
@@ -578,6 +588,49 @@ function rows(slots, err) {
       if (s.end !== want) err(`slots.${name}.end`, want ? `the ${want === 'first' ? 'lowest' : 'highest'} place of row "${row}" names its end: "${want}"` : `a place in the middle of row "${row}" names no end`);
     }
   }
+}
+
+/** A place's `joins` (E101.1): each names another place of this plan, `to`, and may name this place's part's join
+ *  point, `own`, and the other's, `its`. What the points are is checked against the kinds (joinErrors). */
+function placeJoins(name, joins, slots, p, err) {
+  if (!Array.isArray(joins) || joins.length === 0) { err(`${p}.joins`, 'a list of the joins this place\'s part makes: {to, own, its}'); return; }
+  joins.forEach((j, i) => {
+    const q = `${p}.joins.${i}`;
+    if (!isObj(j)) { err(q, 'a join is an object: {to, own, its}'); return; }
+    only(j, ['to', 'own', 'its'], q, err);
+    if (typeof j.to !== 'string' || !(j.to in slots) || j.to === name) err(`${q}.to`, `"${j.to}" is no other place of this plan`);
+    for (const k of ['own', 'its']) if (j[k] !== undefined && !(typeof j[k] === 'string' && IDENT.test(j[k]))) err(`${q}.${k}`, 'names a join point, lower_snake_case');
+  });
+}
+
+/** The joins of a plan's places checked against the kinds they name (E101.1), `kinds` a Map of kind -> entry. A point
+ *  is looked for among the kinds a place admits; a join whose place, or the place it names, admits kinds none of which
+ *  is loaded is refused, so a join is never passed unchecked. A place that names no kinds admits any thing: its points
+ *  are not checked. Returns `{path, reason}` as validateEntry does. */
+export function joinErrors(entry, kinds) {
+  const errors = [], slots = isObj(entry?.slots) ? entry.slots : {};
+  const kindsOf = s => (isObj(s) && Array.isArray(s.kinds) ? s.kinds : []).map(k => kinds.get(k)).filter(isObj);
+  const point = (es, n) => es.map(e => e.points?.[n]).find(pt => isObj(pt) && pt.role === 'joint');
+  const braced = es => es.some(e => Object.values(e.points ?? {}).some(pt => isObj(pt) && pt.role === 'joint' && typeof pt.brace === 'string'));
+  for (const [name, s] of Object.entries(slots)) {
+    if (!isObj(s) || !Array.isArray(s.joins)) continue;
+    const mine = kindsOf(s);
+    s.joins.forEach((j, i) => {
+      const q = `slots.${name}.joins.${i}`, other = isObj(j) ? slots[j.to] : undefined;
+      if (!isObj(other)) return;
+      const theirs = kindsOf(other);
+      for (const [place, s2, es] of [[name, s, mine], [j.to, other, theirs]]) if (Array.isArray(s2.kinds) && s2.kinds.length && !es.length) errors.push({path: q, reason: `"${place}" admits ${s2.kinds.join(', ')}, none of them loaded: load the kinds a plan joins to check it`});
+      const own = mine.length && j.own !== undefined ? point(mine, j.own) : undefined, its = theirs.length && j.its !== undefined ? point(theirs, j.its) : undefined;
+      if (mine.length && j.own !== undefined && !own) errors.push({path: `${q}.own`, reason: `"${j.own}" is no joint point of ${s.kinds.join(', ')}`});
+      if (theirs.length && j.its !== undefined && !its) errors.push({path: `${q}.its`, reason: `"${j.its}" is no joint point of ${other.kinds.join(', ')}`});
+      if (own && its && !(own.mates === its.connector && its.mates === own.connector)) errors.push({path: q, reason: `connectors do not mate: ${j.own} is ${own.connector} (mates ${own.mates}), ${j.its} is ${its.connector} (mates ${its.mates})`});
+      if (theirs.length && braced(theirs)) {
+        if (j.its === undefined) errors.push({path: `${q}.its`, reason: `${other.kinds.join(', ')} names braces: a join toward "${j.to}" names its join point, "its"`});
+        else if (its && typeof its.brace !== 'string') errors.push({path: `${q}.its`, reason: `"${j.its}" of ${other.kinds.join(', ')} names no brace; a join toward a kind with braces meets a point that names one`});
+      }
+    });
+  }
+  return errors;
 }
 
 /** Points and slots lie in the thing's own frame, within the margin of its bounds (a stand point within a body's reach). */
@@ -1235,6 +1288,10 @@ if (isMain(import.meta.url)) {
     const {entry, errors} = parseEntry(readFileSync(file, 'utf8'));
     return {file, entry, errors: entry ? [...errors, ...validateEntry(entry)] : errors};
   });
+  // a join is checked against the kinds it names: the library's, under the files given
+  const library = loadDir(fileURLToPath(new URL('../../content/kinds', import.meta.url))).map(f => parseEntry(readFileSync(f, 'utf8')).entry).filter(isObj);
+  const kinds = new Map([...library, ...rows.map(r => r.entry).filter(isObj)].map(e => [e.kind, e]));
+  for (const r of rows) if (r.entry && !r.errors.length) r.errors.push(...joinErrors(r.entry, kinds));
   let hashes = new Map(), hashError;
   try { hashes = hashKinds(rows.filter(r => !r.errors.length).map(r => r.entry)); } catch (e) { hashError = e.message; }
   for (const r of rows) console.log(JSON.stringify({file: r.file, kind: r.entry?.kind, ref: hashes.get(r.entry?.kind)?.ref, provisional: true, errors: r.errors}));

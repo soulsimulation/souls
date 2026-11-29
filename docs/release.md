@@ -37,6 +37,18 @@ Both stages ship from the same commit in the same release. A `staging` stage (lo
 in `release.sh`; ship.sh does not use it. See [operations](operations.md) for the services themselves and
 [the runbook](operations/runbook.md) for day-to-day commands.
 
+## When to release
+
+Only for a significant upgrade, or for a critical fix: a core path broken on the live site (a world won't draw,
+sign-in fails, a new person can't get a Soul at all, data is lost or corrupted). Everything else (first-day polish,
+timing, wording, tests) merges to main and waits for the next real release, about once a day, in the morning EST.
+Prove a fix on the real address or a production-like setup before releasing it.
+
+A release costs about two hours: about 50 minutes of build and deploy, about 20 minutes of checks on soul.game, and a
+45-minute first-day walk that uses real usage. So never release just because a lane finished, and release at most once
+a night unless a core path is broken, saying why in the morning report. The reasons:
+[release cadence](process/development-coordinator.md#release-cadence).
+
 ## Release order
 
 0. **Client stamp.** The client is stamped on main, before a release head is picked (0.133 R13): after each push that
@@ -72,6 +84,10 @@ in `release.sh`; ship.sh does not use it. See [operations](operations.md) for th
    the open world page, arriving, your Souls, follow; then a `#soul/<id>` link and a reload); after the deploy, the
    `first-day` skill on soul.game with a naive agent. Any failed step stops the release.
 7. **cdn-walk.** `tools/cdn/cdn-walk.mjs` proves the live pages load mapped assets from the CDN.
+7a. **First-load mirror.** `tools/cdn/mirror-first-load.mjs https://soul.game/w/eden/ --apply` copies the release's own
+   script and style files and the replica from the live origin to the CDN; the launcher names the copies to new pages
+   within a minute ([first load](operations/cdn.md#a-new-viewers-first-load)). Until it has run, pages load them from
+   the host as before, so a release never waits on it.
 8. **Feed.** Once the activation and healthz pass, a real ship posts one `release` item to the site feed through the operator
    route on the host (`/__sim/op/feed-post`, loopback only): the client version, the changelog link
    (`<origin>/changelog#v<version>`) and `minClient` when `SOUL_CLIENT_MIN` was raised since the last release. The link
@@ -86,6 +102,37 @@ in `release.sh`; ship.sh does not use it. See [operations](operations.md) for th
    `tools/world-launcher/deploy/place-shots.sh --dry-run`, then `tools/world-launcher/deploy/place-shots.sh`.
 10. **Rollback on failure.** A failed handover or health check rolls back on its own; any later failure stops the run
    and prints the exact rollback commands. Code is rolled back; data never is.
+
+## Post-checks
+
+After the workflow ships, the release owner looks at the real address in Playwright's Chromium with the signed-in
+test profile ([`tools/release/post-check.mjs`](../tools/release/post-check.mjs); look at every screenshot), then walks
+the first day there (`node tools/first-day/first-day.mjs --site https://soul.game --profile <profile>`). A check
+leaves no world running that was not running before the release: every world holds about 1.9 GB from its start, even
+empty, and on 28 Nov the five a post-check or a first-day run had made and only unlisted (walk-0148 to walk-0151,
+fd-god-a) were 9.5 GB of the 19.9 GB the worlds held, until the memory limit ended a world every 35 s (#5492).
+
+0. **Before the release**, the worlds running on the machine, as root there and with this checkout's copy piped in:
+   `ssh <the machine> 'node - list' < tools/release/running-worlds.mjs > .local/release-<v>/worlds-before.json`.
+1. **Eden:** `node tools/release/post-check.mjs eden .local/release-<v>/post`: the home page, Eden draws, God Mode
+   for the signed-in profile, stream requests 200.
+2. **New world, God Mode for its maker:** `node tools/release/post-check.mjs newworld .local/release-<v>/post
+   walk-<v>`: made from the home page's New world (Eden village), it draws, its maker sees God Mode; then the check
+   **archives the world it made**, also when a step failed, and passes only when the directory says `archived` and the
+   world is off the account's list. The archive is the creator's own (`POST /v1/worlds/archive`, as God Mode's Forsake
+   world sends it), carried out by the placement oneshot [`v2/tools/ops/archive-world.mjs`](../v2/tools/ops/archive-world.mjs):
+   both units stopped, all data kept, restorable by an operator ([world archive](../v2/docs/runbook/world-archive.md)).
+   Why archive and not one standing `release-walk` world: the step proves what a person does, making a world, from
+   the button to its first frame and its maker's God Mode; a reset of a standing world would prove a different path,
+   and that world would hold its 1.9 GB between releases. A leftover from an earlier check is archived with
+   `post-check.mjs archive <out> <name>`.
+3. **First day:** a `--site` run archives every world its account made during the run (the account's worlds before
+   and after, each new one archived through the same route), also when it stops half way or is interrupted; a world
+   it could not archive fails the run (`aborted`) and is named in `report.json`'s `archived`.
+4. **Last, the worlds running again:** the same command into `.local/release-<v>/worlds-after.json`, then `node tools/release/running-worlds.mjs compare .local/release-<v>/worlds-before.json
+   .local/release-<v>/worlds-after.json`. It fails with `release.extra-world: <name> (<instance>)` for each world
+   running now that was not before; archive it (step 2's `archive`) and compare again. A world fewer (one the release
+   skipped, disabled) is not a failure.
 
 ## Shipping a pinned sha
 
@@ -114,7 +161,7 @@ main's HEAD under the freeze below, as before.
 One dispatch takes a merged sha through both releases at that sha (0.133 R13): today's system (ship, eyes, publish)
 and Engine v2's ([release-v2.yml](../v2/docs/release.md), called twice). Preflight runs Engine v2's checks too, so a
 refusal on either side stops both before anything moves. The **v2** job builds and stages by hash while ship stages,
-under ship's own conditions; **v2-move** runs after ship's verdict and moves every world by canary; **eden-check**
+under ship's own conditions; **v2-move** runs after ship's verdict and moves every world by canary (a world whose `worldd@` unit is disabled was stopped on purpose and stays stopped: not deployed, not counted); **eden-check**
 reads `/w/eden/` (HTTP 200 and the build it should name); publish waits for all of it and makes the tag, the GitHub
 Release and the changelog pull request once. Engine v2's checks count the merge queue's green `ci` run at the sha, so a
 merged fix needs no CI run of its own on main: the v2 legs' tests ran on the pull request's own head, not on the tree

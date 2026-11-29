@@ -226,6 +226,12 @@ export const F_OUTLINE = 11;
 /** A place's aliases (#3699): a creator's words (`{21: id}`), one alias a line; `find` scores them. */
 export const F_ALIASES = 101;
 export const plainKind = (k) => String(k).replace(/@.*$/, '');
+/** A bay's field (sim `structure::F_WAITS`, #5374): what each of its empty slots waits on. */
+export const F_WAITS = 147;
+/** A crew activity's field (#5373, T3 of #5269): its goal, `[bay id, slot number]`. */
+export const F_GOAL = 148;
+/** A crew activity's field (#5412, T3b of #5269): the load its goal names before the crew holds one, `[load id]`. */
+export const F_LOAD = 149;
 /** A node's Soul Actions entry field (import-eden `F_ENTRY`): the entry its world's map names for its kind. */
 export const F_ENTRY = 27;
 /** The kind name a node's entry goes by: the entry its fields name (`F_ENTRY`: a Mars chair borrows `eden:chair`), else its own kind's. */
@@ -388,6 +394,26 @@ function nodeOf(copy, d, path, own) {
   if (said) Object.defineProperty(row, 'words', { value: said });
   // #5006 row 17: the name is the thing's own (a title, a name given it), not its kind and counter (not enumerable)
   if (given != null) Object.defineProperty(row, 'titled', { value: true });
+  // A part's ways (`../view/ways.mjs`): a floor's level (5) and surfaces (14, mm in its thing's frame), a node's slot
+  // (record key 4), its boxes (12, mm), its slots (13: [n, x, y, z, yaw mdeg, ...] mm) and the other ends of the links it owns (key 9) (not enumerable: never printed)
+  const num = (n) => fields.get(n) ?? fields.get(BigInt(n)), nums = (v) => (Array.isArray(v) ? v.map(nums) : Number(v));
+  if (kind === 'eden:floor') {
+    Object.defineProperty(row, 'level', { value: Number(num(5)) });
+    if (Array.isArray(num(14))) Object.defineProperty(row, 'surfaces', { value: nums(num(14)) });
+  }
+  if (m.has(4)) Object.defineProperty(row, 'slot', { value: Number(m.get(4)) });
+  if (Array.isArray(num(12))) Object.defineProperty(row, 'solids', { value: nums(num(12)) });
+  if (Array.isArray(num(13))) Object.defineProperty(row, 'slots', { value: nums(num(13)) });
+  // #5374: a bay's waits (sim `structure::F_WAITS`: each empty slot's number to the empty slots it waits on), a
+  // crew's goal (#5373's `F_GOAL`: [bay id, slot number]) and its load (#5412's `F_LOAD`), for
+  // `../together/members.mjs` `slotsCard` (not enumerable)
+  const waits = num(F_WAITS), goal = members.members ? num(F_GOAL) : null, load = members.members ? num(F_LOAD) : null;
+  if (waits instanceof Map) Object.defineProperty(row, 'waits', { value: new Map([...waits].map(([k, v]) => [Number(k), Array.isArray(v) ? v.map(Number) : []])) });
+  if (Array.isArray(goal) && goal.length === 2) Object.defineProperty(row, 'goal', { value: { bay: idText(goal[0]), slot: Number(goal[1]) } });
+  // #5412: the load a crew's goal names (sim `carry::F_LOAD`), before it holds one (not enumerable)
+  if (Array.isArray(load) && load.length === 1) Object.defineProperty(row, 'load', { value: idText(load[0]) });
+  const ends = (m.get(9) ?? []).map(([, l]) => l).filter((l) => l instanceof Map && plainKind(l.get(1)) !== 'souls:body-of' && Array.isArray(l.get(2)));
+  if (ends.length) Object.defineProperty(row, 'links', { value: ends.flatMap((l) => l.get(2).map(idText)).filter((e) => e !== id) });
   return { d, ref, row, children, under: [...path, name] };
 }
 

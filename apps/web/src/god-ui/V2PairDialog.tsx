@@ -5,18 +5,20 @@
 // directory instead, every 2 s while it is visible and someone is signed in: `/v1/pair/waiting` lists this world's
 // requests asked from the same network as this page in the last ten minutes (a new Soul, or one of the person's own).
 // The card shows the request's code to match against the code the person's own terminal shows (RFC 8628 §5.4, as the
-// linked /pair card does), and approves only after that box is ticked. Decline closes it in this tab; the agent's own
-// link (/pair?code=…) still answers it. #5006: the request of this world's creator's agent (`souls-god.mjs pair <world>
-// --creator <grant>`) comes up the same way, for the world's owner alone: the directory lists it only to the account
-// holding the grant, and this page only when the grant is its own world's.
+// linked /pair card does), and approves only after that box is ticked. Decline answers it (`/v1/pair/decline`): the
+// agent's `start` ends at once, saying so; × and Escape only hide it in this tab, and its link still answers it.
+// #5006: the request of this world's creator's agent (`souls-god.mjs pair <world> --creator <grant>`) comes up the same
+// way, for the world's owner alone: the directory lists it only to the account holding the grant, and this page only
+// when the grant is its own world's.
 import { useEffect, useRef, useState } from 'react';
 import { userAuthHeaders } from '../auth-session.ts';
 import { worldKey, worldPath } from '../world-path.ts';
 import { requestFollowSoul, soulPresent } from '../follow-soul-request.ts';
 import { closeApproval, closedApprovals, WINDOW_POLL_MS } from './window-approvals.ts';
 import { countPairing } from '../visitor-counts.ts';
-import { OWNED_CHANGED_EVENT, v2WorldName } from '../v2-engine/owner-mailbox.ts';
+import { v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
 import { v2Creator } from './god-api.ts';
+import { nameRefusedLine } from './pair-name.ts';
 import './approval-card.css';
 
 /** `name`: the name a new Soul's agent asked for (`souls.mjs pair --name`), when it asked for one. */
@@ -126,15 +128,26 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
       if (r?.ok && body?.approved === true && creator) setBuilt(true);   // no Soul to wait for: the agent builds
       else if (r?.ok && body?.approved === true && typeof body.soul === 'string') {
         countPairing('pair:' + request.code);
+        setSoul(soulIdOf(body.soul));
+        v2Approved(soulIdOf(body.soul));   // the navbar lists it as arriving at once; its card's box starts now
+        // the name the person gave: written beside the arrival, never before it (first day, 28 Nov)
         const given = name.trim();
         if (given && !request.soul && !request.former) {
-          const n = await directoryPost(place, '/v1/account/souls/profile', { soul: body.soul, name: given }).catch(() => null);
-          if (!n?.ok) setSaid('The name was not kept; its agent can set one.');
+          void directoryPost(place, '/v1/account/souls/profile', { soul: body.soul, name: given })
+            .then(async (n) => { if (n?.ok) return; const why = await n?.json().catch(() => null) as { refused?: string } | null | undefined; setSaid(nameRefusedLine(why?.refused)); })
+            .catch(() => setSaid(nameRefusedLine(null)));
         }
-        setSoul(soulIdOf(body.soul));
-        window.dispatchEvent(new Event(OWNED_CHANGED_EVENT));   // the navbar lists it as arriving at once
       } else setSaid(!r ? 'Sign in first.' : `Not approved: ${body?.refused ?? r.status}${body?.device ? ` (connected to ${clip(body.device, 'a device')})` : ''}`);
     } catch { setSaid('The directory could not be reached. Try again.'); } finally { setBusy(false); }
+  };
+  // first day (28 Nov): Decline tells the directory, so the agent's `start` ends now instead of waiting out its 90 s
+  const decline = async () => {
+    if (busy) return;
+    setBusy(true); setSaid(null);
+    let declined = false;
+    try { declined = (await directoryPost(place, '/v1/pair/decline', { code: request.code }))?.status === 200; } catch { /* said below */ }
+    setBusy(false);
+    if (declined) close(); else setSaid('Could not decline. Try again.');
   };
   const fresh = !request.soul && !request.former;
   const what = creator ? 'build this world as its creator: place, change and remove things in it' : request.soul ? 'reconnect your Soul and control it' : request.former ? 'bring over your Soul from the old client and control it' : 'make a new Soul and control it';
@@ -165,7 +178,7 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
         <label className="ap-ask ap-check"><input type="checkbox" data-pair-match="1" checked={match} onChange={(e) => setMatch(e.target.checked)} /> The code matches the one on my screen</label>
         <div className="ap-actions">
           <button type="button" className="ap-btn ap-primary" data-pair-approve={request.code} disabled={!match || busy} onClick={() => void approve()}>Approve</button>
-          <button type="button" className="ap-btn" data-pair-decline={request.code} disabled={busy} onClick={close}>Decline</button>
+          <button type="button" className="ap-btn" data-pair-decline={request.code} disabled={busy} onClick={() => void decline()}>Decline</button>
         </div>
       </>}
       {said && <p className="ap-line ap-bad" role="alert">{said}</p>}

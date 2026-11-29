@@ -109,10 +109,13 @@ const v2Bin = () => process.env.V2_BIN ?? join(process.env.CARGO_TARGET_DIR ?? j
 
 /** run.sh's programs as soul.game runs them, optimised (PR #4790's finding): a debug `worldd` keeps a third to half of
  *  real time on Eden on a laptop (its parts fall minutes behind the world's clock, and a 73 s walk is drawn over 150 to
- *  270 s), where a release one keeps it. Built once into the Cargo target's release folder (incremental after); with
- *  V2_BIN set, nothing is built and those are run. → the folder */
+ *  270 s), where a release one keeps it. This engine version's shared build (`engine-build.mjs`, #5500: built once per
+ *  v2/ version on this machine, put into the Cargo target's release folder); in CI, built into that folder (incremental
+ *  after); with V2_BIN set, nothing is built and those are run. → the folder */
 export function releaseBin() {
   if (process.env.V2_BIN) return process.env.V2_BIN;
+  // a program's answer, not an import: nothing outside v2/ imports from it (K14)
+  if (!process.env.CI) return JSON.parse(execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/dev/engine-build.mjs'), '--checkout', REPO_ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })).bin;
   const cargo = (...a) => execFileSync('cargo', ['build', '--release', '--locked', ...a], { cwd: join(REPO_ROOT, 'v2'), stdio: 'inherit' });
   cargo('-p', 'worldd', '-p', 'gatewayd', '-p', 'directoryd', '-p', 'testworld');
   cargo('-p', 'assets', '--bin', 'assets-check');
@@ -230,7 +233,10 @@ export function bindCanonicalAppearance(bindingFile, slug, appearance) {
   writeFileSync(bindingFile+'.tmp',JSON.stringify(binding));renameSync(bindingFile+'.tmp',bindingFile);
 }
 
-export async function startOldPage({ template = 'worlds/templates/hello-hamlet.json', add = [], facts = null, dir, marsWeb = MARS_WEB, pkg = REPLICA_PKG, history = true, create = false, bodies = null, log = () => {}, checkout = REPO_ROOT, bin = null, port: requestedPort = null, signal, onSpawn, onCommand, timeoutMs = 180000, caddy = process.env.CADDY ?? 'caddy', pinnedArtifacts = false } = {}) {
+/** `childRange` ('<from>-<to>'): the ports the launcher may give the page's shell world; default 100 above its own. */
+/** `shellWaitMs`: how long the launcher waits for that shell world to start, and lets its boot go without progress (its
+ *  defaults, 90 s and 60 s, when not given). */
+export async function startOldPage({ template = 'worlds/templates/hello-hamlet.json', add = [], facts = null, dir, marsWeb = MARS_WEB, pkg = REPLICA_PKG, history = true, create = false, bodies = null, log = () => {}, checkout = REPO_ROOT, bin = null, port: requestedPort = null, signal, onSpawn, onCommand, timeoutMs = 180000, caddy = process.env.CADDY ?? 'caddy', pinnedArtifacts = false, childRange = null, shellWaitMs = null } = {}) {
   dir = resolve(dir);
   const bodyArgs=oldPageBodyArgs(bodies);
   if (create && checkout !== REPO_ROOT) throw Error('old-page: checkout binding requires ordinary world recipe');
@@ -263,7 +269,7 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
     const binding = join(dir, 'binding.json');
     if (create) return await withCreate({ world, genesis, dir, marsWeb, pkg, launcher, frontPort, binding, front, procs, stop, setMade: (m) => { creating = m; }, log });
     procs.push(await start('launcher', process.execPath, [join(checkout, 'tools/world-launcher/launcher.mjs'), '--port', String(launcher), '--data', join(dir, 'launcher'), '--dev-auth',
-      '--range', `${launcher + 100}-${launcher + 120}`, '--mars-web', marsWeb, ...(genesis.templatesDir ? ['--templates-dir', genesis.templatesDir] : [])], /\[launcher\] http/, { dir, checkout, signal, onSpawn, remaining, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: world.directory } }));   // MS: My Souls reads a moved world's Souls there
+      '--range', childRange ?? `${launcher + 100}-${launcher + 120}`, '--mars-web', marsWeb, ...(genesis.templatesDir ? ['--templates-dir', genesis.templatesDir] : [])], /\[launcher\] http/, { dir, checkout, signal, onSpawn, remaining, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: world.directory, ...(shellWaitMs ? { SIM_ENSURE_WAIT_MS: String(shellWaitMs) } : {}) } }));   // MS: My Souls reads a moved world's Souls there
     const made = await fetch(`http://127.0.0.1:${launcher}/__sim/worlds`, { signal: AbortSignal.any([signal, AbortSignal.timeout(remaining())].filter(Boolean)), method: 'POST', headers: { authorization: 'Bearer dev:Ada', 'content-type': 'application/json' },
       body: JSON.stringify({ name: displayName(genesis.template), template: genesis.name }) }).then((r) => r.json());
     if (!made?.slug) throw new Error(`the launcher made no world from ${genesis.name}: ${JSON.stringify(made).slice(0, 300)}`);

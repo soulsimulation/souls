@@ -30,7 +30,7 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   const env = { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r' };
   const refused = run(['checks', sha], { ...env, QUEUED: '0' });
   assert.equal(refused.status, 3, refused.stdout + refused.stderr);
-  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
+  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-edit', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
   const passed = run(['checks', sha], { ...env, QUEUED: '1' });
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
   assert.match(passed.stdout, /merge queue's ci run passed/);
@@ -115,7 +115,7 @@ test('move: the directory and the origin go on the release once, after the world
   exe(join(bins, 'gatewayd'), 'exit 0');
   exe(join(bins, 'directoryd'), '# the release\'s directoryd');
   exe(join(bins, 'deploy'), 'echo "deploy $1" >> "$LOG"');
-  exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"');
+  exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"; echo "$*" >> "$LOG.gateways"');
   exe(join(bins, 'world-aside'), 'exit 0');
   exe(join(bins, 'assets-check'), 'exit 0');
   exe(join(bins, 'store-copy'), 'exit 0');
@@ -145,7 +145,11 @@ test('move: the directory and the origin go on the release once, after the world
     writeFileSync(join(units, 'souls-directory.service'), '# the previous unit\n');
     writeFileSync(join(units, 'souls-origin.service'), readFileSync(join(unitsDir, 'souls-origin.service')));
     writeFileSync(join(etc, 'directory.args'), 'DIRECTORYD_ARGS=--listen 127.0.0.1:7999 --store /nowhere\n');
-    exe(join(shim, 'systemctl'), 'echo "systemctl $*" >> "$LOG"');
+    // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
+    exe(join(shim, 'systemctl'), [
+      'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled; exit 0 ;; esac',
+      'echo "systemctl $*" >> "$LOG"',
+    ].join('\n'));
     exe(join(shim, 'curl'), [
       'for a in "$@"; do url=$a; done',
       'echo "curl $url" >> "$LOG"',
@@ -185,6 +189,17 @@ test('move: the directory and the origin go on the release once, after the world
   const before = ok.lines().length;
   assert.equal(run(['move', sha], ok.env).status, 0);
   assert.equal(ok.lines().slice(before).filter((l) => l.startsWith('systemctl')).length, 0);
+
+  // A world whose worldd unit is disabled was stopped on purpose (29 Nov): the move leaves it stopped. It is not
+  // deployed (a deploy restarts the world), its gateway is not upgraded, and the move still ends moved.
+  const off = machine('off');
+  off.env.DISABLED = `worldd@${off.worlds[1]}`;
+  const skipped = run(['move', sha], off.env);
+  assert.equal(skipped.status, 0, skipped.stdout + skipped.stderr);
+  assert.deepEqual(off.lines().filter((l) => l.startsWith('deploy')), [`deploy ${off.worlds[0]}`]);
+  assert.doesNotMatch(read(`${off.env.LOG}.gateways`), new RegExp(off.worlds[1]));
+  assert.match(skipped.stdout, new RegExp(`move: ${off.worlds[1]} stays stopped: worldd@${off.worlds[1]} is disabled`));
+  assert.match(skipped.stdout, /is live on 1 worlds/);
 
   // An unhealthy directory: its previous program and unit go back, it is restarted on them, and the release stops
   // before the origin.
@@ -305,6 +320,21 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   const checked = run(['mailbox', 'check'], env);
   assert.equal(checked.status, 0, checked.stderr);
   assert.match(checked.stdout, /no gateway here to check/);
+  // A world stopped on purpose (its worldd unit disabled, 29 Nov) is not asked: the move leaves it stopped, so its
+  // gateway cannot answer. Every other gateway still must accept (here none answers on port 1).
+  const shim = join(dir, 'mailbox-shim'), viewKey = join(etc, 'view.key');
+  exe(join(shim, 'systemctl'), 'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled ;; esac');
+  writeFileSync(viewKey, `${'0'.repeat(64)}\n`);
+  for (const w of ['a', 'b']) writeFileSync(join(etc, `gateway-${w}.env`), `GATEWAYD_ARGS=--listen 127.0.0.1:1 --view-key ${viewKey}\n`);
+  const shimmed = { ...env, PATH: `${shim}:${process.env.PATH}` };
+  const oneOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a' });
+  assert.equal(oneOff.status, 1, 'b is enabled and does not answer');
+  assert.match(oneOff.stdout, /mailbox: a: not asked, stopped on purpose \(worldd@a is disabled\)/);
+  assert.match(oneOff.stdout, /mailbox: b: an owner send was not accepted \(not-reachable\)/);
+  assert.doesNotMatch(oneOff.stderr, /RangeError/, 'a socket that fails ends once');
+  const bothOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a worldd@b' });
+  assert.equal(bothOff.status, 0, bothOff.stdout + bothOff.stderr);
+  assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
 });
 
 test('entries: plan lists each world\'s changes and changes nothing; the move stages a world\'s just before its deploy, which takes them, and a failed deploy leaves none', () => {
@@ -460,7 +490,7 @@ cmd=$1; shift; at=0,0; e=; b=
 while [ $# -gt 0 ]; do case $1 in --facts) f=$2 ;; --entries) e=$2 ;; --dir) d=$2 ;; --at) at=$2 ;; --bodies) b=$2 ;; --template) t=$2 ;; --to) to=$2 ;; esac; shift; done
 case $cmd in
   schemas) exit 0 ;;
-  seed) mkdir -p "$d/entries"; cp "$f" "$d/facts.json"; [ -z "$e" ] || cp "$e"/* "$d/entries/"; [ -z "$b" ] || cp "$b" "$d/bodies.json"
+  seed) mkdir -p "$d/entries"; cp "$f" "$d/facts.json"; [ -z "$e" ] || cp -R "$e"/. "$d/entries/"; [ -z "$b" ] || cp "$b" "$d/bodies.json"
     node -e 'const [x, z] = process.argv[1].split(",").map(Number); process.stdout.write("[" + Math.trunc(x * 1000) + ", " + Math.trunc(z * 1000) + "]")' "$at" > "$d/entry.json"
     echo "pins new" > "$d/boot"; echo "seeded" ;;
   fork) case " $FAIL_FORK " in *" \${t##*/} "*) echo "worldd: fork: template-pins-mismatch: planted" >&2; exit 1 ;; esac
@@ -538,7 +568,10 @@ esac`);
   assert.equal(check.status, 0, check.stdout + check.stderr);
   assert.match(check.stdout, /^placement: eden-2026 republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   assert.match(check.stdout, /^placement: mars-camp republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
-  assert.match(check.stdout, /run would rename into place: the library's worldd its ops\/ the pin \(was 1220[0-9a-f]{12}…\) eden-2026 mars-camp; check only, nothing changed/);
+  // E105: the repository's empty template, which the catalogue does not hold yet, made from its facts and the kinds
+  assert.match(check.stdout, /templates: eden-2026 empty mars-camp \(from the repository: empty\)$/m);
+  assert.match(check.stdout, /^placement: empty republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
+  assert.match(check.stdout, /run would rename into place: the library's worldd its ops\/ the pin \(was 1220[0-9a-f]{12}…\) eden-2026 empty mars-camp; check only, nothing changed/);
   unchanged('a check');
   assert.deepEqual(restarts(), []);
 
@@ -596,8 +629,8 @@ esac`);
   assert.deepEqual(JSON.parse(readFileSync(join(etc, 'placement.json'), 'utf8')), { ...config, build: built }, 'only the pin moved');
   assert.equal(statSync(join(etc, 'placement.json')).mode & 0o777, 0o640);
   assert.equal(JSON.parse(readFileSync(join(etc, '.placement.json.prev'), 'utf8')).build, config.build);
-  // Only the two templates beside the aside folder: nothing stray the directory would list.
-  assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'mars-camp']);
+  // Only the three templates beside the aside folder: nothing stray the directory would list.
+  assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'empty', 'mars-camp']);
   assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'mars-camp', 'mars-camp.20261126']);
   assert.equal(existsSync(join(lib, '.templates.next')), false);
   for (const n of ['eden-2026', 'mars-camp']) {
@@ -608,6 +641,14 @@ esac`);
   assert.equal(readFileSync(join(tpl, 'mars-camp/moves.json'), 'utf8'), '{"moves": []}');
   assert.equal(readFileSync(join(tpl, 'eden-2026/bodies.json'), 'utf8'), '{"format": "souls/bodies/1", "bodies": []}');
   assert.equal(readFileSync(join(tpl, 'eden-2026/entries/mars.rack_bay.json'), 'utf8'), '{"kind": "mars:rack_bay"}');
+  // E105: the empty template is the repository's facts and entry point, its entries every kind of the library
+  const repo = join(here, '../../../..');
+  assert.match(readFileSync(join(tpl, 'empty', 'template'), 'utf8'), /^pins new lineage \d+$/m);
+  assert.equal(readFileSync(join(tpl, 'empty/facts.json'), 'utf8'), readFileSync(join(repo, 'worlds/templates/empty/facts.json'), 'utf8'));
+  assert.equal(readFileSync(join(tpl, 'empty/entry.json'), 'utf8'), '[0, 0]');
+  const kinds = (d) => readdirSync(d, { recursive: true }).filter((f) => f.endsWith('.json')).sort();
+  assert.deepEqual(kinds(join(tpl, 'empty/entries')), kinds(join(repo, 'content/kinds')));
+  for (const k of ['construction/rack_beam.json', 'seating/bench.json', 'lights/desk_lamp.json']) assert.ok(existsSync(join(tpl, 'empty/entries', k)), k);
 
   // Once per release: a second run changes and restarts nothing.
   const again = run(['placement', sha, 'run'], env);

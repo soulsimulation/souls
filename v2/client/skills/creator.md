@@ -68,6 +68,7 @@ node ids the same way. This keeps the whole world out of your tool output. Refre
 | `place ... --facing <id\|n\|e\|s\|w>`, `move <id> --facing ...` | turned to face another thing or a compass point |
 | `place <kind> --in <id> --at x,y,z --row <n> --gap <m> [--along x\|z]` | a row of `n`, `--gap` metres apart, centred on `--at` (along x unless `--along z`): one batch, all or none; `names` are `1..n` west to east |
 | `place <kind> --in <id> --at x,y,z --grid <C>x<R> --gap <m>[,<m>]` | a grid, `C` along x and `R` along z, centred on `--at`; at most 64 things. With `--facing n\|e\|s\|w` they all face it. If any spot is refused, nothing is placed and the refusal names the op (`check` first to see) |
+| How parts rest | a part that stands only seated or held (a rack frame: its entry names a `foot` and it is tallest) placed loose, not into a slot, lies flat as a crew sets it down: front face up, its top along the parent's +x (a `--facing` or a yaw turns it as it lies). A beam, a 2x4 and a sheet lie as drawn. To stand a frame, place it into a stand's or a bay's slot. Rows and 2x2 grids that clear them: 2.4 m frames `--along z --gap 1.6` or `--grid 2x2 --gap 2.8,1.6` (2.44 by 1.22 m), 12 ft frames `--along z --gap 1.6` or `--gap 4,1.6` (3.66 by 1.22 m), beams `--gap 0.5` or `--gap 0.5,3.1` (0.05 by 2.74 m), 2x4s `--along z --gap 0.3` or `--gap 2.2,0.3` (1.83 by 0.04 m), sheets `--along z --gap 1.5` or `--gap 2.2,1.5` (1.83 by 1.22 m); side by side, never stacked |
 | `undo` | the newest edit taken back; the answer's `changed` says what changed |
 | `redo` | the newest undo done again, with the same ids; a new edit clears it |
 | `<edit verb> ... --build <name> --step <name>` | one step of a build: the world keeps that batch under the build's name |
@@ -236,6 +237,7 @@ texture inside the GLB), textures at most 2,048 px; a picture at most 2 MB. A re
 | `edit.name-unknown` | the batch uses a name no earlier place gave |
 | `edit.stale` | someone changed that thing after your copy saw it: `describe`, then send again |
 | `edit.not-the-creator` | this token is not the creator's |
+| `edit.checker-busy` | the world is still checking 8 edits sent before this one: wait for their answers, then send it again |
 | `edit.too-large` | the fields the batch sets come to over 16 MB: split it, or the field has grown as large as it can |
 | `kind.invalid` | the record is not one the world can keep: its `detail` names the part |
 | `kind.too-large` | the record is over 64 KiB, or a `bounds_mm` is over 1 km |

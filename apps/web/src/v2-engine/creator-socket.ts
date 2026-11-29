@@ -272,6 +272,12 @@ export async function mayCreate(place: MailboxPlace, view: (p: MailboxPlace) => 
   try { return creatorGrant((await view(place)).owned) !== null; } catch (e) { return !(e instanceof NothingOwned); }
 }
 
+/** Whether the exchange's refusal stands for this page's sign-in: the account is not the world's creator, the world
+ *  has none, or the page names no gateway. Anything else (`creator-authority-unavailable` while a new world's gateway
+ *  waits for its creator, a directory out of reach, a 5xx) can pass, so it is asked again (27 Nov: a world New world
+ *  made never showed its creator God Mode). */
+export const settledRefusal = (refused: string): boolean => ['not-the-creator', 'no-creator', 'no-gateway', 'session-refused'].includes(refused);
+
 /** The panel's creator on a v2 world: the exchange, the socket and the creator's mailbox. One a page and sign-in. */
 export class V2Creator {
   private session: Promise<CreatorSession> | null = null;
@@ -288,7 +294,11 @@ export class V2Creator {
       if (!(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
       try { return { creator: true as const, grant: (await creatorToken(place)).grant }; } catch (e) { return { creator: false as const, refused: (e as Error).message }; }
     })();
-    return this.whoAsked;
+    const asked = this.whoAsked;
+    // A refusal that can pass (the gateway not yet holding the world's creator, a 503) is asked again on the status's
+    // next poll; a settled one (not this world's creator, a world with none) is kept for the page's sign-in.
+    void asked.then((w) => { if (!w.creator && !settledRefusal(w.refused) && this.whoAsked === asked) this.whoAsked = null; });
+    return asked;
   }
   private whoAsked: Promise<{ creator: true; grant: string } | { creator: false; refused: string }> | null = null;
 
@@ -325,6 +335,22 @@ export class V2Creator {
     if (f.t === 'receipt') return { said: done, names: f.names };
     throw new Error(f.t === 'refused' ? refusalText(f.reason) : 'The world did not answer.');
   }
+
+  /** #5006 row 7: the world's kind entries (`GET /v2/entries` beside the gateway's socket, signed in with a creator's
+   *  token as a paired client's pairing fetches them, #3760), which Build's catalogue reads; null when the gateway gives
+   *  none. Asked once a page. */
+  entries(post: typeof fetch = fetch): Promise<unknown[] | null> {
+    this.entriesAsked ??= (async () => {
+      const place = placeNow(this.stream);
+      if (!place) return null;
+      const { token } = await creatorToken(place, post);
+      const r = await post(new URL('entries', place.gateway.replace(/^ws/, 'http')).href, { headers: { authorization: `Bearer ${token}` }, credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const list: unknown = r.ok ? await r.json().catch(() => null) : null;
+      return Array.isArray(list) ? list : null;
+    })().catch(() => null);
+    return this.entriesAsked;
+  }
+  private entriesAsked: Promise<unknown[] | null> | null = null;
 
   undo(which: 'undo' | 'redo'): Promise<string> { return this.edit({ undo: which }, which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.'); }
 

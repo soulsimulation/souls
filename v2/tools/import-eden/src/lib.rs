@@ -77,6 +77,7 @@ pub const F_TILE_SIZE: u64 = 24; // the open ground: a terrain tile's side, mm (
 pub const F_TILES: u64 = 25;
 pub const F_ASSET: u64 = 26; // X6: [SHA-256 …] of the world's uploads the thing names (a mesh's, a picture's)
 pub const F_ENTRY: u64 = 27; // X6: the Soul Actions entry of the thing's kind (SA-E11's map), when it has one
+pub const F_WHILE_JOINED: u64 = 104; // a floor: ground only while a part joined to its thing sits at its height (racks T6)
 /// The defs the world defines itself (a template's `define`, not the core library's), on the open ground, once each:
 /// `[[ref, def] …]`, each def today's stored def as JSON text (bytes), so a page drawing from the stream alone draws
 /// them as today's page does (a hall's roof). On the ground, never on a thing of the def, so removing any thing keeps
@@ -216,6 +217,14 @@ struct Spec {
     kind: String,
     pose: [i64; 4],
     fields: BTreeMap<u64, Value>,
+    /// Placed lying (the facts' `lying`): turned so its length, its own y, lies flat along its yaw's x.
+    lying: bool,
+}
+
+/// How a part placed lying is turned: its length, its own y, onto x, its x onto z and its z onto y, as sim's `Load::of`
+/// lays a part whose length is its height (an upright set down off a carry lies so, and `raise` reads it as lying).
+fn lie() -> R<Quat> {
+    Quat::new(1 << 29, -(1 << 29), -(1 << 29), -(1 << 29)).map_err(|e| format!("{e:?}"))
 }
 
 struct Build {
@@ -274,6 +283,7 @@ impl Build {
             kind: kind.to_owned(),
             pose,
             fields,
+            lying: false,
         });
         Ok(id)
     }
@@ -312,9 +322,20 @@ fn onto(frame: [i64; 4], p: [i64; 3]) -> R<[i64; 4]> {
     ])
 }
 
-/// Each entry's state fields a captured look seeds (#4784): `(name, n, type, max)` for its bool and int fields
-/// numbered in the entries' block (28 up: below it the import's own fields share numbers), keyed by the kind.
-type StateDefs = BTreeMap<String, Vec<(String, u64, String, Option<i64>)>>;
+/// Each entry's state fields a captured look seeds (#4784): `(name, n, type, max, values, default)` for its bool, int
+/// and enum fields numbered in the entries' block (28 up: below it the import's own fields share numbers), keyed by the
+/// kind; an enum's listed values and its default (P4b).
+type StateDefs = BTreeMap<
+    String,
+    Vec<(
+        String,
+        u64,
+        String,
+        Option<i64>,
+        Vec<String>,
+        Option<String>,
+    )>,
+>;
 fn entry_states(entries: &[(String, String)]) -> StateDefs {
     use replica::rules::json::Value as J;
     let mut out = StateDefs::new();
@@ -337,8 +358,18 @@ fn entry_states(entries: &[(String, String)]) -> StateDefs {
                 let ty = f
                     .get("type")
                     .and_then(J::str)
-                    .filter(|t| matches!(*t, "bool" | "int"))?;
-                Some((name.clone(), n, ty.to_owned(), int(f.get("max"))))
+                    .filter(|t| matches!(*t, "bool" | "int" | "enum"))?;
+                let values = f.get("values").and_then(J::arr).unwrap_or(&[]);
+                let values = values.iter().filter_map(J::str).map(str::to_owned);
+                let default = f.get("default").and_then(J::str).map(str::to_owned);
+                Some((
+                    name.clone(),
+                    n,
+                    ty.to_owned(),
+                    int(f.get("max")),
+                    values.collect(),
+                    default,
+                ))
             })
             .collect::<Vec<_>>();
         if !defs.is_empty() {
@@ -350,8 +381,16 @@ fn entry_states(entries: &[(String, String)]) -> StateDefs {
 
 /// A captured state value (today's entity state over its def's defaults: the facts' `state`) as the entry's field of
 /// that meaning: the same name; a burning or running bool by either name (`on`, `lit`); a lamp's `level` from `on`
-/// (on is the entry's top level, off 0). None when the capture says nothing of it.
-fn captured(state: &Json, name: &str, ty: &str, max: Option<i64>) -> Option<Value> {
+/// (on is the entry's top level, off 0); an enum's value when the entry lists it, as a name in the kind's namespace `ns`
+/// (`eden:second`), as a form's `set` stores it. None when the capture says nothing of it, or nothing the entry lists.
+fn captured(
+    state: &Json,
+    name: &str,
+    ty: &str,
+    max: Option<i64>,
+    values: &[String],
+    ns: &str,
+) -> Option<Value> {
     const POWER: [&str; 4] = ["on", "lit", "playing", "running"];
     let same = state.get(name);
     let power = || POWER.iter().find_map(|k| state.get(k).and_then(Json::bool));
@@ -365,8 +404,17 @@ fn captured(state: &Json, name: &str, ty: &str, max: Option<i64>) -> Option<Valu
             None if name == "level" => power().map(|on| i(if on { max.unwrap_or(1) } else { 0 })),
             None => None,
         },
+        "enum" => same
+            .and_then(Json::str)
+            .filter(|v| values.iter().any(|x| x == v))
+            .and_then(|v| enum_value(ns, v)),
         _ => None,
     }
+}
+
+/// An enum field's value `v` as the log holds it: a name in the kind's namespace `ns` (`eden:second`).
+fn enum_value(ns: &str, v: &str) -> Option<Value> {
+    Name::new(&format!("{ns}:{v}")).map(Value::Text)
 }
 
 /// Each entry's points (`points.*.at_mm`, its thing's frame), keyed by the kind the entry is for.
@@ -934,9 +982,212 @@ fn without_bodies(all: &[Json]) -> R<Residents> {
 /// link type, or slots naming the kinds they admit: a rack bay, a beam, a frame stand) takes its slots from its entry,
 /// numbered and admitting as the entry says, beside any slot only its things have. Every other kind is the facts'.
 /// Those kinds' names (their hashes) follow their entries, so a world seeded with such entries before is seeded again.
+/// The facts with each thing's floors, stairs and ladders as its kind's entry declares them (racks T9, T6:
+/// `geometry.floors`, `geometry.stairs`, `geometry.ladders`, [`replica::kinds::ways`]), written as a building's own
+/// are in the facts (`floors`, `stairs`), so the import makes them exactly as it makes those: a floor node per level, a
+/// stair or ladder row from level 0 (the ground's) to the level of the floor at its top, or to a level of its own with
+/// no floor (a flight's top then lands on the floor it meets at its height). A thing whose facts give its own floors
+/// or stairs keeps them. None when no entry declares any.
+fn with_declared_ways(text: &str, entries: &[(String, String)]) -> R<Option<String>> {
+    use replica::rules::json::{Value as J, parse};
+    let by_kind = declared_ways(entries)?;
+    if by_kind.is_empty() {
+        return Ok(None);
+    }
+    let mut f = parse(text)?;
+    let names: BTreeMap<String, String> = f
+        .get("kinds")
+        .and_then(J::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|k| {
+            Some((
+                k.get("ref")?.str()?.to_owned(),
+                plain(k.get("name")?.str()?).to_owned(),
+            ))
+        })
+        .collect();
+    let J::Obj(top) = &mut f else {
+        return Err("the facts are not an object".into());
+    };
+    let mut changed = false;
+    for (k, v) in top.iter_mut() {
+        let (true, J::Arr(things)) = (k == "things", v) else {
+            continue;
+        };
+        for t in things.iter_mut() {
+            let Some((w, half)) = t
+                .get("ref")
+                .and_then(J::str)
+                .and_then(|r| names.get(r))
+                .and_then(|k| by_kind.get(k))
+            else {
+                continue;
+            };
+            if t.get("floors").is_some() || t.get("stairs").is_some() {
+                continue;
+            }
+            let id = t.get("id").and_then(J::str).unwrap_or("thing").to_owned();
+            let (floors, stairs) = way_rows(w, *half, &id);
+            let J::Obj(o) = t else { continue };
+            if !floors.is_empty() {
+                o.push(("floors".to_owned(), J::Arr(floors)));
+            }
+            if !stairs.is_empty() {
+                o.push(("stairs".to_owned(), J::Arr(stairs)));
+            }
+            changed = true;
+        }
+    }
+    Ok(changed.then(|| f.to_json()))
+}
+
+/// The ways each entry declares (`geometry.floors`, `stairs`, `ladders`, [`replica::kinds::ways`]), by plain kind
+/// name, with half its depth (a ladder's face is that far from its middle). Entries that declare none are left out.
+pub fn declared_ways(
+    entries: &[(String, String)],
+) -> R<BTreeMap<String, (replica::kinds::ways::Ways, i64)>> {
+    let mut by_kind = BTreeMap::new();
+    for (_, e) in entries {
+        let Ok(v) = replica::rules::json::parse(e) else {
+            continue;
+        };
+        if let Some((kind, w, half)) = entry_ways(&v)? {
+            by_kind.insert(kind, (w, half));
+        }
+    }
+    Ok(by_kind)
+}
+
+/// One entry's declared ways ([`declared_ways`]): its plain kind name, its ways and half its depth; none when it
+/// declares none.
+pub fn entry_ways(
+    v: &replica::rules::json::Value,
+) -> R<Option<(String, replica::kinds::ways::Ways, i64)>> {
+    use replica::rules::json::Value as J;
+    let w = replica::kinds::ways::Ways::read(v).map_err(|w| format!("an entry's ways: {w}"))?;
+    let (Some(kind), false) = (v.get("kind").and_then(J::str), w.is_empty()) else {
+        return Ok(None);
+    };
+    let depth = v
+        .get("geometry")
+        .and_then(|g| g.get("bounds_mm"))
+        .and_then(J::arr)
+        .and_then(|b| match b.get(2) {
+            Some(J::Int(d)) => i64::try_from(*d).ok(),
+            _ => None,
+        })
+        .unwrap_or(0);
+    Ok(Some((plain(kind).to_owned(), w, depth / 2)))
+}
+
+/// A thing's `floors` and `stairs` rows, as the facts keep a building's, from its kind's ways `w` (`half`: half its
+/// depth; `id` names its rows): a floor row per declared floor, level 1 up; a stair or ladder row from level 0 (the
+/// ground's) to the level of the floor at its top nearest it, or to a level of its own past the floors.
+pub fn way_rows(
+    w: &replica::kinds::ways::Ways,
+    half: i64,
+    id: &str,
+) -> (
+    Vec<replica::rules::json::Value>,
+    Vec<replica::rules::json::Value>,
+) {
+    use replica::rules::json::Value as J;
+    let n = |v: i64| J::Int(i128::from(v));
+    let pt = |p: [i64; 2]| J::Arr(vec![n(p[0]), n(p[1])]);
+    let mut floors = Vec::new();
+    for (k, fl) in w.floors.iter().enumerate() {
+        let [hx, hz] = [fl.size[0] / 2, fl.size[1] / 2];
+        let [x, z] = fl.at;
+        let ring = [
+            [x - hx, z - hz],
+            [x + hx, z - hz],
+            [x + hx, z + hz],
+            [x - hx, z + hz],
+        ];
+        let mut row = vec![
+            ("level".to_owned(), n(k as i64 + 1)),
+            ("y".to_owned(), n(fl.top)),
+            (
+                "polygon".to_owned(),
+                J::Arr(ring.into_iter().map(pt).collect()),
+            ),
+        ];
+        if fl.while_joined {
+            row.push(("while_joined".to_owned(), J::Bool(true)));
+        }
+        floors.push(J::Obj(row));
+    }
+    // A row's top level: the floor at its height nearest its top (a ladder's own face's), else one of its own past
+    // the floors.
+    let mut next = w.floors.len() as i64 + 1;
+    let mut level_at = |y: i64, p: [i64; 2]| {
+        let far = |f: &replica::kinds::ways::Floor| {
+            let d = |a: i64, c: i64, h: i64| (a - c).abs().saturating_sub(h);
+            d(p[0], f.at[0], f.size[0] / 2).max(d(p[1], f.at[1], f.size[1] / 2))
+        };
+        match (0..w.floors.len())
+            .filter(|k| w.floors[*k].top == y)
+            .min_by_key(|k| far(&w.floors[*k]))
+        {
+            Some(k) => k as i64 + 1,
+            None => {
+                next += 1;
+                next - 1
+            }
+        }
+    };
+    let mut stairs = Vec::new();
+    let mut row = |kind: &str, path: &[[i64; 2]], bottom: i64, top: i64, width: i64, to: i64| {
+        let k = stairs.len();
+        stairs.push(J::Obj(vec![
+            ("id".to_owned(), J::s(&format!("{id}-{kind}-{k}"))),
+            ("kind".to_owned(), J::s(kind)),
+            ("from".to_owned(), n(0)),
+            ("to".to_owned(), n(to)),
+            (
+                "path".to_owned(),
+                J::Arr(path.iter().copied().map(pt).collect()),
+            ),
+            ("width".to_owned(), n(width)),
+            ("y0".to_owned(), n(bottom)),
+            ("y1".to_owned(), n(top)),
+        ]));
+    };
+    for s in &w.stairs {
+        let to = level_at(s.top, s.to);
+        row("stairs", &[s.from, s.to], s.bottom, s.top, s.width, to);
+    }
+    // A ladder up a face is its rungs (N14): its row gives its foot twice, so the world climbs it straight up there
+    // (`sim::links`), not along a slope from the foot to the face.
+    for l in &w.ladders {
+        let path = l.path(half);
+        let to = level_at(l.top, path[1]);
+        row(
+            "ladder",
+            &[path[0], path[0], path[1]],
+            l.bottom,
+            l.top,
+            l.width,
+            to,
+        );
+    }
+    (floors, stairs)
+}
+
 pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     let joining = joining_slots(entries);
     let states = entry_states(entries);
+    let declared = with_declared_ways(text, entries)?;
+    let text = declared.as_deref().unwrap_or(text);
+    // A kind that declares ways holds floors, seeded or not: a creator's place of one brings them (`placed::way_ops`).
+    let with_ways = declared_ways(entries)?;
+    // E107: the kinds whose entry says the ground under their slots stays open (`geometry.under`), by plain name.
+    let open_under: BTreeSet<String> = (entries.iter())
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .filter(replica::kinds::defined::under_open)
+        .filter_map(|e| Some(plain(e.get("kind")?.str()?).to_owned()))
+        .collect();
     let f = json::parse(text)?;
     if s(&f, "format")? != "souls/import-eden/1" {
         return Err("not a souls/import-eden/1 file".into());
@@ -1013,7 +1264,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             .collect::<Vec<_>>()
             .join(", ");
         let mut children = vec!["thing".to_owned()];
-        if has_floors.contains(r) {
+        if has_floors.contains(r) || with_ways.contains_key(plain(s(k, "name")?)) {
             children.push(FLOOR.to_owned());
         }
         children.extend(own.map(|(_, c)| c.clone()).unwrap_or_default());
@@ -1191,10 +1442,19 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             fields.insert(F_PARAMS, Value::Bytes(p.as_bytes().to_vec()));
         }
         // #4784: the world starts as today's page drew it (a lamp captured on is on, a fire burning is lit): each state
-        // field its entry has, from the captured state, where it says something of it
-        if let (Some(st), Some(defs)) = (t.get("state"), states.get(entry_name(&kind, &fields))) {
-            for (name, n, ty, max) in defs {
-                if let Some(v) = captured(st, name, ty, *max) {
+        // field its entry has, from the captured state, where it says something of it; an enum field it does not give
+        // starts at the entry's default (P4b), so a game's turn is held from the first move
+        if let Some((entry, defs)) = states.get_key_value(entry_name(&kind, &fields)) {
+            let ns = entry.split_once(':').map_or("souls", |(ns, _)| ns);
+            for (name, n, ty, max, values, default) in defs {
+                let given = t
+                    .get("state")
+                    .and_then(|st| captured(st, name, ty, *max, values, ns));
+                let v = given.or_else(|| match (ty.as_str(), default) {
+                    ("enum", Some(d)) => enum_value(ns, d),
+                    _ => None,
+                });
+                if let Some(v) = v {
                     fields.entry(*n).or_insert(v);
                 }
             }
@@ -1278,6 +1538,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 .collect::<R<_>>()?;
             fields.insert(F_SLOTS, Value::Array(rows));
         }
+        if open_under.contains(entry_name(&kind, &fields)) {
+            fields.insert(replica::kinds::defined::F_UNDER_OPEN, Value::Uint(1));
+        }
         let mut pose = pose4(need(t, "pose")?)?;
         if let (Some(n), Some(p)) = (slot, t.get("parent").and_then(Json::str))
             && let Some(at) = slot_at.get(&(p, n as i64))
@@ -1285,6 +1548,11 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             (0..3).for_each(|k| pose[k] -= at[k]);
         }
         let node = b.add(id, parent, slot, &kind, pose, fields)?;
+        if t.get("lying").and_then(Json::bool) == Some(true)
+            && let Some(sp) = b.specs.last_mut()
+        {
+            sp.lying = true;
+        }
 
         // Floors: one node per level its rooms, floors or stairs name, at the thing's origin.
         let mut levels: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
@@ -1312,6 +1580,18 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             ff.insert(F_LEVEL, i(lv));
             if !surfaces.is_empty() {
                 ff.insert(F_SURFACES, Value::Array(surfaces));
+            }
+            // A standing place (racks T6): ground only while a part joined to the thing sits at its height.
+            if need(t, "floors")
+                .map(Json::arr)
+                .unwrap_or(&[])
+                .iter()
+                .any(|fl| {
+                    int(fl, "level").ok() == Some(lv)
+                        && matches!(fl.get("while_joined"), Some(Json::Bool(true)))
+                })
+            {
+                ff.insert(F_WHILE_JOINED, Value::Uint(1));
             }
             b.add(
                 &format!("{id}/floor-{lv}"),
@@ -1611,7 +1891,10 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                     slot: sp.slot,
                 },
                 position: Vec3::new(um(x)?, um(y)?, um(z)?),
-                orientation: Quat::from_yaw_mdeg(yaw).map_err(|e| format!("{e:?}"))?,
+                orientation: match Quat::from_yaw_mdeg(yaw).map_err(|e| format!("{e:?}"))? {
+                    q if sp.lying => q.then(lie()?).map_err(|e| format!("{e:?}"))?,
+                    q => q,
+                },
                 support: match sp.slot {
                     Some(_) => Support::Slot,
                     None => Support::Surface {
@@ -2485,7 +2768,7 @@ mod captured_state {
             let j = json::parse(capture).unwrap();
             st[kind]
                 .iter()
-                .map(|(n, f, t, max)| (*f, captured(&j, n, t, *max)))
+                .map(|(n, f, t, max, values, _)| (*f, captured(&j, n, t, *max, values, "eden")))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -2507,6 +2790,43 @@ mod captured_state {
         assert_eq!(
             seed("eden:floor_lamp", r#"{"broken":false}"#),
             vec![(28, None)]
+        );
+    }
+
+    /// P4b: an enum field's captured value is kept as a name in the kind's namespace, as a form's `set` writes it, when
+    /// the entry lists it; any other value says nothing (the default is seeded at the placing, `load_with`).
+    #[test]
+    fn an_enum_capture_is_kept_as_a_name_when_the_entry_lists_it() {
+        let entries = [(
+            "x".to_owned(),
+            r#"{"kind":"eden:board","state":{"remaining":{"n":28,"type":"int"},"turn":{"n":29,"type":"enum","values":["first","second"],"default":"first"}}}"#.to_owned(),
+        )];
+        let st = entry_states(&entries);
+        let turn = st["eden:board"].iter().find(|d| d.0 == "turn").unwrap();
+        assert_eq!(
+            (turn.1, turn.4.clone(), turn.5.clone()),
+            (
+                29,
+                vec!["first".to_owned(), "second".to_owned()],
+                Some("first".to_owned())
+            )
+        );
+        let seed = |capture: &str| {
+            let j = json::parse(capture).unwrap();
+            st["eden:board"]
+                .iter()
+                .map(|(n, f, t, max, values, _)| (*f, captured(&j, n, t, *max, values, "eden")))
+                .collect::<Vec<_>>()
+        };
+        let second = Value::Text(Name::new("eden:second").unwrap());
+        assert_eq!(
+            seed(r#"{"remaining":7,"turn":"second"}"#),
+            vec![(28, Some(i(7))), (29, Some(second))]
+        );
+        assert_eq!(
+            seed(r#"{"remaining":7,"turn":"third"}"#),
+            vec![(28, Some(i(7))), (29, None)],
+            "a value the entry does not list is dropped"
         );
     }
 }

@@ -1,3 +1,4 @@
+import {entityId} from './entity-id.ts';
 // 0.133 V1: kinds that exist only in the new format, drawn on the old page by its own kind layer. A creator's kind is a
 // `souls:kind` node of the v2 world (replica::kinds::defined): its full name `ns:name@<hash>` (field 1) and its
 // canonical `souls-entry/1` record (field 2), which the stream reader hands on as `defines` and `entry`. This module
@@ -21,8 +22,8 @@ import { drawnState, placedOf, thingState, tintState, turnOf, type LayerLike, ty
 import { layerDraws } from './layer-draws.ts';
 import { placedDef, shapeOf } from './source/stream-scene.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
-import { entityId, setHeldKindResolver } from './held-kind.ts';
-export { entityId, heldKindOf } from './held-kind.ts';
+import { setHeldKindResolver } from './held-kind.ts';
+export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
@@ -144,8 +145,7 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
 
-/** The old page's entity id for a v2 node (`[eh]_` and 4 to 12 of [a-z0-9]): the node's own id when it is one already
- *  (an imported thing), else one made from it. */
+export {entityId} from './entity-id.ts';
 
 type Drawn = NonNullable<ReturnType<typeof kindDef>> & { appearance?: {ref:string;hash:string;origins:readonly string[]} };
 const same = (a: Uint8Array | undefined, b: Uint8Array) => a === b || (!!a && a.length === b.length && a.every((x, i) => x === b[i]));
@@ -245,7 +245,7 @@ export class CreatorKinds {
 
   /** An exact recorded revision, using the same loaded definition and state conversion as scenery. */
   held(entry: import('../../../../mars/viewer/app/engine-view/held-entry.ts').HeldEntry) {
-    if (!entry.kind.includes('@')) return null;
+    if (!entry.kind.includes('@') || ![...this.definers.values()].includes(entry.kind)) return null;
     const d = this.defs.get(entry.kind) ?? this.shapes.get(entry.kind);
     if (!d || d.def.ref.endsWith('-box@1')) return null;
     if (d.appearance) {

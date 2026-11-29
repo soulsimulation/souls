@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Memory bounds per world (24 Nov incident: one souls.slice cap of 3 GB, a fourth world started, and the slice's OOM
-# killer ended Eden). Puts the repo's souls.slice (MemoryMax 18G, MemoryLow 2G) and each listed world's limits.conf
+# killer ended Eden). Puts the repo's souls.slice (MemoryMax 24G, MemoryLow 2G) and each listed world's limits.conf
 # (world-limits.json through world-limits.mjs: Eden MemoryMax 4G, MemoryLow 2G) on this machine and applies them live.
-# It restarts and stops nothing: daemon-reload, then `systemctl set-property --runtime` on the slice and the listed
-# worlds. Every other world keeps worldd@'s MemoryMax=2G. MemoryHigh stays infinity (below MemoryMax with no swap it
-# holds a leaking world slow instead of restarting it: v2/docs/runbook/world-restarting.md). It touches only
+# It restarts and stops nothing: `systemctl set-property --runtime` on the slice and the listed worlds, then
+# daemon-reload. The live values come first so that they also replace any older runtime set-property file under
+# /run/systemd/system.control, which outranks the unit file: on 29 Nov a stale 14G one there would have become the
+# slice's cap at the reload, under what the worlds held. Every other world keeps worldd@'s MemoryMax=2G. MemoryHigh
+# stays infinity (below MemoryMax with no swap it holds a leaking world slow instead of restarting it:
+# v2/docs/runbook/world-restarting.md). It touches only
 # souls.slice, worldd@ drop-ins and their set-property files. Run from a repo checkout on the machine, as root:
 #
 #   bash memory-bounds.sh plan           prints what apply would change, changes nothing
@@ -40,11 +43,16 @@ fits() {
 case ${1:-plan} in
   plan)
     diff -q "$HERE/units/souls.slice" "$UNITS/souls.slice" > /dev/null 2>&1 || echo "would install $UNITS/souls.slice"
+    for u in souls.slice $(worlds | awk '{ print $1 }'); do
+      for f in "$RUNCTL/$u.d"/50-Memory*.conf; do
+        [ ! -e "$f" ] || echo "would back up $f (a runtime set-property file) and replace it by setting live first"
+      done
+    done
+    echo "would set live: souls.slice ${SLICE_PROPS[*]}"
+    worlds | sed 's/^/would set live: /'
     for f in "$CONTROL"/*.conf; do [ ! -e "$f" ] || echo "would move aside $f (a set-property file; it overrides the unit file)"; done
     node "$HERE/world-limits.mjs" plan --config "$CONFIG" | sed 's/^/would /'
     echo "would systemctl daemon-reload"
-    echo "would set live: souls.slice ${SLICE_PROPS[*]}"
-    worlds | sed 's/^/would set live: /'
     ;;
   apply)
     [ "$(id -u)" = 0 ] || die "apply runs as root"
@@ -61,10 +69,9 @@ case ${1:-plan} in
     for d in "$UNITS"/worldd@*.service.d; do [ ! -e "$d/limits.conf" ] || cp -a --parents "$d/limits.conf" "$B/"; done
     node "$HERE/world-limits.mjs" plan --config "$CONFIG" | awk '$1 == "file" && !seen[$2]++ { print $2 }' |
       while read -r f; do [ -e "$f" ] || echo "$f"; done > "$B/added"
-    install -m 644 "$HERE/units/souls.slice" "$UNITS/souls.slice"
-    rm -f "$CONTROL"/*.conf
-    node "$HERE/world-limits.mjs" apply --config "$CONFIG"
-    systemctl daemon-reload
+    # The runtime files, for the record only: undo drops them, so the restored /etc files decide again.
+    for d in "$RUNCTL"/souls.slice.d "$RUNCTL"/worldd@*.service.d; do [ ! -d "$d" ] || cp -a --parents "$d" "$B/"; done
+    # Live first: this also rewrites the runtime files, so the reload below can never bring back an older value.
     systemctl set-property --runtime souls.slice "${SLICE_PROPS[@]}"
     echo "live: souls.slice ${SLICE_PROPS[*]}"
     while read -r unit props; do
@@ -72,6 +79,10 @@ case ${1:-plan} in
       systemctl set-property --runtime "$unit" $props
       echo "live: $unit $props"
     done < <(worlds)
+    install -m 644 "$HERE/units/souls.slice" "$UNITS/souls.slice"
+    rm -f "$CONTROL"/*.conf
+    node "$HERE/world-limits.mjs" apply --config "$CONFIG"
+    systemctl daemon-reload
     echo "backup: $B"
     echo "undo:   bash $HERE/memory-bounds.sh undo $B"
     ;;

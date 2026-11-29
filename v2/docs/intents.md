@@ -111,6 +111,33 @@ The client splits a pinned name there, preserving its exact revision while keepi
 edit does below. Roles remain names. Ordinary short activity-kind names remain accepted. The client validates its
 completed intent with the same form decoder as the gateway before sending it.
 
+An `activity:join` names a place in parameter 1 (#5372): a role, by its name (`mars:front`), or `souls:any` (also
+when parameter 1 is absent), the first role in the kind's order with a place free. A role has as many places as its entry link's `most` (one without), counted among the activity's members, and
+the kind's `most` caps them all. An activity is open while it has a free place: proposed and not past its expiry (the
+kind's `proposal_lasts`, unchanged), or started, when the joiner's role claims are taken at once; a crew's activity is
+not joined while its load is lifted (`carry-lifted`). A join at a full role is refused `role-taken` naming who holds
+it and the free places (`free: mars:back, mars:side (4)`), one at a full activity `activity-full`. A joiner stands within its
+role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
+refused `together.too-far`; one resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
+the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
+
+While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
+whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done
+(a lift, a take, a put, a set-down, a goal, a walk while the crew walks) is answered `souls:already-done`. `carry:goal`
+(target the crew; 1 the bay, 2 the slot's number), from the crew's first member only, sets the crew node's field 148 to
+`[bay, slot]`, refused for a filled slot or one that does not admit the load, and `[]` once a part is seated there or
+the load is set down. Its parameter 3 names the crew's load while the crew holds none and was opened on none (#5412):
+written in the same entry to field 149, `[load]`, and set to `[]` with the goal or once the crew holds anything;
+refused `goal.load-unknown` for a thing not in the world and `goal.load-not-the-crews` when the crew holds or was
+opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
+none known, only a filled slot is refused.
+
+A crew says `souls:activity-ready`, `{1: crew, 2: load, 3: the step}`, to its members wherever they stand, once its
+load's next step passes that step's own checks as its members stand (#5412): `part:take` for a part, judged by the
+take's checks, and `carry:lift` for any other load, judged by the lift's. It says it again only after it has stopped
+being ready. A crew that is not started, knows no load, or holds its load already never says it, nor one whose part is
+seated in a bay (its unseat is judged by the structure rule at its commit).
+
 ## Versions and the checker
 
 12. **The first frame each way never changes:** `{1: protocol version, 2: build hash}`, and, from a world that cannot

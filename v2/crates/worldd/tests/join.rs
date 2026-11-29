@@ -474,7 +474,7 @@ fn serve_at(
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
@@ -1056,7 +1056,7 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let store = Mem::with(Vec::new());
@@ -1204,8 +1204,11 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// the whole difference.
 /// With #4974's tick, #5034's walk-end field 7 and the whole-mm words, as merged: 904 records, 2,331 motion samples,
 /// and a hash of their own (farm run of the merge); each alone writes its own pin above.
+/// Re-pinned by #5068 (#5385): the world writes what its default body is made of on its root at its first tick, one
+/// more record of its own (905 records, the same 2,331 motion samples; two farm runs write this pin). Main without that
+/// write writes the previous pin (58835756...), so the one record is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "58835756d480a3c5dd40069b08ba744f09551cede721ab5195496785557ab487";
+    "9eb9798f8d8e50ad359a8c9afb738631353aefbc305c8fec8ebbdf6aecae72e4";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]
@@ -1333,3 +1336,7 @@ fn g2_a_souls_own_look_writes_field_33_once_and_is_refused_by_name_otherwise() {
 
 #[path = "join/base_forms.rs"]
 mod base_forms;
+
+/// E106 (#5420): a member in a seat or a standing slot counts as on its floor for a join.
+#[path = "join/in_slot.rs"]
+mod in_slot;

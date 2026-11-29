@@ -104,6 +104,14 @@ const RESERVED: &[Reserved] = &[
     r(101, "F_ALIASES (#3904)", On::Place),
     r(102, "import_eden::F_DEF_BODIES", On::Thing),
     r(103, "import_eden::F_GROUND_PALETTE", On::Thing),
+    // Racks T6: a floor that is ground only while a part joined to its thing sits at its height.
+    r(104, "import_eden::F_WHILE_JOINED", On::Thing),
+    // E107: a thing whose kind's entry says `geometry.under: "open"`, given no box under its slots.
+    r(
+        crate::kinds::defined::F_UNDER_OPEN,
+        "kinds::defined::F_UNDER_OPEN",
+        On::Thing,
+    ),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),
@@ -111,6 +119,14 @@ const RESERVED: &[Reserved] = &[
     r(144, "who_may::F_ACCESS (#3913)", On::Thing),
     // 0.134 R4: a creator's tint on a thing or one of its parts (`souls-god recolor`).
     r(crate::tint::F_TINT, "tint::F_TINT", On::Thing),
+    // #5068: what the world's default body is made of, on the world's root, written by the world alone. Kept on
+    // things too, so no kind's state takes the number: an edit that names it on any node (a set, rows, a placed
+    // thing's first fields, a link's row) is refused.
+    r(
+        crate::bodies::F_DEFAULT_FAMILY,
+        "bodies::F_DEFAULT_FAMILY",
+        On::Thing,
+    ),
 ];
 
 /// Every engine-reserved node field number above the import's, in the order listed.

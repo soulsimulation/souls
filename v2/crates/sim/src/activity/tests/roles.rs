@@ -297,7 +297,16 @@ fn b10_a_role_held_on_the_thing_is_not_taken_by_a_second_soul_three_ways() {
         let ask = w.ask(3, 4_000);
         let r = w
             .acts
-            .join(&mut w.tree, &mut w.mint, ask, b3, proposal, &n(role), 1)
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                b3,
+                proposal,
+                &n(role),
+                1,
+            )
             .expect_err("held");
         assert_eq!(r.name, "role-taken", "{role}");
     }
@@ -374,7 +383,16 @@ fn b10_an_expired_proposal_ends_with_its_links_with_or_without_a_restart() {
             .expect("proposed");
         let ask = w.ask(0, 1_000);
         w.acts
-            .join(&mut w.tree, &mut w.mint, ask, b0, p, &n("test:first"), 1)
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                b0,
+                p,
+                &n("test:first"),
+                1,
+            )
             .expect("joined");
         assert_eq!(linked(&w, board, "test:first"), BTreeSet::from([b0]));
         if restart {
@@ -493,6 +511,63 @@ fn b10_a_refused_join_of_a_started_game_claims_nothing() {
         .accept(2, offer, 2_500)
         .expect_err("the second side is held");
     assert_eq!(r.name, "role-taken");
+    assert!(w.free(b2), "nothing was claimed on the refused body");
+    assert!(!w.held(b2));
+}
+
+/// [`b10_a_refused_join_of_a_started_game_claims_nothing`] through a join (#5372): a started game is open while it
+/// has a place free; with both sides held, a join at a side is refused `role-taken`, one at `any` `activity-full`, and
+/// neither claims anything.
+#[test]
+fn b10_a_refused_join_through_join_of_a_started_game_claims_nothing() {
+    let mut w = world(3, 0xba);
+    let b2 = w.bodies[2];
+    let board = board(&mut w);
+    w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").most = 3;
+    let ask = w.ask(0, 1_000);
+    let game = w
+        .acts
+        .propose(&mut w.tree, &mut w.mint, ask, &n(PAIR), board)
+        .expect("proposed");
+    for (who, role) in [(0, "test:first"), (1, "test:second")] {
+        let (ask, body) = (w.ask(who, 1_500), w.bodies[who]);
+        w.acts
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                game,
+                &n(role),
+                1,
+            )
+            .expect("joined");
+    }
+    let ask = w.ask(0, 2_000);
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, game)
+        .expect("started");
+    for (place, refused) in [
+        ("test:second", "role-taken"),
+        ("souls:any", "activity-full"),
+    ] {
+        let ask = w.ask(2, 2_500);
+        let r = w
+            .acts
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                b2,
+                game,
+                &n(place),
+                1,
+            )
+            .expect_err("both sides are held");
+        assert_eq!(r.name, refused, "{place}: {}", r.detail);
+    }
     assert!(w.free(b2), "nothing was claimed on the refused body");
     assert!(!w.held(b2));
 }

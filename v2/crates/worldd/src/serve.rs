@@ -178,9 +178,54 @@ static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::n
 fn stamp(stage: &str) {
     if let Some(t) = STARTED.get() {
         println!("start-up: {stage} at {} ms", t.elapsed().as_millis());
+        #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
+        crate::heap::stage(stage);
         crate::progress();
     }
 }
+/// M2 (#5482): how long after a world first listens it gives its start-up memory back.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const GIVE_BACK_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// M2 (#5482): a world gives back, once, the memory its start-up freed. glibc keeps memory a thread frees in that
+/// thread's arena; a world's start frees about half of what it allocated, and an idle world held it for ever (farm box,
+/// Eden content: 517-526 MB in use, 1,044-1,227 MB held). One `malloc_trim(0)` on its own thread, a little after the
+/// world serves, returns those free pages to the system. It changes no world state and never runs on the clock's
+/// thread, but while it walks an arena the clock's allocations in that arena wait for it, once: 36-48 ms on an idle
+/// Eden on the farm box, longer for a bigger heap, which the clock's catch-up pays back. It says what the world held
+/// before and after. Linux with glibc only; elsewhere it does nothing.
+fn give_back_start_up_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Err(e) = std::thread::Builder::new()
+        .name("give-back".into())
+        .spawn(|| {
+            fn anon_kb() -> u64 {
+                std::fs::read_to_string("/proc/self/status")
+                    .ok()
+                    .and_then(|s| {
+                        s.lines()
+                            .find_map(|l| l.strip_prefix("RssAnon:"))
+                            .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+                    })
+                    .unwrap_or(0)
+            }
+            std::thread::sleep(GIVE_BACK_AFTER);
+            let before = anon_kb();
+            let t = std::time::Instant::now();
+            // SAFETY: malloc_trim takes glibc's own arena locks and only returns free pages; it reads no Rust state.
+            unsafe { libc::malloc_trim(0) };
+            println!(
+                "memory: start-up memory given back: anonymous {} MB before, {} MB after, in {} ms",
+                before / 1024,
+                anon_kb() / 1024,
+                t.elapsed().as_millis()
+            );
+        })
+    {
+        eprintln!("memory: start-up memory not given back: no thread: {e}");
+    }
+}
+
 /// O10 (#2806): the room a start needs on its world's disk beyond a checkpoint (the largest one's size): the files it
 /// writes before it listens and the log's first ticks.
 const START_ROOM: u64 = 4 << 20;
@@ -462,6 +507,8 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 /// by `serve` from the world as its log leaves it, once (#3672).
 pub(crate) struct Built {
     header: replica::effects::Header,
+    /// The import encoded as the log's first part: only `seed` writes it (and tests read it), so a build `serve`
+    /// starts from leaves it empty (M16, #5515): 16.8 MB of an Eden-content world, held for the world's life unread.
     part: Vec<u8>,
     ground: Id,
     root: Id,
@@ -942,21 +989,24 @@ fn thing_slots(
 }
 
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
-    build_stocked(facts, entries, None)
+    build_stocked(facts, entries, None, true)
 }
 
 /// [`build`] with the world's stock (#4837, `worldd::stock`): its containers' piles worked out from the facts, and
-/// each placed copy of a yielded kind given its row's fields in the import.
+/// each placed copy of a yielded kind given its row's fields in the import. `part`: the import encoded as
+/// [`Built::part`] (`seed`'s first record), or left empty (`serve`, which never reads it).
 fn build_stocked(
     facts: &str,
     entries: &[(String, Json)],
     stock: Option<&worldd::stock::Data>,
+    part: bool,
 ) -> R<Built> {
     build_from(
         COURSES_CACHE.get().map(PathBuf::as_path),
         facts,
         entries,
         stock,
+        part,
     )
 }
 
@@ -966,7 +1016,7 @@ pub(crate) fn build_with(
     facts: &str,
     entries: &[(String, Json)],
 ) -> R<Built> {
-    build_from(cache, facts, entries, None)
+    build_from(cache, facts, entries, None, true)
 }
 
 fn build_from(
@@ -974,6 +1024,7 @@ fn build_from(
     facts: &str,
     entries: &[(String, Json)],
     stock: Option<&worldd::stock::Data>,
+    part: bool,
 ) -> R<Built> {
     let (prepared, kept) = courses_cached(cache, facts, entries)?;
     stamp("facts: courses");
@@ -1095,17 +1146,20 @@ fn build_from(
         _ => return Err("the facts have no world or no ground".into()),
     };
     let header = import_eden::header(root, &im.rules)?;
-    let part = encode(&Value::Map(
-        [
-            (1, Value::Bytes(header.hash().to_bytes())),
-            (
-                2,
-                Value::Array(im.effects.iter().map(Effect::to_value).collect()),
-            ),
-        ]
-        .into(),
-    ))
-    .map_err(|e| e.to_string())?;
+    let part = match part {
+        true => encode(&Value::Map(
+            [
+                (1, Value::Bytes(header.hash().to_bytes())),
+                (
+                    2,
+                    Value::Array(im.effects.iter().map(Effect::to_value).collect()),
+                ),
+            ]
+            .into(),
+        ))
+        .map_err(|e| e.to_string())?,
+        false => Vec::new(),
+    };
     let rules = im.rules;
     Ok(Built {
         header,
@@ -1713,7 +1767,7 @@ fn seed_in(args: &[String]) -> R<String> {
     let stock = arg(args, "--stock")
         .map(|p| worldd::stock::Data::load(Path::new(p)))
         .transpose()?;
-    let built = build_stocked(&text, &found, stock.as_ref())?;
+    let built = build_stocked(&text, &found, stock.as_ref(), true)?;
     // The place Souls arrive at (`--arrival`), checked against the facts now: a seed never names one they lack.
     let arrival_field = match arg(args, "--arrival") {
         Some(place) => {
@@ -3724,17 +3778,15 @@ fn serve(args: &[String]) -> R<()> {
     }
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
-    // S5: a world's newest checkpoint is read while its facts are built (a fork reads its own below), once for the
-    // towns and the stream and once for the engine, which takes its own copy.
-    let read_newest = || {
+    // S5: a world's newest checkpoint is read while its facts are built, once (#5513): the engine takes what is read,
+    // and the towns and the stream a frozen copy of its tree, which shares the nodes' fields with it.
+    let restoring = {
         let d = dir.join("checkpoints");
         std::thread::spawn(move || match d.is_dir() {
             true => answers::restore(&d),
             false => Ok(None),
         })
     };
-    let restoring = (meta.get("fork") != Some(&Json::Bool(true))).then(read_newest);
-    let engine_restoring = Some(read_newest());
     // The world's stock (#4837): one that does not read is said, and the world serves with none.
     let stock = worldd::stock::Data::read(&dir).unwrap_or_else(|e| {
         eprintln!("worldd: stock not read ({e}); a take carries nothing");
@@ -3744,6 +3796,7 @@ fn serve(args: &[String]) -> R<()> {
         &std::fs::read_to_string(&facts).map_err(io(&facts))?,
         &kinds,
         stock.as_ref(),
+        false,
     )?;
     if stock.is_some() {
         println!(
@@ -3802,20 +3855,27 @@ fn serve(args: &[String]) -> R<()> {
     // The newest checkpoint first, so the log is read from its place (K4b): only the records after it are read and
     // held, so a restart's read follows the log since the last checkpoint, never the world's age (#2803). A fork's
     // checkpoint is its authoritative base; any other world's is the one the engine resumes from.
-    let fork_restored = match &stored_header {
-        Some(_) => Some(
-            answers::restore(&dir.join("checkpoints"))
-                .map_err(refusal)?
-                .ok_or("served-fork-checkpoint-missing")?,
-        ),
-        None => None,
+    let engine_restored = restoring
+        .join()
+        .map_err(|_| "checkpoint-restore-panicked")?
+        .map_err(refusal)?;
+    let copy = |r: &sim::checkpoint::Restored| sim::checkpoint::Restored {
+        tree: r.tree.frozen(),
+        root: r.root.clone(),
+        rejected: Vec::new(),
+        blobs: Default::default(),
     };
-    let newest = match restoring {
-        Some(r) => r
-            .join()
-            .map_err(|_| "checkpoint-restore-panicked")?
-            .map_err(refusal)?,
-        None => None,
+    let (fork_restored, newest) = match &stored_header {
+        Some(_) => (
+            Some(
+                engine_restored
+                    .as_ref()
+                    .map(copy)
+                    .ok_or("served-fork-checkpoint-missing")?,
+            ),
+            None,
+        ),
+        None => (None, engine_restored.as_ref().map(copy)),
     };
     let place = fork_restored
         .as_ref()
@@ -4126,8 +4186,10 @@ fn serve(args: &[String]) -> R<()> {
         &built.activities,
         &worldd::moves::library().map_err(refusal)?,
     );
+    // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
+    // keep this copy, never their own.
     let rules = Rules {
-        kinds: Json::Obj(kinds),
+        kinds: Arc::new(Json::Obj(kinds)),
         moves,
     };
     // The joined-part rule the world checks every write on (B18, B20 #3356), read from its entries.
@@ -4199,7 +4261,7 @@ fn serve(args: &[String]) -> R<()> {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
     cfg.checkpoints = Some((dir.join("checkpoints"), every));
-    cfg.restoring = engine_restoring;
+    cfg.restoring = Some(engine_restored);
     let compact_after = arg(args, "--compact-after")
         .map_or(Ok(crate::compactor::MIN_DEAD), |n| {
             n.parse::<u64>().map_err(|_| "--compact-after <bytes>")
@@ -4480,6 +4542,7 @@ fn serve(args: &[String]) -> R<()> {
     std::thread::Builder::new()
         .name("public-stream".into())
         .spawn(move || {
+            view_out::io::count_here();
             let result = (|| -> Result<(), Refusal> {
                 let recover = || -> Result<_, Refusal> {
                     let start = view_out::PublicStart {
@@ -4599,7 +4662,10 @@ fn serve(args: &[String]) -> R<()> {
                     });
                 }
                 let published = |w: &view_out::PublicWriter<_>| {
-                    stream_floor.store(w.durable_cursor(), std::sync::atomic::Ordering::Relaxed)
+                    stream_floor.store(w.durable_cursor(), std::sync::atomic::Ordering::Relaxed);
+                    if let Some(at) = w.shown_wall_ms() {
+                        measures::STREAM_SHOWN_WALL_MS.store(at, std::sync::atomic::Ordering::Relaxed);
+                    }
                 };
                 published(&writer);
                 stamp("public stream");
@@ -4736,6 +4802,7 @@ fn serve(args: &[String]) -> R<()> {
     stamp("listening");
     println!("listening {}", socket.display());
     crate::ready();
+    give_back_start_up_memory();
     // O2 (0.133 S3b): asleep when still and nothing is due for a minute (`sleep.rs`).
     if let Some(alarms) = arg(args, "--sleep") {
         let name = arg(args, "--world-name").cloned().unwrap_or_else(|| {
@@ -7425,7 +7492,7 @@ mod s10c_lockstep {
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
-                kinds: Json::Obj(kinds),
+                kinds: Arc::new(Json::Obj(kinds)),
                 moves: Json::Obj(Vec::new()),
             };
             let mut cfg = Config::new(built.header.lineage, EPOCH);
@@ -7540,6 +7607,21 @@ mod s10c_lockstep {
                 "eden:walk",
                 Some(g),
                 BTreeMap::from([(1, Value::Array(vec![int(at.x), int(0), int(at.z)]))]),
+            )
+        }
+
+        /// A loaded carrier's walk (#5373): it names its crew ([`worldd::engine::CREW_WALK`]) and leads the whole
+        /// crew, the world keeping each other carrier in its place.
+        fn crew_walk(&mut self, soul: Id, at: Vec3, crew: Id) -> Receiver<Vec<u8>> {
+            let g = self.built.ground;
+            self.soul(
+                soul,
+                "eden:walk",
+                Some(g),
+                BTreeMap::from([
+                    (1, Value::Array(vec![int(at.x), int(0), int(at.z)])),
+                    (worldd::engine::CREW_WALK, crew.to_value()),
+                ]),
             )
         }
 
@@ -7667,9 +7749,12 @@ mod s10c_lockstep {
             assert_eq!(got.kind, 1, "joined: {got:?}");
         }
         let v3 = |x, z| Vec3::new(x, 0, z);
-        let ends = |at: Vec3| (v3(at.x, at.z - 2_200_000), v3(at.x, at.z + 2_200_000));
+        // A standing frame's carriers stand beside its edges, 0.98 m either side of its middle along x, each within
+        // reach of its hold (#5067; `frame_ends` in tests/edit_served.rs).
+        let ends = |at: Vec3| (v3(at.x + 980_000, at.z), v3(at.x - 980_000, at.z));
         // The crew to frame A's ends, the third Soul beside beam 3.
-        let (p, q) = ends(w.at(fa));
+        let at_a = w.at(fa);
+        let (p, q) = ends(at_a);
         let beam = w.at(b3);
         let walks = vec![
             w.walk(souls[0], p),
@@ -7707,6 +7792,14 @@ mod s10c_lockstep {
         for got in w.answers(vec![take, hand]) {
             assert_eq!(got.kind, 1, "taken: {got:?}");
         }
+        // The crew carries frame A 2 m south first, clear of the stand and of beam 3 (#5067: they stand beside its
+        // edges, in file along x, so straight east from the stand the load meets it). Its front leads it (#5373: a
+        // loaded carrier's walk names its crew, and the world keeps the back in its place).
+        let (p, _) = ends(v3(at_a.x, at_a.z - 2_000_000));
+        let walks = vec![w.crew_walk(souls[0], p, crew)];
+        for got in w.answers(walks) {
+            assert_eq!(got.kind, 1, "carried clear: {got:?}");
+        }
         // The crew to the slot; the beam set down; the creator's upright on the open ground.
         let ua = {
             let r = w.replay();
@@ -7718,7 +7811,7 @@ mod s10c_lockstep {
                 .unwrap()
                 .1
         };
-        let (p, q) = ends(ua);
+        let (p, _) = ends(ua);
         let upright = w
             .built
             .rules
@@ -7746,8 +7839,7 @@ mod s10c_lockstep {
         let planned = w.replay().version();
         // Body-reading jobs in consecutive ticks (the set-down, then two edits): each reads its own tick's bodies.
         let mut rxs = vec![
-            w.walk(souls[0], p),
-            w.walk(souls[1], q),
+            w.crew_walk(souls[0], p, crew),
             w.soul(
                 souls[2],
                 "hands:set-down",
@@ -7949,8 +8041,9 @@ mod s10c_lockstep {
         );
     }
 
-    /// The write path: a body carried across a link is not logged while it is carried (its pose then follows the
-    /// line past its floor's edge), so a kill mid-crossing restarts it where it last stood.
+    /// The write path: a body carried across a link is written while it is carried with the link and how far along it
+    /// (FOR-FABLE 8), but its checkpoint keeps where it last stood (its pose then follows the line past its floor's
+    /// edge), so a kill mid-crossing restarts it there.
     #[test]
     fn a_body_crossing_a_link_is_logged_where_it_last_stood() {
         use replica::kinds::sizes::Build;
@@ -8014,7 +8107,23 @@ mod s10c_lockstep {
             "the body moved along the carry"
         );
         assert!(b.runner.controller.carried(body), "still crossing");
-        assert!(b.moved().is_empty(), "nothing logged mid-crossing");
+        // FOR-FABLE 8: its row mid-crossing is its place on the link, naming the link and how far along it.
+        let rows = b.moved();
+        assert_eq!(rows.len(), 1, "one row mid-crossing: {rows:?}");
+        assert_eq!(
+            (rows[0].0, rows[0].1),
+            (body, now),
+            "where it is on the link"
+        );
+        let (on, along) = rows[0].3.expect("the link it is on");
+        assert_eq!(on, link, "the link it crosses");
+        assert!(along > 0 && along < 1_000_000, "part way along: {along}");
+        let written = worldd::bodies::row_on(body, &now, (on, along));
+        assert_eq!(
+            worldd::bodies::read_link(&written),
+            Some((on, along)),
+            "read back"
+        );
         assert_eq!(
             b.placed()[&body].0,
             recorded,

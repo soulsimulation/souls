@@ -17,7 +17,8 @@
 //!   [`BOUNDS_MOST_MM`];
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
-//!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks;
+//!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
+//!   one of the import's 1 to 27 (27 names the entry a thing borrows);
 //! - `kind.collision`: the same full name is already defined (by a node with other bytes, or already the same);
 //! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates (in
 //!   `edit::check`, and again on the live copy in `edit::confirm`);
@@ -145,6 +146,31 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
         return Err((
             "kind.namespace",
             format!("{ns}: is not the creator's; use your own namespace"),
+        ));
+    }
+    // The import's numbers, 1 to 27, are a thing's own facts: 27 names the entry a thing borrows, and every reader of a
+    // thing's amounts or kind takes it for that (`sim::forms::amounts`, `worldd::needs`). A number past a u64 is refused
+    // too: the kind's loader would wrap it onto one of them.
+    if let Some((field, n)) = entry
+        .get("state")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .find_map(|(k, v)| match v.get("n") {
+            Some(Json::Int(n)) => match u64::try_from(*n) {
+                Ok(m) if m >= crate::fields::ENTRY_FIELDS.start => None,
+                _ => Some((k, *n)),
+            },
+            _ => None,
+        })
+    {
+        return Err((
+            "kind.field-reserved",
+            format!(
+                "state field {field} takes n {n}, not a number a kind may take: number it from {} to {}",
+                crate::fields::ENTRY_FIELDS.start,
+                crate::fields::ENTRY_FIELDS.end - 1
+            ),
         ));
     }
     if let Some((field, f)) = entry
@@ -372,6 +398,22 @@ pub fn effects_checked(
         }
     }
     Ok(())
+}
+
+/// The field a thing carries when its kind's entry says `geometry.under: "open"` (`Uint(1)`): the ground gives it no box
+/// under its slots (`sim::ground::scene`'s `under_slots`), as a rack's parts get none, since Souls build and take them
+/// down from inside. Written where the thing's solids and slots are: the import for a seeded thing, the place for one
+/// placed live.
+pub const F_UNDER_OPEN: u64 = 105;
+
+/// Whether `entry` says the ground under its slots stays open (`geometry.under: "open"`); `"boxed"`, the default, is
+/// what an entry that says nothing gets.
+pub fn under_open(entry: &Json) -> bool {
+    entry
+        .get("geometry")
+        .and_then(|g| g.get("under"))
+        .and_then(Json::str)
+        == Some("open")
 }
 
 /// A placed thing's solids field (N1's field 12) for a kind of this record: its walk outline, from `geometry.bounds_mm`

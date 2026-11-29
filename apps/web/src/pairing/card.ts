@@ -21,7 +21,7 @@ function invalidate() {
   $('card').hidden = true; $('signin').hidden = false;
   $('who').hidden = !localTestSignIn(location.href);
   $<HTMLInputElement>('match').checked = false;
-  $<HTMLButtonElement>('approve').disabled = true;
+  $<HTMLButtonElement>('approve').disabled = true; $('decline').hidden = true;
   for (const id of ['code', 'device', 'label', 'name', 'soul', 'age', 'connected']) $(id).textContent = '';
   nameShown(false); connectedShown(true); $('asked-code').hidden = false;
 }
@@ -60,7 +60,7 @@ async function show() {
     $('age').textContent = age(body.age);
     $('connected').textContent = body.connected ? `${body.connected}${body.force ? ' (this request replaces it)' : ' (this request will be refused unless the agent forces it)'}` : '';
     connectedShown(!!body.connected);
-    $('card').hidden = false;
+    $('card').hidden = false; $('decline').hidden = false;
   }
   // First day (26 Nov): the card's Code row (the world's own copy) replaces the one read from the link, so it shows once
   if (!$('card').hidden) $('asked-code').hidden = true;
@@ -75,6 +75,16 @@ $('approve').onclick = async () => {
     $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : words.approved
       : `Refused: ${body.refused}${body.device ? ` (connected to ${body.device})` : ''}`;
   } catch (e) { $('said').textContent = (e as Error).message; }
+};
+// First day (28 Nov): a Soul's request is declined here too, and its agent's `start` ends with it at once.
+$('decline').onclick = async () => {
+  if (request || !session) return;
+  $<HTMLButtonElement>('decline').disabled = true;
+  try {
+    const { status, body } = await post('/v1/pair/decline', { code });
+    $('said').textContent = status === 200 ? 'Declined. Nothing joined the world.' : `Refused: ${body.refused}`;
+    if (status === 200) $('card').hidden = true;
+  } catch (e) { $('said').textContent = (e as Error).message; } finally { $<HTMLButtonElement>('decline').disabled = false; }
 };
 $('cancel').onclick = async () => {
   if (!request || !session) return;

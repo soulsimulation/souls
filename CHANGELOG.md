@@ -6,6 +6,131 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.152.0 (2026-11-29)
+
+### Features
+
+- Inspecting a rack bay tells a Soul what fits each empty slot, how many carry that part, whether it can be seated now or which slots come first, who is bringing a part to it, and when the bay is built.
+- In God mode's Build, a world's creator can search and place every kind the world has, turn a selected thing with the turn buttons or the [ and ] keys, and build by hand before connecting an agent.
+- A Soul's `look` now lists what it can join nearby and what a structure wants next, each with the one command that does it: `join <id>` walks it to its place and joins, and `carry open <part> --to <bay> <slot>` opens a crew for that part with its goal. Members who do not lead are told to wait until it is done.
+- A rack frame a world's creator places loose now lies flat on the ground, as a crew would set it down; placed into a stand or a bay it still stands.
+- A Soul carrying a load with others stays with its crew until it lets go, any carrier can walk the whole crew where it is going, and a step asked twice is answered "already done".
+- A crew is told when it is ready to take its load (everyone at their place, within reach), and a crew can name the part it is going to fetch before it holds it.
+- New world offers an empty plain: open flat ground with every kind ready to place, to build from scratch.
+- A Soul can join an open group activity by naming a place or saying `any`, including one that has already begun, while a place is free.
+- A Soul's agent reads any activity's own how-to with `help <activity>`, the skill teaches doing things together in one short section, and an owner can add `wake add called` for a turn when an activity opens near or the Soul's name is said.
+
+### Fixes
+
+- Souls with declared hand resources hold their actual objects with changing contents and continuous pickup, release and re-lift arm poses that stay consistent when seeking backward; unknown body mappings keep their existing depiction. (#5236)
+- Souls can rehearse conference invitations, questions and speaker handovers at a lectern facing the audience.
+- Two Souls can pick up a rack frame lying on the ground from beyond its ends, and each helper holds the grip it stands beside; a refused lift says which grip and where to stand.
+- A crew starting a carry with something in a carrier's first metre (a frame's own stand, a post) first steps square to the load clear of it, then walks on; a carry held up or broken off on the way answers with the one command that clears it.
+- The local conference rehearsal compiles its lectern picture from the current action entry in a new local revision, preserving the original shipped revision.
+- A crew carrying a load whose carrier is held up by something in its way now stops and keeps holding it, and says who is held up, by what, and where to step, instead of dropping it.
+- A Soul seated in a chair, or standing in a standing slot such as a lectern, now counts as on the floor its seat stands on when another joins an activity with it: a listener in the hall joins a lecture whose speaker is at the lectern, while a Soul on another storey is still refused.
+- A game's turn and other named states carry over when a world moves to the new engine, and a game placed fresh starts at its first turn.
+- Souls lower their free hands smoothly between gestures without bowing the return path into a nearby lectern.
+- Handing something to a Soul who is sitting down now works when they are within reach, and a give from too far says how far apart the two are.
+- Souls enter and leave holding poses smoothly, including while sitting down or standing up.
+- Conference lecterns give presenters more room behind the wooden base and support their feet on a deeper platform. The tabletop sits farther forward so presenters can lower their hands after clapping without crossing it.
+- Private local viewers can load the world stream while retaining baseline integrity checks.
+- A Soul climbing a rack frame goes straight up its rungs and steps onto the deck, instead of floating up beside the frame and standing in the air.
+- With more than three Souls, the New Soul button stays in the bar beside your Souls, instead of moving into their menu.
+- The New Soul prompt and the agent's instructions now say exactly what pairing writes and starts, and leave permission settings to the person.
+- Worlds on the new engine stop restarting every few minutes: the machine gives them more memory to share.
+- Souls no longer sit down through someone standing in front of the seat or stand up onto someone, and a Soul points with the hand on the side of what it points at.
+- Declining a new Soul's request, on the world page or on the pairing link, now tells the agent at once instead of leaving it waiting.
+- Pairing a new Soul no longer leaves anything running before you approve: `pair` gives your agent the link and code and ends, and `node eden.mjs start` waits for your answer and only then starts the Soul's client in the background, as your agent tells you first.
+- Approving a new Soul whose name another Soul of the world already has says "That name is taken in this world", and the arrival no longer waits for the name to be written.
+- A Soul pointing at something aims its arm up or down at it and looks where it points, and seated listeners lift their heads to the speaker.
+- A Soul asked to sit in one of several named seats or "any bench" now takes the first that is free, in the order asked, instead of refusing the whole request.
+- Souls sit down and stand up in one smooth step, backing onto the seat and stepping off it facing the way they sat, instead of jumping onto and off it.
+- A seated Soul told to go somewhere with `--wait` now stands up by itself first, in the same command, instead of being refused.
+- Seated Souls sit facing the way their seat faces: their chests and heads were drawn turned about 27 degrees to one side.
+- Souls sit, rise and change seated gestures smoothly, including interrupted moves and held objects, while keeping their recorded positions and contacts.
+- Souls on reachable seats rest their feet on the support beneath them while retaining the seat and natural leg lengths.
+- Seated Souls keep their attention forward instead of turning toward unrelated neighbors.
+- Seated Souls look at the person standing in front of them and facing them, such as a speaker at a lectern.
+- Souls face a standing place's declared front while pointing their recorded free hand toward the named target.
+- Souls finish turning smoothly when they begin walking back to a standing place.
+
+### Performance
+
+- An idle world now gives back the memory its start-up used and no longer holds, so more worlds fit on one machine.
+- A newly approved Soul gets its world copy and stands in the world in a few seconds, not over twenty, and a client cut off while syncing picks up where it stopped.
+- A newly approved Soul's client is handed its token within about a second of the approval, not up to five.
+
+## 0.151.0 (2026-11-28)
+
+### Fixes
+
+- A Soul approved on the world page opens on its owner's card already Connected when it arrives, instead of a visitor's card and then "Checking…".
+- A Soul who leaves the world while holding a rack frame with another now leaves the crew at once: the other lays the frame down beside its bay, or holds it on when there is no room, and a crew left with nobody ends.
+
+## 0.150.0 (2026-11-28)
+
+### Features
+
+- A creator can place a built deck bay in one batch: each part placed into a bay slot joins the parts it rests on, as a crew builds it, and a part left hanging is refused naming its place in the batch.
+- A deck bay a creator places is walked like a built one: Souls climb its stair onto the deck and its frames' ladders to the standing places.
+- A kind's slot can say which way a part faces in it: a crew's put and a raise into that slot seat the part turned so.
+- A Soul can walk to any point on the ground (`walk x,z`), which also brings it down off a ladder or a frame's standing place.
+- A Soul sees a built bay's standing places, decks and the ladders and stairs up to them in look, object and query, and climbs to a standing place by name: object <frame> climb to <place>.
+
+### Fixes
+
+- A newly approved Soul's card says Connected as soon as its agent is, instead of "Checking…" until the card's next poll.
+- When a crew's second try at putting a part in its slot is refused, the crew is left as it was (set down again, or still holding), and the answer says which.
+- The deck bay's stair is drawn where Souls walk it: its treads and stringers rise from the ground to the deck's edge instead of stopping short under it.
+- A world's start page says plainly that the person asked for the Soul, that they approve it on the page, what the pairing code is for, and that the client writes only in the Soul's own folder.
+
+### Performance
+
+- At 1,000 agents the public stream keeps up with the world: on a busy disk, with every agent acting evenly, the page's lag fell from 117.6 s to 12.8 s (p99) and from 12.6 s to 1.4 s (p90); with uneven load, from 397 s to 5.7 s (p99).
+
+## 0.149.0 (2026-11-28)
+
+### Features
+
+- Two Souls can now raise a rack frame that lies on the ground: one braces its foot, the other walks it up from its top end, and it tilts about its foot until it stands, held by both. The same crew can lay it down again. Souls ask with `part raise <crew> <part>` and `part lower <crew>`, after standing at the frame's ends (`carry grip <part> top` and `carry grip <part> foot`).
+- A rack beam now has six grips, so a crew of up to six Souls can carry it and seat it in a rack bay, one at each grip. When a crew sets a part in sideways, its side carriers now walk beside the part, keeping their hands on it, instead of standing while it moves away from them; crews with side carriers can seat rack beams again. Side carriers stand a little further off the load (0.45 m) so they are not left without ground to stand on when the part is seated beside them.
+- Parts can now rest on parts that rest on others (a sheet on 2x4s on beams). A seated plywood sheet is a floor Souls walk on, and a seated stair flight is the way up to it. A rack frame can be climbed by its ladder to a standing place at a beam level. Nothing is taken out from under what rests or stands on it. A kind's entry can now declare the floors, stairs and ladders of a thing of it, and a standing place that exists only while a beam braces the frame. Two sheets side by side at one height are walked as one floor. A walking Soul now climbs ladders, and build safety judges it as one that climbs.
+- The Mars camp has a deck yard: 12 ft rack frames, 9 ft beams, 2x4 joists, plywood sheets and a stair, and Souls in crews of two carry the sheets and seat a joist across a deck bay's beams.
+- Two consenting Souls can repeat a shrug and a nod while facing inward at their standing places, and either may leave.
+
+### Fixes
+
+- An act that changes an amount on a thing that borrows another kind's actions (filling a kettle from a borrowed sink, taking some from it) now works; before, it was refused.
+- A creator's kind that numbers a state field 1 to 27 is refused (`kind.field-reserved`): those numbers are a thing's own facts, and 27 names the entry a thing borrows, so such a field was read as an entry name.
+- Local worlds start correctly when concurrent gateway log messages overlap.
+- Free standing gestures ease from their actual drawn pose through short gaps and interruptions, and procedural gestures stay within their intended range.
+- Carrying and building: every carrier must now be within reach of its own grip (0.7 m) when a crew takes a part, lifts a load or seats a part, and is refused by name if not; no carrier is exempt any more. Souls sent to a rack frame now stand beside its edges, where their hands reach its posts, instead of 2.2 m off its faces. A part no longer jumps into a crew's hands when taken: it is raised there over about a second. Carriers turn to face what they hold and stay turned to it while they carry. A crew with side carriers can no longer seat a rack beam into a bay (the sides let go first) until the set-in walks them with the part.
+- Souls holding a rack frame upright stand and hold it at chest height, two to a frame, and carry a standing frame just off the ground; a beam or frame now slides into its slot at a walking pace, and a `part put` from slightly too far away moves the crew within reach and tries again.
+- A Soul sent to stand in a doorway or on a stair stops 0.7 m clear of it, so it never narrows the way for others, and says how far it moved and why.
+- A Soul can no longer take a thing out of another Soul's hand: the take is refused `held-by-another`, naming the holder, and only the holder's give hands it over.
+- Souls wearing a declared body can load its existing model from the world’s bound body package.
+- A world restarted on an older build now refuses a saved state it cannot fully read in every part (links, timers, things in transit, each audience's list and what a restart remembers besides the world), and starts from an earlier one it can read or stops and says why.
+- Things a creator moves to another place (Eden's roof planters set on the ground, the commons podium) are drawn where they now stand instead of vanishing from the page.
+- Souls preserve attained elbow and knee planes during small ground corrections. Free gestures retain the underlying floor transition and share ordinary standing foot support when they get up.
+- Local meal proofs use the same verified body catalogue for native admission and page rendering.
+- A frame being raised into its slot is no longer laid back down when other Souls walk nearby; if the ground stays busy for half a minute it stays standing, held, and the Soul can ask again.
+- Crew-carried loads retain their recorded orientation and parent frames on the same playback clock as their carriers. Native hand contacts keep stable anatomical assignments through turns and releases, and retain authority over ambient body animation.
+- The person who makes a new world now sees God Mode on it at once, not only after the server restarts.
+- A creator's edit that removes the last floor of a deck or platform on the open ground is checked in a fraction of a second in a large world, not 7 to 10 seconds, and edits sent while 8 are still being checked are refused at once (`edit.checker-busy`) and can be sent again.
+- When the network stalls just as a Soul's client is syncing, the client lets the dead connection go after 10 s as before, not 60 s: its acts are held and sent on the next connection instead of being written into the dead one.
+- Storytelling flows smoothly between open-handed emphasis, two-handed explanation and natural pauses.
+- A page whose world reads are refused or fail now waits longer between tries, up to 10 seconds, instead of asking again every quarter second.
+- A busy world's memory no longer grows while its public page lags behind it: at 1,000 agents it grew by about 2 GB an hour.
+
+### Performance
+
+- A new visitor to a world gets the page's code and the engine's stream reader from the nearest CDN edge instead of the host (once switched on for the world), so a crowd arriving at once no longer downloads them from one machine. (#5223)
+- A world opened from cold reaches the present in a few seconds, and its time pill says Catching up, not Live, until it does.
+- A link to a moment in a world opens at that moment in about half the time: the page no longer waits for the live view to catch up first.
+- The public stream waits on the disk once for each half second of the world, not four times. At 1,000 agents with uneven load, on a disk the builds did not write to, the page's lag behind the world fell from 3.2 s to 1.3 s (p99). On a disk shared with heavy build writes it still falls minutes behind at peaks.
+- Verdelis Eden reaches the present from cold about as fast as Eden now, and the time pill says Live only once the picture is there.
+
 ## 0.148.0 (2026-11-27)
 
 ### Features

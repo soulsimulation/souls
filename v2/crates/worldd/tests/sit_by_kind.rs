@@ -22,7 +22,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
-use replica::intents::Intent;
+use replica::intents::{Fallback, Intent, Target};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use replica::selector::{Rule, Selector};
@@ -471,7 +471,7 @@ fn hall(tag: &str, titled: bool) -> (answers::World, Mem, Replica, std::path::Pa
     let world = answers::start(
         initial.frozen(),
         Rules {
-            kinds,
+            kinds: kinds.into(),
             moves: Json::Obj(Vec::new()),
         },
         store.clone(),
@@ -513,6 +513,66 @@ fn sit_by(c: &mut Client, kind: &str) {
         expiry: answers::now() + 60_000_000,
         resources: Vec::new(),
         fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    c.raw(&encode(&i.to_value()).unwrap());
+}
+
+/// One rank of a sit list: a chair or stool by id, or any free seat of a kind in the hall, nearest the Soul.
+#[derive(Clone, Copy)]
+enum Seat {
+    Named(Id),
+    Kind(&'static str),
+}
+
+impl Seat {
+    fn target(self) -> Target {
+        match self {
+            Seat::Named(t) => Target::Node(t),
+            Seat::Kind(kind) => Selector::FreeSlot {
+                kind: name(kind),
+                node: ground(),
+                rule: Rule::Nearest,
+            }
+            .target(),
+        }
+    }
+}
+
+/// `eden:sit` on each of `ranks` in order: the first the head, the rest its fallbacks.
+fn sit_ranked(c: &mut Client, ranks: &[Seat]) {
+    ranked(c, "eden:sit", ranks);
+}
+
+/// `head` on the first of `ranks`, then `eden:sit` on each of the rest, its fallbacks.
+fn ranked(c: &mut Client, head: &str, ranks: &[Seat]) {
+    c.2 += 1;
+    let i = Intent {
+        actor: Actor::Soul(c.1),
+        verb: name(head),
+        target: Some(ranks[0].target()),
+        parameters: BTreeMap::new(),
+        sequence: c.2,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: answers::now() + 60_000_000,
+        resources: Vec::new(),
+        fallbacks: ranks[1..]
+            .iter()
+            .map(|r| Fallback {
+                verb: name("eden:sit"),
+                target: Some(r.target()),
+                parameters: BTreeMap::new(),
+                resources: Vec::new(),
+            })
+            .collect(),
         replaces: None,
         body: None,
         reflex: false,
@@ -784,3 +844,273 @@ fn i5152_a_seat_on_another_floor_is_measured_from_the_open_ground() {
     let want = 10_000_000_i128.pow(2) + 1_500_000_i128.pow(2);
     assert_eq!(gap, want, "measured in the ground's frame");
 }
+
+/// P4d D6: a served sit is a record for viewers. For the one seated Soul, the log holds a `souls:form-move` whose
+/// record is `souls:sit`, its target the chair, its start the tick its body began gliding toward the seat and its
+/// contact (`ends[0]`) the tick its parent became the chair's slot.
+#[test]
+fn p4d_a_served_sit_is_a_move_record_for_viewers() {
+    let (world, store, initial, path, mut clients) = served("p4d-record", false);
+    sit_by_kind(&mut clients[0]);
+    clients[0].answer().expect("seated");
+    let log = store.0.lock().unwrap().bytes.clone();
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    let mut r = initial.frozen();
+    // The sit's records, and the body's place after each record of the log that moved it: when, where, its motion.
+    let mut sits = Vec::new();
+    let mut seen = Vec::new();
+    let mut into = None;
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if p.effects.is_empty() {
+            continue;
+        }
+        r.apply(&p).expect("the log replays");
+        for e in &p.effects {
+            for v in e.events.iter().flatten() {
+                if v.name.as_str() == "souls:form-move"
+                    && v.fields.get(&2) == Some(&w1().to_value())
+                {
+                    let Some(Value::Map(m)) = v.fields.get(&3) else {
+                        panic!("a record")
+                    };
+                    sits.push(m.clone());
+                }
+            }
+        }
+        let at = p.effects.iter().map(|e| e.envelope.at).max().unwrap_or(0);
+        let t = r.tree();
+        let n = t.node(t.handle(w1()).unwrap()).unwrap();
+        let place = n.place().map(|pl| pl.position);
+        let moved = n.moved().map(|m| m.linear);
+        if seen
+            .last()
+            .is_none_or(|(_, p, m, _)| *p != place || *m != moved)
+        {
+            seen.push((at, place, moved, n.parent()));
+        }
+        if into.is_none() && parent(&r, w1()).1 == Some(1) && parent(&r, w1()).0 != Some(ground()) {
+            into = Some((at, parent(&r, w1()).0));
+        }
+    }
+    for s in &seen {
+        println!(
+            "p4d record: w1 at {} {:?} moving {:?} under {:?}",
+            s.0,
+            s.1,
+            s.2,
+            s.3.map(show)
+        );
+    }
+    println!("p4d record: sits {sits:?}, into {into:?}");
+    let [sit] = &sits[..] else {
+        panic!("one record for the one sit: {sits:?}")
+    };
+    let int = |v: &Value| match v {
+        Value::Uint(n) => *n as i64,
+        v => panic!("not a time: {v:?}"),
+    };
+    assert_eq!(
+        sit.get(&2),
+        Some(&Value::Bytes(b"souls:sit".to_vec())),
+        "a sit"
+    );
+    let (into_at, chair) = into.expect("seated in the log");
+    let chair = chair.expect("a chair");
+    assert_eq!(
+        sit.get(&5),
+        Some(&chair.to_value()),
+        "its target the chair it sat in"
+    );
+    let Some(Value::Array(ends)) = sit.get(&8) else {
+        panic!("phase ends")
+    };
+    // The log writes a tick's changes at its end, the record names a tick by its start: one tick apart.
+    let tick = 50_000;
+    assert_eq!(
+        int(&ends[0]) + tick,
+        into_at,
+        "its contact: the tick its parent became the chair's slot"
+    );
+    let start = int(&sit[&7]);
+    // The tick that starts at the sit's start is the first that moves the body toward its place in the seat, slowly
+    // (the glide's eased start), and each sample after it is nearer that place, until it is in the seat.
+    let before = seen.iter().rfind(|s| s.0 <= start).expect("where it was");
+    let gliding: Vec<_> = seen
+        .iter()
+        .filter(|s| s.0 > start && s.0 < into_at)
+        .collect();
+    let to = gliding.last().expect("glided").1.unwrap();
+    let away = |p: Option<Vec3>| {
+        let p = p.unwrap();
+        (i128::from(p.x - to.x).pow(2) + i128::from(p.z - to.z).pow(2)).isqrt() as i64
+    };
+    let first = gliding.first().expect("glided");
+    assert_eq!(first.0, start + tick, "the glide's first tick: {gliding:?}");
+    let len = away(before.1);
+    assert!(
+        len - away(first.1) <= 3 * len * tick / (2 * 600_000) + 1_000,
+        "its eased first tick: {gliding:?}"
+    );
+    let mut last = len;
+    for s in &gliding {
+        assert!(
+            away(s.1) < last || away(s.1) == 0,
+            "nearer the seat each tick: {gliding:?}"
+        );
+        last = away(s.1);
+    }
+}
+
+/// The world's log replayed on the hall as built.
+fn replayed(store: &Mem, initial: &Replica) -> Replica {
+    let log = store.0.lock().unwrap().bytes.clone();
+    let mut r = initial.frozen();
+    for rec in recover(&log).unwrap().records {
+        if !sim::recorder::is_input(&rec) {
+            let p = Part::read(&rec).unwrap();
+            if !p.effects.is_empty() {
+                r.apply(&p).expect("the log replays");
+            }
+        }
+    }
+    r
+}
+
+/// Every chair held: the twelve Souls after the first each sit by kind, all at once, and are seated.
+fn every_chair_held(clients: &mut [Client]) {
+    for c in &mut clients[1..] {
+        sit_by_kind(c);
+    }
+    for c in &mut clients[1..] {
+        c.answer().expect("seated");
+    }
+}
+
+// First day, item 3 (28 Nov): a sit by kind may stand at any rank of a sit list, the world binding its seat at its
+// turn. The third Soul (`clients[2]`, 1.5 m north of the row's west end) has the back row's west chair (128) nearest;
+// the first two walkers hold the back row's two east chairs (131, 130), each its own nearest.
+
+/// Two Souls hold chairs 131 and 130; a third sends `[131, 130, any chair]`: the named ranks are refused at their
+/// turn, and the kind's is bound then, to the nearest free chair (on main the whole intent was refused
+/// `intent.not-a-form-on-a-node`).
+#[test]
+fn a_kind_after_named_seats_is_taken_at_its_turn() {
+    let (world, store, initial, path, mut clients) = served("ranked-after", false);
+    sit_ranked(&mut clients[0], &[Seat::Named(id(131))]);
+    sit_ranked(&mut clients[1], &[Seat::Named(id(130))]);
+    clients[0].answer().expect("131 held");
+    clients[1].answer().expect("130 held");
+    let ranks = [
+        Seat::Named(id(131)),
+        Seat::Named(id(130)),
+        Seat::Kind(CHAIR),
+    ];
+    sit_ranked(&mut clients[2], &ranks);
+    let sat = clients[2].answer();
+    let detail = clients[2].detail();
+    let r = replayed(&store, &initial);
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    println!("ranked, a kind after named seats: {sat:?} {detail:?}");
+    sat.expect("seated");
+    assert_eq!(
+        parent(&r, id(100)),
+        (Some(id(128)), Some(1)),
+        "the nearest free chair"
+    );
+    assert_eq!(parent(&r, w1()), (Some(id(131)), Some(1)));
+    assert_eq!(parent(&r, w2()), (Some(id(130)), Some(1)));
+}
+
+/// The same list with 131 free: seated in 131, the head, not in the nearest chair (128).
+#[test]
+fn a_named_seat_ranked_first_wins_while_free() {
+    let (world, store, initial, path, mut clients) = served("ranked-first", false);
+    sit_ranked(&mut clients[1], &[Seat::Named(id(130))]);
+    clients[1].answer().expect("130 held");
+    let ranks = [
+        Seat::Named(id(131)),
+        Seat::Named(id(130)),
+        Seat::Kind(CHAIR),
+    ];
+    sit_ranked(&mut clients[2], &ranks);
+    let sat = clients[2].answer();
+    let r = replayed(&store, &initial);
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    println!("ranked, a free head: {sat:?}");
+    sat.expect("seated");
+    assert_eq!(parent(&r, id(100)), (Some(id(131)), Some(1)), "the head");
+}
+
+/// Every chair held, `[any chair, the stool]`: the kind's rank is refused at its turn and the stool, its fallback, is
+/// taken (on main the fallback was dropped and the intent refused `place.none-free`).
+#[test]
+fn a_kind_first_keeps_its_fallbacks() {
+    let (world, store, initial, path, mut clients) = served("ranked-kind-first", false);
+    every_chair_held(&mut clients);
+    sit_ranked(
+        &mut clients[0],
+        &[Seat::Kind(CHAIR), Seat::Named(stool().0)],
+    );
+    let sat = clients[0].answer();
+    let detail = clients[0].detail();
+    let r = replayed(&store, &initial);
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    println!("ranked, a kind first: {sat:?} {detail:?}");
+    sat.expect("seated");
+    assert_eq!(parent(&r, w1()), (Some(stool().0), Some(1)), "on the stool");
+}
+
+/// Every chair held, `[131, any chair]`: no rank starts, and the intent is refused by its head's refusal (the chair's
+/// own sit: its seat none free), not the kind's; the world keeps running and its log replays.
+#[test]
+fn none_free_at_any_rank_is_named() {
+    let (world, store, initial, path, mut clients) = served("ranked-none", false);
+    every_chair_held(&mut clients);
+    sit_ranked(&mut clients[0], &[Seat::Named(id(131)), Seat::Kind(CHAIR)]);
+    let refused = clients[0].answer();
+    let detail = clients[0].detail().unwrap_or_default();
+    // The world still answers: the same Soul's sit on the free stool is seated.
+    sit_ranked(&mut clients[0], &[Seat::Named(stool().0)]);
+    let stool_sat = clients[0].answer();
+    let r = replayed(&store, &initial);
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    println!("ranked, none free: {refused:?} {detail}; then {stool_sat:?}");
+    assert_eq!(refused, Err("place.none-free".to_owned()));
+    assert!(
+        detail.starts_with("seat; next:"),
+        "the head's own refusal, not the kind's: {detail}"
+    );
+    stool_sat.expect("the world keeps running");
+    assert_eq!(parent(&r, w1()), (Some(stool().0), Some(1)));
+}
+
+/// A list whose head is not a sit (here a walk to chair 131) with a sit by kind as its fallback is read as before
+/// by the moves' reader, as on main (the same refusal), never as a sit list: the Soul does not sit.
+#[test]
+fn a_list_whose_head_is_not_a_sit_is_read_as_before() {
+    let (world, store, initial, path, mut clients) = served("ranked-walk-head", false);
+    ranked(
+        &mut clients[0],
+        "eden:walk",
+        &[Seat::Named(id(131)), Seat::Kind(CHAIR)],
+    );
+    let answer = clients[0].answer();
+    let detail = clients[0].detail();
+    let r = replayed(&store, &initial);
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    println!("ranked, a walk head: {answer:?} {detail:?}");
+    assert_eq!(answer, Err(WALK_HEAD_REFUSED.to_owned()));
+    assert_eq!(parent(&r, w1()), (Some(ground()), None), "still standing");
+}
+/// What main answers for that list: the moves' reader finds no target it can walk to in the kind's fallback.
+const WALK_HEAD_REFUSED: &str = "move.no-target";

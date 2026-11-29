@@ -160,17 +160,14 @@ fn a5_polling_too_soon_is_told_to_slow_down_by_5_s() {
     let (p, _) = store();
     let (secret, _) = ask(&p, "studio laptop", None, false, T0);
     assert_eq!(p.poll(&secret, T0 + INTERVAL), Poll::Pending);
-    assert_eq!(
-        p.poll(&secret, T0 + INTERVAL + 1),
-        Poll::SlowDown(INTERVAL + 5)
-    );
+    assert_eq!(p.poll(&secret, T0 + INTERVAL), Poll::SlowDown(INTERVAL + 5));
     // The interval stays grown: a poll 5 s later is still too soon.
     assert_eq!(
-        p.poll(&secret, T0 + INTERVAL + 6),
+        p.poll(&secret, T0 + INTERVAL + 5),
         Poll::SlowDown(INTERVAL + 10)
     );
     assert_eq!(
-        p.poll(&secret, T0 + INTERVAL + 6 + INTERVAL + 10),
+        p.poll(&secret, T0 + INTERVAL + 5 + INTERVAL + 10),
         Poll::Pending
     );
 }
@@ -2370,6 +2367,110 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 27 Nov (walk-0148 on soul.game): a world New world made had no God Mode for its creator, as its tokens file stayed
+/// the fork's, with no creator marker, so its gateway (`--creator-authority-required`) refused the page's exchange
+/// `creator-authority-unavailable` until the directory restarted. The create's ready answer now writes the file: it
+/// names the creator before anyone pairs there.
+#[test]
+fn a_created_world_names_its_creator_in_its_tokens_file_once_placed() {
+    use crate::accounts::serve::{App, run};
+    use crate::directory::{Directory, store::Memory};
+    use crate::worlds::list::{Template, Worlds};
+    use serde_json::json;
+    use std::sync::Arc;
+    let root =
+        std::env::temp_dir().join(format!("souls-created-marker-{}", to_hex(&random::<8>())));
+    std::fs::create_dir_all(root.join("worlds")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let registry = root.join("authority.json");
+    let place = {
+        let (root, registry) = (root.clone(), registry.clone());
+        move |worlds: serde_json::Value| {
+            let map =
+                json!({"format": "souls/world-authority/1", "worldsRoot": root, "worlds": worlds});
+            std::fs::write(&registry, serde_json::to_vec(&map).unwrap()).unwrap();
+        }
+    };
+    place(json!({}));
+    let mut pairing =
+        Pairing::open(&root.join("pairing.sqlite"), None, "http://127.0.0.1:1").unwrap();
+    pairing.authority_file = Some(registry.clone());
+    let store: &'static (dyn crate::directory::store::Store + Send + Sync) =
+        Box::leak(Box::new(Memory::default()));
+    let zone = replica::ids::Id::new(replica::ids::Scope([0xe0; 16]), 1).unwrap();
+    let mut templates = BTreeMap::new();
+    templates.insert(
+        "hello-hamlet".to_owned(),
+        Template {
+            dir: "hello-hamlet".into(),
+            lineage: [0xe0; 16],
+            zone,
+        },
+    );
+    // The placement, as place-created-world.mjs runs it: the fork's tokens file (no marker) and the registry row, both
+    // before the world is ready.
+    let placing = root.clone();
+    let worlds = Worlds::new(
+        Directory::new(store, replica::encode::Name::new("m1").unwrap()),
+        templates,
+        Box::new(move |s| {
+            let creator = crate::accounts::principal_text(s.creator);
+            let instance = format!(
+                "{}-{}",
+                to_hex(&s.lineage),
+                crate::accounts::principal_text(zone).replace(':', "-")
+            );
+            std::fs::create_dir_all(placing.join("worlds").join(&instance)).unwrap();
+            std::fs::write(
+                placing.join("worlds").join(&instance).join("tokens"),
+                "# World-bound pairing authority\n",
+            )
+            .unwrap();
+            let mut row = serde_json::Map::new();
+            row.insert(
+                s.name.to_owned(),
+                json!({"instance": instance, "creator": creator}),
+            );
+            place(serde_json::Value::Object(row));
+            Ok(())
+        }),
+    );
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: Some(worlds),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let serving = app.clone();
+    std::thread::spawn(move || run(listener, serving));
+
+    let ask =
+        json!({"key": "click-1", "name": "walk-0148", "template": "hello-hamlet", "label": "Walk"});
+    let (status, made) = served(&addr, "/v1/worlds", Some("test:Ada"), &ask);
+    assert_eq!(status, 200, "{made}");
+    let row = &made["world"];
+    let creator = row["creator"].as_str().unwrap();
+    let instance = format!(
+        "{}-{}",
+        row["lineage"].as_str().unwrap(),
+        row["zone"].as_str().unwrap().replace(':', "-")
+    );
+    let tokens =
+        std::fs::read_to_string(root.join("worlds").join(&instance).join("tokens")).unwrap();
+    assert!(
+        tokens.contains(&format!("# souls-creator/1 0 {creator}\n")),
+        "{tokens}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// W7 (#2826, A5): only the person for their own Soul's words, the creator within their world, or a site owner may
 /// remove words; anyone else is refused.
 #[test]
@@ -2441,5 +2542,138 @@ fn w7_who_may_remove_words() {
     assert_eq!(
         may("acct_maker", "one", &[&creator_grant], &creator),
         Err("soul-grant")
+    );
+}
+
+/// First day (28 Nov): the owner's Decline on either card refuses the request `declined`; its agent's next poll says
+/// so, the world page's list drops it, and an approval after it is refused. Declining again answers the same; an
+/// approved request is left as it is (409) and its token still works; signed out is 401. Served, as the cards ask.
+#[test]
+fn first_day_a_declined_request_ends_its_agents_wait_and_leaves_the_page() {
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let here: std::net::IpAddr = "192.0.2.7".parse().expect("an address");
+    let post = |path: &str, body: Value| -> (u16, Value) {
+        let (status, _, text, _) = route::route(
+            &app,
+            "POST",
+            path,
+            None,
+            body.to_string().as_bytes(),
+            Some(here),
+        )
+        .expect("a pairing path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    let request = |n: u8| {
+        let secret = to_hex(&[n; 32]);
+        let (status, asked) = post(
+            "/v1/pair/request",
+            json!({"secret_hash": to_hex(&sha256(secret.as_bytes())), "device": "studio laptop",
+                   "label": "Claude Code on this computer", "new": true, "world": "eden", "scope": "soul"}),
+        );
+        assert_eq!(status, 200, "{asked}");
+        (secret, asked["code"].as_str().unwrap().to_owned())
+    };
+    let decline = |code: &str| {
+        post(
+            "/v1/pair/decline",
+            json!({"test_person": "Ada", "code": code}),
+        )
+    };
+    let waiting = || {
+        post(
+            "/v1/pair/waiting",
+            json!({"test_person": "Ada", "world": "eden"}),
+        )
+        .1
+    };
+    let p = app.pairing.as_ref().unwrap();
+
+    let (secret, code) = request(1);
+    assert_eq!(
+        waiting()["waiting"][0]["code"],
+        json!(code),
+        "the page lists it"
+    );
+    // Signed out: refused, and nothing changes.
+    assert_eq!(post("/v1/pair/decline", json!({"code": code})).0, 401);
+    assert_eq!(p.poll(&secret, now() + 2), Poll::Pending);
+    // Declined, and again: the same answer.
+    assert_eq!(decline(&code), (200, json!({"declined": true})));
+    assert_eq!(decline(&code), (200, json!({"declined": true})));
+    assert_eq!(
+        waiting(),
+        json!({"waiting": []}),
+        "the page's list drops it"
+    );
+    assert_eq!(
+        p.poll(&secret, now() + 4),
+        Poll::Refused("declined".into(), None),
+        "its agent learns it at its next poll"
+    );
+    // An approval after it is refused: nothing joins.
+    let approve = |code: &str| {
+        post(
+            "/v1/pair/approve",
+            json!({"test_person": "Ada", "code": code, "confirm": true}),
+        )
+    };
+    assert_eq!(approve(&code).0, 404);
+    // Approved first: a decline leaves it as it is, and the token is handed over.
+    let (secret, code) = request(2);
+    assert_eq!(approve(&code).0, 200);
+    assert_eq!(
+        decline(&code),
+        (409, json!({"refused": "already-approved"}))
+    );
+    let Poll::Token { grant, .. } = p.poll(&secret, now() + 2) else {
+        panic!("a token")
+    };
+    assert!(
+        p.stored_hashes().iter().any(|(g, _)| *g == grant),
+        "its token is kept"
+    );
+    // A code that names no request is a wrong guess.
+    assert_eq!(
+        decline("BCDF-GHJK"),
+        (404, json!({"refused": "unknown-request"}))
+    );
+}
+
+/// A request refused for another reason before the decline is left as it is, and the answer says why.
+#[test]
+fn first_day_a_decline_after_another_refusal_says_that_refusal() {
+    let (p, _) = store();
+    let (secret, code) = ask(
+        &p,
+        "studio laptop",
+        Some("soul-0123456789abcdef0123456789abcdef-1"),
+        false,
+        T0,
+    );
+    assert_eq!(
+        p.approve("acct_owner", &code, T0),
+        Err(("unknown-soul", None))
+    );
+    assert_eq!(
+        p.decline("acct_owner", &code, T0),
+        Ok(Declined::Refused("unknown-soul".into()))
+    );
+    assert_eq!(
+        p.poll(&secret, T0 + INTERVAL),
+        Poll::Refused("unknown-soul".into(), None)
     );
 }

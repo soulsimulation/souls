@@ -1,0 +1,13 @@
+{
+  "schema": "genesis/1",
+  "name": "Empty plain",
+  "description": "The new engine's empty template (E105): open flat grass, 200 m across, an entry point at its middle, no things and no bodies. Its world gets the whole kind library (content/kinds) as its entries when the release publishes it. Exported to facts.json beside it (v2/docs/release.md, New world).",
+  "constants": {
+    "extent": 200,
+    "ground": "land"
+  },
+  "state": {
+    "constitution": "# Empty plain\nOpen ground to build on from scratch."
+  },
+  "batches": []
+}

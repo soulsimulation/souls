@@ -40,6 +40,9 @@ const TALK: &str =
     "souls:conversation@12200000000000000000000000000000000000000000000000000000000000000005";
 /// A book a walker holds in one hand (0.133 R4's give).
 const BOOK: &str = "test:book@12200000000000000000000000000000000000000000000000000000000000000004";
+/// A chair whose one slot takes a body (P4b: a give to a seated taker).
+const CHAIR: &str =
+    "test:chair@12200000000000000000000000000000000000000000000000000000000000000006";
 /// The pair's bound on a leave, µs: shorter than some phases of the fixture moves and longer than others.
 const LEAVE_WITHIN: Micros = 400_000;
 
@@ -123,7 +126,7 @@ fn talk() -> ActivityKind {
 }
 
 fn header(zone: Id) -> Header {
-    let kinds = [GROUND, WALKER, PAIR, BOOK, TALK]
+    let kinds = [GROUND, WALKER, PAIR, BOOK, TALK, CHAIR]
         .iter()
         .map(|k| Value::Text(n(k)))
         .collect();
@@ -159,16 +162,22 @@ fn rules(souls: &[Id]) -> Rules {
     }
     let mut book = kind("thing", &[]);
     book.hands = Some(1);
+    let mut chair = kind("thing", &["thing"]);
+    chair.slots.insert(1, BTreeSet::from(["body".to_owned()]));
     Rules {
         kinds: BTreeMap::from([
             (
                 GROUND.to_owned(),
-                kind("place", &["body", "test:pair", "souls:conversation"]),
+                kind(
+                    "place",
+                    &["body", "thing", "test:pair", "souls:conversation"],
+                ),
             ),
             (WALKER.to_owned(), walker),
             (PAIR.to_owned(), kind("activity", &[])),
             (TALK.to_owned(), kind("activity", &[])),
             (BOOK.to_owned(), book),
+            (CHAIR.to_owned(), chair),
         ]),
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),
@@ -330,7 +339,16 @@ impl World {
             let ask = self.ask(who, at);
             let body = self.bodies[who];
             self.acts
-                .join(&mut self.tree, &mut self.mint, ask, body, act, &n(role), 1)
+                .join(
+                    &mut self.tree,
+                    &mut self.mint,
+                    &mut self.c,
+                    ask,
+                    body,
+                    act,
+                    &n(role),
+                    1,
+                )
                 .expect("joined");
         }
         let ask = self.ask(a, at);
@@ -429,7 +447,16 @@ fn a1_two_souls_propose_join_start_and_leave_each_step_theirs() {
     let j0 = w.ask(0, 2_000);
     let l0 = w
         .acts
-        .join(&mut w.tree, &mut w.mint, j0, b0, act, &n("test:first"), 1)
+        .join(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.c,
+            j0,
+            b0,
+            act,
+            &n("test:first"),
+            1,
+        )
         .expect("joined");
     let stale = w.ask(1, 2_500);
     assert_eq!(
@@ -437,6 +464,7 @@ fn a1_two_souls_propose_join_start_and_leave_each_step_theirs() {
             .join(
                 &mut w.tree,
                 &mut w.mint,
+                &mut w.c,
                 stale,
                 b1,
                 act,
@@ -458,13 +486,31 @@ fn a1_two_souls_propose_join_start_and_leave_each_step_theirs() {
     let j1 = w.ask(1, 3_000);
     let l1 = w
         .acts
-        .join(&mut w.tree, &mut w.mint, j1, b1, act, &n("test:second"), 1)
+        .join(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.c,
+            j1,
+            b1,
+            act,
+            &n("test:second"),
+            1,
+        )
         .expect("joined");
     // A resent join (the same intent) makes no second membership and writes nothing.
     let written = w.acts.stream.len();
     let again = w
         .acts
-        .join(&mut w.tree, &mut w.mint, j1, b1, act, &n("test:second"), 1)
+        .join(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.c,
+            j1,
+            b1,
+            act,
+            &n("test:second"),
+            1,
+        )
         .expect("answered");
     assert_eq!((again, w.acts.stream.len()), (l1, written));
     assert_eq!(w.memberships(b0), vec![(l0, act)]);
@@ -489,7 +535,16 @@ fn a1_two_souls_propose_join_start_and_leave_each_step_theirs() {
         let ask = w.ask(who, 4_600);
         let body = w.bodies[who];
         w.acts
-            .join(&mut w.tree, &mut w.mint, ask, body, second, &n(role), 1)
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                second,
+                &n(role),
+                1,
+            )
             .expect("joined");
     }
     let ask = w.ask(2, 4_700);
@@ -553,6 +608,7 @@ fn a2_a_thousand_moves_at_a_body_outside_the_actors_activity_change_nothing() {
         .join(
             &mut w.tree,
             &mut w.mint,
+            &mut w.c,
             ask,
             b4,
             proposed,
@@ -810,5 +866,46 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
 mod call;
 mod give;
 mod offers;
+mod places;
 mod roles;
 mod together;
+
+/// worldd #5441: a carry set down because a carrier was off its place says so in its own word: the three fields of
+/// `souls:carry-set-down` and the carrier (4), how far off its place (5) and what was in its way (6).
+#[test]
+fn a_carry_set_down_word_carries_who_was_off_its_place() {
+    let mut w = world(2, 41);
+    let act = w.pair(0, 1, 0);
+    let (load, thing) = (w.bodies[1], w.root);
+    let more = BTreeMap::from([
+        (4, w.bodies[0].to_value()),
+        (5, Value::Uint(1_100_000)),
+        (6, thing.to_value()),
+    ]);
+    w.acts
+        .carry_set_down_with(
+            &mut w.tree,
+            act,
+            load,
+            "souls:carriers-apart",
+            (5, Actor::World, Cause::World),
+            more,
+        )
+        .expect("said");
+    let ev = w
+        .acts
+        .stream
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .rfind(|ev| ev.name.as_str() == "souls:carry-set-down")
+        .expect("the word");
+    let want = [
+        (1, act.to_value()),
+        (2, load.to_value()),
+        (3, Value::Text(n("souls:carriers-apart"))),
+        (4, w.bodies[0].to_value()),
+        (5, Value::Uint(1_100_000)),
+        (6, thing.to_value()),
+    ];
+    assert_eq!(ev.fields, BTreeMap::from(want));
+}
