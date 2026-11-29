@@ -1302,7 +1302,8 @@ function toJoinOf(rows, metres) {
   const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
     .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
   // The loads the open crews holding nothing yet are for: no second crew is asked to bring one.
-  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length && groundIn(rows) === r.parent && ![...rows.values()].some((c) => c.parent === r.id && !c.soul)).map((r) => crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
+  // #5377: the load the world writes on the crew (#5412's field) first; the nearest to its opener only when it has none
+  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length && groundIn(rows) === r.parent && ![...rows.values()].some((c) => c.parent === r.id && !c.soul)).map((r) => r.load ?? crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
   return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed }), { nameOf: (id) => nameIn(rows, id, mine) });
 }
 
@@ -2907,7 +2908,7 @@ async function carry(req) {
     const slotNo = req.do === 'goal' ? Object.keys(kinds[kindOf(req.into)]?.slots ?? {}).indexOf(req.slot) + 1 : 0;
     const childrenUnder = (id) => [...rows.values()].some((c) => c.parent === id && !c.soul);
     const holder = rows.get(rows.get(req.load)?.parent), other = isCrew(holder?.kind) ? holder : [...rows.values()].find((r) => r.id !== req.crew && isCrew(r.kind) && r.members?.length && !childrenUnder(r.id)
-      && (r.load === req.load || (r.goal && crewLoad(rows, r, { at, entryOf: (x) => (x ? kinds[x.entry ?? x.kind] : null) })?.id === req.load) || (r.goal && r.goal.bay === req.into && r.goal.slot === slotNo)));
+      && ((r.load ? r.load === req.load : r.goal && crewLoad(rows, r, { at, entryOf: (x) => (x ? kinds[x.entry ?? x.kind] : null) })?.id === req.load) || (r.goal && r.goal.bay === req.into && r.goal.slot === slotNo)));
     if (other) {
       const whose = `${nameIn(rows, other.members?.[0]?.body, mine)}'s crew (${other.id})`;
       return closing({ ok: false, code: 'carry-load-claimed', detail: other === holder ? `${whose} holds it: \`look\` for another` : `${whose} is for it already`, ...(other === holder ? {} : { next: `join it: \`join ${other.id}\`` }) }, null, { age });
