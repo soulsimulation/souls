@@ -196,3 +196,48 @@ fn t2_4_a_lapsed_proposal_is_gone_and_its_opener_opens_it_again() {
         Ok(n("test:second"))
     );
 }
+
+#[test]
+fn t8_2_a_restart_keeps_open_activities_and_their_members() {
+    // A proposal joined at a place and at `souls:any`, and a started one: both read back from the tree with the same
+    // members in the same places; a later arrival still joins each after the restart, and the started one holds it.
+    let mut w = world(6, 0x58);
+    group(&mut w);
+    let open = w.propose(0, 1_000);
+    w.join_at(0, open, "test:first", 1_000).expect("the opener");
+    w.join_at(1, open, "souls:any", 1_100).expect("a second");
+    let started = w.propose(2, 1_200);
+    w.join_at(2, started, "souls:any", 1_200)
+        .expect("the opener");
+    w.join_at(3, started, "souls:any", 1_300).expect("a second");
+    let ask = w.ask(2, 2_000);
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, started)
+        .expect("started");
+    let places = |w: &World, act: Id| -> Vec<(Id, Name)> {
+        w.acts
+            .members(act)
+            .expect("live")
+            .iter()
+            .map(|m| (m.body, m.role.clone()))
+            .collect()
+    };
+    let before = (places(&w, open), places(&w, started));
+    w.restart();
+    assert_eq!((places(&w, open), places(&w, started)), before);
+    assert!(!w.acts.started(open) && w.acts.started(started));
+    for b in [w.bodies[2], w.bodies[3]] {
+        assert_eq!(w.acts.holder(b), Some(started), "its claims taken again");
+    }
+    // Still open after the restart: a later arrival joins each, within the proposal's lifetime.
+    let late = LASTS / 2;
+    assert_eq!(w.join_at(4, open, "souls:any", late), Ok(n("test:second")));
+    assert_eq!(
+        w.join_at(5, started, "souls:any", late),
+        Ok(n("test:second"))
+    );
+    assert_eq!(w.acts.holder(w.bodies[5]), Some(started));
+    println!(
+        "t8.2: two activities and four members kept over a restart; two later arrivals joined after it"
+    );
+}
