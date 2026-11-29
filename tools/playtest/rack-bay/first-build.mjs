@@ -76,7 +76,7 @@ export const OUTSIDE = [
   'a walk or a grip refused walk.no-ground-there goes to the nearest point the refusal names (the words, not a field): frame 3\'s top station (`carry grip <frame> top`, lying toward +z) has no ground under it; a step the world refuses for a moment (walk.stopped-short, spot-none-free, part.out-of-reach, edit.body-stale, part.held, part.not-held) is asked again; a grip whose walk ended short (`away_m`) is asked again',
 ];
 /** Refusals the driver asks again, as a Soul's own agent does, a few seconds later. */
-const AGAIN = /^(walk\.stopped-short|walk\.no-ground-there|spot-none-free|part\.out-of-reach|part\.grip-out-of-reach|edit\.body-stale|part\.held|part\.not-held|edit\.stale)$/;
+const AGAIN = /^(souls:crew-held-up|walk\.stopped-short|walk\.no-ground-there|spot-none-free|part\.out-of-reach|part\.grip-out-of-reach|edit\.body-stale|part\.held|part\.not-held|edit\.stale)$/;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const xz = ([x, z]) => `${(ROW[0] + x).toFixed(3)},${(ROW[1] + z).toFixed(3)}`;
@@ -109,6 +109,9 @@ function driver(seats, out, log) {
       // (a grip's walk to a lying frame's top refused so: the Soul walks to that nearest point instead, beside the top)
       if (near) words = ['walk', `${(Number(near[1]) / 1000).toFixed(3)},${(Number(near[2]) / 1000).toFixed(3)}`, '--wait'];
       else if (a.code === 'walk.no-ground-there') throw Object.assign(new Error(`${who}: ${words.join(' ')} refused ${a.code}`), { answer: a });
+      // a crew held up (one carrier off its place) does the `next` its refusal names, then is asked again
+      const then = a.code === 'souls:crew-held-up' && /next: carry to \S+ \S+ (-?[\d.]+,-?[\d.]+)/.exec(String(a.detail ?? ''));
+      if (then) await seats[who].cli('carry', 'to', words[2], then[1]);
       out.again.push({ at, who, words, code: a.code ?? `away_m ${a.away_m}` });
       await sleep(near ? 0 : 2000);
     }
