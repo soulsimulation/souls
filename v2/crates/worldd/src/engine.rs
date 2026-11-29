@@ -1752,6 +1752,14 @@ impl Engine {
                     }
                 } else {
                     let part = param_id(&a.params, 1, "take-needs-a-part")?;
+                    // #5533: asked while the crew's part is on its way down (a carry broken off), it waits until the
+                    // part rests, then takes it (before, it was answered already done and the part came to rest out of
+                    // the crew's hands).
+                    if self.carries.get(&activity).is_some_and(Carry::lowering) {
+                        // [`Engine::hold`], by its field: the crew's assembly is borrowed here.
+                        self.held.entry(activity).or_default().push(a.clone());
+                        return Ok(());
+                    }
                     // #5373: the part already in the crew's hands (taken, or on its way there) is already done.
                     if crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
                         == Some(part)
