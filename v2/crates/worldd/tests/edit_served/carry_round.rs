@@ -24,8 +24,14 @@ const RAIL: &str = r#"{"format": "souls-entry/1", "kind": "yard:rail", "owner": 
   "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A creator's place of a thing of the kind named `kind` (its full name begins so) into slot `slot` of `holder`, or
-/// on the ground at (x, z) µm when `holder` is none.
-fn place(w: &Seeded, rules: &replica::tree::Rules, kind: &str, at: Result<(Id, u64), (i64, i64)>) -> Op {
+/// on the ground at (x, z) µm when `holder` is none, the batch's name `name`.
+fn place(
+    name: u64,
+    w: &Seeded,
+    rules: &replica::tree::Rules,
+    kind: &str,
+    at: Result<(Id, u64), (i64, i64)>,
+) -> Op {
     let kind = rules
         .kinds
         .keys()
@@ -56,7 +62,7 @@ fn place(w: &Seeded, rules: &replica::tree::Rules, kind: &str, at: Result<(Id, u
         ),
     };
     Op::Place {
-        name: 1,
+        name,
         kind: Name::new(&kind).unwrap(),
         parent: Ref::Node(parent),
         at,
@@ -77,7 +83,10 @@ fn part_box(w: &Seeded, part: Id, [bw, bh, bd]: [i64; 3]) -> ([Xz; 4], [i64; 2])
         [p.x, p.z]
     };
     let y = x.pos.y;
-    ([c(-hx, -hz), c(hx, -hz), c(hx, hz), c(-hx, hz)], [y, y + bh * 1000])
+    (
+        [c(-hx, -hz), c(hx, -hz), c(hx, hz), c(-hx, hz)],
+        [y, y + bh * 1000],
+    )
 }
 
 /// The points a refusal's next names after `carry to <crew> ` (µm on the ground's plan), as `carry_blocked` reads them.
@@ -98,7 +107,12 @@ fn next_points(detail: &str, crew: Id) -> Vec<Vec3> {
 
 /// No sample since `mark` of the crew's carriers (a body of [`HUMAN_RADIUS`]) or of its load (frame A as it is held,
 /// from its crew node's samples) meets one of `parts` (boxes and heights above the flat ground) within its height.
-fn none_through(c: &StandCrew, mark: (usize, Vec3, Vec3), parts: &[([Xz; 4], [i64; 2])], what: &str) {
+fn none_through(
+    c: &StandCrew,
+    mark: (usize, Vec3, Vec3),
+    parts: &[([Xz; 4], [i64; 2])],
+    what: &str,
+) {
     let r = HUMAN_RADIUS * 1000;
     let rows = c.rows(mark);
     assert!(!rows.is_empty(), "{what}: the carriers' samples");
@@ -114,8 +128,9 @@ fn none_through(c: &StandCrew, mark: (usize, Vec3, Vec3), parts: &[([Xz; 4], [i6
         }
     }
     // The load: the crew node's samples, frame A held as its entry says.
-    let entries = c.w.dir.join("entries");
-    let entry = json::parse(&std::fs::read_to_string(entries.join("rack_upright.json")).unwrap()).unwrap();
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
+    let entry =
+        json::parse(&std::fs::read_to_string(kinds.join("rack_upright.json")).unwrap()).unwrap();
     let load = Load::of(&entry).unwrap();
     let fixed = Fixed::with_heights(
         parts.iter().map(|(q, _)| *q).collect(),
@@ -127,7 +142,9 @@ fn none_through(c: &StandCrew, mark: (usize, Vec3, Vec3), parts: &[([Xz; 4], [i6
         .flat_map(|p| p.effects.iter())
         .filter_map(|e| match &e.body {
             Body::Changes(cs) => cs.iter().find_map(|c2| match &c2.change {
-                Change::Motion(h) if h.node == c.crew => Some((h.pose.position, h.pose.orientation)),
+                Change::Motion(h) if h.node == c.crew => {
+                    Some((h.pose.position, h.pose.orientation))
+                }
                 _ => None,
             }),
             _ => None,
@@ -168,14 +185,19 @@ fn held_up_before(
         "{what}: held up: {end:?}"
     );
     assert!(
-        named.iter().any(|p| end
-            .detail
-            .contains(&format!("would walk into {}, seated in {}", show(*p), show(holder))))
-            && end.detail.contains("still held; next: carry to "),
+        named.iter().any(|p| end.detail.contains(&format!(
+            "would walk into {}, seated in {}",
+            show(*p),
+            show(holder)
+        ))) && end.detail.contains("still held; next: carry to "),
         "{what}: names the part, its holder and a next: {}",
         end.detail
     );
-    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "{what}: frame A still held");
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(c.crew),
+        "{what}: frame A still held"
+    );
     let front = body_at(&c.w, c.fb);
     println!("{what}: the front stopped at {front:?}");
     assert!(
@@ -189,7 +211,11 @@ fn held_up_before(
     let (end, mark) = c.led(to, span);
     println!("{what}: the next, carry to {to:?}: {end:?}");
     assert_eq!(end.kind, 1, "{what}: the next point is carried to: {end:?}");
-    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "{what}: frame A still held");
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(c.crew),
+        "{what}: frame A still held"
+    );
     none_through(c, mark, parts, &format!("{what}, the next"));
 }
 
@@ -200,23 +226,46 @@ fn held_up_before(
 fn a_crew_walk_across_a_bay_is_held_up_before_its_seated_beams() {
     let mut beams: Vec<Id> = Vec::new();
     let mut c = stand_crew_by("c5571r", 2, Some((54, -25)), &|_| {}, &mut |edit, y| {
+        // One batch, frames first: a frame alone stands held by nobody.
         let bay = y.bay.unwrap();
-        for s in ["upright_a", "upright_b"] {
-            edit(place(y.w, y.rules, "mars:rack_upright", Ok((bay, y.slots[s]))));
-        }
-        for s in ["beam_low_l", "beam_low_r", "beam_high_l", "beam_high_r"] {
-            beams.push(edit(place(y.w, y.rules, "mars:rack_beam", Ok((bay, y.slots[s])))));
-        }
+        let ops = [
+            ("mars:rack_upright", "upright_a"),
+            ("mars:rack_upright", "upright_b"),
+            ("mars:rack_beam", "beam_low_l"),
+            ("mars:rack_beam", "beam_low_r"),
+            ("mars:rack_beam", "beam_high_l"),
+            ("mars:rack_beam", "beam_high_r"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(k, (kind, s))| place(k as u64 + 1, y.w, y.rules, kind, Ok((bay, y.slots[*s]))))
+        .collect();
+        let names = edit(ops);
+        beams.extend((3..=6).map(|k| names[&k]));
     });
     let bay = c.bay.unwrap();
-    let parts: Vec<_> = beams.iter().map(|b| part_box(&c.w, *b, [51, 102, 2743])).collect();
+    let parts: Vec<_> = beams
+        .iter()
+        .map(|b| part_box(&c.w, *b, [51, 102, 2743]))
+        .collect();
     for (b, p) in beams.iter().zip(&parts) {
         println!("seated {}: {p:?}", show(*b));
-        assert_eq!(where_is(&c.w, *b).0, Some(bay), "{} seated in the bay", show(*b));
+        assert_eq!(
+            where_is(&c.w, *b).0,
+            Some(bay),
+            "{} seated in the bay",
+            show(*b)
+        );
     }
     // The near (west) beams' face.
     let near = parts[0].0.iter().map(|p| p[0]).min().unwrap();
-    held_up_before(&mut c, (near, 57 * M), (&[beams[0], beams[2]], bay), &parts, "the bay");
+    held_up_before(
+        &mut c,
+        (near, 57 * M),
+        (&[beams[0], beams[2]], bay),
+        &parts,
+        "the bay",
+    );
 }
 
 /// The standing rule on an assembly that is not a rack: a trestle (two legs 2.5 m apart) 6 m east of the stand, a rail
@@ -230,19 +279,42 @@ fn a_crew_walk_across_a_trestle_is_held_up_before_its_seated_rail() {
         std::fs::write(d.join("yard_rail.json"), RAIL).unwrap();
     };
     let mut c = stand_crew_by("c5571t", 2, None, &entries, &mut |edit, y| {
-        let trestle = edit(place(y.w, y.rules, "yard:trestle", Err((54 * M, -25 * M))));
+        let trestle = edit(vec![place(
+            1,
+            y.w,
+            y.rules,
+            "yard:trestle",
+            Err((54 * M, -25 * M)),
+        )])[&1];
         let (copy, _) = served_copy(y.w);
         let t = copy.tree();
-        let slot = slot_points(t, t.handle(trestle).unwrap(), t.handle(y.w.ground).unwrap())
-            .unwrap()[0]
-            .0;
+        let slot =
+            slot_points(t, t.handle(trestle).unwrap(), t.handle(y.w.ground).unwrap()).unwrap()[0].0;
         made.push(trestle);
-        made.push(edit(place(y.w, y.rules, "yard:rail", Ok((trestle, slot)))));
+        made.push(
+            edit(vec![place(
+                1,
+                y.w,
+                y.rules,
+                "yard:rail",
+                Ok((trestle, slot)),
+            )])[&1],
+        );
     });
     let (trestle, rail) = (made[0], made[1]);
-    assert_eq!(where_is(&c.w, rail).0, Some(trestle), "the rail seated in the trestle");
+    assert_eq!(
+        where_is(&c.w, rail).0,
+        Some(trestle),
+        "the rail seated in the trestle"
+    );
     let parts = vec![part_box(&c.w, rail, [60, 60, 2400])];
     println!("seated {}: {:?}", show(rail), parts[0]);
     let near = parts[0].0.iter().map(|p| p[0]).min().unwrap();
-    held_up_before(&mut c, (near, 57 * M), (&[rail], trestle), &parts, "the trestle");
+    held_up_before(
+        &mut c,
+        (near, 57 * M),
+        (&[rail], trestle),
+        &parts,
+        "the trestle",
+    );
 }

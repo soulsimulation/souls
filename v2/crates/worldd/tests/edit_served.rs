@@ -2388,10 +2388,10 @@ mod put_holders;
 
 #[path = "edit_served/carry_blocked.rs"]
 mod carry_blocked;
-#[path = "edit_served/two_bays.rs"]
-mod two_bays;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
+#[path = "edit_served/two_bays.rs"]
+mod two_bays;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
@@ -5889,8 +5889,8 @@ fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew
     stand_crew_by(tag, souls, bay_at, &|_| {}, &mut |_, _| {})
 }
 
-/// A creator's place of a thing, its edit's names: what [`stand_crew_by`]'s `build` places with.
-type PlaceEdit<'a> = dyn FnMut(Op) -> Id + 'a;
+/// A creator's batch of edits, the names it gave: what [`stand_crew_by`]'s `build` places with.
+type PlaceEdit<'a> = dyn FnMut(Vec<Op>) -> BTreeMap<u64, Id> + 'a;
 
 /// What [`stand_crew_by`]'s `build` is given besides the creator's place: the served rules, the world, the bay (if
 /// placed) and the yard's slot numbers by name.
@@ -5987,8 +5987,22 @@ fn stand_crew_by(
             fields: BTreeMap::new(),
         })
     });
+    let mut batch = |ops: Vec<Op>| loop {
+        edits += 1;
+        let bytes = edit_batch_intent(&w, creator_actor, edits, planned, ops.clone());
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            assert_eq!(got.kind, 1, "placed: {got:?}");
+            return got.names;
+        }
+    };
     build(
-        &mut creator_edit,
+        &mut batch,
         Yard {
             rules: &rules,
             w: &w,

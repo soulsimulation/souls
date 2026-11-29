@@ -266,7 +266,12 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
                     .map(|p| [p.x, p.z])
                     .map_err(|e| format!("{e:?}"))
             };
-            let q = [corner(1, 1)?, corner(1, -1)?, corner(-1, -1)?, corner(-1, 1)?];
+            let q = [
+                corner(1, 1)?,
+                corner(1, -1)?,
+                corner(-1, -1)?,
+                corner(-1, 1)?,
+            ];
             let mid = x.point(m).map_err(|e| format!("{e:?}"))?;
             let (y0, y1) = (mid.y - e.y, mid.y + e.y);
             let g = Terrain::ground(terrain.as_ref(), mid.x, mid.z, y0);
@@ -5768,10 +5773,7 @@ impl Engine {
             (Some(g), Ok((_, f))) => apart(g, f),
             _ => i64::MAX,
         };
-        let band = [
-            sim::ground::BODY_LOW * 1000,
-            sim::ground::BODY_HIGH * 1000,
-        ];
+        let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
         for m in self.activities.members(activity)? {
             let body = c.body(m.body)?;
             let p = body.pose.position;
@@ -5850,9 +5852,7 @@ impl Engine {
                     show(part),
                     show(holder)
                 ),
-                (None, Some(o)) => {
-                    off_words(&o, in_the_way(tree, carry.ground, *a, o.at, o.place))
-                }
+                (None, Some(o)) => off_words(&o, in_the_way(tree, carry.ground, *a, o.at, o.place)),
                 (None, None) => continue,
             };
             out.push((
@@ -6049,14 +6049,18 @@ fn blocked_by(
     let but = carry.began_in.clone().unwrap_or_default();
     // #5571: a part seated on the ground, by the thing that holds it (its assembly).
     let part = || {
-        seated.parts.iter().enumerate().find_map(|(k, (_, holder, [y0, y1]))| {
-            let g = Fixed::with_heights(
-                vec![seated.fixed.quads[k]],
-                vec![[y0 - floor, y1 - floor]],
-            );
-            (*holder != carry.activity && way(&g, &carry.load, from, to, &but).is_err())
-                .then_some(*holder)
-        })
+        seated
+            .parts
+            .iter()
+            .enumerate()
+            .find_map(|(k, (_, holder, [y0, y1]))| {
+                let g = Fixed::with_heights(
+                    vec![seated.fixed.quads[k]],
+                    vec![[y0 - floor, y1 - floor]],
+                );
+                (*holder != carry.activity && way(&g, &carry.load, from, to, &but).is_err())
+                    .then_some(*holder)
+            })
     };
     let thing = tree.handle(carry.ground).and_then(|gh| {
         tree.children(gh)?.iter().find_map(|h| {
