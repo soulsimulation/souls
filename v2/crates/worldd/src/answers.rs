@@ -2781,7 +2781,14 @@ impl Clock {
         if !matches!(taken, Taken::Edit(_) | Taken::Undo(_))
             && let Ok(body) = self.body_of(&intent)
             && let Some(e) = self.engine.as_mut()
-            && let Some(r) = e.bound(self.replica.tree(), body, id, intent.verb.as_str(), at, &intent.parameters)
+            && let Some(r) = e.bound(
+                self.replica.tree(),
+                body,
+                id,
+                intent.verb.as_str(),
+                at,
+                &intent.parameters,
+            )
         {
             let a = self.refused(actor, sequence, &r);
             return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));

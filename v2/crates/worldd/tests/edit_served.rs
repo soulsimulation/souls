@@ -4252,6 +4252,53 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     println!("crew A takes frame A off the stand: {got:?}");
     assert_eq!(got.kind, 1, "taken");
     assert_eq!(where_is(&w, fa).0, Some(crew_a), "frame A rides its crew");
+    // #5373 (T3.3): crew A's opener names its goal, upright_a, on the crew's node (`F_GOAL`); its other member may
+    // not; a slot that does not admit a frame is refused, and the same goal named again is already done.
+    let goal = |slot: &str| BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots[slot]))]);
+    refused(
+        &hands[1].act("carry:goal", crew_a, goal("upright_a")),
+        "goal.not-the-opener",
+        "crew A's goal from its back",
+    );
+    refused(
+        &hands[0].act("carry:goal", crew_a, goal("beam_low_l")),
+        "child-not-admitted",
+        "crew A's goal a beam's slot",
+    );
+    let got = hands[0].act("carry:goal", crew_a, goal("upright_a"));
+    assert_eq!(got.kind, 1, "crew A's goal: {got:?}");
+    let goal_of = |crew: Id| {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        t.node(t.handle(crew).unwrap())
+            .unwrap()
+            .fields()
+            .get(&sim::activity::carry::F_GOAL)
+            .cloned()
+    };
+    let named = Value::Array(vec![bay.to_value(), Value::Uint(slots["upright_a"])]);
+    assert_eq!(
+        goal_of(crew_a),
+        Some(named.clone()),
+        "F_GOAL on crew A's node"
+    );
+    let got = hands[0].act("carry:goal", crew_a, goal("upright_a"));
+    assert_eq!(got.kind, 1, "the same goal again: already done: {got:?}");
+    assert_eq!(
+        whys_caused(&w, &got.entries, "souls:already-done"),
+        vec![(crew_a, "carry:goal".to_owned())],
+        "said already done"
+    );
+    // A step toward the goal is any member's; one away from it, by one who did not open the crew, is refused.
+    let far = v3(where_is(&w, fa).2.x - 9_000_000, 0, where_is(&w, fa).2.z);
+    hands[1].walk_to(g, far);
+    let got = socket_end(&mut hands[1].s);
+    refused(
+        &got,
+        "in-a-crew",
+        "crew A's back walks it away from its goal",
+    );
+    assert!(got.detail.contains("its goal is slot"), "{}", got.detail);
     let (p, q) = ends(where_is(&w, fb).2, 0);
     both(&mut hands, (2, 3), p, q, "crew B to frame B");
     let crew_b = crew(&mut hands, (2, 3), g);

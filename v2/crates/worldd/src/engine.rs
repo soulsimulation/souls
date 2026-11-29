@@ -1540,7 +1540,9 @@ impl Engine {
                             _ => None,
                         };
                         let part = holds_on(&tree, activity).map(|h| h.load);
-                        let going = asm.setting_to(activity).is_some_and(|t| Some(t) == to.map(|to| (to, slot)));
+                        let going = asm
+                            .setting_to(activity)
+                            .is_some_and(|t| Some(t) == to.map(|to| (to, slot)));
                         let seated = matches!((to, slot, part), (Some(to), Some(k), Some(p))
                             if crate::assembly::in_slot(&tree, to, k) == Some(p));
                         if let (true, Some(p)) = (going || seated, part) {
@@ -1639,8 +1641,14 @@ impl Engine {
                 } else {
                     let part = param_id(&a.params, 1, "take-needs-a-part")?;
                     // #5373: the part already in the crew's hands (taken, or on its way there) is already done.
-                    if crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT) == Some(part) {
-                        let step = if a.verb == Verb::Unseat { "part:unseat" } else { "part:take" };
+                    if crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
+                        == Some(part)
+                    {
+                        let step = if a.verb == Verb::Unseat {
+                            "part:unseat"
+                        } else {
+                            "part:take"
+                        };
                         return self.already(&mut tree, a, now, (activity, part), step);
                     }
                     if self.carries.contains_key(&activity) {
@@ -1789,7 +1797,13 @@ impl Engine {
                         // #5373: the same lift asked again (by another member, say) is already done.
                         let board = c.board;
                         if a.params.get(&1).and_then(|v| read_id(v).ok()) == Some(board) {
-                            return self.already(&mut tree, a, now, (activity, board), "carry:lift");
+                            return self.already(
+                                &mut tree,
+                                a,
+                                now,
+                                (activity, board),
+                                "carry:lift",
+                            );
                         }
                         return Err(refusal("carry-lifted", show(activity)));
                     }
@@ -1952,14 +1966,21 @@ impl Engine {
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         // #5373: a load the crew has set down already (asked again, or set down as its carry broke
                         // off), let go and lying on the ground its carriers stand on, is already done.
-                        if let Some(h) = holds_on(&tree, activity).filter(|h| h.phase == grips::RELEASED)
+                        if let Some(h) =
+                            holds_on(&tree, activity).filter(|h| h.phase == grips::RELEASED)
                             && tree
                                 .handle(h.load)
                                 .and_then(|n| tree.node(n))
                                 .and_then(|n| n.parent())
                                 == Some(ground)
                         {
-                            return self.already(&mut tree, a, now, (activity, h.load), "carry:set-down");
+                            return self.already(
+                                &mut tree,
+                                a,
+                                now,
+                                (activity, h.load),
+                                "carry:set-down",
+                            );
                         }
                         return Err(refusal("not-carried", show(activity)));
                     };
@@ -4574,7 +4595,8 @@ impl Engine {
         moving: impl Fn(Id) -> Option<Id>,
         now: Micros,
     ) -> Vec<Id> {
-        self.marked.retain(|_, a| self.activities.members(*a).is_some());
+        self.marked
+            .retain(|_, a| self.activities.members(*a).is_some());
         let mut leading: BTreeMap<Id, Id> = self
             .led
             .iter()
@@ -4867,7 +4889,11 @@ impl Engine {
             let from_middle = |k: usize, body: Id| match k {
                 0 => Some([carry.span / 2, 0]),
                 1 => Some([-carry.span / 2, 0]),
-                _ => carry.sides.iter().find(|(s, _)| *s == body).map(|(_, p)| *p),
+                _ => carry
+                    .sides
+                    .iter()
+                    .find(|(s, _)| *s == body)
+                    .map(|(_, p)| *p),
             };
             let Some(lead) = members
                 .iter()

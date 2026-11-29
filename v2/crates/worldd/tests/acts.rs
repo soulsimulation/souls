@@ -1245,7 +1245,8 @@ fn t3_a_loaded_carrier_walks_only_with_its_crew_and_a_step_asked_twice_is_alread
         .expect("lifted");
     b.act("carry:lift", Some(carry), lift.clone())
         .expect("the same lift again: already done");
-    let v = |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let v =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
     let east = |at: Vec3, crew: Option<Id>| {
         let mut m = BTreeMap::from([(1, Value::Array(vec![v(at.x + 3_000_000), v(0), v(at.z)]))]);
         if let Some(c) = crew {
@@ -1255,7 +1256,10 @@ fn t3_a_loaded_carrier_walks_only_with_its_crew_and_a_step_asked_twice_is_alread
     };
     // T3.2: a walk that does not name the crew, and another activity's act, are refused by name with the way out.
     let bare = a.act("eden:walk", Some(g), east(at1(), None));
-    assert!(bare.as_ref().is_err_and(|r| r.contains("in-a-crew")), "{bare:?}");
+    assert!(
+        bare.as_ref().is_err_and(|r| r.contains("in-a-crew")),
+        "{bare:?}"
+    );
     let why = a.detail().unwrap_or_default();
     println!("T3 a bare walk: {bare:?}: {why}");
     assert!(why.contains("try: activity:leave"), "{why}");
@@ -1264,7 +1268,10 @@ fn t3_a_loaded_carrier_walks_only_with_its_crew_and_a_step_asked_twice_is_alread
         Some(g),
         p(&[(1, Value::Text(name(&fullname(PAIR))))]),
     );
-    assert!(other.as_ref().is_err_and(|r| r.contains("in-a-crew")), "{other:?}");
+    assert!(
+        other.as_ref().is_err_and(|r| r.contains("in-a-crew")),
+        "{other:?}"
+    );
     // T3.3: the back's walk that names the crew walks it; the front's, sent as it goes, is already done.
     b.send("eden:walk", Some(g), east(at2(), Some(carry)));
     a.send("eden:walk", Some(g), east(at1(), Some(carry)));
@@ -1278,7 +1285,12 @@ fn t3_a_loaded_carrier_walks_only_with_its_crew_and_a_step_asked_twice_is_alread
         .expect("a second set-down: already done");
     let r = run.replay();
     let t = r.tree();
-    let at = t.node(t.handle(plank()).unwrap()).unwrap().place().unwrap().position;
+    let at = t
+        .node(t.handle(plank()).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .position;
     let mid = (at1().x + at2().x) / 2 + 3_000_000;
     println!("T3 plank set down at {at:?}");
     assert!(
@@ -1296,14 +1308,17 @@ fn t3_a_loaded_carrier_walks_only_with_its_crew_and_a_step_asked_twice_is_alread
     println!("T3 already done: {steps:?}");
     assert_eq!(steps, ["carry:lift", "carry:walk", "carry:set-down"]);
     // T3.5: lifted again, a carrier's leave is taken and the load set down where it is.
-    a.act("carry:lift", Some(carry), lift).expect("lifted again");
+    a.act("carry:lift", Some(carry), lift)
+        .expect("lifted again");
     b.act("activity:leave", Some(carry), BTreeMap::new())
         .expect("a loaded carrier's leave is taken");
     a.act("activity:leave", Some(carry), BTreeMap::new())
         .expect("left");
     let downs = said(&run, "souls:carry-set-down");
     assert!(
-        downs.iter().any(|f| f.get(&3) == Some(&Value::Text(name("souls:partner-left")))),
+        downs
+            .iter()
+            .any(|f| f.get(&3) == Some(&Value::Text(name("souls:partner-left")))),
         "set down as its partner left: {downs:?}"
     );
     run.stop();
