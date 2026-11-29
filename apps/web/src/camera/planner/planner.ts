@@ -18,6 +18,11 @@
 //   bearing, distance and height, and a new shot is blended to, or cut to when it is far or the way is not clear.
 //   It also holds the cut limiter, which `mayCut` asks.
 //
+// C15 (#5355): a change of shot the camera chooses is for a natural moment (a turn, a start, a stop, a beat, a
+// destination coming near) or for a shot that has had a long time; the shots that are for a moment only (close, high
+// wide, big-sky wide) are offered through `Scene` and taken here on purpose; a cut keeps to its side of the line of
+// action; ties are broken by a seed.
+//
 // The map proposes; the drawn scene confirms (§4.3): `probe`, when given, casts a ray in the real scene. The running
 // shot is probed at every decision and a successor before it is taken; a place the scene contradicts is not trusted
 // for a while.

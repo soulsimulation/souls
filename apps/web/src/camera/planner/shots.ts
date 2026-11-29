@@ -8,6 +8,11 @@
 // bearing: the camera only translates, like a dolly. A hold stands at `anchor` and turns to keep the subject in frame.
 // Changing `az` or `dist` of a running shot (a viewer's orbit or zoom, #5389) is a change of these numbers and
 // nothing else.
+//
+// C15 (#5355) adds the composition: the preference's terms and their weights per kind of subject (`PROFILES`), the
+// close shot, the high wide and the big-sky wide as candidates the planner offers at their moments (`Scene`), and a
+// shot's own slow move (`over`: an arc, a push). A camera may sit under soft cover (a canopy): the rose's room for a
+// camera ends there, but the rose only scores the background here; where a camera may stand is `clearance` and `sight`.
 import { CLEAR, SOFT } from '../space-map/space-map.ts';
 import { HORIZON, STEP, type Subject, type SubjectKind, type Vec3 } from './subject.ts';
 
@@ -310,9 +315,11 @@ export const BEAT = 8;
 /** Whether the subject is walking up to a destination the world named: near, and ahead of it. */
 export const arriving = (s: Subject) => !!s.goal && s.moving && s.goalDist <= GOAL.near && s.goalDist > 0.8 && Math.abs(wrap(Math.atan2(s.goal[2] - s.centre[2], s.goal[0] - s.centre[0]) - s.front)) <= GOAL.cone;
 
-/** Score a shot for a subject (§4.5 at stage 1: visible over the forecast, free space, how long it stays valid,
- *  closeness to the view in hand, and the subject kind's preferences). `from`: where the camera is now, or null.
- *  Without `whole`, a shot that fails now is given up at once (its score is not worked out). */
+/** Score a shot for a subject (§4.5): visible over the forecast, free space, how long it stays valid, closeness to
+ *  the view in hand, and the preference (C15: face, look down, size, movement that fits, background, thing in use,
+ *  variety, side of the line of action, company; weighted by `PROFILES`). `from`: where the camera is now, or null.
+ *  Without `whole`, a shot that fails now is given up at once (its score is not worked out). `ctx`: what the planner
+ *  knows at this decision (`Scene`); without it the terms that need it say nothing. */
 export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t = 0, distrust: readonly Distrust[] = [], whole = true, ctx: Scene = PLAIN): Verdict {
   const aim = aimHeight(s), head = Math.min(s.height, 2.6) * 0.9, pref = PREFS[s.kind], ride = s.kind === 'ride', into = s.rider?.down ?? 0;
   const close = shot.kind === 'close', wide = shot.kind === 'wide', range = close ? CLOSE.range : HOLD_RANGE, most = wide ? WIDE.down : into ? into + INTO : BAND.down;
