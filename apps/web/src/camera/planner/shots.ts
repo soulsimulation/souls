@@ -52,11 +52,17 @@ export type Prefs = { az: number; down: number; fill: number };
 export const PREFS: Record<SubjectKind, Prefs> = {
   soul: { az: 40 * DEG, down: 6 * DEG, fill: 0.36 },
   group: { az: 30 * DEG, down: 10 * DEG, fill: 0.3 },
-  ride: { az: 60 * DEG, down: 14 * DEG, fill: 0.4 },
+  // C10: a ride is seen from its side, a little from above so the ground under it is in the picture, and whole
+  ride: { az: 70 * DEG, down: 12 * DEG, fill: 0.55 },
 };
+/** The ride profile (C10, §4.10, §10): the eye-level band does not apply. A ride's shots stand level with its middle
+ *  or above it, looking down by one of `downs`; at one of `fills` times the preferred share of the frame. */
+export const RIDE = { downs: [5 * DEG, 12 * DEG, 19 * DEG], fills: [1.2, 1, 0.8] };
+/** A ride that stands has left a standing camera's shot once it is this far from where it stood (metres). */
+const LEFT = 0.75;
 
 /** The point of the subject the camera looks at: over its centre, a little above half its height. */
-export const aimHeight = (s: Pick<Subject, 'height'>) => 0.62 * Math.min(s.height, 2.6);
+export const aimHeight = (s: Pick<Subject, 'height' | 'aim'>) => s.aim ?? 0.62 * Math.min(s.height, 2.6);
 /** What the frame must hold, metres: the subject's height, or its width when that is the tighter fit. */
 const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * s.radius) / Math.max(0.4, aspect) + 0.6);
 /** The distance at which the subject takes `fill` of the frame's height. */
@@ -85,8 +91,10 @@ const HOLD_AHEAD = 2, HOLD_BEARINGS = 8;
  *  ahead of it, to walk past. */
 export function candidates(s: Subject, fov: number, aspect: number): Shot[] {
   const out: Shot[] = [], pref = PREFS[s.kind], aim = aimHeight(s), [cx, cy, cz] = s.centre;
-  const dists = FILLS.map((f) => Math.max(2.4, distanceFor(s, pref.fill * f, fov, aspect)));
-  const heights = (d: number) => HEIGHTS.map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
+  const ride = s.kind === 'ride';
+  // a ride is framed from outside it: never nearer than its own reach
+  const dists = (ride ? RIDE.fills : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f, fov, aspect)));
+  const heights = (d: number) => ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : HEIGHTS.map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
   for (let i = 0; i < BEARINGS; i++) {
     const az = wrap((i * 2 * Math.PI) / BEARINGS);
     for (const dist of dists) for (const height of heights(dist)) {
@@ -144,7 +152,7 @@ const eye: Vec3 = [0, 0, 0];
  *  closeness to the view in hand, and the subject kind's preferences). `from`: where the camera is now, or null.
  *  Without `whole`, a shot that fails now is given up at once (its score is not worked out). */
 export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t = 0, distrust: readonly Distrust[] = [], whole = true): Verdict {
-  const aim = aimHeight(s), head = Math.min(s.height, 2.6) * 0.9, pref = PREFS[s.kind];
+  const aim = aimHeight(s), head = Math.min(s.height, 2.6) * 0.9, pref = PREFS[s.kind], ride = s.kind === 'ride';
   let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false;
   const room = space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]);
   for (let i = 0; i < TIMES.length; i++) {
@@ -154,7 +162,10 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
     const flat = Math.hypot(eye[0] - cx, eye[2] - cz);
     // free space: over the ground, clear of solids, not in another room than the subject's
     const ground = space.groundAt(eye[0], eye[2]);
-    if (eye[1] < ground + OVER_GROUND) { if (shot.anchor || ground + OVER_GROUND - cy > BAND.high + 0.5) good = false; else eye[1] = ground + OVER_GROUND; }
+    if (eye[1] < ground + OVER_GROUND) { if (shot.anchor || (!ride && ground + OVER_GROUND - cy > BAND.high + 0.5)) good = false; else eye[1] = ground + OVER_GROUND; }
+    // a ride is filmed from outside itself; and a camera that stands is for a ride that stands: once the ride has
+    // left, the shot is over, so the travelling shot takes over as it leaves and not after it has drawn away
+    if (ride && (flat < s.shell + ROOM || (shot.anchor && Math.hypot(cx - s.path[0], s.path[k + 1] - s.path[1], cz - s.path[2]) > LEFT))) good = false;
     const gap = good ? space.clearance(eye[0], eye[1], eye[2], i === 0 ? 1.5 : 0.5) : 0;
     if (gap < ROOM) good = false;
     // never inside a room the subject is not in (from outside, a doorway may still give a view in: §4.9)
@@ -182,12 +193,15 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   eyeOf(shot, s.centre[0], s.centre[1], s.centre[2], eye);
   const dx = eye[0] - s.centre[0], dz = eye[2] - s.centre[2], flat = Math.hypot(dx, dz) || 1e-6;
   const off = Math.abs(wrap(Math.atan2(dz, dx) - s.front)), cos = Math.cos(off);
-  const face = Math.max((1 + cos) / 2, 0.8 * Math.sqrt(Math.max(0, 1 - cos * cos))) * (1 - 0.25 * Math.min(1, Math.abs(off - pref.az) / (90 * DEG)));
+  // a ride has no face: its side is as good from ahead as from behind, so only the angle off its line of travel counts
+  const side = off > 90 * DEG ? 180 * DEG - off : off;
+  const face = ride ? 1 - Math.min(1, Math.abs(side - pref.az) / (90 * DEG))
+    : Math.max((1 + cos) / 2, 0.8 * Math.sqrt(Math.max(0, 1 - cos * cos))) * (1 - 0.25 * Math.min(1, Math.abs(off - pref.az) / (90 * DEG)));
   const down = Math.atan2(eye[1] - s.centre[1] - aim, flat), level = 1 - Math.min(1, Math.abs(down - pref.down) / (20 * DEG));
   const fill = sizeOf(s, 1.6) / (2 * Math.hypot(flat, eye[1] - s.centre[1] - aim) * Math.tan((shot.fov * DEG) / 2));
   const size = 1 - Math.min(1, Math.abs(fill - pref.fill) / pref.fill);
   const fits = s.moving ? (shot.anchor ? 0.35 : 1) : shot.anchor ? 1 : 0.5;
-  const prefScore = 0.5 * face + 0.15 * level + 0.15 * size + 0.2 * fits;
+  const prefScore = ride ? 0.4 * face + 0.25 * level + 0.2 * size + 0.15 * fits : 0.5 * face + 0.15 * level + 0.15 * size + 0.2 * fits;
   const near = from ? 1 - Math.min(1, Math.hypot(eye[0] - from[0], eye[1] - from[1], eye[2] - from[2]) / (2.5 * shot.dist)) : 0.5;
   const parts = { seen, lasts: lasts / NEVER, free: Math.min(1, Math.max(0, free) / 1.5), near, pref: prefScore };
   const w = WEIGHTS, sum = w.seen + w.lasts + w.free + w.pref;

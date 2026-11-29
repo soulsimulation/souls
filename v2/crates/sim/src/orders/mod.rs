@@ -86,6 +86,11 @@ pub const DONE: &str = "souls:done";
 pub const INPUT: &str = "souls:order-input";
 /// The act a queue's head took: `{1: intent, 2: slot's thing, 3: act}`.
 pub const TAKE: &str = "souls:order-take";
+/// A queue's head on the stand point of its freed slot whose sit would be refused for its way (P4e R1: a body still
+/// in it, `place-way-taken`, or crossing it, `place-way-crossing`): it waits at the head of its line and is offered the
+/// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name, 4: its words}`,
+/// written when the reason changes: the order's last reason, for its Soul's agent to read why it waits.
+pub const WAITS: &str = "souls:order-waits";
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
@@ -165,6 +170,11 @@ pub trait Where: Ground {
     /// prepared for this body's class and this exact goal. None is no supported way (the queue ends `souls:no-way`).
     fn toward(&self, body: Id, to: Vec3) -> Option<Vec3>;
     fn slot(&self, thing: Id) -> Option<SlotAt>;
+    /// What `body`'s sit into `thing` would be refused for its way now (P4e R1), if anything: its queue waits while it
+    /// would (`sim::slots::Slots::way_refused`). None by default.
+    fn way(&self, _c: &Controller, _body: Id, _thing: Id) -> Option<Refusal> {
+        None
+    }
 }
 
 /// A queue's head taking its slot by the act its order names: the world commits it (B3).
@@ -180,6 +190,8 @@ struct Open {
     order: Order,
     driver: Driver,
     last: Option<ControllerInput>,
+    /// The way refusal its queue last waited for (P4e), so [`WAITS`] is written when it changes.
+    waits: Option<Refusal>,
 }
 
 struct Line {
@@ -622,6 +634,7 @@ impl Orders {
                 order,
                 driver,
                 last: None,
+                waits: None,
             },
         );
         Ok(())
@@ -801,6 +814,32 @@ impl Orders {
                 .body(head)
                 .is_some_and(|b| node_of(b) == floor && apart(b.pose.position, stand) <= ARRIVED);
             if !there {
+                continue;
+            }
+            // A head whose sit would be refused for its way waits at the head of its line, legs still held, and is
+            // offered the slot again the next tick (P4e R1, main 29 Nov): never dropped by a refused take.
+            if let Some(r) = w.way(c, head, slot) {
+                let order = order.clone();
+                let again = self
+                    .open
+                    .get(&head)
+                    .is_some_and(|o| o.waits.as_ref() == Some(&r));
+                if !again {
+                    self.write(
+                        &order,
+                        now,
+                        WAITS,
+                        vec![
+                            (1, order.intent.to_value()),
+                            (2, slot.to_value()),
+                            (3, Value::Text(named(r.name))),
+                            (4, Value::Bytes(r.detail.as_bytes().to_vec())),
+                        ],
+                    );
+                }
+                if let Some(o) = self.open.get_mut(&head) {
+                    o.waits = Some(r);
+                }
                 continue;
             }
             let (order, act) = (order.clone(), act.clone());

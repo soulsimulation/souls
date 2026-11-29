@@ -622,3 +622,27 @@ test('a survey cycle may run its journey for up to 600 s; any other cycle keeps 
   const r = await f.runner({ ...survey, journeyTimeoutMs: 600000 }); assert.equal(r.status, 'PASS');
   assert.equal(journeyCap(survey), 600000); assert.equal(journeyCap(f.o), 90000); assert.equal(journeyCap({ cycle: { id: 'corrective-survey-' } }), 90000);
 });
+test('a ledger moved to another machine keeps its records, reads them at the new place and needs a new cycle there', async t => {
+  let identity; const f = setup(t, { source: r => identity(r) }); identity = f.identity;
+  f.o.journey = async c => c.check('contact', false); await f.runner(f.o);
+  // The whole tool folder (ledger and evidence) is copied to another place; the product is checked out there too.
+  const to = join(f.root, 'farm'), tool = join(to, 'tool'), product = join(to, 'product'); mkdirSync(to);
+  execFileSync('cp', ['-R', f.product, product]);
+  mkdirSync(tool); for (const name of ['ledger.json', 'runs']) execFileSync('cp', ['-R', join(f.root, name), join(tool, name)]);
+  const fromFile = f.o.ledger, hash = createHash('sha256').update(readFileSync(fromFile)).digest('hex');
+  identity = r => resolve(r) === product ? { root: product, head: 'p2' } : resolve(r) === tool ? { root: tool, head: 't1' } : f.identity(r);
+  Object.assign(f.o, { toolRoot: tool, sourceRoot: product, ledger: join(tool, 'ledger.json'), journey: async c => c.check('contact', true),
+    cycle: { id: 'farm-1', fix: { root: product, from: 'p1', to: 'p2', paths: ['fix.ts'], scope: 'next product head, on the farm' },
+      arms: { candidate: { root: product, head: 'p2' } }, plan: [{ arm: 'candidate', repeat: 1 }] } });
+  rmSync(join(f.root, 'runs'), { recursive: true });   // the old place's evidence is gone: only the copy can be read
+  await assert.rejects(f.runner(f.o), /ENOENT/);
+  f.o.ledgerMove = { from: fromFile, hash: '0'.repeat(64), roots: [{ from: f.root, to: tool }, { from: f.product, to: product }] };
+  await assert.rejects(f.runner(f.o), /ledger-move-hash/);
+  f.o.ledgerMove.hash = hash;
+  const r = await f.runner(f.o), after = f.ledger();
+  assert.equal(r.status, 'PASS'); assert.equal(after.attempts.length, 2); assert.equal(after.cycles.length, 2);
+  assert.equal(after.attempts[0].runDir.startsWith(f.root + '/runs/'), true);   // the old record keeps its own paths
+  assert.deepEqual(after.moves.map(m => [m.from, m.to, m.hash]), [[fromFile, f.o.ledger, hash]]);
+  await assert.rejects(f.runner(f.o), /ledger-move-hash|passing-scenario-rerun/);
+  delete f.o.ledgerMove; await assert.rejects(f.runner(f.o), /passing-scenario-rerun/);
+});
