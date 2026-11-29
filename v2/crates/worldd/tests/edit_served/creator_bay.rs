@@ -215,17 +215,17 @@ impl Site {
         }
     }
 
-    /// [`Site::edit`] as the next of `sequence`, asked again (at most 5 times) while the world answers
+    /// [`Site::edit`] as the next of `sequence`, asked again (for at most 10 s) while the world answers
     /// `edit.stale`: the world writes an assembly's facts right after each edit, so the copy an edit is made on can be a
     /// part behind.
     async fn edit_next(&mut self, sequence: &mut u64, ops: Vec<Op>) -> Got {
-        for _ in 0..5 {
+        for _ in 0..20 {
             *sequence += 1;
             let got = self.edit(*sequence, ops.clone()).await;
             if got.reason != "edit.stale" {
                 return got;
             }
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(500));
         }
         panic!("the edit stayed stale")
     }

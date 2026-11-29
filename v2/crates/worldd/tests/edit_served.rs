@@ -7514,17 +7514,15 @@ struct Site<'a> {
 /// of the ground the frame's own columns take once it stands in a bay. The client's `carry grip <frame> front|back`
 /// stands 0.35 m from the edge.
 const FRAME_FROM: i64 = 980_000;
-/// From a beam's middle to each of its end carriers along it, µm: 0.25 m beyond its end grips
-/// (`sim::activity::carry::Load::reach`), 75 mm beyond its ends.
-const BEAM_END: i64 = 1_197_000 + 250_000;
+/// From a beam's middle to each of its end carriers along it, µm (E209): inside its end grips, so that at a bay's
+/// mouth they stand inside the frames' planes, clear of a frame's holders 0.35 m beyond its ends in its plane
+/// (`grips::stance`; the world keeps bodies about 0.66 m apart). A carry keeps its carriers' places from its take, so
+/// they stand so from the take on: 0.44 m from each end grip, 0.63 m at the mouth once the beam is seated.
+const BEAM_END: i64 = 760_000;
 /// How far off a bay's beam slot's line a beam's crew stands to put it in or take it out, on the slot's own side of
 /// the bay (its mouth), µm: no carrier can stand on that line within reach of an end grip (the frames' columns stand on
 /// it), so the beam is set in from here on the world's straight track, each end carrier 0.57 m from its grip then.
 const BEAM_MOUTH: i64 = 450_000;
-/// From a beam's middle to each of its end carriers along it at a bay's mouth, µm (E209): inside the frames' planes, so
-/// clear of a frame's holders, who stand 0.35 m beyond its ends in its plane (`grips::stance`), the world keeping
-/// bodies about 0.66 m apart. Each end carrier is 0.44 m from its end grip there and 0.63 m once the beam is seated.
-const BEAM_MOUTH_END: i64 = 760_000;
 /// A rack bay's beam slots' lines either side of its middle, x µm (`rack_bay.json`).
 const BEAM_LINE: i64 = 572_000;
 
@@ -7809,20 +7807,19 @@ fn beam_way(from: Vec3, to: Vec3) -> Vec<Vec3> {
 }
 
 /// A beam's carriers, its length along z, the first at its +z end: [`BEAM_END`] from its middle, in line with it; for
-/// a beam slot of a rack bay, at the bay's mouth on the slot's side ([`BEAM_MOUTH`] off its line), [`BEAM_MOUTH_END`]
-/// from its middle. The test worlds'
+/// a beam slot of a rack bay, at the bay's mouth on the slot's side ([`BEAM_MOUTH`] off its line). The test worlds'
 /// bays stand at whole metres, so a point [`BEAM_LINE`] west or east of a whole metre is a bay's left or right slot's
 /// (no beam lies or is laid on such a line otherwise).
 fn beam_ends(at: Vec3) -> (Vec3, Vec3) {
     let off = at.x.rem_euclid(1_000_000);
-    let (x, end) = if off == 1_000_000 - BEAM_LINE {
-        (at.x - BEAM_MOUTH, BEAM_MOUTH_END)
+    let x = if off == 1_000_000 - BEAM_LINE {
+        at.x - BEAM_MOUTH
     } else if off == BEAM_LINE {
-        (at.x + BEAM_MOUTH, BEAM_MOUTH_END)
+        at.x + BEAM_MOUTH
     } else {
-        (at.x, BEAM_END)
+        at.x
     };
-    (v3(x, 0, at.z + end), v3(x, 0, at.z - end))
+    (v3(x, 0, at.z + BEAM_END), v3(x, 0, at.z - BEAM_END))
 }
 
 async fn walk_two(
@@ -9799,7 +9796,7 @@ fn a_held_dance_says_how_long_it_may_go_on_and_the_next_act_ends_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_two() {
     // E209: its end carriers inside the frames' planes, clear of the frames' holders at the mouth.
-    const ALONG: i64 = BEAM_MOUTH_END;
+    const ALONG: i64 = BEAM_END;
     let d = scratch("hgturn");
     let (facts, slots) = yard_world(&d);
     // The beam with four grips, two between its ends, so a crew of four takes it (0.135 C5: no more than its grips).
