@@ -411,6 +411,11 @@ pub enum Event {
     Directory(Box<(Directory, Reply)>),
     /// A gateway connection that is told each Soul's wind-down word (#3784): now, all of them, then each change.
     States(Reply),
+    /// #5378: a gateway connection's word of whose clients are connected ([`crate::away::PRESENCE`]): the connection,
+    /// each Soul and whether it is here, and whether the word is whole.
+    Presence(u64, Vec<(Id, bool)>, bool),
+    /// #5378: a gateway connection that told presence ended.
+    PresenceEnded(u64),
     /// Holds the clock thread for this long: the stuck-thread run (O4 A4).
     Stall(Duration),
     Stop,
@@ -1525,6 +1530,9 @@ struct Clock {
     /// Loose things' ends (F10b, #3476), and the ends of owner's links the tick's acts ended.
     loose: Ends,
     unlinked: Vec<Id>,
+    /// #5378: whose clients are away, and the gateway's words of it taken at the next tick.
+    away: crate::away::Away,
+    presence: Vec<Input>,
 }
 
 /// The edit checker's queue (S10): each job goes with the tick whose bodies it is checked against, the newest tick
@@ -6165,6 +6173,7 @@ impl Clock {
                 self.arrival(&bytes, reply, Stamps::default(), now);
             }
         }
+        self.take_presence(now);
         at[2] = mark();
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it.
@@ -6457,7 +6466,33 @@ impl Clock {
             && self.forming.is_empty()
             && self.engine_acts.is_empty()
             && self.inputs.is_empty()
+            && self.presence.is_empty()
             && self.bodies.as_ref().is_none_or(Bodies::still)
+    }
+
+    /// #5378 (T8 of #5269): the gateway's words of whose clients are connected since the last tick, each recorded as
+    /// an input and taken ([`crate::away::Away::apply`]); then each Soul whose client has been away
+    /// [`crate::away::GONE_AFTER`] leaves its activities ([`Engine::gone`], a membership change only), asked again
+    /// later while a part it alone holds up would fall.
+    fn take_presence(&mut self, now: Micros) {
+        for i in std::mem::take(&mut self.presence) {
+            let embodied: Vec<Id> = self
+                .life
+                .as_ref()
+                .map(|l| l.life.embodied().map(|(soul, _)| soul).collect())
+                .unwrap_or_default();
+            self.away.apply(&i, embodied, now);
+            self.inputs.push(i);
+        }
+        let gone = self.away.gone(now);
+        let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {
+            return;
+        };
+        for (soul, since) in gone {
+            if !e.gone(self.replica.tree(), &mut b.runner.controller, soul, since, now) {
+                self.away.again(soul, now);
+            }
+        }
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the
@@ -6469,6 +6504,7 @@ impl Clock {
             self.engine.as_ref().and_then(Engine::next_due),
             self.loose.next_due(),
             self.forms.next_due(),
+            self.away.next_due(),
         ]
         .into_iter()
         .flatten()
@@ -7503,6 +7539,8 @@ pub fn start<S: Storage + 'static>(
         states: BTreeMap::new(),
         loose,
         unlinked: Vec::new(),
+        away: crate::away::Away::default(),
+        presence: Vec::new(),
     };
     let lockstep = cfg.lockstep;
     let thread_beat = Arc::clone(&beat);
@@ -7660,6 +7698,10 @@ pub fn start<S: Storage + 'static>(
                             c.states_to.push(r);
                         }
                     }
+                    Event::Presence(conn, rows, whole) => {
+                        c.presence.extend(c.away.told(conn, rows, whole));
+                    }
+                    Event::PresenceEnded(conn) => c.presence.extend(c.away.ended(conn)),
                     Event::Stall(d) => thread::sleep(d),
                     Event::RunTo { done, .. } => return Some(done),
                     Event::Stop => {}
@@ -8406,9 +8448,14 @@ pub fn serve(world: Door, mut stream: UnixStream) {
             }
         });
     }
+    // #5378: a connection that told presence takes it with it when it ends.
+    let told = AtomicBool::new(false);
     let end = || {
         ended.store(true, SeqCst);
         handover.ended(n);
+        if told.load(SeqCst) {
+            let _ = world.events.send(Event::PresenceEnded(n));
+        }
     };
     loop {
         let mut len = [0u8; 4];
@@ -8443,6 +8490,14 @@ pub fn serve(world: Door, mut stream: UnixStream) {
                 }
             });
             if world.events.send(Event::States(words)).is_err() {
+                return end();
+            }
+            continue;
+        }
+        // #5378: the gateway's word of whose clients are connected; it answers nothing.
+        if let Some((rows, whole)) = crate::away::read_frame(&bytes) {
+            told.store(true, SeqCst);
+            if world.events.send(Event::Presence(n, rows, whole)).is_err() {
                 return end();
             }
             continue;

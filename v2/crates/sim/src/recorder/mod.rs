@@ -64,6 +64,14 @@ pub enum Input {
     /// outstanding (the rest came back late, for a later tick). Recorded only then: at every other body tick each
     /// outstanding batch is taken, as lockstep takes them.
     Planned { at: u64, taken: u64 },
+    /// #5378: the gateway's word of whose clients are connected: the Souls `here` now are, those `away` are not. A
+    /// `whole` word names every Soul connected (an embodied Soul it does not name is away): sent at each connection to
+    /// the world, and taken at the connection's end with nobody here.
+    Presence {
+        here: Vec<Id>,
+        away: Vec<Id>,
+        whole: bool,
+    },
 }
 
 /// Words held by reference, as T8 writes them: `{21: reference}`.
@@ -118,6 +126,15 @@ impl Input {
                 (2, Value::Uint(*at)),
                 (3, Value::Uint(*taken)),
             ]),
+            Input::Presence { here, away, whole } => {
+                let ids = |v: &[Id]| Value::Array(v.iter().map(Id::to_value).collect());
+                map(vec![
+                    (1, Value::Uint(6)),
+                    (2, ids(here)),
+                    (3, ids(away)),
+                    (4, Value::Uint(u64::from(*whole))),
+                ])
+            }
         }
     }
 
@@ -168,6 +185,17 @@ impl Input {
                 at: uint(take(2)?)?,
                 taken: uint(take(3)?)?,
             },
+            6 => {
+                let ids = |v: Value| match v {
+                    Value::Array(a) => a.iter().map(replica::effects::read_id).collect(),
+                    _ => Err(bad("not a list of ids")),
+                };
+                Input::Presence {
+                    here: ids(take(2)?)?,
+                    away: ids(take(3)?)?,
+                    whole: uint(take(4)?)? == 1,
+                }
+            }
             n => return refuse("input-bad", format!("input kind {n}")),
         };
         if !m.is_empty() {

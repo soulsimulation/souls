@@ -6,6 +6,7 @@
 pub mod acts;
 pub mod answers;
 pub mod assembly;
+pub mod away;
 pub mod bodies;
 pub mod buildsafe;
 pub mod carrier;
