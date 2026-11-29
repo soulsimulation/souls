@@ -142,11 +142,11 @@ never turned back for it; past that the raise stops held where it stands: `souls
 (`part raise` by a member of the crew), it is seated as its end would have been; `part lower` lays it down from there
 (`souls:lower` why `souls:lower-asked`). Another slot named is refused `raise.not-at-slot`, a holder out of reach
 `part.grip-out-of-reach`; a leave is refused `raise.under-way` until it is seated or laid down; a world started again
-lays it down (`souls:world-restarted`), as any raise part way. A put's set-in waits the same 30 s, then is refused. Such a part cannot stand loose: a
-creator's place of one on a surface, not into a slot and with a turn about the vertical (or none), lies as a crew's
-set-down leaves it (`Load::resting`; worldd's `buildsafe::rest_as_kinds`, E203): its middle over the place's point, its
-lowest side at that point's height, its front face up, its top along the turn's +x. A place into a slot stands as the
-slot says; a place whose turn already lies or leans is kept as stated.
+lays it down (`souls:world-restarted`), as any raise part way. A put's set-in waits the same 30 s, then is refused.
+A part raised about its foot cannot stand loose: a creator's place of one on a surface, not into a slot and with a turn
+about the vertical (or none), lies as a crew's set-down leaves it (`Load::resting`; worldd's `buildsafe::rest_as_kinds`,
+E203): its middle over the place's point, its lowest side at that point's height, its front face up, its top along the
+turn's +x. A place into a slot stands as the slot says; a place whose turn already lies or leans is kept as stated.
 
 Carried together (Engine v2 B9, 0.135 C2), a load is what its entry states: its longest side is carried lengthways, its
 width is the larger of its other two sides, its two outermost `grip` points along its length are where its two carriers

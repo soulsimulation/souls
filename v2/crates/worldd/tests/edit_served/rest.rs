@@ -168,8 +168,8 @@ fn yaw(deg: i64) -> Quat {
 /// E203.1 and E203.3: the creator conjures each construction part on the ground with no turn. The two frames lie as a
 /// crew's set-down leaves them (middle over the point, lowest side on the ground, front face up, top along +x); a beam,
 /// a 2x4 and a sheet lie as drawn, their places kept. A frame into a stand's slot stands in it; one placed already
-/// lying, a yaw and a lean on it, is kept to the micrometre. A sheet on a standing Soul is refused `edit.would-bury`
-/// as before. A crew of two takes the lying 2.4 m frame from just beyond its ends (E103's D2: 1294 mm behind its middle
+/// lying, turned 30 degrees and 3 mm high, is kept to the micrometre. A sheet on a standing Soul is refused `edit.would-bury`
+/// as before, and so is a frame whose lying outline covers the Soul where its standing one would not. A crew of two takes the lying 2.4 m frame from just beyond its ends (E103's D2: 1294 mm behind its middle
 /// and 1338 mm ahead), and the creator removes every other part.
 #[test]
 fn conjured_parts_rest_as_their_kind_says() {
@@ -345,6 +345,28 @@ fn conjured_parts_rest_as_their_kind_says() {
         (2, "edit.would-bury"),
         "{got:?}"
     );
+    // The judge sees the lying pose: a frame whose point is 1 m beside the Soul would stand clear of it (0.61 m either
+    // side of the point), but lies over it (1.22 m either side); so too turned 90 degrees, lying along z.
+    for (at, turn, what) in [
+        (
+            Vec3::new(stood.x + 1_000_000, 0, stood.z),
+            Quat::IDENTITY,
+            "no turn",
+        ),
+        (
+            Vec3::new(stood.x, 0, stood.z + 1_000_000),
+            yaw(90),
+            "turned 90 degrees",
+        ),
+    ] {
+        let got = c.edit(vec![c.on_ground(1, PARTS[0], at, turn)]);
+        println!("a frame conjured lying over a standing Soul, {what}: {got:?}");
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "edit.would-bury"),
+            "{what}: {got:?}"
+        );
+    }
 
     // E203.3: the crew takes the lying 2.4 m frame from beyond its ends.
     let body = body_of(&c.w, c.w.souls[1]);
@@ -433,7 +455,8 @@ fn lay(
 }
 
 /// E203.2: four of each part in a row at `souls-god`'s help gaps (`place --row 4 --gap g [--along z]`, the spots
-/// `spotsOf` sends: `--gap` apart, centred on `--at`), a 2x2 grid of frames, and a row of frames turned 90 degrees
+/// `spotsOf` sends: `--gap` apart, centred on `--at`), a 2x2 grid of each at the help's grid gaps, and a row of frames
+/// turned 90 degrees
 /// (`--facing`): each batch commits and no two parts overlap on the plan.
 #[test]
 fn rows_of_conjured_parts_lie_side_by_side() {
@@ -462,21 +485,30 @@ fn rows_of_conjured_parts_lie_side_by_side() {
             &mut all,
         );
     }
-    // A grid of frames: the row's gap across them, their length and the same 0.38 m clear along them.
-    lay(
-        &mut c,
-        PARTS[0],
-        &spots(50 * M, -10 * M, 2, 2, 2_820, 1_600),
-        Quat::IDENTITY,
-        "a 2x2 grid of frames",
-        &mut all,
-    );
+    // The help's 2x2 grids: (kind, x gap, z gap mm), and the grid's middle (m).
+    let grids: [(&'static str, i64, i64, i64); 5] = [
+        (PARTS[0], 2_800, 1_600, 45),
+        (PARTS[1], 4_000, 1_600, 53),
+        (PARTS[2], 500, 3_100, 59),
+        (PARTS[3], 2_200, 300, 62),
+        (PARTS[4], 2_200, 1_500, 67),
+    ];
+    for (plain, gx, gz, x) in grids {
+        lay(
+            &mut c,
+            plain,
+            &spots(x * M, -10 * M, 2, 2, gx, gz),
+            Quat::IDENTITY,
+            &format!("a 2x2 grid of {plain}"),
+            &mut all,
+        );
+    }
     // `--facing e`'s yaw: each frame turned as it lies, its length now along z, the row along x.
     let before = all.len();
     lay(
         &mut c,
         PARTS[0],
-        &spots(57 * M, -10 * M, 4, 1, 1_600, 0),
+        &spots(40 * M, -15 * M, 4, 1, 1_600, 0),
         yaw(90),
         "a row of four frames turned 90 degrees",
         &mut all,
