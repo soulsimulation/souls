@@ -1,0 +1,30 @@
+// Camera C08 (#5348): the new camera's ear on the live stream. With `?camera=new` the stream reader's snapshot and
+// parts are also handed to the camera (world-facts.ts and the space map read them); without the flag this is one check
+// when the reader starts. Messages that come before the camera's own chunk has loaded are kept for it.
+type StreamMsg = { t: string; s?: unknown; p?: unknown };
+
+export const newCamera = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera') === 'new';
+
+let waiting: StreamMsg[] = [];
+let sink: ((m: StreamMsg, fresh: boolean) => void) | null = null;
+let fresh = false;
+
+/** Listens to a stream reader beside the page's own listeners (use-v2-souls.ts); returns the reader. */
+export function watchCameraStream<W extends { addEventListener(type: 'message', f: (e: MessageEvent) => void): void }>(reader: W): W {
+  if (!newCamera()) return reader;
+  waiting = []; fresh = true; // a new reader starts from its own snapshot
+  reader.addEventListener('message', (e) => {
+    const m = e.data as StreamMsg | null;
+    // (a pointer only when it carries courses' places: a still world writes no part, yet its rides go on, C10)
+    if (m?.t !== 'snapshot' && m?.t !== 'part' && !(m?.t === 'pointer' && (m.p as { courses?: unknown } | undefined)?.courses)) return;
+    if (sink) { sink(m, fresh); fresh = false; } else waiting.push(m);
+  });
+  return reader;
+}
+
+/** The camera takes the stream: what was kept so far, then each message as it comes. `fresh` marks a new reader's first. */
+export function takeCameraStream(f: (m: StreamMsg, fresh: boolean) => void): void {
+  sink = f;
+  for (const m of waiting) { f(m, fresh); fresh = false; }
+  waiting = [];
+}

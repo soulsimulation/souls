@@ -131,14 +131,26 @@
 //   is woken by a `replaced` event, and its agent's next command (not a wait, a read, a status or a stop) signs it in
 //   again. Meanwhile it asks every REPLACED_RETRY_MS (5 min) whether the Soul is free (`?free=1`): the gateway closes
 //   that sign-in as `agent.held` while a live socket holds the Soul, and signs it in once none does, so a client left
-//   off when the other one went comes back by itself and never takes the Soul from a live one.
+//   off when the other one went comes back by itself and never takes the Soul from a live one. The two share the
+//   world's one numbering of the Soul's intents (#4978): each sign-in's outcome names the newest sequence sent for the
+//   Soul, and one that took it from the other numbers after it (`numberAfter`); the other's answers, replayed on a
+//   resume, are not taken for its own. An act it held for a sign-in the other then took, or sent after the gateway
+//   last read its socket, is refused here as `agent.replaced`; one the gateway reads after is refused there.
 // - **Reconnects** with growing, randomised waits (from 100 ms to 5 s) and **resumes** from its cursor (R5 rule 1; the
 //   gateway replays what it kept after it, and after the frames it counted as applied at it: `seen`, #3346). A
-//   socket not signed in within 5 s is given up and another started. Every frame is built and read by replica's WASM
-//   build (`wire*`).
+//   socket not signed in within 5 s is given up and another started; one it gives up after (a sync unanswered and
+//   nothing received for 10 s, 60 s on a link found slow) is let go at once, and acts wait for the next sign-in
+//   (#4980). One whose frames still arrive while a sync's answer is late is behind, not gone: it stays, says
+//   `gap.why` `behind`, and its acts go on it (#4979: on a link slower than the world's speech, reconnecting only fell
+//   behind again). Frames heard only in the first second of the sync were already on their way and are no such
+//   sign: a network that stalls then is let go 10 s after the last of them, not found slow. One the gateway let go for a full queue is closed as `agent.behind` (1013): it signs in again at
+//   once, and answers say `gap.why` `behind` until its copy is current again (#4979). A `wait` under way is told when
+//   a signed-in socket is lost (`{"kind":"disconnected","say":..}`, with `"why":"behind"` then) and when the next is
+//   current (`{"kind":"reconnected", "gap_ms":..}`), once each a gap (#4977). Every frame is built and read by
+//   replica's WASM build (`wire*`).
 // - **Holds a copy of its scope** (R5's `sync::Copy`, in WASM memory). On a fresh stream, when the gateway answers
 //   `stream.cannot-resume`, or when it holds nothing yet, it compares and descends through the gateway (R5b, #3164),
-//   one request at a time, then takes the hashes' version as its cursor and carries on with the stream. It counts as
+//   up to SYNC_WINDOW requests in flight (N12), then takes the hashes' version as its cursor and carries on with the stream. It counts as
 //   connected, and sends intents, only once its copy is current.
 // - **Each intent is sent at most once**: its sequence is written to disk before it goes out, and nothing resends
 //   it. An intent sent and not answered by the next sign-in stays `unanswered` in `status`.
@@ -152,7 +164,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
 import { QUOTED_NOTE, brief, changedBlock, heldBy, holdingOf as heldIn } from '../brief/brief.mjs';
-import { changedBetween, decode, posesOf, publicNames as toldNames, rememberPublicNames, rememberPublicWords, rowsOf, sequenceOf, shapesOf } from '../brief/copy.mjs';
+import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames, rowsOf, sequenceOf, shapesOf, takeRecords } from '../brief/copy.mjs';
 import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
@@ -160,14 +172,17 @@ import { stats, transcriptOf } from '../stats/stats.mjs';
 import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
 import { moveForm, moveVerdict, seatedAfter } from './moves.mjs';
 import { BATCH_MOST, BATCH_READS, catalog, context, metresFrom, query } from './reads.mjs';
+import { climbNamed, climbOffers, nothingToStandOn, placeAt, placesIn, rowsWithPlaces, waysOf } from '../view/ways.mjs';
 import { CURRENT_MS, candidateOf, canOf, isCurrent, judge, sift } from '../check/check.mjs';
 import { aboardOf, aboardWords } from '../check/aboard.mjs';
 import { otherSlot, wireArgs } from '../check/other-slot.mjs';
 import { risesFromSeat } from '../check/stand.mjs';
 import { BARE, bareAct } from '../check/bare.mjs';
+import { sitByKind } from '../check/by-kind.mjs';
 import { ORDER_ENDED, STUCK, stuckOf, whyOf } from './stuck.mjs';
-import { kindsHeld, kindsIn, stateOf } from '../check/state.mjs';
-import { folderStamp, keptOne } from '../check/kept.mjs';
+import { afarFor, afarOf, satInOf } from './afar.mjs';
+import { definedIn, kindsHeld, kindsIn, stateOf } from '../check/state.mjs';
+import { folderStamp, keptKinds, keptOne } from '../check/kept.mjs';
 import { actWords, isGesture, nearestIds, nearestOffers, offerNamed, offersOf, repeatsOf } from '../check/offers.mjs';
 import { Table } from '../reflex/reflex.mjs';
 import { Wakes } from '../wake/wake.mjs';
@@ -184,7 +199,7 @@ import { feederFor } from '../memory/feeder.mjs';
 import { KIND_PLAIN, OFFER_EVENTS, converseIntents, offerNote, offerPlace } from '../converse/converse.mjs';
 import { KIND as GIVE_KIND, giveIntents } from '../give/give.mjs';
 import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/together.mjs';
-import { GO_MOST_MS, NEAR_WORDS, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, workLines } from '../carry/carry.mjs';
+import { GO_MOST_MS, NEAR_WORDS, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
@@ -195,6 +210,8 @@ import { reconnectWait } from './reconnect.mjs';
 // gatewayd's `REPLACED`: another client of this Soul signed in, and this socket was let go; or, asked only if free, a
 // live socket holds the Soul. While replaced, the daemon asks whether the Soul is free this often.
 const REPLACED = 4001;
+// The gateway let this socket go for a full queue (#4979): 1013 with the reason `agent.behind`. It signs in again at once.
+const BEHIND = 1013, AGENT_BEHIND = 'agent.behind';
 const REPLACED_RETRY_MS = Number(process.env.SOULS_REPLACED_RETRY_MS) || 5 * 60_000;
 // A socket not signed in by then is given up and another started: one whose upgrade answer was lost can otherwise
 // stay connecting for good, firing neither open nor close (seen with Node 22's WebSocket).
@@ -263,13 +280,20 @@ const unhex = (s) => new Uint8Array(Buffer.from(s, 'hex'));
 const scope = unhex(seat.grant.scope);
 
 // --- State on disk: the cursor and the sequences ------------------------------------------------------------------
-const state = { cursor: null, sequence: 0, unanswered: [], ...(existsSync(rt.state) ? JSON.parse(readFileSync(rt.state, 'utf8')) : {}) };
+// #4978: `foreign`, the ranges of sequences another client of this Soul numbered (`[from, to]`, the newest last), whose
+// answers are not this client's; `alias`, an own intent sent under a later sequence than the one its agent was told.
+const state = { cursor: null, sequence: 0, unanswered: [], foreign: [], alias: {}, ...(existsSync(rt.state) ? JSON.parse(readFileSync(rt.state, 'utf8')) : {}) };
+// #4978: a Soul's acts held when the daemon last stopped were never sent, and the other client may number into them.
+if (seat.grant.actor !== 'creator' && state.sent !== undefined && state.sequence > state.sent) {
+  state.foreign.push([state.sent + 1, state.sequence]);
+  state.sent = state.sequence;
+}
 const save = () => { if (ended) return; writeFileSync(`${rt.state}.tmp`, JSON.stringify(state) + '\n', { mode: 0o600 }); renameSync(`${rt.state}.tmp`, rt.state); };
 const queued = []; // intents made while no socket was signed in, not yet sent
 const events = []; // what happened since the last read
 const heardSince = []; // what this Soul heard since its last turn (a look or a wait), for the brief (C6)
 const HEARD_KEPT = 50, HEARING_BUDGET = 8000; // bytes a world second the view stream may use
-const counts = { sent: 0, answered: 0, connects: 0, resumed: 0, cannotResume: 0, drops: 0, entries: 0, follows: 0, build: null };
+const counts = { sent: 0, answered: 0, connects: 0, resumed: 0, cannotResume: 0, drops: 0, entries: 0, follows: 0, foreign: 0, build: null };
 // Bounded transport diagnostics: item kinds only, never tokens, words or encoded frames.
 const viewKinds = [];
 let viewGrants = 0;
@@ -282,10 +306,60 @@ const serving = new Map(); // sequence → the message its act serves
 const replyOf = new Map(); // C15: a message's reply, sent with its close
 const closedMail = new Map(); // Q1: messages this daemon closed (id → state), so a later `--for` or `ack` on one is told, not refused
 const closes = []; // closes not yet sent, for the next sign-in
+// First-day 27 Nov: the owner's card says "listening" only while a reader (`listen`, `wait`) is open here, and
+// "Thinking…" only once the model's turn has a message, not when this daemon was given it. Told to the gateway as
+// `{"listening": true|false}` and `{"read": {"id"}}`; it tells the owner's page.
+// An agent that loops on `wait` works through what it was handed between readers: it still listens until this long
+// after both its last reader closed and its last command (a model's turn can take a minute).
+const LISTEN_GAP_MS = 60_000;
+let listeners = 0, listeningSaid = false, listenOff = null, readerClosedAt = 0;
+const handedMail = new Set(); // ids a reader handed out: read once the model's turn sends a command
+const readMail = new Set(); // ids the model's turn has (read)
+const toldRead = new Set(); // of those, the ids told on this sign-in
+function sayListening() {
+  const on = listeners > 0 || listenOff !== null; // within the grace after a reader, still listening (a reconnect too)
+  if (on === listeningSaid || !ws || !signedIn) return;
+  listeningSaid = on;
+  ws.send(JSON.stringify({ listening: on }));
+}
+function readerOpened() { listeners++; clearTimeout(listenOff); listenOff = null; sayListening(); }
+function listenGap() {
+  clearTimeout(listenOff);
+  const left = Math.max(readerClosedAt, lastCommand) + LISTEN_GAP_MS - Date.now();
+  if (listeners > 0 || left <= 0) { listenOff = null; sayListening(); return; }
+  listenOff = setTimeout(listenGap, left);
+  listenOff.unref?.();
+}
+function readerClosed() {
+  listeners = Math.max(listeners - 1, 0);
+  readerClosedAt = Date.now();
+  listenGap();
+}
+/** Reads are told to the gateway as soon as the socket is signed in; one made while it is not waits for the next. */
+function tellRead() {
+  if (!ws || !signedIn) return;
+  for (const id of readMail) {
+    if (toldRead.has(id)) continue;
+    toldRead.add(id);
+    ws.send(JSON.stringify({ read: { id } }));
+  }
+}
+function markRead(ids) {
+  for (const id of ids) {
+    handedMail.delete(id);
+    if (mail.has(id)) readMail.add(id);
+  }
+  tellRead();
+}
 const copy = new wire.Copy(); // its scope, by hash (R5b)
-// A sync request not answered by then is given up and the socket started again. It is per request, not per sync: an
-// Eden-sized scope (10,000 records, 64 a request) takes about 160 round trips, over 10 s at 65 ms each (#3424).
+// A sync whose socket received nothing for this long is given up and the socket started again (`awaitAnswer`): it is
+// per answer, not per sync, as an Eden-sized scope (10,000 records, 64 a request) is about 160 requests (#3424).
 const SYNC_WITHIN = 10_000, SYNCS_KEPT = 8;
+// N12: records requests a sync keeps in flight. One at a time, Eden's first sync was about 156 round trips (22 s at
+// soul.game's 140 ms); with 16 out, the rounds overlap. 16 of the largest (64 hashes, about 2.6 KB charged each) is
+// 42 KB of the gateway's 64 KiB per agent (`world_link::SYNCS_MOST`), with room for public names beside them; the
+// gateway keeps 2 of them in the world's sync line (`SYNC_TURN`) and the rest in order.
+const SYNC_WINDOW = 16;
 // A subscription not granted by then no longer holds the follow back (a gateway that sends no grant).
 const GRANT_WITHIN = 2_000;
 const syncs = []; // the last syncs: kind, time and R5's counts
@@ -338,6 +412,14 @@ let stopped = 0; // acts stopped locally, for the trace
 // (and why) it has not been known current; null while it is.
 const startedAt = performance.now();
 let confirmedAt = null, changedAt = null, cutAt = startedAt, cutWhy = 'not-connected';
+let laggingAt = null; // when the socket, frames still arriving, was found behind on a sync's answer (#4979)
+// A link found behind: until a whole sync is answered within SYNC_WITHIN again, a socket on it is given up only after
+// SLOW_QUIET with nothing received (#4979), not SYNC_WITHIN (#4980's bound on a link that kept up).
+let slowLink = false;
+const SLOW_QUIET = 60_000;
+// A frame heard within this of a sync's start was on its way before an answer could be late, as on any link: it shows
+// the socket was alive when it asked, not that frames still arrive ahead of a late answer (`awaitAnswer`).
+const IN_FLIGHT = 1_000;
 const traceFile = openTrace(rt.dir);
 const trace = { ...traceFile, write: (record) => ended || traceFile.write(record) };
 // A creator's recent commands, refused or not (`souls-god trace`): kept on disk beside the state, so a restart keeps them.
@@ -352,10 +434,15 @@ const joinsOf = new Set(); // own join sequences: only a successful receipt requ
 let ws = null, signedIn = false, attempt = 0, refusals = 0, stopping = false, since = Date.now(), signedInAt = 0;
 let replacedAt = null; // when another client of this Soul took it, while this daemon waits for its next command
 let retryTimer = null, gaveUpAt = -Infinity; // the next sign-in (or ask whether the Soul is free); a sign-in given up
+let lostAt = null; // #4977: when a signed-in socket was lost, until the next is current
 
 let sentAt = -Infinity; // when an intent last went, on the steady clock
-function send(bytes, sequence, ranked) {
+function send(bytes, sequence, ranked, world = sequence) {
   sentAt = performance.now();
+  // #4978: what went on this socket and is unanswered, for a replaced one's refusals; the newest handed to a socket.
+  ws.sent = (ws.sent ?? []).filter((x) => state.unanswered.includes(x.sequence));
+  ws.sent.push({ world, sequence });
+  state.sent = Math.max(state.sent ?? 0, world);
   // Written down before it goes, so neither a drop nor a restart sends it again.
   state.unanswered.push(sequence);
   save();
@@ -363,6 +450,60 @@ function send(bytes, sequence, ranked) {
   rankedOf.set(sequence, ranked);
   trace.write({ k: 'send', seq: sequence, ranked });
   ws.send(bytes);
+}
+
+// --- #4978: one numbering for every client of this Soul -----------------------------------------------------------
+// Two clients of one Soul (its token in two homes) take turns holding it, and the world numbers its intents once: a
+// second intent under a sequence it has seen is a repeat of the first, answered with the first's answer. The gateway
+// tells each sign-in the newest sequence sent for the Soul; a client that took it from another numbers after that.
+
+/** Whether `sequence` is one another client of this Soul numbered. */
+const foreign = (sequence) => state.foreign.some(([from, to]) => sequence >= from && sequence <= to);
+/** A sequence this client numbered and the world never took (refused before it, by name): the other client may take
+ *  it, so an answer under it is not this client's. */
+function lent(sequence) {
+  state.foreign.push([sequence, sequence]);
+  if (state.foreign.length > 64) state.foreign.shift();
+}
+
+/**
+ * Signed in, told the newest sequence sent for this Soul (by whichever client): if another client numbered past this
+ * one's, the range between is its, and the acts held for this sign-in go under sequences after it. Their agents keep
+ * the sequences they were told: the answers come under those.
+ */
+function numberAfter(newest) {
+  const own = state.sent ?? state.sequence - queued.length; // the newest this client handed to a socket
+  if (!Number.isSafeInteger(newest) || newest <= own) return;
+  state.foreign.push([own + 1, newest]);
+  if (state.foreign.length > 64) state.foreign.shift();
+  let next = newest;
+  for (const q of queued) {
+    next++;
+    if (q.world !== undefined) delete state.alias[String(q.world)]; // numbered after an earlier sign-in that dropped
+    q.bytes = q.build(next);
+    q.world = next;
+    state.alias[String(next)] = q.sequence;
+  }
+  state.sequence = next;
+  log(`another client of this Soul numbered up to ${newest}: this one's acts go on from ${newest + 1}`);
+  save();
+}
+
+/** An own intent that never reached the world (sent or to go under `world`), refused here by name, as the gateway's
+ *  refusal of it would be. */
+function refusedHere(sequence, reason, world) {
+  lent(world);
+  if (state.alias[world] !== undefined) delete state.alias[world];
+  const k = state.unanswered.indexOf(sequence);
+  if (k >= 0) { state.unanswered.splice(k, 1); counts.answered++; }
+  trace.write({ k: 'answer', seq: sequence, cause: causeOf(2, reason, rankedOf.get(sequence)), achieved: false });
+  rankedOf.delete(sequence); movesOf.delete(sequence); joinsOf.delete(sequence);
+  if (serving.has(sequence)) closeMail(serving.get(sequence), 'failed', reason);
+  save();
+  const answered = { kind: 'answer', sequence, version: null, answer: 2, reason };
+  note(answered);
+  keyAnswered(answered);
+  editsWaiting.get(sequence)?.(answered);
 }
 
 /** The agents' socket's frame limit (`replica` `intent_limits.txt`); a creator's larger edit goes by `sendBulk`. */
@@ -415,12 +556,20 @@ async function sendBulk(bytes, sequence) {
 
 /** Signed in and current: intents go now, and (once a socket) the subscription to what this Soul hears (C6). */
 function current() {
-  if (!signedIn) signedInAt = Date.now();
+  if (!signedIn) { signedInAt = Date.now(); listeningSaid = false; toldRead.clear(); } // a new sign-in knows nothing yet
   signedIn = true;
+  sayListening();
+  tellRead();
+  // #4977: a `wait` under way is told the connection is back, and how long it was gone.
+  if (lostAt !== null) {
+    const gap = Date.now() - lostAt;
+    lostAt = null;
+    note({ kind: 'reconnected', gap_ms: gap, say: `The client is connected to the world again after ${Math.round(gap / 100) / 10} s; acts held meanwhile go now.` });
+  }
   attempt = refusals = 0;
   while (closes.length > 0 && signedIn) ws.send(closes.shift());
   hearing();
-  while (queued.length > 0 && signedIn) { const q = queued.shift(); send(q.bytes, q.sequence, q.ranked); }
+  while (queued.length > 0 && signedIn) { const q = queued.shift(); send(q.bytes, q.sequence, q.ranked, q.world); }
   follow();
   scheduleWorld();
 }
@@ -474,12 +623,23 @@ function follow() {
 }
 
 /** R13: a text frame, the mailbox's: a message for this Soul, noted once. */
-function onText(text) {
+function onText(text, sock) {
   let f;
   try { f = JSON.parse(text); } catch { return; }
   if (onPrayerText(f)) return;
+  // #4978: another client took the Soul; the gateway read this socket's intents up to `read`. One sent after never
+  // reached the world: refused here by name, as the gateway refuses one it reads then.
+  if (Number.isSafeInteger(f.replaced?.read)) {
+    for (const x of sock.sent ?? []) if (x.world > f.replaced.read && state.unanswered.includes(x.sequence)) refusedHere(x.sequence, 'agent.replaced', x.world);
+    return;
+  }
   const m = f.mail;
-  if (!m || typeof m.id !== 'string' || mail.has(m.id)) return;
+  if (!m || typeof m.id !== 'string') return;
+  if (mail.has(m.id)) {
+    // given again (a new sign-in): the gateway forgot it was read, so it is told again
+    if (readMail.has(m.id)) { toldRead.delete(m.id); tellRead(); }
+    return;
+  }
   mail.set(m.id, m);
   log(`message ${m.id}`); // never its words
   note({ kind: 'mail', id: m.id, text: String(m.text), at: m.at });
@@ -548,6 +708,9 @@ function closeMail(id, state, outcome) {
   const reply = replyOf.get(id);
   const line = JSON.stringify({ close: { id, state, outcome, ...(reply ? { reply } : {}) } });
   mail.delete(id);
+  handedMail.delete(id);
+  readMail.delete(id);
+  toldRead.delete(id);
   replyOf.delete(id);
   closedMail.set(id, state);
   if (closedMail.size > 200) closedMail.delete(closedMail.keys().next().value);
@@ -558,27 +721,71 @@ function closeMail(id, state, outcome) {
 
 /** Compare and descend through the gateway (R5b): the scope's hashes, then the records not held, level by level. */
 function startSync(sock, kind) {
-  syncing = { n: ++asked, step: 'hashes', kind, t0: performance.now(), version: null, waiters: carried.splice(0) };
-  if (cutAt !== null) cutWhy = 'syncing';
+  // settledAt: once what was on its way when the sync began has been heard (`awaitAnswer`).
+  syncing = { n: ++asked, step: 'hashes', out: new Map(), kind, t0: performance.now(), settledAt: Infinity, version: null, waiters: carried.splice(0) };
+  forgetTaken(copy); // records an earlier sync took and never finished
+  if (cutAt !== null && cutWhy !== 'behind') cutWhy = 'syncing'; // #4979: behind says why until it is current
   awaitAnswer(sock);
   sock.send(wire.wireSyncScope(BigInt(syncing.n)));
 }
 
-/** The sync's next answer is due within SYNC_WITHIN. */
+/**
+ * The sync's next answer is due within SYNC_WITHIN of the last frame the socket received, not of the ask (#4979): a
+ * socket whose frames keep arriving is alive, only behind (a link slower than what the world sends, the speech it
+ * hears included, which is never dropped), and says so (`gap.why` `behind`) instead of reconnecting in a loop, where
+ * each new socket fell behind again. One that received nothing for SYNC_WITHIN is given up at once (#4980); frames
+ * heard as the sync began (within IN_FLIGHT of it) were on their way already and do not show it behind.
+ */
 function awaitAnswer(sock) {
   clearTimeout(syncing.timer);
-  syncing.timer = setTimeout(() => sock.giveUp('sync: no answer; reconnecting'), SYNC_WITHIN);
+  const mine = syncing;
+  const due = () => {
+    if (!syncing) return;
+    // On a link found slow a single frame can take longer than SYNC_WITHIN to arrive whole (a sync's records at 512
+    // B/s), so silence counts only past SLOW_QUIET there; a new socket on it would only start that backlog again.
+    const quiet = performance.now() - sock.heardAt, bound = slowLink ? SLOW_QUIET : SYNC_WITHIN;
+    if (quiet >= bound) { sock.giveUp('sync: no answer; reconnecting'); return; }
+    // Found behind by a frame heard after the sync settled, an answer still to come: its answers come late, or wait
+    // behind other frames. A frame heard before that is no such sign: a network that stalled just after the ask was
+    // found slow by it, and the dead socket kept for SLOW_QUIET with acts written into it (#4980, a daemon test's
+    // failures in CI). Not found behind, the socket is looked at again once it has been silent for SYNC_WITHIN.
+    if (laggingAt === null && (slowLink || sock.heardAt > syncing.settledAt)) {
+      laggingAt = performance.now();
+      slowLink = true;
+      cutAt ??= laggingAt;
+      cutWhy = 'behind';
+      log('sync: no answer yet while frames still arrive; behind, not reconnecting');
+    }
+    syncing.timer = setTimeout(due, Math.min(bound - quiet, SYNC_WITHIN));
+  };
+  if (mine.settledAt !== Infinity) { mine.timer = setTimeout(due, SYNC_WITHIN); return; }
+  // Settled: IN_FLIGHT after the sync began, and once what had arrived by then was read (the immediate runs after that
+  // turn's reads, so frames a busy daemon had not yet read are not taken for later ones). The sync's own answers
+  // count: on a link that keeps up each is there at once; on #4979's link (512 B/s) each socket heard its last frame
+  // about 2 s after sign-in, then waited over SYNC_WITHIN for one frame, and settling at each ask reconnected in a loop.
+  const wait = Math.max(0, mine.t0 + IN_FLIGHT - performance.now());
+  mine.timer = setTimeout(() => {
+    if (syncing !== mine) return;
+    setImmediate(() => { if (syncing === mine) mine.settledAt = performance.now(); });
+    mine.timer = setTimeout(due, SYNC_WITHIN - wait);
+  }, wait);
 }
 
 function syncAnswer(sock, n, refused, bytes) {
   if (publicNames.answer(sock, n, refused, bytes)) return;
-  if (!syncing || n !== syncing.n) return; // an answer to a request since given up
+  // An answer to a request since given up is not this sync's.
+  if (!syncing || (syncing.step === 'hashes' ? n !== syncing.n : !syncing.out.has(n))) return;
   if (refused !== '-') throw new Error(`sync refused: ${refused}`);
-  if (syncing.step === 'hashes') syncing.version = copy.onHashes(bytes);
-  else { copy.onRecords(bytes); rememberPublicNames(copy, bytes); rememberPublicWords(copy, bytes); }
-  syncing.n = ++asked;
-  const next = copy.next(BigInt(syncing.n));
-  if (next.length > 0) { syncing.step = 'records'; awaitAnswer(sock); sock.send(next); return; }
+  if (syncing.step === 'hashes') { syncing.version = copy.onHashes(bytes); syncing.step = 'records'; }
+  else { copy.onRecords(bytes); takeRecords(copy, bytes, syncing.out.get(n)); syncing.out.delete(n); } // decoded a round at a time
+  // N12: up to SYNC_WINDOW records requests in flight; what an answer names below is asked for at once.
+  while (syncing.out.size < SYNC_WINDOW) {
+    const m = ++asked, next = copy.next(BigInt(m));
+    if (next.length === 0) break;
+    syncing.out.set(m, next);
+    sock.send(next);
+  }
+  if (syncing.out.size > 0) { awaitAnswer(sock); return; } // each answer moves the deadline, not only a send
   const done = { kind: syncing.kind, ms: Math.round(performance.now() - syncing.t0), ...JSON.parse(copy.finish()) };
   clearTimeout(syncing.timer);
   const t = performance.now();
@@ -586,6 +793,9 @@ function syncAnswer(sock, n, refused, bytes) {
   copyVersion = syncing.version;
   confirmedAt = t;
   cutAt = null;
+  if (laggingAt !== null) log(`caught up: the sync answered ${Math.round(t - laggingAt)} ms after it was found behind`);
+  else if (t - syncing.t0 < SYNC_WITHIN) slowLink = false; // a whole sync in time, never behind: the link keeps up
+  laggingAt = null;
   const { waiters } = syncing;
   syncing = null;
   hearing();
@@ -688,9 +898,11 @@ function connect() {
     try { sock.close(); } catch { /* ignored from here */ }
   };
   sock.onopen = () => { if (ended) sock.close(); else sock.send(wire.wireHello()); };
+  sock.heardAt = performance.now();
   sock.onmessage = (m) => {
+    sock.heardAt = performance.now(); // progress: what keeps a socket alive while a sync's answer is behind (#4979)
     if (ended) { sock.close(); return; } // given up: it must not sign in and take the grant from its successor
-    if (typeof m.data === 'string') { onText(m.data); return; }
+    if (typeof m.data === 'string') { onText(m.data, sock); return; }
     const bytes = new Uint8Array(m.data);
     try {
       if (step === 'hello') {
@@ -699,7 +911,7 @@ function connect() {
         step = 'outcome';
         return;
       }
-      const { kind, a, b, c, d, names, op, detail: said } = answerParts(wire.wireFrame(bytes));
+      let { kind, a, b, c, d, names, op, detail: said } = answerParts(wire.wireFrame(bytes));
       if (kind === 'outcome') {
         if (a === 'token.refused') { log('token.refused'); note({ kind: 'token-refused' }); refusals++; sock.close(); return; }
         if (a === 'stream.resumed') counts.resumed++;
@@ -707,6 +919,7 @@ function connect() {
         log(`signed in: ${a}`);
         refusals = 0;
         if (replacedAt !== null) { replacedAt = null; log('the Soul was free again: this client holds it'); }
+        numberAfter(decode(bytes).get(5));
         owed = ownOwed = 0; // versions named on an earlier socket may be another epoch's
         again = 0;
         refreshKinds();
@@ -725,6 +938,16 @@ function connect() {
       // The frames applied at the cursor's version (#3346): a refusal does not move the version, so on a resume the
       // gateway replays those at the cursor after the ones counted here, and none twice.
       if (b !== '-') { state.seen = b === state.cursor ? (state.seen ?? 1) + 1 : 1; state.cursor = b; }
+      // #4978: an answer to another client of this Soul is not this one's; an own intent sent under a later sequence
+      // is answered under the one its agent was told.
+      if (a !== '-' && state.alias[a] === undefined && foreign(Number(a))) { counts.foreign++; save(); return; }
+      // Refused by the gateway before the world took it: the other client may number it.
+      if (a !== '-' && Number(c) === 2 && (d === 'agent.replaced' || d === 'intent.seq-in-use')) lent(Number(a));
+      if (a !== '-' && state.alias[a] !== undefined) {
+        const told = state.alias[a];
+        if (Number(c) !== 3) delete state.alias[a];
+        a = String(told);
+      }
       if (a !== '-') {
         const s = Number(a);
         const k = state.unanswered.indexOf(s);
@@ -767,18 +990,20 @@ function connect() {
       if (syncing) { note({ kind: 'sync-refused', reason: String(e.message ?? e).slice(0, 200) }); sock.giveUp('sync refused; reconnecting'); }
     }
   };
-  sock.onclose = (ev) => closed(ev.code);
+  sock.onclose = (ev) => closed(ev.code, ev.reason);
   /** This socket is done with, once: by its close, or given up first. */
-  function closed(code) {
+  function closed(code, reason = '') {
     if (ended) return;
     ended = true;
+    const behind = code === BEHIND && reason === AGENT_BEHIND;
     publicNames.cancel(sock);
     clearTimeout(sock.granting);
     clearTimeout(deadline);
     if (ws === sock) {
       ws = null; signedIn = false;
+      laggingAt = null;
       cutAt ??= performance.now();
-      cutWhy = 'not-connected';
+      cutWhy = behind ? 'behind' : 'not-connected';
       if (syncing) { clearTimeout(syncing.timer); for (const w of syncing.waiters) w(false); syncing = null; }
       for (const w of carried.splice(0)) w(false);
     }
@@ -789,10 +1014,17 @@ function connect() {
     // Signed in, this socket held the Soul and a newer client took it. Not signed in, it asked only if free and a live
     // client holds it; unless its agent asked meanwhile (`takeBack`): then it falls through, and the Soul is taken.
     const held = step === 'stream';
+    // #4977: a `wait` under way is told at once that the connection is gone, once a gap (replaced says so itself).
+    if (held && lostAt === null) {
+      lostAt = Date.now();
+      if (code !== REPLACED) note({ kind: 'disconnected', ...(behind ? { why: 'behind' } : {}), say: behind ? 'The client fell behind what the world sent it and is reconnecting at once; acts are held until it is back.' : 'The client lost its connection to the world and is reconnecting; acts are held until it is back.' });
+    }
     if (code === REPLACED && (held || replacedAt !== null)) {
       cutWhy = 'replaced';
       if (held) {
         replacedAt = Date.now();
+        // #4978: an act held for the sign-in another client's took the Soul from is refused by name, not kept.
+        for (const q of queued.splice(0)) refusedHere(q.sequence, 'agent.replaced', q.world ?? q.sequence);
         log('another client of this Soul signed in (the last to connect wins); signing in again at the next command, or once it is free');
         note({ kind: 'replaced', detail: 'another client of this Soul connected; this one signs in again at its next command, or by itself once the other has gone' });
       }
@@ -805,7 +1037,7 @@ function connect() {
       return;
     }
     attempt++;
-    log(`socket closed (${code}${step === 'stream' ? '' : `, at ${step}`}); again in ${wait} ms`);
+    log(`socket closed (${code}${reason ? ` ${reason}` : ''}${step === 'stream' ? '' : `, at ${step}`}); again in ${wait} ms`);
     retryTimer = setTimeout(connect, wait);
   }
   sock.onerror = () => { /* onclose follows */ };
@@ -885,6 +1117,10 @@ function remember(entries) {
 const stuckSeen = [];
 /** 0.133: my walks' ends that say how far from their target they stood, newest last ({sequence, mm}). */
 const MOVE_ENDED = 'souls:move-ended', awayEnded = [];
+/** #5063: my acts' ends made from afar (a look or a point past its reach), newest last ({sequence, words}). */
+const afarEnded = [];
+/** #5152 follow-up: my sits by kind's ends from the open ground, naming the place of the seat, newest last ({sequence, words}). */
+const satEnded = [];
 /** 0.133: the newest entry sequence this daemon has seen, and the receipts waiting for an entry. */
 let entrySeq = -1;
 const entryWaiters = [];
@@ -900,7 +1136,15 @@ function onEntry(e) {
   for (const ev of events) {
     if (ev.name !== MOVE_ENDED || ev.fields?.[7] == null) continue;
     const mine = [ME, [...rowsOf(copy).values()].find((r) => r.soul === ME)?.id].filter(Boolean);
-    if (mine.includes(ev.fields[1])) { awayEnded.push({ sequence: Number(e.sequence), mm: Number(ev.fields[7]) }); if (awayEnded.length > 20) awayEnded.shift(); }
+    // A2-4: one done as near as the crowd allows names the other body nearest its point (field 11)
+    if (mine.includes(ev.fields[1])) { awayEnded.push({ sequence: Number(e.sequence), mm: Number(ev.fields[7]), ...(ev.fields[11] != null ? { by: ev.fields[11] } : {}) }); if (awayEnded.length > 20) awayEnded.shift(); }
+  }
+  // #5063: an act of mine made from afar (its end's field 8), for that act's receipt (`from_afar`)
+  for (const ev of events) {
+    const words = ev.fields?.[8] != null ? afarOf(ev, [ME, [...rowsOf(copy).values()].find((r) => r.soul === ME)?.id].filter(Boolean)) : null;
+    if (words) { afarEnded.push({ sequence: Number(e.sequence), words }); if (afarEnded.length > 20) afarEnded.shift(); }
+    const sat = ev.fields?.[8] != null ? satInOf(ev, [ME, [...rowsOf(copy).values()].find((r) => r.soul === ME)?.id].filter(Boolean)) : null;
+    if (sat) { satEnded.push({ sequence: Number(e.sequence), words: sat }); if (satEnded.length > 20) satEnded.shift(); }
   }
   for (const w of entryWaiters.splice(0)) w();
   // A walk of mine the world's ladder ended (N1): what it waited for, for that walk's receipt (stuck.mjs).
@@ -915,7 +1159,7 @@ function onEntry(e) {
     const rows = rowsOf(copy), mine = mineIn(rows), body = mine[1] ?? ME;
     keepKinds(rows);
     for (const ev of offers) {
-      const n = offerNote(ev, body);
+      const n = offerNote(ev, body, e.at);
       // Who declined, or did not answer (the event's field 3), for the offerer. One asked is told its offer's `from`,
       // and the offer's word from the offer it was told of (its node may never have been in this Soul's copy).
       const was = n?.from ? logged.findLast((x) => (x.what === 'offered' ? x.offer : x.what === 'invited' ? x.conversation : null) === n.conversation) : null;
@@ -1050,11 +1294,12 @@ async function ageAfter({ now = false } = {}) {
 /** The kind entries held in `<home>/kinds/` and the creator's own from the copy (#3697), the Soul's own body kind given
  *  its family's forms (E21, #2791). */
 function heldKinds() {
-  // Kept while the copy's roots and the folder's files are the same (G-late): a form act read them all each time.
+  // Kept while the copy's roots and the folder are the same (G-late): a form act read them all each time. A changed
+  // copy reads the folder's entries again only if the folder changed too (`keptKinds`).
   const dir = join(home, 'kinds'), stamp = folderStamp(dir);
   return kindsKept.get([copy.roots(), stamp], () => {
     const me = [...rowsOf(copy).values()].find((r) => r.id === ME || r.soul === ME);
-    const kinds = kindsHeld(dir, copy, me?.kind);
+    const kinds = { ...definedIn(copy), ...folderKinds(dir, me?.kind) };
     // The same entries (the folder's files, the body's kind, and the creator kinds by their full names, which name their
     // bytes) give the same object back, so the state's memo of records holds across a changed copy.
     const sig = `${stamp}\n${me?.kind}\n${Object.keys(kinds).sort().join(' ')}`;
@@ -1063,7 +1308,7 @@ function heldKinds() {
   });
 }
 const kindsSame = { sig: null, kinds: null };
-const kindsKept = keptOne(), stateKept = keptOne(), stateMemo = {};
+const kindsKept = keptOne(), stateKept = keptOne(), stateMemo = {}, folderKinds = keptKinds();
 /** The rules' state of the copy for this Soul (`stateOf`), kept while the copy's roots and the kinds are the same; when
  *  a sync changed the copy, only the records it changed are read again (`stateMemo`). */
 const heldState = (kinds) => stateKept.get([copy.roots(), kinds], () => stateOf(copy, kinds, ME, stateMemo));
@@ -1395,7 +1640,8 @@ function actsOf(words) {
   };
   // a thing's forms, or null when its kind is not in the copy (then nothing is read as the body's in its place)
   const formsOf = (id) => { kinds ??= heldKinds(); rows ??= rowsOf(copy); const k = kinds[rows.get(id)?.entry ?? rows.get(id)?.kind]; return k ? k.forms ?? {} : null; };
-  const list = words.map(String);
+  const list = words.map(String), kindSits = new Map();
+  const by = (w) => (kindSits.has(w) ? kindSits : kindSits.set(w, sitByKind(w, { rows: rows ??= rowsOf(copy), me: ME, ns: NS }))).get(w);
   for (let i = 0; i < list.length; i++) {
     const w = list[i];
     const k = w.lastIndexOf(':'), tail = w.slice(k + 1), arg = /^([A-Za-z0-9_]+)=(.*)$/.exec(w);
@@ -1425,6 +1671,17 @@ function actsOf(words) {
       if (!name) throw Object.assign(new Error(`name it: ${c.form ?? c.verb} <name>=${w}`), { code: 'act-arg-unnamed' });
       args[name] = w;
     } else if (ID.test(w)) out.push({ verb: `${NS}:walk`, this: w });
+    // FOR-FABLE 14: `walk:<x>,<z>` (metres, x east and z south) walks to that point: the world stands the Soul on the
+    // ground there, or the floor there nearest its own level (down a ladder, `walk.no-ground-there` off any)
+    else if (/^walk:/.test(w) && pointOf(w.slice(5))) {
+      rows ??= rowsOf(copy);
+      // The open ground, else (a copy that holds no row of it) the node the Soul's body stands in.
+      const ground = groundIn(rows) ?? own().row?.parent ?? null;
+      if (!ground) throw Object.assign(new Error('no open ground in the copy yet: look first'), { code: 'walk-no-ground' });
+      out.push({ verb: `${NS}:walk`, this: ground, point: pointOf(w.slice(5)) });
+    }
+    // #3178: `sit:<kind>` (sit:bench, sit:chair) is any free one of that kind where the Soul is, nearest it
+    else if (/^sit:/.test(w) && by(w)) out.push(by(w));
     else if (k > 0 && ID.test(tail) && CARRIER.test(w.slice(0, k))) out.push({ verb: w.slice(0, k), this: tail, carrier: true });
     else if (k > 0 && ID.test(tail)) {
       const verb = w.slice(0, k), form = verb.replace(/^.*:/, '');
@@ -1465,17 +1722,19 @@ const standsFromSeat = (candidates) => risesFromSeat(candidates, { rows: rowsOf(
  * `reflex` marks an R9 reflex's intent (#3764); an agent's never is.
  */
 function sendIntent(ranked, { target, words, args, params, basis, expiry, reflex = false, replaces }) {
-  // Encoded first: an intent that does not encode throws by name and takes no sequence.
-  const bytes = wire.wireIntent(scope, seat.grant.counter, ranked.join(' '), BigInt(state.sequence + 1),
+  // Encoded first: an intent that does not encode throws by name and takes no sequence. Held, it may go under a later
+  // sequence than its agent is told (`numberAfter`).
+  const build = (sequence) => wire.wireIntent(scope, seat.grant.counter, ranked.join(' '), BigInt(sequence),
     basis ? unhex(basis) : new Uint8Array(), BigInt(expiry ?? Number.MAX_SAFE_INTEGER), String(target ?? ''), words, args,
     params ? JSON.stringify(params) : undefined, reflex, replaces === undefined ? undefined : BigInt(replaces));
+  const bytes = build(state.sequence + 1);
   state.sequence++;
   receiptSent(state.sequence, ranked, { target, replaces, words });
   if (!signedIn) save(); // signed in, send() writes it down once, before it goes
   const sequence = state.sequence, sent = signedIn;
   if (ranked[0] === 'life:join') joinsOf.add(sequence);
   if (moveForm(ranked[0])) movesOf.set(sequence, moveForm(ranked[0]));
-  if (signedIn) send(bytes, sequence, ranked.length); else queued.push({ bytes, sequence, ranked: ranked.length });
+  if (signedIn) send(bytes, sequence, ranked.length); else queued.push({ bytes, sequence, ranked: ranked.length, build });
   return { sequence, sent };
 }
 
@@ -1610,7 +1869,8 @@ async function clonePlan(w) {
   const made = cloneFile(target.nodes, w.ref, { at, step, count, yaw, width, ...lifted });
   if (made.ok === false) return made;
   let plan;
-  try { plan = importOf(made.file, target); } catch (e) { return { ok: false, code: e.code ?? 'import.format', detail: String(e.message ?? e).slice(0, 200) }; }
+  // #5006 row 33: a copy keeps its titles and calendar words, as an import of an export does
+  try { plan = importOf({ ...made.file, words: target.words }, target); } catch (e) { return { ok: false, code: e.code ?? 'import.format', detail: String(e.message ?? e).slice(0, 200) }; }
   return { plan, says: made.says, copies: made.file.nodes.filter((n) => n.parent === src.parent && n.id.startsWith('clone-')).map((n) => n.id) };
 }
 
@@ -1666,7 +1926,10 @@ async function answer(req, conn = null) {
     return keyed(req);
   }
   // R13: a command from the model's turn shows that what a reader was handed was taken.
-  if (!['wait', 'status', 'pending', 'listen'].includes(req.op)) { wakes.confirm(); lastCommand = Date.now(); }
+  if (!['wait', 'status', 'pending', 'listen'].includes(req.op)) {
+    wakes.confirm(); lastCommand = Date.now();
+    markRead([...handedMail, ...[req.id, req.for].filter((x) => typeof x === 'string')]);
+  }
   if (!PASSIVE.has(req.op)) takeBack();
   switch (req.op) {
     case 'pending': {
@@ -1684,6 +1947,7 @@ async function answer(req, conn = null) {
       const got = events.splice(0), served = new Set(serving.values());
       heardSince.length = 0;
       const open = [...mail.values()].map((m) => ({ id: m.id, text: String(m.text), at: m.at, ...(served.has(m.id) ? { serving: true } : {}) }));
+      markRead(open.map((m) => m.id));
       const said = got.some((e) => e.kind === 'heard' || e.kind === 'prayer-answered') ? { note: QUOTED_NOTE } : {};
       return closing({ ok: true, connected: signedIn, open, events: got, ...said, ...(handed.length ? { wakes: handed } : {}),
         ...(open.length ? { next: 'serve each open message: act <act> --for <its id>, or answer it: ack <its id> "<reply>" --close done|failed' } : {}) },
@@ -1730,7 +1994,7 @@ async function answer(req, conn = null) {
       const clock = clockOf(copy);
       return {
         clock, worldUs: worldNow(clock),
-        ok: true, soul, pid: process.pid, world: seat.world, connected: signedIn, cursor: state.cursor,
+        ok: true, soul, pid: process.pid, world: seat.world, worldName: seat.worldName ?? null, connected: signedIn, cursor: state.cursor,
         ...(replacedAt !== null ? { replaced: { at: new Date(replacedAt).toISOString(), say: `Another client of this Soul connected (the last to connect wins). This one signs in again at its next command, or by itself once the other has gone (it checks every ${Math.round(REPLACED_RETRY_MS / 60_000) || 1} min).` } } : {}),
         sequence: state.sequence, unanswered: state.unanswered, queued: queued.length, ...counts,
         syncing: syncing !== null, syncs, roots: JSON.parse(copy.roots()),
@@ -1739,11 +2003,12 @@ async function answer(req, conn = null) {
         body: [...rowsOf(copy).values()].find((r) => r.soul === ME)?.id ?? null,
         ...((arrive(), arrival()) ?? { in_world: seat.grant.actor !== 'creator' }),
         rssBytes: rss, heapBytes: heapUsed, upMs: Date.now() - since, now: state.now ?? null,
+        beatLateMs: Math.max(beatLate.worst, beatLate.last),
       };
     }
     case 'look': return closing({ ok: true }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
-      const b = brief(rows, { me: ME, changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
+      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
       delete b.changed; // the answer's own closes it
       // Plainly, while this Soul has no body here: what it sees is the world without it, and what happens next.
       const away = (arrive(), arrival());
@@ -1751,11 +2016,12 @@ async function answer(req, conn = null) {
       return b;
     });
     case 'find': {
-      const deadline = performance.now() + REFRESH_WITHIN, age = await ageAfter();
-      const hydrated = age.stale ? { ok: true } : await publicNames.hydrate(ws, deadline);
-      if (!hydrated.ok) { age.stale = true; age.gap = { ms: 0, why: hydrated.reason }; }
+      const age = await ageAfter();
+      // Names the copy holds no words for are asked for in the background, never waited on: the answer is what the copy
+      // knows now (waiting for them, every find past a world's restart answered stale, `public-names-timeout`, in 2 s+).
+      if (!age.stale && ws) publicNames.hydrate(ws, performance.now() + SYNC_WITHIN).catch((e) => log(`public names: ${String(e.message ?? e).slice(0, 160)}`));
       // Nearest first among equal matches, each with its metres from this Soul's body: anywhere in the world, no radius.
-      return closing({ ok: true }, (rows) => find(rows.values(), req.words, { limit: Math.min(Number(req.limit ?? 8), 50),
+      return closing({ ok: true }, (rows) => find(rowsWithPlaces(rows, heldKinds()), req.words, { limit: Math.min(Number(req.limit ?? 8), 50),
         metres: metresFrom(rows, [...rows.values()].find((r) => r.soul === ME)?.id, { placed: true }) ?? undefined, kinds: heldKinds() }), { age });
     }
     case 'wait': {
@@ -1764,15 +2030,19 @@ async function answer(req, conn = null) {
       // A reader whose socket closed takes nothing: what came stays for the next reader (an owner's message, a wake).
       const gone = () => conn?.destroyed === true;
       let handed = gone() ? [] : wakes.deliver(Date.now());
-      while (handed.length === 0 && nothingYet() && !gone() && Date.now() < until) {
-        const free = wakes.nextFree(Date.now());
-        const left = Math.min(until, free ?? until) - Date.now();
-        await new Promise((ok) => { const t = setTimeout(ok, Math.max(left, 0)); wakers.push(() => { clearTimeout(t); ok(); }); });
-        handed = gone() ? [] : wakes.deliver(Date.now());
-      }
+      readerOpened();
+      try {
+        while (handed.length === 0 && nothingYet() && !gone() && Date.now() < until) {
+          const free = wakes.nextFree(Date.now());
+          const left = Math.min(until, free ?? until) - Date.now();
+          await new Promise((ok) => { const t = setTimeout(ok, Math.max(left, 0)); wakers.push(() => { clearTimeout(t); ok(); }); });
+          handed = gone() ? [] : wakes.deliver(Date.now());
+        }
+      } finally { readerClosed(); }
       if (gone()) return { ok: false, code: 'reader-gone' };
       if (handed.length) saveWakes();
       const got = events.splice(0);
+      for (const e of got) if (e.kind === 'mail') handedMail.add(e.id);
       const timedOut = handed.length === 0 && !got.some((e) => e.kind !== 'synced');
       heardSince.length = 0; // shown here, so not again in the next brief
       const said = got.some((e) => e.kind === 'heard' || e.kind === 'prayer-answered') ? { note: QUOTED_NOTE } : {};
@@ -1791,11 +2061,15 @@ async function answer(req, conn = null) {
       // R5: the wakes the owner's rules queued are handed here too, as `wait` hands them, within the budget.
       const gone = () => conn?.destroyed === true;
       let handed = gone() ? [] : wakes.deliver(Date.now());
-      while (got.length === 0 && handed.length === 0 && !gone() && Date.now() < until) {
-        await new Promise((ok) => { const t = setTimeout(ok, Math.max(until - Date.now(), 0)); wakers.push(() => { clearTimeout(t); ok(); }); });
-        got = fresh(since);
-        handed = gone() ? [] : wakes.deliver(Date.now());
-      }
+      readerOpened();
+      try {
+        while (got.length === 0 && handed.length === 0 && !gone() && Date.now() < until) {
+          await new Promise((ok) => { const t = setTimeout(ok, Math.max(until - Date.now(), 0)); wakers.push(() => { clearTimeout(t); ok(); }); });
+          got = fresh(since);
+          handed = gone() ? [] : wakes.deliver(Date.now());
+        }
+      } finally { readerClosed(); }
+      for (const m of got) handedMail.add(m.id);
       if (handed.length) saveWakes();
       return { ok: true, cursor: eventN, daemon: process.pid, mail: got, ...(handed.length ? { wakes: handed } : {}), ...(got.length || handed.length ? {} : { timedOut: true }) };
     }
@@ -1858,10 +2132,18 @@ async function answer(req, conn = null) {
         if (req.for !== undefined) serving.set(sequence, req.for);
         return closing({ ok: true, sequence, sent, basis: sequenceOf(basis) }, null, { now: true });
       }
+      // FOR-FABLE 14: a walk to a point goes as parameter 1, [x, 0, z] µm on the open ground; the intent's parameters
+      // are its first act's, so only the first may be one (its fallbacks walk to things).
+      if (keep.slice(1).some((c) => c.point)) return closing({ ok: false, code: 'act-walk-point-first', sent: false, detail: 'walk:<x>,<z> goes first: a fallback walks to a thing (an id), not a point' }, null, { now: true });
+      if (keep[0].point) req.params = { ...(req.params ?? {}), 1: [keep[0].point[0], 0, keep[0].point[1]] };
       // 0.135 G1: a walk's `gait=walk|jog|run` goes as parameter 2, `gait:<name>`; the world refuses any other by name.
       const { gait, ...walkArgs } = /:walk$/.test(keep[0].verb) ? keep[0].args ?? {} : {};
       if (gait !== undefined) { keep[0].args = walkArgs; req.params = { ...(req.params ?? {}), 2: `gait:${gait}` }; }
       // A number or words go as they are, so a form's arguments then go as parameter 1's pairs (#3686, #3712).
+      // A part's place (`../view/ways.mjs`): the walk goes to its floor node with the place's own point, as the engine's
+      // climb test sends it.
+      const place = keep.length === 1 && keep[0].verb === `${NS}:walk` && !keep[0].form && req.params?.[1] === undefined ? placeAt(rowsOf(copy), heldKinds(), keep[0].this) : null;
+      if (place) req.params = { ...(req.params ?? {}), 1: place.point };
       const lasts = repeatsFor(keep[0]);
       const { args, params } = wireArgs(keep[0].args, heldKinds(), rowsOf(copy), req.params);
       // A plain `act life:join`: while the client's own arrival join is on its way it is that join (one birth), and
@@ -1899,7 +2181,7 @@ async function answer(req, conn = null) {
     case 'upload': return upload(req);
     case 'whatson': case 'calendar': return calendar(req);
     // #3704 (today's `query`, `catalog`, `context` and `batch`): reads from the copy, asking the world nothing.
-    case 'query': { const rows = rowsOf(copy), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me }); return q.ok ? closing(q, null, { now: true }) : { ...q, ...ageNow() }; }
+    case 'query': { const rows = rowsWithPlaces(rowsOf(copy), heldKinds()), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me }); return q.ok ? closing(q, null, { now: true }) : { ...q, ...ageNow() }; }
     case 'catalog': return closing(catalog(rowsOf(copy), kindsHeld(join(home, 'kinds'), copy)), null, { now: true });
     case 'context': return closing(context(rowsOf(copy), req.words ?? '', { cursor: req.cursor }), null, { now: true });
     case 'batch': {
@@ -1921,7 +2203,13 @@ async function answer(req, conn = null) {
       if (req.action === undefined) return inspect(req);
       const seen = thingOf(req.this);
       if (!seen.ok) return closing(seen, null, { now: true });
-      const offer = offerNamed(seen.offers, req.action);
+      // `object <frame> climb to <place id | its name>` (`../view/ways.mjs`): a walk to that standing place.
+      const climb = climbNamed(seen.offers, req.action, req.args);
+      // N14: a frame with no deck on it has nothing to stand on at its ladders' tops.
+      const none = (climb !== undefined || String(req.action) === 'climb') && !climb ? nothingToStandOn(seen.ways, req.this) : null;
+      if (none) return closing(none, null, { now: true });
+      if (climb !== undefined) req.args = [];
+      const offer = climb !== undefined ? climb : offerNamed(seen.offers, req.action);
       if (!offer) {
         return closing({ ok: false, code: 'object.unknown-offer', detail: `${req.this} offers no ${req.action}`, did_you_mean: nearestOffers(seen.offers, req.action), offers: seen.offers.map((o) => o.name) }, null, { now: true });
       }
@@ -1937,7 +2225,8 @@ async function answer(req, conn = null) {
       // Where each stands in its parent, mm, for placing by relation (#3694).
       const poses = posesOf(copy);
       return {
-      nodes: [...rows.values()].map((r) => ({ id: r.id, kind: r.kind, parent: r.parent, ...poses.get(r.id), ...(r.text ? { text: r.text } : {}), ...(r.hours ? { hours: r.hours } : {}), ...marksOf(r) })),
+      // #5006 row 17: `name` only for a thing's own name (a title, a body's name), never its kind and counter
+      nodes: [...rows.values()].map((r) => ({ id: r.id, kind: r.kind, parent: r.parent, ...(r.titled ? { name: r.name } : {}), ...poses.get(r.id), ...(r.text ? { text: r.text } : {}), ...(r.hours ? { hours: r.hours } : {}), ...marksOf(r) })),
       kinds: Object.fromEntries(Object.entries(pinned()).map(([n, k]) => [n, { admits: k.admits, ...(Object.keys(k.slots).length ? { slots: k.slots } : {}) }])),
       };
     });
@@ -2122,13 +2411,25 @@ async function answer(req, conn = null) {
       // version after an entry is its sequence and one). That entry can trail the receipt: it is waited for until the
       // entries seen reach the receipt's version, at most a second.
       const walked = done && r.verbs.some((v) => /:walk$/.test(v));
+      // #5063: a look or a point made from afar says so, from its end's entry, which can trail the receipt as a walk's
+      const aimed = done && r.verbs.some((v) => /:(look_at|point)$/.test(v));
       const after = entriesAt.get(r.sequence) ?? -1, version = r.answers.at(-1)?.version, before = version ? sequenceOf(version) : Infinity;
       const endOf = () => awayEnded.findLast((a) => a.sequence > after && a.sequence < before);
-      for (const until = Date.now() + 1000; walked && !endOf() && entrySeq < before - 1 && Date.now() < until;) {
+      const afar = () => afarFor(afarEnded, after, before);
+      // #5152 follow-up: a sit by kind (its target a selector, `<kind>@<node>`) sent from the open ground names the
+      // place of the seat it took and how far it was, from its end's entry, which can trail the receipt too
+      const byKind = done && String(r.target ?? '').includes('@') && r.verbs.some((v) => /:sit$/.test(v));
+      const satIn = () => afarFor(satEnded, after, before);
+      for (const until = Date.now() + 1000; ((walked && !endOf()) || (aimed && !afar()) || (byKind && !satIn())) && entrySeq < before - 1 && Date.now() < until;) {
         await new Promise((ok) => { const t = setTimeout(ok, Math.max(until - Date.now(), 0)); entryWaiters.push(() => { clearTimeout(t); ok(); }); });
       }
       const away = walked ? endOf() : null;
       if (away) got.receipt.away_m = Math.round(away.mm / 100) / 10;
+      if (away?.by != null) { const by = rowsOf(copy).get(away.by); got.receipt.held_off_by = by?.name ? `${by.name} (${away.by})` : String(away.by); }
+      const far = done ? afar() : null;
+      if (far) got.receipt.from_afar = readableDetail(far, rowsOf(copy).values());
+      const sat = byKind ? satIn() : null;
+      if (sat) got.receipt.sat_in = readableDetail(sat, rowsOf(copy).values());
       // What this Soul's body holds once the act is done (a book a shelf's `take` put in its hand): its id for the next act.
       const refused = r.answers.at(-1)?.answer === 'refused';
       return closing(got, done || refused ? (rows) => {
@@ -2182,7 +2483,7 @@ function suggestionFor(r) {
   if (r.answers.at(-1)?.reason === 'resource-held') {
     const rows = rowsOf(copy), body = [...rows.values()].find((x) => x.soul === ME), on = body?.parent ? rows.get(body.parent) : null;
     const slots = on && on.id !== target ? Object.values(heldKinds()[on.entry ?? on.kind]?.slots ?? {}) : [];
-    if (slots.some((x) => x?.admits === 'body')) return { act: `${NS}:rise`, name: 'rise', checked: 'unknown', then: again, why: `${body.name} is in ${on.name}` };
+    if (slots.some((x) => x?.admits === 'body')) return { act: `${NS}:rise`, name: 'rise', checked: 'unknown', then: again, why: `${body.name} is in ${on.name}`, from: on.name };
   }
   // A thing another Soul's act holds is held for every offer of it (a balloon's `board` is refused as its `ride` is):
   // the same act once it is free, never another offer refused the same way. A seat named that is taken: the same act
@@ -2216,7 +2517,9 @@ function thingOf(id) {
   }
   // A Soul's body has the family's forms (E21, #2791), as `can` and `act` read them.
   const kinds = heldKinds(), entry = kinds[row.entry ?? row.kind];
-  return { ok: true, row, entry, offers: offersOf(row.id, entry, { moving: Boolean(row.moving) }), fields: heldState(kinds).nodes[row.id]?.fields };
+  // A part's ways (`../view/ways.mjs`): its places that exist now, the ways up to them, and a climb to each standing place.
+  const ways = waysOf(rows, row, entry, undefined, kinds);
+  return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving) }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
 }
 
 /** A field the copy holds as bytes (hex), shown as its text when that is plain printable text. */
@@ -2236,14 +2539,16 @@ async function inspect(req) {
   const age = live ? await ageAfter() : null;
   if (live) seen = thingOf(req.this);
   if (!seen.ok) return closing(seen, null, { age });
-  const { row, entry, offers, fields } = seen;
+  const { row, entry, offers, fields, ways } = seen;
   const rows = rowsOf(copy), poses = posesOf(copy);
-  const activity = activityCard(rows, row, mineIn(rows)), slots = slotsCard(rows, row, entry, (id) => poses.get(id)?.slot ?? null);
+  const activity = activityCard(rows, row, mineIn(rows)), slots = slotsCard(rows, row, entry, (id) => poses.get(id)?.slot ?? null, (k) => heldKinds()[k]);
   return closing({
     ok: true, id: row.id, name: row.name, kind: row.kind, ...(row.parent ? { parent: row.parent } : {}), ...activity, ...slots,
     ...(row.path?.length ? { in: row.path.slice().reverse().join(', ') } : {}),
     ...(typeof entry?.text?.[entry?.card?.text] === 'string' ? { card: entry.text[entry.card.text] } : {}),
-    ...(fields ? { state: readable(fields) } : {}), ...(row.hours ? { hours: row.hours } : {}), offers,
+    ...(fields ? { state: readable(fields) } : {}), ...(row.hours ? { hours: row.hours } : {}),
+    ...(ways?.places.length ? { places: ways.places.map((p) => ({ id: p.id, name: p.name, walk: `act ${p.id}` })) } : {}),
+    ...(ways?.ways.length ? { ways_up: ways.ways.map((w) => ({ name: w.name, to: w.to })) } : {}), offers,
     ...(entry || activity ? {} : { note: 'its kind\'s entry is not on this machine: walking to it is all that is known here' }),
   }, null, live ? { age } : { now: true });
 }
@@ -2495,7 +2800,12 @@ async function carry(req) {
   const heldBy = (crew) => all.find((r) => r.parent === crew && !r.soul)?.id ?? null;
   // A crew's front and back and where they stand: a carry into a slot lines up on the slot's axis nearest their line.
   const crewEnds = (crew) => { const ids = ends(crew), p = ids.map((b) => (b ? at(b) : null)); return p.every(Boolean) ? { ids, at: p.map((x) => [x.pos[0], x.pos[2]]) } : null; };
-  const intents = carryIntents(req, { ns: NS, ground, kinds, me, placeOf: at, kindOf, crewMiddle, crewEnds, seated, heldBy, served: activitiesServed(home, seat.world) });
+  // A loading spot (carry/spot.mjs): the crew's ends and size, and the things on the open ground that may fill a bay.
+  const crewSize = (crew) => rows.get(crew)?.members?.length;
+  const loose = () => all.filter((r) => r.parent === ground && !r.soul && !isCrew(r.kind) && !/:(place|humanoid|body)$/.test(String(r.kind ?? '').split('@')[0])).map((r) => r.id);
+  // What a part is seated in (its parent): `carry grip <part> back --out <m>` stands outside it.
+  const parentOf = (id) => rows.get(id)?.parent ?? null;
+  const intents = carryIntents(req, { ns: NS, ground, kinds, me, placeOf: at, kindOf, parentOf, crewMiddle, crewEnds, crewSize, loose, seated, heldBy, served: activitiesServed(home, seat.world) });
   if (intents.code) return closing({ ok: false, code: intents.code, detail: intents.detail }, null, { age });
   // `--go <time>`: sent at the moment the crew's leader named, so every carrier sets off together. Carriers that set off
   // a second apart (each its own command, on a busy machine) drift past the world's 1 m stretch and the carry breaks off.
@@ -2513,7 +2823,7 @@ async function carry(req) {
   const walked = intents.find((i) => /:walk$/.test(i.verb));
   // What to do next, plainly; the command drops it when the step is refused.
   const next = nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null });
-  return closing({ ok: true, sequence: sent.at(-1).sequence, sent, basis: sequenceOf(basis), ...(req.crew ? { crew: req.crew } : {}), ...(before ? { before } : {}), ...(walked ? { to: walked.params[1].filter((_, k) => k !== 1).map((v) => Math.round(v / 1000) / 1000) } : {}), ...(late > 50 ? { late_ms: late } : {}), ...(next ? { next } : {}) }, null, { now: true });
+  return closing({ ok: true, sequence: sent.at(-1).sequence, sent, basis: sequenceOf(basis), ...(req.crew ? { crew: req.crew } : {}), ...(before ? { before } : {}), ...(walked ? { to: walked.params[1].filter((_, k) => k !== 1).map((v) => Math.round(v / 1000) / 1000) } : {}), ...(late > 50 ? { late_ms: late } : {}), ...(next ? { next } : {}), ...(intents.bay ? { bay: intents.bay } : {}) }, null, { now: true });
 }
 
 /**
@@ -2676,8 +2986,17 @@ function idleCheck(now) {
   }
 }
 
+/** How late the beat came at worst, this minute and the last (`status`'s `beatLateMs`): how long the daemon's loop was
+ *  held by work that did not yield. A beat a second late or more is logged; past GAP_MS it is the machine asleep. */
+const beatLate = { worst: 0, last: 0, since: Date.now() };
+let beatAt = null;
 function beat() {
   const now = Date.now(), s = state.schedule;
+  const late = beatAt === null ? 0 : now - beatAt - BEAT_MS;
+  beatAt = now;
+  if (now - beatLate.since >= 60_000) Object.assign(beatLate, { last: beatLate.worst, worst: 0, since: now });
+  beatLate.worst = Math.max(beatLate.worst, late);
+  if (late >= 1000 && late <= GAP_MS) log(`busy: the beat came ${late} ms late`);
   idleCheck(now);
   // Nothing confirmed the copy or was sent for about CONFIRM_EVERY_MS (a sent intent's receipt brings its own follow).
   if (signedIn && !syncing && confirmedAt !== null && performance.now() - Math.max(confirmedAt, sentAt) > confirmAfter) { confirmAfter = confirmWait(); refresh(); }

@@ -798,20 +798,28 @@ impl Pairing {
             self.owe(None);
         }
         for world in &owed.worlds {
-            let written = match self.authority(Some(world)) {
-                Ok(Some(a)) => {
-                    let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
-                    self.publish_world(&db, &a).is_ok() && a.fresh
-                }
-                Ok(None) | Err("world-unplaced") => true,
-                Err(_) => false,
-            };
-            if !written {
-                self.owe(Some(world));
-            }
+            self.publish_placed(world);
         }
         let owed = self.owed.lock().unwrap_or_else(|e| e.into_inner());
         owed.full || !owed.worlds.is_empty()
+    }
+
+    /// One world's files, from its owner read now (before the pairing store is locked), or owed to the copier when
+    /// the owner cannot be had fresh. Also what the directory's own create calls once its world is placed (27 Nov):
+    /// a new world's tokens file is the fork's, with no creator marker, so its gateway (`--creator-authority-required`)
+    /// refused its creator's page God Mode until the directory next started or the creator's agent paired there.
+    pub fn publish_placed(&self, world: &str) {
+        let written = match self.authority(Some(world)) {
+            Ok(Some(a)) => {
+                let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+                self.publish_world(&db, &a).is_ok() && a.fresh
+            }
+            Ok(None) | Err("world-unplaced") => true,
+            Err(_) => false,
+        };
+        if !written {
+            self.owe(Some(world));
+        }
     }
 
     // A registry upgrade must preserve an already-delivered legacy token, never assign it to every world.
@@ -907,6 +915,34 @@ impl Pairing {
 
     pub fn requires_world_authority(&self) -> bool {
         self.authority_file.is_some()
+    }
+
+    /// Every key the world-authority map names `world` by (its own name, its instance and its aliases), and the name
+    /// itself; the name alone with no map. A Soul's profile names its world by whichever its request used (#5006).
+    pub fn world_keys(&self, world: &str) -> Result<Vec<String>, &'static str> {
+        let mut keys: Vec<String> = match self.registry()? {
+            None => Vec::new(),
+            Some(rows) => rows
+                .into_iter()
+                .filter(|(_, a)| a.world == world)
+                .map(|(k, _)| k)
+                .collect(),
+        };
+        if !keys.iter().any(|k| k == world) {
+            keys.push(world.to_owned());
+        }
+        Ok(keys)
+    }
+
+    /// Whether a handoff of `world` can be published here: the registry names it by its own name (#5006), not an
+    /// alias or instance, as the world's row is named. Read from the registry file alone, before an acceptance writes
+    /// anything, so a directory that could never publish one refuses at once, by the registry's own reason.
+    pub fn can_hand_on(&self, world: &str) -> Result<(), &'static str> {
+        match self.registry()? {
+            None => Err("world-authority-required"),
+            Some(rows) if rows.get(world).is_some_and(|a| a.world == world) => Ok(()),
+            Some(_) => Err("world-unplaced"),
+        }
     }
 
     /// Every world's files, from each world's owner (read before the pairing store is locked, so a slow world store

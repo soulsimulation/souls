@@ -161,7 +161,8 @@ echo "CREW=$CREW"
 node eden.mjs carry lift "$CREW" "$BEAM"
 ```
 
-Both walk it 8 m east at once (each carrier sends its own `carry to`; the point is metres, x east, z south):
+Both walk it 8 m east (here each carrier sends its own `carry to`; the front's alone would walk both, each keeping its
+place; the point is metres, x east, z south):
 
 ```sh
 P=$(echo "$TO" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const [x,z]=JSON.parse(s);console.log(`${Math.round(x+8)},${Math.round(z)}`)})')
@@ -196,7 +197,10 @@ node eden.mjs part put "$CREW" "$BAY" upright_a
 node eden.mjs inspect "$BAY"
 ```
 
-`inspect` on the bay lists each slot with what fills it, `built` (`1 of 6 slots filled`) and what is `left`.
+`inspect` on the bay lists each slot with what fills it, `built` (`1 of 6 slots filled`) and what is `left`. Each
+empty slot says what fits (`takes`), how many carry it (`hands`), and, from the world's own check, `can_seat: now` or
+the empty slots it `waits_on` (a beam waits on the frames it joins); a crew whose goal is that slot is named under
+`bringing`. With every slot filled it says `status: built`.
 
 A seated frame stays held by whoever is left in its crew until beams join it. The second frame goes to `upright_b`
 the same way, then the beams to `beam_low_l`, `beam_low_r`, `beam_high_l`, `beam_high_r`; `part unseat` takes each

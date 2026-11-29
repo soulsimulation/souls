@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { encode } from '../history/day.mjs';
-import { allFields, posesOf, rememberPublicWords, rowsOf, shapesOf, wordsOf } from './copy.mjs';
+import { allFields, posesOf, rememberPublicWords, rowsOf, shapesOf, takeRecords, wordsOf } from './copy.mjs';
 
 setFlagsFromString('--expose-gc');
 const gc = runInNewContext('gc');
@@ -50,6 +50,38 @@ test('rows read after every step of a walk keep the heap flat', () => {
   assert.equal(rows.size, 2002);
   assert.deepEqual(rows.get('73636f7065-2').pos, [300, 0, 0], 'the body where its last step put it');
   assert.deepEqual(posesOf(copy).get('73636f7065-101').at, [1, 0, 0]);
+});
+
+// 26 Nov 2026: the daemon read Eden's 9,588 rows afresh for every command, follow and hearing, and its loop was held for
+// seconds at a time (`schedule: no beat for 25 s`, commands answered `daemon-not-answering`). An unchanged copy gives
+// the rows it gave; a step reads again only the nodes it re-hashed, and a sync's records are decoded as they come.
+test('rows are read again only where the copy changed', () => {
+  const copy = walkingCopy(2000), record = copy.record;
+  let reads = 0;
+  copy.record = (h) => { reads++; return record(h); };
+  copy.step(0);
+  const first = rowsOf(copy);
+  assert.equal(rowsOf(copy), first, 'an unchanged copy: the same rows, nothing read');
+  copy.step(1);
+  reads = 0;
+  const after = rowsOf(copy);
+  assert.equal(reads, 2, 'the body a step on and its room; no chair read again');
+  assert.equal(after.get('73636f7065-100'), first.get('73636f7065-100'), 'a chair\'s row is the one read before');
+  assert.notEqual(after.get('73636f7065-2'), first.get('73636f7065-2'));
+  assert.deepEqual(after.get('73636f7065-2').pos, [1, 0, 0]);
+  assert.equal(after.size, 2002);
+});
+
+test('a sync\'s records taken as they come are not decoded again when the rows are read', () => {
+  const held = new Map(), put = (m) => { const raw = encode(m), h = hashOf(raw); held.set(h, raw); return h; };
+  const chairs = Array.from({ length: 50 }, (_, i) => put(new Map([[1, [scope, 100 + i]], [2, 'eden:chair'], [10, []]])));
+  const room = put(new Map([[1, [scope, 1]], [2, 'eden:place'], [10, chairs.map((h) => Buffer.from(h, 'hex'))]]));
+  let reads = 0;
+  const copy = { roots: () => JSON.stringify({ 0: room }), record: (h) => { reads++; return held.get(h); } };
+  const asked = encode(new Map([[20, 1], [22, [room, ...chairs].map((h) => Buffer.from(h, 'hex'))]]));
+  takeRecords(copy, encode(new Map([[22, [room, ...chairs].map((h) => held.get(h))]])), asked);
+  assert.equal(rowsOf(copy).size, 51);
+  assert.equal(reads, 0, 'every record was decoded as the sync took it');
 });
 
 // #4713: the open ground's terrain tiles are a record of their own, named by the ground's key 0.
@@ -126,4 +158,17 @@ test('a screen and a calendar entry are named by their field 30 words; a book ne
   assert.equal(rows.get('73636f7065-5').name, 'Tonight: the lantern parade', 'a screen by its title');
   assert.equal(rows.get('73636f7065-6').name, 'Pancakes at nine in the commons', 'a calendar entry by its words');
   assert.equal(rows.get('73636f7065-7').name, 'book 7', 'a book not by its first page');
+});
+
+test('#5374: a bay\'s waits and a crew\'s goal are on their rows, not printed', () => {
+  const held = new Map(), put = (m) => { const raw = encode(m), h = hashOf(raw); held.set(h, raw); return h; };
+  const bay = put(new Map([[1, [scope, 2]], [2, 'mars:rack_bay@1220aa'], [3, [scope, 1]], [6, new Map([[147, new Map([[2, []], [3, [2]]])]])], [10, []]]));
+  const member = [['mars:front', [scope, 9], [scope, 8], [scope, 7], [scope, 6]]];
+  const crew = put(new Map([[1, [scope, 3]], [2, 'mars:carry_activity@1220bb'], [3, [scope, 1]], [6, new Map([[2, 2], [4, member], [7, [[scope, 2], 3]]])], [10, []]]));
+  const room = put(new Map([[1, [scope, 1]], [2, 'eden:place'], [10, [bay, crew].map((h) => Buffer.from(h, 'hex'))]]));
+  const rows = rowsOf({ roots: () => JSON.stringify({ 0: room }), record: (h) => held.get(h) });
+  const b = rows.get('73636f7065-2'), c = rows.get('73636f7065-3');
+  assert.deepEqual([...b.waits], [[2, []], [3, [2]]]);
+  assert.deepEqual(c.goal, { bay: '73636f7065-2', slot: 3 });
+  assert.ok(!('waits' in JSON.parse(JSON.stringify(b))) && !('goal' in JSON.parse(JSON.stringify(c))), 'never printed');
 });

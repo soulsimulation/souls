@@ -8,6 +8,8 @@
 //! - **The node** holds the activity's revision, its state (proposed or started), when the proposal expires and the
 //!   members: for each, its role, its body, its Soul, the membership link and the intent that joined it, so a resent
 //!   join is answered from the node and makes no second membership.
+//! - **A role has places** (#5372): as many as its link's `most` ([`ActivityKind::places`]); a join names one by its
+//!   role's name or takes [`ANY`] free place.
 //! - **Membership is a link** from the body to the activity, owned by the activity's end (T1: the activity is a node
 //!   with one owner, `v2/docs/zones.md` rule 4), so the node and its links are in the log and survive a restart.
 //!
@@ -44,6 +46,20 @@ pub const F_STATE: u64 = 2;
 pub const F_EXPIRES: u64 = 3;
 /// The members, `[[role, body, soul, link, intent], ...]`, in the order they joined.
 pub const F_MEMBERS: u64 = 4;
+/// Where the node holds a thing riding each slot its kind gives (a moving group's rider, `v2/docs/moving-group.md`
+/// rule 2): `[[slot, x, y, z], ...]`, mm in the node's own frame, in slot order, rowed as a thing's slot points are
+/// (N1's field 13). The engine holds a rider in the node's own frame (`sim::activity::carry::Load::held`), so each
+/// point is that frame's origin; a reader composes a rider's pose from it and never has to assume it. Written once,
+/// in the change that makes the node, and only when its kind's rules give it a slot; a node made before the field
+/// existed has none. It is not field 13: on an activity's node a slot with a point there would make its rider fixed
+/// geometry to the ground (`sim::ground::scene::carried`), and a rider is carried. The number is an activity node's
+/// own, as its fields 1 to 4 are: the importer writes a place's kind at 15 (`import_eden::F_PLACE_KIND`, a text), so a
+/// reader takes these rows from an activity's node only, never as field 15 of any node.
+pub const F_RIDES: u64 = 15;
+
+/// A join's place that takes any free place (#5372): the first role, in the kind's order, with a place left. A name, as
+/// an intent's text parameter must be (a text with no namespace is words, `text-not-a-name`).
+pub const ANY: &str = "souls:any";
 
 /// The longest leave a kind may state, µs: ten seconds. A leave is bounded, so nobody is held.
 pub const LEAVE_MOST: Micros = 10_000_000;
@@ -277,6 +293,17 @@ impl ActivityKind {
         self.roles.iter().find(|r| r.name == *name)
     }
 
+    /// How many members `role` takes in one activity, its places (#5372): its link's `most` on the entry (a carry's
+    /// sides four, a dance's others seven); a crew's several role (a kind of three roles that takes more than three,
+    /// 0.135 C5) with no link, what the other two leave of the kind's `most`; else one.
+    pub fn places(&self, role: &Role) -> usize {
+        if let Some(most) = role.link.as_ref().and_then(|l| l.most) {
+            return usize::try_from(most).unwrap_or(usize::MAX).max(1);
+        }
+        let several = self.roles.len() == 3 && self.most > 3 && self.roles[2].name == role.name;
+        if several { self.most - 2 } else { 1 }
+    }
+
     /// The claim role `role` makes on its body, as a skill's shape (T9 rule 3): it blocks and gives way to nothing.
     pub fn shape(&self, role: &Role) -> SkillShape {
         SkillShape {
@@ -313,6 +340,14 @@ pub struct Node {
     pub state: State,
     pub expires: Micros,
     pub members: Vec<Member>,
+}
+
+/// [`F_RIDES`]' value for a node whose kind gives `slots`; none when it gives none.
+pub fn rides(slots: impl Iterator<Item = u64>) -> Option<Value> {
+    let rows: Vec<Value> = slots
+        .map(|n| Value::Array(vec![Value::Uint(n), int(0), int(0), int(0)]))
+        .collect();
+    (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
 fn int(n: i64) -> Value {
@@ -405,17 +440,19 @@ impl Node {
 
 /// An offer: a proposal of a two-role kind with the asker already in its role, asked of other bodies until it
 /// expires. `souls:offer {1: activity, 2: kind, 3: [body asked, ...], 4: expires µs, 5: the asker's body}`, one
-/// effect however many it asks. The bodies asked are resolved when it is written (T8): one who comes in later was not.
+/// effect however many it asks; 6 names the thing a give hands over, and a group's offer to several says how long
+/// each accept keeps it open (7, µs) and the latest it stays open (8, µs). The bodies asked are resolved when it is
+/// written (T8): one who comes in later was not.
 pub const OFFER: &str = "souls:offer";
 /// An answer of no: `souls:offer-declined {1: offer, 2: the asker's body, 3: [the body that declined]}`.
 pub const OFFER_DECLINED: &str = "souls:offer-declined";
 /// No answer in time: `souls:offer-lapsed {1: offer, 2: the asker's body, 3: [body, ...]}`, the bodies that did not
-/// answer the offer, or the one whose accepted pair waited past its own expiry (then 4 is that pair's activity).
+/// answer the offer, or those whose accepted pair waited past its own expiry (then 4 is that pair's activity).
 pub const OFFER_LAPSED: &str = "souls:offer-lapsed";
 
 /// The bodies an offer's event is addressed to, for the queue of events addressed to a Soul (R4): an offer goes to
 /// each body asked, a refusal to the asker, and a lapse to the asker and to the bodies it names (those that did not
-/// answer, or the one whose accepted pair never started), so no one is left waiting on an offer that is gone.
+/// answer, or those whose accepted pair never started), so no one is left waiting on an offer that is gone.
 /// `None` for any other event.
 pub fn addressed(name: &str, fields: &BTreeMap<u64, Value>) -> Option<BTreeSet<Id>> {
     let listed = |v: Option<&Value>| -> BTreeSet<Id> {

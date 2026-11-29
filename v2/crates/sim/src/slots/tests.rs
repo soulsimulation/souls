@@ -95,7 +95,9 @@ fn world(place: Place) -> World {
 }
 
 /// A chair of `place` with its slot at `point` on a floor from z `front` mm to 5 m (the floor's walkable piece, as
-/// clearance cut it), with two bodies at z `at` µm, 100 mm either side of the chair's line.
+/// clearance cut it), with the first body at z `at` µm, 100 mm west of the chair's line, and the second out of the
+/// first's way to the seat (P4e R1): 300 mm east of the chair and 200 mm behind its slot, within a sit's reach of it,
+/// or, where the floor does not reach behind the chair, 1.2 m east at z `at`.
 fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
     let floor = fixture(1);
     let corners = vec![
@@ -117,16 +119,20 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
     let chair = mint.mint().expect("id");
     let mut c = Controller::new();
     let mut bodies = Vec::new();
-    // Two bodies by the chair's stand point (300 mm in front of it), 100 mm either side.
-    for x in [-100_000, 100_000] {
+    // The first body by the chair's stand point, 100 mm west of its line; the second out of its way.
+    let behind = point.z - 200_000;
+    let second = if behind >= i64::from(front) * 1000 + 300_000 {
+        Vec3::new(300_000, 0, behind)
+    } else {
+        Vec3::new(1_200_000, 0, at)
+    };
+    for p in [Vec3::new(-100_000, 0, at), second] {
         let id = mint.mint().expect("id");
         let frame = Frame {
             node: floor,
             slot: None,
         };
-        let placed = surface
-            .place(id, frame, Vec3::new(x, 0, at), Quat::IDENTITY)
-            .expect("placed");
+        let placed = surface.place(id, frame, p, Quat::IDENTITY).expect("placed");
         c.add(family(), placed).expect("added");
         bodies.push(id);
     }
@@ -401,13 +407,13 @@ fn stepped_off(w: &mut World, b: Id, from: i64) -> replica::pose::Pose {
 }
 
 /// Standing up is a step off the seat, never a jump (PR #4790's finding: ~0.6 m off a mat in one tick): at contact
-/// the body is on its feet where it sat, and the world carries it to the stand point over the rise's recovery, no
-/// tick moving it farther than a brisk step.
+/// the body is on its feet where it sat, and the world glides it to the stand point over [`super::STEP_OFF`], eased
+/// (P4d), no tick moving it farther than the eased curve's peak (1.5 times its mean) and 1 mm.
 #[test]
-fn rising_steps_off_the_seat_over_its_recovery() {
+fn rising_steps_off_the_seat_over_step_off() {
     steps_off(world(chair()));
-    // a step faster than a walk whose length does not divide into whole ticks (500.005 mm) lands by the rise's end
-    // all the same (a tick's reach is rounded down); the reach is the served world's, horizontal
+    // a step whose length does not divide into whole ticks (500.005 mm) lands exactly at the stand point all the
+    // same; the reach is the served world's, horizontal
     let mut place = chair();
     place.stand = [0, 500_000];
     let point = Vec3::new(2_237, place.height, 0);
@@ -435,12 +441,13 @@ fn steps_off(mut w: World) {
             2_000_000,
         )
         .expect("rising");
-    let (contact, end) = {
-        let r = w.moves.record(n).expect("in progress");
-        (r.contact_at(), *r.ends.last().expect("phases"))
-    };
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let end = contact + super::STEP_OFF;
     let at = w.slots.place(w.chair).expect("the chair").clone();
     let stand = at.stand().expect("a point");
+    let len = (i128::from(stand.x - at.point.x).pow(2) + i128::from(stand.z - at.point.z).pow(2))
+        .isqrt() as i64;
+    let bound = 3 * len * 50_000 / (2 * super::STEP_OFF) + 1_000;
     w.run(contact + 1);
     let p = w.c.body(b).expect("a body").pose;
     assert_eq!(
@@ -458,15 +465,25 @@ fn steps_off(mut w: World) {
         t += dt;
         assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
         let q = w.c.body(b).expect("a body").pose.position;
-        let d = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt();
-        assert!(d <= 150_000, "{d} µm in one tick");
+        let d = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt() as i64;
+        assert!(d <= bound, "{d} µm in one tick, over {bound}");
+        assert_eq!(
+            w.c.carried(b),
+            t < end,
+            "carried until it lands at {end}, at {t}"
+        );
         last = q;
     }
     let p = w.c.body(b).expect("a body").pose;
     assert_eq!(
         (p.position.x, p.position.z),
         (stand.x, stand.z),
-        "at the stand point by the rise's end"
+        "at the stand point by the step off's end"
+    );
+    assert_eq!(
+        w.c.input(b).expect("a body").facing,
+        at.sat_facing().expect("a facing"),
+        "facing the way it sat"
     );
     assert!(!w.c.carried(b) && matches!(p.support, Support::Surface { .. }));
 }
@@ -599,15 +616,16 @@ fn c19_three_bodies_share_a_thing_each_in_its_own_slot() {
                 })
                 .expect("a place");
         }
-        // Bodies at x -100 and 100 mm (the world's), then 600 and -600 mm, 300 mm in front: minted in that order.
-        for x in [600_000, -600_000] {
+        // The world's two bodies (x -100 mm, 300 mm in front; x 300 mm, 200 mm behind), then one at slot 2's stand
+        // point and one 1.2 m east, out of every sitter's way (P4e R1): minted in that order.
+        for (x, z) in [(-600_000, 300_000), (1_200_000, 300_000)] {
             let id = w.mint.mint().expect("id");
             let frame = Frame {
                 node: fixture(1),
                 slot: None,
             };
             let placed = w.floors[&fixture(1)]
-                .place(id, frame, Vec3::new(x, 0, 300_000), Quat::IDENTITY)
+                .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
                 .expect("placed");
             w.c.add(family(), placed).expect("added");
             w.bodies.push(id);
@@ -660,7 +678,7 @@ fn c19_three_bodies_share_a_thing_each_in_its_own_slot() {
                 )
                 .expect("a move's timer");
         }
-        // -100 mm takes the middle; 100 mm the nearest free, slot 3 (500 mm off); 600 mm the last, slot 2.
+        // -100 mm takes the middle; (300, -200) mm the nearest free, slot 3 (583 mm off); -600 mm the last, slot 2.
         for (&body, slot) in b.iter().zip([1, 3, 2]) {
             let p = w.c.body(body).expect("a body").pose;
             assert_eq!(p.support, Support::Slot);
@@ -1348,8 +1366,9 @@ fn e11d_a_seat_against_another_hull_does_not_climb_through_it() {
 }
 
 /// E11d review: a climb out never lands on a body. The seat faces the water (its stand point 300 mm behind it) and
-/// the floor starts 300 mm in front, where body 1 stands (100 mm aside of the seat's line). The nearest floor points
-/// are within [`crate::controller::LANDING_ROOM`] of it, so the body climbs out to the nearest one clear of it.
+/// the floor starts 300 mm in front, where another body stands once body 0 is seated (100 mm aside of the seat's
+/// line; it comes after the sit, which it would be in the way of, P4e R1). The nearest floor points are within
+/// [`crate::controller::LANDING_ROOM`] of it, so the body climbs out to the nearest one clear of it.
 #[test]
 fn e11d_a_climb_out_never_lands_on_another_body() {
     let mut w = world(Place {
@@ -1357,7 +1376,7 @@ fn e11d_a_climb_out_never_lands_on_another_body() {
         ..chair()
     });
     w.water = vec![LAKE];
-    let (b, other) = (w.bodies[0], w.bodies[1]);
+    let b = w.bodies[0];
     let req = Request {
         body: b,
         thing: w.chair,
@@ -1379,6 +1398,15 @@ fn e11d_a_climb_out_never_lands_on_another_body() {
     run_near(&mut w, i64::MAX);
     w.floors
         .insert(fixture(1), floor_only(-5_000, 300, 5_000, 5_000));
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, Vec3::new(100_000, 0, 300_000), Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
     let o = w.c.body(other).unwrap().pose.position;
     assert_eq!((o.x, o.z), (100_000, 300_000), "body 1 on the floor's edge");
     let (contact, handed) = rise_to_contact(&mut w, b, 2_000_000);
@@ -1523,8 +1551,9 @@ fn e16_a_slot_of_two_holds_two_bodies_each_at_its_own_place() {
         node: fixture(1),
         slot: None,
     };
+    // The third beside the slot, out of the others' ways to their places (P4e R1).
     let placed = w.floors[&fixture(1)]
-        .place(id, frame, Vec3::new(0, 0, 250_000), Quat::IDENTITY)
+        .place(id, frame, Vec3::new(-280_000, 0, -250_000), Quat::IDENTITY)
         .expect("placed");
     w.c.add(family(), placed).expect("added");
     w.bodies.push(id);
@@ -1575,7 +1604,16 @@ fn e16_a_slot_of_two_holds_two_bodies_each_at_its_own_place() {
         "only b0's place"
     );
     assert_eq!(at(&w, b[1]), other, "b1 never moved");
+    // b0, stood up at the stand point, is in the way of any sit into the slot's point (P4e R1): refused by name until
+    // it has gone.
+    stepped_off(&mut w, b[0], 2_000_000);
     let out = w.sit(&[2], &sit);
+    let r = out[0].1.as_ref().expect_err("b0 in the way");
+    assert_eq!(r.name, "place-way-taken");
+    assert!(r.detail.contains(&show(b[0])), "names b0: {r}");
+    assert!(w.c.remove(b[0]), "b0 leaves");
+    w.bodies.remove(0);
+    let out = w.sit(&[1], &sit);
     out[0].1.as_ref().expect("the freed place");
     w.run(i64::MAX);
     assert_eq!(
@@ -1954,4 +1992,130 @@ fn n14_a_big_wheel_is_boarded_at_whichever_gondola_waits_at_the_platform() {
     assert!(out[0].1.is_ok(), "{:?}", out[0].1);
     let (_, slot, _) = w.slots.spot_of(body).expect("held");
     assert!(waiting.contains(&slot), "took gondola {slot}");
+}
+
+/// P4e R2: a rise never lands on a standing body. Body 0 seated, another body comes to stand on the chair's stand
+/// point; the rise passes over the stand point and every point out from it within its bound (each within
+/// LANDING_ROOM of that body) and climbs out: one `climb-out` for body 0, landing at least LANDING_ROOM from the
+/// other. Before: handed onto the stand point, on the other.
+#[test]
+fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &sit)[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, stand, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let (contact, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    let [cl] = w.slots.climbs()[..] else {
+        panic!("one climb out")
+    };
+    assert_eq!(cl.body, b);
+    let o = w.c.body(other).unwrap().pose.position;
+    let apart =
+        |p: Vec3| (i128::from(p.x - o.x).pow(2) + i128::from(p.z - o.z).pow(2)).isqrt() as i64;
+    assert!(
+        apart(cl.to) >= crate::controller::LANDING_ROOM,
+        "lands clear of the other: {} µm",
+        apart(cl.to)
+    );
+    step_until_landed(&mut w, b, contact + 1);
+    let p = w.c.body(b).unwrap().pose.position;
+    assert!(apart(p) >= crate::controller::LANDING_ROOM, "landed clear");
+}
+
+/// Review of #5409: a sit beyond the move's reach is refused `out-of-reach` by the move, as before, whoever stands on
+/// its long line to the seat; the way is judged only for a sit that would otherwise start.
+#[test]
+fn p4e_a_sit_out_of_reach_is_refused_out_of_reach_not_for_its_way() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    for z in [3_000_000, 1_500_000] {
+        let id = w.mint.mint().expect("id");
+        let placed = w.floors[&fixture(1)]
+            .place(id, frame, Vec3::new(0, 0, z), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+    }
+    let out = w.sit(&[2], &sit);
+    let r = out[0].1.as_ref().expect_err("refused");
+    assert_eq!(r.name, "out-of-reach", "{r}");
+    assert_eq!(w.slots.holder(w.chair), None);
+}
+
+/// Main's decision (28 Nov) on the review of #5409: only a body nearer the seat than the sitter is in its way, and
+/// at the same distance the lower id, so two side by side in front of one seat never refuse each other for good. The
+/// higher alone is refused `place-way-taken` naming the lower; asked together the lower sits and the higher is
+/// refused `place-taken`, as before.
+#[test]
+fn p4e_two_side_by_side_never_refuse_each_other_for_good() {
+    let sit = mv("souls:sit");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let pair = |w: &mut World| {
+        for x in [-157_500, 157_500] {
+            let id = w.mint.mint().expect("id");
+            let placed = w.floors[&fixture(1)]
+                .place(id, frame, Vec3::new(x, 0, 250_000), Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+            w.bodies.push(id);
+        }
+    };
+    let mut w = world(chair());
+    pair(&mut w);
+    let r = w.sit(&[3], &sit).remove(0).1.expect_err("the higher alone");
+    assert_eq!(r.name, "place-way-taken");
+    assert!(
+        r.detail.contains(&show(w.bodies[2])),
+        "names the lower: {r}"
+    );
+    let mut w = world(chair());
+    pair(&mut w);
+    let out = w.sit(&[2, 3], &sit);
+    assert!(out[0].1.is_ok(), "the lower sits: {out:?}");
+    assert_eq!(out[1].1.as_ref().expect_err("refused").name, "place-taken");
+}
+
+/// Main's decision (28 Nov): boarding a seat that moves with its cabin, at its stop, is never judged for the way:
+/// riders board together. A body standing between the first and the seat refuses an ordinary sit, not this one.
+#[test]
+fn p4e_boarding_a_cabin_at_its_stop_is_not_judged_for_the_way() {
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let between = |w: &mut World| {
+        let id = w.mint.mint().expect("id");
+        let placed = w.floors[&fixture(1)]
+            .place(id, frame, Vec3::new(-40_000, 0, 150_000), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+    };
+    let mut w = world(chair());
+    between(&mut w);
+    let r = sit_at(&mut w, 0, 0).expect_err("not a cabin");
+    assert_eq!(r.name, "place-way-taken", "{r}");
+    let mut w = world(chair());
+    let _ = cabin(&mut w);
+    between(&mut w);
+    sit_at(&mut w, 0, 0).expect("boarded at its stop");
 }

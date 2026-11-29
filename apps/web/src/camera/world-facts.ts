@@ -1,0 +1,335 @@
+// Camera C05 (#5345): what the world already publishes about each Soul's body, read from the page's stream records
+// (`v2-engine/source`), so the camera knows instead of guessing (tracking issue #5340, sections 4.2, 4.10, 4.11).
+// It observes only: nothing here draws, moves or changes anything a viewer sees.
+//
+// Feed it what the stream source gives the page, in order:
+//
+//   const facts = new WorldFacts();
+//   facts.snapshot(s);              // a SnapshotRec (a baseline, a catch-up)
+//   facts.part(p);                  // each PartRec: its nodes, removed ids, motion samples and private turns
+//
+// and ask, as often as every frame (answers are cached until the next snapshot or part changes something):
+//
+//   facts.of(body)                  // BodyFacts | null: everything below for one body (its node id)
+//   facts.partners(body)            // the other bodies it shares an activity or a conversation with
+//   facts.activity(id)              // one activity by its node id
+//   facts.roomAt(floor, x, z)       // the room of `floor` that holds the point (mm, the floor's frame), or null
+//   facts.version                   // goes up whenever anything changed: a planner can skip work while it stands
+//
+// What each answer is read from (all of it public, at the page's audience):
+//
+// - **activities**: a joint activity (a carry, a dance, a game, a lecture, a talk; `replica::activity`) is a node; each
+//   member's body has a `souls:member` link to it, and the node's field 4 lists `[role, body, soul, link, intent]`.
+//   An activity's members are the union of both. Its node may be private while the links are not: then `kind` is
+//   null and the roles unknown. `started` is its field 2 (1 proposed, 2 started), null when the node is not public.
+// - **reserved**: the thing a body is walking to use or using (a bench, a load, a ride), from its `souls:reserves`
+//   link (`sim::forms`), written when the form is accepted, so it is known before the body arrives. A form that only
+//   takes a seat still links the whole thing.
+// - **ride**: the thing whose frame holds the body (a balloon's or a wheel's seat, a bench's, a group's carried
+//   rider), from the tree, never from a footprint. `moving` is true for a thing on a course or with moving seats
+//   (fields 80 and 88): `course` says the thing itself travels, `seat` that the body's own seat moves with its cabin.
+//   `box` is the thing's size from its solids (field 12), scaled (field 23). `pose` is where the thing was placed in
+//   the world (metres, unit quaternion) and `frame` its parent's pose: a course's places are in that frame (C10).
+// - **place**: the floor the body stands on (an `eden:floor`, its level from field 5), the room that holds it (an
+//   `eden:room` ancestor, else the room of that floor whose outline, field 11, holds the body's point) and the
+//   building (the floor's parent thing). Null parts on the open ground.
+// - **conversation**: the newest private conversation the body spoke or heard in, from `souls:said-privately`
+//   (who and when, never words), with the world time of that turn. A public turn names no conversation.
+//
+// Positions are kept from node records and motion samples, so `place` follows a walk between parts; `roomAt` answers
+// for any point the camera has interpolated itself. Units: positions µm in node records and samples, mm in outlines,
+// solids and every answer here.
+import type { NodeRec, PartRec, SampleRec, SaidRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { mul, rotate } from './space-map/inputs.ts';
+
+export type Member = { body: string; role: string | null; soul: string | null };
+export type Activity = {
+  /** The activity's node id. */
+  id: string;
+  /** Its kind's full name (`namespace:name@hash`), and the plain name (`carry`, `dance` …); null when the node is not public. */
+  kind: string | null;
+  name: string | null;
+  /** Field 2: true started, false proposed; null when the node is not public. */
+  started: boolean | null;
+  /** Every member body, the node's rows first in join order, then bodies known only by their link. */
+  members: Member[];
+};
+/** A thing's size, mm in its own frame: the box around its solids. */
+export type Box = { cx: number; cz: number; hx: number; hz: number; y0: number; y1: number };
+/** A world pose: metres and a unit quaternion `[w, x, y, z]`. */
+export type Pose = { p: [number, number, number]; q: [number, number, number, number] };
+export type Ride = { id: string; kind: string; slot: number | null; moving: boolean; box: Box | null; course: boolean; seat: boolean; pose: Pose | null; frame: Pose | null };
+export type Reserved = { id: string; kind: string | null; box: Box | null };
+export type Place = {
+  floor: string | null; level: number | null;
+  room: string | null; roomName: string | null;
+  building: string | null; buildingName: string | null;
+};
+export type Conversation = { id: string; members: string[]; at: number };
+export type BodyFacts = {
+  body: string;
+  soul: string | null;
+  activities: Activity[];
+  reserved: Reserved | null;
+  ride: Ride | null;
+  place: Place;
+  conversation: Conversation | null;
+};
+
+/** The parts of a node record kept here. */
+type Node = {
+  id: string; kind: string; plain: string; parent: string | null; slot: number | null;
+  pos: [number, number, number]; rot: [number, number, number, number]; at: number;
+  soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number;
+  solids?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
+};
+
+const MEMBER = 'souls:member', RESERVES = 'souls:reserves';
+/** `eden:floor@…` → `floor`. */
+const plainOf = (kind: string) => kind.split('@')[0].split(':').pop() ?? '';
+const nameOf = (kind: string) => plainOf(kind) || null;
+/** Kinds that are where a body is, never what it rides. */
+const PLACES = new Set(['world', 'ground', 'floor', 'room', 'window', 'place', 'doorway']);
+
+function slim(n: NodeRec): Node {
+  const plain = plainOf(n.kind);
+  const level = n.fields?.[5];
+  const state = n.crewMembers ? n.fields?.[2] : undefined;
+  return {
+    id: n.id, kind: n.kind, plain, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot, at: n.at ?? -Infinity,
+    soul: n.soul ?? null,
+    ...(n.links ? { links: n.links } : {}),
+    ...(n.crewMembers ? { crew: n.crewMembers.map((m) => ({ body: m.body, role: m.role, soul: m.soul })) } : {}),
+    ...(typeof state === 'number' ? { state } : {}),
+    ...(n.solids ? { solids: n.solids } : {}),
+    ...(n.scale ? { scale: n.scale } : {}),
+    moving: !!(n.course || n.seats), course: !!n.course,
+    ...(n.seats ? { seats: Object.keys(n.seats).map(Number) } : {}),
+    ...(plain === 'room' && n.outline ? { outline: n.outline } : {}),
+    ...((plain === 'floor' || plain === 'room') && typeof level === 'number' ? { level } : {}),
+    ...(n.placeName !== undefined ? { name: n.placeName } : {}),
+  };
+}
+
+/** The box around a thing's solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, …]`, mm in its frame, scaled; null with none. */
+export function boxOf(solids: number[][] | undefined, scalePpm?: number): Box | null {
+  if (!solids?.length) return null;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [cx, cz, hx, hz, yaw = 0, b = 0, t = 0] of solids) {
+    const a = (yaw / 1000) * (Math.PI / 180), c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+    const ex = hx * c + hz * s, ez = hx * s + hz * c;
+    x0 = Math.min(x0, cx - ex); x1 = Math.max(x1, cx + ex); z0 = Math.min(z0, cz - ez); z1 = Math.max(z1, cz + ez);
+    y0 = Math.min(y0, b); y1 = Math.max(y1, t);
+  }
+  const k = scalePpm ? scalePpm / 1e6 : 1;
+  return { cx: ((x0 + x1) / 2) * k, cz: ((z0 + z1) / 2) * k, hx: ((x1 - x0) / 2) * k, hz: ((z1 - z0) / 2) * k, y0: y0 * k, y1: y1 * k };
+}
+
+/** Whether point (x, z) lies inside polygon `ring` (`[x, z]` rows). */
+function inside(ring: number[][], x: number, z: number): boolean {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i], [xj, zj] = ring[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) hit = !hit;
+  }
+  return hit;
+}
+
+/** Point (x, z) in a child's frame, given in its parent's: undo the child's position and rotation (`[w, x, y, z]` × 2^30). */
+function intoFrame(pos: [number, number, number], rot: [number, number, number, number], x: number, z: number): [number, number] {
+  const dx = x - pos[0] / 1000, dz = z - pos[2] / 1000;
+  const [w, , y] = rot.map((v) => v / 2 ** 30);
+  // A node's rotation is a turn about the vertical: the angle is 2·atan2(y, w); the inverse turns the point back.
+  const a = -2 * Math.atan2(y, w), c = Math.cos(a), s = Math.sin(a);
+  return [c * dx + s * dz, -s * dx + c * dz];
+}
+
+export class WorldFacts {
+  /** Goes up whenever a snapshot or part changed anything this module answers from. */
+  version = 0;
+  private nodes = new Map<string, Node>();
+  /** Nodes holding links of either type, and activity nodes (those with members): the few the indexes are built from. */
+  private linked = new Set<string>();
+  private crews = new Set<string>();
+  /** Each floor's rooms. */
+  private rooms = new Map<string, Set<string>>();
+  private talks = new Map<string, Conversation>();
+  private lastTalk = new Map<string, string>();
+  // Built from the above once per version, on the first question after a change.
+  private built = -1;
+  private byActivity = new Map<string, Activity>();
+  private activitiesOf = new Map<string, Activity[]>();
+  private reservedBy = new Map<string, string>();
+  private cache = new Map<string, BodyFacts | null>();
+
+  snapshot(s: SnapshotRec): void { this.apply(s.nodes, s.removed, [], []); }
+
+  part(p: PartRec): void { this.apply(p.nodes, p.removed, p.samples, p.said ?? []); }
+
+  private apply(nodes: NodeRec[], removed: string[], samples: SampleRec[], said: SaidRec[]): void {
+    if (!nodes.length && !removed.length && !samples.length && !said.some((x) => x.private)) return;
+    for (const id of removed) this.drop(id);
+    for (const rec of nodes) {
+      this.drop(rec.id);
+      const n = slim(rec);
+      this.nodes.set(n.id, n);
+      if (n.links) this.linked.add(n.id);
+      if (n.crew) this.crews.add(n.id);
+      if (n.plain === 'room' && n.parent) { let r = this.rooms.get(n.parent); if (!r) this.rooms.set(n.parent, r = new Set()); r.add(n.id); }
+    }
+    // A sample newer than its node's record moves it on (a walk between records); its frame comes with it.
+    for (const [id, parent, slot, at, x, y, z] of samples) {
+      const n = this.nodes.get(id);
+      if (!n || at < n.at) continue;
+      n.parent = parent; n.slot = slot; n.at = at; n.pos = [x, y, z];
+    }
+    for (const x of said) {
+      const p = x.private;
+      if (!p) continue;
+      const members = [...new Set([x.speaker, ...p.members])];
+      const was = this.talks.get(p.conversation);
+      const c: Conversation = { id: p.conversation, members: was && was.at > x.at ? was.members : members, at: Math.max(x.at, was?.at ?? -Infinity) };
+      this.talks.set(p.conversation, c);
+      for (const m of members) {
+        const last = this.talks.get(this.lastTalk.get(m) ?? '');
+        if (!last || last.id === c.id || last.at <= x.at) this.lastTalk.set(m, c.id);
+      }
+    }
+    this.version++;
+  }
+
+  private drop(id: string): void {
+    const n = this.nodes.get(id);
+    if (!n) return;
+    this.nodes.delete(id); this.linked.delete(id); this.crews.delete(id);
+    if (n.plain === 'room' && n.parent) this.rooms.get(n.parent)?.delete(id);
+  }
+
+  private build(): void {
+    if (this.built === this.version) return;
+    this.built = this.version;
+    this.cache.clear(); this.byActivity.clear(); this.activitiesOf.clear(); this.reservedBy.clear();
+    const add = (activity: string, m: Member) => {
+      let a = this.byActivity.get(activity);
+      if (!a) {
+        const node = this.nodes.get(activity);
+        a = { id: activity, kind: node?.kind ?? null, name: node ? nameOf(node.kind) : null,
+          started: node?.state === 2 ? true : node?.state === 1 ? false : null, members: [] };
+        this.byActivity.set(activity, a);
+      }
+      if (!a.members.some((x) => x.body === m.body)) a.members.push(m);
+    };
+    for (const id of this.crews) for (const m of this.nodes.get(id)!.crew!) add(id, m);
+    // A link's record lists its other end: on a body it names the activity or the thing; on the activity or the thing
+    // it names the body. For a membership the activity's end is the node with members, when it is public; otherwise,
+    // as for a reservation, the body's end is the one that is a body (a `souls:body` kind, a Soul, or a crew lists it).
+    const crewBodies = new Set<string>();
+    for (const id of this.crews) for (const m of this.nodes.get(id)!.crew!) crewBodies.add(m.body);
+    const isBody = (id: string) => { const n = this.nodes.get(id); return !!n?.soul || n?.plain === 'body' || crewBodies.has(id); };
+    for (const id of this.linked) {
+      for (const [type, other] of this.nodes.get(id)!.links!) {
+        let body: string | null = null, end: string | null = null;
+        if (type === MEMBER && this.crews.has(other) !== this.crews.has(id)) [body, end] = this.crews.has(other) ? [id, other] : [other, id];
+        else if (isBody(id) !== isBody(other)) [body, end] = isBody(id) ? [id, other] : [other, id];
+        if (!body || !end) continue;
+        if (type === MEMBER) add(end, { body, role: null, soul: this.nodes.get(body)?.soul ?? null });
+        else if (type === RESERVES) this.reservedBy.set(body, end);
+      }
+    }
+    for (const a of this.byActivity.values()) {
+      for (const m of a.members) {
+        let l = this.activitiesOf.get(m.body);
+        if (!l) this.activitiesOf.set(m.body, l = []);
+        l.push(a);
+      }
+    }
+  }
+
+  /** One activity by its node id, or null when nothing public names it. */
+  activity(id: string): Activity | null { this.build(); return this.byActivity.get(id) ?? null; }
+
+  /** Everything known about one body (its node id); null when the page has no such node and nothing names it. */
+  of(body: string): BodyFacts | null {
+    this.build();
+    if (this.cache.has(body)) return this.cache.get(body)!;
+    const n = this.nodes.get(body);
+    const activities = this.activitiesOf.get(body) ?? [];
+    const talk = this.talks.get(this.lastTalk.get(body) ?? '') ?? null;
+    const out: BodyFacts | null = !n && !activities.length && !talk ? null : {
+      body, soul: n?.soul ?? null, activities,
+      reserved: this.reserved(body), ride: n ? this.ride(n) : null, place: this.place(n), conversation: talk,
+    };
+    this.cache.set(body, out);
+    return out;
+  }
+
+  /** The other bodies `body` shares an activity or its newest conversation with. */
+  partners(body: string): string[] {
+    const f = this.of(body);
+    if (!f) return [];
+    const out = new Set<string>();
+    for (const a of f.activities) for (const m of a.members) out.add(m.body);
+    for (const m of f.conversation?.members ?? []) out.add(m);
+    out.delete(body);
+    return [...out];
+  }
+
+  /** The room of floor `floor` whose outline holds point (x, z), mm in the floor's frame; null for none. */
+  roomAt(floor: string, x: number, z: number): string | null {
+    for (const id of this.rooms.get(floor) ?? []) {
+      const r = this.nodes.get(id);
+      if (!r?.outline) continue;
+      const [rx, rz] = intoFrame(r.pos, r.rot, x, z);
+      if (inside(r.outline, rx, rz)) return id;
+    }
+    return null;
+  }
+
+  private reserved(body: string): Reserved | null {
+    const id = this.reservedBy.get(body);
+    if (!id) return null;
+    const t = this.nodes.get(id);
+    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids, t?.scale) };
+  }
+
+  private ride(n: Node): Ride | null {
+    const p = n.parent ? this.nodes.get(n.parent) : undefined;
+    if (!p || PLACES.has(p.plain)) return null;
+    return { id: p.id, kind: p.kind, slot: n.slot, moving: p.moving, box: boxOf(p.solids, p.scale), course: p.course,
+      seat: n.slot !== null && !!p.seats?.includes(n.slot), pose: this.pose(p.id), frame: this.pose(p.parent) };
+  }
+
+  /** Where node `id` was placed in the world (a course moves it on from there); the world's own frame for null. */
+  private pose(id: string | null): Pose | null {
+    let p: Pose['p'] = [0, 0, 0], q: Pose['q'] = [1, 0, 0, 0];
+    for (let n = id === null ? undefined : this.nodes.get(id), depth = 0; id !== null; depth++) {
+      if (!n || depth > 32) return null;
+      const nq: Pose['q'] = n.rot.every((v) => v === 0) ? [1, 0, 0, 0] : [n.rot[0] / 2 ** 30, n.rot[1] / 2 ** 30, n.rot[2] / 2 ** 30, n.rot[3] / 2 ** 30];
+      const r = rotate(nq, p);
+      p = [n.pos[0] / 1e6 + r[0], n.pos[1] / 1e6 + r[1], n.pos[2] / 1e6 + r[2]]; q = mul(nq, q);
+      if (n.parent === null) break;
+      n = this.nodes.get(n.parent);
+    }
+    return { p, q };
+  }
+
+  private place(n: Node | undefined): Place {
+    const out: Place = { floor: null, level: null, room: null, roomName: null, building: null, buildingName: null };
+    // Up the tree: the first room and the first floor; the point is the body's, or the ancestor's that stands on the floor.
+    let at: Node | undefined = n;
+    for (let i = 0; at && i < 32; i++) {
+      const up: Node | undefined = at.parent ? this.nodes.get(at.parent) : undefined;
+      if (!up) break;
+      if (up.plain === 'room' && !out.room) { out.room = up.id; out.roomName = up.name ?? null; }
+      if (up.plain === 'floor') {
+        out.floor = up.id; out.level = up.level ?? null;
+        if (!out.room) { out.room = this.roomAt(up.id, at.pos[0] / 1000, at.pos[2] / 1000); out.roomName = out.room ? this.nodes.get(out.room)?.name ?? null : null; }
+        const b = up.parent ? this.nodes.get(up.parent) : undefined;
+        if (b && !PLACES.has(b.plain)) { out.building = b.id; out.buildingName = b.name ?? null; }
+        break;
+      }
+      at = up;
+    }
+    return out;
+  }
+}

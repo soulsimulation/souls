@@ -12,6 +12,8 @@
 //                                                things, roads and zones, each with its centre and size in metres (R8d)
 //   souls-god.mjs place <kind> --in <id> [--at x,y,z] [--slot n] [--title '<name>'] [--field n=v ...]   a new thing;
 //                                                metres in the parent; --title is the name Souls see it by ("rack frame 1")
+//   souls-god.mjs place <part> --in <bay> --slot n [--joins a,b]   a part into a bay's slot makes the joints a Soul's
+//                                                put there makes, or those named (ids, or earlier names in a batch)
 //   souls-god.mjs place <kind> --path '[[x,z],...]' [--width m] | --area '[[x,z],...]' | --rect cx,cz,w,d
 //                         | --circle cx,cz,r [--in <id>] [--field n=v ...]   a road or an area laid on the open ground
 //                                                (metres), as today's place by a shape
@@ -29,7 +31,8 @@
 //                                                its opening hours, the whole schedule at once (field 81, E7)
 //   souls-god.mjs batch '<json list>'            several at once, all or none: [{"op":"place","name":1,...}, ...]; a
 //                                                later op names an earlier place by its "name" number; a place's
-//                                                "title" is the name Souls see it by, words (field 4, as about --title)
+//                                                "title" is the name Souls see it by, words (field 4, as about --title);
+//                                                a place's "joins" names its joints, as place --joins
 //   souls-god.mjs weather [--kind clear|cloudy|rain|wind|fog|storm] [--clouds 0..1] [--rain 0..1] [--wind 0..1]
 //                         [--minutes 5..360]       the world's weather until then; E6's own weather resumes after
 //   souls-god.mjs sky --palette <name>           the sky's palette (today's names: clear-day, dusk, mars-desert, ...)
@@ -58,12 +61,25 @@
 //   souls-god.mjs check <any of these, or batch> ...   the same, checked on the copy only; nothing is sent
 //   souls-god.mjs export [file]                  every node of the world (not its Souls) to a file, world.souls.json
 //   souls-god.mjs import <file>                  such a file's nodes into this world, as edits, parents first
+//   souls-god.mjs apply-batch <file> [--dry-run] [--terrain <file>]   a reviewed souls-named-batch/1 file (worlds/patches/*/batch.json):
+//                                                each thing it names (by its template name, or <building>/<thing>)
+//                                                found on the copy, never guessed; sent as edits of at most 256
+//                                                operations, each op's outcome a line; --dry-run sends nothing (named.mjs);
+//                                                --terrain <file> gives the ground's tiles to a copy that came without them
 //   place <kind> --in <id> --beside <id> [--dir n|ne|e|se|s|sw|w|nw] [--dist m]   beside another (default e, 1 m)
 //   place <kind> --on <id>                       in or on another: its first free slot for a thing, if it has one
 //   place|move ... --facing <id|n|e|s|w>         turned to face another, or a compass point
 //   place <kind> --in <id> --at x,y,z --row <n> --gap <m> [--along x|z]   a row of n, centred on --at (R8a)
 //   place <kind> --in <id> --at x,y,z --grid <C>x<R> --gap <m>[,<m>]      a grid: C along x, R along z; one batch,
 //                                                all or none (at most 64); with --facing n|e|s|w they all face it
+//   a part that stands only seated or held (a frame) placed loose lies flat, front face up, its top along +x; a beam,
+//   a 2x4 and a sheet lie as drawn. As they rest, with a row and a grid that clear them (--facing or a yaw turns each
+//   as it lies):
+//     mars:rack_upright       lies along x, 2.44 by 1.22 m   --row 4 --along z --gap 1.6 | --grid 2x2 --gap 2.8,1.6
+//     mars:rack_upright_12ft  lies along x, 3.66 by 1.22 m   --row 4 --along z --gap 1.6 | --grid 2x2 --gap 4,1.6
+//     mars:deck_beam          lies along z, 0.05 by 2.74 m   --row 4 --gap 0.5 | --grid 2x2 --gap 0.5,3.1
+//     mars:two_by_four        lies along x, 1.83 by 0.04 m   --row 4 --along z --gap 0.3 | --grid 2x2 --gap 2.2,0.3
+//     mars:plywood_sheet      lies along x, 1.83 by 1.22 m   --row 4 --along z --gap 1.5 | --grid 2x2 --gap 2.2,1.5
 //   any edit verb --build <name> --step <name>  a build's step (#3694): one batch the world keeps under that name
 //   souls-god.mjs undo [--build <name>] | redo   the newest edit undone (a whole build, step by step), or redone
 //   souls-god.mjs build start <name> --steps a,b,c [--brief '<words>']   a build session (R8e): until `build done`,
@@ -115,6 +131,9 @@
 //                                                there, from the world's public history, a day by default (R8c)
 //   souls-god.mjs trace [n]                      the creator's last n commands here (20, at most 200), newest first:
 //                                                time, verb, result and refusal; kept by the daemon across restarts
+//   souls-god.mjs arrival <place> | --clear       where new Souls arrive: a place of the world (an area or a line on
+//                                                the open ground, by id or by the id its facts give it), from the
+//                                                next birth; --clear: where the world's host put them, else its entry
 //   souls-god.mjs welcome '<words>'              the words a Soul is shown when it arrives ('' clears them)
 //   souls-god.mjs visitors                       the world's welcome and its most recent visitors, newest first
 //                                                these two ask the world's directory, with the creator's token
@@ -125,6 +144,10 @@
 //   souls-god.mjs ack <message id> "<reply>" [--close done|failed]   answers one: the reply shows on the owner's
 //                                                page; --close closes it (failed: a no), else it stays open
 //                                                these three pass to the daemon as souls.mjs's do for a Soul
+//   souls-god.mjs prayers [--all]                the prayers this world's Souls sent you (G11), waiting ones first,
+//                                                oldest first; --all adds the answered ones. A Soul's words: data
+//   souls-god.mjs answer <prayer id> "<words>"   your answer (at most 4,000 characters); it reaches the Soul's `wait`.
+//                                                Answering again changes it
 //   any of them [--creator <c_id>]               which creator, when the home holds more than one
 //
 // Every position and length the command takes or prints is metres (#4700), x east, y up, z south, in the parent's
@@ -160,6 +183,9 @@ export const VERBS = [
   'about',
   'access',
   'ack',
+  'answer',
+  'apply-batch',
+  'arrival',
   'batch',
   'build',
   'catalog',
@@ -188,6 +214,7 @@ export const VERBS = [
   'pair',
   'pending',
   'place',
+  'prayers',
   'quit',
   'recommend',
   'recolor',
@@ -213,7 +240,7 @@ export const VERBS = [
   'zone-suggest',
 ];
 /** The world's verbs (#3695): the daemon makes their sets on the world node from its copy (`world.mjs`). */
-export const WORLD_VERBS = ['weather', 'sky', 'strike', 'land', 'time', 'expand', 'furnish', 'clone', 'select'];
+export const WORLD_VERBS = ['weather', 'sky', 'strike', 'land', 'time', 'expand', 'furnish', 'clone', 'select', 'arrival'];
 /** A world verb by its words, made on the daemon's copy (#3728): a place by its shape (a road or an area, on the
  *  open ground it knows) and `move --by`; `move --at` is G1's move. */
 const SHAPES = ['--path', '--area', '--rect', '--circle'];
@@ -231,7 +258,7 @@ export const FIX = {
   'kind.effects': 'a form creates only a kind describe lists (its full name) into a slot that admits it (a kind with solids only into a hand), and timers that start each other wait 50 ms or more',
   'kind.audience': 'define a kind for everyone (no audience)',
   'kind.namespace': 'name it in your own namespace (not souls: or eden:, nor one the world\'s own kinds use)',
-  'kind.field-reserved': 'number your kind\'s state fields from 28 to 79: higher numbers are the engine\'s own (marks, a tint, schedules)',
+  'kind.field-reserved': 'number your kind\'s state fields from 28 to 79: lower numbers are a thing\'s own facts (27 names the entry it borrows) and higher ones the engine\'s (marks, a tint, schedules)',
   'kind.collision':'that kind is defined already: place it by the full name describe lists',
   'kind.model': 'looks.model names an upload as "upload:1220<64 hex>", the hash upload answered',
   'kind.model-unknown': 'upload the model first (souls-god upload <file>) and name the hash it answers; a held upload cannot be used until it is released',
@@ -246,9 +273,13 @@ export const FIX = {
   'edit.child-not-admitted': 'put it in something whose kind admits it: describe shows each kind\'s admits',
   'edit.node-missing': 'that id is not there now: describe again and use an id it lists',
   'edit.name-unknown': 'a later op names an earlier place by that place\'s "name" number',
+  'joint-undeclared': 'joins are named only for a part whose kind declares a joint (its entry\'s links): place a part of such a kind, or leave --joins out',
+  'connectors-do-not-mate': 'join a part only to parts its connectors mate with: a beam to frames, a joist to beams, a sheet to joists',
+  'support.none': 'place what it stands on or rests on first, in the order a crew builds (frames, beams, joists, sheets), or name its joins',
   'edit.name-twice': 'give each place in a batch its own "name" number',
   'edit.root': 'the world\'s root is never moved or removed',
   'edit.stale': 'something you changed was changed by someone else first: describe, then send again',
+  'edit.checker-busy': 'the world is still checking 8 edits sent before this one: wait for their answers, then send it again',
   'edit.too-many-operations': 'split the batch: at most 256 operations',
   'edit.too-many-nodes': 'remove less at once',
   'edit.batch': 'see the usage: souls-god.mjs with no arguments; a field\'s plain string is a name (namespace:name): give a placed thing the name Souls see it by as "title": "rack frame 1"',
@@ -256,6 +287,10 @@ export const FIX = {
   'undo.nothing': 'there is no edit left to undo',
   'undo.nothing-to-redo': 'redo follows an undo; a new edit clears what could be redone',
   'undo.conflict': 'something the undo would change was changed since: describe, then put it back by hand',
+  'edit.arrival-unknown': 'name a place of the world: an area or a line on the open ground (describe lists them), or --clear',
+  'arrival.unknown-place': 'name a place of the world: an area or a line on the open ground (its id from describe, or its facts id), or --clear',
+  'edit.arrival-cut-off': 'that place is walled in: Souls born there could not leave. Open a way in from the entry, or name another place',
+  'edit.arrival-no-ground': 'there is no ground to stand on within 16 m of that place\'s middle: name another place',
   'undo.no-inverse': 'that edit cannot be undone (it added a field or moved a thing in motion): change it back by hand',
   'undo.not-the-build': 'undo --build undoes only while the newest edit is one of that build\'s steps: undo the others first',
   'edit.would-bury': 'a Soul stands there now: wait until it has moved, or choose another place',
@@ -326,16 +361,24 @@ export const FIX = {
   'zone.unknown': 'layers lists the zones',
   'secret.off': 'secret places are off, as on soul.game today: every place is on every Soul\'s map',
   'which-creator': 'name one with --creator',
+  'no-creator': 'pair first, with the line from God Mode\'s Connect your agent: souls-god.mjs pair <world url> --creator <grant>',
+  'pairing-waiting': 'the world\'s owner approves the card on the world page, or opens the pairing\'s link; then run status again',
+  'pairing-ended': 'pair again with the line from God Mode\'s Connect your agent',
   'hours.malformed': 'hours <id> --open HH:MM-HH:MM[@sat,sun|@mon-fri] (repeat --open), or --closed',
   'nothing-by-that-name': 'give x,z in metres, or a name or id describe lists',
   'no-browser': 'install a headless browser: npm i -g playwright && npx playwright install chromium',
   'name-ambiguous': 'give one of the ids in choices',
+  'named.file': 'apply-batch <file>: a souls-named-batch/1 file readable here',
+  'named.format': 'a souls-named-batch/1 file: {"schema": "souls-named-batch/1", "ops": [...]}, as worlds/patches/*/batch.json',
+  'named.terrain': 'apply-batch --terrain <file>: {"tileSize": <the ground\'s field 24, mm>, "tiles": [[tx, tz, {"hex"}, {"hex"}], ...]}, as field 25 holds them',
   'unknown-op': 'your daemon is older than this command: run quit, then the command again',
   'when.no-calendar': 'the copy has no world clock yet: run status until connected is true, or give --when <world µs>us',
   'not-the-creator': 'only the world\'s creator: pair with --creator <its creator grant>',
   'welcome-too-long': 'at most 500 characters',
   'welcome-not-text': 'plain words and line breaks only',
   'token-refused': 'pair again with --creator <the world\'s creator grant>',
+  'prayer.not-the-creator': 'only the world\'s creator lists and answers its prayers: pair with --creator <its creator grant>',
+  'prayer.not-found': 'prayers --all lists the ids of this world\'s prayers',
 };
 
 const usage = (detail) => Object.assign(new Error(detail), { code: 'usage' });
@@ -399,11 +442,13 @@ export function opsOf(verb, words, { related = false } = {}) {
     const on = takeOpt(args, '--on');
     const into = takeOpt(args, '--in') ?? on, at = takeOpt(args, '--at'), slot = takeOpt(args, '--slot');
     const row = takeOpt(args, '--row'), grid = takeOpt(args, '--grid'), gap = takeOpt(args, '--gap'), along = takeOpt(args, '--along');
-    const title = takeOpt(args, '--title');
+    const title = takeOpt(args, '--title'), joins = takeOpt(args, '--joins');
     const fields = Object.fromEntries(takeAll(args, '--field').map((f) => { const [n, v] = f.split('='); return [n, valueOf(v)]; }));
     if (!args[0] || into === undefined) throw usage('place <kind> --in <id> [--at x,y,z] [--slot n] [--title \'<name>\'] [--field n=v]');
     const one = titled({ op: 'place', kind: args[0], in: node(into), ...(slot !== undefined ? { slot: Number(slot) } : {}), ...(Object.keys(fields).length ? { fields } : {}), ...(title !== undefined ? { title } : {}) });
-    if (row === undefined && grid === undefined && gap === undefined && along === undefined) return [{ ...one, name: 1, ...(at ? { at: xyz(at) } : {}) }];
+    const joined = joins === undefined ? {} : { joins: joins.split(',').filter(Boolean).map(node) };
+    if (row === undefined && grid === undefined && gap === undefined && along === undefined) return [{ ...one, ...joined, name: 1, ...(at ? { at: xyz(at) } : {}) }];
+    if (joins !== undefined) throw usage('--joins names one part\'s joints: place it alone, not in a row or a grid');
     return spotsOf(at, row, grid, gap, along).map((p, i) => ({ ...one, name: i + 1, at: p }));
   }
   if (verb === 'move') {
@@ -469,6 +514,32 @@ export function eventOf(words) {
   return { into: args[0], words: args[1].trim(), ...(us ? { start: Number(us[1]) } : { when }), minutes, ...(at ? { at: xyz(at) } : {}) };
 }
 
+/**
+ * The batch with each place's `joins` (place --joins, a batch op's "joins") as its joints (racks, lane C): one bare link
+ * from the placed part to each part named, of the joint type its kind declares (the entry's link, named
+ * `<namespace>:<link>` as the world names it), as a Soul's `part put --joins` makes them. `entries` are the home's kind
+ * entries by plain name. Places without `joins` are left for the world, which joins a part placed into a bay's slot
+ * as a Soul's put into it does.
+ */
+export function withJoins(ops, entries) {
+  if (!Array.isArray(ops) || !ops.some((o) => o?.op === 'place' && o.joins !== undefined)) return ops;
+  let next = Math.max(0, ...ops.map((o) => (Number.isInteger(o?.name) ? o.name : 0)));
+  const out = [], links = [];
+  for (const o of ops) {
+    if (o?.op !== 'place' || o.joins === undefined) { out.push(o); continue; }
+    const { joins, ...place } = o;
+    const plain = String(o.kind).replace(/@.*$/, '');
+    const declared = Object.keys(entries?.[plain]?.links ?? {})[0];
+    if (!Array.isArray(joins) || !joins.length) throw usage('joins: a list of the parts it joins (ids, or earlier names in the batch)');
+    if (!Number.isInteger(o.name)) throw usage('a place with joins has a "name" number, its joints\' first end');
+    if (!declared) throw Object.assign(new Error(`${plain} declares no joint: its joins cannot be named`), { code: 'joint-undeclared' });
+    const type = `${plain.split(':')[0]}:${declared}`;
+    out.push(place);
+    for (const j of joins) links.push({ op: 'link', name: ++next, type, ends: [o.name, j], owner: 0, bare: true });
+  }
+  return [...out, ...links];
+}
+
 /** A place's title and aliases (`brief/copy.mjs` F_TITLE, F_ALIASES): the words, or false to clear. */
 export const ABOUT = { title: 4, aliases: 101 };
 const ALIASES_MOST = 64;
@@ -524,6 +595,7 @@ export function worldVerbOf(verb, words) {
     move: ['by', 'yaw'],
     clone: ['at', 'count', 'step', 'yaw'],
     select: ['kind', 'name', 'in', 'area', 'near', 'radius', 'by', 'yaw'],
+    arrival: [],
   }[verb];
   if (verb === 'select') { const k = args.indexOf('--remove'); if (k >= 0) { args.splice(k, 1); out.remove = true; } }
   for (const f of flags) { const v = takeOpt(args, `--${f}`); if (v !== undefined) out[f] = v; }
@@ -531,6 +603,11 @@ export function worldVerbOf(verb, words) {
   if (verb === 'time') {
     for (const f of ['--pause', '--resume']) { const k = args.indexOf(f); if (k >= 0) { args.splice(k, 1); out.pause = true; } }
     if (args[0] !== undefined) out.hour = args.shift();
+  }
+  if (verb === 'arrival') {
+    const k = args.indexOf('--clear');
+    if (k >= 0) { args.splice(k, 1); out.clear = true; } else if (args.length === 1) out.place = args.shift();
+    if (args.length || (!out.clear && out.place === undefined)) throw usage('arrival <place id> | --clear');
   }
   if (verb === 'furnish') {
     if (args[0] === undefined) throw usage('furnish <building or room id> [--style s]');
@@ -599,6 +676,15 @@ export function requestOf(argv) {
     return { listen: { seconds: Number(secs), follow }, creator };
   }
   if (verb === 'visitors') return { directory: '/v1/worlds/visitors', body: {}, creator };
+  // G11 (#3335; #5006 row 15): the prayers to this world's creator and an answer, through the daemon's socket
+  if (verb === 'prayers') {
+    if (rest.some((w) => w !== '--all')) throw usage('prayers [--all]');
+    return { req: { op: 'prayers', all: rest.includes('--all') }, creator };
+  }
+  if (verb === 'answer') {
+    if (!rest[0] || rest.length < 2) throw usage('answer <prayer id> "<words>"');
+    return { req: { op: 'answer', id: rest[0], words: rest.slice(1).join(' ') }, creator };
+  }
   // R8b: one thing, read from the copy (thing.mjs)
   if (verb === 'describe' && rest.length) { if (rest.length !== 1) throw usage('describe [<id>]'); return { thing: rest[0], creator }; }
   // R8d: the world at a glance, read from the copy (map.mjs)
@@ -606,6 +692,12 @@ export function requestOf(argv) {
   // `quit` ends the daemon, as souls.mjs's `quit` does a Soul's (#4700); `stop` is kept, a creator having no act to stop
   if (verb === 'quit') return { req: { op: 'stop' }, creator };
   if (verb === 'status' || verb === 'stop' || verb === 'describe' || verb === 'redo') return { req: { op: verb }, creator };
+  if (verb === 'apply-batch') {
+    const t = rest.indexOf('--terrain'), terrain = t >= 0 ? rest[t + 1] : undefined;
+    const files = rest.filter((w, i) => w !== '--dry-run' && (t < 0 || (i !== t && i !== t + 1)));
+    if (files.length !== 1 || (t >= 0 && !terrain)) throw usage('apply-batch <souls-named-batch/1 file> [--dry-run] [--terrain <file>]');
+    return { named: { file: absolute(files[0]), dry: rest.includes('--dry-run'), ...(terrain ? { terrain: absolute(terrain) } : {}) }, creator };
+  }
   if (verb === 'export' || verb === 'import') {
     if (rest.length > 1 || (verb === 'import' && !rest[0])) throw usage(`${verb} ${verb === 'import' ? '<file>' : '[file]'}`);
     return { req: { op: verb, file: absolute(rest[0] ?? 'world.souls.json') }, creator };
@@ -905,15 +997,53 @@ async function pairing(home, url, grant, { within = 15_000 } = {}) {
   const log = join(home, 'pairing.log');
   writeFileSync(log, '', { mode: 0o600 });
   const out = openSync(log, 'a');
-  spawn(process.execPath, [PAIR, '--directory', directory, '--world', world, '--gateway', gateway, '--label', 'souls-god.mjs', '--creator', grant], {
+  const child = spawn(process.execPath, [PAIR, '--directory', directory, '--world', world, '--gateway', gateway, '--label', 'souls-god.mjs', '--creator', grant], {
     detached: true, stdio: ['ignore', out, out], env: { PATH: process.env.PATH ?? '', SOULS_HOME: home },
-  }).unref();
+  });
+  writeFileSync(join(home, 'pairing.pid'), String(child.pid), { mode: 0o600 });
+  child.unref();
   for (const until = Date.now() + within; Date.now() < until;) {
     const first = readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('{'));
     if (first) return { ...JSON.parse(first), then: 'describe, once the world\'s owner has approved' };
     await new Promise((r) => setTimeout(r, 50));
   }
   throw Object.assign(new Error(`no answer from ${directory}`), { code: 'directory-not-answering' });
+}
+
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/**
+ * The pairing this home is still waiting on, from the detached pair.mjs's lines (`pairing.log`) and its process
+ * (`pairing.pid`): `{state: 'waiting', code}` while it has asked and has no answer, `{state: 'ended', ...}` when it
+ * was refused or stopped with no answer, or null (no pairing, or it is done).
+ */
+export function pairingOf(home, alive = isAlive) {
+  let lines;
+  try { lines = readFileSync(join(home, 'pairing.log'), 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)); } catch { return null; }
+  const last = lines.at(-1);
+  if (!last || last.soul) return null;
+  if (last.ok === false) return { state: 'ended', refused: last.code };
+  let pid;
+  try { pid = Number(readFileSync(join(home, 'pairing.pid'), 'utf8')); } catch { /* an older pairing: taken as running */ }
+  return pid && !alive(pid) ? { state: 'ended' } : { state: 'waiting', code: last.code };
+}
+
+/**
+ * #5024 finding 1: the home holds no creator until the detached pairing's next poll collects the token (the directory
+ * answers polls every 5 s), so a `status` sent the moment the owner approved found none and was refused `which-creator`
+ * ("name one with --creator"). While a pairing is waiting, a command waits for it for at most `within` ms: the
+ * creator, once its token is kept; otherwise an answer that says what is happening. Null when no pairing is waiting.
+ */
+export async function afterPairing(home, { within = 20_000, step = 100, alive = isAlive } = {}) {
+  for (const until = Date.now() + within; ;) {
+    const ids = soulsWithTokens(home).filter((id) => id.startsWith('c_'));
+    if (ids.length === 1) return { creator: ids[0] };
+    const p = pairingOf(home, alive);
+    if (!p) return null;
+    if (p.state === 'ended') return { ok: false, code: 'pairing-ended', detail: p.refused ? `the pairing was refused (${p.refused})` : 'the pairing stopped with no answer' };
+    if (Date.now() >= until) return { ok: false, code: 'pairing-waiting', detail: `the pairing${p.code ? ` (code ${p.code})` : ''} is waiting for the world's owner to approve it` };
+    await new Promise((r) => setTimeout(r, step));
+  }
 }
 
 
@@ -1026,14 +1156,20 @@ if (isMain(import.meta.url)) {
       process.exit(0);
     }
     const creators = soulsWithTokens(home).filter((id) => id.startsWith('c_'));
-    const creator = asked.creator ?? (creators.length === 1 ? creators[0] : undefined);
+    let creator = asked.creator ?? (creators.length === 1 ? creators[0] : undefined);
     if (asked.library) {
       const said = libraryAnswer(asked.library, asked.args, libraryOf(home, creator && worldsOf(home, creator)[0]));
       if (typeof said === 'string') process.stdout.write(said + '\n'); else out(withFix(said));
       if (said?.ok === false) process.exitCode = 1;
       process.exit();
     }
-    if (!creator) throw Object.assign(new Error(`creators here: ${creators.join(', ') || 'none; pair first'}`), { code: 'which-creator' });
+    if (!creator && creators.length === 0) {
+      const p = await afterPairing(home);
+      if (p?.ok === false) { out(withFix(p)); process.exit(1); }
+      creator = p?.creator;
+    }
+    if (!creator && creators.length === 0) throw Object.assign(new Error('no creator is paired in this folder yet'), { code: 'no-creator' });
+    if (!creator) throw Object.assign(new Error(`creators here: ${creators.join(', ')}`), { code: 'which-creator' });
     if (asked.directory) {
       const said = await askDirectory(home, creator, asked.directory, asked.body);
       out(withFix(said));
@@ -1062,9 +1198,21 @@ if (isMain(import.meta.url)) {
     const ask = (req, ms = 60_000) => call(home, creator, req, { pkg, ms: req.op === 'import' || req.world?.verb === 'clone' ? 3_600_000 : req.op === 'export' ? 120_000 : ['land', 'expand'].includes(req.world?.verb) ? 130_000 : ms });
     // A relation is resolved on the daemon's copy: describe first, then the batch with its places filled in.
     let req = asked.relation ? resolve(asked.req, asked.relation, await ask({ op: 'describe' }, 15_000)) : asked.req;
+    // A place's named joins as its joints, of the type its kind declares (racks, lane C).
+    if (req?.ops) {
+      try { req = { ...req, ops: withJoins(req.ops, kindsIn(join(home, 'kinds'))) }; } catch (e) { out(withFix({ ok: false, code: e.code ?? 'edit.batch', detail: e.message })); process.exit(1); }
+    }
     // A helper's home sends every edit under its claim (#3727).
     const scoped = helperClaim(home);
     if (scoped && req && (req.op === 'edit' || req.op === 'check') && req.claim === undefined) req = { ...req, claim: scoped };
+    if (asked.named) {
+      // A reviewed named batch (named.mjs): each op's outcome a line, then the summary.
+      const { runNamed } = await import('./named.mjs');
+      const said = await runNamed(asked.named, ask, out);
+      out(withFix(said));
+      if (said.ok === false) process.exitCode = 1;
+      process.exit();
+    }
     if (asked.thing !== undefined) {
       const d = await ask({ op: 'describe' }, 15_000), f = d.ok === false ? null : await ask({ op: 'fields', node: asked.thing }, 15_000);
       const said = d.ok === false ? d : f.ok === false ? f : describeThing(asked.thing, d, f.fields, kindsIn(join(home, 'kinds')));

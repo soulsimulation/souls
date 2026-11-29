@@ -15,6 +15,14 @@ with one of them steering. Those six tasks build on this page and define no grou
 2. **A rider** is the group's child at a fixed pose: a carried or pushed load, a body in a vehicle's slot, a body on
    a ride. Its T2 parent is the group's node and its owner is the slot, so it moves with the frame and nothing writes
    it while the group moves. Things on a rider (contents of a pushed thing) are the rider's children, not members.
+   A vehicle's or a ride's rider stands from its thing's slot point (field 13). An activity's node whose kind gives
+   it a slot (a carry's) says where it holds each slot's rider itself (`replica::activity::F_RIDES`, field 15 of an
+   activity's node: `[[slot, x, y, z], ...]`, mm in its own frame), in the change that makes it: a rider's pose is the
+   node's pose, then that point, then the rider's own. The engine holds such a rider in the node's own frame, so each
+   point is its origin; a reader composes from the field, and places nothing in the slot of a node that has none (one
+   made before the field existed, until its members leave). An activity's node never carries field 13: the ground
+   reads what stands at one of those points as fixed geometry (`sim::ground::scene::carried`), and its rider is
+   carried.
 3. **A walker** is linked to the group's node (B5's membership link, `souls:member`, when the group is an activity),
    keeps its own parent and its own mover, and steers toward its **place**, a point in the group's frame. The place
    is a target, never a constraint. A walker is never the group's child: its pose would be rewritten on every step
@@ -44,7 +52,9 @@ with one of them steering. Those six tasks build on this page and define no grou
    group whose kind states nothing is refused as `group-no-leave-rule`:
    - **close up**: the rest close up and go on (walking together);
    - **stop and set down**: the group stops, and what it moves is set down where it stands, one change of parent to
-     the node it is in, at rest (carrying, pushing);
+     the node it is in, at rest (carrying, pushing). A carry lowers its load there on a short track of its node first
+     (#5067, `sim::activity::carry::Hoist`), so the change of parent happens where the load already is; a lift is the
+     same track upward, from where the load lay;
    - **at a stop**: the leaver is let go at the next stop, which the kind states is reached within a bounded time
      (vehicles, rides). Getting on and off is a link to the ground beside it, usable while it stands still.
 
@@ -73,6 +83,43 @@ other walks to its place, the width of the kind's two stands to the side it stoo
 last walked, by its own `souls:follow` order with a place beside (`skills::close::Follow::beside`). The place is a
 target: a walker more than 1.5 m from it for 2 s lets go (`souls:follow-lost-place`). Its leave rule is the hold's:
 either member's leave, the other's own walk or act, or a restart (moves are not stored) ends it for both.
+
+**Carrying together** is `carried-load` with every carrier a walker: when a lifted carry's front walks, it leads,
+and every other carrier that is not moving on its own (no move, no order of its own) walks with it by its own
+`souls:follow` order, keeping its place in the carry's frame as an offset from the front on the plan (parameter 4,
+`[x, z]` µm, `skills::close::Follow::at`): the back the carry's span behind the front, a side where it stood at the
+lift or take (worldd's `keep_carry_orders`, the engine's `carry_follows`). So one walk moves the crew: separate agents
+need not set off within the 0.7 s a 1 m stretch allows.
+
+**The crew turns with its front.** A front's walk that names the carry's heading at its goal (the walk's parameter 3,
+`[x, z]`, from the back toward the front: the client's `carry to <crew> <bay> <slot>` and `carry to <crew> the loading
+spot` send it, so a load goes into a slot or a bay square), or that goes to a pose of the way a lift found (0.135 R2:
+its front within 0.1 m of the walk's goal), turns the group: each order also names the goal and the place's offset there
+(parameter 5, `[goal x, goal z, x, z]`, `Follow::turning`), and the place swings about the front by the share of the way
+to the goal the front has walked, keeping its length, at most a jog's pace along its chord (`skills::close::SWING`), so
+a large turn on a short walk is a pivot that goes on after the front stops; the carrier is fed its place's own pace, so
+it keeps up as the place swings. A walk that ends short of its goal (a granted spot) finishes its turn where the front
+stands, the same way. A front's new walk takes the places again when it or the walk before turns the crew; a straight
+one keeps them. The turn's sweep is not checked before it starts: each step is C7's check, so a load swung into a post
+is set down there (`souls:carry-blocked`). A walk that names no heading and goes to no pose leaves the load turned as it
+is.
+
+
+A carrier's own act takes its legs back (B2) and it walks its own way, still in the carry, as before (a late carrier's
+own `carry to` does not fight the group); once its own walk ends while the front's still goes, it stays where it chose
+(a scripted crew's carrier that arrives first is not dragged on past its place), and no turn of that walk moves it: it
+takes its place again at the front's next walk, where the carry's frame has it then, turned as the frame is. The leave
+rule is the carry's: a side's leave with the load's crew left closes up, its order cancelled; a carry that breaks off
+(`souls:partner-left`, `souls:carriers-apart`, `souls:carry-blocked`) stops the front's walk with that reason and
+cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the
+orders.
+
+
+**Others keep apart from a carried load.** The walkers' map learns where a load rests only when it is set down or
+seated, so while it is carried it stands among the bodies a walker keeps apart from (`sim::host::Carried`, the route
+skill's `Ask::Near`): points across its outline as held, at most 0.4 m apart and drawn in a walker's own space from
+its edge, moving with it, so a walker never passes between them and goes round it as round a row of standing bodies.
+Its own carriers do not see it.
 
 No task needs a seventh idea: each is one of these with its own data (places, outline, speed, region, stops).
 

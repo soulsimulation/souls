@@ -37,6 +37,14 @@
 //!   client's next cursor. A refusal the gateway gives itself (`world.restarting`, `intent-not-granted`) is a frame
 //!   of the stream too, at the newest version the world sent, and kept for a resume; before the world has sent any
 //!   version, and for bytes that are not an intent, it is `{2: answer}`, with no version and not kept.
+//! - A client nobody trusts (O8, #2805): an agent's intents kept here, unanswered, are bounded in bytes
+//!   (`world_link::KEPT_MOST`, far above an honest agent's few at a time); one past it is refused at once
+//!   `agent.slow-down`, with plain words and when to send again, as `{2: answer}`, not kept and never sent to the
+//!   world. An agent's sync requests waiting for the world are bounded the same way, apart
+//!   (`world_link::SYNCS_MOST`): one past it is answered `{20: n, 24: "agent.slow-down"}` and never sent. A message
+//!   over the intent limits' `frame_bytes` closes the socket 1009 `message.too-big`, refused from its
+//!   length unread; a frame the WebSocket protocol cannot read closes it 1002 `frame.unreadable`. The bench is
+//!   `v2/tools/bench/hostile`.
 //! - both ways, after sign-in, R5's sync by hash (R5b, #3164; `replica::sync::wire`): a frame with key 20 is a sync
 //!   request, not an intent. The gateway passes it to the world with the asking actor (key 23) under a number of its
 //!   own, and the world's answer back to that socket alone, under the client's number; it is not kept for a resume.
@@ -47,11 +55,13 @@
 //! - page → gateway → page, the owner's box (W10, #2802), on a view socket: text frames, apart from the stream too.
 //!   `put <grant>\n<words>` puts a message for one of the view token's grants (`mailbox::on_view_text`), answered
 //!   `{"sent": {"id"}}` or `{"sent": {"refused"}}`; then, to every view socket whose token holds that grant and to no
-//!   other, `{"mail": {"id", "state": "picked"}}` when it is given to the agent's socket, `{"doing": {"seq", "verb",
+//!   other, `{"mail": {"id", "state": "picked"}}` when it is given to the agent's socket, `{"mail": {"id", "state":
+//!   "read"}}` when the agent's client says the agent read it (`{"read": {"id"}}`), `{"doing": {"seq", "verb",
 //!   "phase", "outcome"}}` for each intent the agent sends while it is open (the phase is the answer's own: `sent`,
 //!   `accepted`, `receipt`, `refused`, `resolved`), and the agent's own `{"close": …}` once the directory took it.
-//!   Whether each grant's agent is connected (a socket signed in for it), first when the view socket starts watching
-//!   and then on each change: `{"agent": {"grant", "connected"}}`.
+//!   Whether each grant's agent is connected (a socket signed in for it) and listening (its client said a reader of
+//!   its messages is open, `{"listening": true|false}`), first when the view socket starts watching and then on each
+//!   change: `{"agent": {"grant", "connected", "listening"}}`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, RwLock};
@@ -104,6 +114,13 @@ pub fn unix_now() -> u64 {
 /// Frames queued to one socket before it counts as too slow and is closed (it may resume from its cursor).
 pub const OUTBOUND: usize = 64;
 
+/// The close code of an agent's socket let go for a full queue, its stream's or its view items' (#4979): 1013, Try
+/// Again Later, with the reason [`AGENT_BEHIND`], as a view socket that fell behind is (#4078). Its client signs in
+/// again at once and resumes from its cursor; what was still queued for it is not sent first.
+pub const BEHIND: u16 = 1013;
+/// The reason an agent's socket let go for a full queue is closed with (#4979).
+pub const AGENT_BEHIND: &str = "agent.behind";
+
 /// The gateway's shared state.
 pub struct Gateway {
     pub tokens: RwLock<Tokens>,
@@ -155,6 +172,10 @@ pub const SEQUENCE_IN_USE: &str = "intent.seq-in-use";
 /// answers per actor to answer a repeat with (`sim::commit::acts::KEPT`).
 pub const ENDED: usize = 16;
 
+/// The gateway's own refusal of an intent a socket sends for a Soul's grant after another socket signed in for it and
+/// took it (#4978): it never reaches the world. The same name as the socket's close ([`REPLACED`]).
+pub const AGENT_REPLACED: &str = "agent.replaced";
+
 /// The close code a socket gets when another signs in for its grant (the last device wins): 4001, with the reason
 /// `agent.replaced`. Its client does not take the Soul back by itself, so two clients of one Soul do not take it from
 /// each other several times a second: it signs in again when its own agent next asks it for something, and meanwhile
@@ -182,14 +203,20 @@ struct Held {
     who: Option<Arc<Who>>,
     /// The ids of the owner's messages given to the grant's sockets (each socket's own are in [`Live::mailed`]).
     mailed: BTreeSet<String>,
+    /// Whether the view sockets were last told the grant's agent listens ([`Held::listening`]): a socket let go for a
+    /// full queue leaves without a word, so a change is found against what was said, not what was.
+    said_listening: bool,
     /// W10: the grant's intents sent while a message given to it is open, by sequence, and their verbs. Only acts
     /// begun after the pickup are told to the owner, so an older act never reads as the answer.
     doing: BTreeMap<u64, String>,
-    /// A shared grant's intents not yet answered, by sequence: who sent each, so their answers go to that socket
-    /// (#5006). Empty for a Soul's grant.
+    /// The grant's intents not yet answered, by sequence: who sent each, so their answers go to that socket (#5006),
+    /// and which intent it was (#4978).
     senders: BTreeMap<u64, Out>,
-    /// A shared grant's last [`ENDED`] answered intents, `(sequence, session)`, oldest first ([`SEQUENCE_IN_USE`]).
-    ended: std::collections::VecDeque<(u64, u64)>,
+    /// The grant's last [`ENDED`] answered intents, `(sequence, session, digest)`, oldest first ([`SEQUENCE_IN_USE`]).
+    ended: std::collections::VecDeque<(u64, u64, u64)>,
+    /// A Soul's grant: the newest sequence the gateway sent to the world for it, from any of its clients. Each sign-in
+    /// is told it, so a client that takes the Soul from another numbers its next intent after the other's (#4978).
+    newest: u64,
 }
 
 /// An intent out on a shared grant: the session that sent it, and the newest session signed in then. A socket signed
@@ -199,14 +226,29 @@ struct Held {
 struct Out {
     session: u64,
     newest: u64,
+    /// The intent's bytes, hashed ([`digest`]): the same intent sent again is told from another under its sequence.
+    digest: u64,
 }
 
-/// One signed-in socket: its queue of the stream's frames, its queue for the owner's messages, and the ids of the
-/// messages already given to it.
+/// An intent's bytes, hashed: equal for the same intent sent again (#4978).
+pub fn digest(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+/// One signed-in socket: its queue of the stream's frames, its queue for the owner's messages, the ids of the
+/// messages already given to it, and how its task is told at once that it was let go for a full queue (#4979).
 struct Live {
     frames: mpsc::Sender<Vec<u8>>,
     mail: mpsc::Sender<String>,
     mailed: BTreeSet<String>,
+    behind: Arc<tokio::sync::Notify>,
+    /// Whether this socket's client said a reader of its messages is open now (`{"listening": …}`, first-day 27 Nov):
+    /// a client being connected does not say that anyone reads what it is given. Per socket, so one of a creator's
+    /// sockets closing its reader does not hide another's.
+    listening: bool,
 }
 
 /// Which intent a frame of a grant's stream answers, and whether the answer ends it (a progress answer does not, C20).
@@ -224,6 +266,13 @@ pub fn shared(grant: Grant) -> bool {
 }
 
 impl Held {
+    /// Whether any live socket of the grant said a reader of its messages is open.
+    fn listening(&self) -> bool {
+        self.sessions
+            .values()
+            .any(|l| l.listening && !l.frames.is_closed())
+    }
+
     /// The sessions a frame answering `a` goes to. On a shared grant, for an intent a socket of it sent: that socket,
     /// and any signed in since it was sent ([`Out`]); never the others, which signed in before and are other clients.
     /// Otherwise (a Soul's grant, an answer the world handed over from before a restart, a bulk edit's): every socket
@@ -241,7 +290,7 @@ impl Held {
             if self.ended.len() == ENDED {
                 self.ended.pop_front();
             }
-            self.ended.push_back((a.sequence, out.session));
+            self.ended.push_back((a.sequence, out.session, out.digest));
         }
         self.sessions
             .keys()
@@ -259,8 +308,13 @@ pub struct Attached {
     pub outcome: &'static str,
     /// Kept frames after the cursor, sent right after the outcome.
     pub replay: Vec<Vec<u8>>,
+    /// A Soul's grant: the newest sequence sent for it, told with the outcome (#4978); 0 if none, or a creator's.
+    pub newest: u64,
     /// The owner's messages for this socket, as text frames (R13).
     pub mail: mpsc::Receiver<String>,
+    /// Notified when the socket is let go for a full queue (#4979): its task closes it as [`AGENT_BEHIND`] at once,
+    /// not after sending the frames still queued.
+    pub behind: Arc<tokio::sync::Notify>,
 }
 
 impl Gateway {
@@ -343,6 +397,7 @@ impl Gateway {
         }
         let (tx, rx) = mpsc::channel(OUTBOUND);
         let (mail_tx, mail_rx) = mpsc::channel(OUTBOUND);
+        let behind = Arc::new(tokio::sync::Notify::new());
         hub.next_session += 1;
         let session = hub.next_session;
         let held = hub.grants.entry(grant.key()).or_default();
@@ -356,10 +411,17 @@ impl Gateway {
                 frames: tx,
                 mail: mail_tx,
                 mailed: BTreeSet::new(),
+                behind: behind.clone(),
+                listening: false,
             },
         );
         held.who = Some(who);
-        self.tell_watchers(&grant.key(), mailbox::agent(grant, true));
+        held.said_listening = held.listening();
+        self.tell_watchers(
+            &grant.key(),
+            mailbox::agent(grant, true, held.said_listening),
+        );
+        let newest = if shared(grant) { 0 } else { held.newest };
         let (outcome, replay) = match cursor {
             None => (resume::STARTED, Vec::new()),
             Some(v) => match Cursor::from_value(v).map(|c| held.kept.resume(&c, seen)) {
@@ -372,7 +434,9 @@ impl Gateway {
             frames: rx,
             outcome,
             replay,
+            newest,
             mail: mail_rx,
+            behind,
         })
     }
 
@@ -395,7 +459,14 @@ impl Gateway {
         if let Some(held) = hub.grants.get_mut(&grant.key()) {
             held.sessions.remove(&session);
             if held.sessions.is_empty() {
-                self.tell_watchers(&grant.key(), mailbox::agent(grant, false));
+                held.said_listening = false;
+                self.tell_watchers(&grant.key(), mailbox::agent(grant, false, false));
+            } else if held.said_listening != held.listening() {
+                held.said_listening = !held.said_listening;
+                self.tell_watchers(
+                    &grant.key(),
+                    mailbox::agent(grant, true, held.said_listening),
+                );
             }
         }
     }
@@ -415,15 +486,67 @@ impl Gateway {
             .senders
             .get(&sequence)
             .is_some_and(|o| other(o.session))
-            || held.ended.iter().any(|(q, s)| *q == sequence && other(*s))
+            || held
+                .ended
+                .iter()
+                .any(|(q, s, _)| *q == sequence && other(*s))
         {
             return false;
         }
-        held.senders.insert(sequence, Out { session, newest });
+        held.senders.insert(
+            sequence,
+            Out {
+                session,
+                newest,
+                digest: 0,
+            },
+        );
         true
     }
 
-    /// An intent [`Gateway::sending`] noted was answered on its socket alone, by the gateway, before it reached the
+    /// A Soul's grant (one holder, #4978): the socket signed in as `session` sends intent `sequence`, its bytes hashed
+    /// to `digest`, now. Its clients (the same token in two homes) take turns holding it and share the world's one
+    /// numbering of its intents, so it is refused by name, nothing noted and nothing sent, when another socket has
+    /// signed in for the grant since ([`AGENT_REPLACED`]), or when another intent went under the same sequence and is
+    /// still out or among the last [`ENDED`] answered ([`SEQUENCE_IN_USE`]): the world would take it as a repeat of
+    /// that one and answer it with that one's answer. The same intent sent again (after a lost socket) is not refused.
+    pub fn holding(
+        &self,
+        grant: Grant,
+        sequence: u64,
+        session: u64,
+        digest: u64,
+    ) -> Result<(), &'static str> {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let newest = hub.next_session;
+        let held = hub.grants.entry(grant.key()).or_default();
+        if held.sessions.keys().any(|s| *s > session) {
+            return Err(AGENT_REPLACED);
+        }
+        if held
+            .senders
+            .get(&sequence)
+            .is_some_and(|o| o.digest != digest)
+            || held
+                .ended
+                .iter()
+                .any(|(q, _, d)| *q == sequence && *d != digest)
+        {
+            return Err(SEQUENCE_IN_USE);
+        }
+        held.senders.insert(
+            sequence,
+            Out {
+                session,
+                newest,
+                digest,
+            },
+        );
+        held.newest = held.newest.max(sequence);
+        Ok(())
+    }
+
+    /// An intent [`Gateway::sending`] or [`Gateway::holding`] noted was answered on its socket alone, by the gateway, before it reached the
     /// world or its stream (an own answer, not kept): its sender is forgotten.
     pub fn unsent(&self, grant: Grant, sequence: u64) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
@@ -471,8 +594,10 @@ impl Gateway {
     /// The queue starts with whether each grant's agent is connected now (`mailbox::agent`); each change follows.
     pub fn watch(&self, grants: &[Grant]) -> (u64, mpsc::Sender<String>, mpsc::Receiver<String>) {
         let (tx, rx) = mpsc::channel(OUTBOUND);
+        // the state is read and the socket registered under the hub's lock, so no change falls between them
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         for g in grants.iter().take(OUTBOUND / 2) {
-            let _ = tx.try_send(mailbox::agent(*g, self.connected(*g) == Some(true)));
+            let _ = tx.try_send(self.presence(&hub, *g));
         }
         let mut w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
         let n = w.keys().next_back().map_or(1, |n| n + 1);
@@ -483,14 +608,10 @@ impl Gateway {
     /// W10: what a watching view socket may see changed (its token was renewed for other grants); a grant new to it
     /// is told whether its agent is connected.
     pub fn rewatch(&self, n: u64, grants: &[Grant]) {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let now: Vec<(Vec<u8>, String)> = grants
             .iter()
-            .map(|g| {
-                (
-                    g.key(),
-                    mailbox::agent(*g, self.connected(*g) == Some(true)),
-                )
-            })
+            .map(|g| (g.key(), self.presence(&hub, *g)))
             .collect();
         let mut w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((keys, tx)) = w.get_mut(&n) {
@@ -500,6 +621,50 @@ impl Gateway {
                 }
             }
             *keys = now.into_iter().map(|(k, _)| k).collect();
+        }
+    }
+
+    /// The owner's box's presence frame for `grant` as it is now (read under the hub's lock): whether its agent is
+    /// connected (as [`Gateway::connected`]), and listening.
+    fn presence(&self, hub: &Hub, grant: Grant) -> String {
+        let held = hub.grants.get(&grant.key());
+        let connected = !*self.closing.borrow()
+            && held.is_some_and(|h| h.sessions.values().any(|l| !l.frames.is_closed()));
+        mailbox::agent(
+            grant,
+            connected,
+            connected && held.is_some_and(Held::listening),
+        )
+    }
+
+    /// The socket signed in for `grant` as `session` says whether a reader of its messages is open now; the grant
+    /// listens while any of its live sockets does, and a change of that is told to the view sockets that watch the
+    /// grant. Nothing from a socket no longer signed in.
+    pub fn set_listening(&self, grant: Grant, session: u64, on: bool) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = hub.grants.get_mut(&grant.key()) {
+            let Some(live) = held.sessions.get_mut(&session) else {
+                return;
+            };
+            live.listening = on;
+            let now = held.listening();
+            if now != held.said_listening {
+                held.said_listening = now;
+                self.tell_watchers(&grant.key(), mailbox::agent(grant, true, now));
+            }
+        }
+    }
+
+    /// The agent of `grant` read message `id` (its client handed it to the agent's turn): told to the view sockets
+    /// that watch the grant as `{"mail": {"id", "state": "read"}}`, while the message is one given to it and open.
+    pub fn read_mail(&self, grant: Grant, id: &str) {
+        let key = grant.key();
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if mailbox::id_like(id) && hub.grants.get(&key).is_some_and(|h| h.mailed.contains(id)) {
+            self.tell_watchers(
+                &key,
+                format!(r#"{{"mail":{{"id":"{id}","state":"read"}}}}"#),
+            );
         }
     }
 
@@ -569,6 +734,7 @@ impl Gateway {
     pub fn tell(&self, key: &[u8], sequence: u64, frame: Vec<u8>) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(key) {
+            held.newest = held.newest.max(sequence);
             let to = held.route(Answering {
                 sequence,
                 ends: true,
@@ -578,11 +744,26 @@ impl Gateway {
     }
 
     /// A frame for the socket signed in as `session` for `key` alone, not kept for a resume (a sync answer, to the
-    /// socket that asked). Dropped if it has gone, or its queue is full; the client asks again.
+    /// socket that asked). Dropped if it has gone. A full queue lets the socket go as [`AGENT_BEHIND`], as a stream
+    /// frame does (#4979): a sync answer dropped in silence left its client waiting for it while other frames kept
+    /// arriving (N12: up to 16 are out at once). The client signs in again and its sync resumes.
     pub fn reply(&self, key: &[u8], session: u64, frame: Vec<u8>) {
-        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(live) = hub.grants.get(key).and_then(|h| h.sessions.get(&session)) {
-            let _ = live.frames.try_send(frame);
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(held) = hub.grants.get_mut(key) else {
+            return;
+        };
+        let full = match held.sessions.get(&session) {
+            Some(live) => matches!(
+                live.frames.try_send(frame),
+                Err(mpsc::error::TrySendError::Full(_))
+            ),
+            None => false,
+        };
+        if full && let Some(live) = held.sessions.remove(&session) {
+            live.behind.notify_one();
+            (self.log)(
+                "a socket's outbound queue was full for a sync answer; it was let go as agent.behind and may resume",
+            );
         }
     }
 
@@ -602,6 +783,8 @@ impl Gateway {
     pub fn deliver(&self, key: Vec<u8>, a: Answering, at: Cursor, frame: Vec<u8>) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let held = hub.grants.entry(key.clone()).or_default();
+        // #4978: an answer names a sequence sent for the grant, also one sent before the gateway restarted.
+        held.newest = held.newest.max(a.sequence);
         self.answered(held, &key, &frame);
         held.kept.push(at, frame.clone());
         let trace = world_link::delivery_trace(&frame);
@@ -651,8 +834,12 @@ impl Gateway {
                             },
                         );
                     }
+                    // Its task is told at once (#4979): it closes the socket as `agent.behind`, not after the backlog.
+                    live.behind.notify_one();
                     held.sessions.remove(session);
-                    (self.log)("a socket's outbound queue was full; it was let go and may resume");
+                    (self.log)(
+                        "a socket's outbound queue was full; it was let go as agent.behind and may resume",
+                    );
                 }
             }
         }
@@ -791,7 +978,10 @@ mod tests {
             [b"page-20".to_vec()],
             "resumed from its cursor"
         );
-        assert_eq!(watching.try_recv().unwrap(), mailbox::agent(creator, true));
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(creator, true, false)
+        );
         gw.detach(creator, agent.session);
         drop(agent);
         assert!(watching.try_recv().is_err(), "the page is back");
@@ -799,7 +989,10 @@ mod tests {
         gw.deliver(creator.key(), ends(23), at(4), b"page-23".to_vec());
         assert_eq!(got(&mut back), [b"page-23".to_vec()]);
         gw.detach(creator, back.session);
-        assert_eq!(watching.try_recv().unwrap(), mailbox::agent(creator, false));
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(creator, false, false)
+        );
     }
 
     #[test]
@@ -885,6 +1078,45 @@ mod tests {
     }
 
     #[test]
+    fn a_souls_clients_share_one_numbering_and_a_replaced_ones_intent_is_refused() {
+        let gw = gateway();
+        let soul = grant("soul");
+        let first = sign_in(&gw, soul);
+        assert_eq!(first.newest, 0, "nothing sent for it yet");
+        assert_eq!(gw.holding(soul, 5, first.session, digest(b"a5")), Ok(()));
+        assert_eq!(gw.holding(soul, 6, first.session, digest(b"a6")), Ok(()));
+        gw.deliver(soul.key(), ends(5), at(1), b"a5-answer".to_vec());
+        // Another client takes the Soul: it is told the newest sequence sent, so it numbers after it.
+        let second = sign_in(&gw, soul);
+        assert_eq!(second.newest, 6);
+        // The first one's intent read after that is refused by name, and nothing is noted.
+        assert_eq!(
+            gw.holding(soul, 7, first.session, digest(b"a7")),
+            Err(AGENT_REPLACED)
+        );
+        // A client that numbered on its own: another intent under a sequence still out, or lately answered.
+        assert_eq!(
+            gw.holding(soul, 6, second.session, digest(b"b6")),
+            Err(SEQUENCE_IN_USE)
+        );
+        assert_eq!(
+            gw.holding(soul, 5, second.session, digest(b"b5")),
+            Err(SEQUENCE_IN_USE)
+        );
+        // The same intent sent again after a lost socket is not refused; the next number is free.
+        assert_eq!(gw.holding(soul, 6, second.session, digest(b"a6")), Ok(()));
+        assert_eq!(gw.holding(soul, 7, second.session, digest(b"b7")), Ok(()));
+        // The first takes it back and is told the second's newest.
+        let back = sign_in(&gw, soul);
+        assert_eq!(back.newest, 7);
+        assert_eq!(gw.holding(soul, 8, back.session, digest(b"a8")), Ok(()));
+        assert!(
+            gw.holding(soul, 9, second.session, digest(b"b9")).is_err(),
+            "the second, replaced in turn"
+        );
+    }
+
+    #[test]
     fn each_creator_socket_is_given_an_open_message_once() {
         let gw = gateway();
         let creator = grant("creator");
@@ -913,5 +1145,126 @@ mod tests {
         gw.post_text(&creator.key(), agent.session, "agent-reply".to_owned());
         assert_eq!(agent.mail.try_recv().unwrap(), "agent-reply");
         assert!(page.mail.try_recv().is_err());
+    }
+
+    /// First-day 27 Nov: a connected client is not an agent reading its messages. The owner's box is told whether
+    /// the client said a reader is open, and when the agent read a message, not only that the client was given it.
+    #[test]
+    fn the_owners_box_is_told_whether_the_agent_listens_and_what_it_read() {
+        let gw = gateway();
+        let soul = grant("soul");
+        let (_, _, mut watching) = gw.watch(&[soul]);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(soul, false, false)
+        );
+        let first = sign_in(&gw, soul);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(soul, true, false),
+            "connected, and nobody reads yet"
+        );
+        gw.set_listening(soul, first.session, true);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(soul, true, true)
+        );
+        gw.set_listening(soul, first.session, true);
+        assert!(watching.try_recv().is_err(), "no change, nothing said");
+        let (n, _, mut late) = gw.watch(&[soul]);
+        assert_eq!(
+            late.try_recv().unwrap(),
+            mailbox::agent(soul, true, true),
+            "as it is now"
+        );
+        gw.unwatch(n);
+
+        // a message given to the client is picked; read only when the client says the agent read it
+        let open = vec![(
+            soul.key(),
+            "m_1".to_owned(),
+            r#"{"mail":{"id":"m_1"}}"#.to_owned(),
+        )];
+        gw.read_mail(soul, "m_1");
+        assert!(watching.try_recv().is_err(), "not given yet: nothing");
+        gw.post_mail(open);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            r#"{"mail":{"id":"m_1","state":"picked"}}"#
+        );
+        gw.read_mail(soul, "m_2");
+        gw.read_mail(soul, "m\"1");
+        assert!(
+            watching.try_recv().is_err(),
+            "another id, or not an id: nothing"
+        );
+        gw.read_mail(soul, "m_1");
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            r#"{"mail":{"id":"m_1","state":"read"}}"#
+        );
+
+        // the reader closes; a new device takes the Soul and starts with nobody reading
+        gw.set_listening(soul, first.session, false);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(soul, true, false)
+        );
+        gw.set_listening(soul, first.session, true);
+        watching.try_recv().unwrap();
+        let second = sign_in(&gw, soul);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(soul, true, false)
+        );
+        gw.set_listening(soul, first.session, true);
+        assert!(
+            watching.try_recv().is_err(),
+            "the replaced socket says nothing"
+        );
+        gw.set_listening(soul, second.session, true);
+        watching.try_recv().unwrap();
+        gw.detach(soul, second.session);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(soul, false, false)
+        );
+        let back = sign_in(&gw, soul);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(soul, true, false),
+            "a reader is not carried over a new sign-in"
+        );
+        drop(back);
+    }
+
+    /// A creator's sockets each say whether a reader is open: the box hears listening while any of them listens.
+    #[test]
+    fn a_creators_box_listens_while_any_of_its_sockets_reads() {
+        let gw = gateway();
+        let creator = grant("creator");
+        let (_, _, mut watching) = gw.watch(&[creator]);
+        watching.try_recv().unwrap();
+        let page = sign_in(&gw, creator);
+        let agent = sign_in(&gw, creator);
+        watching.try_recv().unwrap();
+        watching.try_recv().unwrap();
+        gw.set_listening(creator, page.session, true);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(creator, true, true)
+        );
+        gw.set_listening(creator, agent.session, true);
+        gw.set_listening(creator, page.session, false);
+        assert!(watching.try_recv().is_err(), "the other socket still reads");
+        gw.set_listening(creator, page.session, true);
+        gw.detach(creator, agent.session);
+        assert!(watching.try_recv().is_err(), "one reader left");
+        gw.detach(creator, page.session);
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::agent(creator, false, false)
+        );
+        drop((page, agent));
     }
 }

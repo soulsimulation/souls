@@ -10,6 +10,14 @@
 //!   leave a part of a bay unsupported (B18, [`crate::structure`]). The activity ends (its node is removed) when its
 //!   last member leaves. Every step is one effect whose actor is the Soul and whose cause is its intent, with an event
 //!   naming the step (`souls:activity-proposed`, `-joined`, `-started`, `-left`).
+//! - **Open activities, joined at a place (#5372).** A join names a place: a role, by its name, or
+//!   [`ANY`], the first role in the kind's order with a place free. A role has [`ActivityKind::places`] places,
+//!   counted among the activity's own members, and the kind's `most` caps them all; a join at a full role is refused
+//!   `role-taken` naming who holds it and the free places, one at a full activity `activity-full`. An activity is open
+//!   while it has a free place: proposed and not past its expiry (its kind's `proposal_lasts`, unchanged; a lapsed one
+//!   is proposed again), or started, when the joiner's role claims are taken at once, as a group offer's later accept's
+//!   are ([`Activities::claim_joiner`]). worldd refuses a joiner farther than its role's distance from the opener
+//!   ([`Activities::join_reach`]).
 //! - **Only the activity aims a move at its members.** [`Activities::aim`] starts a B2 move by one member at
 //!   another's body only when both are members of the same started activity; anything else is refused
 //!   (`target-outside-activity`) and changes nothing. A move whose claims meet the activity's own claim on the actor
@@ -79,7 +87,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use replica::activity::{ActivityKind, F_MEMBERS, F_STATE, MEMBER, Member, Node, RoleLink, State};
+use replica::activity::{
+    ANY, ActivityKind, F_MEMBERS, F_STATE, MEMBER, Member, Node, RoleLink, State,
+};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Refusal, Rest,
 };
@@ -189,8 +199,26 @@ fn minted(mint: &mut Minter) -> R<Id> {
     })
 }
 
-/// The change that makes activity node `id` of `kind` under `place`, holding `node`.
-fn create(id: Id, kind: &Name, place: Id, audience: Audience, node: &Node) -> Change {
+/// The change that makes activity node `id` of `kind` under `place`, holding `node`. A kind whose rules give it slots
+/// (a carry's, where its load rides) makes a moving group's frame: its node says where it holds each slot's rider
+/// ([`replica::activity::F_RIDES`]) from the effect that makes it, so a reader has the point before a lift puts a
+/// load there.
+fn create(
+    rules: &Rules,
+    id: Id,
+    kind: &Name,
+    place: Id,
+    audience: Audience,
+    node: &Node,
+) -> Change {
+    let mut fields = node.fields();
+    let rides = rules
+        .kinds
+        .get(kind.as_str())
+        .and_then(|k| replica::activity::rides(k.slots.keys().copied()));
+    if let Some(v) = rides {
+        fields.insert(replica::activity::F_RIDES, v);
+    }
     Change::Create {
         node: id,
         kind: kind.clone(),
@@ -207,7 +235,7 @@ fn create(id: Id, kind: &Name, place: Id, audience: Audience, node: &Node) -> Ch
             },
         },
         audience,
-        fields: node.fields(),
+        fields,
     }
 }
 
@@ -256,6 +284,17 @@ pub const THING_GONE: &str = "souls:thing-gone";
 /// Why: it did not start before it expired, and no offer or pair waits on it (or its offer did not survive a restart).
 pub const EXPIRED: &str = "souls:activity-expired";
 
+/// Who turns to face its activity's middle (#423, [`Activities::turns`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn {
+    /// The bodies that turn.
+    pub bodies: Vec<Id>,
+    /// Every member of the activity: whose middle they face.
+    pub members: Vec<Id>,
+    /// The middle when the world set it (an activity with places): the node its members stand on and the point there.
+    pub middle: Option<(Id, Vec3)>,
+}
+
 /// A body that left while in a move: it is let go when the timer fires or the move ends first.
 struct Leaving {
     body: Id,
@@ -298,6 +337,11 @@ pub struct Activities {
     stands: BTreeMap<Id, BTreeMap<Id, usize>>,
     /// The member leading each hold that walks hand in hand (0.135 R1), by activity.
     leaders: BTreeMap<Id, Id>,
+    /// Activities started, or another joined after they started (a group's later accept), since [`Activities::turns`]
+    /// last ran, and members of placed activities left where they stand ([`Activities::pending_places`]), by
+    /// (activity, body): who turns to face its activity's middle (#423). Each is read once.
+    to_face: Vec<Id>,
+    unplaced: Vec<(Id, Id)>,
 }
 
 impl Activities {
@@ -323,6 +367,8 @@ impl Activities {
             frames: BTreeMap::new(),
             stands: BTreeMap::new(),
             leaders: BTreeMap::new(),
+            to_face: Vec::new(),
+            unplaced: Vec::new(),
         }
     }
 
@@ -728,7 +774,7 @@ impl Activities {
             members: Vec::new(),
         };
         let id = minted(mint)?;
-        let create = create(id, kind, place, audience, &node);
+        let create = create(&self.rules, id, kind, place, audience, &node);
         self.write(
             tree,
             place,
@@ -753,19 +799,22 @@ impl Activities {
         Ok(id)
     }
 
-    /// `ask.soul` joins `activity` with `body` in `role`, against the activity's `revision`: the membership link, owned
-    /// by the activity, and the member written on its node. A join already made by `ask.intent` returns its link and
-    /// writes nothing. `activity-missing`, `activity-started`, `activity-expired`, `activity-revision-stale`,
-    /// `role-unknown`, `role-taken`, `already-member`.
+    /// `ask.soul` joins `activity` with `body` at `place` (#5372: a role by name, or [`ANY`] free place), against the
+    /// activity's `revision`: the membership link, owned by the activity, and the member written on its node. A join
+    /// already made by `ask.intent` returns its link and writes nothing. An activity is open while it has a free place:
+    /// proposed and not past its expiry, or started, when the joiner's role claims are taken now. `activity-missing`,
+    /// `activity-expired`, `activity-revision-stale`, `role-unknown`, `role-taken`, `activity-full`, `already-member`,
+    /// `body-in-activity`, T9's refusals by name.
     #[allow(clippy::too_many_arguments)]
     pub fn join(
         &mut self,
         tree: &mut Tree,
         mint: &mut Minter,
+        c: &mut Controller,
         ask: Ask,
         body: Id,
         activity: Id,
-        role: &Name,
+        place: &Name,
         revision: u64,
     ) -> R<Id> {
         let Some(l) = self.live.get(&activity) else {
@@ -774,10 +823,8 @@ impl Activities {
         if let Some(m) = l.node.members.iter().find(|m| m.intent == ask.intent) {
             return Ok(m.link);
         }
-        if l.node.state == State::Started {
-            return refuse("activity-started", show(activity));
-        }
-        if ask.at >= l.node.expires {
+        // #5372: open while it has a free place, proposed and not past its expiry, or started.
+        if l.node.state == State::Proposed && ask.at >= l.node.expires {
             return refuse("activity-expired", show(activity));
         }
         if revision != l.node.revision {
@@ -790,19 +837,10 @@ impl Activities {
                 ),
             );
         }
-        let kind = &self.kinds[&l.kind];
-        if kind.role(role).is_none() {
-            return refuse("role-unknown", role.as_str());
-        }
-        if let Some(m) = l.node.members.iter().find(|m| m.role == *role) {
-            return refuse(
-                "role-taken",
-                format!("{} by {}", role.as_str(), show(m.body)),
-            );
-        }
         if l.node.members.iter().any(|m| m.body == body) {
             return refuse("already-member", show(body));
         }
+        let role = &Self::place_in(&self.kinds[&l.kind], activity, l, place)?;
         let link = minted(mint)?;
         let mut node = l.node.clone();
         let me = Member {
@@ -823,6 +861,8 @@ impl Activities {
                 .collect(),
             None => Vec::new(),
         };
+        // #5372: one who joins a started activity takes its role's claims now, as a group offer's later accept does.
+        let driver = self.claim_joiner(c, activity, body, &me.role)?;
         let changes = vec![
             Change::Link {
                 link,
@@ -838,7 +878,7 @@ impl Activities {
                 by: None,
             },
         ];
-        self.write_with(
+        if let Err(r) = self.write_with(
             tree,
             activity,
             audience,
@@ -846,11 +886,145 @@ impl Activities {
             "souls:activity-joined",
             changes,
             bound,
-        )?;
+        ) {
+            if let Some(d) = driver {
+                let _ = c.release(body, d);
+            }
+            return Err(r);
+        }
         if let Some(l) = self.live.get_mut(&activity) {
             l.node = node;
         }
+        self.seat_joiner(activity, body, driver);
         Ok(link)
+    }
+
+    /// The role claims of `body` joining `activity` in `role` after it started (#5372's join, and a group offer's later
+    /// accept, 0.134 T3), taken now; None when it has not started (its claims are taken at its start, with every
+    /// member's). `body-in-activity` (naming the activity that holds it), T9's refusals by name.
+    fn claim_joiner(
+        &self,
+        c: &mut Controller,
+        activity: Id,
+        body: Id,
+        role: &Name,
+    ) -> R<Option<Driver>> {
+        let Some(l) = self
+            .live
+            .get(&activity)
+            .filter(|l| l.node.state == State::Started)
+        else {
+            return Ok(None);
+        };
+        if let Some(other) = self.holds_of(&l.kind).get(&body) {
+            return refuse(
+                "body-in-activity",
+                format!("{} is held by {}", show(body), show(*other)),
+            );
+        }
+        let k = &self.kinds[&l.kind];
+        let role = k.role(role).expect("the joiner's role");
+        Ok(Some(c.claim(body, &shape_of(k, role, l.bound))?))
+    }
+
+    /// A joiner of a started activity, written ([`Activities::claim_joiner`]'s `driver`): its claims held for
+    /// `activity`, and it takes its place (0.135 G3) and its members face their new middle (#423). Nothing when it
+    /// joined before the start.
+    fn seat_joiner(&mut self, activity: Id, body: Id, driver: Option<Driver>) {
+        let Some(d) = driver else {
+            return;
+        };
+        let Some(l) = self.live.get_mut(&activity) else {
+            return;
+        };
+        l.drivers.insert(body, d);
+        let kind = l.kind.clone();
+        self.hold(&kind, body, activity);
+        self.mark_places(activity, Some(body));
+        self.to_face.push(activity);
+    }
+
+    /// The role a join naming `place` takes in `activity` (live as `l`), of `kind` (#5372): the role of that name while
+    /// one of its places is free, or with [`ANY`] the first role in the kind's
+    /// order with a place free. A role has [`ActivityKind::places`] places. `role-unknown`, `role-taken` (who holds it,
+    /// and the free places by the names a join sends: `free: mars:back, mars:side (4)`), `activity-full`.
+    fn place_in(kind: &ActivityKind, activity: Id, l: &Live, place: &Name) -> R<Name> {
+        let free = |r: &replica::activity::Role| {
+            let held = l.node.members.iter().filter(|m| m.role == r.name).count();
+            kind.places(r).saturating_sub(held)
+        };
+        if place.as_str() != ANY && kind.role(place).is_none() {
+            return refuse("role-unknown", place.as_str());
+        }
+        if l.node.members.len() >= kind.most {
+            return refuse(
+                "activity-full",
+                format!("{}: {} members", show(activity), kind.most),
+            );
+        }
+        if place.as_str() == ANY {
+            return match kind.roles.iter().find(|r| free(r) > 0) {
+                Some(r) => Ok(r.name.clone()),
+                None => refuse(
+                    "activity-full",
+                    format!("{}: {} members", show(activity), l.node.members.len()),
+                ),
+            };
+        }
+        let Some(role) = kind.role(place) else {
+            return refuse("role-unknown", place.as_str());
+        };
+        if free(role) > 0 {
+            return Ok(role.name.clone());
+        }
+        let by: Vec<String> = l
+            .node
+            .members
+            .iter()
+            .filter(|m| m.role == role.name)
+            .map(|m| show(m.body))
+            .collect();
+        let open: Vec<String> = kind
+            .roles
+            .iter()
+            .filter(|r| free(r) > 0)
+            .map(|r| match kind.places(r) {
+                1 => r.name.as_str().to_owned(),
+                _ => format!("{} ({})", r.name.as_str(), free(r)),
+            })
+            .collect();
+        refuse(
+            "role-taken",
+            format!(
+                "{} by {}; free: {}",
+                role.name.as_str(),
+                by.join(", "),
+                if open.is_empty() {
+                    "none".to_owned()
+                } else {
+                    open.join(", ")
+                }
+            ),
+        )
+    }
+
+    /// Who a join naming `place` in `activity` must stand near, and how near, µm (#5372, the kind's distance): its
+    /// opener (the first member) and twice the `within` of the role it would take (the largest of its kind's roles'
+    /// when that role states none: a lecture's speaker), as a dance's accept is checked. None when it has no member
+    /// yet, its kind states no `within`, or the join is refused anyway (a proposal past its expiry at `now` too).
+    pub fn join_reach(&self, activity: Id, place: &Name, now: Micros) -> Option<(Id, i64)> {
+        let l = self
+            .live
+            .get(&activity)
+            .filter(|l| l.node.state == State::Started || now < l.node.expires)?;
+        let kind = self.kinds.get(&l.kind)?;
+        let opener = l.node.members.first()?.body;
+        let role = Self::place_in(kind, activity, l, place).ok()?;
+        let within = kind
+            .role(&role)?
+            .within
+            .or_else(|| kind.roles.iter().filter_map(|r| r.within).max())?;
+        Some((opener, within.saturating_mul(2)))
     }
 
     /// Starts `activity` at a member's ask: every role filled, and every role's claims taken on its member's body
@@ -949,6 +1123,7 @@ impl Activities {
             l.drivers = drivers;
         }
         self.begun.push(activity);
+        self.to_face.push(activity);
         self.mark_places(activity, None);
         Ok(())
     }
@@ -1109,6 +1284,38 @@ impl Activities {
         )
     }
 
+    /// The world's word of who holds which grip of `activity`'s load, and the same kept on its node (#5067:
+    /// [`carry::grips`]): `souls:carry-grips` with `holds`' fields, and its field [`carry::grips::F_GRIPS`] set to them,
+    /// in one effect at the activity's node, to its audience, acted and caused as `by` says.
+    pub fn carry_grips(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        holds: &carry::grips::Holds,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let fields = holds.fields(activity)?;
+        let set = Change::Set {
+            node: activity,
+            field: carry::grips::F_GRIPS,
+            to: Value::Map(fields.clone()),
+            by: None,
+        };
+        self.emit(
+            tree,
+            activity,
+            audience,
+            by,
+            carry::grips::GRIPS,
+            fields,
+            vec![set],
+        )
+    }
+
     /// The world's word that `load`, held by `activity`, was kept as it stands, and `why` (0.135 A2: its last holder
     /// left and setting it down would leave a joined part hanging): `souls:hold-kept`, `{1: activity, 2: load, 3: why}`,
     /// as [`Activities::carry_set_down`] says it.
@@ -1194,6 +1401,54 @@ impl Activities {
         self.emit(tree, node, audience, by, event, fields, Vec::new())
     }
 
+    /// The world's word of a lift's or a set-down's track on `activity`'s node (#5067, [`carry::Hoist`]):
+    /// `souls:carry-track`, `{1: activity, 2: load, 3: phase, 4: t0, 5: t1, 6: why}`, said at the node. `phase` is
+    /// `souls:lift` (the track begins at t0 and ends at t1), `souls:lifted` (it ended: the load in its carriers'
+    /// hands), `souls:lift-cancelled` (it ended before t1, `why` naming the cause; a set-down back to where the load
+    /// lay begins at once), `souls:set-down` (a set-down's track begins, `why` naming a carry that broke off) or
+    /// `souls:released` (it ended: the load at rest, out of the crew's slot). Times are µs of world time.
+    #[allow(clippy::too_many_arguments)]
+    pub fn carry_track(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        phase: &'static str,
+        (t0, t1): (Micros, Micros),
+        why: Option<&'static str>,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let time = |t: Micros| Value::Uint(u64::try_from(t).unwrap_or(0));
+        let mut fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, load.to_value()),
+            (3, Value::Text(name(phase))),
+            (4, time(t0)),
+            (5, time(t1)),
+        ]);
+        if let Some(why) = why {
+            fields.insert(6, Value::Text(name(why)));
+        }
+        let node = if tree.handle(activity).is_some() {
+            activity
+        } else {
+            load
+        };
+        self.emit(
+            tree,
+            node,
+            audience,
+            by,
+            "souls:carry-track",
+            fields,
+            Vec::new(),
+        )
+    }
+
     /// The bodies of the activities started since [`Activities::begin_moves`] last ran: whom their moves reach.
     pub fn beginning(&self) -> Vec<Id> {
         self.begun
@@ -1204,23 +1459,50 @@ impl Activities {
             .collect()
     }
 
-    /// The two members of each activity of two started since [`Activities::begin_moves`] last ran whose roles say
-    /// nowhere to stand (a conversation, a follow, a touch with no places): the world turns each to face the other as
-    /// it begins (trial of 25 Nov: two Souls talking faced different ways). Members given places face as their stands
-    /// say (0.135 G3).
-    pub fn facing_pairs(&self) -> Vec<[Id; 2]> {
-        self.begun
-            .iter()
-            .filter_map(|a| self.live.get(a))
-            .filter(|l| {
-                let kind = &self.kinds[&l.kind];
-                kind.follows.is_none() && kind.roles.iter().all(|r| r.stands.is_empty())
-            })
-            .filter_map(|l| match l.node.members.as_slice() {
-                [a, b] => Some([a.body, b.body]),
-                _ => None,
-            })
-            .collect()
+    /// Who turns to face its activity's middle (#423), read once. The members of an activity whose
+    /// roles say nowhere to stand (a conversation; a follow and a crew apart) turn as it begins, and again whenever
+    /// another joins it (a group's later accept), so two face each other (trial of 25 Nov: two Souls talking faced
+    /// different ways) and a group of three or more faces its middle. A member of an activity with places that is left
+    /// where it stands ([`Activities::pending_places`]) faces the activity's middle. Members given places face as their
+    /// stands say (0.135 G3), and a crew's carriers as their carry says.
+    pub fn turns(&mut self) -> Vec<Turn> {
+        let to_face = std::mem::take(&mut self.to_face);
+        let unplaced = std::mem::take(&mut self.unplaced);
+        let bodies = |l: &Live| -> Vec<Id> { l.node.members.iter().map(|m| m.body).collect() };
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for a in &to_face {
+            let Some(l) = self.live.get(a).filter(|_| seen.insert(*a)) else {
+                continue;
+            };
+            let kind = &self.kinds[&l.kind];
+            if kind.follows.is_none()
+                && offer::several(kind).is_none()
+                && kind.roles.iter().all(|r| r.stands.is_empty())
+                && l.node.members.len() > 1
+            {
+                out.push(Turn {
+                    bodies: bodies(l),
+                    members: bodies(l),
+                    middle: None,
+                });
+            }
+        }
+        for (a, body) in unplaced {
+            if let Some(l) = self
+                .live
+                .get(&a)
+                .filter(|l| offer::several(&self.kinds[&l.kind]).is_none())
+            {
+                let middle = self.frames.get(&a).copied().flatten();
+                out.push(Turn {
+                    bodies: vec![body],
+                    members: bodies(l),
+                    middle: middle.map(|(n, f)| (n, f.origin)),
+                });
+            }
+        }
+        out
     }
 
     /// The started activities whose moves go on the beat (0.134 T3).
@@ -1547,6 +1829,7 @@ impl Activities {
         }
         for (a, b) in none {
             self.placed(a, b);
+            self.unplaced.push((a, b));
         }
         out
     }

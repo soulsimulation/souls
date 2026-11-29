@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -361,20 +361,154 @@ impl Measures {
         }
         o.push_str("},\"stalled\":");
         STALLS.json(&mut o);
+        clock_json(&mut o);
+        DISK.json(&mut o);
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);
+        o.push_str(",\"audit\":");
+        AUDIT.json(&mut o);
         STREAM.json("stream", &mut o);
+        let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
+        let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
+        if shown != i64::MIN {
+            let now = i64::try_from(unix_ms).unwrap_or(i64::MAX);
+            let _ = write!(
+                o,
+                ",\"stream_behind_ms\":{}",
+                now.saturating_sub(shown).max(0)
+            );
+        }
+        let ([bytes, syncs, waits, parts, part_syncs, part_waits], _) =
+            crate::view_out::io::totals();
+        let _ = write!(
+            o,
+            ",\"stream_io\":{{\"parts\":{parts},\"part_syncs\":{part_syncs},\"part_waits\":{part_waits},\"syncs\":{syncs},\"waits\":{waits},\"bytes\":{bytes}}}"
+        );
         BACKUP.json("stream_backup", &mut o);
         CLEANUP.json(&mut o);
         SHIPPING.json("shipping", &mut o);
         ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
         HISTORY_EXPORT.json(&mut o);
         CREATOR.json("creator", &mut o);
+        EDIT_CHECKS.json(&mut o);
         if let Some(n) = self.souls.load(Ordering::Relaxed).checked_sub(1) {
             let _ = write!(o, ",\"souls\":{n}");
         }
         o.push_str("}\n");
         o
+    }
+}
+
+/// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
+/// clock behind its last logged tick, and by the watchdog, which compares the two each second. Under a second either
+/// way is `steady`; past it, `stepped` (`clock` in `health.json`).
+pub static CLOCK_AHEAD_MS: AtomicI64 = AtomicI64::new(0);
+
+/// `,"clock":{"state":"steady"}`, or `stepped` with how far the world's clock is ahead of the machine's.
+fn clock_json(o: &mut String) {
+    let ahead = CLOCK_AHEAD_MS.load(Ordering::Relaxed);
+    if ahead.abs() < 1000 {
+        o.push_str(",\"clock\":{\"state\":\"steady\"}");
+    } else {
+        let _ = write!(
+            o,
+            ",\"clock\":{{\"state\":\"stepped\",\"ahead_ms\":{ahead}}}"
+        );
+    }
+}
+
+/// Free space under the world (`disk` in `health.json`, #2806 follow-up): `low` before the disk is full, so an
+/// operator hears of it while the world still writes. Written by the disk watch (`worldd serve`), read by the health
+/// writer and by the log's compactor, which gives back what the store already holds sooner while it is low.
+pub struct Disk {
+    /// Whether the disk has been read yet: no field before.
+    read: std::sync::atomic::AtomicBool,
+    low: std::sync::atomic::AtomicBool,
+    free: AtomicU64,
+    total: AtomicU64,
+    low_bytes: AtomicU64,
+    low_pct: AtomicU64,
+    /// Times the disk went low since the start.
+    went_low: AtomicU64,
+}
+
+/// This process's disk.
+pub static DISK: Disk = Disk {
+    read: std::sync::atomic::AtomicBool::new(false),
+    low: std::sync::atomic::AtomicBool::new(false),
+    free: AtomicU64::new(0),
+    total: AtomicU64::new(0),
+    low_bytes: AtomicU64::new(0),
+    low_pct: AtomicU64::new(0),
+    went_low: AtomicU64::new(0),
+};
+
+/// The default `disk.low` threshold: under 1 GiB free, or under 5 % of the disk free.
+pub const DISK_LOW_BYTES: u64 = 1 << 30;
+pub const DISK_LOW_PCT: u64 = 5;
+
+/// Whether a disk with `free` of `total` bytes free is low, given whether it `was` low: under either threshold is low;
+/// once low, it is cleared only past both by a tenth more, so a disk at the line is said once, not at each read.
+pub fn disk_low(free: u64, total: u64, low_bytes: u64, low_pct: u64, was: bool) -> bool {
+    let (bytes, pct) = if was {
+        (
+            low_bytes.saturating_add(low_bytes / 10),
+            low_pct.saturating_mul(11),
+        )
+    } else {
+        (low_bytes, low_pct.saturating_mul(10))
+    };
+    // Percent in tenths, so the tenth's margin holds for small percentages too.
+    let tenths = u128::from(free) * 1000 / u128::from(total.max(1));
+    free < bytes || tenths < u128::from(pct)
+}
+
+impl Disk {
+    /// A reading: `free` of `total` bytes, against the threshold. Whether the disk is low now, and whether that
+    /// changed with this reading.
+    pub fn reading(&self, free: u64, total: u64, low_bytes: u64, low_pct: u64) -> (bool, bool) {
+        let was = self.low.load(Ordering::Relaxed);
+        let low = disk_low(free, total, low_bytes, low_pct, was);
+        self.free.store(free, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+        self.low_bytes.store(low_bytes, Ordering::Relaxed);
+        self.low_pct.store(low_pct, Ordering::Relaxed);
+        self.low.store(low, Ordering::Relaxed);
+        self.read.store(true, Ordering::Relaxed);
+        if low && !was {
+            self.went_low.fetch_add(1, Ordering::Relaxed);
+        }
+        (low, low != was)
+    }
+
+    /// Whether the disk is low.
+    pub fn is_low(&self) -> bool {
+        self.low.load(Ordering::Relaxed)
+    }
+
+    /// Free bytes at the last reading.
+    pub fn free(&self) -> u64 {
+        self.free.load(Ordering::Relaxed)
+    }
+
+    /// `,"disk":{"state":"ok"|"low","free_bytes":n,"total_bytes":n,"free_pct":n,"low_bytes":n,"low_pct":n,
+    /// "went_low":n}`, or nothing before the first reading. `free_pct` in whole percent, rounded down.
+    fn json(&self, o: &mut String) {
+        if !self.read.load(Ordering::Relaxed) {
+            return;
+        }
+        let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let (free, total) = (l(&self.free), l(&self.total));
+        let pct = u128::from(free) * 100 / u128::from(total.max(1));
+        let _ = write!(
+            o,
+            ",\"disk\":{{\"state\":\"{}\",\"free_bytes\":{free},\"total_bytes\":{total},\"free_pct\":{pct},\
+             \"low_bytes\":{},\"low_pct\":{},\"went_low\":{}}}",
+            if self.is_low() { "low" } else { "ok" },
+            l(&self.low_bytes),
+            l(&self.low_pct),
+            l(&self.went_low)
+        );
     }
 }
 
@@ -423,6 +557,229 @@ impl Stalls {
             self.now_ms.load(Ordering::Relaxed),
             self.count.load(Ordering::Relaxed),
             self.longest_ms.load(Ordering::Relaxed)
+        );
+    }
+}
+
+/// The edit checker's stages (#5216), in order: the bodies and the published copy it waits for (`basis`), the edit's
+/// check, the checker's town brought up to the copy, the plan with G2's guard (BUILDSAFE), the places and the Souls
+/// judged, and the walkers' maps.
+pub const EDIT_STAGES: [&str; 6] = ["basis", "check", "town", "plan", "places", "maps"];
+pub const EDIT_BASIS: usize = 0;
+pub const EDIT_CHECK: usize = 1;
+pub const EDIT_TOWN: usize = 2;
+pub const EDIT_PLAN: usize = 3;
+pub const EDIT_PLACES: usize = 4;
+pub const EDIT_MAPS: usize = 5;
+
+/// One edit's check on the checker's thread: its time by stage (each [`EditStages::end`] closes the stage named, from
+/// the end of the one before; a stage never reached, the edit refused before it, stays 0), and the ground its maps
+/// were prepared from ([`EditStages::ground`]).
+pub struct EditStages {
+    at: std::cell::Cell<u64>,
+    us: [std::cell::Cell<u64>; 6],
+    ground: std::cell::Cell<Option<EditGround>>,
+}
+
+/// The ground built for one edit: whether the whole open ground was built again (and why), else how many of its
+/// squares were cut again and how many buildings read again. The work an edit's check does, whatever the machine.
+#[derive(Clone, Copy)]
+struct EditGround {
+    whole: bool,
+    why: Option<&'static str>,
+    squares: usize,
+    buildings: usize,
+}
+
+impl EditStages {
+    pub fn start() -> EditStages {
+        EditStages {
+            at: std::cell::Cell::new(steady_us()),
+            us: Default::default(),
+            ground: std::cell::Cell::new(None),
+        }
+    }
+
+    pub fn end(&self, stage: usize) {
+        let now = steady_us();
+        self.us[stage].set(now.saturating_sub(self.at.get()));
+        self.at.set(now);
+    }
+
+    /// The ground the edit's maps were prepared from.
+    pub fn ground(&self, whole: bool, why: Option<&'static str>, squares: usize, buildings: usize) {
+        self.ground.set(Some(EditGround {
+            whole,
+            why,
+            squares,
+            buildings,
+        }));
+    }
+}
+
+/// The edit checker's thread (#5216): the edits on it now (waiting or being checked) against the most it takes, the
+/// edits refused because it was full, the edits it has checked, the last one's time by stage and its ground (the
+/// squares cut again and the buildings read again, or the whole), the longest check, and the edits whose ground was
+/// built whole with the last one's reason. One per process, written by the clock (the line) and the checker's thread
+/// (the rest) and read by `health.json`'s writer (`edit_check`).
+pub struct EditChecks {
+    waiting: AtomicU64,
+    most: AtomicU64,
+    refused: AtomicU64,
+    checked: AtomicU64,
+    last_us: [AtomicU64; 6],
+    longest_us: AtomicU64,
+    /// The last edit's ground, and the last reason a whole ground was built.
+    last: Mutex<(Option<EditGround>, Option<&'static str>)>,
+    wholes: AtomicU64,
+}
+
+/// This process's edit checks.
+pub static EDIT_CHECKS: EditChecks = EditChecks {
+    waiting: AtomicU64::new(0),
+    most: AtomicU64::new(0),
+    refused: AtomicU64::new(0),
+    checked: AtomicU64::new(0),
+    last_us: [const { AtomicU64::new(0) }; 6],
+    longest_us: AtomicU64::new(0),
+    last: Mutex::new((None, None)),
+    wholes: AtomicU64::new(0),
+};
+
+impl EditChecks {
+    /// Clock thread: `n` edits are on the checker's thread, which takes at most `most`.
+    pub fn waiting(&self, n: usize, most: usize) {
+        self.waiting.store(n as u64, Ordering::Relaxed);
+        self.most.store(most as u64, Ordering::Relaxed);
+    }
+
+    /// Clock thread: an edit was refused because the checker's thread was full.
+    pub fn refused(&self) {
+        self.refused.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The checker's thread: an edit's check ended, committed or refused.
+    pub fn checked(&self, stages: &EditStages) {
+        let mut total = 0;
+        for (last, us) in self.last_us.iter().zip(&stages.us) {
+            last.store(us.get(), Ordering::Relaxed);
+            total += us.get();
+        }
+        self.longest_us.fetch_max(total, Ordering::Relaxed);
+        let ground = stages.ground.get();
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        last.0 = ground;
+        if let Some(g) = ground.filter(|g| g.whole) {
+            self.wholes.fetch_add(1, Ordering::Relaxed);
+            last.1 = Some(g.why.unwrap_or("a building that cannot be read alone"));
+        }
+        drop(last);
+        self.checked.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `,"edit_check":{"waiting":n,"most":n,"refused_busy":n,"checked":n,"longest_us":n,"last_us":{<stage>:n,...},
+    /// "last_ground":{"whole":false,"squares":n,"buildings":n},"whole":{"count":n,"why":"..."}}`; `last_ground` only
+    /// when the last edit had its maps prepared, `why` once a whole ground was built.
+    pub fn json(&self, o: &mut String) {
+        let _ = write!(
+            o,
+            ",\"edit_check\":{{\"waiting\":{},\"most\":{},\"refused_busy\":{},\"checked\":{},\"longest_us\":{},\"last_us\":{{",
+            self.waiting.load(Ordering::Relaxed),
+            self.most.load(Ordering::Relaxed),
+            self.refused.load(Ordering::Relaxed),
+            self.checked.load(Ordering::Relaxed),
+            self.longest_us.load(Ordering::Relaxed)
+        );
+        for (i, name) in EDIT_STAGES.iter().enumerate() {
+            let sep = if i == 0 { "" } else { "," };
+            let _ = write!(
+                o,
+                "{sep}\"{name}\":{}",
+                self.last_us[i].load(Ordering::Relaxed)
+            );
+        }
+        o.push('}');
+        let (ground, why) = *self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(g) = ground {
+            let _ = write!(
+                o,
+                ",\"last_ground\":{{\"whole\":{},\"squares\":{},\"buildings\":{}}}",
+                g.whole, g.squares, g.buildings
+            );
+        }
+        let _ = write!(
+            o,
+            ",\"whole\":{{\"count\":{}",
+            self.wholes.load(Ordering::Relaxed)
+        );
+        if let Some(why) = why {
+            let _ = write!(o, ",\"why\":\"{why}\"");
+        }
+        o.push_str("}}");
+    }
+}
+
+/// The auditor (K11) and its printer (#3422): passes ended, slices cut short by `answers::AUDIT_TIME`, and the fault
+/// lines the clock queued for the printer, printed, and dropped because the queue was full or the printer gone (the
+/// clock never waits for it). One per process, written by the clock and the printer threads.
+pub struct Audit {
+    passes: AtomicU64,
+    cut: AtomicU64,
+    sent: AtomicU64,
+    printed: AtomicU64,
+    dropped: AtomicU64,
+}
+
+/// This process's auditor.
+pub static AUDIT: Audit = Audit {
+    passes: AtomicU64::new(0),
+    cut: AtomicU64::new(0),
+    sent: AtomicU64::new(0),
+    printed: AtomicU64::new(0),
+    dropped: AtomicU64::new(0),
+};
+
+impl Audit {
+    /// Clock thread: a slice ended, cut short by time or not, with the auditor's passes so far.
+    pub fn slice(&self, cut: bool, passes: u64) {
+        self.passes.store(passes, Ordering::Relaxed);
+        if cut {
+            self.cut.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Clock thread: a line queued.
+    pub fn sent(&self) {
+        self.sent.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Clock thread: a line dropped.
+    pub fn dropped(&self) {
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Printer thread: a line printed.
+    pub fn printed(&self) {
+        self.printed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Lines dropped so far.
+    pub fn drops(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// `{"passes":n,"cut_slices":n,"limit":n,"queued":n,"printed":n,"dropped":n}`: `limit` the lines the queue
+    /// holds; `queued` the lines sent and not yet printed, the one being printed included (so up to `limit` + 1).
+    pub fn json(&self, o: &mut String) {
+        let printed = self.printed.load(Ordering::Relaxed);
+        let _ = write!(
+            o,
+            "{{\"passes\":{},\"cut_slices\":{},\"limit\":{},\"queued\":{},\"printed\":{printed},\"dropped\":{}}}",
+            self.passes.load(Ordering::Relaxed),
+            self.cut.load(Ordering::Relaxed),
+            crate::answers::AUDIT_LINES,
+            self.sent.load(Ordering::Relaxed).saturating_sub(printed),
+            self.drops()
         );
     }
 }
@@ -617,6 +974,17 @@ pub struct Backlog(Mutex<(u64, u64, u64)>);
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 
+/// This process's public stream's backlog (`stream_queue` in `health.json`: `queued`, `queued_bytes` and `in_log`,
+/// #2803): the records waiting in its channel and their bytes (at most its window), and the records past them left in
+/// the log for it to read. `in_log` that stays above 0 is a stream behind the world.
+pub static STREAM_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
+
+/// How far the public stream is behind the world (`stream_behind_ms` in `health.json`): the wall time at which the
+/// newest world time its pointer names fell, set by `worldd serve`'s stream thread after each write
+/// ([`crate::view_out::PublicWriter::shown_wall_ms`]); `i64::MIN`, no field, before its first. The health writer
+/// reports the wall time now less this, so a stream that has stopped writing shows ever further behind.
+pub static STREAM_SHOWN_WALL_MS: AtomicI64 = AtomicI64::new(i64::MIN);
+
 impl Backlog {
     /// The backlog as it stands now.
     pub fn set(&self, queued: u64, queued_bytes: u64, in_log: u64) {
@@ -792,6 +1160,71 @@ pub fn with_block(mut frame: Vec<u8>, parts: &[u64]) -> Vec<u8> {
 mod tests {
     use super::*;
     use replica::encode::{Value, decode};
+
+    #[test]
+    fn a_disk_is_low_under_either_threshold_and_cleared_past_both_with_a_margin() {
+        const G: u64 = 1 << 30;
+        // 100 GiB disk, 1 GiB and 5 %.
+        let low = |free: u64, was| disk_low(free, 100 * G, G, 5, was);
+        assert!(!low(10 * G, false), "10 % free is not low");
+        assert!(low(4 * G, false), "under 5 % is low");
+        assert!(!low(5 * G, false), "at 5 % is not low");
+        assert!(low(5 * G, true), "once low, 5 % is still low (the margin)");
+        assert!(!low(6 * G, true), "cleared past 5.5 %");
+        // A small disk: the bytes threshold binds first.
+        assert!(
+            disk_low(900 << 20, 10 * G, G, 5, false),
+            "900 MiB of 10 GiB is low"
+        );
+        assert!(
+            disk_low(1100 << 20, 10 * G, G, 5, true),
+            "under 1.1 GiB stays low"
+        );
+        assert!(
+            !disk_low(1200 << 20, 10 * G, G, 5, true),
+            "cleared past 1.1 GiB and 5.5 %"
+        );
+        // Zero thresholds never say low; an unread total is not a division by zero.
+        assert!(!disk_low(0, 0, 0, 0, false));
+    }
+
+    #[test]
+    fn the_disk_gauge_says_its_state_once_read() {
+        let d = Disk {
+            read: std::sync::atomic::AtomicBool::new(false),
+            low: std::sync::atomic::AtomicBool::new(false),
+            free: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+            low_bytes: AtomicU64::new(0),
+            low_pct: AtomicU64::new(0),
+            went_low: AtomicU64::new(0),
+        };
+        let mut o = String::new();
+        d.json(&mut o);
+        assert_eq!(o, "", "no field before the first reading");
+        assert_eq!(d.reading(50, 100, 10, 20), (false, false));
+        assert_eq!(
+            d.reading(5, 100, 10, 20),
+            (true, true),
+            "entering is a change"
+        );
+        assert_eq!(
+            d.reading(5, 100, 10, 20),
+            (true, false),
+            "staying low is not"
+        );
+        d.json(&mut o);
+        assert_eq!(
+            o,
+            ",\"disk\":{\"state\":\"low\",\"free_bytes\":5,\"total_bytes\":100,\"free_pct\":5,\"low_bytes\":10,\
+             \"low_pct\":20,\"went_low\":1}"
+        );
+        assert_eq!(
+            d.reading(90, 100, 10, 20),
+            (false, true),
+            "leaving is a change"
+        );
+    }
 
     #[test]
     fn buckets_hold_their_values() {

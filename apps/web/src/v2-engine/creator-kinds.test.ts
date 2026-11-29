@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
 import { CreatorKinds, entityId, kindDef } from './creator-kinds.ts';
+import { WorldState, type LayerLike } from './world-state.ts';
 
 const Q = 2 ** 30;
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
@@ -167,4 +168,95 @@ test('a road a creator lays (place --path) is drawn along its line by its librar
   const d2 = k2.next(layer2, 1)!;
   assert.deepEqual(d2.diff.defs, []);
   assert.deepEqual((d2.diff.upserts as { def: string }[]).map((u) => u.def), ['core-footpath@1']);
+});
+
+test('a piece furnish places in a room (named `<room>-<item>` in field 1, as today names it) is drawn, at its world pose; the building\'s rooms and windows are not', () => {
+  const k = new CreatorKinds();
+  const cottage = { id: 'e_cot1', def: 'core-cottage@3', in: { parent: 'world' }, p: [44, 0, 10] };
+  const layer = { seq: 4, model: { entities: new Map<string, { id: string }>([['e_cot1', cottage]]), defs: new Map<string, unknown>() } };
+  // as import-eden writes a cottage: the thing (its old entity), its floor, its bedroom and a window, under the bedroom
+  // the bunk furnish placed (#5006: `e_…/bedroom-bed`) and a lamp a creator placed there by hand (no name)
+  const under = (id: string, kind: string, parent: string, pos: [number, number, number], origin?: string) => ({ ...node(id, kind, pos, origin ? { origin } : {}), parent });
+  k.apply([root, under('c.1', 'eden:cottage@1220c1', 'root', [44_000_000, 0, 10_000_000], 'e_cot1'),
+    under('c.2', 'eden:floor@1220c2', 'c.1', [0, 0, 0], 'e_cot1/floor-0'), under('c.3', 'eden:room@1220c3', 'c.2', [-2_665_000, 100_000, -1_420_000], 'e_cot1/bedroom'),
+    under('c.4', 'eden:window@1220c4', 'c.3', [1_000_000, 900_000, 1_300_000], 'e_cot1/window-1'),
+    under('f.82', 'eden:bunk@1220b5', 'c.3', [-228_000, 0, -315_000], 'e_cot1/bedroom-bed'), under('h.1', 'eden:lamp_post@1220dd', 'c.3', [500_000, 0, 500_000])], []);
+  const d = k.next(layer, 1)!;
+  const up = d.diff.upserts as { id: string; def: string; p: number[] }[];
+  assert.deepEqual(up.map((e) => e.id).sort(), [entityId('f.82'), entityId('h.1')].sort(), 'the furnished bunk and the hand-placed lamp; not the cottage, its floor, room or window');
+  const bunk = up.find((e) => e.id === entityId('f.82'))!;
+  assert.match(bunk.def, /^core-bunk@\d+$/, 'drawn by its library def, as the template\'s own furniture is');
+  assert.deepEqual(bunk.p.map((v) => +v.toFixed(3)), [41.107, 0.1, 8.265], 'in the bedroom, through the cottage\'s floor');
+  for (const e of up) layer.model.entities.set(e.id, e);
+  k.apply([], ['f.82']);
+  assert.deepEqual(k.next(layer, 2)!.diff.removes, [entityId('f.82')], 'removed with its node');
+});
+
+// A creator's move to another parent is a remove and a new place under the same origin (live Eden, 27 Nov: 35 roof
+// planters and the commons podium set on the ground). The removed node's origin is still a held node's: the layer's
+// entity is that thing's, and world-state.ts moves it. Removing it here left nothing to draw it again.
+test('a thing of the world\'s own removed and placed again under its origin in one part keeps its entity', () => {
+  const k = new CreatorKinds();
+  const planter = { id: 'e_planter1', def: 'core/planter@1', in: { parent: 'world' }, p: [1, 3, 1] };
+  const layer = { seq: 3, model: { entities: new Map<string, { id: string }>([['e_planter1', planter]]), defs: new Map<string, unknown>() } };
+  k.apply([root, node('aa11.5', 'eden:planter@1220aa', [1_000_000, 3_000_000, 1_000_000], { origin: 'e_planter1' })], []);
+  assert.equal(k.next(layer, 1), null, 'as captured');
+  k.apply([node('cc22.9', 'eden:planter@1220aa', [6_000_000, 0, 2_000_000], { origin: 'e_planter1' })], ['aa11.5']);
+  assert.equal(k.next(layer, 2), null, 'a held node has the origin: its entity stays in the layer');
+  assert.ok(layer.model.entities.has('e_planter1'));
+  // removed for good later: it goes, as any of the world's own things a creator removes
+  k.apply([], ['cc22.9']);
+  assert.deepEqual(k.next(layer, 3)!.diff.removes, ['e_planter1']);
+});
+
+// The same, through the page's two readers in the order use-v2-souls.ts runs them (WorldState's diff, then this
+// module's after it), against a layer that applies each diff in sequence as WorldEntityLayer's applyDiff does.
+test('a thing moved from a roof to the ground in one part is drawn once, on the ground (WorldState and CreatorKinds together)', () => {
+  const ws = new WorldState(), k = new CreatorKinds();
+  const poses: Record<string, { x: number; y: number; z: number; yaw: number; s: number }> = { e_planter1: { x: 1, y: 3, z: 1, yaw: 0, s: 1 } };
+  const l = { seq: 7, model: { entities: new Map<string, { id: string; in?: unknown; p?: number[] }>([['e_planter1', { id: 'e_planter1', in: { parent: 'world' }, p: [1, 3, 1] }]]),
+    defs: new Map<string, unknown>(), state: {}, worldPose: (e: { id: string }) => poses[e.id] } };
+  const layer = l as unknown as LayerLike;
+  const turn = (nodes: unknown[], removed: string[]) => {
+    ws.receive({ t: 'part', p: { number: 1, from: 0, to: 500_000, nodes, removed, samples: [] } } as never);
+    k.apply(nodes as never, removed);
+    const diff = ws.next(layer, 0), made = k.next(layer, 0, diff?.seq);
+    for (const d of [diff, made]) {
+      if (!d) continue;
+      assert.equal(d.seq, l.seq + 1, 'next in the layer\'s sequence');
+      l.seq = d.seq;
+      for (const id of d.diff.removes) l.model.entities.delete(id);
+      for (const e of d.diff.upserts as { id: string }[]) l.model.entities.set(e.id, { ...l.model.entities.get(e.id), ...e });
+    }
+    return { diff, made };
+  };
+  const ground = { id: 'g.1', kind: 'souls:ground', parent: 'root', pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null };
+  const roof = { ...node('r.1', 'eden:house@1220bb', [1_000_000, 0, 1_000_000], { origin: 'e_house' }), parent: 'g.1' };
+  const on = (id: string, parent: string, pos: [number, number, number]) => ({ ...node(id, 'eden:planter@1220aa', pos, { origin: 'e_planter1' }), parent });
+  assert.deepEqual(turn([root, ground, roof, on('aa11.5', 'r.1', [0, 3_000_000, 0])], []), { diff: null, made: null }, 'as captured: on the roof');
+  const moved = turn([on('cc22.9', 'g.1', [6_000_000, 0, 2_000_000])], ['aa11.5']);
+  assert.equal(moved.made, null, 'CreatorKinds does not remove an origin a held node has');
+  const e = l.model.entities.get('e_planter1');
+  assert.ok(e, 'still drawn');
+  assert.deepEqual([e.in, e.p!.map((v) => +v.toFixed(3))], [{ parent: 'world' }, [6, 0, 2]], 'on the ground, where v2 placed it');
+  assert.deepEqual(turn([], []), { diff: null, made: null }, 'once drawn there, nothing more');
+});
+
+test('held pictures resolve the exact loaded bowl revision, canonical grip and changing soup state', async () => {
+  const {readFileSync} = await import('node:fs');
+  const bowl = JSON.parse(readFileSync(new URL('../../../../content/kinds/food/soup_bowl.json',import.meta.url),'utf8'));
+  const k = new CreatorKinds();
+  k.apply([node('entry:bowl','souls:kind',[0,0,0],{defines:'eden:soup_bowl@aa',entry:bytes(bowl)})],[]);
+  const entry = {id:'bowl',kind:'eden:soup_bowl@aa',parent:'body',slot:7,pos:[0,0,0],rot:[Q,0,0,0]} as const;
+  for (const quantity of [2,1,0,2]) {
+    const held = k.held({...entry,fields:{28:quantity}})!;
+    assert.deepEqual(held.grip,[.12,.06,0]); assert.equal(held.state.soup,quantity);
+    assert.deepEqual(held.points.bite.at,[-.11,.1,0]);
+    assert.equal(held.def.make.kind,'gen'); assert.doesNotMatch(held.def.ref,/-box@/);
+  }
+  assert.equal(k.held({...entry,fields:{28:{big:'9007199254740993'}}}),null,'lossless large integer is unsupported, never default full soup');
+  assert.equal(k.held({...entry,fields:{28:{value:{big:'9007199254740993'},per_s:-1,set_us:{big:'10000000'}}}}),null,'timed state requires its authoritative clock, not a default');
+  assert.equal(k.held({...entry,kind:'eden:soup_bowl@bb'}),null);
+  assert.equal(k.held({...entry,kind:'eden:soup_bowl'}),null);
+  k.apply([],['entry:bowl']); assert.equal(k.held(entry),null);
 });

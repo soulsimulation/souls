@@ -110,7 +110,11 @@ Broadcast menu, the sound switch, Explore, its places, following a Soul from
 Explore (a world whose Explore lists no Soul passes that step with "no Soul listed in Explore: nothing to follow"),
 New Soul (the dialog opens; nothing is submitted) and Sign in (a sign-in form must appear). A world fails on a
 failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is the
-only exception and is empty. A world whose `load` step fails has nothing to click: its remaining steps are not run and
+only exception and is empty. A world still for days has no history index for those days, and the page's walk asks for each on its way back to
+the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when the page found an index on the nearest
+day it read below it with every day between read, the day is not after the world's own today, and the world had no
+public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
+events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
 are reported as `skipped-after-load-failure`, which fails the world as a failed step does. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is
 401, `/mars-assets/static-manifest.json` is 200. It only clicks: it never submits a form or signs in, so run it against
 production any time:
@@ -184,6 +188,16 @@ runs and authors them. Rendering diagnostics for camera follow and temporal stab
 holds the camera still and fails on any region that flips between frames (#1265).
 The engine's own browser tests are in `mars/viewer/e2e/`.
 
+### Browser channel
+
+Scripts launch Playwright's own Chromium with `channel: 'chromium'` (the full build in new headless mode), never the
+installed Google Chrome (`channel: 'chrome'` or an `executablePath` into Chrome.app). On macOS it draws WebGL on the
+hardware GPU (ANGLE Metal); the bare default, the headless shell, falls back to SwiftShader, so always name the
+channel. A run that hangs on real Chrome leaves a headless copy of Chrome.app alive; macOS then treats the user's
+Chrome as open and shows no window. Install once per Playwright version in use:
+`pnpm --filter mars-campus-viewer exec playwright install chromium`. `tools/test-harness/browser-channel.test.mjs`
+fails on any new real-Chrome launch outside its short allowlist (renderers whose last fallback is Chrome).
+
 ## CI window
 
 Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci` once, with no label**:
@@ -218,7 +232,7 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 `content/asks/`, `content/moves/`, `packages/form-rules/`, `docs/`, `changes/`, or is a root `*.md` other than
 `AGENTS.md` and `CLAUDE.md`, CI skips the server shards, `latency`, the smoke, `packages` (the walk) and `types-web` (the
 bundle). It runs `repo`, `soul-tools` (the one launcher test that reads `content/kinds`, among others), `kinds` (the
-entry tests and the form-rules tests) and, for `docs/site` reference pages, `docs-reference`. A change under `packages/form-rules/src/` also
+entry tests and the form-rules tests). A change under `packages/form-rules/src/` also
 keeps `types-web` and `web`, because `apps/web` imports it. One file outside the list, or an empty or unreadable diff,
 and the usual path map decides; a changelog fragment beside other files selects nothing itself (since 21 Nov; before,
 it read as an unmapped path and every PR with a fragment ran every job). `content/kinds` and `content/moves` also run
@@ -242,15 +256,11 @@ which runs everything before a release. Until 18 Nov a push covered by a full me
 `merge-group-covered` instead; `ci.yml` no longer has it, and readers accept the marker only on those older runs
 (`.github/scripts/ci-main.mjs`).
 
-**Soul Action tests.** `tools/soul-actions/*.test.mjs` runs in four parallel CI legs, `soul-actions-0` to `-3`, about
-10 minutes each on hosted runners (one file, `shared-bay.test.mjs`, has a leg to itself). The launcher's unit tests
-(V3-launcher-unit) run the same way in three legs, `launcher-0` to `-2`, each file one at a time as before.
-`.github/scripts/test-legs.mjs` splits each directory listing by the seconds per file measured on one hosted run
-(`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops or repeats a file. The
-Soul Action job is picked by its own paths (`tools/soul-actions`, `apps/server`, `packages/world-compiler`,
-`packages/engine-*`) and by every full-scope run, but it is a `heavy: true` leg, so since 18 Nov it runs only in the
-daily run on main and in manual runs. It is not a gate step, so the remote gate doesn't run it, and the gate's suite
-tree and cached baseline don't change.
+**Launcher test legs.** The launcher's unit tests (V3-launcher-unit) run in three parallel CI legs, `launcher-0` to
+`-2`, each file one at a time. `.github/scripts/test-legs.mjs` splits the directory listing by the seconds per file
+measured on one hosted run (`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops
+or repeats a file. The old engine's Soul Action tests (`tools/soul-actions`, legs `soul-actions-0` to `-3`) were
+removed with the old engine (#2839).
 
 **Soul runtime and trace tests.** `tools/soul-runtime/*.test.mjs` and `tools/soul-trace/*.test.mjs` run as the CI job
 `soul-tools`, about 17 s measured on a loaded laptop. It is picked by its own paths (`tools/soul-runtime`,
@@ -478,6 +488,16 @@ The kit and the recorder come from the workflow's branch, the app from `ref`. Th
 `SIM_PROOF_GPU=hardware`: it fails (exit 5) rather than fall back to SwiftShader, and the log and the sidecar's `gl`
 name the renderer. The log also prints the clip's frame timing (frames, mean fps, largest gap) beside the take's wall
 clock. The job holds no write token, so the clip comes back as the run's artifact and `upload.mjs` attaches it.
+
+A carry page survey (`runOwnedAttempt` with `tools/proof/drivers/carry-native-page.mjs`, #5418) runs wholly on the
+farm machine: world, page and a headless browser, in a farm lane checkout of the tool beside one of the product with
+its natives, replica and page built there. On Linux `launchArgs` (`tools/playtest/lib/platform.mjs`) draws on the
+graphics card through ANGLE over EGL when an NVIDIA card is found and on SwiftShader otherwise (a caller asking for
+`swiftshader` keeps it; macOS is unchanged); the run records the WebGL renderer in `browserProvenance.gl`. It counts
+the distinct pictures in its own film (`node tools/proof/distinct-pictures.mjs <film> [from to]`) and fails under 15 a
+second over the seconds in which the picture moves: a film drawn slower cannot show whether a climb or a carry is
+smooth. A ledger moved to another machine with its evidence records the move once (`ledgerMove`); its earlier records
+keep their paths and are read at the new place.
 
 The page with many Souls ([#2554](https://github.com/soulsimulation/souls/issues/2554)) is measured the same way:
 `-f command=page -f args='--souls 12,50,200,500 --shape event' -f repeats=2 -f cores=world=1` runs

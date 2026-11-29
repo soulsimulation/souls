@@ -3135,11 +3135,12 @@ fn i3833_a3_a_restart_after_an_hour_reads_only_the_newest_generation() {
 /// lighthouse to its lantern room (today's e_edbbc6a7, four floors up) and a tower to its top room (e_36bd67b1, whose
 /// top floor is 8.5 m up, not the 6.1 m the kind's area names), across the stairs, by their own entries; each ends
 /// `done`. Before #3599 each ended `souls:no-way`: the area's point was carried up to the open ground, cut out under
-/// the building.
+/// the building. The lighthouse's Soul is born on its breakwater, before its door (first-day round 2 turned it to
+/// face the breakwater; before, it was born on the platform beyond it, the only ground its door then opened onto).
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c34_a2_a_lighthouse_and_a_tower_are_climbed_to_their_top_rooms() {
-    let lantern = act_at("96.0,194.0", "e_edbbc6a7", "eden:climb", "c34lh");
+    let lantern = act_at("96.0,182.0", "e_edbbc6a7", "eden:climb", "c34lh");
     let top = act_at("69.0,26.0", "e_36bd67b1", "eden:climb", "c34tw");
     lantern.expect("the lighthouse climbed, done");
     top.expect("the tower climbed, done");
@@ -3243,6 +3244,214 @@ fn i3983_the_courtyard_houses_roof_stairs_go_up_onto_their_roofs() {
         assert_eq!(node, roof, "{house}: on the bedroom wing's roof: {at:?}");
         assert_eq!(at.y, 2_820_000, "{house}: 2.82 m up: {at:?}");
     }
+}
+
+/// How a walk by a thing's form went ([`walk_by_form`]): its answer, its time from the ask to the answer (s), and where
+/// the body stood at each logged tick (`(tick, node, x m, z m)`).
+struct Walked {
+    done: Result<Vec<u64>, String>,
+    secs: f64,
+    track: Vec<(u64, Id, f64, f64)>,
+}
+
+/// #3890: a Soul born at `at` (`x,z` m) on Eden from `facts` does `verb` at thing `today` (today's id), its act lasting
+/// up to 10 minutes: [`Walked`], printed.
+fn walk_by_form(facts: &str, at: &str, today: &str, verb: &str, tag: &str) -> Walked {
+    let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
+    let thing = im.nodes[today];
+    let (served, mut soul, dir) = serve(facts, at, tag, im.nodes["world"].scope());
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(900)))
+        .unwrap();
+    let t0 = answers::now();
+    let done = soul.act_within(verb, Some(thing), BTreeMap::new(), 600_000_000);
+    let secs = (answers::now() - t0) as f64 / 1e6;
+    let track = track(&dir);
+    let end = track.last().map(|t| (t.2, t.3));
+    println!(
+        "{tag}: {verb} at {today} from ({at}): {done:?} after {secs:.1} s, at the end {end:?}"
+    );
+    // Its path, a point each 2 m (and each change of node).
+    let mut last: Option<(Id, f64, f64)> = None;
+    let mut path = Vec::new();
+    for &(tick, node, x, z) in &track {
+        if last.is_none_or(|(n, lx, lz)| n != node || (x - lx).hypot(z - lz) >= 2.0) {
+            path.push(format!("{tick}:({x:.1},{z:.1})"));
+            last = Some((node, x, z));
+        }
+    }
+    println!("  {tag} path: {}", path.join(" "));
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    Walked { done, secs, track }
+}
+
+/// The rows of `track` (as [`Walked`]'s) where the body stood on the open ground on wading ground or water, by Eden's
+/// own walk map (`facts`): a walker (hands, no wading or swimming) may never be there.
+fn wet_rows(facts: &str, track: &[(u64, Id, f64, f64)]) -> Vec<(u64, f64, f64)> {
+    let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
+    let ground = im.nodes["ground"];
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    let all = sim::routes::WADE | sim::routes::SWIM;
+    track
+        .iter()
+        .filter(|t| t.1 == ground)
+        .filter(|t| {
+            let at = replica::pose::Vec3::new((t.2 * 1e6) as i64, 0, (t.3 * 1e6) as i64);
+            town.map
+                .spot_for(ground, at, all)
+                .is_some_and(|s| town.map.piece(s.piece).ground != sim::gaits::Ground::Dry)
+        })
+        .map(|t| (t.0, t.2, t.3))
+        .collect()
+}
+
+/// #3890 A1: born on either bank of the west river's stone bridge (today's e_d10385f7, a deck of 18 stepped slabs laid
+/// in the world's frame from (-252, -61) to (-225, -55) m, over the 7 m river), a Soul crosses it by its own entry
+/// (`cross`: `end_a`, then `end_b`), three starts a bank. Each ends `done` within 2.5 m of the east end, having stood
+/// on the deck, and never stands in the river ([`wet_rows`]).
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let deck = im.nodes["e_d10385f7/floor-0"];
+    let starts = [
+        ("-256.0,-62.0", "w1"),
+        ("-254.5,-58.5", "w2"),
+        ("-253.0,-65.0", "w3"),
+        ("-221.0,-54.0", "e1"),
+        ("-222.0,-58.0", "e2"),
+        ("-220.5,-51.5", "e3"),
+    ];
+    let walks = std::thread::scope(|s| {
+        let runs: Vec<_> = starts
+            .iter()
+            .map(|&(at, tag)| {
+                let facts = &facts;
+                s.spawn(move || {
+                    let w = walk_by_form(
+                        facts,
+                        at,
+                        "e_d10385f7",
+                        "eden:cross",
+                        &format!("i3890b{tag}"),
+                    );
+                    (at, w)
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .map(|r| r.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let mut wrong = Vec::new();
+    for (at, w) in &walks {
+        let end = w.track.last().map(|t| (t.1, t.2, t.3));
+        let on_deck = w.track.iter().any(|t| t.1 == deck);
+        let wet = wet_rows(&facts, &w.track).len();
+        let to_end = end.map_or(f64::INFINITY, |e| (e.1 + 225.0).hypot(e.2 + 55.0));
+        println!(
+            "BRIDGE from ({at}): {:?} in {:.1} s; on the deck {on_deck}; {wet} rows in water; ends {to_end:.2} m from \
+             the east end, on {}",
+            w.done.as_ref().map(|_| "done"),
+            w.secs,
+            if end.map(|e| e.0) == Some(deck) {
+                "the deck"
+            } else {
+                "the ground"
+            }
+        );
+        if w.done.is_err() || !on_deck || wet > 0 || to_end > 2.5 {
+            wrong.push(*at);
+        }
+    }
+    assert!(wrong.is_empty(), "not crossed from {wrong:?}");
+}
+
+/// #3890 A2: born round the park pond (today's e_5c6d4b00, water 26 by 17 m round (-6, 112) m, inside a stone kerb
+/// with five open gates, a jetty out from its east side), a Soul walks round it by its own entry (`walk_around`: its
+/// south, east, north, west and south shores), from four sides. Each ends `done` back at the south shore, having come
+/// within 3 m of each shore in turn, and never stands in its water ([`wet_rows`]; its jetty and stone edge are ground
+/// cover over it, walked as the open ground).
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i3890_a_soul_walks_round_the_park_pond() {
+    let facts = facts_path();
+    // Its shores as its entry lays them on the water's box: south, east, north, west.
+    let shores = [
+        (-6.0, 120.97),
+        (7.72, 112.0),
+        (-6.0, 103.03),
+        (-19.72, 112.0),
+    ];
+    let starts = [
+        ("-6.0,124.0", "s"),
+        ("12.0,112.0", "e"),
+        ("-6.0,99.8", "n"),
+        ("-23.0,112.0", "w"),
+    ];
+    let walks = std::thread::scope(|s| {
+        let runs: Vec<_> = starts
+            .iter()
+            .map(|&(at, tag)| {
+                let facts = &facts;
+                s.spawn(move || {
+                    let w = walk_by_form(
+                        facts,
+                        at,
+                        "e_5c6d4b00",
+                        "eden:walk_around",
+                        &format!("i3890p{tag}"),
+                    );
+                    (at, w)
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .map(|r| r.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let mut wrong = Vec::new();
+    for (at, w) in &walks {
+        // The shores in their order (south, east, north, west, south): each the next one the track comes within 3 m of.
+        let order = [0, 1, 2, 3, 0];
+        let mut next = 0;
+        for t in &w.track {
+            if next < order.len() {
+                let (sx, sz) = shores[order[next]];
+                if (t.2 - sx).hypot(t.3 - sz) < 3.0 {
+                    next += 1;
+                }
+            }
+        }
+        let wet = wet_rows(&facts, &w.track);
+        if let Some(first) = wet.first() {
+            println!("  first in water: {first:?}");
+        }
+        let wet = wet.len();
+        let end = w.track.last().map(|t| (t.2, t.3));
+        let to_end = end.map_or(f64::INFINITY, |e| {
+            (e.0 - shores[0].0).hypot(e.1 - shores[0].1)
+        });
+        println!(
+            "POND from ({at}): {:?} in {:.1} s; {next} of 5 shores in turn; {wet} rows in water; ends {to_end:.2} m \
+             from the south shore at {end:?}",
+            w.done.as_ref().map(|_| "done"),
+            w.secs
+        );
+        if w.done.is_err() || next < order.len() || wet > 0 || to_end > 3.0 {
+            wrong.push(*at);
+        }
+    }
+    assert!(wrong.is_empty(), "not walked round from {wrong:?}");
 }
 
 /// A Soul walks to a bed and lies in it through the gateway, then gets up, as today's soul.game lets it (parity ledger,
@@ -3912,9 +4121,16 @@ type Step<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], &'a str);
 /// today's id, ending)` in turn on a served full Eden, from wherever the one before left it. Printed; each ending that
 /// differs from the one wanted is returned.
 fn served_steps(at: &str, tag: &str, cases: &[Step]) -> Vec<String> {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    served_steps_in(&format!("{root}/content/kinds"), at, tag, cases)
+}
+
+/// [`served_steps`], with the entries in folder `entries`.
+fn served_steps_in(entries: &str, at: &str, tag: &str, cases: &[Step]) -> Vec<String> {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
-    let (served, mut soul, dir) = serve(&facts, at, tag, im.nodes["world"].scope());
+    let (served, mut soul, dir, _) =
+        serve_entries(&facts, entries, at, tag, im.nodes["world"].scope());
     soul.0
         .set_read_timeout(Some(Duration::from_secs(300)))
         .unwrap();
@@ -3929,7 +4145,12 @@ fn served_steps(at: &str, tag: &str, cases: &[Step]) -> Vec<String> {
         } else {
             args(&a)
         };
-        let ended = match soul.act(&format!("eden:{form}"), Some(im.nodes[*today]), params) {
+        // `me`: the Soul's own body (a body's form, such as `pick_up`).
+        let target = match *today {
+            "me" => births(&dir).last().expect("its birth logged").0,
+            t => im.nodes[t],
+        };
+        let ended = match soul.act(&format!("eden:{form}"), Some(target), params) {
             Ok(_) => "done".to_owned(),
             Err(name) => name,
         };
@@ -4010,6 +4231,60 @@ fn l42_water_and_the_garden_from_outside() {
             ("e_b729d948", "turn_off", &[], "done"),
         ],
     ));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// W14 follow-up (#4090, after #5231): Eden's pie pack (today's e_c698733a, at (103.2, 23.7) m in the café) borrows
+/// `eden:pie`, whose `eat_a_slice` is a set by an amount (`slices` by -1): a Soul takes it and eats a slice, on a served
+/// full Eden. The pack has no take of its own: the body's `pick_up` takes it into a hand.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn w14_a_soul_eats_a_slice_from_edens_borrowed_pie_pack() {
+    let wrong = served_steps(
+        "96.5,25.0",
+        "w14pie",
+        &[
+            ("me", "pick_up", &[("thing", "e_c698733a")], "done"),
+            ("e_c698733a", "eat_a_slice", &[], "done"),
+        ],
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// W14 follow-up (#4090, after #5231): a planter box (today's e_3157342d, at (41.0, 27.6) m) borrows `eden:planter`,
+/// a compost heap borrows `eden:compost_bin`, and the planter's `feed` moves one `compost` from the nearest heap within
+/// 20 m of the Soul (today's e_2ea05a09, 2 m off) into the box: a transfer between two borrowed things that number the
+/// field differently (the bin's 28, the planter's 34). A Soul walks to the box, sows it, then feeds it, on a served full
+/// Eden. `feed` needs the box well watered, so it is served with the planter's water seeded full and not drying
+/// (watering needs a can in hand, and `feed` a free hand). A box further than 20 m from any heap finds none
+/// (`thing.none-selected`).
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn w14_a_soul_feeds_a_borrowed_planter_box_from_a_borrowed_compost_heap() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let wet = std::env::temp_dir().join(format!("eden-w14feed-wet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&wet);
+    copy_dir(Path::new(&format!("{root}/content/kinds")), &wet);
+    let file = wet.join("garden/planter.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let watered = text.replacen(
+        r#""value": 400000, "per_s": -15"#,
+        r#""value": 4000000, "per_s": 0"#,
+        1,
+    );
+    assert_ne!(text, watered, "the planter's water seeded");
+    std::fs::write(&file, watered).unwrap();
+    let wrong = served_steps_in(
+        wet.to_str().unwrap(),
+        "41.0,30.0",
+        "w14feed",
+        &[
+            ("e_3157342d", "walk", &[], "done"),
+            ("e_3157342d", "sow", &[], "done"),
+            ("e_3157342d", "feed", &[], "done"),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&wet);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
@@ -7071,6 +7346,162 @@ fn last_set(dir: &Path, node: Id, field: u64) -> Option<Value> {
                 {
                     out = Some(to);
                 }
+            }
+        }
+    }
+    out
+}
+
+/// First-day round 2 (0.139): a Soul on the harbour boardwalk walks to the lighthouse at the end of the breakwater,
+/// as `act <id>` sends it: to the lighthouse (today's e_edbbc6a7, its main room), its entrance's floor and its
+/// entrance. Each ends `done` on the entrance's floor. Before, each was refused `spot-none-free` at once, with
+/// nobody about: the lighthouse stood across the breakwater's end (5.4 m wide over a 5.2 m deck) with its one door
+/// on the far side, over the sea, so no walk reached any place in it; turned to face the breakwater, its door opens
+/// onto it.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn the_lighthouse_is_walked_to_from_the_boardwalk() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    let floor = im.nodes["e_edbbc6a7/floor-0"];
+    let targets = ["e_edbbc6a7", "e_edbbc6a7/floor-0", "e_edbbc6a7/entrance"];
+    let (served, first, dir) = serve(&facts, "90.0,139.0", "lighthouse", lineage);
+    drop(first);
+    let mut walked = Vec::new();
+    for (k, key) in targets.iter().enumerate() {
+        let mut soul = join(&dir, 2 + k as u64, lineage);
+        soul.0
+            .set_read_timeout(Some(Duration::from_secs(400)))
+            .unwrap();
+        let r = soul.act_within(
+            "eden:walk",
+            Some(im.nodes[*key]),
+            BTreeMap::new(),
+            300_000_000,
+        );
+        println!("from the boardwalk to {key}: {r:?}");
+        walked.push(r);
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    // The world mints each Soul's body as it joins: by id, the first Soul's, then the walkers' in order.
+    let ends: Vec<_> = last_poses(&dir).into_values().skip(1).collect();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    for ((key, r), end) in targets.iter().zip(&walked).zip(&ends) {
+        println!(
+            "  {key}: ends at {:?} on {:?}",
+            end.position, end.frame.node
+        );
+        assert!(r.is_ok(), "{key}: {r:?}");
+        assert_eq!(end.frame.node, floor, "{key}: in the lighthouse");
+    }
+    assert_eq!(ends.len(), targets.len());
+}
+
+/// First-day round 2 (0.139): from the park north of the harbour, a walk to the harbour (its district,
+/// `place-region-harbour`, as `context harbour` lists it) ends `done` in the harbour, out of the park. The district's
+/// middle is the sea between its piers, so the walk stood back 0.6 m outside its nearest edge, which the park's
+/// own area overlaps: the Soul ended in the park, by the pond. Now it walks into the nearest area the district holds
+/// that is ground (its boardwalk).
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_walk_to_the_harbour_from_the_park_ends_in_the_harbour() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let (ground, harbour, park) = (
+        im.nodes["ground"],
+        im.nodes[&facts_id(&text, "place-region-harbour")],
+        im.nodes[&facts_id(&text, "place-region-park")],
+    );
+    let (served, mut soul, dir) = serve(&facts, "20.0,118.0", "harbour", im.nodes["world"].scope());
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(400)))
+        .unwrap();
+    let r = soul.act_within("eden:walk", Some(harbour), BTreeMap::new(), 300_000_000);
+    std::thread::sleep(Duration::from_secs(1));
+    let end = end_pose(&dir);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (node, at) = end.expect("the body's end");
+    let gap = |place| replica::select::gap(&im.tree, place, ground, at).unwrap();
+    println!(
+        "to the harbour: {r:?}, ends at ({:.1}, {:.1}) m, {} µm from the harbour, {} µm from the park",
+        at.x as f64 / 1e6,
+        at.z as f64 / 1e6,
+        gap(harbour),
+        gap(park)
+    );
+    r.expect("walked to the harbour, done");
+    assert_eq!(node, ground, "on the open ground");
+    assert_eq!(gap(harbour), 0, "in the harbour");
+    assert!(gap(park) > 0, "out of the park");
+}
+
+/// First-day round 2 review (#5027): a walk to a water place that holds a bridge far along it still ends at the place's
+/// edge, not on the bridge. The west river's region and its river (`place-region-west-river`,
+/// `place-region-west-river-river`, their middles on the water) both hold the stone bridge's area (its middle on the
+/// deck), 200 m south of a Soul by the fishing hamlet at (-200, 150) m; each walk ends `done` near the edge it comes
+/// to, 6 m and 24 m west, as before the harbour's change, which walked it to the bridge.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_walk_to_the_river_ends_at_its_edge_not_on_its_bridge() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    let ground = im.nodes["ground"];
+    let bridge = im.nodes[&facts_id(&text, "place-region-west-river-stone-bridge")];
+    let names = ["place-region-west-river", "place-region-west-river-river"];
+    let (served, first, dir) = serve(&facts, "-200.0,150.0", "riverbridge", lineage);
+    let mut walked = Vec::new();
+    for (k, mut soul) in std::iter::once(first)
+        .chain((2..=names.len() as u64).map(|n| join(&dir, n, lineage)))
+        .enumerate()
+    {
+        soul.0
+            .set_read_timeout(Some(Duration::from_secs(400)))
+            .unwrap();
+        let place = im.nodes[&facts_id(&text, names[k])];
+        let r = soul.act_within("eden:walk", Some(place), BTreeMap::new(), 300_000_000);
+        walked.push((names[k], place, r));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let ends: Vec<_> = last_poses(&dir).into_values().collect();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(ends.len(), names.len());
+    for ((name, place, r), end) in walked.iter().zip(&ends) {
+        let at = end.position;
+        let gap = |p| replica::select::gap(&im.tree, p, ground, at).unwrap();
+        println!(
+            "to {name}: {r:?}, ends at ({:.1}, {:.1}) m on {:?}, {:.1} m from it, {:.1} m from the bridge",
+            at.x as f64 / 1e6,
+            at.z as f64 / 1e6,
+            end.frame.node,
+            gap(*place) as f64 / 1e6,
+            gap(bridge) as f64 / 1e6
+        );
+        assert!(r.is_ok(), "{name}: {r:?}");
+        assert_eq!(end.frame.node, ground, "{name}: on the open ground");
+        assert!(gap(*place) <= 5_000_000, "{name}: at its edge");
+        assert!(gap(bridge) >= 100_000_000, "{name}: not on the bridge");
+    }
+}
+
+/// Each body's last logged pose in the world's log in `dir`, by body id.
+fn last_poses(dir: &Path) -> BTreeMap<Id, replica::pose::Pose> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut out = BTreeMap::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        if let Some(Value::Array(rows)) = Part::read(&r).unwrap().rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                out.insert(id, pose);
             }
         }
     }
