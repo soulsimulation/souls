@@ -38,12 +38,12 @@ export function worldPose(nodes: ReadonlyMap<string, MapNode>, id: string): { p:
   return { p: [p[0] / 1e6, p[1] / 1e6, p[2] / 1e6], q };
 }
 
-function rotate(q: Q4, v: [number, number, number]): [number, number, number] {
+export function rotate(q: Q4, v: [number, number, number]): [number, number, number] {
   const [w, x, y, z] = q, [vx, vy, vz] = v;
   const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
   return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
 }
-const mul = (a: Q4, b: Q4): Q4 => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+export const mul = (a: Q4, b: Q4): Q4 => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
   a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
 /** The turn about +y of q (three's sense: x turns toward -z). */
 const yawOf = (q: Q4) => { const v = rotate(q, [1, 0, 0]); return Math.atan2(-v[2], v[0]); };

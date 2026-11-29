@@ -6,7 +6,8 @@
 // - the followed body's place now, and its future from the chunks the page already holds (the page plays about 0.6 s
 //   behind what it has received: bridge.ts PLAY_DELAY and BEHIND_US), as `[s, x, y, z]` every 0.1 s;
 // - from world-facts.ts (C05): its partners in a joint activity or a conversation, as members that count less the
-//   farther they stand; the ride that holds it and the thing it has reserved and reached, as things in use;
+//   farther they stand; the thing it has reserved and reached, as a thing in use; and the ride that holds it
+//   (rides.ts, C10): framed whole or by its cabin, with its future from its course's places, and never a wall;
 // - the space map (C06), built in its worker from the same stream;
 // - a probe of the drawn scene (WorldRenderedVisibility), which the planner asks a few times a second;
 // - the safe area (C09): the part of the canvas no panel covers, which the executor (executor.ts) composes in.
@@ -24,6 +25,7 @@ import { WorldFacts } from './world-facts.ts';
 import { safeArea } from './executor.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
+import { OwnSpace, ownHit, RidePlaces, rideSubject, type Own } from './rides.ts';
 
 type Entity = { p: readonly number[]; yaw?: number };
 /** A chunk as the page keeps it: ticks, and a take whose tracks hold `[tick from the take's start, x mm, y mm, z mm, …]`. */
@@ -77,13 +79,15 @@ export function futureOf(chunks: readonly ChunkLike[], entity: string, tick: num
 }
 
 /** What the stream has said, kept for the page's life (a remounted view finds it as it left it). */
-type Shared = { facts: WorldFacts; space: SpaceMapClient; nodeOf: Map<string, string> };
+type Shared = { facts: WorldFacts; space: SpaceMapClient; nodeOf: Map<string, string>; places: RidePlaces };
 let shared: Shared | null = null;
 function world(): Shared {
   if (shared) return shared;
-  const w: Shared = shared = { facts: new WorldFacts(), space: startSpaceMap(), nodeOf: new Map() };
+  const w: Shared = shared = { facts: new WorldFacts(), space: startSpaceMap(), nodeOf: new Map(), places: new RidePlaces() };
   takeCameraStream((m, fresh) => {
-    if (fresh) { w.facts = new WorldFacts(); w.nodeOf.clear(); }
+    if (fresh) { w.facts = new WorldFacts(); w.nodeOf.clear(); w.places.clear(); }
+    if (m.t !== 'snapshot') w.places.keep((m.p as { courses?: Record<string, number[]> }).courses);
+    if (m.t === 'pointer') return;
     const nodes = m.t === 'snapshot' ? (m.s as SnapshotRec).nodes : (m.p as PartRec).nodes;
     for (const n of nodes) if (n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0])) w.nodeOf.set(entityOf(n.id), n.id);
     if (m.t === 'snapshot') w.facts.snapshot(m.s as SnapshotRec); else w.facts.part(m.p as PartRec);
@@ -112,16 +116,24 @@ export class NewFollow {
   private preparedAt = -Infinity; private preparedRoots = -1;
   private t = 0;
   private live = false;
+  /** The space map without the ride the subject is on, and that ride's bounds this frame (rides.ts). */
+  private readonly space: OwnSpace;
+  private own: Own[] = [];
   private id = '';
   /** The planner's own time: ms in all, frames, and the worst frame. */
   private spent = 0; private frames = 0; private worst = 0;
 
   constructor() {
-    this.planner = new FollowPlanner(this.world.space.map, (ax, ay, az, bx, by, bz) => {
+    this.space = new OwnSpace(this.world.space.map);
+    this.planner = new FollowPlanner(this.space, (ax, ay, az, bx, by, bz) => {
       try {
         // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
         if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; }
-        return this.visibility.reach([ax, ay, az], [bx, by, bz]) === Infinity;
+        const d = this.visibility.reach([ax, ay, az], [bx, by, bz]);
+        if (d === Infinity || !this.own.length) return d === Infinity;
+        // the first thing met is the ride itself: its own meshes never block (the line ends inside its bounds)
+        const u = d / (Math.hypot(bx - ax, by - ay, bz - az) || 1);
+        return ownHit(this.own, ax + (bx - ax) * u, ay + (by - ay) * u, az + (bz - az) * u);
       } catch { return true; }
     });
     (window as unknown as { __soulsNewFollow?: unknown }).__soulsNewFollow = this;
@@ -137,7 +149,8 @@ export class NewFollow {
     const lead: MemberIn = { id: f.id, p: [me.p[0], me.p[1], me.p[2]], facing: me.yaw ?? null, future: futureOf(f.chunks, f.id, f.tick, f.dt) };
     const members: MemberIn[] = [lead], things: ThingIn[] = [];
     const w = this.world, node = nodeFor(w, f.id), facts = node ? w.facts.of(node) : null;
-    let kind: SubjectIn['kind'] = 'soul';
+    let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'];
+    this.own = [];
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
         const id = entityFor(f.entities, other), e = id ? f.entities[id] : null;
@@ -146,14 +159,17 @@ export class NewFollow {
         if (weight > 0) members.push({ id, p: [e.p[0], e.p[1], e.p[2]], weight, future: futureOf(f.chunks, id, f.tick, f.dt) });
       }
       const fu = lead.future!, n = fu.length, still = n < 4 || Math.hypot(fu[n - 3] - lead.p[0], fu[n - 1] - lead.p[2]) < 0.2;
-      const box = facts.ride?.box ?? (still ? facts.reserved?.box : null) ?? null;
-      if (box) {
-        const moving = !!facts.ride?.moving;
-        things.push({ id: facts.ride?.id ?? facts.reserved!.id, p: lead.p, radius: Math.min(moving ? 8 : 1.5, Math.hypot(box.hx, box.hz) / 1000), height: Math.max(0.5, (box.y1 - box.y0) / 1000) });
-        if (moving) kind = 'ride';
+      if (facts.ride?.moving) {
+        // a ride (C10): known from the tree; world time is the shown tick's
+        const r = rideSubject(facts.ride, w.places.held, f.tick * f.dt * 1e6, lead.p);
+        kind = 'ride'; carrier = r.carrier; this.own = r.own; things.push(...(r.things ?? []));
+      } else {
+        const box = facts.ride?.box ?? (still ? facts.reserved?.box : null) ?? null;
+        if (box) things.push({ id: facts.ride?.id ?? facts.reserved!.id, p: lead.p, radius: Math.min(1.5, Math.hypot(box.hx, box.hz) / 1000), height: Math.max(0.5, (box.y1 - box.y0) / 1000) });
       }
     }
-    return { kind, members, things };
+    this.space.own = this.own;
+    return { kind, members, things, ...(carrier ? { carrier } : {}) };
   }
 
   /** For a check or a proof: the running shot, what changed it so far, and what the world says of the followed body. */
