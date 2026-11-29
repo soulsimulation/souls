@@ -191,3 +191,25 @@ test('P5e D2: the pointing head turns toward the target with the arm, the chest 
     }finally{r.clear();}
   }}finally{setHumanGround(null);}
 });
+
+test('P5d: the world\'s right hand is the rig\'s right arm: facing +x, a right-hand point raises the +z arm',async()=>{
+  assert.equal((projection({limbs:['souls:hand-right','souls:eyes']}).at(1.2).state.pointAim as {hand?:string}|null)?.hand,'right','souls:hand-right reaches the page as the right hand');
+  setHumanGround(()=>0);
+  try {for(const name of ['casual','woman'] as const){const source=await template(name);for(const hand of ['right','left'] as const){
+    const v=new HumanViews();v.setTemplates([source]);
+    try {
+      // facing +x (yaw 0), so its right is +z; the target is ahead and to that hand's side, at shoulder height
+      v.setFrame([{id:E,p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:'idle',pointAim:{target:'t',at:[1,hand==='right'?2:-2,1.2],hand,start:0,ends:[300_000,1_800_000]},pointAimTime:1_000_000}],1);v.render(1);
+      const view=(v as unknown as {views:Map<string,{rig:{holder:THREE.Object3D};arms:{upper:THREE.Object3D;hand:THREE.Object3D}[]}>}).views.get(E)!;
+      view.rig.holder.updateMatrixWorld(true);
+      const toes=Math.max(...v.meshPoints(E,1).filter(x=>x.part==='foot').map(x=>x.p[0]));
+      assert(toes>.25,`${name}: the drawn body faces +x (toes reach x ${toes.toFixed(3)})`);
+      const arms=view.arms.map(a=>({name:a.upper.name,shoulder:a.upper.getWorldPosition(new THREE.Vector3()),wrist:a.hand.getWorldPosition(new THREE.Vector3())}));
+      const raised=arms.reduce((a,b)=>b.wrist.y>a.wrist.y?b:a),hanging=arms.find(a=>a!==raised)!;
+      assert.equal(Math.sign(raised.shoulder.z),hand==='right'?1:-1,`${name} ${hand}: the raised arm (${raised.name}) is on the body's ${hand}, z ${raised.shoulder.z.toFixed(3)}`);
+      assert.match(raised.name,hand==='right'?/R$/:/L$/,`${name} ${hand}: and it is the rig's own ${hand} arm bone`);
+      assert(raised.wrist.y>1.1&&hanging.wrist.y<.95,`${name} ${hand}: one arm points (${raised.wrist.y.toFixed(2)} m), the other hangs (${hanging.wrist.y.toFixed(2)} m)`);
+      assert.equal(v.bones(E)[E].arms.find(a=>a.target)!.side,hand,'the diagnostics name the arm the same way');
+    }finally{v.clear();}
+  }}}finally{setHumanGround(null);}
+});
