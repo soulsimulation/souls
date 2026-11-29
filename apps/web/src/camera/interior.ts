@@ -423,7 +423,9 @@ export class Interior {
     this.outSince = null;
     if (this.held && want === this.room && !this.used) return this.held;
     if (this.held && want === this.room) {
-      const e = this.held.anchor!, flat = Math.hypot(e[0] - c[0], e[2] - c[2]), feet: Vec3 = [c[0], c[1], c[2]];
+      // how far the Soul is: across the floor, or from a high view to its head (a Soul that stands up under it is near)
+      const e = this.held.anchor!, off = (q: Vec3) => this.kind === 'high' ? Math.hypot(q[0] - c[0], q[1] - c[1] - 1.5, q[2] - c[2]) : Math.hypot(q[0] - c[0], q[2] - c[2]);
+      const flat = off(e), feet: Vec3 = [c[0], c[1], c[2]];
       // settled: once, a close steady view from the face side (when the limiter has a cut)
       const g = this.goal, uses = !!g && Math.hypot(g[0] - c[0], g[2] - c[2]) < I.uses;
       if (!s.moving && !this.settled && now === want && this.stillSince !== null && t - this.stillSince >= (uses ? I.settle : I.idle) && spaced && t - this.at >= I.gap) {
@@ -440,7 +442,7 @@ export class Interior {
         // a hall hands over to the ordinary shots
         if (this.plans.of(want)?.size === 'hall') { this.released = want; this.set(null); return null; }
         const again = this.pick(want, feet, null, s.moving ? null : s.front);
-        if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > 1 && (flat >= I.near || Math.hypot(again.shot.anchor![0] - c[0], again.shot.anchor![2] - c[2]) >= flat + I.step)) { this.set(again); this.at = t; this.settled = false; }
+        if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > 1 && (flat >= I.near || off(again.shot.anchor!) >= flat + I.step)) { this.set(again); this.at = t; this.settled = false; }
       }
       return this.held;
     }
