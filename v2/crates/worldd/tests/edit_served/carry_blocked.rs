@@ -52,7 +52,9 @@ fn carry_blocked_names_what_blocks_and_its_next_runs() {
     assert!(
         end.detail.contains(&format!("the load met {stand}"))
             && end.detail.contains("set down at ")
-            && end.detail.contains(&format!("next: part take {crew} {fa}, then carry to {crew} ")),
+            && end.detail.contains(&format!(
+                "next: part take {crew} {fa}, then carry to {crew} "
+            )),
         "names the stand, the set-down and the next step: {}",
         end.detail
     );
@@ -74,10 +76,18 @@ fn carry_blocked_names_what_blocks_and_its_next_runs() {
     let got = c.hands[0].act("part:take", crew_id, BTreeMap::from([(1, c.fa.to_value())]));
     println!("taken again: {got:?}");
     assert_eq!(got.kind, 1, "taken again: {got:?}");
-    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "frame A rides its crew");
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(c.crew),
+        "frame A rides its crew"
+    );
     still(&c.w, c.w.souls[1]);
     let (end, _) = c.led(to, span);
     println!("carried to {to:?}: {end:?}");
     assert_eq!(end.kind, 1, "carried to the point named: {end:?}");
-    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "the crew holds frame A");
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(c.crew),
+        "the crew holds frame A"
+    );
 }

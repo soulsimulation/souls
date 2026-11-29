@@ -1760,8 +1760,9 @@ impl Engine {
                         self.held.entry(activity).or_default().push(a.clone());
                         return Ok(());
                     }
-                    let in_hands = crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
-                        == Some(part);
+                    let in_hands =
+                        crate::assembly::in_slot(&tree, activity, sim::activity::carry::SLOT)
+                            == Some(part);
                     // #5533: the part still in the crew's slot with no carry has come to rest this tick, its move to
                     // the ground not yet in the tree the act reads: run again next tick.
                     if in_hands && !self.carries.contains_key(&activity) {
@@ -2747,15 +2748,22 @@ impl Engine {
                     (Some(w), Some(g)) => blocked_by(tr, g, &carry, w, lead.as_ref()),
                     _ => (None, Vec::new()),
                 };
-                let more = thing.map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
-                match self.broke_off_with(&mut carry, tr, now, None, "souls:carry-blocked", None, more) {
+                let more =
+                    thing.map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
+                match self.broke_off_with(
+                    &mut carry,
+                    tr,
+                    now,
+                    None,
+                    "souls:carry-blocked",
+                    None,
+                    more,
+                ) {
                     // A crew's part set down is no longer its own (0.135 A2).
                     Ok(()) => {
                         let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
-                        self.broke_said.insert(
-                            a,
-                            blocked_words(&carry, thing, &said, rest, &aside),
-                        );
+                        self.broke_said
+                            .insert(a, blocked_words(&carry, thing, &said, rest, &aside));
                         if carry.lowering() {
                             self.carries.insert(a, carry);
                         }
@@ -5639,7 +5647,10 @@ fn blocked_by(
         tree.children(gh)?.iter().find_map(|h| {
             let id = tree.node(*h)?.id();
             let solids = sim::ground::scene::solids_under(tree, *h, gh).ok()?;
-            let heights = solids.iter().map(|s| [s.y0 - floor, s.y1 - floor]).collect();
+            let heights = solids
+                .iter()
+                .map(|s| [s.y0 - floor, s.y1 - floor])
+                .collect();
             let g = Fixed::with_heights(solids.iter().map(|s| s.ring).collect(), heights);
             (id != carry.activity && way(&g, &carry.load, from, to, &but).is_err()).then_some(id)
         })
@@ -5740,8 +5751,13 @@ fn blocked_words(
     );
     let again = format!("part take {} {}", show(carry.activity), show(carry.board));
     let then = match aside {
-        [] => " (no point a metre or two aside is clear of it: take it, then carry it another way)".to_owned(),
-        _ => format!(", then carry to {} {}, then on", show(carry.activity), points(aside)),
+        [] => " (no point a metre or two aside is clear of it: take it, then carry it another way)"
+            .to_owned(),
+        _ => format!(
+            ", then carry to {} {}, then on",
+            show(carry.activity),
+            points(aside)
+        ),
     };
     format!(
         "{what}; set down at {},{} m; next: {again}{then}",
