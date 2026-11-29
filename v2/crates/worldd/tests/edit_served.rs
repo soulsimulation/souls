@@ -3804,6 +3804,29 @@ struct Hand {
     soul: Id,
     lineage: Scope,
     sequence: u64,
+    /// The crew this Soul last acted in ([`crew_mark`]).
+    crew: Option<Id>,
+}
+
+/// #5373: a test Soul's walk names the crew it last acted in (walk parameter 4), as the client's `carry to` does, so a
+/// loaded carrier's walk walks its crew; its leave forgets it.
+fn crew_mark(crew: &mut Option<Id>, verb: &str, target: Option<Id>, p: &mut BTreeMap<u64, Value>) {
+    match (verb, target) {
+        ("activity:leave", _) => *crew = None,
+        (v, Some(t))
+            if v.starts_with("carry:")
+                || v.starts_with("part:")
+                || matches!(v, "activity:accept" | "activity:join" | "activity:start") =>
+        {
+            *crew = Some(t)
+        }
+        (v, _) if v.ends_with(":walk") => {
+            if let Some(c) = *crew {
+                p.entry(4).or_insert(c.to_value());
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Hand {
@@ -3815,6 +3838,7 @@ impl Hand {
             soul,
             lineage: w.root.scope(),
             sequence: 0,
+            crew: None,
         }
     }
 
@@ -3822,7 +3846,8 @@ impl Hand {
         self.send_to(verb, Some(target), parameters);
     }
 
-    fn send_to(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+    fn send_to(&mut self, verb: &str, target: Option<Id>, mut parameters: BTreeMap<u64, Value>) {
+        crew_mark(&mut self.crew, verb, target, &mut parameters);
         self.sequence += 1;
         let i = Intent {
             actor: Actor::Soul(self.soul),
@@ -4868,6 +4893,8 @@ struct GwSoul {
     soul: Id,
     lineage: Scope,
     sequence: u64,
+    /// The crew this Soul last acted in ([`crew_mark`]).
+    crew: Option<Id>,
 }
 
 impl GwSoul {
@@ -4877,10 +4904,12 @@ impl GwSoul {
             soul,
             lineage: w.root.scope(),
             sequence: 0,
+            crew: None,
         }
     }
 
-    async fn send(&mut self, verb: &str, target: Id, parameters: BTreeMap<u64, Value>) {
+    async fn send(&mut self, verb: &str, target: Id, mut parameters: BTreeMap<u64, Value>) {
+        crew_mark(&mut self.crew, verb, Some(target), &mut parameters);
         self.sequence += 1;
         let i = Intent {
             actor: Actor::Soul(self.soul),

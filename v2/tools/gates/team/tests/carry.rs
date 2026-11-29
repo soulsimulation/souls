@@ -522,6 +522,9 @@ struct Soul {
     ws: Ws,
     id: Id,
     sequence: u64,
+    /// The crew this Soul last acted in (#5373): each of its walks names it (walk parameter 4), as the client's
+    /// `carry to` does, so a loaded carrier's walk walks its crew. Its leave forgets it.
+    crew: Option<Id>,
 }
 
 impl Soul {
@@ -545,10 +548,27 @@ impl Soul {
             ws,
             id,
             sequence: 0,
+            crew: None,
         }
     }
 
-    async fn send(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+    async fn send(&mut self, verb: &str, target: Option<Id>, mut parameters: BTreeMap<u64, Value>) {
+        match (verb, target) {
+            ("activity:leave", _) => self.crew = None,
+            (v, Some(t))
+                if v.starts_with("carry:")
+                    || v.starts_with("part:")
+                    || matches!(v, "activity:accept" | "activity:join" | "activity:start") =>
+            {
+                self.crew = Some(t)
+            }
+            (v, _) if v.ends_with(":walk") => {
+                if let Some(c) = self.crew {
+                    parameters.entry(4).or_insert(c.to_value());
+                }
+            }
+            _ => {}
+        }
         self.sequence += 1;
         let i = Intent {
             actor: Actor::Soul(self.id),

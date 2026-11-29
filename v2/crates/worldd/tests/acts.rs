@@ -1201,6 +1201,114 @@ fn a4_two_souls_carry_a_plank_together_through_the_gateway() {
     run.stop();
 }
 
+/// The world's words named `event` in `run`'s log so far: each one's fields.
+fn said(run: &Run, event: &str) -> Vec<BTreeMap<u64, Value>> {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    recover(&log)
+        .unwrap()
+        .records
+        .iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(rec).unwrap().effects)
+        .flat_map(|e| e.events.unwrap_or_default())
+        .filter(|ev| ev.name.as_str() == event)
+        .map(|ev| ev.fields)
+        .collect()
+}
+
+/// #5373 (T3 of #5269) through the gateway: bound while loaded. With the plank lifted, a carrier's walk that does not
+/// name its crew and an act that is not the crew's (a proposal) are refused `in-a-crew`, try `leave` (T3.2); the
+/// back's walk that names the crew walks the whole crew, its front kept in its place, and the front's walk sent as it
+/// goes is already done (T3.3, T3.4); the same lift asked again, and a second set-down, are already done (T3.4); a
+/// loaded carrier's leave is taken, its load set down (T3.5).
+#[test]
+fn t3_a_loaded_carrier_walks_only_with_its_crew_and_a_step_asked_twice_is_already_done() {
+    let (run, mut a, mut b) = serve("t3-bound");
+    let g = ground();
+    let proposed = a
+        .act(
+            "activity:propose",
+            Some(g),
+            p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+        )
+        .expect("proposed");
+    let carry = run.created(&proposed, CARRY);
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    a.act("activity:join", Some(carry), role("test:front"))
+        .expect("the front joins");
+    b.act("activity:join", Some(carry), role("test:back"))
+        .expect("the back joins");
+    a.act("activity:start", Some(carry), BTreeMap::new())
+        .expect("started");
+    let lift = p(&[(1, plank().to_value())]);
+    a.act("carry:lift", Some(carry), lift.clone())
+        .expect("lifted");
+    b.act("carry:lift", Some(carry), lift.clone())
+        .expect("the same lift again: already done");
+    let v = |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let east = |at: Vec3, crew: Option<Id>| {
+        let mut m = BTreeMap::from([(1, Value::Array(vec![v(at.x + 3_000_000), v(0), v(at.z)]))]);
+        if let Some(c) = crew {
+            m.insert(4, c.to_value());
+        }
+        m
+    };
+    // T3.2: a walk that does not name the crew, and another activity's act, are refused by name with the way out.
+    let bare = a.act("eden:walk", Some(g), east(at1(), None));
+    assert!(bare.as_ref().is_err_and(|r| r.contains("in-a-crew")), "{bare:?}");
+    let why = a.detail().unwrap_or_default();
+    println!("T3 a bare walk: {bare:?}: {why}");
+    assert!(why.contains("try: activity:leave"), "{why}");
+    let other = b.act(
+        "activity:propose",
+        Some(g),
+        p(&[(1, Value::Text(name(&fullname(PAIR))))]),
+    );
+    assert!(other.as_ref().is_err_and(|r| r.contains("in-a-crew")), "{other:?}");
+    // T3.3: the back's walk that names the crew walks it; the front's, sent as it goes, is already done.
+    b.send("eden:walk", Some(g), east(at2(), Some(carry)));
+    a.send("eden:walk", Some(g), east(at1(), Some(carry)));
+    let (wb, wa) = (b.answer(), a.answer());
+    println!("T3 walks: back {wb:?}, front {wa:?}");
+    wb.expect("the back walks the crew");
+    wa.expect("the front's: already done");
+    a.act("carry:set-down", Some(carry), BTreeMap::new())
+        .expect("set down");
+    b.act("carry:set-down", Some(carry), BTreeMap::new())
+        .expect("a second set-down: already done");
+    let r = run.replay();
+    let t = r.tree();
+    let at = t.node(t.handle(plank()).unwrap()).unwrap().place().unwrap().position;
+    let mid = (at1().x + at2().x) / 2 + 3_000_000;
+    println!("T3 plank set down at {at:?}");
+    assert!(
+        (at.x - mid).abs() < 300_000,
+        "carried 3 m by the back's walk, its front kept beside it: x {} near {mid}",
+        at.x
+    );
+    let steps: Vec<String> = said(&run, "souls:already-done")
+        .iter()
+        .filter_map(|f| match f.get(&3) {
+            Some(Value::Text(t)) => Some(t.as_str().to_owned()),
+            _ => None,
+        })
+        .collect();
+    println!("T3 already done: {steps:?}");
+    assert_eq!(steps, ["carry:lift", "carry:walk", "carry:set-down"]);
+    // T3.5: lifted again, a carrier's leave is taken and the load set down where it is.
+    a.act("carry:lift", Some(carry), lift).expect("lifted again");
+    b.act("activity:leave", Some(carry), BTreeMap::new())
+        .expect("a loaded carrier's leave is taken");
+    a.act("activity:leave", Some(carry), BTreeMap::new())
+        .expect("left");
+    let downs = said(&run, "souls:carry-set-down");
+    assert!(
+        downs.iter().any(|f| f.get(&3) == Some(&Value::Text(name("souls:partner-left")))),
+        "set down as its partner left: {downs:?}"
+    );
+    run.stop();
+}
+
 /// C25 (#3496) A1, A3: through the gateway, a form with no steps (the rack's `stock`, which makes a plank in its slot)
 /// applies its effect at once: one act, one receipt, the plank in the rack's slot in the log replayed. The vessel's `rest_by` settles the
 /// body on the ground, pauses and rises: done. Its `discard` (`use_held`, then a removal) is refused `not-held` while
