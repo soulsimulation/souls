@@ -7028,6 +7028,17 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
             f.counter()
         );
         assert_eq!(got.kind, 1, "frame out");
+        // #5373: bound while loaded, its carriers cannot step from its posts (where they held it in the bay) to its
+        // edges with it in their hands: they set it down, walk to its edges and take it up again.
+        let got = souls[a].act("carry:set-down", hold, BTreeMap::new()).await;
+        assert_eq!(
+            got.kind, 1,
+            "frame set down to hold it by its edges: {got:?}"
+        );
+        let (e0, e1) = frame_ends_of(&w, f);
+        both(&w, &mut souls, g, (a, b), e0, e1, "to the frame's edges").await;
+        let got = souls[a].act("part:take", hold, part(f)).await;
+        assert_eq!(got.kind, 1, "frame taken up by its edges: {got:?}");
         let to = slot_of(stand, stand_slot);
         let (f0, f1) = frame_ends(to);
         both(&w, &mut souls, g, (a, b), f0, f1, "the frame to the stand").await;
