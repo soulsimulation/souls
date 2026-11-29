@@ -7548,7 +7548,7 @@ mod s10c_lockstep {
         }
 
         /// [`Self::walk`] by a carrier of `crew` while its load is lifted: the walk names the crew (#5373, walk
-        /// parameter `crate::engine::CREW_WALK`), as the client's `carry to` does.
+        /// parameter `worldd::engine::CREW_WALK`), as the client's `carry to` does.
         fn walk_in(&mut self, soul: Id, at: Vec3, crew: Id) -> Receiver<Vec<u8>> {
             let g = self.built.ground;
             self.soul(
@@ -7557,7 +7557,7 @@ mod s10c_lockstep {
                 Some(g),
                 BTreeMap::from([
                     (1, Value::Array(vec![int(at.x), int(0), int(at.z)])),
-                    (crate::engine::CREW_WALK, crew.to_value()),
+                    (worldd::engine::CREW_WALK, crew.to_value()),
                 ]),
             )
         }
