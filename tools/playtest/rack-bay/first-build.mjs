@@ -25,11 +25,10 @@ import { pairCreator } from './rack-bay.mjs';
 export const TEMPLATE = 'worlds/templates/empty/genesis.json';
 export const FACTS = 'worlds/templates/empty/facts.json';
 export const PLAN = 'content/kinds/construction/deck_row_2.json';
-/** The row's middle on the plain, metres (the entry point is 0,0). At z 10, the third frame's top raise station (z 16.6)
- *  was refused walk.no-ground-there on the empty plain (run 10; the nearest point 0.7 m short, out of the lifter's reach),
- *  so the row stands nearer the entry, but with frame 1 laid clear of it (run 11: the first-born Soul, which cannot walk,
- *  stands at the entry, and a frame laid over it is refused edit.would-bury). */
-export const ROW = [0, 8];
+/** The row's middle on the plain, metres (the entry point is 0,0). Runs 10 to 12 placed it: at z 10, frame 3's top raise
+ *  station (z 16.6) was refused walk.no-ground-there, its nearest point 0.7 m short and out of the lifter's reach; nearer
+ *  the entry, frame 1 lies by it, where the first-born Soul (which cannot walk) stands and blocks the way round its top. */
+export const ROW = [4, 8.5];
 /** Each place of the plan: its kind and its point, metres from the row's middle [x, z], read from the plan's entry. */
 export function places(entry = JSON.parse(readFileSync(join(REPO_ROOT, PLAN), 'utf8'))) {
   return Object.fromEntries(Object.entries(entry.slots).map(([name, s]) => [name, { kind: s.kinds[0], at: [s.at_mm[0] / 1000, s.at_mm[2] / 1000] }]));
@@ -62,7 +61,7 @@ const BEAM_FROM = '0.76';
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
 /** The wide camera (both bays, the piles and the crews, from the south-east) and the closer one on bay 1 from the
  *  north-east, the stair beyond it, for stills; the old page's eye and at, metres. */
-export const CAMERAS = { wide: ['10.5,5.5,16', '0,1.3,8'], close: ['6,3.6,3.5', '-0.5,1.4,7'] };
+export const CAMERAS = { wide: ['14.5,5.5,16.5', '4,1.3,8.5'], close: ['10,3.6,4', '3.5,1.4,7.5'] };
 /** E305.2: what the driver had to know from outside `look`, `next` and `try` (each answer's own words). */
 export const OUTSIDE = [
   'where the creator lays each part (beams 2.4 and 3 m outside the row level with their places, 2x4s 4.7 m east, the flight 0.8 m west and 2.4 m south of its place): the plan names places, not piles',
@@ -120,6 +119,7 @@ function driver(seats, out, log) {
 
 /** The build, E302's order on the two-bay row. `mark(name)` names a moment (a still on the film). */
 export async function build({ step, all }, bodies, ids, { creator, ground, mark = async () => {}, seats, out, log = () => {} }) {
+
   const crew = async (a, b) => { const { crew: c } = await step(a, 'carry', 'offer', bodies[b]); await step(b, 'carry', 'accept', c); return c; };
   const row = ids['deck row'];
   const god = async (what, ops) => {
@@ -167,14 +167,23 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
   await mark('bay-1-stands-unheld');
   // Frame 3 by Cy and Di, the others clear; bay 2's beams while it is held; its crew lets go.
   await walks(['ada', [-5, -6]], ['bo', [-5, -4.8]], ['ed', [3.6, -1]], ['fy', [3.6, -2.2]]);
-  const letLast = await raise('frame_3', 1, 'cy', 'di');
-  await beams(2);
-  await sleep(3000);
-  await letLast();
-  await mark('frames-and-beams-stand-unheld');
+  // Bay 2: should its frame or a beam be refused, the build goes on with bay 1's deck (the refusal is in the record).
+  let bays = [1, 2];
+  try {
+    const letLast = await raise('frame_3', 1, 'cy', 'di');
+    await beams(2);
+    await sleep(3000);
+    await letLast();
+    await mark('frames-and-beams-stand-unheld');
+  } catch (e) {
+    out.bay2 = { failed: e.message, answer: e.answer ?? null }; bays = [1];
+    log(`bay 2 stopped: ${e.message}; the build goes on with bay 1`);
+    for (const who of SIX) await seats[who].cli('carry', 'list').then(async (l) => { for (const c of l.crews ?? []) await seats[who].cli('carry', 'leave', c.id ?? c.crew ?? c); }).catch(() => {});
+  }
+  const ofBays = (names) => names.filter((n) => bays.some((b) => new RegExp(`_${b}_`).test(n)));
   // The others stand off west; Cy and Di feed each 2x4 over the near beam from the east.
   await walks(['ada', [-5, -6]], ['bo', [-5, -4.8]], ['ed', [-6.2, -6]], ['fy', [-6.2, -4.8]]);
-  for (const name of named('mars:two_by_four')) {
+  for (const name of ofBays(named('mars:two_by_four'))) {
     const j = ids[title(name)];
     await all(['cy', 'carry', 'grip', j, 'front'], ['di', 'carry', 'grip', j, 'back']);
     const c = await crew('cy', 'di');
@@ -192,8 +201,8 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
   }
   await walks(['cy', [3.5, 4.5]], ['di', [3.5, 5.7]]);
   // The creator places the four sheets lying under their places; Ada and Bo put each in.
-  await god('the sheets laid under their places', sheetsBatch(ground));
-  for (const name of named('mars:plywood_sheet')) {
+  await god('the sheets laid under their places', sheetsBatch(ground).filter((o) => bays.some((b) => o.title.startsWith(`sheet ${b} `))));
+  for (const name of ofBays(named('mars:plywood_sheet'))) {
     const s = ids[title(name)] = await idOf(seats.ada, title(name));
     await all(['ada', 'carry', 'grip', s, 'back'], ['bo', 'carry', 'grip', s, 'front']);
     const c = await crew('ada', 'bo');
