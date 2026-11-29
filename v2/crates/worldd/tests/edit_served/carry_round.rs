@@ -343,8 +343,8 @@ fn led_heading(c: &mut StandCrew, to: Vec3, h: [i64; 2]) -> (Got, (usize, Vec3, 
     (socket_end(&mut c.hands[0].s), mark)
 }
 
-/// The coordinator's case from the strangers' runs (#5576): a second beam carried into a bay whose frames stand, its
-/// first beam (`beam_high_l`) seated. The beam lies north of the bay, along it, a little west of its east posts' line;
+/// The coordinator's case from the strangers' runs (#5576): a beam carried into a bay whose frames stand, its other
+/// three beams seated (a creator's batch: frames with one beam alone would hang). The beam lies north of the bay, along it, a little west of its east posts' line;
 /// its crew is walked to `beam_high_r`'s mouth (450 mm east of the slot's line, the beam along it), as the client sends
 /// it, so its straight way passes the bay's north-east post. Whatever the world refuses on the way (held up, or the load
 /// set down `souls:carry-blocked` before the post), the crew takes the first point it names (taking the beam again
@@ -360,6 +360,8 @@ fn a_second_beam_carried_into_a_bay_whose_frames_stand_gets_to_its_mouth() {
         let ops = [
             ("mars:rack_upright", "upright_a"),
             ("mars:rack_upright", "upright_b"),
+            ("mars:rack_beam", "beam_low_l"),
+            ("mars:rack_beam", "beam_low_r"),
             ("mars:rack_beam", "beam_high_l"),
         ]
         .iter()
@@ -367,7 +369,7 @@ fn a_second_beam_carried_into_a_bay_whose_frames_stand_gets_to_its_mouth() {
         .map(|(k, (kind, s))| place(k as u64 + 1, y.w, y.rules, kind, Ok((bay, y.slots[*s]))))
         .collect();
         let names = edit(ops);
-        seated.extend((1..=3).map(|k| names[&k]));
+        seated.extend((1..=5).map(|k| names[&k]));
         // The loose beam, along z, north of the bay.
         let (x, z) = (53_600_000, -19_500_000);
         let beam = edit(vec![place(1, y.w, y.rules, "mars:rack_beam", Err((x, z)))])[&1];
@@ -406,7 +408,9 @@ fn a_second_beam_carried_into_a_bay_whose_frames_stand_gets_to_its_mouth() {
             ));
         }
     }
-    parts.push(part_box(&c.w, seated[2], [51, 102, 2743]));
+    for b in &seated[2..] {
+        parts.push(part_box(&c.w, *b, [51, 102, 2743]));
+    }
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     // The mouth: on the slot's axis 450 mm east of its line, the beam along z, its front south.
