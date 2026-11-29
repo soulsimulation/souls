@@ -248,7 +248,11 @@ async function main() {
     }
     const ids = {};
     for (const t of ['deck row', ...[...named('mars:deck_beam'), ...named('mars:two_by_four'), 'stair'].map(title)]) ids[t] = await idOf(seats.ada, t);
-    out.ids = ids; out.bodies = bodies; save();
+    out.ids = ids; out.bodies = bodies;
+    // where each Soul was born, as its own look says (a walk from an unstandable birth is refused spot-none-free)
+    out.born = {};
+    for (const l of SIX) { const a = await seats[l].cli('look'); out.born[l] = JSON.stringify(a.me ?? a.you ?? a.body ?? a.room ?? a).slice(0, 600); }
+    save();
     let mark = async (name) => { out.marks.push({ name, at: Date.now() }); save(); };
     if (argv.includes('--film')) {
       const { resolvePlaywright, browsersPath, launchArgs } = await import('../lib/platform.mjs');
