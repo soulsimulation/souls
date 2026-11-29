@@ -94,13 +94,13 @@ const bakeOf = (e: Entity) => m.bake(defOf(e), e.params ?? {}, e.seed ?? 0, e.sh
 // thing's own slot `n`. Its entry: its map row's (a backup's, or the template's `--map`), else its kind's own name as
 // the loader keys entries (`core:<name>` and `eden:eden_<name>` as `eden:<name>`, import-eden's `kind_name`).
 const slotEntries = entriesIn('content/kinds'), numbered = new Map<string, Map<string, number>>();
+const entryNameOf = (e: Entity) => {
+  const d = defOf(e), own = (kindOf(d.ref) ?? kindName(d.name)).replace(/^core:/, 'eden:').replace(/^eden:eden_(?=.)/, 'eden:');
+  return (live?.thing(e, d) as { entry?: string } | undefined)?.entry ?? entryOf?.(d.ref) ?? own;
+};
 const slotNumbersOf = (e: Entity) => {
   let n = numbered.get(e.id);
-  if (!n) {
-    const d = defOf(e), own = (kindOf(d.ref) ?? kindName(d.name)).replace(/^core:/, 'eden:').replace(/^eden:eden_(?=.)/, 'eden:');
-    const named = (live?.thing(e, d) as { entry?: string } | undefined)?.entry ?? entryOf?.(d.ref) ?? own;
-    numbered.set(e.id, (n = slotNumbers(m.slotsOf(e), slotEntries.get(named)?.entry)));
-  }
+  if (!n) numbered.set(e.id, (n = slotNumbers(m.slotsOf(e), slotEntries.get(entryNameOf(e))?.entry)));
   return n;
 };
 
@@ -176,10 +176,13 @@ for (const e of m.entities.values()) {
     rec.door = { open: v !== false };
     doorThings.push({ id: e.id, x: wp.x, y: wp.y, z: wp.z });
   }
-  // #4784: its state as today's page draws it (the entity's, over its def's defaults; bools and whole numbers), which
-  // the import gives to its entry's fields of that meaning, so a lamp on today starts on and a burning fire lit
+  // #4784: its state as today's page draws it (the entity's, over its def's defaults; bools and whole numbers, and a
+  // value of a field its entry declares an enum and lists, P4b), which the import gives to its entry's fields of that
+  // meaning, so a lamp on today starts on, a burning fire lit and a game on its turn
+  const enums = (slotEntries.get(entryNameOf(e))?.entry as { state?: Record<string, { type?: string; values?: unknown[] }> } | undefined)?.state ?? {};
+  const listed = (k: string, v: string) => enums[k]?.type === 'enum' && (enums[k]?.values ?? []).includes(v);
   const captured = Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.entries((d.state ?? {}) as Record<string, { default?: unknown }>).map(([k, f]) => [k, f?.default])), ...(e.state ?? {}) })
-    .filter(([, v]) => typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v))));
+    .filter(([k, v]) => typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v)) || (typeof v === 'string' && listed(k, v))));
   if (Object.keys(captured).length) rec.state = captured;
   if (e.shape) rec.shape = { ...(e.shape.path ? { path: e.shape.path.map(pt) } : {}), ...(e.shape.area ? { area: e.shape.area.map(pt) } : {}), ...(e.shape.width !== undefined ? { width: mm(e.shape.width) } : {}) };
   const geo = isWorldShape ? ((v: number) => mm(v)) : S, G = isWorldShape ? pt : P;
