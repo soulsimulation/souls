@@ -474,7 +474,7 @@ fn serve_at(
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
@@ -1056,7 +1056,7 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let store = Mem::with(Vec::new());

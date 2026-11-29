@@ -87,7 +87,7 @@ fn main() {
         }
         "refuse" => {
             let rules = Rules {
-                kinds: Value::Obj(Vec::new()),
+                kinds: Value::Obj(Vec::new()).into(),
                 moves: toggles::rules().moves,
             };
             let world = FileStore::open(&dir.join("log")).and_then(|store| {

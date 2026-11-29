@@ -3597,7 +3597,7 @@ async fn b20_a_running_world_refuses_a_part_left_hanging() {
     println!("{joined}");
     assert_eq!(
         joined,
-        "joined parts: bays [mars:deck_bay, mars:rack_bay], standing [mars:rack_upright, mars:rack_upright_12ft], \
+        "joined parts: bays [mars:deck_bay, mars:deck_row_2, mars:deck_row_3, mars:rack_bay], standing [mars:rack_upright, mars:rack_upright_12ft], \
          bearing [mars:deck_beam, mars:plywood_sheet, mars:rack_beam, mars:stair_flight, mars:two_by_four]"
     );
     s.line("listening ", 120);
@@ -7592,6 +7592,7 @@ fn a_crew_puts_a_frame_back_into_a_live_placed_stand() {
 /// - Every part ends where it started, under the same id, and every node of the world as built is still there. The
 ///   checks read the world as its log replays from the start, so the history plays back.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
 async fn a3_four_souls_build_a_bay_and_take_it_down() {
     const H: i64 = 1_200_000;
     let d = scratch("a3bay");
@@ -8984,6 +8985,7 @@ fn bay_holds(w: &Seeded, bay: Id) -> (usize, usize) {
 ///   world as built is still there; the checks read the world as its log replays from the start. A frame carried
 ///   home past another bay goes round beyond the bays' ends (#5441).
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
 async fn a4_two_teams_build_three_bays_and_take_them_down() {
     let d = scratch("a4bays");
     let (facts, slots) = three_bays_world(&d);
