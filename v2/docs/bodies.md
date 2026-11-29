@@ -17,6 +17,15 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    `kinds/body.rs`; `v2/tools/import-body` writes it for a body from the authoring kit);
    `replica` holds it decoded as `{1: name, 2: [{1: name, 2: class, 3: slot}, ...]}`, never an authored or stored
    form. Unknown fields, and two resources of one name, are refused (`not-a-family`, `resource-duplicate`).
+   **The default body's family is the world's to say (#5068).** A body that wears no catalogue body takes the
+   family the world gives every joining Soul. The world publishes it on its root node, field 146
+   (`replica::bodies::F_DEFAULT_FAMILY`): `{1: kind, 2: [{1: name, 2: class, 3: slot}, ...]}`, `kind` the default
+   body node's exact pinned kind (`namespace:name@revision`) and the resources as above, so a view reads which slot
+   is which hand from the world and never guesses. The world writes it at a start's first tick whenever the root
+   does not hold exactly what that start gives bodies (a restart of an unchanged world writes nothing); an edit that
+   sets it, whole or in rows, is refused `edit.body-family`. Reading it: a body that wears a catalogue body (field
+   32) is described by that body's own hash-bound kind file, first; only a body with no field 32 whose kind is
+   exactly `kind` takes these resources (the page: `apps/web/src/v2-engine/source/family-record.ts`).
 2. **A skill claims classes or names, never anatomy:** every resource of a class (a walk takes all the legs), any
    one of a class (a carry takes one hand), or one by name (a family's own skill). So one walk runs unchanged on a
    dog and a person.
@@ -190,8 +199,19 @@ body to face it first (worldd's `face_to`), near or far; the page draws that tur
 the model geometry, and a point to stand at. Sitting and lying are moves (`sit.diag`, `lie.diag`). At a move's contact
 instant the controller hands the body from the floor into the slot (`Controller::slot_in`, T4's hand-off from mover to
 slot) with the stance the request named. Postures are the controller's stance input: stand, sit, lie. Rising
-(`rise.diag`) is the reverse: at contact the body is handed back onto the floor at the stand point
-(`Controller::stand`).
+(`rise.diag`) is the reverse: at contact the body is handed back onto the floor where it sat (`Controller::stand`).
+
+Neither is a jump (P4d). Over the sit's start-up the world glides the body from where it stands onto its place in the
+seat (`Controller::glide`: a short straight move of the root by a time, eased `u²(3 - 2u)`, with no driver), so
+contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
+long as a sit's lowering), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
+support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
+pushed under a table) the body is handed over at contact as before. A sit (not a lie) turns the body the way the seat
+faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
+seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
+body stood up from a sit faces that way too. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
+Each sit, lie and rise is written as a `souls:form-move` record (the move, the seat's thing as its target, its start
+and phase ends), and again with how it ended when it is cut short, so a viewer plays its clip over the world's time.
 
 - **Reserved at commit.** One tick's requests are taken together and ordered by a stable key: the body's id, then the
   seat's. The first takes the seat. Each later request is refused `place-taken`, and the refusal names the holder. The

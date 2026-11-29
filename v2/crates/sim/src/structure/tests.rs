@@ -910,6 +910,7 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
         acts.join(
             &mut tree,
             &mut mint,
+            &mut c,
             ask(k, 2_000),
             bodies[k],
             act,
@@ -1061,4 +1062,157 @@ fn without_roles(json: &str) -> String {
         o.retain(|(k, _)| k != "roles");
     }
     e.to_json()
+}
+
+/// #5374 (T4 of #5269): what each empty slot of a bay waits on ([`super::F_WAITS`]) agrees with the rule's own
+/// verdict on a part put there with the joins a put makes by default: a frame with its crew holding it, a beam joined
+/// to the bay's seated frames. Waiting on nothing is exactly a put the rule takes; waiting on slots is a put refused
+/// `support.none`, and the slots named are the empty frame slots. A full bay waits on nothing at all.
+#[test]
+fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
+    let ft8 = rack(2_438, 1);
+    let ft12 = rack(3_658, 1);
+    let ft19 = rack(5_791, 2);
+    let build = |a, b, beams| Build {
+        holders: [a, b],
+        beams,
+    };
+    let cases: Vec<(&str, &Rack, Build)> = vec![
+        ("an empty bay", &ft12, build(LYING, LYING, vec![])),
+        ("frame a held, b lying", &ft12, build(1, LYING, vec![])),
+        ("both frames held", &ft19, build(2, 2, vec![])),
+        // An 8 ft frame stands braced by beams at one height; a 12 ft one needs two (or its crew).
+        ("8 ft frames, low beams", &ft8, build(0, 0, beams(false))),
+        ("full", &ft12, build(0, 0, beams(true))),
+    ];
+    for (case, rack, b) in cases {
+        let (live, _, bay, mut mint) = built(rack, &b);
+        let tree = live.tree();
+        let th = tree.handle(bay.bay).expect("the bay");
+        let seated = |pk: &str| -> Vec<Id> {
+            tree.children(th)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|h| tree.node(*h))
+                .filter(|n| n.slot().is_some() && rack.structure.rests_on(pk, n.kind().as_str()))
+                .map(|n| n.id())
+                .collect()
+        };
+        let joins = |pk: &str, _k: u64| seated(pk);
+        let waits = rack.structure.waits(tree, bay.bay, &joins).expect("a bay");
+        let name = |k: u64| {
+            rack.slots
+                .iter()
+                .find(|(_, n)| **n == k)
+                .map(|(s, _)| s.clone())
+        };
+        let shown: BTreeMap<String, Vec<String>> = waits
+            .iter()
+            .map(|(k, v)| {
+                (
+                    name(*k).unwrap(),
+                    v.iter().filter_map(|n| name(*n)).collect(),
+                )
+            })
+            .collect();
+        println!("{case}: {shown:?}");
+        let filled: Vec<u64> = tree
+            .children(th)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|h| tree.node(*h)?.slot())
+            .collect();
+        let empty: Vec<u64> = rack
+            .slots
+            .values()
+            .copied()
+            .filter(|k| !filled.contains(k))
+            .collect();
+        assert_eq!(
+            waits.keys().copied().collect::<Vec<_>>(),
+            {
+                let mut e = empty.clone();
+                e.sort();
+                e
+            },
+            "{case}: every empty slot is stated, no filled one"
+        );
+        for k in empty {
+            let slot = name(k).unwrap();
+            let standing = slot.starts_with("upright");
+            let pk = if standing { &rack.upright } else { &rack.beam };
+            let part = mint.mint().expect("an id");
+            let mut changes = vec![Change::Create {
+                node: part,
+                kind: n(pk),
+                pose: pose(bay.bay, Some(k)),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }];
+            if standing {
+                // A frame put in is held by its crew, as a seating leaves it.
+                let act = mint.mint().expect("an id");
+                changes.push(Change::Create {
+                    node: act,
+                    kind: n(HOLD),
+                    pose: pose(part, None),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
+                });
+                for _ in 0..2 {
+                    let (body, link) = (mint.mint().expect("an id"), mint.mint().expect("an id"));
+                    changes.push(Change::Link {
+                        link,
+                        ty: n(MEMBER),
+                        ends: [body, act],
+                        owner: End::Second,
+                        audience: Audience::Everyone,
+                    });
+                }
+            }
+            for f in seated(pk) {
+                changes.push(Change::Link {
+                    link: mint.mint().expect("an id"),
+                    ty: n("mars:joint"),
+                    ends: [part, f],
+                    owner: End::First,
+                    audience: Audience::Everyone,
+                });
+            }
+            let put = effect(live.version(), bay.bay, Actor::World, changes);
+            let verdict = rack.structure.check(tree, &[put]);
+            let wait = &waits[&k];
+            match (&verdict, wait.is_empty()) {
+                (Ok(()), true) => {}
+                (Err(r), false) => {
+                    assert_eq!(r.name, "support.none", "{case}, {slot}");
+                    assert!(
+                        wait.iter().all(
+                            |w| !filled.contains(w) && name(*w).unwrap().starts_with("upright")
+                        ),
+                        "{case}, {slot}: waits on empty frame slots: {wait:?}"
+                    );
+                }
+                _ => panic!("{case}, {slot}: waits {wait:?}, the rule {verdict:?}"),
+            }
+        }
+    }
+    // The bytes the bay holds: each slot's number to its list, the same on every run; a full bay the empty map.
+    let (live, _, bay, _) = built(&ft12, &build(LYING, LYING, vec![]));
+    let w = ft12
+        .structure
+        .waits(live.tree(), bay.bay, &|_, _| Vec::new())
+        .expect("a bay");
+    let v = Structure::waits_value(&w);
+    assert_eq!(v, Structure::waits_value(&w.clone()));
+    assert_eq!(
+        Structure::waits_value(&BTreeMap::new()),
+        Value::Map(BTreeMap::new())
+    );
+    assert_eq!(
+        ft12.structure
+            .waits(live.tree(), bay.root, &|_, _| Vec::new()),
+        None,
+        "no bay"
+    );
 }

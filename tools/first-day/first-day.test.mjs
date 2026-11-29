@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { contamination, pairingIn, personReply, turnSummary, personEnv, say } from './agent.mjs';
+import { contamination, pairingIn, personReply, turnSummary, personEnv, say, liveSession } from './agent.mjs';
 import { checkStep, arrivalChecks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
@@ -105,4 +105,30 @@ test('a turn cut off at the cap lasts until it was stopped, not until a stale em
   writeFileSync(bin, '#!/bin/sh\necho \'{"type":"result","result":"","session_id":"s1"}\'\nsleep 5\n'); chmodSync(bin, 0o755);
   const r = await say({ cwd: dir, text: 'hi', maxSec: 1, bin });
   assert.ok(r.ms >= 900, `ms ${r.ms}`); assert.equal(r.timedOut, true); assert.equal(r.final, ''); assert.equal(r.sessionId, 's1');
+});
+
+test('one live agent process answers each line as its own turn, ending at that turn\'s result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'first-day-live-')), bin = join(dir, 'fake-claude');
+  // a stand-in for `claude -p --input-format stream-json`: one result per line read, a stray notice between turns
+  writeFileSync(bin, `#!/usr/bin/env node
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's9' }));
+let n = 0;
+require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const text = JSON.parse(l).message.content[0].text; n++;
+  setTimeout(() => {
+    console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } }));
+    console.log(JSON.stringify({ type: 'result', result: 'did ' + text + ' (' + n + ')', session_id: 's9' }));
+    console.log(JSON.stringify({ type: 'result', result: 'a background task ended', session_id: 's9' }));
+  }, 50);
+});
+`); chmodSync(bin, 0o755);
+  const live = liveSession({ cwd: dir, sessionId: 's1', bin });
+  const a = await live.say('walk');
+  await new Promise((ok) => setTimeout(ok, 100));
+  const b = await live.say('sit');
+  live.close();
+  assert.deepEqual([a.final, b.final, a.sessionId], ['did walk (1)', 'did sit (2)', 's9'], 'the same process, its count going on');
+  assert.equal(b.events.filter((e) => e.type === 'result').length, 1, 'a notice between turns is no turn\'s');
+  assert.ok(b.events.every((e) => e._at >= 0 && e._at < 5000));
+  assert.deepEqual(turnSummary(b).final, 'did sit (2)');
 });

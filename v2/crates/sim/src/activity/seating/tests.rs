@@ -547,6 +547,7 @@ impl W {
                 .join(
                     &mut self.tree,
                     &mut self.mint,
+                    &mut self.c,
                     a,
                     self.bodies[*k],
                     act,
