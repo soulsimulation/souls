@@ -57,7 +57,8 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   const raw = out.replace(/\.mp4$/, '') + '.webm';
   let pacing = null, gpu = null; const errors = [];
   try {
-    const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
+    // LV_CHROME_ARGS: more launch words, space-separated (a headless Linux machine's card: tools/playtest/lib/platform.mjs)
+    const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', ...(process.env.LV_CHROME_ARGS?.split(' ').filter(Boolean) ?? [])];
     const browser = await chromium.launch({ channel: 'chromium', headless: !headed, args }).catch(() => chromium.launch({ headless: !headed, args }));
     try {
       const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
