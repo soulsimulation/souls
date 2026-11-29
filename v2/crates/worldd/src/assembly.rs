@@ -1055,6 +1055,44 @@ impl Assembly {
         reach: i64,
         crew: Option<&Crew>,
     ) -> R<Taken> {
+        let (taken, held) = self.take_check(
+            tree,
+            acts,
+            activity,
+            part,
+            (front, back),
+            ground,
+            unseat,
+            reach,
+            crew,
+        )?;
+        let was = tree
+            .handle(part)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
+        self.aim(tree, activity, ground)?;
+        self.seating
+            .take(tree, acts, mint, now, activity, part, taken.from, held)?;
+        self.drain(tree, now, by, activity, Step::Taken, was);
+        self.held.insert(activity, part);
+        Ok(taken)
+    }
+
+    /// [`Assembly::take`]'s checks, written nothing (#5412: a crew's `ready` is judged by them): the take as it would
+    /// be written and the part's pose in the crew's slot, or the refusal the take would get.
+    #[allow(clippy::too_many_arguments)]
+    pub fn take_check(
+        &self,
+        tree: &Tree,
+        acts: &Activities,
+        activity: Id,
+        part: Id,
+        (front, back): (Vec3, Vec3),
+        ground: Id,
+        unseat: bool,
+        reach: i64,
+        crew: Option<&Crew>,
+    ) -> R<(Taken, (Vec3, Quat))> {
         if self.held.contains_key(&activity) {
             return Err(refusal("part.held", show(activity)));
         }
@@ -1180,27 +1218,16 @@ impl Assembly {
         // crew's carry takes it into its carriers' hands on a track (`Carry::take_up`), never in one step.
         let off = turn.rotate(slot).map_err(pose)?;
         let from = Vec3::new(at.pos.x - off.x, at.pos.y - off.y, at.pos.z - off.z);
-        let was = tree.node(ph).and_then(|n| n.parent());
-        self.aim(tree, activity, ground)?;
-        self.seating.take(
-            tree,
-            acts,
-            mint,
-            now,
-            activity,
-            part,
-            (from, turn),
+        Ok((
+            Taken {
+                from: (from, turn),
+                to: (frame, turn),
+                lay: (at.pos, at.rot),
+                carriers,
+                rested,
+            },
             (slot, inside),
-        )?;
-        self.drain(tree, now, by, activity, Step::Taken, was);
-        self.held.insert(activity, part);
-        Ok(Taken {
-            from: (from, turn),
-            to: (frame, turn),
-            lay: (at.pos, at.rot),
-            carriers,
-            rested,
-        })
+        ))
     }
 
     /// The take of `part:raise` and `part:lower` (#5067): `part`, lying or standing on `ground`, into crew `activity`'s
