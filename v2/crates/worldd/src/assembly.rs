@@ -3374,8 +3374,11 @@ mod tests {
         let (f, b) = ([front + 250_000, 30_000], [back - 200_000, 0]);
         let r = take(f, b).expect_err("the front out of reach");
         assert_eq!(r.name, "part.grip-out-of-reach");
-        assert!(r.detail.starts_with("the front stands 74"), "{}", r.detail);
-        assert!(r.detail.contains("grip_r"), "{}", r.detail);
+        assert!(
+            r.detail.starts_with("the front stands 739 mm from grip_r"),
+            "{}",
+            r.detail
+        );
         // Its place: the crew's span on from where the back stands, 0.2 m short of its own off the beam's middle.
         let to = [front - 200_000, 0];
         assert!(

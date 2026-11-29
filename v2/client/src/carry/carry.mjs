@@ -143,7 +143,8 @@ export function loadOf(entry) {
   // hold the middle of its hands 0.1 m either side of its grip, kept within its length
   const held = (a) => (Math.min(Math.max(a - 100_000, -half), half) + Math.min(Math.max(a + 100_000, -half), half)) / 2;
   const near = Math.min(held(along.at(-1)), -held(along[0])) + 550_000;
-  const reach = [Math.min(end(half + along[0]), near + along[0]), Math.min(end(half - along.at(-1)), near - along.at(-1))];
+  const cap = near >= half ? [near + along[0], near - along.at(-1)] : [Infinity, Infinity];
+  const reach = [Math.min(end(half + along[0]), cap[0]), Math.min(end(half - along.at(-1)), cap[1])];
   return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]], carried: carriedOf(b, axis, grips[0].at, grips.at(-1).at) };
 }
 

@@ -617,6 +617,15 @@ impl Load {
             .min(-self.hold_along(self.grips[0]))
             + GRIP_REACH
             - PLACE_SLACK;
+        // A load whose grips are so far in that no place off its ends reaches them keeps its places off its ends: from
+        // there the lift and the take refuse it by name (no library kind is so: every one's end grips are within
+        // 0.36 m of its ends).
+        if near < self.half_length {
+            return [
+                end(self.half_length + self.grips[0]),
+                end(self.half_length - self.grips[1]),
+            ];
+        }
         [
             end(self.half_length + self.grips[0]).min(near + self.grips[0]),
             end(self.half_length - self.grips[1]).min(near - self.grips[1]),
