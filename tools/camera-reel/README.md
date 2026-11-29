@@ -135,7 +135,54 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
   a scene) and every scene: filmed, or failed and why (a refused
   setup step, a thing not found, a page that never arrived). A failed scene with a `fallback` is tried once more
   with it. Scenes are reported, not mended: a catalogue fix is a change to `catalogue.json`.
+- **Worlds in parallel.** `--jobs N` runs N world templates at once, each in its own process of the runner with its
+  own 20 ports (the first from `--port`, the next 20 above it, and so on); a world's scenes still run back to back.
+  Each job writes `_worlds/<world>/report.json` and the run's `report.json` joins them. Only for a machine with cores
+  and a GPU to spare.
+- **Frame rate per take.** Each take's record (`scene.json` and `report.json`, `takes[].fps`) has the page's drawn
+  frame rate during the scene, from the gaps between the camera log's frames: the median and the 5th percentile (the
+  rate of the slowest twentieth of frames). A take under 20 frames a second median is listed in the scene's `lowFps`
+  and marked `LOW` in the printed table: its footage and log are not fit for judging camera motion. `takes[].gl` is
+  the page's WebGL renderer; a software one in a run without `--software` is marked `SOFTWARE GL`.
 - **Needs** a built `apps/web` (`pnpm --filter @souls/web build`), the people's character set (`pnpm build:viewer`),
   Playwright's Chromium, caddy, ffmpeg and the new engine's release programs: `V2_BIN=<folder>` uses programs already built, else they are
   built once (`old-page.mjs` `releaseBin`). `v2/web` is built once if missing. `--software` records with SwiftShader
   instead of the GPU. A take of a 30–40 s scene is 2–50 MB of JPEG frames under `.local/` (as many frames as the page draws).
+
+## Running the reel on another machine
+
+A page on a busy laptop draws a few frames a second, and takes at that rate say nothing about camera motion. One
+command runs a set on a build machine with idle cores and a GPU, and brings the results back:
+
+```sh
+tools/camera-reel/remote.sh tuning-old --set tuning --variants old
+tools/camera-reel/remote.sh c08 --scene walk-open-hamlet,ride-balloon-eden --variants old,new
+```
+
+The first word names the run; the rest are `run.mjs`'s arguments. It pushes the checkout's HEAD to its branch (commit
+first: only committed work runs there), has the machine's clone fetch and check out that commit, builds what changed
+(`remote-setup.sh`: dependencies, media, `apps/web`, the character set, the engine's release programs, the Soul
+client's replica package), runs `run.mjs --jobs` detached with its log followed (a dropped connection loses nothing;
+the same command picks a running run up again), and streams the run into `.local/camera-reel/runs/<name>/`: camera
+logs, takes' records, aligned clips, side-by-sides, `scene.json`, `report.json`, `run.log`. The raw frames and the
+worlds' data stay on the machine. It exits with the run's code.
+
+The machine is never named in git. `.local/camera-reel/remote.env` (ignored) or the environment holds:
+
+| Name | What | Default |
+|---|---|---|
+| `REEL_SSH` | the ssh command that reaches the machine | required |
+| `REEL_DIR` | its folder for the reel: a clone of this repository at `src/`, runs under `runs/` | `camera-reel` |
+| `REEL_ENV` | a file there sourced first, putting Node 22, cargo and caddy on `PATH` | `$REEL_DIR/env.sh` |
+| `REEL_CPUS` | a `taskset` list the build, worlds and browsers are pinned to (keep off cores others measure on) | not pinned |
+| `REEL_JOBS` | worlds at once | 3 |
+| `REEL_SKIP` | more names left on the machine when streaming back, such as `aligned` (about 50 MB a take; `sheet.mjs` needs them) | none |
+
+One run at a time per `REEL_DIR`: a second run checks out its own commit in the same clone and uses the same ports.
+Give a second lane its own `REEL_DIR` (and `--port`), or wait.
+
+Once per machine: clone the repository into `$REEL_DIR/src`, write `env.sh`, have caddy on its `PATH`, and install
+Playwright's Chromium for the user. Headless Chromium uses the machine's GPU through EGL with the flags `take.mjs`
+already passes (no display needed); every scene's log line and `takes[].gl` name the renderer, so a fall back to
+software shows. Old runs are not cleared: delete `$REEL_DIR/runs/<name>` when its frames are no longer needed (a
+30–40 s take at 60 frames a second is about 300 MB of frames).
