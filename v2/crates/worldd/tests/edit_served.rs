@@ -5892,6 +5892,10 @@ fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew
 /// A creator's batch of edits, the names it gave: what [`stand_crew_by`]'s `build` places with.
 type PlaceEdit<'a> = dyn FnMut(Vec<Op>) -> BTreeMap<u64, Id> + 'a;
 
+/// What [`stand_crew_by`] runs before the crew is made: it places with the creator's batch, and may name another load
+/// and where its front and back stand to take it.
+type BuildYard<'a> = dyn FnMut(&mut PlaceEdit<'_>, Yard<'_>) -> Option<(Id, Vec3, Vec3)> + 'a;
+
 /// What [`stand_crew_by`]'s `build` is given besides the creator's place: the served rules, the world, the bay (if
 /// placed) and the yard's slot numbers by name.
 struct Yard<'a> {
@@ -5910,7 +5914,7 @@ fn stand_crew_by(
     souls: u64,
     bay_at: Option<(i64, i64)>,
     entries: &dyn Fn(&Path),
-    build: &mut dyn FnMut(&mut PlaceEdit<'_>, Yard<'_>) -> Option<(Id, Vec3, Vec3)>,
+    build: &mut BuildYard<'_>,
 ) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
