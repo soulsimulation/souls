@@ -39,17 +39,22 @@ fn off_place(c: &StandCrew, span: i64) -> i64 {
     apart_mm(v3(f.x - span, 0, f.z), b) * 1000
 }
 
-/// [`off_place`] once the back is within 50 mm of its place, or after 10 s. Not [`still`]: the back closes its last
-/// 0.1 m at about 40 mm/s of world time, so on a loaded machine two samples 0.3 s apart can be within 10 mm while it is
-/// still closing (#5533: the full suite failed here once with the back mid-close).
+/// [`off_place`] once the back has settled: the same, to the millimetre, over a whole second (or after 20 s). Not
+/// [`still`]: the back closes its last 0.1 m at about 40 mm/s of world time, slower on a loaded machine, so two samples
+/// 0.3 s apart could be within 10 mm while it was still closing (#5533: the full suite failed here twice, the back
+/// 70 mm off and closing).
 fn settled_off(c: &StandCrew, span: i64) -> i64 {
     let t0 = Instant::now();
+    let mut seen: Vec<i64> = Vec::new();
     loop {
         let off = off_place(c, span);
-        if off <= 50_000 || t0.elapsed() > Duration::from_secs(10) {
+        seen.push(off);
+        let last = &seen[seen.len().saturating_sub(5)..];
+        let settled = last.len() == 5 && last.iter().max() == last.iter().min();
+        if settled || t0.elapsed() > Duration::from_secs(20) {
             return off;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
