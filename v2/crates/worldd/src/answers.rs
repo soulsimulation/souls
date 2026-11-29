@@ -6847,7 +6847,7 @@ fn timeline(
 /// durable place (K4b) and only the records after it replayed ([`World::restart`] says how many).
 pub fn start<S: Storage + 'static>(
     mut world: Replica,
-    rules: Rules,
+    mut rules: Rules,
     storage: S,
     mut cfg: Config,
 ) -> R<World> {
@@ -7212,10 +7212,16 @@ pub fn start<S: Storage + 'static>(
         world.version(),
     )?;
     let publisher = Arc::new(Publisher::new(&world));
-    let (kinds, library) = (rules.kinds.clone(), acts::library()?);
-    let engine_entries = rules.kinds.clone();
     let structure = Arc::new(sim::structure::Structure::from_entries(&rules.kinds));
     let (header, engine_header) = (world.header().clone(), world.header().clone());
+    // The world holds its kind library once (M13, #5512): a form's `create` pinned here as the header pins it, as the
+    // forms make things (#3703; no other reader of the entries reads it), and every holder keeps the one parsed copy.
+    rules.kinds = Arc::new(acts::pin_made(
+        Arc::unwrap_or_clone(rules.kinds),
+        &header.kinds,
+    ));
+    let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
+    let engine_entries = Arc::clone(&rules.kinds);
     // The ids the forms and the engine mint (links, transfers, things made): a scope of their own for each start,
     // from the zone and the version the world starts at, so ids minted before a restart are never minted again.
     let scope = |purpose: &str| {
@@ -7287,7 +7293,7 @@ pub fn start<S: Storage + 'static>(
                 Arc::clone(&publisher),
                 Arc::clone(&m),
                 events.clone(),
-                rules.kinds.clone(),
+                Arc::clone(&rules.kinds),
                 // Lockstep waits for the bodies with no deadline (S10c); a free-running clock at most FRESH_WAIT.
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
@@ -7439,7 +7445,7 @@ pub fn start<S: Storage + 'static>(
         undone: Vec::new(),
         walkers,
         forms: {
-            let mut acts = Acts::new(kinds, library, header, forms_scope);
+            let mut acts = Acts::pinned(kinds, library, header, forms_scope);
             acts.stocks(Arc::clone(&cfg.stocks));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
             let _ = acts.hatches(&hatches);
@@ -7865,7 +7871,7 @@ fn edit_checker(
     publisher: Arc<Publisher>,
     walkers: Arc<buildsafe::Moving>,
     events: Sender<Event>,
-    entries: replica::rules::json::Value,
+    entries: Arc<replica::rules::json::Value>,
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
 ) -> R<Sender<(u64, CheckJob)>> {

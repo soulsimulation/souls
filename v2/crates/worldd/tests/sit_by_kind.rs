@@ -471,7 +471,7 @@ fn hall(tag: &str, titled: bool) -> (answers::World, Mem, Replica, std::path::Pa
     let world = answers::start(
         initial.frozen(),
         Rules {
-            kinds,
+            kinds: kinds.into(),
             moves: Json::Obj(Vec::new()),
         },
         store.clone(),

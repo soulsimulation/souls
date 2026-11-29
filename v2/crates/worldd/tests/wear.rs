@@ -369,7 +369,7 @@ fn serve_selected(
     });
     cfg.wear = Some(wearing);
     let rules = Rules {
-        kinds: Json::Obj(Vec::new()),
+        kinds: Json::Obj(Vec::new()).into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(initial, rules, store.clone(), cfg).expect("the world starts");
