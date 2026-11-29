@@ -1736,3 +1736,57 @@ fn m20_recorded_store_bundles_made_again() {
     assert!(again.len() >= closed);
     assert_eq!(stored[..closed], again[..closed]);
 }
+
+/// M20 (#5554): a start sends again the records since the log's last cut. Reopened, a based archive takes each one
+/// spread over several closed objects (read back from the store, not kept in memory) and refuses one that differs.
+#[test]
+fn m20_records_sent_again_over_several_objects_are_checked_against_the_store() {
+    let (_scratch, mut fork, base) = w3c_fork("m20-again");
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    a.packer.set_target(1);
+    let mut sent = vec![fork.head.clone()];
+    for i in 0..12u64 {
+        let raw = w3c_set(
+            &fork.header,
+            &mut fork.tree,
+            60_000_000 + i as i64 * 1_000_000,
+            i,
+        );
+        w3c_append(&mut fork, &raw);
+        sent.push(raw);
+    }
+    for (n, raw) in sent.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    drop(a);
+    let objects = store
+        .keys()
+        .iter()
+        .filter(|k| k.contains("archive/obj/"))
+        .count();
+    assert!(objects >= 3, "several closed objects: {objects}");
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    for (n, raw) in sent.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    assert_eq!(
+        a.push(3, sent[4].clone()).unwrap_err().name,
+        "archive-source-mismatch"
+    );
+    assert_eq!(
+        a.push(1, sent[1].clone()).map_err(|e| e.name),
+        Ok(()),
+        "an earlier object, read back after a later one"
+    );
+    let next = w3c_set(&fork.header, &mut fork.tree, 80_000_000, 99);
+    w3c_append(&mut fork, &next);
+    a.push(sent.len() as u64, next).unwrap();
+    a.flush().unwrap();
+    let f = fetch(&store, PREFIX).unwrap();
+    assert_eq!(
+        state_hash(&mut restore(&f).unwrap()).unwrap(),
+        state_hash(&mut fork.tree).unwrap()
+    );
+}

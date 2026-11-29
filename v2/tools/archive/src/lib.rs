@@ -539,6 +539,10 @@ pub struct Packer<S: Store> {
     head_etag: Option<String>,
     base: Option<[u8; 32]>,
     pub writes: Writes,
+    /// For [`Packer::took`]: the based manifests' rows, and the last closed object read (its first record, its
+    /// records), kept while records already taken are sent again.
+    rows: Option<Vec<Row>>,
+    read: Option<(u64, Vec<Vec<u8>>)>,
 }
 
 impl<S: Store> Packer<S> {
@@ -563,6 +567,8 @@ impl<S: Store> Packer<S> {
             head_etag: None,
             base: None,
             writes: Writes::default(),
+            rows: None,
+            read: None,
         };
         if let Some(h) = p.store.get(&p.key("head"))? {
             p.head_etag = Some(h.etag);
@@ -611,6 +617,8 @@ impl<S: Store> Packer<S> {
             head_etag: None,
             base: Some(hash),
             writes: Writes::default(),
+            rows: None,
+            read: None,
         };
         let key = p.key(&format!("base/{}", replica::encode::to_hex(&hash)));
         immutable_store(&p.store, &key, &bytes)?;
@@ -665,6 +673,7 @@ impl<S: Store> Packer<S> {
         if n > self.next {
             return refuse("archive-gap", format!("record {n} after {}", self.next));
         }
+        (self.rows, self.read) = (None, None);
         let day = if self.base.is_some() && sim::recorder::is_input(&bytes) {
             sim::recorder::read(&bytes)?;
             self.open_day
@@ -684,37 +693,56 @@ impl<S: Store> Packer<S> {
         Ok(())
     }
 
-    /// Record `n` as a based archive took it (M20, #5554): from the open object, or from the closed one that holds it,
-    /// read back from the store and checked against its manifest; `None` if it never took it.
-    fn record(&self, n: u64) -> R<Option<Vec<u8>>> {
+    /// Whether a based archive took record `n` as `bytes` (M20, #5554): from the open object, or from the closed one
+    /// that holds it, read back from the store and checked against its manifest. A start sends again the records
+    /// since the log's last cut, in order, so the based manifests' rows are read once and the last object read is
+    /// kept, until a new record comes.
+    fn took(&mut self, n: u64, bytes: &[u8]) -> R<bool> {
         if n >= self.next {
-            return Ok(None);
+            return Ok(false);
         }
         if n >= self.open_first {
-            return Ok(self.open.get((n - self.open_first) as usize).cloned());
+            return Ok(self
+                .open
+                .get((n - self.open_first) as usize)
+                .map(Vec::as_slice)
+                == Some(bytes));
         }
-        let mut manifest = self.day.as_ref().map(|(m, _)| m.clone());
-        while let Some(m) = manifest {
-            if let Some(r) = m
+        if !self
+            .read
+            .as_ref()
+            .is_some_and(|(first, records)| n >= *first && n - first < records.len() as u64)
+        {
+            if self.rows.is_none() {
+                let mut rows = Vec::new();
+                let mut manifest = self.day.as_ref().map(|(m, _)| m.clone());
+                while let Some(m) = manifest {
+                    manifest = match &m.previous {
+                        Some(key) => Some(Manifest::read(&get(&self.store, key)?)?),
+                        None => None,
+                    };
+                    rows.extend(m.rows);
+                }
+                self.rows = Some(rows);
+            }
+            let Some(r) = self
                 .rows
                 .iter()
+                .flatten()
                 .find(|r| r.first <= n && n - r.first < r.count)
-            {
-                let bytes = get(&self.store, &r.key)?;
-                if sha256(&bytes) != r.sha256 {
-                    return refuse("archive-hash", r.key.clone());
-                }
-                let s = Segment::read(&bytes)?;
-                return Ok(n
-                    .checked_sub(s.first)
-                    .and_then(|i| s.records.into_iter().nth(i as usize)));
-            }
-            manifest = match &m.previous {
-                Some(key) => Some(Manifest::read(&get(&self.store, key)?)?),
-                None => None,
+            else {
+                return Ok(false);
             };
+            let object = get(&self.store, &r.key)?;
+            if sha256(&object) != r.sha256 {
+                return refuse("archive-hash", r.key.clone());
+            }
+            let s = Segment::read(&object)?;
+            self.read = Some((s.first, s.records));
         }
-        Ok(None)
+        Ok(self.read.as_ref().is_some_and(|(first, records)| {
+            records.get((n - first) as usize).map(Vec::as_slice) == Some(bytes)
+        }))
     }
 
     /// Closes the open object, if any (at shutdown, or a test's end).
@@ -861,7 +889,7 @@ enum Public {
     Unknown,
     /// The open window's `observed`, but for field 1 (`State::next`), which is `before.next`.
     Observed,
-    /// This value.
+    /// This value, exactly.
     Held(Value),
 }
 
@@ -1124,7 +1152,7 @@ impl Bundler {
                     open.observed_digest = Some(next);
                     self.public = Public::Observed;
                 } else if !matches!(self.public, Public::Observed) {
-                    // `after` is `before`'s projection but for `State::next`, and `before` takes the effect next.
+                    // `before` takes the effect next: `after` is then its projection, exactly.
                     self.public = Public::Held(after);
                 }
                 self.before.apply_entry(header, e)?;
@@ -1601,7 +1629,7 @@ impl<S: Store> Archiver<S> {
     pub fn push(&mut self, n: u64, bytes: Vec<u8>) -> R<()> {
         if let Some((tree, _)) = &mut self.based {
             if n < self.packer.next {
-                return if self.packer.record(n)?.as_ref() == Some(&bytes) {
+                return if self.packer.took(n, &bytes)? {
                     Ok(())
                 } else {
                     refuse(
