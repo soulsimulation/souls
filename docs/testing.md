@@ -433,6 +433,18 @@ gh run download <run-id> -D .local/check-0132-<run-id>   # report.json, table.md
 
 The table is also in the run's summary.
 
+## Engine builds on your machine
+
+A local world (`v2/tools/dev/run.sh`, and everything that starts one: `old-page.mjs`, `world.mjs`, the playtest,
+proof and test-harness tools) runs this engine version's shared build, not its own: `v2/tools/dev/engine-build.mjs`
+builds the release programs and replica's WASM package once per version (the tree hash of `v2/` and `content/` as they
+are on disk) into `.local/engine-builds/<key>/` beside the main checkout, publishes it with one rename, and clones it
+into a checkout's `v2/target` (`release/`, `wasm-load/pkg/`), where every tool looks. A fresh worktree that does not
+change `v2/` builds nothing; one that does builds once, through `sccache` (one cache, `.local/sccache`, 20 GB; without
+sccache it says so and builds plainly), and shares the result. Run `node v2/tools/dev/engine-build.mjs` alone to
+fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
+other builds; in CI (`CI` set) nothing is shared and the builds are as before.
+
 ## Playtests and the swarm director
 
 - [testing/playtests.md](testing/playtests.md): batteries, personas and casts play Souls and gods as coding-agent
