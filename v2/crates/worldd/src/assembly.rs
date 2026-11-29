@@ -2373,7 +2373,32 @@ impl Assembly {
             )
             .map_err(|e| refusal("seating.unread", e))
         };
-        for c in carriers {
+        // A fed part's walks are its feed's own: a carrier who would end where it goes (where it walks to, steps aside
+        // to, else where it stands) is refused by name before anyone moves, never walked elsewhere.
+        if let Some(f) = &feeding {
+            for c in carriers {
+                let ends = f
+                    .asides
+                    .iter()
+                    .map(|(w, _)| w)
+                    .chain(&f.walks)
+                    .find(|w| w.body == c.body)
+                    .map_or(c.feet, |w| w.to);
+                if inside(ends)? {
+                    return Err(refusal(
+                        "site.occupied",
+                        format!(
+                            "{} holds {} and would stand where it goes (at {},{} m) as it is fed in",
+                            show(c.body),
+                            show(part),
+                            metres(ends.x),
+                            metres(ends.z),
+                        ),
+                    ));
+                }
+            }
+        }
+        for c in carriers.iter().filter(|_| feeding.is_none()) {
             let stands = walks
                 .iter()
                 .find(|w| w.body == c.body)
