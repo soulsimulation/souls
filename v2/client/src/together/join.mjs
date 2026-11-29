@@ -182,6 +182,9 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
   const crew = isCrew(row.kind), out = { activity: id, word, role: p.role, place: p.place, crew };
   if (crew) {
     if (childrenOf(rows, id).length) return no('carry-lifted', `${id} holds its load: nobody joins a lifted load; join it at a set-down`);
+    // More hands than its load takes are refused at the take (`carry-crew-too-large`): none is added here.
+    const need = handsOf(rows, row, { kinds, entryOf });
+    if (need !== null && row.members.length >= need) return no('carry-crew-full', `${id} has the ${need} hands its load takes: \`look\` for another`);
     const load = crewLoad(rows, row, { at, entryOf, kinds });
     const sides = row.members.filter((m) => local(m.role) === 'side').length;
     const end = p.place === 'side' ? `side${sides + 1}` : p.place;

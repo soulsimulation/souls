@@ -80,6 +80,8 @@ test('T5.2: join plans the place, by its plain name or any, and where to walk; i
   assert.deepEqual(joinPlan(rows, { activity: crew, place: 'side' }, ctx).walk, { carry: { thing: frame, end: 'side1' } });
   assert.deepEqual(joinPlan(rows, { activity: crew, place: 'front' }, ctx), { code: 'role-taken', detail: 'front by Ada; free: back, side (4)' });
   assert.equal(joinPlan(rows, { activity: crew, place: 'top' }, ctx).code, 'role-unknown');
+  const two = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: ada }, { role: 'mars:back', body: bo }] }, { bay, slot: 1 })]]);
+  assert.equal(joinPlan(two, { activity: crew }, { ...ctx, at: atOf(two) }).code, 'carry-crew-full', 'a frame takes two');
   // Another activity: beside its opener, 1 m short of it, the world walking the joiner to its stand.
   const d = joinPlan(rows, { activity: dance, place: 'any' }, ctx);
   assert.deepEqual({ ...d, walk: d.walk.point.map((v) => Math.round(v / 1e3)) }, { activity: dance, word: 'dance-together', role: 'eden:partner', place: 'partner', crew: false, walk: [29000, 0] });
