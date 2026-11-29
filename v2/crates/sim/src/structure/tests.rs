@@ -55,6 +55,10 @@ struct Rack {
     slots: BTreeMap<String, u64>,
 }
 
+/// A frame entry's `brace_levels` of 2, put first in its state.
+const BRACE_LEVELS_2: &str = "\"state\": {\"brace_levels\": {\"n\": 32, \"type\": \"int\", \"unit\": \"count\", \
+    \"default\": 2, \"audience\": {\"rule\": \"everyone\"}},";
+
 fn rack(height: i64, crew: u64) -> Rack {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
     let mut files: Vec<(String, String)> = std::fs::read_dir(&dir)
@@ -75,15 +79,21 @@ fn rack(height: i64, crew: u64) -> Rack {
                 json = json
                     .replace("[1219, 2438, 76]", &format!("[1219, {height}, 76]"))
                     .replacen("\"default\": 2,", &format!("\"default\": {crew},"), 1);
+                // A frame above 9.5 ft is braced at two levels (`requiredLevels`), as `rack_upright_12ft` says.
+                if height > 2_896 {
+                    json = json.replacen("\"state\": {", BRACE_LEVELS_2, 1);
+                }
             }
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            (
-                name,
-                entry_to_kind(&without_roles(&json)).expect("an entry"),
-            )
+            (name, json)
         })
         .collect();
     files.sort();
+    let entries = super::entries_of(&files);
+    let files: Vec<(String, String)> = files
+        .into_iter()
+        .map(|(name, json)| (name, entry_to_kind(&without_roles(&json)).expect("an entry")))
+        .collect();
     let sources: Vec<(&str, &str)> = files
         .iter()
         .map(|(a, b)| (a.as_str(), b.as_str()))
@@ -110,7 +120,7 @@ fn rack(height: i64, crew: u64) -> Rack {
         .iter()
         .map(|(k, s)| (s.name.as_ref().unwrap().as_str().to_owned(), *k));
     let slots = slots.collect();
-    let structure = Structure::new(&kinds, &sources);
+    let structure = Structure::from_entries(&entries);
     Rack {
         kinds,
         structure,
@@ -1098,8 +1108,7 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                 .map(|n| n.id())
                 .collect()
         };
-        let joins = |pk: &str, _k: u64| seated(pk);
-        let waits = rack.structure.waits(tree, bay.bay, &joins).expect("a bay");
+        let waits = rack.structure.waits(tree, bay.bay).expect("a bay");
         let name = |k: u64| {
             rack.slots
                 .iter()
@@ -1201,7 +1210,7 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
     let (live, _, bay, _) = built(&ft12, &build(LYING, LYING, vec![]));
     let w = ft12
         .structure
-        .waits(live.tree(), bay.bay, &|_, _| Vec::new())
+        .waits(live.tree(), bay.bay)
         .expect("a bay");
     let v = Structure::waits_value(&w);
     assert_eq!(v, Structure::waits_value(&w.clone()));
@@ -1211,7 +1220,7 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
     );
     assert_eq!(
         ft12.structure
-            .waits(live.tree(), bay.root, &|_, _| Vec::new()),
+            .waits(live.tree(), bay.root),
         None,
         "no bay"
     );

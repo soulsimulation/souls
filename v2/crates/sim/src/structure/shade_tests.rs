@@ -61,6 +61,7 @@ fn shade() -> Shade {
 pub(super) fn shade_with(extra: &[(&'static str, &str)], site: &'static str) -> Shade {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let mut files: Vec<(String, String)> = Vec::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     for family in ["construction", "carpentry"] {
         for e in std::fs::read_dir(root.join(family)).expect("the kinds") {
             let p = e.expect("an entry").path();
@@ -69,6 +70,7 @@ pub(super) fn shade_with(extra: &[(&'static str, &str)], site: &'static str) -> 
             }
             let json = std::fs::read_to_string(&p).expect("read");
             let name = format!("{family}/{}", p.file_name().unwrap().to_string_lossy());
+            texts.push((name.clone(), json.clone()));
             files.push((
                 name,
                 entry_to_kind(&without_roles(&json)).expect("an entry"),
@@ -76,6 +78,7 @@ pub(super) fn shade_with(extra: &[(&'static str, &str)], site: &'static str) -> 
         }
     }
     for (name, json) in extra {
+        texts.push((format!("test/{name}"), (*json).to_owned()));
         files.push((
             format!("test/{name}"),
             entry_to_kind(&without_roles(json)).expect("an entry"),
@@ -116,7 +119,7 @@ pub(super) fn shade_with(extra: &[(&'static str, &str)], site: &'static str) -> 
         .map(|(k, s)| (s.name.as_ref().unwrap().as_str().to_owned(), *k))
         .collect();
     Shade {
-        structure: Structure::new(&kinds, &sources),
+        structure: Structure::from_entries(&super::entries_of(&texts)),
         full,
         slots,
         site,
@@ -256,20 +259,10 @@ impl World {
         self.mint.mint().expect("an id")
     }
 
-    /// #5374: what each empty slot of the site waits on ([`Structure::waits`]), by slot name, a part joining the
-    /// seated parts of the kinds it rests on (a put's default joins).
+    /// #5374: what each empty place of the site waits on ([`Structure::waits`]), by place name, a part judged with
+    /// the joins its plan lists (E201).
     pub(super) fn waits(&self) -> BTreeMap<String, Vec<String>> {
         let tree = self.live.tree();
-        let th = tree.handle(self.site).expect("the site");
-        let joins = |pk: &str, _: u64| -> Vec<Id> {
-            tree.children(th)
-                .unwrap_or(&[])
-                .iter()
-                .filter_map(|h| tree.node(*h))
-                .filter(|n| n.slot().is_some() && self.s.structure.rests_on(pk, n.kind().as_str()))
-                .map(|n| n.id())
-                .collect()
-        };
         let name = |k: u64| {
             self.s
                 .slots
@@ -279,8 +272,8 @@ impl World {
         };
         self.s
             .structure
-            .waits(tree, self.site, &joins)
-            .expect("a bay")
+            .waits(tree, self.site)
+            .expect("an assembly")
             .into_iter()
             .map(|(k, v)| (name(k), v.into_iter().map(name).collect()))
             .collect()
