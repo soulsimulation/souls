@@ -3,8 +3,9 @@
 //!
 //! - **The rule** ([`assign`]): the load's two outermost grips along its own long axis are its ends' (as
 //!   [`Load::of`] has them), the back taking the one nearer the carry's back as the load is held in its slot, the front
-//!   the other; its grips between them ([`INNER`] at most) go to its side carriers in join order, from the back toward
-//!   the front ([`Load::side_places`]). A load lifted the other way round ([`Load::reversed`]) or taken turned as it
+//!   the other; each of its grips between them ([`INNER`] at most) goes to the side carrier standing nearest it along
+//!   the load, in join order, each taking the free one nearest it (E202, [`super::pair_sides`], as the lift checks it),
+//!   so a side beside a grip holds that grip whichever end the opener took. A load lifted the other way round ([`Load::reversed`]) or taken turned as it
 //!   lay is read as it is held, so its back carrier holds the grip at its back.
 //! - **Kept, not renumbered.** The holds are written on the carry's activity node ([`F_GRIPS`]) and said to its
 //!   audience ([`GRIPS`]) whenever they change: at the lift ([`CARRY`]), a take ([`LIFT`] on its track, [`CARRY`] once
@@ -314,27 +315,14 @@ pub fn assign(
     }
     // Where along the carry, from its back toward its front, a point of the load lies as it is held.
     let x = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.x + held.0.x) };
-    let along_carry = |a: Vec3, b: Vec3| -> R<std::cmp::Ordering> { Ok(x(a)?.cmp(&x(b)?)) };
     let (first, last) = (&grips[0], &grips[n - 1]);
     let (back_grip, front_grip) = if x(last.at)? < x(first.at)? {
         (last, first)
     } else {
         (first, last)
     };
-    // The grips between, as many as `Load::of` keeps, from the carry's back toward its front.
-    let mut inner: Vec<(usize, &Grip)> = grips[1..n - 1].iter().take(INNER).enumerate().collect();
-    let mut err = None;
-    inner.sort_by(|(i, a), (j, b)| match along_carry(a.at, b.at) {
-        Ok(std::cmp::Ordering::Equal) => i.cmp(j),
-        Ok(o) => o,
-        Err(e) => {
-            err.get_or_insert(e);
-            i.cmp(j)
-        }
-    });
-    if let Some(e) = err {
-        return Err(e);
-    }
+    // The grips between, as many as `Load::of` keeps, in the load's own order.
+    let inner: Vec<&Grip> = grips[1..n - 1].iter().take(INNER).collect();
     let unit = {
         let l = load.long;
         let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
@@ -435,8 +423,14 @@ pub fn assign(
         })
     };
     let mut out = vec![hold(front, front_grip, None)?, hold(back, back_grip, None)?];
-    for ((body, place), (_, g)) in sides.iter().zip(inner.iter()) {
-        out.push(hold(*body, g, Some(place[1]))?);
+    // E202 (#5424): each side holds the free grip between the ends it stands nearest along the carry, ties to the lower
+    // number in the load's own order (`super::pair_sides`, as the lift checks it), not the k-th to join the k-th grip.
+    let along: Vec<i64> = inner.iter().map(|g| x(g.at)).collect::<R<_>>()?;
+    let stood: Vec<i64> = sides.iter().map(|(_, p)| p[0]).collect();
+    for ((body, place), k) in sides.iter().zip(super::pair_sides(&along, &stood)) {
+        if let Some(k) = k {
+            out.push(hold(*body, inner[k], Some(place[1]))?);
+        }
     }
     Ok(out)
 }
@@ -640,7 +634,7 @@ mod tests {
                 let (f, b) = ([ends[0] + d, 0], [ends[1] - d, 0]);
                 let h = assign(&g, &load, held, front, back, &[]).unwrap();
                 let within = far(f, plan(&h[0])) <= GRIP_REACH && far(b, plan(&h[1])) <= GRIP_REACH;
-                let check = load.check_lift(load.crew as usize, f, b, [0, 0], None);
+                let check = load.check_lift(load.crew as usize, f, b, [0, 0], None, &g);
                 assert_eq!(
                     check.is_ok(),
                     within,
@@ -678,7 +672,7 @@ mod tests {
                     .zip(&h[2..])
                     .all(|((_, p), hold)| far(*p, plan(hold)) <= GRIP_REACH);
                 let crew = 2 + at.len();
-                let check = load.check_sides(crew, f, b, [0, 0], None, &at);
+                let check = load.check_sides(crew, f, b, [0, 0], None, &at, &g);
                 assert_eq!(
                     check.is_ok(),
                     within,

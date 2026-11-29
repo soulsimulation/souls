@@ -100,8 +100,8 @@ export const isCrew = (kind) => /(^|:)carry_activity$/.test(String(kind ?? '').s
 
 /**
  * A load as `sim::activity::carry::Load::of` reads its entry: its long axis (the longest side), its middle above its
- * origin, and where its back and front carriers stand along that axis from its middle (µm, REACH beyond its outermost
- * grips). Null when the entry states no bounds or fewer than two grips apart.
+ * origin, and where its back and front carriers stand along that axis from its middle (µm, `reach` beyond its
+ * outermost grips, each end by itself). Null when the entry states no bounds or fewer than two grips apart.
  */
 export function loadOf(entry) {
   const b = entry?.geometry?.bounds_mm;
@@ -121,12 +121,13 @@ export function loadOf(entry) {
   // grips::assign: a frame's post, a bent's); and whether it is a part crews seat (it has joints)
   const hold = b[wide] * 500;
   const joins = Object.values(entry.points ?? {}).some((p) => p?.role === 'joint');
-  // how far beyond its end grip an end carrier stands (sim's Load::reach): REACH for a load that blocks a walker where
-  // it is set down; for one too low to (220 mm or less as it lies), as near as 0.25 m, never nearer than 75 mm beyond
-  // the load's end
-  const up = (axis === 1 ? b[2] : b[1]) * 1000, over = b[axis] * 500 - Math.max(-along[0], along.at(-1));
-  const reach = up > 0 && up <= 220_000 ? Math.min(Math.max(over + 75_000, 250_000), REACH) : REACH;
-  return { axis, long, halfLength: b[axis] * 500, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach, along.at(-1) + reach] };
+  // how far beyond its end grip each end carrier stands, the back's then the front's (sim's Load::reach, E202: each end
+  // by itself): REACH for a load that blocks a walker where it is set down; for one too low to (220 mm or less as it
+  // lies), as near as 0.25 m, never nearer than 75 mm beyond that end of the load, so never on it
+  const up = (axis === 1 ? b[2] : b[1]) * 1000, half = b[axis] * 500;
+  const low = up > 0 && up <= 220_000, end = (over) => (low ? Math.max(over + 75_000, 250_000) : REACH);
+  const reach = [end(half + along[0]), end(half - along.at(-1))];
+  return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]] };
 }
 
 /** `v` turned by the quaternion `q` ([w, x, y, z], any scale), as the copy's poses hold it. */

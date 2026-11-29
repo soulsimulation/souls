@@ -608,6 +608,86 @@ impl Crew<'_> {
     }
 }
 
+impl Crew<'_> {
+    /// [`out_of_reach`] for the crew's carriers ([`Crew::carriers`]), the load held at `held` with the crew's node at
+    /// `node`, its refusal naming the carrier's grip by its point name and ending `; next: stand at (x, z) mm` (E202,
+    /// #5424), on the ground's plan: an end carrier at its place beyond its grip ([`Load::places`]; for a load that
+    /// stands, [`sim::activity::carry::REACH`] beyond its edge on the carriers' line), a side beside its grip,
+    /// [`sim::activity::carry::SIDE_REACH`] off the load's side it stands on. The load's middle on the plan at
+    /// `middle`, its long axis there `axis` (none when it stands).
+    pub fn reach(
+        &self,
+        held: (Vec3, Quat),
+        node: (Vec3, Quat),
+        middle: [i64; 2],
+        axis: Option<[i64; 2]>,
+    ) -> R<()> {
+        use sim::activity::carry::{REACH, SIDE_REACH};
+        let carriers = self.carriers(held)?;
+        let Err(mut r) = out_of_reach(&carriers, node) else {
+            return Ok(());
+        };
+        let Some(c) = carriers.iter().find(|c| out_of_reach(&[**c], node).is_err()) else {
+            return Err(r);
+        };
+        let (f, k) = (self.front.feet, self.back.feet);
+        let line = [f.x - k.x, f.z - k.z];
+        let dot = |a: [i64; 2], b: [i64; 2]| i128::from(a[0]) * i128::from(b[0]) + i128::from(a[1]) * i128::from(b[1]);
+        // The load as the carry will hold it: turned round when the front stands at its own − end, as the lift has it.
+        let (load, a) = match axis {
+            Some(v) if dot(v, line) < 0 => (self.load.reversed()?, [-v[0], -v[1]]),
+            Some(v) => (*self.load, v),
+            None => (*self.load, line),
+        };
+        let holds = grips::assign(
+            self.grips,
+            self.load,
+            held,
+            self.front.body,
+            self.back.body,
+            &self
+                .sides
+                .iter()
+                .map(|s| (s.body, Carry::place_of(f, k, s.feet)))
+                .collect::<Vec<_>>(),
+        )?;
+        let name = holds
+            .iter()
+            .find(|h| h.body == c.body)
+            .map_or("its grip".to_owned(), |h| h.grip.clone());
+        let end = |front: bool| -> R<i64> {
+            Ok(match axis {
+                Some(_) => load.places()[usize::from(front)],
+                None => {
+                    let e = load.held_at(held.0, held.1)?.held_half()?.x + REACH;
+                    if front { e } else { -e }
+                }
+            })
+        };
+        let place = if c.body == self.front.body {
+            [end(true)?, 0]
+        } else if c.body == self.back.body {
+            [end(false)?, 0]
+        } else {
+            // Its grip between the ends, by its own order (the kind's grips: its ends first and last).
+            let k = self.grips[1..].iter().position(|g| g.name == name).unwrap_or(0);
+            let along = load.inner_own().get(k).copied().unwrap_or(0);
+            let d = [c.feet.x - middle[0], c.feet.z - middle[1]];
+            let plus = i128::from(a[0]) * i128::from(d[1]) - i128::from(a[1]) * i128::from(d[0]) > 0;
+            let off = load.half_width + SIDE_REACH;
+            [along, if plus { off } else { -off }]
+        };
+        let to = Load::stand_at(middle, a, place);
+        r.detail = format!(
+            "{}; next: stand at ({}, {}) mm",
+            r.detail.replacen("its grip", &name, 1),
+            to[0] / 1000,
+            to[1] / 1000
+        );
+        Err(r)
+    }
+}
+
 /// A crew's node on its set-in track or its way back (#5067 item 3, [`Assembly::tracks`]): its crew, where the node is
 /// on its ground (µm), when the track ends, whether it is the way back, and its carriers, held to their reach on it.
 #[derive(Clone, Copy, Debug)]
@@ -1213,6 +1293,12 @@ impl Assembly {
             Some(crew) => crew.carriers((slot, inside))?,
             None => Vec::new(),
         };
+        // E202: refused naming the grip and where to stand for it.
+        if let Some(c) = crew {
+            let axis = c.load.lies_along(at.rot)?;
+            let m = [at.pos.x + off.x, at.pos.z + off.z];
+            c.reach((slot, inside), (frame, turn), m, axis)?;
+        }
         out_of_reach(&carriers, (frame, turn))?;
         // The crew's node is set where the part is, so its change of parent moves nothing (#5067): from there the
         // crew's carry takes it into its carriers' hands on a track (`Carry::take_up`), never in one step.

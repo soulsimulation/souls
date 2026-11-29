@@ -797,6 +797,78 @@ mod from_entry {
         parse(&std::fs::read_to_string(root.join(path)).expect("the entry")).expect("json")
     }
 
+    /// E202 (#5424, E103 D2): a load too low to block a walker is taken from off its ends, each end carrier
+    /// `max(0.25 m, its grip's distance in from its end + 75 mm)` beyond its grip, each end by itself: never on the
+    /// load, always within reach of its grip, the same places held the other way round. A load that blocks a walker
+    /// keeps [`REACH`].
+    #[test]
+    fn e202_each_end_carrier_stands_off_its_own_end_of_a_low_load() {
+        for (file, places) in [
+            ("rack_beam.json", [-1_447_000, 1_447_000]),
+            ("two_by_four.json", [-989_500, 989_500]),
+            ("plywood_sheet.json", [-1_164_000, 1_164_000]),
+            ("rack_upright.json", [-1_294_000, 1_338_000]),
+            ("rack_upright_12ft.json", [-1_904_000, 1_904_000]),
+            ("rack_upright_6m.json", [-3_123_000, 3_123_000]),
+        ] {
+            let load = Load::of(&entry(file)).expect("a load");
+            assert_eq!(load.places(), places, "{file}");
+            assert!(-places[0] > load.half_length && places[1] > load.half_length, "{file}: off its ends");
+            for (p, g) in places.iter().zip(load.grips) {
+                assert!((p - load.hold_along(g)).abs() <= GRIP_REACH, "{file}: within reach of its grip");
+            }
+            let r = load.reversed().expect("turned round");
+            assert_eq!(r.places(), [-places[1], -places[0]], "{file}: held the other way round");
+        }
+        let generator = Load::of(&entry("generator.json")).expect("the generator");
+        assert_eq!(generator.reach(), [REACH; 2], "a load that blocks a walker");
+    }
+
+    /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.5 m in from its ends, so an end carrier
+    /// standing off its end ([`Load::reach`]) is within [`GRIP_REACH`] of its grip.
+    #[test]
+    fn e202_every_load_in_the_library_has_its_end_grips_near_its_ends() {
+        fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for f in std::fs::read_dir(d).expect("the library") {
+                let p = f.expect("a file").path();
+                if p.is_dir() {
+                    files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "json") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"), &mut all);
+        all.sort();
+        let mut loads = 0;
+        for p in all {
+            let Ok(e) = parse(&std::fs::read_to_string(&p).expect("read")) else {
+                continue;
+            };
+            let Ok(load) = Load::of(&e) else { continue };
+            loads += 1;
+            let inset = [load.half_length + load.grips[0], load.half_length - load.grips[1]];
+            assert!(inset.iter().all(|i| *i <= 500_000), "{}: its end grips {inset:?} µm in from its ends", p.display());
+            for (p_at, g) in load.places().iter().zip(load.grips) {
+                assert!((p_at - load.hold_along(g)).abs() <= GRIP_REACH, "{}: reach", p.display());
+            }
+        }
+        assert!(loads >= 12, "the library's loads: {loads}");
+    }
+
+    /// E202 (#5424, E103 D3): each side carrier holds the free grip between the ends it stands nearest along the load,
+    /// in join order, ties to the lower number; past the grips, none.
+    #[test]
+    fn e202_sides_hold_the_free_grip_they_stand_nearest() {
+        use super::super::pair_sides;
+        let g = [-1_400_000, 0, 1_400_000];
+        assert_eq!(pair_sides(&g, &[1_300_000, -1_500_000, 100_000]), [Some(2), Some(0), Some(1)]);
+        assert_eq!(pair_sides(&g, &[0, 0]), [Some(1), Some(0)], "the second nearest free one, the lower on a tie");
+        assert_eq!(pair_sides(&[-1, 1], &[0]), [Some(0)], "a tie: the lower number");
+        assert_eq!(pair_sides(&[5], &[5, 5]), [Some(0), None], "past its grips");
+    }
+
     #[test]
     fn c2_the_beam_and_the_upright_as_their_entries_state() {
         let beam = Load::of(&entry("rack_beam.json")).expect("the beam");
@@ -816,12 +888,13 @@ mod from_entry {
             Load {
                 half_length: 1_219_000,
                 half_width: 609_500,
-                grips: [-780_000, 780_000],
+                grips: [-900_000, 1_088_000],
                 crew: 2,
                 ..upright
             }
         );
-        assert_eq!(upright.places(), [-780_000 - REACH, 780_000 + REACH]);
+        // E202: on its end braces, 0.319 m and 0.131 m in from its ends; lying, each carrier off its own end.
+        assert_eq!(upright.places(), [-1_294_000, 1_338_000]);
         // 0.135 C6: the 6.1 m frame, held standing by one and carried by four to six, one at each of its six grips (a
         // crew of six: its front, its back and four sides).
         let tall = Load::of(&entry("rack_upright_6m.json")).expect("the 6.1 m upright");
@@ -1080,6 +1153,7 @@ mod from_entry {
                 [0, 0],
                 Some([plank.half_length, 0]),
                 s,
+                &[],
             )
         };
         assert!(check(&sides, 5).is_ok(), "{:?}", check(&sides, 5));
