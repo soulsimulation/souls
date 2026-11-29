@@ -40,6 +40,9 @@ test('the floor\'s ladder row is read and placed in the world', () => {
   assert.equal(ladders.length, 1);
   assert.ok(Math.abs(foot[0] - 10_368) < 1e-6 && Math.abs(foot[1] - 5_000) < 1e-6, `foot ${foot}`);
   assert.ok(Math.abs(face[0] - 10_038) < 1e-6 && Math.abs(face[1] - 5_000) < 1e-6, `face ${face}`);
+  // E205.3: a stair keeps its stair gait: its row is no ladder
+  const stair = { id: 's', ways: wayRows([[['link', 8], 'eden:stairs', ['f', 1], 900, 0, 2010, [[-1250, 0], [1250, 0]]]], (id) => String(id)) };
+  assert.deepEqual(laddersOf([stair], () => ({ p: [0, 0, 0], q: [1, 0, 0, 0] })), []);
 });
 
 test('E205.1: the link a body is on and how far along it, from its place on the row\'s line', () => {
