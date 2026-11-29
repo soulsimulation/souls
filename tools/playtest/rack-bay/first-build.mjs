@@ -27,8 +27,9 @@ export const FACTS = 'worlds/templates/empty/facts.json';
 export const PLAN = 'content/kinds/construction/deck_row_2.json';
 /** The row's middle on the plain, metres (the entry point is 0,0). At z 10, the third frame's top raise station (z 16.6)
  *  was refused walk.no-ground-there on the empty plain (run 10; the nearest point 0.7 m short, out of the lifter's reach),
- *  so the row stands nearer the entry. */
-export const ROW = [0, 6];
+ *  so the row stands nearer the entry, but with frame 1 laid clear of it (run 11: the first-born Soul, which cannot walk,
+ *  stands at the entry, and a frame laid over it is refused edit.would-bury). */
+export const ROW = [0, 8];
 /** Each place of the plan: its kind and its point, metres from the row's middle [x, z], read from the plan's entry. */
 export function places(entry = JSON.parse(readFileSync(join(REPO_ROOT, PLAN), 'utf8'))) {
   return Object.fromEntries(Object.entries(entry.slots).map(([name, s]) => [name, { kind: s.kinds[0], at: [s.at_mm[0] / 1000, s.at_mm[2] / 1000] }]));
@@ -61,7 +62,7 @@ const BEAM_FROM = '0.76';
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
 /** The wide camera (both bays, the piles and the crews, from the south-east) and the closer one on bay 1 from the
  *  north-east, the stair beyond it, for stills; the old page's eye and at, metres. */
-export const CAMERAS = { wide: ['10.5,5.5,14', '0,1.3,6'], close: ['6,3.6,1.5', '-0.5,1.4,5'] };
+export const CAMERAS = { wide: ['10.5,5.5,16', '0,1.3,8'], close: ['6,3.6,3.5', '-0.5,1.4,7'] };
 /** E305.2: what the driver had to know from outside `look`, `next` and `try` (each answer's own words). */
 export const OUTSIDE = [
   'where the creator lays each part (beams 2.4 and 3 m outside the row level with their places, 2x4s 4.7 m east, the flight 0.8 m west and 2.4 m south of its place): the plan names places, not piles',
@@ -122,8 +123,10 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
   const crew = async (a, b) => { const { crew: c } = await step(a, 'carry', 'offer', bodies[b]); await step(b, 'carry', 'accept', c); return c; };
   const row = ids['deck row'];
   const god = async (what, ops) => {
-    const a = await creator('batch', JSON.stringify(ops));
-    log(`creator: ${what} -> ${a.ok ? 'ok' : `REFUSED ${a.code} ${a.detail}`}`);
+    let a;
+    // a Soul passing where the part goes: the creator waits until it has moved (edit.would-bury's own fix)
+    for (let i = 0; i < 10; i++) { a = await creator('batch', JSON.stringify(ops)); if (a.ok || a.code !== 'edit.would-bury') break; await sleep(2000); }
+    log(`creator: ${what} -> ${a.ok ? 'ok' : `REFUSED ${a.code} ${a.detail ?? a.fix ?? ''}`}`);
     if (!a.ok) throw Object.assign(new Error(`creator: ${what} refused`), { answer: a });
   };
   const walks = (...to) => all(...to.map(([who, p]) => [who, 'walk', xz(p), '--wait']));
