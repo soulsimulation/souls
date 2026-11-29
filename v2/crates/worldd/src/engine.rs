@@ -4490,7 +4490,9 @@ impl Engine {
                 | Verb::Raise
                 | Verb::Lower
                 | Verb::Turn
-                | Verb::Goal,
+                | Verb::Goal
+                | Verb::Join
+                | Verb::Start,
             ) if target == Some(a) => return None,
             Some(_) => return Some(bound("only the crew's own steps are taken".into())),
             None => {}

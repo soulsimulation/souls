@@ -1147,11 +1147,16 @@ fn a4_two_souls_carry_a_plank_together_through_the_gateway() {
     let r = join.expect_err("lifted");
     assert!(r.contains("carry-lifted"), "{r}");
     // Both walk 3 m along x, side by side.
+    // #5373: each walk names the crew (walk parameter 4), so whichever starts first walks the whole crew and the
+    // other's is already done.
     let to = |p: Vec3| {
         let v = |n: i64| {
             u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
         };
-        BTreeMap::from([(1, Value::Array(vec![v(p.x + 3_000_000), v(0), v(p.z)]))])
+        BTreeMap::from([
+            (1, Value::Array(vec![v(p.x + 3_000_000), v(0), v(p.z)])),
+            (4, carry.to_value()),
+        ])
     };
     a.send("eden:walk", Some(g), to(at1()));
     b.send("eden:walk", Some(g), to(at2()));
@@ -2908,8 +2913,9 @@ fn r2_a_lift_whose_way_is_late_is_refused_by_name() {
 }
 
 /// 0.135 R2 off the clock (review of #4593): both carriers of each crew lift their carry in one tick. Both wait for
-/// their ways; when the ways come back the front's lift lands and the back's is refused `carry-lifted` before it reads
-/// its way. Nothing is kept for either afterwards: no lift waiting, no way (and no ground's geometry) held.
+/// their ways; when the ways come back the front's lift lands and the back's, the same lift, is answered already done
+/// (#5373) before it reads its way. Nothing is kept for either afterwards: no lift waiting, no way (and no ground's
+/// geometry) held.
 #[test]
 fn r2_two_carriers_lift_one_carry_in_one_tick_and_nothing_is_kept() {
     let both = crews_lift(None, true);
@@ -2919,10 +2925,10 @@ fn r2_two_carriers_lift_one_carry_in_one_tick_and_nothing_is_kept() {
             "crew {k}'s front lifts: {:?}",
             pair[0]
         );
-        assert_eq!(
-            pair[1],
-            (5, Err("carry-lifted".to_owned())),
-            "crew {k}'s back"
+        assert!(
+            matches!(&pair[1], (5, Ok(_))),
+            "crew {k}'s back: already done, {:?}",
+            pair[1]
         );
     }
     assert_eq!(both.kept, (0, 0), "nothing kept for the lifts");
