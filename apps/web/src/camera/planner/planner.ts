@@ -23,12 +23,13 @@
 // for a while.
 import { Rig, visibleLens, type Safe } from '../executor.ts';
 import { SubjectModel, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
+import type { Interior } from '../interior.ts';
 import { BAND, candidates, DEG, eyeOf, judge, kindOf, NEVER, ROOM, wrap, type Distrust, type Shot, type Space, type Verdict } from './shots.ts';
 
 /** The camera as the page has it. `safe`: the part of the frame no panel covers (-1 to 1 across and up; the whole
  *  frame without), which the subject is sized for and composed in. */
 export type View = { eye: Vec3; look: Vec3; fov: number; aspect: number; safe?: Safe | null };
-export type Reason = 'start' | 'ahead' | 'better' | 'wait' | 'ease' | 'replan' | 'cut' | 'stuck';
+export type Reason = 'start' | 'ahead' | 'better' | 'wait' | 'ease' | 'replan' | 'cut' | 'stuck' | 'enter' | 'exit';
 export type Pose = {
   eye: Vec3; look: Vec3; fov: number;
   /** True on the frame the camera was set down somewhere new. */
@@ -93,10 +94,14 @@ export class FollowPlanner {
   private pendingCut = false;
   private pending: { s: Subject; view: View; from: Vec3; shots: Shot[]; at: number; out: { shot: Shot; v: Verdict }[] } | null = null;
 
-  constructor(space: Space, probe: Probe | null = null) { this.space = space; this.probe = probe; }
+  /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
+  private readonly interior: Interior | null;
+  private room: Shot | null = null;
+
+  constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null) { this.space = space; this.probe = probe; this.interior = interior; }
 
   reset(): void {
-    this.shot = this.next = null; this.pending = null; this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
+    this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = [];
   }
 
@@ -106,6 +111,8 @@ export class FollowPlanner {
     // getting on or off a ride is another subject (C10): the shot is chosen afresh, and the rig eases to it from where the camera is
     const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
     this.kind = s.kind;
+    const indoors = this.indoors(t, dt, s, view);
+    if (indoors) return indoors;
     if (!this.shot || s.jumped || changed) this.pending = null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
     else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
@@ -125,6 +132,30 @@ export class FollowPlanner {
     const { eye, look, change } = this.rig.step(t, dt, shot, s, this.space, view, head, feet);
     const cut = set || change === 'cut';
     return { eye, look, fov: view.fov, cut, shot: shot.anchor ? 'hold' : kindOf(shot.frame + shot.az - s.front, s.moving), reason: this.waiting ? 'wait' : this.reason, high: s.kind === 'ride' && eye[1] - s.centre[1] > BAND.high };
+  }
+
+  /** Indoors (C11): the room's vantage is the shot, taken by a cut whatever the limiter says (going in is a cut's first
+   *  case; it is recorded, so the cuts after it wait their turn), and nothing is decided while it runs. When the
+   *  subject has left, the best outdoor shot is cut to, as soon as one stands. Null when the ordinary planner runs. */
+  private indoors(t: number, dt: number, s: Subject, view: View): Pose | null {
+    const I = this.interior;
+    if (!I) return null;
+    if (s.jumped) { I.reset(); this.room = null; }
+    const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t));
+    if (!want && !this.room) return null;
+    if (want && want !== this.room) {
+      this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
+      this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0;
+      this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true;
+    } else if (!want && t >= this.decideAt) {
+      this.decideAt = t + TUNING.decide;
+      const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye));
+      if (best) { this.room = null; I.left(); this.take(t, best.shot, 'exit'); return null; }
+    }
+    const shot = this.room!, cut = this.pendingCut; this.pendingCut = false;
+    const lead = s.centre, feet: Vec3 = [lead[0], lead[1], lead[2]], head: Vec3 = [lead[0], lead[1] + 0.93 * Math.min(s.height, 1.75), lead[2]];
+    const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: shot.fov }, head, feet);
+    return { eye, look, fov: shot.fov, cut, shot: 'room', reason: this.reason, high: false };
   }
 
   private scored(t: number, s: Subject, view: View, from: Vec3): { shot: Shot; v: Verdict }[] {
@@ -150,7 +181,7 @@ export class FollowPlanner {
   private take(t: number, shot: Shot, reason: Reason): void {
     this.shot = shot; this.reason = reason; this.since = t; this.failAt = Infinity; this.next = null; this.following = null;
     this.betterSince = null; this.threatened = null; this.waiting = false; this.unconfirmed = 0; this.pending = null;
-    if (reason === 'cut') this.pendingCut = true;
+    if (reason === 'cut' || reason === 'exit') this.pendingCut = true;
     this.count(reason);
   }
 
