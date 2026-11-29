@@ -1430,7 +1430,8 @@ impl Bodies {
                     Ok(p) => p,
                     Err(_) => continue,
                 },
-                _ => p.position,
+                // A body the world glides onto its seat is measured from where it stood (P4d).
+                _ => self.slots.sit_from(body).unwrap_or(p.position),
             };
             for s in self.slots.places_of(thing) {
                 let Ok(stand) = s.stand() else { continue };
@@ -2102,6 +2103,10 @@ impl Bodies {
     fn started(&mut self, id: Id, body: Id, r: R<Instance>) -> R<()> {
         let n = r?;
         self.live.insert(body, (id, Live::Place(n)));
+        // A sit, lie or rise is a record for viewers, as a form's move is (P4d D6).
+        if let Some(r) = self.moves.record(n) {
+            self.wind_log.push(seat_move(self.runner.now, body, r));
+        }
         Ok(())
     }
 
@@ -2143,6 +2148,13 @@ impl Bodies {
                     &self.town,
                     &t,
                 );
+                // A seat move cut short (a walk took its legs) is written again with how it ended, whatever its act
+                // is now: the page cuts its clip there (P4d D6).
+                if let Some((Fired::Cancelled(r), _)) = &fired
+                    && r.ended.as_ref().is_some_and(|e| e.how.as_str() != "done")
+                {
+                    self.wind_log.push(seat_move(at, t.node, r));
+                }
                 let Some(&(id, Live::Place(n))) = self.live.get(&t.node) else {
                     continue;
                 };
@@ -2895,6 +2907,33 @@ pub enum Cut {
     Stopped,
     /// Its sit, lie or rise runs to its end, a few seconds at most.
     Finishing,
+}
+
+/// A bare sit, lie or rise of `body` as a record for viewers (P4d D6): the `souls:form-move` event a form's move
+/// writes, with the body (2) and the move's record `r` (3), its target the seat's thing; the world's, to everyone.
+fn seat_move(at: Micros, body: Id, r: &replica::moves::MoveRecord) -> Effect {
+    use replica::effects::{Body, Cause, Envelope, Event, Rest};
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: body,
+        },
+        body: Body::Changes(Vec::new()),
+        events: Some(vec![Event {
+            name: Name::new("souls:form-move").unwrap_or_else(|| unreachable!("a name")),
+            fields: BTreeMap::from([
+                (2, body.to_value()),
+                (3, sim::forms::as_bytes(r.to_value())),
+            ]),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    }
 }
 
 fn refusal(name: &'static str, node: Id) -> Refusal {

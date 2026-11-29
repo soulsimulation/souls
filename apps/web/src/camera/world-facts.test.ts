@@ -1,0 +1,159 @@
+// C05 (#5345): the camera's world facts, read from the page's stream records: small records in the shape the stream
+// worker posts them (worker.ts `nodeRec`), and the links as the replica's node query lists them (key 9).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { NodeRec, PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { publicLinks } from '../v2-engine/source/source.ts';
+import { boxOf, WorldFacts } from './world-facts.ts';
+
+const Q = 2 ** 30;
+const node = (id: string, kind: string, parent: string | null, extra: Partial<NodeRec> = {}): NodeRec =>
+  ({ id, kind, parent, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, ...extra });
+const part = (n: number, nodes: NodeRec[], extra: Partial<PartRec> = {}): PartRec =>
+  ({ number: n, from: n * 1e6, to: (n + 1) * 1e6, nodes, removed: [], samples: [], hash: true, ...extra });
+const crew = (role: string, body: string) => ({ role, body, soul: `soul-${body}`, link: `l-${body}`, intent: `i-${body}` });
+
+// A building whose floor 0 holds two rooms side by side, the second turned a quarter about the vertical; a bench
+// outside, a balloon on a course, three bodies.
+const world: SnapshotRec = { removed: [], nodes: [
+  node('ground', 'eden:ground@1', null),
+  node('house', 'core/cottage@3', 'ground', { solids: [[0, 0, 4000, 3000, 0, 0, 5000, 0, 0]], placeName: 'Rose cottage' }),
+  node('f0', 'eden:floor@1', 'house', { fields: { 5: 0 } }),
+  node('f1', 'eden:floor@1', 'house', { fields: { 5: 1 } }),
+  node('kitchen', 'eden:room@1', 'f0', { pos: [-2_000_000, 0, 0], outline: [[-2000, -3000], [2000, -3000], [2000, 3000], [-2000, 3000]], placeName: 'Kitchen' }),
+  node('parlour', 'eden:room@1', 'f0', { pos: [2_000_000, 0, 0], rot: [Math.round(Q * Math.SQRT1_2), 0, Math.round(Q * Math.SQRT1_2), 0], outline: [[-3000, -2000], [3000, -2000], [3000, 2000], [-3000, 2000]], placeName: 'Parlour' }),
+  node('bench', 'core/bench@1', 'ground', { solids: [[0, 0, 900, 250, 90_000, 0, 450, 0, 0]], slots: [[0, -400, 450, 0, 0, 1]] }),
+  node('balloon', 'core/balloon@1', 'ground', { solids: [[0, 0, 1000, 1000, 0, 0, 12_000, 0, 0]], scale: 2_000_000, course: new Uint8Array([1]) }),
+  node('a', 'souls:body@1', 'ground', { soul: 'soul-a' }),
+  node('b', 'souls:body@1', 'ground', { soul: 'soul-b' }),
+  node('c', 'souls:body@1', 'f0', { soul: 'soul-c', pos: [-1_000_000, 0, 500_000] }),
+] };
+
+test('membership: the activity node and the member links together, roles from the node, state from field 2', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  const v0 = f.version;
+  f.part(part(1, [
+    node('dance', 'souls:dance@abc', 'ground', { crewMembers: [crew('lead', 'a')], fields: { 2: 1 } }),
+    node('a', 'souls:body@1', 'ground', { soul: 'soul-a', links: [['souls:member', 'dance']] }),
+  ]));
+  assert.ok(f.version > v0);
+  assert.deepEqual(f.of('a')!.activities.map((x) => [x.id, x.name, x.started, x.members.map((m) => [m.body, m.role])]),
+    [['dance', 'dance', false, [['a', 'lead']]]]);
+  // b joins: its link arrives with it, the node's rows after; until then b is a member without a role
+  f.part(part(2, [node('b', 'souls:body@1', 'ground', { soul: 'soul-b', links: [['souls:member', 'dance']] })]));
+  assert.deepEqual(f.activity('dance')!.members.map((m) => [m.body, m.role]), [['a', 'lead'], ['b', null]]);
+  f.part(part(3, [node('dance', 'souls:dance@abc', 'ground', { crewMembers: [crew('lead', 'a'), crew('follow', 'b')], fields: { 2: 2 } })]));
+  assert.equal(f.activity('dance')!.started, true);
+  assert.deepEqual(f.partners('a'), ['b']);
+  // a leaves: its link and its row go
+  f.part(part(4, [node('dance', 'souls:dance@abc', 'ground', { crewMembers: [crew('follow', 'b')], fields: { 2: 2 } }),
+    node('a', 'souls:body@1', 'ground', { soul: 'soul-a' })]));
+  assert.deepEqual(f.of('a')!.activities, []);
+  assert.deepEqual(f.partners('b'), []);
+  // the node removed: nothing names it
+  f.part(part(5, [node('b', 'souls:body@1', 'ground', { soul: 'soul-b' })], { removed: ['dance'] }));
+  assert.equal(f.activity('dance'), null);
+});
+
+test('an activity whose node is private is still known from the member links, without kind or roles', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  f.part(part(1, [node('a', 'souls:body@1', 'ground', { soul: 'soul-a', links: [['souls:member', 'secret']] }),
+    node('b', 'souls:body@1', 'ground', { soul: 'soul-b', links: [['souls:member', 'secret']] })]));
+  assert.deepEqual(f.activity('secret'), { id: 'secret', kind: null, name: null, started: null,
+    members: [{ body: 'a', role: null, soul: 'soul-a' }, { body: 'b', role: null, soul: 'soul-b' }] });
+});
+
+test('a link read from the other end (the thing, the activity) names the same body', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  f.part(part(1, [node('bench', 'core/bench@1', 'ground', { solids: [[0, 0, 900, 250, 0, 0, 450, 0, 0]], links: [['souls:reserves', 'b']] })]));
+  assert.equal(f.of('b')!.reserved!.id, 'bench');
+  assert.equal(f.of('bench')!.reserved, null);
+});
+
+test('reservation from souls:reserves, known before the body arrives, gone with the link', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  assert.equal(f.of('a')!.reserved, null);
+  f.part(part(1, [node('a', 'souls:body@1', 'ground', { soul: 'soul-a', pos: [9_000_000, 0, 0], links: [['souls:reserves', 'bench']] })]));
+  assert.deepEqual(f.of('a')!.reserved, { id: 'bench', kind: 'core/bench@1', box: boxOf([[0, 0, 900, 250, 90_000, 0, 450, 0, 0]]) });
+  assert.equal(f.of('a')!.ride, null, 'walking to it, not on it');
+  f.part(part(2, [node('a', 'souls:body@1', 'bench', { soul: 'soul-a', slot: 0, links: [['souls:reserves', 'bench']] })]));
+  { const { pose, frame, ...ride } = f.of('a')!.ride!;
+    assert.deepEqual(ride, { id: 'bench', kind: 'core/bench@1', slot: 0, moving: false, course: false, seat: false, box: boxOf([[0, 0, 900, 250, 90_000, 0, 450, 0, 0]]) });
+    assert.ok(pose && frame, 'where it was placed, and its parent frame'); }
+  f.part(part(3, [node('a', 'souls:body@1', 'ground', { soul: 'soul-a' })]));
+  assert.equal(f.of('a')!.reserved, null);
+  assert.equal(f.of('a')!.ride, null);
+});
+
+test('a ride is the thing the body is a child of; on a course it moves; its size is its solids, scaled', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  f.part(part(1, [node('b', 'souls:body@1', 'balloon', { soul: 'soul-b', slot: 2 })]));
+  { const { pose, frame, ...ride } = f.of('b')!.ride!;
+    assert.deepEqual(ride, { id: 'balloon', kind: 'core/balloon@1', slot: 2, moving: true, course: true, seat: false, box: { cx: 0, cz: 0, hx: 2000, hz: 2000, y0: 0, y1: 24_000 } });
+    assert.ok(pose && frame); }
+  // a sample moves it back onto the ground between records
+  f.part(part(2, [], { samples: [['b', 'ground', null, 2_500_000, 1, 2, 3]] }));
+  assert.equal(f.of('b')!.ride, null);
+});
+
+test('place: the floor it stands on, its level and building, and the room whose outline holds it', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  assert.deepEqual(f.of('c')!.place, { floor: 'f0', level: 0, room: 'kitchen', roomName: 'Kitchen', building: 'house', buildingName: 'Rose cottage' });
+  // the parlour is turned a quarter: its 6 m by 4 m outline covers 4 m in x and 6 m in z on the floor
+  f.part(part(1, [], { samples: [['c', 'f0', null, 1_500_000, 3_500_000, 0, 2_800_000]] }));
+  assert.equal(f.of('c')!.place.room, 'parlour');
+  assert.equal(f.roomAt('f0', 3_500, 2_800), 'parlour');
+  assert.equal(f.roomAt('f0', 4_500, 0), null, 'outside the turned outline');
+  f.part(part(2, [], { samples: [['c', 'f1', null, 2_500_000, 0, 3_000_000, 0]] }));
+  assert.deepEqual(f.of('c')!.place, { floor: 'f1', level: 1, room: null, roomName: null, building: 'house', buildingName: 'Rose cottage' });
+  assert.deepEqual(f.of('a')!.place, { floor: null, level: null, room: null, roomName: null, building: null, buildingName: null });
+  // a body sitting on a thing in a room: the room through the thing
+  f.part(part(3, [node('chair', 'core/chair@1', 'kitchen'), node('c', 'souls:body@1', 'chair', { soul: 'soul-c', slot: 0 })]));
+  assert.equal(f.of('c')!.place.room, 'kitchen');
+  assert.equal(f.of('c')!.place.floor, 'f0');
+});
+
+test('conversation: the newest private conversation a body spoke or heard in, members and time; never words', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  const turn = (speaker: string, at: number, conversation: string, members: string[]) =>
+    ({ speaker, at, length: 0, reach: 0, ref: `private:${conversation}`, words: null, private: { conversation, members } });
+  f.part(part(1, [], { said: [turn('a', 1_000, 'c1', ['b'])] }));
+  assert.deepEqual(f.of('b')!.conversation, { id: 'c1', members: ['a', 'b'], at: 1_000 });
+  assert.deepEqual(f.partners('a'), ['b']);
+  f.part(part(2, [], { said: [turn('b', 2_000, 'c2', ['c'])] }));
+  assert.equal(f.of('b')!.conversation!.id, 'c2');
+  assert.equal(f.of('a')!.conversation!.id, 'c1');
+});
+
+test('answers are cached until something changes, and nothing changes when nothing came', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  const v = f.version, first = f.of('a');
+  assert.equal(f.of('a'), first);
+  f.part(part(1, []));
+  assert.equal(f.version, v);
+  assert.equal(f.of('a'), first);
+  assert.equal(f.of('nobody'), null);
+});
+
+test('publicLinks keeps public member and reserves links only', () => {
+  const id = (n: number) => [new Uint8Array(16).fill(1), n];
+  const key = (v: unknown) => `k${(v as [Uint8Array, number])[1]}`;
+  const everyone = new Map([[1, 1]]), some = new Map([[1, 2]]);
+  assert.deepEqual(publicLinks([
+    [id(1), 'souls:member@1', id(5), everyone],
+    [id(2), 'souls:reserves', id(6), everyone],
+    [id(3), 'souls:body-of', id(7), everyone],
+    [id(4), 'souls:member', id(8), some],
+    [id(9), 'souls:member', 'not an id', everyone],
+  ], (v) => { if (!Array.isArray(v)) throw Error('id'); return key(v); }), [['souls:member', 'k5'], ['souls:reserves', 'k6']]);
+  assert.equal(publicLinks([], key), undefined);
+  assert.equal(publicLinks(undefined, key), undefined);
+});

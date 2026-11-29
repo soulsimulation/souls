@@ -2,8 +2,8 @@
 // for a Soul, prints the link and the short code, keeps the request and ends at once; nothing is left running. The
 // agent shows its person the link and the code and tells them what `start` will do. `start` (`startWait`) waits in the
 // foreground for the person's answer, bounded: approved, it keeps the token, and the caller starts the Soul's client
-// in the background (exit 0); refused, nothing joined (exit 1); past its bound, still waiting (exit 2: run start
-// again). Nothing runs in the background before the approval.
+// in the background (exit 0); refused or declined, nothing joined (exit 1); past its bound, still waiting (exit 2: run
+// start again). Nothing runs in the background before the approval.
 //
 // The request waiting is kept in `<home>/pairing.json` (mode 0600: its secret fetches the token once, and is never
 // printed), with the pid of the `start` waiting on it. Each outcome is a line in `<home>/pairing.log`, as before.
@@ -115,6 +115,9 @@ export async function startWait({ home, within = PAIR_WITHIN_S, tell = () => {},
     if (!(e instanceof Refused || e.code)) throw e;
     rmSync(join(home, FILE), { force: true });
     log(home, { ok: false, code: e.code ?? 'failed' });
+    // First day (28 Nov): the person's Decline on either card ends the wait at once, and the agent does not ask again.
+    if (e.code === 'declined') return { ok: false, code: 'declined', step: 'declined', exit: 1,
+      say: 'Your user declined this request on the page: nothing joined the world and nothing is running. Do not ask again unless they tell you to.' };
     return { ok: false, code: e.code ?? 'failed', ...(e.device ? { device: e.device } : {}), step: 'refused',
       say: `Not approved (${e.code ?? 'failed'}): nothing joined the world and nothing is running. \`node eden.mjs pair <world> --name "<Name>"\` asks again with a new code.`, exit: 1 };
   }
