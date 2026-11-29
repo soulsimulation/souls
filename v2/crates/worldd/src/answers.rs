@@ -3462,6 +3462,10 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.parts.push(c.part);
+                    // E209: the assemblies' facts, written again at the next tick where the edit changed them.
+                    if let Some(e) = self.engine.as_mut() {
+                        e.edited();
+                    }
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }

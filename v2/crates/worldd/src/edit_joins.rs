@@ -1,10 +1,10 @@
-//! A creator's place of a part into a bay's slot makes the joints a Soul's `part:put` into that slot makes (racks,
-//! lane C): the bay's seated parts of the kinds it rests on, at its level ([`crate::assembly::default_joins`], the
-//! put's own function), each a bare link (`Op::Link` with `bare`, the link alone, as a Soul's joint is). The parts a
-//! place sees seated are the bay's before the batch and those the batch placed before it, so a batch that places
-//! frames, then beams, joists and sheets is joined as a crew would build it, and one that places the beams first
-//! leaves them joined to nothing. The batch is then checked whole, and the structure rule (`sim::structure`) judges it
-//! at its commit, as it judges a Soul's put: a part left hanging refuses the batch `support.none`, naming it.
+//! A creator's place of a part into an assembly's place makes the joints a Soul's `part:put` into that place makes
+//! (racks, lane C; E209): every joint the plan lists between that place and a filled one, whichever of the two lists
+//! it ([`crate::assembly::default_joins`], the put's own function), each a bare link (`Op::Link` with `bare`, the link
+//! alone, as a Soul's joint is). The parts a place sees filled are the assembly's before the batch and those the batch
+//! placed before it, so a batch is joined the same whatever its order: frames then beams, or beams then the frames
+//! they join. The batch is then checked whole, and the structure rule (`sim::structure`) judges it at its commit, as
+//! it judges a Soul's put: a part left hanging refuses the batch `support.none`, naming it.
 //!
 //! A place whose batch already names its joints (bare links from it, `souls-god.mjs place --joins` or a batch op's
 //! `joins`) keeps them, never filtered, as `part:put --joins`. Either way a joint from a part placed into a bay's slot
@@ -181,7 +181,7 @@ pub fn with_joins(
         };
         // Seated before this place: in the bay before the batch, or placed by an earlier operation of it.
         let seated = |id: Id| order.get(&id).is_none_or(|(j, _)| *j < i);
-        let joins = crate::assembly::default_joins(tree, structure, th, pk.as_str(), k, &seated);
+        let joins = crate::assembly::default_joins(tree, structure, th, k, &seated);
         if joins.is_empty() {
             continue;
         }
