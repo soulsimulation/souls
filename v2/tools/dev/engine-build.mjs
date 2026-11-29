@@ -18,7 +18,6 @@
 // Prints JSON {key, shared, bin, pkg, built}; --key only the key; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
 // (run.sh reads them). In CI (CI set) nothing here runs: CI builds as it always has.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -54,19 +53,15 @@ export function sharedRoot(checkout = HERE_CHECKOUT) {
   return join(dirname(resolve(checkout, git(checkout, ['rev-parse', '--git-common-dir']))), '.local/engine-builds');
 }
 
-/** The environment cargo builds in: the shared sccache when it is installed (a wrapper already set is kept, as the
- *  farm's), else a clear line and a plain build. sccache keys a workspace crate by its absolute paths, so a crate one
- *  worktree compiled would never serve another; each checkout gets its own server (a port from its path) that strips
- *  the checkout's own folder (SCCACHE_BASEDIRS, read when a server starts), all over the one cache folder. */
-export function sccacheEnv(root, checkout = HERE_CHECKOUT, env = process.env) {
+/** The environment cargo builds in: the shared sccache when it is installed (a wrapper already set is kept), else a
+ *  clear line and a plain build. */
+export function sccacheEnv(root, env = process.env) {
   if (env.RUSTC_WRAPPER) return {};
   if (spawnSync('sccache', ['--version'], { stdio: 'ignore' }).status !== 0) {
     say('sccache is not installed, so this build shares no compiler cache (brew install sccache, or cargo install sccache)');
     return {};
   }
-  const port = 42000 + (parseInt(createHash('sha256').update(checkout).digest('hex').slice(0, 8), 16) % 1000);
-  return { RUSTC_WRAPPER: 'sccache', SCCACHE_DIR: env.SCCACHE_DIR ?? join(dirname(root), 'sccache'), SCCACHE_CACHE_SIZE: env.SCCACHE_CACHE_SIZE ?? SCCACHE_SIZE,
-    SCCACHE_BASEDIRS: env.SCCACHE_BASEDIRS ?? checkout, SCCACHE_SERVER_PORT: env.SCCACHE_SERVER_PORT ?? String(port) };
+  return { RUSTC_WRAPPER: 'sccache', SCCACHE_DIR: env.SCCACHE_DIR ?? join(dirname(root), 'sccache'), SCCACHE_CACHE_SIZE: env.SCCACHE_CACHE_SIZE ?? SCCACHE_SIZE };
 }
 
 const complete = (dir) => PROGRAMS.every((p) => existsSync(join(dir, 'bin', p))) && PKG_FILES.every((f) => existsSync(join(dir, 'pkg', f)));
@@ -140,7 +135,7 @@ export function engineBuild({ checkout = HERE_CHECKOUT, waitMs = 2 * 3600_000, c
       writeFileSync(join(lock, 'pid'), String(process.pid));
       if (complete(dir)) break;
       say(`no shared build of this engine version (${key.slice(0, 12)}): building it once, in ${target}`);
-      compile(checkout, target, sccacheEnv(root, checkout));
+      compile(checkout, target, sccacheEnv(root));
       // a checkout edited during the build is not the version it was asked for: that build is not shared
       if (engineKey(checkout) !== key) { say('v2/ or content/ changed during the build: kept in this checkout, not shared'); return answer(true); }
       publish(root, key, target);
