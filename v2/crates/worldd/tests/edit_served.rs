@@ -7009,6 +7009,11 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
             .act("part:put", crew_c, in_slot(bay, slots[slot]))
             .await;
         println!("crew C seats beam {} in {slot}: {got:?}", beam.counter());
+        for s in &w.souls {
+            let b = body_of(&w, *s);
+            println!("DIAG {} at {:?}", replica::world_model::show(b), body_at(&w, b));
+        }
+        println!("DIAG slot {:?} ua {ua:?} ub {ub:?}", slot_of(bay, slots[slot]));
         assert_eq!(got.kind, 1, "beam seated");
     }
     for (k, c, what) in [
