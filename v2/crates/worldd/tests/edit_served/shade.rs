@@ -821,6 +821,10 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
         "the front walks the crew back, 0.45 m east of bent_a",
     );
     still(&w, w.souls[1]);
+    // The back steps onto the bent's line itself, the crew keeping its span.
+    hands[1].walk_to(g, at(-900, -1_500));
+    done(socket_end(&mut hands[1].s), "the back onto the bent's line");
+    still(&w, w.souls[1]);
     let back = body_of(&w, w.souls[1]);
     let b = body_at(&w, back);
     // From the west post's box where bent_a has it (100 mm square, 850 mm west of the slot's middle), µm.

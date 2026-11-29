@@ -200,6 +200,11 @@ fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
     println!("held up {s} µm over its span");
     assert!(s >= 720_000, "out of reach: {s} µm");
     let node = where_is(&c.w, c.crew).2;
+    println!(
+        "front {:?} back {:?} node {node:?}",
+        body_at(&c.w, c.fb),
+        body_at(&c.w, c.bb)
+    );
     let to = v3(node.x - 550_000, 0, node.z - 800_000);
     let (g, crew) = (c.g, c.crew);
     let got = c.hands[0].act(
