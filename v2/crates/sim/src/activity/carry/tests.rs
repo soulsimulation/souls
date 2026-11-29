@@ -907,11 +907,18 @@ mod from_entry {
             let l = Load::of(&entry(file)).expect("a load");
             let grip = l.carried + l.turn.rotate(l.grip_mid).expect("turned").y;
             println!("{file}: its node {} µm, its grips {grip} µm up", l.carried);
-            assert!((l.carried - node).abs() <= 1_000, "{file}: its node {}", l.carried);
+            assert!(
+                (l.carried - node).abs() <= 1_000,
+                "{file}: its node {}",
+                l.carried
+            );
             assert!((grip - hands).abs() <= 1_000, "{file}: its grips {grip}");
             let (_, [low, high]) = l.as_held().expect("held");
             assert!(low >= 50_000, "{file}: its lowest side {low}");
-            assert!(high <= 2_100_000 || l.carried == HEIGHT, "{file}: its top {high}");
+            assert!(
+                high <= 2_100_000 || l.carried == HEIGHT,
+                "{file}: its top {high}"
+            );
             let r = l.reversed().expect("turned round");
             assert_eq!(r.carried, l.carried, "{file}: held the other way round");
         }
@@ -919,12 +926,22 @@ mod from_entry {
         // is (its middle 51 mm above its node): each as it was, its grips at 1.05 m and 1.101 m. Taken standing, lifted.
         let frame = Load::of(&entry("rack_upright.json")).expect("the frame");
         let lying = frame.held_at(Vec3::ZERO, frame.turn).expect("taken lying");
-        assert!((lying.carried - HEIGHT).abs() <= 1_000, "a lying frame taken: {}", lying.carried);
-        let standing = frame.held_at(Vec3::ZERO, Quat::IDENTITY).expect("taken standing");
+        assert!(
+            (lying.carried - HEIGHT).abs() <= 1_000,
+            "a lying frame taken: {}",
+            lying.carried
+        );
+        let standing = frame
+            .held_at(Vec3::ZERO, Quat::IDENTITY)
+            .expect("taken standing");
         assert_eq!(standing.carried, STAND_LIFT, "a frame taken standing");
         let beam = Load::of(&entry("rack_beam.json")).expect("the beam");
         let taken = beam.held_at(Vec3::ZERO, beam.turn).expect("taken");
-        assert_eq!((taken.carried, taken.above), (HEIGHT, 51_000), "a beam taken where its origin is");
+        assert_eq!(
+            (taken.carried, taken.above),
+            (HEIGHT, 51_000),
+            "a beam taken where its origin is"
+        );
     }
 
     /// E202 (#5424, E103 D3): each side carrier holds the free grip between the ends it stands nearest along the load,

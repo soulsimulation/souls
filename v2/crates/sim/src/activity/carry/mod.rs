@@ -474,7 +474,10 @@ impl Load {
                     _ => None,
                 };
                 let at = [c(0)?, c(1)?, c(2)?];
-                Some(((at[axis] - middle) * 1000, Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000)))
+                Some((
+                    (at[axis] - middle) * 1000,
+                    Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000),
+                ))
             })
             .collect();
         points.sort_by_key(|(a, _)| *a);
@@ -532,7 +535,9 @@ impl Load {
                 (b_at.z + f_at.z) / 2,
             ),
         };
-        load.carried = load.carried_at().map_err(|e| format!("a load's height: {e:?}"))?;
+        load.carried = load
+            .carried_at()
+            .map_err(|e| format!("a load's height: {e:?}"))?;
         Ok(load)
     }
 

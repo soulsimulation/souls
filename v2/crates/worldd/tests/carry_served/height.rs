@@ -5,8 +5,8 @@
 
 use super::grips::{crew_at, word_that};
 use super::*;
-use sim::activity::carry::grips::{self, Holds};
 use sim::activity::carry::HEIGHT;
+use sim::activity::carry::grips::{self, Holds};
 
 /// Where each load lies, its middle (the frame's foot), on N2's square: each along x but the generator and the beam.
 fn sheet_at() -> Vec3 {
@@ -41,10 +41,28 @@ fn height_world(d: &Path) -> String {
     ];
     let things = [
         ("e210-sheet", "e210-sheet@1", sheet_at(), 0, false),
-        ("e210-two-by-four", "e210-two-by-four@1", two_by_four_at(), 0, false),
+        (
+            "e210-two-by-four",
+            "e210-two-by-four@1",
+            two_by_four_at(),
+            0,
+            false,
+        ),
         ("e210-stair", "e210-stair@1", stair_at(), 0, false),
-        ("e210-generator", "e210-generator@1", generator_at(), 0, false),
-        ("e210-frame", "testworld-rack-upright@1", frame_at(), 38, true),
+        (
+            "e210-generator",
+            "e210-generator@1",
+            generator_at(),
+            0,
+            false,
+        ),
+        (
+            "e210-frame",
+            "testworld-rack-upright@1",
+            frame_at(),
+            38,
+            true,
+        ),
     ];
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
@@ -185,13 +203,76 @@ async fn e210_each_load_is_carried_with_its_grips_at_1_05_m_the_generator_uprigh
     // Lying along +x, its top east: its middle half its length east of its foot.
     let frame_mid = Vec3::new(frame_at().x + frame.half_length, 0, frame_at().z);
     let cases = [
-        ("the plywood sheet", "e210-sheet", "plywood_sheet.json", sheet_at(), true, "carry:lift", 1_050_500, HEIGHT),
-        ("the 2x4", "e210-two-by-four", "two_by_four.json", two_by_four_at(), true, "carry:lift", 1_050_500, HEIGHT),
-        ("the beam", "yard-beam-4", "rack_beam.json", beam_at(), false, "carry:lift", HEIGHT, HEIGHT),
-        ("the stair flight", "e210-stair", "stair_flight.json", stair_at(), true, "carry:lift", HEIGHT, 60_000),
-        ("the lying frame, taken", "e210-frame", "rack_upright.json", frame_mid, true, "part:take", HEIGHT, HEIGHT),
-        ("the lying frame, lifted", "e210-frame", "rack_upright.json", frame_mid, true, "carry:lift", HEIGHT, HEIGHT),
-        ("the generator", "e210-generator", "generator.json", generator_at(), false, "carry:lift", 1_540_000, HEIGHT),
+        (
+            "the plywood sheet",
+            "e210-sheet",
+            "plywood_sheet.json",
+            sheet_at(),
+            true,
+            "carry:lift",
+            1_050_500,
+            HEIGHT,
+        ),
+        (
+            "the 2x4",
+            "e210-two-by-four",
+            "two_by_four.json",
+            two_by_four_at(),
+            true,
+            "carry:lift",
+            1_050_500,
+            HEIGHT,
+        ),
+        (
+            "the beam",
+            "yard-beam-4",
+            "rack_beam.json",
+            beam_at(),
+            false,
+            "carry:lift",
+            HEIGHT,
+            HEIGHT,
+        ),
+        (
+            "the stair flight",
+            "e210-stair",
+            "stair_flight.json",
+            stair_at(),
+            true,
+            "carry:lift",
+            HEIGHT,
+            60_000,
+        ),
+        (
+            "the lying frame, taken",
+            "e210-frame",
+            "rack_upright.json",
+            frame_mid,
+            true,
+            "part:take",
+            HEIGHT,
+            HEIGHT,
+        ),
+        (
+            "the lying frame, lifted",
+            "e210-frame",
+            "rack_upright.json",
+            frame_mid,
+            true,
+            "carry:lift",
+            HEIGHT,
+            HEIGHT,
+        ),
+        (
+            "the generator",
+            "e210-generator",
+            "generator.json",
+            generator_at(),
+            false,
+            "carry:lift",
+            1_540_000,
+            HEIGHT,
+        ),
     ];
     for (what, id, file, mid, along_x, verb, node_at, hands_at) in cases {
         let load = im.nodes[id];
@@ -218,7 +299,10 @@ async fn e210_each_load_is_carried_with_its_grips_at_1_05_m_the_generator_uprigh
             node as f64 / 1000.0,
             hands.iter().map(|y| y / 1000).collect::<Vec<_>>()
         );
-        assert!((node - node_at).abs() <= 1_000, "{what}: its node at {node_at} µm: {node}");
+        assert!(
+            (node - node_at).abs() <= 1_000,
+            "{what}: its node at {node_at} µm: {node}"
+        );
         assert!(
             hands.len() == 2 * places.len() && hands.iter().all(|y| (y - hands_at).abs() <= 1_000),
             "{what}: each carrier's hands at {hands_at} µm: {hands:?}"
