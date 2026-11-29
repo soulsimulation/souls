@@ -77,7 +77,9 @@
 //!   it), so a fed part passes through nothing. A carrier behind the part walks beside it as on any set-in. A carrier whose hold the slide takes out of
 //!   its reach (the one nearest the bay: the part goes on over the beam, it cannot follow) **lets go there**, which is
 //!   admitted only when from then on the part rests on a fixed part under it and another carrier holds it to the end:
-//!   it is held, or borne and held, at every sample. Refused, the put says why and where it would be fed from
+//!   it is held, or borne and held, at every sample. Having let go it steps [`STEP_ASIDE`] off the part's line
+//!   before a walker comes that near (E102), to a side it can walk to, else the put is refused `part.way-blocked`.
+//!   Refused, the put says why and where it would be fed from
 //!   ([`FED_FROM`]). A fed set-in that is stopped goes back the way it came, at the pace it came, and a carrier who
 //!   let go takes its hold again where it left it if it still reaches it there (`crate::engine`). Any resting part
 //!   is fed so, not only a joist: a sheet or a beam slid onto what bears it, from up to its length and a put's reach
@@ -2441,7 +2443,7 @@ mod tests {
         assert_eq!((step.body, set_off), (id(2), when));
         assert_eq!(step.from, crew[1].feet);
         assert_eq!((step.to.x, step.to.z.abs()), (crew[1].feet.x, STEP_ASIDE));
-        let there_by = set_off + (STEP_ASIDE * 1_000_000).div_ceil(step.speed);
+        let there_by = set_off + (STEP_ASIDE * 1_000_000 + step.speed - 1) / step.speed;
         let walker = f.walks[0];
         let gap = |at: Micros| {
             let p = walked_to(&walker, f.slide, at);

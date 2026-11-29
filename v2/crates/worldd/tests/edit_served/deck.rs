@@ -999,6 +999,12 @@ fn named_place(detail: &str, words: &str) -> (i64, i64) {
 fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
     let mut k = Bay::serve_fed("deck-bay-fed", 4);
     k.frame();
+    // The frame's builders, Souls 1 and 2, stand off west of the bay: the feed's walk beside a part reads the ground
+    // and the bay's parts, not bystanders (Soul 1 stood at a 1.8 m beam's end, 0.37 m from where j1's walker ends).
+    k.walk(
+        &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
+        "Souls 1 and 2 off west of the bay",
+    );
     let (high, fed) = (k.high, k.fed.clone());
     // A 2x4's carriers stand 1.082 m from its middle, in line with it.
     const PLACE: i64 = 1_082;
