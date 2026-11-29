@@ -238,9 +238,10 @@ export class FollowPlanner {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
       this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0;
       this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true; I.took(t);
-    } else if (!want && !wait && t >= this.decideAt && this.space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]) === 0) {
-      // (C15: only once the Soul is out of every room. The nearer framings of this task fit inside a living room, and
-      // an ordinary shot taken there lost the Soul at the next doorway; rooms are the vantages' own, C16.)
+    } else if (!want && !wait && t >= this.decideAt && this.space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]) === 0 && !this.entering(s, true)) {
+      // (C15: only once the Soul is out of every room, and not on its way into the next: a doorway between two rooms
+      // is in neither. The nearer framings of this task fit inside a living room and stand in a doorway, and an
+      // ordinary shot taken there lost the Soul in the next room; rooms are the vantages' own, C16.)
       this.decideAt = t + TUNING.decide;
       const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye));
       if (best) { this.room = null; I.left(); this.take(t, best.shot, 'exit'); return null; }
