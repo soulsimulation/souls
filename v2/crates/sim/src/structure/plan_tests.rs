@@ -330,7 +330,7 @@ fn plan_a_rail_joined_to_one_post_only_braces_nothing() {
 }
 
 impl Build {
-    /// A joint between two parts already in the site.
+    /// A joint between two parts already in the site, owned by `part`.
     fn join(&mut self, part: Id, to: Id) -> Result<(), (String, String)> {
         let link = self.w.id();
         let change = Change::Link {
@@ -340,8 +340,8 @@ impl Build {
             owner: End::First,
             audience: Audience::Everyone,
         };
-        let site = self.w.site();
-        self.w.write(site, vec![change])
+        // Written by the part that owns it.
+        self.w.write(part, vec![change])
     }
 }
 
