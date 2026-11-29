@@ -10,6 +10,7 @@ import { isMain } from '../lib/is-main.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 export const FORMAT = 'souls-entry/1';
 
@@ -601,8 +602,9 @@ function placeJoins(name, joins, slots, p, err) {
 }
 
 /** The joins of a plan's places checked against the kinds they name (E101.1), `kinds` a Map of kind -> entry. A point
- *  is looked for among the kinds a place admits that are loaded; a place that names no kinds, or none loaded, is not
- *  checked here. Returns `{path, reason}` as validateEntry does. */
+ *  is looked for among the kinds a place admits; a join whose place, or the place it names, admits kinds none of which
+ *  is loaded is refused, so a join is never passed unchecked. A place that names no kinds admits any thing: its points
+ *  are not checked. Returns `{path, reason}` as validateEntry does. */
 export function joinErrors(entry, kinds) {
   const errors = [], slots = isObj(entry?.slots) ? entry.slots : {};
   const kindsOf = s => (isObj(s) && Array.isArray(s.kinds) ? s.kinds : []).map(k => kinds.get(k)).filter(isObj);
@@ -615,6 +617,7 @@ export function joinErrors(entry, kinds) {
       const q = `slots.${name}.joins.${i}`, other = isObj(j) ? slots[j.to] : undefined;
       if (!isObj(other)) return;
       const theirs = kindsOf(other);
+      for (const [place, s2, es] of [[name, s, mine], [j.to, other, theirs]]) if (Array.isArray(s2.kinds) && s2.kinds.length && !es.length) errors.push({path: q, reason: `"${place}" admits ${s2.kinds.join(', ')}, none of them loaded: load the kinds a plan joins to check it`});
       const own = mine.length && j.own !== undefined ? point(mine, j.own) : undefined, its = theirs.length && j.its !== undefined ? point(theirs, j.its) : undefined;
       if (mine.length && j.own !== undefined && !own) errors.push({path: `${q}.own`, reason: `"${j.own}" is no joint point of ${s.kinds.join(', ')}`});
       if (theirs.length && j.its !== undefined && !its) errors.push({path: `${q}.its`, reason: `"${j.its}" is no joint point of ${other.kinds.join(', ')}`});
@@ -1283,7 +1286,9 @@ if (isMain(import.meta.url)) {
     const {entry, errors} = parseEntry(readFileSync(file, 'utf8'));
     return {file, entry, errors: entry ? [...errors, ...validateEntry(entry)] : errors};
   });
-  const kinds = new Map(rows.filter(r => r.entry).map(r => [r.entry.kind, r.entry]));
+  // a join is checked against the kinds it names: the library's, under the files given
+  const library = loadDir(fileURLToPath(new URL('../../content/kinds', import.meta.url))).map(f => parseEntry(readFileSync(f, 'utf8')).entry).filter(isObj);
+  const kinds = new Map([...library, ...rows.map(r => r.entry).filter(isObj)].map(e => [e.kind, e]));
   for (const r of rows) if (r.entry && !r.errors.length) r.errors.push(...joinErrors(r.entry, kinds));
   let hashes = new Map(), hashError;
   try { hashes = hashKinds(rows.filter(r => !r.errors.length).map(r => r.entry)); } catch (e) { hashError = e.message; }

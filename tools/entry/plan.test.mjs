@@ -73,6 +73,24 @@ test('E301.2: the rack bay and the deck bay keep their places and gain their joi
   }
 });
 
+test('E301.1, E301.2: every join that names two points names two that meet: within 100 mm of each other in place', () => {
+  const at = (s, pt) => {
+    const turn = s.turn_mdeg ?? 0, c = Math.round(Math.cos(turn * Math.PI / 180000)), n = Math.round(Math.sin(turn * Math.PI / 180000));
+    return [s.at_mm[0] + c * pt.at_mm[0] + n * pt.at_mm[2], s.at_mm[1] + pt.at_mm[1], s.at_mm[2] - n * pt.at_mm[0] + c * pt.at_mm[2]];
+  };
+  let pairs = 0;
+  for (const k of ['mars:rack_bay', 'mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:shade_site']) {
+    const slots = entry(k).slots;
+    for (const [n, s] of Object.entries(slots)) for (const j of s.joins ?? []) {
+      if (!j.own || !j.its) continue;
+      const a = at(s, entry(s.kinds[0]).points[j.own]), b = at(slots[j.to], entry(slots[j.to].kinds[0]).points[j.its]);
+      assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= 100), `${k} ${n} ${j.own} -> ${j.to} ${j.its}: ${a} vs ${b}`);
+      pairs++;
+    }
+  }
+  assert.equal(pairs, 8 + 8 + 16 + 24 + 4);
+});
+
 test('E301.3: each joint point of the standing kinds names its brace, its post; the 12 ft frame needs two levels', () => {
   for (const k of ['mars:rack_upright', 'mars:rack_upright_12ft', 'mars:timber_bent']) {
     const points = Object.entries(entry(k).points).filter(([, p]) => p.role === 'joint');

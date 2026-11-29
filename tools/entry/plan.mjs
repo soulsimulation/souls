@@ -88,7 +88,7 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, kind 
     place('stair', flight, [stair.side === 'l' ? -x : x, 0, mid(stair.bay) + BAY.stair], {turn_mdeg: stair.side === 'l' ? 0 : 180000, joins: [{to: `beam_${stair.bay}_high_${stair.side}`}]});
   }
   const word = ['', 'one', 'two', 'three', 'four', 'five', 'six'][bays] ?? String(bays);
-  const card = bays === 1 ? 'A deck bay: two 12 ft frames, four beams, five joists, two sheets, a stair.'
+  const card = bays === 1 ? `A deck bay: two 12 ft frames, four beams, five joists, two sheets, ${stair ? 'a stair' : 'no stair'}.`
     : `${word[0].toUpperCase()}${word.slice(1)} deck bays in a row, a frame shared between each two, ${stair ? 'one stair' : 'no stair'}.`;
   const entry = {
     format: 'souls-entry/1', kind, owner: 'thing', slots,

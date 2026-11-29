@@ -138,12 +138,14 @@ test('A5: a form owned by the body\'s family and one owned by a kind of ground b
   assert.throws(() => F.hashKinds([sand, loop]), /circle: eden:sand -> eden:sandcastle -> eden:sand/);
 });
 
+const row0 = kinds => kinds.get('mars:deck_row_2');
 test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accepted; bad joins are refused by name', () => {
-  const kinds = new Map(['construction', 'carpentry'].flatMap(f => F.loadDir(root + `content/kinds/${f}`)).map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
-  for (const k of ['mars:rack_bay', 'mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:shade_site', 'mars:rack_upright', 'mars:rack_upright_12ft', 'mars:timber_bent']) {
-    assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
-    assert.deepEqual(F.joinErrors(kinds.get(k), kinds), [], k);
-  }
+  const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
+  // every entry of the library, so a later plan with a bad join fails here
+  for (const [k, e] of kinds) assert.deepEqual(F.joinErrors(e, kinds), [], k);
+  for (const k of ['mars:rack_bay', 'mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:shade_site', 'mars:rack_upright', 'mars:rack_upright_12ft', 'mars:timber_bent']) assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
+  // a join is never passed unchecked: kinds it names that are not loaded are refused
+  assert.ok(F.joinErrors(row0(kinds), new Map()).some(x => x.path === 'slots.beam_1_low_l.joins.0' && x.reason.includes('none of them loaded')));
   const row = kinds.get('mars:deck_row_2');
   const joinRefused = (edit, path, word) => {
     const e = copy(row); edit(e.slots);
