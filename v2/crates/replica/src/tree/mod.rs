@@ -39,6 +39,7 @@ use crate::pose::{Frame, Owner, Pose, Quat, Support, Vec3};
 use crate::time::{Micros, TimeEffect};
 use crate::world_model::{Audience, DEPTH_LIMIT, End};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 type R<T> = Result<T, Refusal>;
@@ -147,7 +148,9 @@ struct NodeRec {
     depth: u8,
     children: Vec<Handle>,
     links: Vec<Entry>,
-    fields: BTreeMap<u64, Value>,
+    /// Shared with the tree's frozen copies ([`Tree::frozen`], #5513): every writer goes through `Arc::make_mut`, so
+    /// a node's fields are copied only when it changes while a copy still holds them.
+    fields: Arc<BTreeMap<u64, Value>>,
     at: Where,
     /// Its hash as last sealed (K5); `None` once changed. A node without one has no ancestor with one.
     hash: Option<Hash>,
@@ -384,7 +387,7 @@ impl Tree {
             depth: 0,
             children: Vec::new(),
             links: Vec::new(),
-            fields: BTreeMap::new(),
+            fields: Arc::default(),
             at: Where::Root,
             hash: None,
             state: None,
@@ -792,9 +795,9 @@ impl Tree {
 
     fn set_field(&mut self, slot: u32, field: u64, to: Value) {
         self.touch(slot);
-        let old = self.nodes[slot as usize].fields.insert(field, to);
+        let old = Arc::make_mut(&mut self.nodes[slot as usize].fields).insert(field, to);
         self.log(move |t| {
-            let f = &mut t.nodes[slot as usize].fields;
+            let f = Arc::make_mut(&mut t.nodes[slot as usize].fields);
             match old {
                 Some(v) => f.insert(field, v),
                 None => f.remove(&field),
@@ -891,7 +894,7 @@ impl Tree {
         rec.life = Life::Free;
         rec.children = Vec::new();
         rec.links = Vec::new();
-        rec.fields = BTreeMap::new();
+        rec.fields = Arc::default();
         if let Where::Moving(ix) = std::mem::replace(&mut rec.at, Where::Root) {
             self.moving[ix as usize] = None;
             self.moving_free.push(ix);
@@ -1274,7 +1277,7 @@ impl Tree {
                     depth: u8::try_from(depth).unwrap_or(u8::MAX),
                     children: Vec::new(),
                     links,
-                    fields: fields.clone(),
+                    fields: Arc::new(fields.clone()),
                     at: Where::Still(Place::of(pose)),
                     hash: None,
                     state: None,
@@ -1629,7 +1632,7 @@ impl Tree {
                 depth: 0,
                 children: Vec::new(),
                 links,
-                fields: n.fields.clone(),
+                fields: Arc::new(n.fields.clone()),
                 at: Where::Still(place),
                 // Never sealed (K5): a node put in flight is new to this tree.
                 hash: None,
@@ -1749,7 +1752,7 @@ impl Tree {
             parent: (rec.parent != NONE).then(|| self.nodes[rec.parent as usize].id),
             slot: rec.slot,
             audience: rec.audience,
-            fields: rec.fields.clone(),
+            fields: (*rec.fields).clone(),
             place: self.place_of(rec).map(|p| {
                 let frame = Frame {
                     node: rec.id,

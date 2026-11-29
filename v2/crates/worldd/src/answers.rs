@@ -753,9 +753,9 @@ pub struct Config {
     pub lockstep: bool,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
-    /// The newest checkpoint of that folder, already being read on another thread (S5: a serve reads it while it
-    /// builds the world's facts); none: [`start`] reads it itself.
-    pub restoring: Option<std::thread::JoinHandle<R<Option<checkpoint::Restored>>>>,
+    /// The newest checkpoint of that folder, already read (S5: a serve reads it once while it builds the world's facts,
+    /// #5513); none: [`start`] reads it itself.
+    pub restoring: Option<Option<checkpoint::Restored>>,
     /// Starts the view tier (R3) on the log, which each synced tick is handed to.
     pub views: bool,
     /// Nodes the auditor checks a tick (K11).
@@ -6852,10 +6852,7 @@ pub fn start<S: Storage + 'static>(
     mut cfg: Config,
 ) -> R<World> {
     let restored = match (&cfg.checkpoints, cfg.restoring.take()) {
-        (Some(_), Some(reading)) => reading.join().map_err(|_| Refusal {
-            name: "checkpoint-restore-panicked",
-            detail: "the checkpoint's reader stopped".into(),
-        })??,
+        (Some(_), Some(read)) => read,
         (Some((dir, _)), None) if dir.exists() => restore(dir)?,
         _ => None,
     };
