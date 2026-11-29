@@ -2889,7 +2889,7 @@ async function carry(req) {
   // Checked again when its goal is named (`carry open`'s last step): both walked to the load at once, and the first
   // to name its goal keeps it; the other's open then leaves the crew it made (`openSteps`).
   if (req.kind !== 'part' && (req.do === 'open' || req.do === 'goal') && req.load) {
-    const holder = rows.get(rows.get(req.load)?.parent), other = isCrew(holder?.kind) ? holder : [...rows.values()].find((r) => r.id !== req.crew && isCrew(r.kind) && r.members?.length && r.load === req.load);
+    const holder = rows.get(rows.get(req.load)?.parent), other = isCrew(holder?.kind) ? holder : [...rows.values()].find((r) => r.id !== req.crew && isCrew(r.kind) && r.members?.length && (r.load ?? (r.goal ? crewLoad(rows, r, { at, entryOf: (x) => (x ? kinds[x.entry ?? x.kind] : null) })?.id : null)) === req.load);
     if (other) {
       const whose = `${nameIn(rows, other.members?.[0]?.body, mine)}'s crew (${other.id})`;
       return closing({ ok: false, code: 'carry-load-claimed', detail: other === holder ? `${whose} holds it: \`look\` for another` : `${whose} is for it already`, ...(other === holder ? {} : { next: `join it: \`join ${other.id}\`` }) }, null, { age });
