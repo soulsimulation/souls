@@ -68,7 +68,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-use replica::effects::{Actor, Body, Effect, Refusal, TimerRec};
+use replica::effects::{Actor, Body, Effect, Header, Refusal, TimerRec};
 use replica::encode::Name;
 use replica::host::{Answer, Ask, F_CROSSING, Seen};
 use replica::ids::{Id, Minter, Scope};
@@ -2330,12 +2330,7 @@ impl Acts {
     }
 
     /// [`Acts::new`] over entries already pinned by `header` ([`pin_made`]), kept shared (M13, #5512).
-    pub fn pinned(
-        kinds: Arc<Json>,
-        library: Vec<Move>,
-        header: replica::effects::Header,
-        scope: Scope,
-    ) -> Acts {
+    pub fn pinned(kinds: Arc<Json>, library: Vec<Move>, header: Header, scope: Scope) -> Acts {
         let mut forms = Forms::new();
         forms.kinds(&loaded(&kinds));
         forms.zone(header.clone());
