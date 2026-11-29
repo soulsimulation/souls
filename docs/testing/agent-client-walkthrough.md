@@ -202,6 +202,10 @@ empty slot says what fits (`takes`), how many carry it (`hands`), and, from the 
 the empty slots it `waits_on` (a beam waits on the frames it joins); a crew whose goal is that slot is named under
 `bringing`. With every slot filled it says `status: built`.
 
+`help rack bay` prints the bay's own how-to from its entry (who carries what, what waits on what, when the holders
+can let go). A part an open crew is already for gets no second crew: `carry open` answers `carry-load-claimed` and its
+`next` is the `join` of that crew.
+
 A seated frame stays held by whoever is left in its crew until beams join it. The second frame goes to `upright_b`
 the same way, then the beams to `beam_low_l`, `beam_low_r`, `beam_high_l`, `beam_high_r`; `part unseat` takes each
 out again, `part put "$CREW" here` lays it on the ground. `node eden.mjs help carry` has every step.
