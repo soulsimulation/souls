@@ -55,6 +55,10 @@ struct Rack {
     slots: BTreeMap<String, u64>,
 }
 
+/// A frame entry's `brace_levels` of 2, put first in its state.
+const BRACE_LEVELS_2: &str = "\"state\": {\"brace_levels\": {\"n\": 32, \"type\": \"int\", \"unit\": \"count\", \
+    \"default\": 2, \"audience\": {\"rule\": \"everyone\"}},";
+
 fn rack(height: i64, crew: u64) -> Rack {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
     let mut files: Vec<(String, String)> = std::fs::read_dir(&dir)
@@ -75,15 +79,26 @@ fn rack(height: i64, crew: u64) -> Rack {
                 json = json
                     .replace("[1219, 2438, 76]", &format!("[1219, {height}, 76]"))
                     .replacen("\"default\": 2,", &format!("\"default\": {crew},"), 1);
+                // A frame above 9.5 ft is braced at two levels (`requiredLevels`), as `rack_upright_12ft` says.
+                if height > 2_896 {
+                    json = json.replacen("\"state\": {", BRACE_LEVELS_2, 1);
+                }
             }
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            (name, json)
+        })
+        .collect();
+    files.sort();
+    let entries = super::entries_of(&files);
+    let files: Vec<(String, String)> = files
+        .into_iter()
+        .map(|(name, json)| {
             (
                 name,
                 entry_to_kind(&without_roles(&json)).expect("an entry"),
             )
         })
         .collect();
-    files.sort();
     let sources: Vec<(&str, &str)> = files
         .iter()
         .map(|(a, b)| (a.as_str(), b.as_str()))
@@ -110,7 +125,7 @@ fn rack(height: i64, crew: u64) -> Rack {
         .iter()
         .map(|(k, s)| (s.name.as_ref().unwrap().as_str().to_owned(), *k));
     let slots = slots.collect();
-    let structure = Structure::new(&kinds, &sources);
+    let structure = Structure::from_entries(&entries);
     Rack {
         kinds,
         structure,
@@ -225,7 +240,7 @@ struct Build {
 }
 
 /// The ids a built bay has.
-struct Bay {
+struct Assembly {
     root: Id,
     bay: Id,
     frames: [Id; 2],
@@ -237,7 +252,7 @@ struct Bay {
 }
 
 /// A replica holding `build`, loaded as a world's log would load it (the viewer's apply: no check).
-fn built(rack: &Rack, build: &Build) -> (Replica, Header, Bay, Minter) {
+fn built(rack: &Rack, build: &Build) -> (Replica, Header, Assembly, Minter) {
     let mut mint = Minter::new(Scope([0x18; 16]));
     let mut id = || mint.mint().expect("an id");
     let root = id();
@@ -320,7 +335,7 @@ fn built(rack: &Rack, build: &Build) -> (Replica, Header, Bay, Minter) {
     }
     live.apply(&part(&h, &[effect(0, root, Actor::World, changes)]))
         .expect("built");
-    let b = Bay {
+    let b = Assembly {
         root,
         bay,
         frames,
@@ -362,7 +377,7 @@ enum Do {
     PlaceLoose,
 }
 
-fn effects(rack: &Rack, b: &Bay, live: &Replica, mint: &mut Minter, d: &Do) -> Vec<Effect> {
+fn effects(rack: &Rack, b: &Assembly, live: &Replica, mint: &mut Minter, d: &Do) -> Vec<Effect> {
     let seq = live.version();
     let world = Actor::World;
     match d {
@@ -680,10 +695,14 @@ fn a2a_a_souls_act_that_unjoins_a_beam_is_refused_naming_it_before_anything_move
     let r = write_guarded(&mut live, &es, &rack.structure).expect_err("refused");
     println!("{}: {}", r.name, r.detail);
     assert_eq!(r.name, "support.none");
-    assert!(r.detail.starts_with(&show(b.beams[0])), "{}", r.detail);
+    // E201: a part is named by its kind's name and its id.
+    let beam = format!("mars:rack_beam {}", show(b.beams[0]));
+    assert!(r.detail.starts_with(&beam), "{}", r.detail);
     assert!(
-        r.detail
-            .contains(&format!("its joint to {}", show(b.frames[1]))),
+        r.detail.contains(&format!(
+            "its joint to mars:rack_upright {}",
+            show(b.frames[1])
+        )),
         "{}",
         r.detail
     );
@@ -729,7 +748,9 @@ fn a2b_a_creators_edit_that_removes_the_frame_under_four_beams_is_refused_naming
     println!("remove frame a: {} {}", r.name, r.detail);
     assert_eq!(r.name, "support.none");
     assert!(
-        b.beams.iter().any(|x| r.detail.starts_with(&show(*x))),
+        b.beams.iter().any(|x| r
+            .detail
+            .starts_with(&format!("mars:rack_beam {}", show(*x)))),
         "{}",
         r.detail
     );
@@ -949,7 +970,8 @@ fn a2c_a_holder_leaving_a_frame_that_needs_them_is_refused_by_b5s_leave() {
     let (name, detail, frame) = leave_one(2).expect_err("refused");
     println!("crew 2, one of two leaves: {name}: {detail}");
     assert_eq!(name, "support.holders");
-    assert!(detail.starts_with(&show(frame)), "{detail}");
+    let named = format!("mars:rack_upright {}", show(frame));
+    assert!(detail.starts_with(&named), "{detail}");
     assert!(detail.contains("held by 1 of the 2"), "{detail}");
     // With a hold crew of one, the other holder is enough: the leave is accepted.
     leave_one(1).expect("one holder is enough");
@@ -958,7 +980,7 @@ fn a2c_a_holder_leaving_a_frame_that_needs_them_is_refused_by_b5s_leave() {
 /// One check on a full bay (two frames held, four beams joined), `runs` times: the rack, the live copy, the bay and
 /// each check's real time in ns, sorted. Printed with p50, p99 and max; asserted only by the speed bar below.
 #[allow(clippy::disallowed_methods)] // measures the check's real time (A3); the rule itself reads no clock
-fn full_bay_checks(runs: usize) -> (Rack, Replica, Header, Bay, Vec<u64>) {
+fn full_bay_checks(runs: usize) -> (Rack, Replica, Header, Assembly, Vec<u64>) {
     let rack = rack(3_658, 1);
     let (live, h, b, _) = built(
         &rack,
@@ -1098,8 +1120,7 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                 .map(|n| n.id())
                 .collect()
         };
-        let joins = |pk: &str, _k: u64| seated(pk);
-        let waits = rack.structure.waits(tree, bay.bay, &joins).expect("a bay");
+        let waits = rack.structure.waits(tree, bay.bay).expect("a bay");
         let name = |k: u64| {
             rack.slots
                 .iter()
@@ -1199,20 +1220,12 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
     }
     // The bytes the bay holds: each slot's number to its list, the same on every run; a full bay the empty map.
     let (live, _, bay, _) = built(&ft12, &build(LYING, LYING, vec![]));
-    let w = ft12
-        .structure
-        .waits(live.tree(), bay.bay, &|_, _| Vec::new())
-        .expect("a bay");
+    let w = ft12.structure.waits(live.tree(), bay.bay).expect("a bay");
     let v = Structure::waits_value(&w);
     assert_eq!(v, Structure::waits_value(&w.clone()));
     assert_eq!(
         Structure::waits_value(&BTreeMap::new()),
         Value::Map(BTreeMap::new())
     );
-    assert_eq!(
-        ft12.structure
-            .waits(live.tree(), bay.root, &|_, _| Vec::new()),
-        None,
-        "no bay"
-    );
+    assert_eq!(ft12.structure.waits(live.tree(), bay.root), None, "no bay");
 }

@@ -3767,17 +3767,15 @@ fn serve(args: &[String]) -> R<()> {
     }
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
-    // S5: a world's newest checkpoint is read while its facts are built (a fork reads its own below), once for the
-    // towns and the stream and once for the engine, which takes its own copy.
-    let read_newest = || {
+    // S5: a world's newest checkpoint is read while its facts are built, once (#5513): the engine takes what is read,
+    // and the towns and the stream a frozen copy of its tree, which shares the nodes' fields with it.
+    let restoring = {
         let d = dir.join("checkpoints");
         std::thread::spawn(move || match d.is_dir() {
             true => answers::restore(&d),
             false => Ok(None),
         })
     };
-    let restoring = (meta.get("fork") != Some(&Json::Bool(true))).then(read_newest);
-    let engine_restoring = Some(read_newest());
     // The world's stock (#4837): one that does not read is said, and the world serves with none.
     let stock = worldd::stock::Data::read(&dir).unwrap_or_else(|e| {
         eprintln!("worldd: stock not read ({e}); a take carries nothing");
@@ -3845,20 +3843,27 @@ fn serve(args: &[String]) -> R<()> {
     // The newest checkpoint first, so the log is read from its place (K4b): only the records after it are read and
     // held, so a restart's read follows the log since the last checkpoint, never the world's age (#2803). A fork's
     // checkpoint is its authoritative base; any other world's is the one the engine resumes from.
-    let fork_restored = match &stored_header {
-        Some(_) => Some(
-            answers::restore(&dir.join("checkpoints"))
-                .map_err(refusal)?
-                .ok_or("served-fork-checkpoint-missing")?,
-        ),
-        None => None,
+    let engine_restored = restoring
+        .join()
+        .map_err(|_| "checkpoint-restore-panicked")?
+        .map_err(refusal)?;
+    let copy = |r: &sim::checkpoint::Restored| sim::checkpoint::Restored {
+        tree: r.tree.frozen(),
+        root: r.root.clone(),
+        rejected: Vec::new(),
+        blobs: Default::default(),
     };
-    let newest = match restoring {
-        Some(r) => r
-            .join()
-            .map_err(|_| "checkpoint-restore-panicked")?
-            .map_err(refusal)?,
-        None => None,
+    let (fork_restored, newest) = match &stored_header {
+        Some(_) => (
+            Some(
+                engine_restored
+                    .as_ref()
+                    .map(copy)
+                    .ok_or("served-fork-checkpoint-missing")?,
+            ),
+            None,
+        ),
+        None => (None, engine_restored.as_ref().map(copy)),
     };
     let place = fork_restored
         .as_ref()
@@ -4169,8 +4174,10 @@ fn serve(args: &[String]) -> R<()> {
         &built.activities,
         &worldd::moves::library().map_err(refusal)?,
     );
+    // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
+    // keep this copy, never their own.
     let rules = Rules {
-        kinds: Json::Obj(kinds),
+        kinds: Arc::new(Json::Obj(kinds)),
         moves,
     };
     // The joined-part rule the world checks every write on (B18, B20 #3356), read from its entries.
@@ -4242,7 +4249,7 @@ fn serve(args: &[String]) -> R<()> {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
     cfg.checkpoints = Some((dir.join("checkpoints"), every));
-    cfg.restoring = engine_restoring;
+    cfg.restoring = Some(engine_restored);
     let compact_after = arg(args, "--compact-after")
         .map_or(Ok(crate::compactor::MIN_DEAD), |n| {
             n.parse::<u64>().map_err(|_| "--compact-after <bytes>")
@@ -7473,7 +7480,7 @@ mod s10c_lockstep {
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
-                kinds: Json::Obj(kinds),
+                kinds: Arc::new(Json::Obj(kinds)),
                 moves: Json::Obj(Vec::new()),
             };
             let mut cfg = Config::new(built.header.lineage, EPOCH);

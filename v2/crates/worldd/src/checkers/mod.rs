@@ -39,9 +39,10 @@ pub mod places;
 mod tests;
 pub mod toggles;
 
-/// The rules' data: the kinds by plain name (`souls-entry/1` entries) and each move's reach.
+/// The rules' data: the kinds by plain name (`souls-entry/1` entries), the world's one parsed library, pinned by
+/// `answers::start` and shared with its other holders (M13, #5512), and each move's reach.
 pub struct Rules {
-    pub kinds: Value,
+    pub kinds: Arc<Value>,
     /// `{<move>: {reach_mm}}`.
     pub moves: Value,
 }
