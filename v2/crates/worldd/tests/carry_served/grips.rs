@@ -446,9 +446,9 @@ pub(super) fn serve_again(dir: &Path, socket: &Path) -> Served {
 /// back's grips would end out of their reach if they stood: both walk beside it on the set-in track (the world carries
 /// each body along the track's own line at its pace), and it is laid there. Taken again and put 0.3 m to the side,
 /// its carriers reach standing and neither moves: it is laid there, its holds said on the set-in track and let go. Taken again and put 0.5 m to the side, the back
-/// walks off as the beam goes in: the set-in stops by name (the put refused `part.grip-out-of-reach`) and the beam goes
-/// back to where the set-in started, where its carry breaks off (`souls:carriers-apart`) and it is set down: never
-/// moved on toward the slot out of the back's reach, never set down anywhere unchecked.
+/// asks to walk off as the beam goes in: bound while loaded (#5373) it is refused `in-a-crew`, so the set-in is never
+/// taken out of its reach and the beam is laid. (Before #5373 the walk was taken and the set-in stopped by name,
+/// `part.grip-out-of-reach`; that stop still guards a carrier who drifts, `crate::assembly`.)
 #[tokio::test(flavor = "multi_thread")]
 async fn grips_a_seating_track_never_takes_the_part_out_of_a_carriers_reach() {
     let d = scratch("creach");
@@ -551,50 +551,29 @@ async fn grips_a_seating_track_never_takes_the_part_out_of_a_carriers_reach() {
         let _ = s.act("activity:leave", carry, BTreeMap::new()).await;
     }
 
-    // Taken again where it lies; as it goes in, the back walks 4 m south.
+    // Taken again where it lies; as it goes in, the back asks to walk 4 m south. #5373: bound while loaded, the walk
+    // is refused `in-a-crew` (its part is on its way in), so the set-in is never taken out of its reach: it is laid.
     let at = moves_of(&dir, beam).last().unwrap().position;
     let carry = take(&mut souls, &served, Vec3::new(at.x, 0, at.z)).await;
     souls[0]
         .send("part:put", carry, here(Vec3::new(at.x + 500_000, 0, at.z)))
         .await;
     let back = stood(&dir)[&bodies[1]];
-    souls[1]
-        .send(
+    let off = souls[1]
+        .act(
             "eden:walk",
             ground,
             point(Vec3::new(back.x, 0, back.z - 4 * M)),
         )
         .await;
+    println!("the back walks off as the beam goes in: {off:?}");
+    assert_eq!(off, Err("in-a-crew".to_owned()), "bound while loaded");
     let put = souls[0].answer().await;
-    println!("put while the back walks off: {put:?}");
-    assert_eq!(put, Err("part.grip-out-of-reach".to_owned()));
-    let _ = souls[1].answer().await;
-    let down = word_that(&dir, carry, "let go", |h| h.phase == grips::RELEASED).await;
-    assert_eq!(down.holds.len(), 2);
-    assert_eq!(
-        broke(&dir).last().map(String::as_str),
-        Some("souls:carriers-apart"),
-        "set down where the set-in started, its carriers gone"
-    );
-    let laid = moves_of(&dir, beam).last().unwrap().position;
-    println!(
-        "set down at ({}, {}) mm, its foot {} mm up; taken at ({}, {}) mm",
-        laid.x / 1000,
-        laid.z / 1000,
-        laid.y / 1000,
-        at.x / 1000,
-        at.z / 1000
-    );
-    assert!(laid.y >= 0, "on the ground, not in it");
-    assert!(
-        (laid.x - at.x).abs() < 350_000,
-        "where the set-in started, between its carriers"
-    );
+    println!("put: {put:?}");
+    put.expect("laid 0.5 m to the side, nobody out of reach");
     let phases: Vec<String> = words(&dir, carry).into_iter().map(|h| h.phase).collect();
     println!("phases: {phases:?}");
-    // Back where the set-in started, its carry goes on for a moment if the back has not yet gone 1 m, then breaks off.
-    assert_eq!(phases[..3], [grips::LIFT, grips::CARRY, grips::RETURN]);
-    assert_eq!(phases.last().map(String::as_str), Some(grips::RELEASED));
+    assert_eq!(phases, [grips::LIFT, grips::CARRY, grips::RELEASED]);
     drop(served);
 }
 
