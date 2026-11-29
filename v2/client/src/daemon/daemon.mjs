@@ -1292,7 +1292,12 @@ function toJoinOf(rows, metres) {
     const g = busy.goal, bay = g && rows.get(g.bay);
     const dead = bay && isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) && ![...rows.values()].some((r) => r.parent === busy.id && !r.soul)
       && [...rows.values()].some((r) => r.parent === g.bay && poses.get(r.id)?.slot === g.slot);
-    return dead ? [`${bay.name ?? 'the structure'} (${bay.id}) has the slot your crew (${busy.id}) was for filled: nothing is left for this crew to bring: \`carry leave ${busy.id}\``] : [];
+    if (dead) return [`${bay.name ?? 'the structure'} (${bay.id}) has the slot your crew (${busy.id}) was for filled: nothing is left for this crew to bring: \`carry leave ${busy.id}\``];
+    // #5377: a crew that holds a part seated in a structure whose every slot is filled: it is built, and holds nothing up
+    const part = isCrew(busy.kind) ? rows.get(busy.parent) : null, site = part && poses.get(part.id)?.slot != null ? rows.get(part.parent) : null;
+    const names = Object.keys(kinds[site?.entry ?? site?.kind]?.slots ?? {});
+    const filled = site ? new Set([...rows.values()].filter((r) => r.parent === site.id).map((r) => poses.get(r.id)?.slot).filter((n) => n != null)).size : 0;
+    return names.length && filled >= names.length ? [`${site.name ?? 'the structure'} (${site.id}) is built, every slot filled: ${part.name ?? 'the part'} your crew holds stands in it, so let go: \`carry leave ${busy.id}\``] : [];
   }
   const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
   const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
