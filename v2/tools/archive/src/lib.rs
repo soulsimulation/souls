@@ -936,10 +936,12 @@ fn projected_delta(before: &Value, after: &Value) -> R<Option<Value>> {
             let now = (y == Some(at)).then(|| &b[j]);
             i += usize::from(was.is_some());
             j += usize::from(now.is_some());
-            let value = |r: Option<&Value>| match r {
-                Some(Value::Array(p)) => Some(&p[1]),
-                _ => None,
-            };
+            fn value(r: Option<&Value>) -> Option<&Value> {
+                match r {
+                    Some(Value::Array(p)) => p.get(1),
+                    _ => None,
+                }
+            }
             if value(was) != value(now) {
                 let mut row = vec![at.to_value()];
                 row.extend(value(now).cloned());
