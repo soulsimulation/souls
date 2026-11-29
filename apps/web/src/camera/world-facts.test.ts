@@ -78,7 +78,7 @@ test('reservation from souls:reserves, known before the body arrives, gone with 
   f.snapshot(world);
   assert.equal(f.of('a')!.reserved, null);
   f.part(part(1, [node('a', 'souls:body@1', 'ground', { soul: 'soul-a', pos: [9_000_000, 0, 0], links: [['souls:reserves', 'bench']] })]));
-  assert.deepEqual(f.of('a')!.reserved, { id: 'bench', kind: 'core/bench@1', box: boxOf([[0, 0, 900, 250, 90_000, 0, 450, 0, 0]]) });
+  assert.deepEqual(f.of('a')!.reserved, { id: 'bench', kind: 'core/bench@1', box: boxOf([[0, 0, 900, 250, 90_000, 0, 450, 0, 0]]), p: [0, 0, 0] });
   assert.equal(f.of('a')!.ride, null, 'walking to it, not on it');
   f.part(part(2, [node('a', 'souls:body@1', 'bench', { soul: 'soul-a', slot: 0, links: [['souls:reserves', 'bench']] })]));
   { const { pose, frame, ...ride } = f.of('a')!.ride!;

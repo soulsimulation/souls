@@ -59,7 +59,7 @@ export type Box = { cx: number; cz: number; hx: number; hz: number; y0: number; 
 /** A world pose: metres and a unit quaternion `[w, x, y, z]`. */
 export type Pose = { p: [number, number, number]; q: [number, number, number, number] };
 export type Ride = { id: string; kind: string; slot: number | null; moving: boolean; box: Box | null; course: boolean; seat: boolean; pose: Pose | null; frame: Pose | null };
-export type Reserved = { id: string; kind: string | null; box: Box | null };
+export type Reserved = { id: string; kind: string | null; box: Box | null; /** Where it was placed in the world (metres). */ p: [number, number, number] | null };
 export type Place = {
   floor: string | null; level: number | null;
   room: string | null; roomName: string | null;
@@ -289,7 +289,7 @@ export class WorldFacts {
     const id = this.reservedBy.get(body);
     if (!id) return null;
     const t = this.nodes.get(id);
-    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids, t?.scale) };
+    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids, t?.scale), p: this.pose(id)?.p ?? null };
   }
 
   private ride(n: Node): Ride | null {

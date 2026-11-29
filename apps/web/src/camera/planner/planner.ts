@@ -144,11 +144,12 @@ export class FollowPlanner {
     const I = this.interior;
     if (!I) return null;
     if (s.jumped) { I.reset(); this.room = null; }
-    const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t));
+    const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t), this.rig.cuts.urgent(t));
     if (!want && !this.room) return null;
     // C12: going in or out waits for the limiter while the camera still sees the Soul from where it is (through the
-    // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says
-    const e = this.rig.eye, wait = !this.rig.cuts.available(t) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1;
+    // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says.
+    // C16: a settled Soul's close view keeps only the limiter's spacing (it is one cut a settle)
+    const e = this.rig.eye, wait = !(I.kind === 'close' ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1;
     if (want && want !== this.room && wait) { if (!this.room) return null; }
     else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
@@ -162,7 +163,7 @@ export class FollowPlanner {
     const shot = this.room!, cut = this.pendingCut; this.pendingCut = false;
     const lead = s.centre, feet: Vec3 = [lead[0], lead[1], lead[2]], head: Vec3 = [lead[0], lead[1] + 0.93 * Math.min(s.height, 1.75), lead[2]];
     // the lens follows the Soul's distance, slowly (never on the frame of a cut: the vantage's own lens is set there)
-    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), goal = lensFor(far);
+    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), goal = lensFor(far, I.fill);
     if (cut) this.lens = shot.fov; else this.lens += Math.max(-INTERIOR.zoom * dt, Math.min(INTERIOR.zoom * dt, goal - this.lens));
     const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: this.lens }, head, feet);
     return { eye, look, fov: this.lens, cut, shot: 'room', reason: this.reason, high: false };
