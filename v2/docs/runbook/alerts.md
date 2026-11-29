@@ -127,14 +127,14 @@ here restarts a world.
    and a look tried over it timed out (a false `unreachable`). Node 20 or later.
 
    ```bash
-   ssh "$WATCHER" 'set -e; [ -d ~/souls-watch ] || git clone -q --depth 1 https://github.com/soulsimulation/souls ~/souls-watch; mkdir -p ~/.config/souls-watch; chmod 700 ~/.config/souls-watch
+   ssh "$WATCHER" 'set -e; [ -d ~/.souls-watch ] || git clone -q --depth 1 https://github.com/soulsimulation/souls ~/.souls-watch; mkdir -p ~/.config/souls-watch; chmod 700 ~/.config/souls-watch
    cat > ~/.config/souls-watch/instances.json <<JSON
    {"instances": [{"name": "production", "url": "https://soul.game/ops/watch", "token_env": "WATCH_TOKEN"}]}
    JSON
    chmod 600 ~/.config/souls-watch/instances.json'
    ssh "$PROD" 'cat /etc/souls/watch.env' | ssh "$WATCHER" 'umask 077; cat > ~/.config/souls-watch/env'
-   ssh "$WATCHER" 'cd ~/souls-watch && set -a && . ~/.config/souls-watch/env && set +a && node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances ~/.config/souls-watch/instances.json --state ~/.config/souls-watch/dry-state.json --sink dry'
-   ssh "$WATCHER" '(crontab -l 2>/dev/null | grep -v souls-watch; echo "17 * * * * cd \$HOME/souls-watch && git pull -q --ff-only"; echo "* * * * * cd \$HOME/souls-watch && set -a; . \$HOME/.config/souls-watch/env; set +a; DISCORD_WEBHOOK_FILE=\$HOME/.config/notify/webhooks/souls.url node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances \$HOME/.config/souls-watch/instances.json --state \$HOME/.config/souls-watch/state.json --sink discord-webhook >> \$HOME/.config/souls-watch/watch.log 2>&1") | crontab -'
+   ssh "$WATCHER" 'cd ~/.souls-watch && set -a && . ~/.config/souls-watch/env && set +a && node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances ~/.config/souls-watch/instances.json --state ~/.config/souls-watch/dry-state.json --sink dry'
+   ssh "$WATCHER" '(crontab -l 2>/dev/null | grep -v souls-watch; echo "17 * * * * cd \$HOME/.souls-watch && git pull -q --ff-only"; echo "* * * * * cd \$HOME/.souls-watch && set -a; . \$HOME/.config/souls-watch/env; set +a; DISCORD_WEBHOOK_FILE=\$HOME/.config/notify/webhooks/souls.url node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances \$HOME/.config/souls-watch/instances.json --state \$HOME/.config/souls-watch/state.json --sink discord-webhook >> \$HOME/.config/souls-watch/watch.log 2>&1") | crontab -'
    ```
 
    The dry run prints one line (`{"at":...,"down":[],"sent":0}` on a healthy machine) and no message.
@@ -143,7 +143,7 @@ here restarts a world.
    file, so it says `memory` and then, put back at 85 %, its recovery; both arrive in the channel.
 
    ```bash
-   ssh "$WATCHER" 'cd ~/souls-watch && set -a && . ~/.config/souls-watch/env && set +a && export DISCORD_WEBHOOK_FILE=~/.config/notify/webhooks/souls.url
+   ssh "$WATCHER" 'cd ~/.souls-watch && set -a && . ~/.config/souls-watch/env && set +a && export DISCORD_WEBHOOK_FILE=~/.config/notify/webhooks/souls.url
    for pct in 10 85; do node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances ~/.config/souls-watch/instances.json --state ~/.config/souls-watch/drill-state.json --sink discord-webhook --memory-pct $pct; done; rm -f ~/.config/souls-watch/drill-state.json'
    ```
 
