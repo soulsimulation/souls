@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BLOCKED, SpaceMap } from '../space-map/space-map.ts';
-import { SpaceWorkerState } from '../space-map/worker.ts';
+import { SpaceWorkerState } from '../space-map/space-map.worker.ts';
 import type { MapNode } from '../space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner.ts';
 import { BAND, candidates, DEG, judge, kindOf } from './shots.ts';
