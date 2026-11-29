@@ -108,10 +108,13 @@ const v2Bin = () => process.env.V2_BIN ?? join(process.env.CARGO_TARGET_DIR ?? j
 
 /** run.sh's programs as soul.game runs them, optimised (PR #4790's finding): a debug `worldd` keeps a third to half of
  *  real time on Eden on a laptop (its parts fall minutes behind the world's clock, and a 73 s walk is drawn over 150 to
- *  270 s), where a release one keeps it. Built once into the Cargo target's release folder (incremental after); with
- *  V2_BIN set, nothing is built and those are run. → the folder */
+ *  270 s), where a release one keeps it. This engine version's shared build (`engine-build.mjs`, #5500: built once per
+ *  v2/ version on this machine, put into the Cargo target's release folder); in CI, built into that folder (incremental
+ *  after); with V2_BIN set, nothing is built and those are run. → the folder */
 export function releaseBin() {
   if (process.env.V2_BIN) return process.env.V2_BIN;
+  // a program's answer, not an import: nothing outside v2/ imports from it (K14)
+  if (!process.env.CI) return JSON.parse(execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/dev/engine-build.mjs'), '--checkout', REPO_ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })).bin;
   const cargo = (...a) => execFileSync('cargo', ['build', '--release', '--locked', ...a], { cwd: join(REPO_ROOT, 'v2'), stdio: 'inherit' });
   cargo('-p', 'worldd', '-p', 'gatewayd', '-p', 'directoryd', '-p', 'testworld');
   cargo('-p', 'assets', '--bin', 'assets-check');
