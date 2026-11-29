@@ -11,7 +11,8 @@
 //! - A Soul connected to a device is refused, naming the device, unless the request is forced; a forced pairing
 //!   replaces the old device's token. An unconnected Soul moves freely. No browser click takes a Soul: the owner
 //!   only approves what an agent asked for, and only for a Soul the owner holds.
-//! - Requests never expire (#2258); the card shows a request's age instead.
+//! - Requests never expire (#2258); the card shows a request's age instead. The owner may decline one instead of
+//!   approving it (first day, 28 Nov): it is refused `declined`, and its daemon learns that at its next poll.
 //! - Polls closer than the interval are answered `slow_down`, and the interval grows by 5 s (RFC 8628 §3.5).
 //! - The account page (W9, #2827) lists an account's Souls, each with the device that holds it, and revokes one: its
 //!   token's hash leaves the store and the gateway's tokens file, so the gateway refuses its next intent
@@ -37,8 +38,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The seconds between polls a request starts with (RFC 8628 §3.2's default).
-pub const INTERVAL: u64 = 5;
+/// The seconds between polls a request starts with (N12: 1 s, not RFC 8628 §3.2's default of 5, which kept a newly
+/// approved Soul waiting 2.5 s on average for its token). At 100 clients pairing at once that is 100 polls a second,
+/// each one indexed row read.
+pub const INTERVAL: u64 = 1;
 /// Wrong short codes one account may send in [`GUESS_WINDOW`] seconds.
 pub const GUESSES_MOST: usize = 5;
 pub const GUESS_WINDOW: u64 = 600;
@@ -78,6 +81,17 @@ pub enum Poll {
         token: String,
         grant: String,
     },
+}
+
+/// What a decline answers (first day, 28 Nov).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Declined {
+    /// Declined, now or before.
+    Done,
+    /// Refused before for another reason: its name.
+    Refused(String),
+    /// Approved before (its token may have been handed over): left as it is.
+    Approved,
 }
 
 /// What the approval card shows.
@@ -322,27 +336,7 @@ impl Pairing {
 
     /// Counts a wrong code against `account`; refuses every code while the account is over its limit.
     fn guess(&self, account: &str, code: &str, now: u64) -> Result<Row, &'static str> {
-        // The guesses lock is held only to count, never while a code is read or the store is asked.
-        let over = {
-            let mut guesses = self.guesses.lock().unwrap_or_else(|e| e.into_inner());
-            let mine = guesses.entry(account.to_string()).or_default();
-            mine.retain(|&t| t + GUESS_WINDOW > now);
-            mine.len() >= GUESSES_MOST
-        };
-        if over {
-            return Err("code-guesses");
-        }
-        let wrong = || {
-            let mut guesses = self.guesses.lock().unwrap_or_else(|e| e.into_inner());
-            guesses.entry(account.to_string()).or_default().push(now);
-            Err("unknown-code")
-        };
-        // Exactly 8 of the code's ASCII letters, checked before any slicing; anything else is a wrong guess.
-        let code = plain(code);
-        if code.len() != 8 || !code.bytes().all(|b| LETTERS.contains(&b)) {
-            return wrong();
-        }
-        let code = format!("{}-{}", &code[..4], &code[4..]);
+        let code = self.checked(account, code, now)?;
         let found = self
             .db
             .lock()
@@ -367,7 +361,69 @@ impl Pairing {
             .map_err(|_| "store")?;
         match found {
             Some(row) => Ok(row),
-            None => wrong(),
+            None => Err(self.wrong(account, now)),
+        }
+    }
+
+    /// The code as it is stored (`XXXX-XXXX`), while `account` is under its guess limit; a code that is not one is a
+    /// wrong guess.
+    fn checked(&self, account: &str, code: &str, now: u64) -> Result<String, &'static str> {
+        // The guesses lock is held only to count, never while a code is read or the store is asked.
+        let over = {
+            let mut guesses = self.guesses.lock().unwrap_or_else(|e| e.into_inner());
+            let mine = guesses.entry(account.to_string()).or_default();
+            mine.retain(|&t| t + GUESS_WINDOW > now);
+            mine.len() >= GUESSES_MOST
+        };
+        if over {
+            return Err("code-guesses");
+        }
+        // Exactly 8 of the code's ASCII letters, checked before any slicing; anything else is a wrong guess.
+        let code = plain(code);
+        if code.len() != 8 || !code.bytes().all(|b| LETTERS.contains(&b)) {
+            return Err(self.wrong(account, now));
+        }
+        Ok(format!("{}-{}", &code[..4], &code[4..]))
+    }
+
+    /// Counts a wrong code against `account`: `unknown-code`.
+    fn wrong(&self, account: &str, now: u64) -> &'static str {
+        let mut guesses = self.guesses.lock().unwrap_or_else(|e| e.into_inner());
+        guesses.entry(account.to_string()).or_default().push(now);
+        "unknown-code"
+    }
+
+    /// The signed-in `account` declines the request with `code` (first day, 28 Nov): a pending request is refused
+    /// `declined`, its daemon learns it at its next poll, and the world page's list drops it. Any account that holds
+    /// the code may decline, as any may approve: the code is the proof. Declining again answers the same; a request
+    /// already approved, or refused for another reason, is left as it is and says so. A code that names no request is
+    /// a wrong guess, counted as [`Pairing::show`] counts it.
+    pub fn decline(&self, account: &str, code: &str, now: u64) -> Result<Declined, &'static str> {
+        let code = self.checked(account, code, now)?;
+        let row: Option<(String, Option<String>)> = {
+            let db = self.db.lock().expect("the store");
+            // One change, only to a request still pending, and its state read under the same lock.
+            db.execute(
+                "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'declined' WHERE code = ?1 AND state = 'pending'",
+                params![code],
+            )
+            .map_err(|_| "store")?;
+            db.query_row(
+                "SELECT state, refusal FROM pair_requests_v1 WHERE code = ?1",
+                params![code],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| "store")?
+        };
+        self.askers.lock().expect("askers").remove(&code);
+        match row {
+            None => Err(self.wrong(account, now)),
+            Some((state, refusal)) if state == "refused" => match refusal {
+                Some(r) if r == "declined" => Ok(Declined::Done),
+                r => Ok(Declined::Refused(r.unwrap_or_default())),
+            },
+            Some(_) => Ok(Declined::Approved),
         }
     }
 

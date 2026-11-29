@@ -9,7 +9,7 @@
 // "why":"partner-left"}`.
 
 import { touchOf } from './together.mjs';
-import { isCrew } from '../carry/carry.mjs';
+import { crewNeeds, isCrew } from '../carry/carry.mjs';
 import { decode, idText } from '../brief/copy.mjs';
 
 /** The member events, by name: what each means for a member. */
@@ -160,18 +160,41 @@ export function activityCard(rows, row, mine) {
 
 /**
  * `inspect` of a thing whose entry has slots for things (a rack bay): each slot, what fills it (by name and id) or
- * what it takes, and how many are left to fill. `slotOf(id)`: a node's slot number (from 1, as the entry lists them).
- * Null for a thing with no such slots.
+ * what it takes and how many carry that (`crewNeeds` of the part's entry, as the world reads it), and how many are
+ * left to fill; with every slot filled, `status: "built"`. Each empty slot also says, from the world's own check
+ * (the bay's `waits`, `../brief/copy.mjs`): `can_seat: "now"`, or the empty slots it `waits_on`, shown only where the
+ * copy agrees (each slot it names is empty); and the crew `bringing` a part to it (a crew whose `goal` names it).
+ * `slotOf(id)`: a node's slot number (from 1, as the entry lists them); `entryOf(kind)`: a kind's entry on this machine
+ * (none: its hands are not said). Null for a thing with no such slots.
  */
-export function slotsCard(rows, row, entry, slotOf) {
+export function slotsCard(rows, row, entry, slotOf, entryOf = () => null) {
   const names = Object.keys(entry?.slots ?? {});
   if (!names.some((n) => entry.slots[n]?.admits === 'thing')) return null;
   const inside = [...rows.values()].filter((r) => r.parent === row.id);
+  const filled = new Set(inside.map((r) => slotOf(r.id)).filter((k) => k != null));
+  // The world's statement is used only while it agrees with the copy: it names no filled slot (one filled since it
+  // was written: a creator's edit, a frame laid down) and each slot it waits on is empty.
+  const stated = row.waits && ![...row.waits.keys()].some((k) => filled.has(k)) ? row.waits : null;
+  const crews = [...rows.values()].filter((r) => r.goal?.bay === row.id);
   const slots = names.map((name, k) => {
     const s = entry.slots[name], held = inside.filter((r) => slotOf(r.id) === k + 1);
+    if (held.length) return { slot: name, holds: held.map((h) => `${h.name} (${h.id})`).join(', ') };
     const takes = (s.kinds ?? []).map((kd) => local(kd).replace(/_/g, ' '));
-    return { slot: name, ...(held.length ? { holds: held.map((h) => `${h.name} (${h.id})`).join(', ') } : { empty: true, ...(takes.length ? { takes: takes.join(' or ') } : {}) }) };
+    const hands = [...new Set((s.kinds ?? []).map((kd) => entryOf(kd)).filter(Boolean).map(crewNeeds))];
+    const waits = stated?.get(k + 1), first = waits?.every((n) => !filled.has(n)) ? waits : null;
+    const bringing = crews.filter((c) => c.goal.slot === k + 1).map((c) => {
+      const lead = c.members?.find((m) => /:front$/.test(m.role)) ?? c.members?.[0], load = [...rows.values()].find((r) => r.parent === c.id);
+      return `${lead ? `${nameIn(rows, lead.body)}'s crew` : 'a crew'} (${c.id})${load ? ` with ${load.name}` : ''}`;
+    });
+    return {
+      slot: name, empty: true, ...(takes.length ? { takes: takes.join(' or ') } : {}),
+      ...(hands.length ? { hands: hands.length === 1 ? hands[0] : hands.join(' or ') } : {}),
+      ...(first ? (first.length ? { waits_on: first.map((n) => names[n - 1] ?? String(n)).join(', ') } : { can_seat: 'now' }) : {}),
+      ...(bringing.length ? { bringing: bringing.join(', ') } : {}),
+    };
   });
   const left = slots.filter((s) => s.empty);
-  return { slots, built: `${slots.length - left.length} of ${slots.length} slots filled`, ...(left.length ? { left: left.map((s) => `${s.slot}${s.takes ? `: a ${s.takes}` : ''}`) } : {}) };
+  const line = (s) => `${s.slot}${s.takes ? `: a ${s.takes}` : ''}${s.hands ? `, ${s.hands} hands` : ''}`
+    + `${s.can_seat ? ', can be seated now' : s.waits_on ? `, waits on ${s.waits_on}` : ''}${s.bringing ? `; being brought by ${s.bringing}` : ''}`;
+  return { slots, built: `${slots.length - left.length} of ${slots.length} slots filled`, ...(left.length ? { left: left.map(line) } : { status: 'built' }) };
 }

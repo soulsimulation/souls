@@ -1,5 +1,8 @@
+import type { HeldEntry } from '../../../mars/viewer/app/engine-view/held-entry.ts';
+import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engine-view/held-projection.ts';
+import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-actuator.ts';
-import {lockPose, paletteTint} from './gen-mesh/vocab-look.ts';
+import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
 // The entity world's picture (spec <eden4>/28 §8): terrain baked from the
 // same ground recipe the server uses, water, a horizon ring, and one mesh per
@@ -16,7 +19,9 @@ import type { SnapshotDecoder, SnapshotDelta } from './snapshot-delta.ts';
 import * as THREE from 'three';
 import { TILE_M, TILE_N, Terrain, groundForTile, heightAt, waterLevelAt, type Ground } from '@souls/ground';
 import { WorldModel, stableStringify, CAN_OPENING, CAN_ROSE, CUP_RIM, KETTLE_OPENING, KETTLE_SPOUT, KETTLE_SPOUT_ANGLE, KETTLE_SWITCH, SPOUT_SPEED, cupSteam, spoutSpeed, isKettleDef, isTeaCupDef, kettleHeat, spoutRun, containerInside, keptBehindDoor, type Def, type Entity, type StoredDef } from '@souls/world-compiler';
-import { GENERATORS } from '@souls/generators';
+import { GENERATORS, expandKitProgram } from '@souls/generators';
+import {buildKit} from './gen-mesh/kit.mesh.ts';
+import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshCtx } from './gen-mesh/index.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
@@ -771,6 +776,13 @@ export class WorldEntityLayer {
   private overrideYaw = new Map<string, number>();
   /** PC13 (#692): a loose part a crew raises turns about its own z; the recording owns that too, while their hands are on it. */
   private overrideRoll = new Map<string, number>();
+  private nativeEuler=new THREE.Euler(0,0,0,'YXZ');
+  private nativeTransports=new Map<string,{p:readonly number[];q:readonly number[]}>();
+  /** Complete native world poses, sampled on the same clock as bodies; no world-edit easing. */
+  nativeTransportPoses(poses:Record<string,{p:readonly number[];q:readonly number[]}>){
+    for(const id of this.nativeTransports.keys())if(!poses[id]){this.live.add(id);const d=this.drawn.get(id);if(d)d.settled=false;}
+    this.nativeTransports=new Map(Object.entries(poses));for(const id of this.nativeTransports.keys())this.live.add(id);
+  }
   private recordedItems = new Set<string>();
   private missingItemAt = new Map<string,number>();
   private lightMoves = new Set<string>();
@@ -952,8 +964,8 @@ export class WorldEntityLayer {
       // P1: a settled, still thing (eased in, no motion, not ridden or held) keeps its pose: only its interior visibility can
       // change. On the freeze tiers a lamp whose only motion is its glow counts as still too (glowPass keeps its level).
       // PERF-EVENTLOOP: either leaves `live` after this still pass and is not visited again until an event wakes it.
-      const stillInst = !!d.inst && !!d.settled && !d.motion && !d.removing && d.obj.userData.cupShown === undefined && !this.overrides.has(id) && !this.held.has(id) && !this.pours.has(id);
-      if (stillInst || (d.settled && !d.inst && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !this.overrides.has(id) && !this.held.has(id))) { this.stillPass(id, d, nowMs); this.live.delete(id); continue; }
+      const stillInst = !!d.inst && !!d.settled && !d.motion && !d.removing && d.obj.userData.cupShown === undefined && !this.overrides.has(id) && !this.nativeTransports.has(id) && !this.held.has(id) && !this.pours.has(id);
+      if (stillInst || (d.settled && !d.inst && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !this.overrides.has(id) && !this.nativeTransports.has(id) && !this.held.has(id))) { this.stillPass(id, d, nowMs); this.live.delete(id); continue; }
       if (d.frozen) this.thaw(d);
       const t = easeOut((nowMs - d.t0) / 1000 / d.dur);
       d.obj.position.lerpVectors(d.from.p, d.to.p, t);
@@ -961,15 +973,16 @@ export class WorldEntityLayer {
       // the engine's mug is the same timeline resolved on a 1.75 m body, the drawn one on this rig's own lips
       const cupHand = !d.removing && this.held.has(id) && !d.obj.userData.handleGrip && this.cupHeld(id, d);
       const ride = cupHand ? undefined : this.overrides.get(id); if (ride) { d.obj.position.copy(ride); const yaw = this.overrideYaw.get(id); if (yaw !== undefined) d.obj.rotation.y = -yaw; const roll = this.overrideRoll.get(id); if (roll !== undefined) d.obj.rotation.z = roll; }
+      const native=this.nativeTransports.get(id);if(native){d.obj.position.fromArray(native.p);d.obj.quaternion.set(native.q[1],native.q[2],native.q[3],native.q[0]);}
       const s = d.from.s + (d.to.s - d.from.s) * t;
       d.obj.scale.setScalar(s);
       const shown = this.interiorVisible(id, d) && !this.juggled?.has(id);
-      const inHand = cupHand || (!ride && !d.removing && this.held.has(id) && (d.obj.userData.handleGrip ? this.handleHeld(id, d) : this.handPoint(this.held.get(id)!, d.obj.position)));
+      const inHand = !native && (cupHand || (!ride && !d.removing && this.held.has(id) && (d.obj.userData.handleGrip ? this.handleHeld(id, d) : this.handPoint(this.held.get(id)!, d.obj.position))));
       if (!inHand || !d.obj.userData.cupShown) this.cupWater(id, null);
       if (!inHand && this.pours.has(id)) this.pours.get(id)!.visible = false;
       if (d.inst) {
         if (d.removing && t >= 1) { this.instancer.remove(d.inst, id); this.drawn.delete(id); continue; }
-        if (inHand || ride || !d.settled || shown !== (d.shown ?? true) || d.obj.userData.cupShown !== undefined) { if (d.obj.userData.cupShown === false) d.obj.userData.cupShown = undefined; this.instancer.set(d.inst, id, d.obj.position, d.obj.rotation.y, shown ? d.obj.scale.x : 0, [d.obj.rotation.x, d.obj.rotation.z]); d.shown = shown; if (t >= 1) d.settled = true; }
+        if (native || inHand || ride || !d.settled || shown !== (d.shown ?? true) || d.obj.userData.cupShown !== undefined) { if (d.obj.userData.cupShown === false) d.obj.userData.cupShown = undefined; const r=this.nativeTransports.has(id)?this.nativeEuler.setFromQuaternion(d.obj.quaternion,'YXZ'):d.obj.rotation; this.instancer.set(d.inst, id, d.obj.position, r.y, shown ? d.obj.scale.x : 0, [r.x, r.z]); d.shown = shown; if (t >= 1) d.settled = true; }
         continue;
       }
       d.obj.visible = shown;
@@ -981,8 +994,8 @@ export class WorldEntityLayer {
       // PERF-PASSES: a motion thing wholly outside the view (a conservative sphere measured once it settled) is animated every
       // 2nd frame when it moves about (a route, a creature's rig), every 4th otherwise: motion is a function of world time,
       // so it is exactly where it would be when it comes into view. In view, held or ridden: every frame, as before.
-      if (d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: ride ? ride.y : d.to.p.y, yaw: ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw });
-      if (ride) { d.obj.position.x = ride.x; d.obj.position.z = ride.z; }
+      if (!native && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: ride ? ride.y : d.to.p.y, yaw: ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw });
+      if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z; }
     }
     void dt;
   }
@@ -1004,7 +1017,7 @@ export class WorldEntityLayer {
    *  that changed; a drawn one shows or hides (its batch re-prepares); a steady lamp seen with a stale glow syncs. */
   private refreshVisibility(id: string, d: Drawn, nowMs: number) {
     const shown = this.interiorVisible(id, d);
-    if (d.inst) { if (shown !== (d.shown ?? true)) { this.instancer.set(d.inst, id, d.obj.position, d.obj.rotation.y, shown ? d.obj.scale.x : 0, [d.obj.rotation.x, d.obj.rotation.z]); d.shown = shown; } return; }
+    if (d.inst) { if (shown !== (d.shown ?? true)) { const r=this.nativeTransports.has(id)?this.nativeEuler.setFromQuaternion(d.obj.quaternion,'YXZ'):d.obj.rotation; this.instancer.set(d.inst, id, d.obj.position, r.y, shown ? d.obj.scale.x : 0, [r.x, r.z]); d.shown = shown; } return; }
     if (shown !== d.obj.visible) { d.obj.visible = shown; if (d.frozen) this.staticRevision++; }
     if (shown && d.glowStale && this.glowSteady.has(id) && !this.immutable) this.syncGlow(d, nowMs);
   }
@@ -1743,6 +1756,50 @@ export class WorldEntityLayer {
     { const pour = this.pours.get(id); if (pour) { pour.removeFromParent(); (pour.material as THREE.Material).dispose(); this.pours.delete(id); } }
     { const st = this.steamers.get(id); if (st) { st.pts.removeFromParent(); (st.pts.material as THREE.Material).dispose(); st.lamp?.removeFromParent(); this.steamers.delete(id); } } this.keptIn.delete(id);
   }
+  /** The same canonical mesh factory as scenery, detached from world entities while native-held. */
+  heldPicture(entry: HeldEntry, mode?:'probe'): HeldPicture | null {
+    if (!this.model) return null;
+    const resolved = heldKindOf(entry); if (!resolved) return null;
+    if(mode==='probe'){try{return this.probeHeld(entry,resolved);}catch{return null;}}
+    // The stream world layer removes hand children; never draw a second copy during that handoff.
+    if (this.drawn.has(entityId(entry.id)) || entry.origin && this.drawn.has(entry.origin)) return null;
+    const entity = { id: entry.id, def: resolved.def.ref, in: { parent: 'world' }, state: resolved.state,
+      ...(entry.params ? { params: entry.params } : {}) } as Entity;
+    const object = this.build(entity, resolved.def); if (!object) return null;
+    this.retainGeometry(object);
+    const box = heldMeshBounds(object);
+    if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }
+    let disposed = false;
+    return { object, grip: resolved.grip, bounds: {min:box.min.toArray(),max:box.max.toArray()}, dispose: () => {
+      if (disposed) return; disposed = true; object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
+    } };
+  }
+
+  /** Same canonical kit recipe, isolated from live prototype/effect/material and geometry-owner caches. */
+  private probeHeld(entry:HeldEntry,resolved:NonNullable<ReturnType<typeof heldKindOf>>):HeldPicture|null {
+    const def=resolved.def;if(def.make.kind!=='gen'||def.make.gen!=='kit/2')return null;
+    const entity={id:entry.id,def:def.ref,in:{parent:'world'},state:resolved.state,...(entry.params?{params:entry.params}:{})} as Entity;
+    const params=paramsOf(entity,def),args=def.make.args??{};
+    // These paths use shared textures/effects; no speculative probe may touch their lifetime or caches.
+    const expanded=expandKitProgram(args,params);
+    if(params.condition==='construction'||expanded.shapes.some(s=>s.faces||s.material==='water'||isSprayShape(s)))return null;
+    const materials=new MaterialLib(),geometries=new Set<THREE.BufferGeometry>(),initialMaterials=new Set<THREE.Material>();
+    let object:THREE.Object3D|null=null;
+    const collect=(o:THREE.Object3D)=>o.traverse(c=>{const m=c as THREE.Mesh;if(!m.isMesh)return;geometries.add(m.geometry);for(const mat of Array.isArray(m.material)?m.material:[m.material])initialMaterials.add(mat);});
+    try {
+      const model=new WorldModel({constants:this.model!.constants,seed:'held-history-probe'});
+      const ctx:MeshCtx={canonicalContext:true,def,entity,params,args,baked:model.bake(def,entity.params??{},0),model,materials,tint:paletteTint(def,params,entity.state)};
+      object=buildKit(args,{materials,tint:ctx.tint,params,state:resolved.state,smokeFx:false});collect(object);
+      object=applyLook(object,ctx);if(!object)return null;
+      const box=heldMeshBounds(object);if(box.isEmpty())return null;
+      const metadata=new THREE.Group();
+      return {object:metadata,grip:resolved.grip,bounds:{min:box.min.toArray(),max:box.max.toArray()},dispose(){metadata.removeFromParent();}};
+    } finally {
+      if(object)object.traverse(c=>{const m=c as THREE.Mesh;if(!m.isMesh)return;geometries.add(m.geometry);for(const mat of Array.isArray(m.material)?m.material:[m.material])if(!initialMaterials.has(mat))mat.dispose();});
+      for(const geometry of geometries)geometry.dispose();materials.dispose();object?.removeFromParent();
+    }
+  }
+
   /** One Object3D for an entity, from its def's mesh half (gen-mesh registry). Null when it has no picture (landforms, prefab roots, bodies). */
   private build(e: Entity, def: StoredDef): THREE.Object3D | null {
     const m = this.model!;

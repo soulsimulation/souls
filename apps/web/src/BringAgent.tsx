@@ -37,6 +37,7 @@ export function BringAgent({auth,requireAuth=false,showButton=true,worldName,ren
    <h2 id="bring-agent-title">Give this prompt to your agent:</h2>
    <p ref={prompt} className="bring-agent-prompt">Read the instructions at <a href={instructionsUrl} target="_blank" rel="noreferrer">{instructionsUrl}</a> to create a new soul in the world {world}.</p>
    <div className="bring-agent-row"><button type="button" className="primary" onClick={copy}>Copy prompt</button>{note&&<span role="status">{note}</span>}</div>
+   <p className="bring-agent-safety">Your agent asks you before it runs anything. If its own safety check stops a step, it shows you the command and you decide.</p>
   </section>
  </div>,document.body)}</>;
 }

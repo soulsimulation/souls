@@ -124,6 +124,9 @@ pub enum Op {
         field: u64,
         row: Vec<Value>,
         door: Option<Ref>,
+        /// A bare link (racks: a creator's joint): the link alone, as a Soul's `part:put` makes its joints, with no row
+        /// in any field (`field` and `row` are not read) and no door.
+        bare: bool,
     },
     /// Rows into a node's array field (#3728: a creator's land edit sends only the terrain tiles it changes): each
     /// row replaces the row whose first two values are its own, or is added after the rest. The field holds rows
@@ -492,6 +495,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "owned geometry is written only by the doorway operation",
                     );
                 }
+                if initial_fields.contains_key(&crate::bodies::F_DEFAULT_FAMILY) {
+                    return refuse(
+                        here,
+                        crate::bodies::DEFAULT_FAMILY_REFUSED,
+                        "what the default body is made of is written only by the world",
+                    );
+                }
                 let k = kind.as_str();
                 // A kind defined later in the batch is not yet pinned here.
                 let later = made.range(i..).any(|(_, (full, ..))| full == k);
@@ -560,6 +570,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         here,
                         "edit.doorway-geometry",
                         "owned geometry is written only by the doorway operation",
+                    );
+                }
+                if *field == crate::bodies::F_DEFAULT_FAMILY {
+                    return refuse(
+                        here,
+                        crate::bodies::DEFAULT_FAMILY_REFUSED,
+                        "what the default body is made of is written only by the world",
                     );
                 }
                 let (k, _) = named(*node)?;
@@ -631,6 +648,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "the arrival is set whole, a place's id or none, never in rows",
                     );
                 }
+                if *field == crate::bodies::F_DEFAULT_FAMILY {
+                    return refuse(
+                        here,
+                        crate::bodies::DEFAULT_FAMILY_REFUSED,
+                        "what the default body is made of is written only by the world",
+                    );
+                }
                 if *field == DOOR_GEOMETRY || *field == 7 {
                     return refuse(
                         here,
@@ -671,9 +695,17 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 field,
                 row,
                 door,
+                bare,
             } => {
                 if new.contains_key(name) || !links.insert(*name) {
                     return refuse(here, "edit.name-twice", format!("{name} is placed twice"));
+                }
+                if *bare && (*field != 0 || !row.is_empty() || door.is_some()) {
+                    return refuse(
+                        here,
+                        "edit.link",
+                        "a bare link writes no field, row or door",
+                    );
                 }
                 if ty.as_str().starts_with("souls:") {
                     return refuse(
@@ -696,6 +728,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "the arrival is a place's id or none, never a link's row",
                     );
                 }
+                if *field == crate::bodies::F_DEFAULT_FAMILY {
+                    return refuse(
+                        here,
+                        crate::bodies::DEFAULT_FAMILY_REFUSED,
+                        "what the default body is made of is written only by the world",
+                    );
+                }
                 if *field == DOOR_GEOMETRY
                     || *field == 7
                     || ends[0] == ends[1]
@@ -716,7 +755,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     }
                 }
                 let at = ends[usize::from(*owner == End::Second)];
-                if !matches!(value(at, *field), None | Some(Value::Array(_))) {
+                if !*bare && !matches!(value(at, *field), None | Some(Value::Array(_))) {
                     return refuse(here, "edit.link", "the owner's field is not a list of rows");
                 }
                 changed.insert(at);

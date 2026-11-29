@@ -1142,6 +1142,10 @@ fn a4_two_souls_carry_a_plank_together_through_the_gateway() {
         (Some(carry), Some(1)),
         "the plank rides the carry"
     );
+    // #5372: nobody joins a crew while its load is lifted.
+    let join = b.act("activity:join", Some(carry), role("test:back"));
+    let r = join.expect_err("lifted");
+    assert!(r.contains("carry-lifted"), "{r}");
     // Both walk 3 m along x, side by side.
     let to = |p: Vec3| {
         let v = |n: i64| {
@@ -1463,6 +1467,8 @@ mod attend;
 mod borrowed;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/held_by_another.rs"]
+mod held_by_another;
 #[path = "acts/named_args.rs"]
 mod named_args;
 #[path = "acts/timer_world_form.rs"]
