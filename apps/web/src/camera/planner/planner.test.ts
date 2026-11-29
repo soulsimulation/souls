@@ -391,3 +391,14 @@ test('the line of action has two sides, whichever way along it the subject goes'
   assert.equal(sideOf(0, 90 * DEG), -sideOf(0, -90 * DEG));
   assert.equal(sideOf(0, 10 * DEG), 0);
 });
+
+test('the skyline counts past the rose\'s reach: a ridge 300 m off closes the sky behind the subject', () => {
+  // ground 512 m across, flat but for a ridge 80 m high from x = 320 m on
+  const h = new Int32Array(65 * 65);
+  for (let j = 0; j < 65; j++) for (let i = 40; i < 65; i++) h[j * 65 + i] = 80000;
+  const map = mapOf(node('g', 'eden:ground', [0, 0, 0], { tileSize: 512000, tiles: [[0, 0, new Uint8Array(h.buffer), new Uint8Array(65 * 65)]] } as Partial<MapNode>));
+  const space = rosed(map), out = [0, 0, 0];
+  // a camera to the west looks east, at the ridge; a camera to the east looks west, at open ground
+  assert.ok(space.backdrop(10, 200, Math.PI, out)); assert.ok(out[2] > 10 && out[2] < 20, `skyline ${out[2]}`);
+  assert.ok(space.backdrop(10, 200, 0, out)); assert.ok(out[2] < 1, `skyline ${out[2]}`);
+});

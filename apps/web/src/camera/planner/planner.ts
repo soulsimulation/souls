@@ -65,9 +65,11 @@ export const TUNING = {
   /** Blind for this long, whatever was tried meanwhile, is answered by a cut (C12). */
   blind: 3,
   /** A better successor takes over only by this much score, held for `steady` seconds, from a shot this old. */
-  // (C15: a change is for a natural moment. `margin` is for the middle of a stretch; `marginMoment` for the `moment`
-  // seconds after a turn, a start, a stop or a beat, and for a shot older than `long` (walking) or `longStill`.)
-  margin: 0.07, marginMoment: 0.02, steady: 0.9, age: 5, ageMoment: 2, moment: 6, long: 14, longStill: 24,
+  // (C15: a change is for a natural moment. `margin` is for the middle of a stretch; `marginMoment` for a beat, a
+  // destination coming near, a first shot, and a shot older than `long` (walking) or `longStill`; `marginTurn` for
+  // the `moment` seconds after a turn, a start or a stop: a moment allows a change, it does not ask for one, and a
+  // jogger that turned about every few seconds had a new shot at every turn.)
+  margin: 0.07, marginMoment: 0.02, marginTurn: 0.04, steady: 0.9, age: 5, ageMoment: 2, moment: 6, long: 14, longStill: 24,
   /** Round a still subject, beats or no (a talker nods and gestures all the time), moves of the camera's own choosing
    *  are this far apart; a close shot is the exception. */
   stillGap: 8,
@@ -475,7 +477,7 @@ export class FollowPlanner {
     const moment = (!s.roam && since(s.moment)) || (still && beat) || came;
     // (the first shot is the best from where the page's camera happened to be: the camera settles from it at once)
     const settling = this.reason === 'start' || this.reason === 'exit';
-    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = covered ? -0.03 : tired ? 0.01 : moment || old || settling ? T.marginMoment : T.margin;
+    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = covered ? -0.03 : tired ? 0.01 : settling || old || came || (still && moment) ? T.marginMoment : moment ? T.marginTurn : T.margin;
     if (!tired && shot.over && age < shot.over + 1) { this.betterSince = null; return; }
     // a close shot is steady or it is not taken: it must stand through the whole forecast, with nothing in the line
     // (and the big-sky wide is drawn back to from near where the camera is, never cut to)
