@@ -28,6 +28,9 @@ export const INTERIOR = {
   room: 0.3, least: 1.8,
   /** The lens widens to at most `fov` degrees, so that a Soul at the door takes about `fill` of the frame's height. */
   fov: 70, fill: 0.3,
+  /** While a vantage stands the lens follows the Soul's distance, slowly (C12: a Soul watched through a doorway from
+   *  the next room was a tenth of the frame): never tighter than `tight` degrees, at most `zoom` degrees a second. */
+  tightFov: 24, zoom: 5,
   /** In a large room the camera stands at most this far from the door. It is set down again in the same room when
    *  the Soul has been more than `away` from it, nearer than `near`, or out of its sight, for `lost` seconds: when the
    *  limiter has a cut, or the vantage has stood for `again` seconds (the limiter's own spacing). A Soul too near is
@@ -81,6 +84,9 @@ export function vantage(space: Space, rooms: Rooms, i: number, at: Vec3, fov: nu
 
 /** Says, each frame, which vantage the camera should be at: the same shot object while one stands, another when the
  *  camera is to be set down somewhere new, null when the Soul is out of doors (or its room gives no vantage). */
+/** The lens for a Soul `dist` metres from a vantage (degrees): it takes `fill` of the frame's height, between `tightFov` and `fov`. */
+export const lensFor = (dist: number) => Math.max(INTERIOR.tightFov, Math.min(INTERIOR.fov, (2 * Math.atan(1.75 / (2 * INTERIOR.fill * Math.max(1, dist)))) / DEG));
+
 export class Interior {
   /** The vantage in hand and its room (kept until the planner says it has left: `left`). */
   held: Shot | null = null;

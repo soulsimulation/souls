@@ -23,7 +23,7 @@
 // for a while.
 import { Rig, visibleLens, type Safe } from '../executor.ts';
 import { SubjectModel, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
-import type { Interior } from '../interior.ts';
+import { INTERIOR, lensFor, type Interior } from '../interior.ts';
 import { BAND, candidates, DEG, eyeOf, judge, kindOf, NEVER, ROOM, wrap, type Distrust, type Shot, type Space, type Verdict } from './shots.ts';
 
 /** The camera as the page has it. `safe`: the part of the frame no panel covers (-1 to 1 across and up; the whole
@@ -97,6 +97,7 @@ export class FollowPlanner {
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
   private room: Shot | null = null;
+  private lens = 45;
 
   constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null) { this.space = space; this.probe = probe; this.interior = interior; }
 
@@ -143,19 +144,26 @@ export class FollowPlanner {
     if (s.jumped) { I.reset(); this.room = null; }
     const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t));
     if (!want && !this.room) return null;
-    if (want && want !== this.room) {
+    // C12: going in or out waits for the limiter while the camera still sees the Soul from where it is (through the
+    // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says
+    const e = this.rig.eye, wait = !this.rig.cuts.available(t) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1;
+    if (want && want !== this.room && wait) { if (!this.room) return null; }
+    else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
       this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0;
       this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true;
-    } else if (!want && t >= this.decideAt) {
+    } else if (!want && !wait && t >= this.decideAt) {
       this.decideAt = t + TUNING.decide;
       const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye));
       if (best) { this.room = null; I.left(); this.take(t, best.shot, 'exit'); return null; }
     }
     const shot = this.room!, cut = this.pendingCut; this.pendingCut = false;
     const lead = s.centre, feet: Vec3 = [lead[0], lead[1], lead[2]], head: Vec3 = [lead[0], lead[1] + 0.93 * Math.min(s.height, 1.75), lead[2]];
-    const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: shot.fov }, head, feet);
-    return { eye, look, fov: shot.fov, cut, shot: 'room', reason: this.reason, high: false };
+    // the lens follows the Soul's distance, slowly (never on the frame of a cut: the vantage's own lens is set there)
+    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), goal = lensFor(far);
+    if (cut) this.lens = shot.fov; else this.lens += Math.max(-INTERIOR.zoom * dt, Math.min(INTERIOR.zoom * dt, goal - this.lens));
+    const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: this.lens }, head, feet);
+    return { eye, look, fov: this.lens, cut, shot: 'room', reason: this.reason, high: false };
   }
 
   private scored(t: number, s: Subject, view: View, from: Vec3): { shot: Shot; v: Verdict }[] {
