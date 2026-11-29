@@ -7547,7 +7547,7 @@ mod s10c_lockstep {
             )
         }
 
-        /// A loaded carrier's walk (#5373): it names its crew ([`crate::engine::CREW_WALK`]) and leads the whole
+        /// A loaded carrier's walk (#5373): it names its crew ([`worldd::engine::CREW_WALK`]) and leads the whole
         /// crew, the world keeping each other carrier in its place.
         fn crew_walk(&mut self, soul: Id, at: Vec3, crew: Id) -> Receiver<Vec<u8>> {
             let g = self.built.ground;
@@ -7557,7 +7557,7 @@ mod s10c_lockstep {
                 Some(g),
                 BTreeMap::from([
                     (1, Value::Array(vec![int(at.x), int(0), int(at.z)])),
-                    (crate::engine::CREW_WALK, crew.to_value()),
+                    (worldd::engine::CREW_WALK, crew.to_value()),
                 ]),
             )
         }
