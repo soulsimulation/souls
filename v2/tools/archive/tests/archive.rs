@@ -1705,36 +1705,56 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
     );
 }
 
-/// M20 (#5554), on a recorded world's own store (a folder store, `ARCHIVE_FOLDER`, the world's keys under
-/// `ARCHIVE_PREFIX`): prints the SHA-256 of the bundles made again from its archive, to compare one build's with
-/// another's, and checks they equal the stored ones but for the last (a world stopped mid-window leaves it open).
-/// `ARCHIVE_FOLDER=<store> cargo test --release -p archive --test archive -- --ignored --nocapture m20_recorded`
+/// M20 (#5554), on a recorded fork (`ARCHIVE_WORLD`, a forked world's folder, as `worldd fork` and `serve` leave
+/// it): its log since the fork archived from its original base as `serve` does, into a store in memory. Prints the
+/// SHA-256 of every object written and of the bundles made again, to compare one build's with another's.
+/// `ARCHIVE_WORLD=<world> cargo test --release -p archive --test archive -- --ignored --nocapture m20_recorded`
 #[test]
-#[ignore = "needs a recorded world's store"]
-fn m20_recorded_store_bundles_made_again() {
-    let Ok(dir) = std::env::var("ARCHIVE_FOLDER") else {
+#[ignore = "needs a recorded fork's folder"]
+fn m20_recorded_fork_archived_and_made_again() {
+    let Ok(dir) = std::env::var("ARCHIVE_WORLD") else {
         return;
     };
-    let prefix = std::env::var("ARCHIVE_PREFIX").unwrap_or_default();
-    let store = directoryd::directory::folder::Folder::new(dir.into());
-    let f = fetch(&store, &prefix).unwrap();
-    let records: usize = f.segments.iter().map(|s| s.records.len()).sum();
-    let stored = stored_bundles(&store, &prefix, &f).unwrap();
+    let dir = std::path::Path::new(&dir);
+    let header = std::fs::read(dir.join("header")).unwrap();
+    let ckpt = std::fs::read(dir.join("checkpoints/ckpt-00000000000000000000")).unwrap();
+    let base = archive::Base::read(&header, &ckpt).unwrap();
+    let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap()).unwrap();
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    let started = std::time::Instant::now();
+    for (i, raw) in log.records.iter().enumerate() {
+        a.push(log.first + i as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    let pushed = started.elapsed();
+    drop(a);
+    let reopened = std::time::Instant::now();
+    drop(Archiver::open_based(&store, PREFIX, &base).unwrap());
+    let reopened = reopened.elapsed();
+    let f = fetch(&store, PREFIX).unwrap();
+    let effects: usize = log
+        .records
+        .iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(r).unwrap().effects.len())
+        .sum();
+    let stored = stored_bundles(&store, PREFIX, &f).unwrap();
     let again = rebuild_bundles(&f).unwrap();
+    assert_eq!(stored, again);
     let mut all = Vec::new();
     for b in &again {
         all.extend(b.bytes());
     }
     println!(
-        "m20: {records} records, {} bundles stored, {} made again ({} bytes), sha256 {}",
-        stored.len(),
+        "m20: {} records, {effects} effects, {} bundles ({} bytes); store sha256 {}, bundles sha256 {}; \
+         archived in {pushed:?}, reopened in {reopened:?}",
+        log.records.len(),
         again.len(),
         all.len(),
+        m20_store_sum(&store),
         to_hex(&replica::ids::sha256(&all))
     );
-    let closed = stored.len().saturating_sub(1);
-    assert!(again.len() >= closed);
-    assert_eq!(stored[..closed], again[..closed]);
 }
 
 /// M20 (#5554): a start sends again the records since the log's last cut. Reopened, a based archive takes each one
