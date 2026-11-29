@@ -867,20 +867,20 @@ fn two_bodies_sit_at_once_on_a_two_seat_bench_from_its_stand_points() {
 
 /// Main's decision (28 Nov), R2: a body walking across the stand point holds the rise in place, seated and
 /// unanswered; it starts once the walker is clear of the stand point by `LANDING_ROOM`, and the body steps off onto
-/// the stand point (no climb out). The walker crosses 20 mm in front of the stand point, along x.
+/// the stand point (no climb out). The walker crosses 100 mm in front of the stand point, along x (at 20 mm it passes the seated body nearer than a walk keeps two bodies, and goes round behind the chair).
 #[test]
 fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
     let room = sim::controller::LANDING_ROOM;
     let (sat, at) = seated();
     let placed = sat.placed();
-    let from = Vec3::new(seat().x - 1_500_000, 0, stand().z + 20_000);
+    let from = Vec3::new(seat().x - 1_500_000, 0, stand().z + 100_000);
     let mut b = world_of(&placed, at, start(), &[(other(), from)], false).expect("the world");
     let mut now = at + TICK;
     b.step(now);
     assert!(in_chair(&b), "seated again");
     let across = Ask::Walk {
         node: b.runner.controller.body(other()).unwrap().pose.frame.node,
-        point: Some(Vec3::new(seat().x + 1_500_000, 0, stand().z + 20_000)),
+        point: Some(Vec3::new(seat().x + 1_500_000, 0, stand().z + 100_000)),
         gait: None,
     };
     ask_by(&mut b, other(), 1, across, &mut now).expect("the walk starts");
@@ -888,9 +888,6 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
     while near(&b) >= room {
         now += TICK;
         b.step(now);
-        if (now - at) % 1_000_000 == 0 {
-            println!("walker at {:?}", place_of(&b, other()));
-        }
         assert!(now < at + 20_000_000, "never at the stand point");
     }
     let asked = now;
