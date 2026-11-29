@@ -17,7 +17,8 @@
 //
 // Out: `<dir>/strangers.json`: the verdict, the stream's timeline (slots filled, crews and what they held, when each
 // changed), and per seat its commands and refusals by code, from the seat's own folder (`policy.jsonl`, the policy's
-// turns, and `commands.jsonl`): those say where a run stopped, never whether it passed.
+// turns, and `commands.jsonl`): those say where a run stopped, never whether it passed. Each seat's `ready` lists the
+// crews its client said were ready (#5412: the world's `souls:activity-ready`), as its `wait` showed them.
 // Fake minds only; loopback; its own folder under .local/. Everything it started is stopped when it ends.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -68,6 +69,9 @@ export function seatSummary(folder) {
     refused: count(commands.filter((c) => refusedOf(c.answer)).map((c) => c.answer.code ?? c.answer.receipt?.reason ?? 'unnamed')),
     sawToJoin: turns.some((t) => Array.isArray(t.to_join) && t.to_join.length),
     sawWork: turns.filter((t) => Array.isArray(t.work) && t.work.length).map((t) => t.work).at(-1) ?? null,
+    // #5412: each crew's `ready` its seat was told (its client's event: the crew, its load, the step it is ready for)
+    ready: commands.flatMap((c) => (Array.isArray(c.answer?.events) ? c.answer.events : []))
+      .filter((e) => e?.what === 'ready').map((e) => ({ activity: e.activity ?? null, load: e.load_id ?? e.load ?? null, step: e.step ?? null })),
     message: rows(join(folder, 'policy.jsonl')).find((r) => r.message !== undefined)?.message ?? null,
     last: turns.slice(-3).map((t) => ({ why: t.why, command: t.command, ok: t.ok, code: t.code })),
   };

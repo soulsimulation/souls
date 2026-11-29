@@ -2336,6 +2336,8 @@ mod grips;
 mod hoist;
 #[path = "carry_served/raise.rs"]
 mod raise;
+#[path = "carry_served/ready.rs"]
+mod ready;
 #[path = "carry_served/slot_points.rs"]
 mod slot_points;
 #[path = "carry_served/walk_goal.rs"]

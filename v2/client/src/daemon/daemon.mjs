@@ -201,6 +201,7 @@ import { KIND as GIVE_KIND, giveIntents } from '../give/give.mjs';
 import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/together.mjs';
 import { GO_MOST_MS, NEAR_WORDS, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
+import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
@@ -298,7 +299,7 @@ const counts = { sent: 0, answered: 0, connects: 0, resumed: 0, cannotResume: 0,
 const viewKinds = [];
 let viewGrants = 0;
 const reflexes = new Table(soul); // R9: onEvent(event, now) per named event, from the stream (R9b)
-const wakes = new Wakes(soul); // R13: its budget's deliveries are kept on disk, so a restart never resets them
+const wakes = new Wakes(soul, { nameOf: () => givenName() }); // R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
 if (state.wake) Object.assign(wakes, { budget: state.wake.budget, delivered: state.wake.delivered });
 const saveWakes = () => { state.wake = { budget: wakes.budget, delivered: wakes.delivered }; save(); };
 const mail = new Map(); // R13: the owner's open messages given to this daemon, by id
@@ -1196,7 +1197,14 @@ function notedEntry(sequence) {
 function shownOf(rows, e) {
   if (e.kind === 'heard') return named(rows, [e])[0];
   keepKinds(rows);
-  return shownEvent(rows, e, { mine: mineIn(rows), kinds: activityKinds });
+  const shownE = shownEvent(rows, e, { mine: mineIn(rows), kinds: activityKinds });
+  // #5375: a member event's one next command: `wait` for one who does not lead, the take for a crew's opener once
+  // every hand is in.
+  if (e.kind === 'activity' && shownE.activity) {
+    const kinds = heldKinds(), next = memberNext(rows, shownE.activity, e.what, { mine: mineIn(rows), opened: (id) => state.opened?.[id] ?? null, entryOf: (r) => (r ? kinds[r.entry ?? r.kind] : null), kinds });
+    if (next) shownE.next = next;
+  }
+  return shownE;
 }
 
 // --- Commands on the Unix socket --------------------------------------------------------------------------------
@@ -1264,6 +1272,24 @@ function soulsAround(rows, metres) {
   if (!me || !metres) return [];
   return [...rows.values()].filter((r) => r !== me && r.soul !== undefined && r.kind === me.kind)
     .map((r) => ({ id: r.id, name: r.name, m: metres(r) })).filter((b) => Number.isFinite(b.m)).sort((a, b) => a.m - b.m);
+}
+
+/** #5375: `look`'s `to_join` (`../together/join.mjs`): each open activity near this Soul and each wanted step, a line
+ *  each ending in its command. */
+function toJoinOf(rows, metres) {
+  if (!metres) return [];
+  const mine = mineIn(rows), kinds = heldKinds(), served = activitiesServed(home, seat.world), poses = posesOf(copy);
+  // In an activity already (its `in` line says which): nothing else to join or open until it is done or left.
+  if (busyIn(rows, mine)) return [];
+  const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
+  const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
+  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf, at });
+  // The structures near that the world states waits for (sim `structure::F_WAITS`, #5374), each read as `inspect` does.
+  const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
+    .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
+  // The loads the open crews holding nothing yet are for: no second crew is asked to bring one.
+  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length && groundIn(rows) === r.parent && ![...rows.values()].some((c) => c.parent === r.id && !c.soul)).map((r) => crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
+  return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed }), { nameOf: (id) => nameIn(rows, id, mine) });
 }
 
 /** "Who needs help?" (`look`'s `work`): the crew offers to this Soul still open and the crews near it, as lines
@@ -1339,6 +1365,7 @@ let confirmAfter = confirmWait();
 
 const OPS = new Set([
   'carry',
+  'join',
   'ack',
   'act',
   'answer',
@@ -2008,7 +2035,7 @@ async function answer(req, conn = null) {
     }
     case 'look': return closing({ ok: true }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
-      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
+      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
       delete b.changed; // the answer's own closes it
       // Plainly, while this Soul has no body here: what it sees is the world without it, and what happens next.
       const away = (arrive(), arrival());
@@ -2348,6 +2375,7 @@ async function answer(req, conn = null) {
     case 'converse': return converse(req);
     case 'give': return give(req);
     case 'carry': return carry(req);
+    case 'join': return joinActivity(req);
     case 'look-set': {
       // G3: the Soul's own look on its default body (`life:look`, G2): its params' bytes as T8's words shape.
       const params = String(req.params ?? '');
@@ -2748,6 +2776,39 @@ async function give(req) {
 }
 
 const groundIn = (rows) => [...rows.values()].find((r) => r.kind?.split('@')[0] === 'eden:ground')?.id ?? null;
+/**
+ * #5375 (T5 of #5269): `join <activity> [place]`'s steps, each sent once and waited for by the command
+ * (`../together/join.mjs` `joinSteps`): `plan` reads the copy for the place and where to walk; `take` sends
+ * `activity:join` at that place (a plain name is the kind's role of that name); `start` sends `activity:start` when
+ * this Soul's join filled the kind's last required place and it has not started, as an offer's accept starts it.
+ */
+async function joinActivity(req) {
+  const age = await ageAfter();
+  const rows = rowsOf(copy), kinds = heldKinds(), served = activitiesServed(home, seat.world), poses = posesOf(copy), mine = mineIn(rows);
+  const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
+  const me = [...rows.values()].find((r) => r.soul === ME)?.id ?? null, row = rows.get(req.activity);
+  const refused = (code, detail) => closing({ ok: false, code, detail }, null, { age });
+  if (req.step === 'plan' || req.step === undefined) {
+    const plan = joinPlan(rows, req, { served, mine, me, at, entryOf, kinds });
+    return plan.code ? refused(plan.code, plan.detail) : closing({ ok: true, ...plan }, null, { age });
+  }
+  if (!row?.members) return refused('activity-missing', `no activity ${req.activity} in the copy: \`look\` lists the open ones near (to_join)`);
+  const roles = servedOf(served, row.kind)?.roles?.map((r) => r.role) ?? [];
+  const basis = shownVersion ?? state.cursor;
+  if (req.step === 'take') {
+    const role = String(req.role ?? '').includes(':') ? req.role : roles.find((r) => r.replace(/^[^:]*:/, '') === req.role);
+    if (!role) return refused('role-unknown', `no place ${String(req.role).slice(0, 40)}: its places are ${roles.map((r) => r.replace(/^[^:]*:/, '')).join(', ')}`);
+    const { sequence } = sendIntent(['activity:join'], { target: req.activity, params: { 1: role }, basis });
+    return closing({ ok: true, sequence, basis: sequenceOf(basis) }, null, { now: true });
+  }
+  if (req.step === 'start') {
+    const entryKind = String(row.kind).split('@')[0].replace(/_activity$/, '');
+    if (!fillsLast(row, requiredRoles(kinds[entryKind], entryKind.split(':')[0]))) return closing({ ok: true, start: false, started: Boolean(row.started) }, null, { age });
+    const { sequence } = sendIntent(['activity:start'], { target: req.activity, basis });
+    return closing({ ok: true, sequence, basis: sequenceOf(basis) }, null, { now: true });
+  }
+  return refused('join-usage', 'join <activity id> [<place> | any]');
+}
 /** 0.135 C, A: carrying together and building with parts (`../carry/carry.mjs`), each command's intents sent once as
  *  `act`'s are, in order; the answers arrive as events. Positions are read from the copy. `list` names the crews. */
 async function carry(req) {
@@ -2780,6 +2841,8 @@ async function carry(req) {
   if (req.do === 'list') {
     return closing({ ok: true, crews: crews.map((c) => ({ ...c, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
   }
+  // #5375: `carry open` while this Soul is in an activity already opens nothing.
+  if (req.do === 'open' && busyIn(rows, mine)) { const r = busyRefusal(busyIn(rows, mine)); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }
   // A thing named by its name ("rack frame 1"), as look and find show it, is that thing's id.
   const named = byName(req, rows);
   if (named.code) return closing({ ok: false, code: named.code, detail: named.detail }, null, { age });
@@ -2818,11 +2881,17 @@ async function carry(req) {
   }
   const basis = shownVersion ?? state.cursor;
   // An offer makes the crew's node: the crews already in the copy, so the command can name the new one once it is done.
-  const before = req.do === 'offer' ? crews.map((c) => c.id) : null;
+  const before = req.do === 'offer' || req.do === 'open' ? crews.map((c) => c.id) : null;
   const sent = intents.map((i) => ({ verb: i.verb, ...sendIntent([i.verb], { target: i.target, params: i.params, basis }) }));
   const walked = intents.find((i) => /:walk$/.test(i.verb));
-  // What to do next, plainly; the command drops it when the step is refused.
-  const next = nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null });
+  // #5375: the load a crew was opened for (`carry open`), for its opener's take once every hand is in.
+  if (req.kind === 'part' && req.do === 'put' && state.opened?.[req.crew] !== undefined) { delete state.opened[req.crew]; save(); }
+  if (req.do === 'goal') { state.opened = Object.fromEntries([...Object.entries(state.opened ?? {}), [req.crew, req.load ?? null]].slice(-8)); save(); }
+  // What to do next, plainly; the command drops it when the step is refused. With the crew's goal (#5373), each step's
+  // one command toward it (#5375).
+  const g = rows.get(req.crew)?.goal, slotName = g ? Object.keys(kinds[kindOf(g.bay)]?.slots ?? {})[g.slot - 1] : null;
+  const goal = slotName && (req.do !== 'to' || req.where === g.bay) ? { bay: g.bay, slot: slotName } : null;
+  const next = nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null, goal });
   return closing({ ok: true, sequence: sent.at(-1).sequence, sent, basis: sequenceOf(basis), ...(req.crew ? { crew: req.crew } : {}), ...(before ? { before } : {}), ...(walked ? { to: walked.params[1].filter((_, k) => k !== 1).map((v) => Math.round(v / 1000) / 1000) } : {}), ...(late > 50 ? { late_ms: late } : {}), ...(next ? { next } : {}), ...(intents.bay ? { bay: intents.bay } : {}) }, null, { now: true });
 }
 

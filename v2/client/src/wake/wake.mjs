@@ -4,6 +4,8 @@
 // matches R9's events with R9's matcher (../match/match.mjs) and its one action is a wake. Times are R15's.
 //
 //   wake add '{"when": <pattern>, "why": "<text>", "expires": <seconds>}'   a rule (expires optional: none is kept)
+//   "called": true in a rule (`wake add called`, T6 of #5269): words heard (`souls:said`) match only when they say
+//                                the Soul's own name, as a whole word, in any case; other events as the pattern says
 //   wake                         the rules, the queue and the budget
 //   wake remove <id>
 //   wake budget quiet|normal|lively|unlimited|<n per hour> [--day <n>]
@@ -32,11 +34,12 @@ const WHY = /^[^\n]{1,200}$/;
 /** Checks a rule as `wake add` takes it; gives it in one form, with no id. Refuses by name. */
 export function parseWake(rule, now) {
   if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw new Refused('wake-not-a-rule', 'a rule is an object');
-  for (const k of Object.keys(rule)) if (!['when', 'why', 'expires'].includes(k)) throw new Refused('wake-unknown-key', k);
+  for (const k of Object.keys(rule)) if (!['when', 'why', 'expires', 'called'].includes(k)) throw new Refused('wake-unknown-key', k);
   const when = parseWhen(rule.when);
   if ('why' in rule && !(typeof rule.why === 'string' && WHY.test(rule.why))) throw new Refused('wake-why-not-a-line', 'why is one line of text');
   if ('expires' in rule && !(Number.isSafeInteger(rule.expires) && rule.expires >= 1)) throw new Refused('expires-not-a-count', 'expires is whole seconds');
-  return { when, why: rule.why ?? null, expiresAt: 'expires' in rule ? now + rule.expires * 1000 : null };
+  if ('called' in rule && rule.called !== true) throw new Refused('wake-called-not-true', 'called is true or left out');
+  return { when, why: rule.why ?? null, expiresAt: 'expires' in rule ? now + rule.expires * 1000 : null, ...(rule.called ? { called: true } : {}) };
 }
 
 /** The `budget` change: `{hour}` from a name or a number, `{day}` from `--day <n>`. Refuses by name. */
@@ -53,10 +56,21 @@ export function parseBudget({ hour, day }) {
   return out;
 }
 
-/** One Soul's wake rules, queue, held wakes and deliveries. */
+/** Whether heard words say `name` as a whole word, in any case. */
+export function saysName(words, name) {
+  if (typeof words !== 'string' || typeof name !== 'string' || !name.trim()) return false;
+  const n = name.trim().toLowerCase(), w = words.toLowerCase();
+  for (let k = w.indexOf(n); k >= 0; k = w.indexOf(n, k + 1)) {
+    if (!/[\p{L}\p{N}]/u.test(w[k - 1] ?? '') && !/[\p{L}\p{N}]/u.test(w[k + n.length] ?? '')) return true;
+  }
+  return false;
+}
+
+/** One Soul's wake rules, queue, held wakes and deliveries. `nameOf()`: the Soul's own name now, or null. */
 export class Wakes {
-  constructor(self) {
+  constructor(self, { nameOf = () => null } = {}) {
     this.self = self;
+    this.nameOf = nameOf;
     this.rules = [];
     this.next = 1;
     this.queue = []; // one entry per rule: { rule, why, count, at, untrusted? }
@@ -88,6 +102,7 @@ export class Wakes {
     this.rules = this.rules.filter((r) => r.expiresAt === null || r.expiresAt > now);
     for (const r of this.rules) {
       if (!matches(r.when, event, this.self)) continue;
+      if (r.called && event.name === 'souls:said' && !saysName(event.fields?.[1], this.nameOf())) continue;
       r.fired++;
       any = true;
       const why = r.why ?? `${event.name}${event.actor ? ` from ${event.actor}` : ''}`;
@@ -160,7 +175,7 @@ export class Wakes {
     this.expire(now);
     this.over(now);
     return {
-      rules: this.rules.map((r) => ({ id: r.id, when: r.when, why: r.why, fired: r.fired,
+      rules: this.rules.map((r) => ({ id: r.id, when: r.when, why: r.why, fired: r.fired, ...(r.called ? { called: true } : {}),
         expiresAt: r.expiresAt === null ? null : new Date(r.expiresAt).toISOString() })),
       queued: this.queue, held: this.held.reduce((n, g) => n + g.wakes.length, 0),
       budget: { ...this.budget, perHour: this.perHour(),

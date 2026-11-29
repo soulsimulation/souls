@@ -107,6 +107,18 @@ fn goal_of(tree: &Tree, activity: Id) -> Option<(Id, u64)> {
     }
 }
 
+/// Crew `activity`'s load field on `tree` (`sim::activity::carry::F_LOAD`, #5412): the load its goal named, if any.
+fn named_load(tree: &Tree, activity: Id) -> Option<Id> {
+    let n = tree.handle(activity).and_then(|h| tree.node(h))?;
+    match n.fields().get(&sim::activity::carry::F_LOAD)? {
+        Value::Array(v) => match v.as_slice() {
+            [load] => read_id(load).ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// An engine act's verb.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
@@ -303,6 +315,9 @@ pub struct Engine {
     /// The crews whose node holds a goal (#5373, `sim::activity::carry::F_GOAL`), and whether each has held its load
     /// since: the goal is set to `[]` once a part is seated in its slot, or once the load it held is set down.
     goals: BTreeMap<Id, bool>,
+    /// The crews that have said `souls:activity-ready` (#5412) and are ready still: each says it again only once it
+    /// has stopped being ready and is ready again.
+    ready: BTreeSet<Id>,
 }
 
 /// A lifted carry's front walking (moving-group rule 3): its body, its walk, and where that walk turns the crew: the
@@ -975,6 +990,7 @@ impl Engine {
             answered: Vec::new(),
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
+            ready: BTreeSet::new(),
         }
     }
 
@@ -1503,27 +1519,52 @@ impl Engine {
                     .handle(activity)
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.fields().get(&sim::activity::carry::F_GOAL).cloned());
-                if named.as_ref() == Some(&goal) {
-                    let load = held.unwrap_or(bay);
+                // #5412: parameter 3 names the crew's load while it holds none and was opened on none (T3b.1).
+                let asked = match a.params.get(&3) {
+                    Some(v) => Some(
+                        read_id(v).map_err(|_| refusal("goal-load", "parameter 3: a load's id"))?,
+                    ),
+                    None => None,
+                };
+                let known = held.or_else(|| self.opened_on(&tree, activity));
+                let field = named_load(&tree, activity);
+                if named.as_ref() == Some(&goal) && asked.is_none_or(|l| Some(l) == known.or(field))
+                {
+                    let load = known.or(field).unwrap_or(bay);
                     return self.already(&mut tree, a, now, (activity, load), "carry:goal");
+                }
+                if let Some(l) = asked {
+                    if tree.handle(l).is_none() {
+                        return Err(refusal("goal.load-unknown", show(l)));
+                    }
+                    if let Some(k) = known.filter(|k| *k != l) {
+                        return Err(refusal(
+                            "goal.load-not-the-crews",
+                            format!(
+                                "{} names {} as its load; it holds or was opened on {}",
+                                show(activity),
+                                show(l),
+                                show(k)
+                            ),
+                        ));
+                    }
                 }
                 let asm = self
                     .asm
                     .as_ref()
                     .ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;
-                // The crew's load: the part it holds, else the part it was opened on; with none known yet, only a
-                // filled slot is refused (#5373, decision 7248553878 Q2).
-                let on = tree
-                    .handle(activity)
-                    .and_then(|h| tree.node(h))
-                    .and_then(|n| n.parent())
-                    .filter(|p| {
-                        tree.handle(*p)
-                            .and_then(|h| tree.node(h))
-                            .is_some_and(|n| asm.is_part(n.kind().as_str()))
-                    });
-                asm.goal_admits(&tree, &self.rules, bay, *slot, held.or(on))?;
-                self.set_goal(&mut tree, now, activity, goal)?;
+                // The crew's load: the part it holds, else the part it was opened on, else (#5412) the load its goal
+                // names; with none known, only a filled slot is refused (#5373, decision 7248553878 Q2).
+                let load = known.or(asked).or(field);
+                asm.goal_admits(&tree, &self.rules, bay, *slot, load)?;
+                let mut sets = vec![(sim::activity::carry::F_GOAL, goal)];
+                if let (None, Some(l)) = (known, asked) {
+                    sets.push((
+                        sim::activity::carry::F_LOAD,
+                        Value::Array(vec![l.to_value()]),
+                    ));
+                }
+                self.set_goal(&mut tree, now, activity, sets)?;
                 self.goals.insert(activity, held.is_some());
             }
             Verb::Raise | Verb::Lower => {
@@ -1879,53 +1920,6 @@ impl Engine {
                         .map(|b| stands(c, *b).map(|(_, at)| (*b, at)))
                         .collect::<R<Vec<_>>>()?;
                     let board = param_id(&a.params, 1, "lift-needs-a-thing")?;
-                    // 0.135 C2: a load whose kind has an entry is checked as it states, before anything is written.
-                    let node = tree
-                        .handle(board)
-                        .and_then(|h| tree.node(h))
-                        .ok_or_else(|| refusal("lift-needs-a-thing", show(board)))?;
-                    // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried.
-                    let mut load =
-                        *self.loads.get(plain(node.kind().as_str())).ok_or_else(|| {
-                            refusal(
-                                "lift-not-a-load",
-                                format!("{} ({})", show(board), plain(node.kind().as_str())),
-                            )
-                        })?;
-                    let pose = |e| refusal("carry-pose", format!("{e:?}"));
-                    // Its middle, wherever its origin is (a laid-flat upright's is at its end).
-                    let (middle, axis, lay) = match (node.parent(), node.place()) {
-                        (Some(p), Some(at)) if p == ground => {
-                            let m = at.orientation.rotate(load.middle).map_err(pose)?;
-                            let middle = Vec3::new(at.position.x + m.x, 0, at.position.z + m.z);
-                            (
-                                middle,
-                                load.lies_along(at.orientation)?,
-                                (at.position, at.orientation),
-                            )
-                        }
-                        _ => {
-                            return Err(refusal(
-                                "carry-grip-out-of-reach",
-                                format!(
-                                    "{} is not on the floor its carriers stand on",
-                                    show(board)
-                                ),
-                            ));
-                        }
-                    };
-                    // Its grips along its own long axis; the front at its − end lifts it the other way round.
-                    let axis = match axis {
-                        Some(v)
-                            if i128::from(v[0]) * i128::from(f.x - k.x)
-                                + i128::from(v[1]) * i128::from(f.z - k.z)
-                                < 0 =>
-                        {
-                            load = load.reversed()?;
-                            Some([-v[0], -v[1]])
-                        }
-                        v => v,
-                    };
                     let to = param_point(&a.params, 2, "lift-destination")?;
                     let fixed = match to {
                         Some(_) => Some(
@@ -1933,33 +1927,17 @@ impl Engine {
                         ),
                         None => None,
                     };
+                    // #5412: the lift's own checks, by which a crew's `ready` is judged too.
+                    let (load, lay, facing) = self.lift_check(
+                        &tree,
+                        slots,
+                        ground,
+                        ((front, f), (back, k)),
+                        &sides,
+                        crew,
+                        board,
+                    )?;
                     let xz = |v: Vec3| [v.x, v.z];
-                    load.check_lift(crew, xz(f), xz(k), xz(middle), axis)?;
-                    let on_plan: Vec<(Id, [i64; 2])> =
-                        sides.iter().map(|(b, at)| (*b, xz(*at))).collect();
-                    load.check_sides(crew, xz(f), xz(k), xz(middle), axis, &on_plan)?;
-                    let mut facing = None;
-                    // #5067: and each carrier within reach of the hold it will be said to have, the load lifted between
-                    // its front and its back: the lift admits no carrier a seating would then find out of reach.
-                    if let Some(grips) = self.grips.get(plain(node.kind().as_str())) {
-                        let stood = |body: Id, feet: Vec3| crate::assembly::Stood {
-                            body,
-                            feet,
-                            reach: slots.reach_of(body),
-                        };
-                        let beside: Vec<_> = sides.iter().map(|(b, at)| stood(*b, *at)).collect();
-                        let lifted = crate::assembly::Crew {
-                            grips,
-                            load: &load,
-                            front: stood(front, f),
-                            back: stood(back, k),
-                            sides: &beside,
-                        };
-                        let holding = lifted.carriers(load.held()?)?;
-                        crate::assembly::out_of_reach(&holding, Carry::pose(f, k)?)
-                            .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-                        facing = Some((holding, Carry::pose(f, k)?));
-                    }
                     // 0.135 R2, off the clock: the way to a destination is swept, and when the straight way clips one
                     // that turns the load is searched, on the way thread; the lift waits for it, nothing written, and
                     // runs again when it comes back. A way asked for other inputs (a carrier moved since, the ground
@@ -2914,32 +2892,52 @@ impl Engine {
         }
         // #5373: a crew's goal is set to `[]` once a part is seated in its slot, or once the load the crew held is
         // set down (it leaves the crew's slot): T3.3.
-        for a in self.goals_over(live) {
+        let (over, took) = self.goals_over(live);
+        for a in over {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            if let Err(r) = self.set_goal(tr, now, a, Value::Array(Vec::new())) {
+            // #5412: the crew's load field goes with its goal.
+            let mut sets = vec![(sim::activity::carry::F_GOAL, Value::Array(Vec::new()))];
+            if named_load(live, a).is_some() {
+                sets.push((sim::activity::carry::F_LOAD, Value::Array(Vec::new())));
+            }
+            if let Err(r) = self.set_goal(tr, now, a, sets) {
                 eprintln!("worldd: the goal of {} was not cleared: {r}", show(a));
             }
         }
+        // #5412: a crew's load field is cleared once the crew holds anything (its lift or its take): from then its load
+        // is the part it holds.
+        for a in took.into_iter().filter(|a| named_load(live, *a).is_some()) {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            let sets = vec![(sim::activity::carry::F_LOAD, Value::Array(Vec::new()))];
+            if let Err(r) = self.set_goal(tr, now, a, sets) {
+                eprintln!("worldd: the load of {} was not cleared: {r}", show(a));
+            }
+        }
+        self.ready_tick(live, &mut tree, c, slots, now);
         self.collect(None);
     }
 
     /// The crews whose goal is over on `live` (#5373): its slot holds a part, or the load the crew held since its goal
-    /// was named is no longer in its hands. Each is forgotten here; a crew whose node or goal is gone is too.
-    fn goals_over(&mut self, live: &Tree) -> Vec<Id> {
-        let mut over = Vec::new();
+    /// was named is no longer in its hands. Each is forgotten here; a crew whose node or goal is gone is too. And
+    /// (#5412) the crews that hold a load for the first time since their goal was named.
+    fn goals_over(&mut self, live: &Tree) -> (Vec<Id>, Vec<Id>) {
+        let (mut over, mut took) = (Vec::new(), Vec::new());
         self.goals.retain(|a, held| {
             let Some((bay, slot)) = goal_of(live, *a) else {
                 return false;
             };
             let holds = crate::assembly::in_slot(live, *a, sim::activity::carry::SLOT).is_some();
+            let first = holds && !*held;
             *held |= holds;
             let done = crate::assembly::in_slot(live, bay, slot).is_some() || (*held && !holds);
             if done {
                 over.push(*a);
+            } else if first {
+                took.push(*a);
             }
             !done
         });
-        over
+        (over, took)
     }
 
     /// The seatings refused at their track's end or at their commit (0.135 A2): each crew's node handed back from its
@@ -3506,9 +3504,285 @@ impl Engine {
         Ok(())
     }
 
-    /// Sets crew `activity`'s goal ([`sim::activity::carry::F_GOAL`], #5373) to `to` on `tree`, its entry added to the
-    /// activities' entries: `[bay, slot]`, or `[]` once it is reached or its load is set down.
-    fn set_goal(&mut self, tree: &mut Tree, now: Micros, activity: Id, to: Value) -> R<()> {
+    /// The lift's own checks (0.135 C2 to C5, #5067), written nothing: crew `activity`'s `crew` carriers, its front and
+    /// back where they stand and its sides at `sides`, lifting `board` off `ground`. The load as it will be carried
+    /// (turned round when the front stands at its − end), where it lay, and each carrier's hold to face; or the lift's
+    /// refusal. #5412: a crew's `ready` is judged by these ([`Engine::ready_check`]).
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+    fn lift_check(
+        &self,
+        tree: &Tree,
+        slots: &Slots,
+        ground: Id,
+        ((front, f), (back, k)): ((Id, Vec3), (Id, Vec3)),
+        sides: &[(Id, Vec3)],
+        crew: usize,
+        board: Id,
+    ) -> R<(
+        Load,
+        (Vec3, replica::pose::Quat),
+        Option<(Vec<crate::assembly::Carrier>, (Vec3, replica::pose::Quat))>,
+    )> {
+        // 0.135 C2: a load whose kind has an entry is checked as it states, before anything is written.
+        let node = tree
+            .handle(board)
+            .and_then(|h| tree.node(h))
+            .ok_or_else(|| refusal("lift-needs-a-thing", show(board)))?;
+        // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried.
+        let mut load = *self.loads.get(plain(node.kind().as_str())).ok_or_else(|| {
+            refusal(
+                "lift-not-a-load",
+                format!("{} ({})", show(board), plain(node.kind().as_str())),
+            )
+        })?;
+        let pose = |e| refusal("carry-pose", format!("{e:?}"));
+        // Its middle, wherever its origin is (a laid-flat upright's is at its end).
+        let (middle, axis, lay) = match (node.parent(), node.place()) {
+            (Some(p), Some(at)) if p == ground => {
+                let m = at.orientation.rotate(load.middle).map_err(pose)?;
+                let middle = Vec3::new(at.position.x + m.x, 0, at.position.z + m.z);
+                (
+                    middle,
+                    load.lies_along(at.orientation)?,
+                    (at.position, at.orientation),
+                )
+            }
+            _ => {
+                return Err(refusal(
+                    "carry-grip-out-of-reach",
+                    format!("{} is not on the floor its carriers stand on", show(board)),
+                ));
+            }
+        };
+        // Its grips along its own long axis; the front at its − end lifts it the other way round.
+        let axis = match axis {
+            Some(v)
+                if i128::from(v[0]) * i128::from(f.x - k.x)
+                    + i128::from(v[1]) * i128::from(f.z - k.z)
+                    < 0 =>
+            {
+                load = load.reversed()?;
+                Some([-v[0], -v[1]])
+            }
+            v => v,
+        };
+        let xz = |v: Vec3| [v.x, v.z];
+        load.check_lift(crew, xz(f), xz(k), xz(middle), axis)?;
+        let on_plan: Vec<(Id, [i64; 2])> = sides.iter().map(|(b, at)| (*b, xz(*at))).collect();
+        load.check_sides(crew, xz(f), xz(k), xz(middle), axis, &on_plan)?;
+        let mut facing = None;
+        // #5067: and each carrier within reach of the hold it will be said to have, the load lifted between
+        // its front and its back: the lift admits no carrier a seating would then find out of reach.
+        if let Some(grips) = self.grips.get(plain(node.kind().as_str())) {
+            let stood = |body: Id, feet: Vec3| crate::assembly::Stood {
+                body,
+                feet,
+                reach: slots.reach_of(body),
+            };
+            let beside: Vec<_> = sides.iter().map(|(b, at)| stood(*b, *at)).collect();
+            let lifted = crate::assembly::Crew {
+                grips,
+                load: &load,
+                front: stood(front, f),
+                back: stood(back, k),
+                sides: &beside,
+            };
+            let holding = lifted.carriers(load.held()?)?;
+            crate::assembly::out_of_reach(&holding, Carry::pose(f, k)?)
+                .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+            facing = Some((holding, Carry::pose(f, k)?));
+        }
+        Ok((load, lay, facing))
+    }
+
+    /// The part or load crew `activity` was opened on (#5373, #5412): its node's parent, when that is a part or a load.
+    fn opened_on(&self, tree: &Tree, activity: Id) -> Option<Id> {
+        let p = tree.handle(activity).and_then(|h| tree.node(h))?.parent()?;
+        let kind = tree
+            .handle(p)
+            .and_then(|h| tree.node(h))?
+            .kind()
+            .as_str()
+            .to_owned();
+        let part = self.asm.as_ref().is_some_and(|s| s.is_part(&kind));
+        (part || self.loads.contains_key(plain(&kind))).then_some(p)
+    }
+
+    /// Whether activity `a` on `tree` is a crew: its kind has the slot a load rides in, for a thing (0.135 C4).
+    fn is_crew(&self, tree: &Tree, a: Id) -> bool {
+        tree.handle(a)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| self.rules.kinds.get(n.kind().as_str()))
+            .is_some_and(|k| {
+                k.owner == "activity"
+                    && k.slots
+                        .get(&sim::activity::carry::SLOT)
+                        .is_some_and(|s| s.contains("thing"))
+            })
+    }
+
+    /// Whether crew `activity` is ready (#5412, T3b.2), written nothing: every place its load needs is held and each
+    /// holder stands where the load's next step takes it from, judged by that step's own checks against the crew's
+    /// load: the part it holds, else the load it was opened on ([`Engine::opened_on`]), else its load field
+    /// ([`named_load`]). A crew that holds or is taking its load already, is setting it in, or knows no load, is not
+    /// ready, nor is one not started (the lift and the take both ask for that). The step is `part:take` for a part,
+    /// judged by the take's checks (its crew's size, then [`crate::assembly::Assembly::take_check`]; a part seated in
+    /// a bay is never ready, its unseat being judged by the structure rule at its commit), and `carry:lift` for any
+    /// other load ([`Engine::lift_check`]). → the load and its step, or the refusal that step would get now.
+    fn ready_check(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        slots: &Slots,
+        activity: Id,
+    ) -> R<(Id, &'static str)> {
+        let holds = crate::assembly::in_slot(tree, activity, sim::activity::carry::SLOT);
+        if holds.is_some()
+            || self.carries.contains_key(&activity)
+            || self.taking.contains_key(&activity)
+            || self.asm.as_ref().is_some_and(|s| s.busy(activity))
+        {
+            return Err(refusal("carry-lifted", show(activity)));
+        }
+        let load = self
+            .opened_on(tree, activity)
+            .or_else(|| named_load(tree, activity))
+            .ok_or_else(|| refusal("crew.no-load", show(activity)))?;
+        let members = self
+            .activities
+            .members(activity)
+            .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+        let (front, back) = match members {
+            [f, b, ..] => (f.body, b.body),
+            _ => return Err(refusal("carry-needs-two", show(activity))),
+        };
+        // Both steps ask for a started crew: the lift itself, the take at its commit (`Seating::take`'s crew check).
+        if !self.activities.started(activity) {
+            return Err(refusal("activity-not-started", show(activity)));
+        }
+        let ((ground, f), (_, k)) = (stands(c, front)?, stands(c, back)?);
+        let sides = members[2..]
+            .iter()
+            .map(|m| stands(c, m.body).map(|(_, at)| (m.body, at)))
+            .collect::<R<Vec<_>>>()?;
+        let kind = tree
+            .handle(load)
+            .and_then(|h| tree.node(h))
+            .map(|n| plain(n.kind().as_str()).to_owned())
+            .ok_or_else(|| refusal("crew.no-load", show(load)))?;
+        let Some(asm) = self.asm.as_ref().filter(|s| s.is_part(&kind)) else {
+            self.lift_check(
+                tree,
+                slots,
+                ground,
+                ((front, f), (back, k)),
+                &sides,
+                members.len(),
+                load,
+            )?;
+            return Ok((load, "carry:lift"));
+        };
+        // The take's own: as many as carry it and no more than its grips take (0.135 C5, C6), then the assembly's.
+        if let Some(l) = self.loads.get(&kind) {
+            let n = members.len();
+            if (n as u64) < l.crew {
+                return Err(refusal(
+                    "carry-crew-too-small",
+                    format!("{n}; it takes {}", l.crew),
+                ));
+            }
+            if n > l.most() {
+                return Err(refusal(
+                    "carry-crew-too-large",
+                    format!("{n}; its grips take {}", l.most()),
+                ));
+            }
+        }
+        let stood = |body: Id, feet: Vec3| crate::assembly::Stood {
+            body,
+            feet,
+            reach: slots.reach_of(body),
+        };
+        let beside: Vec<_> = sides.iter().map(|(b, at)| stood(*b, *at)).collect();
+        let crew = match (self.grips.get(&kind), self.loads.get(&kind)) {
+            (Some(grips), Some(l)) => Some(crate::assembly::Crew {
+                grips,
+                load: l,
+                front: stood(front, f),
+                back: stood(back, k),
+                sides: &beside,
+            }),
+            _ => None,
+        };
+        // A part seated in a bay is never said ready (#5412 review): its unseat is judged at its commit by the
+        // structure rule (B18, `Seating::write`), which this check does not run; `take_check` refuses it
+        // `part.seated`.
+        asm.take_check(
+            tree,
+            &self.activities,
+            activity,
+            load,
+            (f, k),
+            ground,
+            false,
+            slots.reach_of(front).min(slots.reach_of(back)),
+            crew.as_ref(),
+        )?;
+        Ok((load, "part:take"))
+    }
+
+    /// #5412 (T3b.2): each crew that has become ready ([`Engine::ready_check`]) says so once, the world's word
+    /// `souls:activity-ready`, `{1: activity, 2: load, 3: the step it is ready for}`, to its members wherever they
+    /// stand; it says it again only once it has stopped being ready and is ready again.
+    fn ready_tick(
+        &mut self,
+        live: &Tree,
+        tree: &mut Option<Tree>,
+        c: &Controller,
+        slots: &Slots,
+        now: Micros,
+    ) {
+        let crews: Vec<Id> = self
+            .activities
+            .ids()
+            .into_iter()
+            .filter(|a| self.is_crew(live, *a))
+            .collect();
+        self.ready.retain(|a| crews.contains(a));
+        for a in crews {
+            let Ok((load, step)) = self.ready_check(live, c, slots, a) else {
+                self.ready.remove(&a);
+                continue;
+            };
+            if self.ready.contains(&a) {
+                continue;
+            }
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.activities.next = tr.next();
+            let by = (now, Actor::World, Cause::World);
+            // Kept as said only once written: a word not written is tried again at the next tick.
+            match self
+                .activities
+                .load_word(tr, a, load, "souls:activity-ready", step, by)
+            {
+                Ok(()) => {
+                    self.ready.insert(a);
+                }
+                Err(r) => eprintln!("worldd: {} did not say it is ready: {r}", show(a)),
+            }
+        }
+    }
+
+    /// Sets crew `activity`'s goal ([`sim::activity::carry::F_GOAL`], #5373) and, #5412, its load
+    /// ([`sim::activity::carry::F_LOAD`]) to `sets` on `tree`, in one entry added to the activities' entries: the goal
+    /// `[bay, slot]`, or `[]` once it is reached or its load is set down; the load `[load]` or `[]`.
+    fn set_goal(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        activity: Id,
+        sets: Vec<(u64, Value)>,
+    ) -> R<()> {
         use replica::effects::{Body, Change, ChangeRec, Rest};
         let audience = tree
             .handle(activity)
@@ -3517,16 +3791,19 @@ impl Engine {
             .ok_or_else(|| refusal("activity-missing", show(activity)))?;
         let mut log =
             sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), tree.next());
-        let set = Change::Set {
-            node: activity,
-            field: sim::activity::carry::F_GOAL,
-            to,
-            by: None,
-        };
-        let body = Body::Changes(vec![ChangeRec {
-            change: set,
-            rest: Rest::new(),
-        }]);
+        let body = Body::Changes(
+            sets.into_iter()
+                .map(|(field, to)| ChangeRec {
+                    change: Change::Set {
+                        node: activity,
+                        field,
+                        to,
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                })
+                .collect(),
+        );
         log.write(tree, now, vec![(activity, audience, body)])?;
         self.activities.stream.extend(log.parts.drain(..).flatten());
         self.activities.next = tree.next();

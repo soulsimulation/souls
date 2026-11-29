@@ -126,7 +126,17 @@ whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`)
 (a lift, a take, a put, a set-down, a goal, a walk while the crew walks) is answered `souls:already-done`. `carry:goal`
 (target the crew; 1 the bay, 2 the slot's number), from the crew's first member only, sets the crew node's field 148 to
 `[bay, slot]`, refused for a filled slot or one that does not admit the load, and `[]` once a part is seated there or
-the load is set down.
+the load is set down. Its parameter 3 names the crew's load while the crew holds none and was opened on none (#5412):
+written in the same entry to field 149, `[load]`, and set to `[]` with the goal or once the crew holds anything;
+refused `goal.load-unknown` for a thing not in the world and `goal.load-not-the-crews` when the crew holds or was
+opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
+none known, only a filled slot is refused.
+
+A crew says `souls:activity-ready`, `{1: crew, 2: load, 3: the step}`, to its members wherever they stand, once its
+load's next step passes that step's own checks as its members stand (#5412): `part:take` for a part, judged by the
+take's checks, and `carry:lift` for any other load, judged by the lift's. It says it again only after it has stopped
+being ready. A crew that is not started, knows no load, or holds its load already never says it, nor one whose part is
+seated in a bay (its unseat is judged by the structure rule at its commit).
 
 ## Versions and the checker
 
