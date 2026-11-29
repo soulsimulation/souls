@@ -5630,6 +5630,9 @@ fn in_the_way(tree: &Tree, ground: Id, but: Id, at: Vec3, place: Vec3) -> Option
     })
 }
 
+/// A carry's two ends on the plan, `(front, back)` µm.
+type Ends = ([i64; 2], [i64; 2]);
+
 /// What a carry stopped by fixed geometry meets (#5533): the thing on its ground (not the carry itself) whose boxes the
 /// load's way from carriers at `from` to `to` meets, as [`sim::activity::carry::way`] checks it, `floor` the carriers'
 /// feet; and the leader's points (`lead`, where it stands) a metre, then two, either side of that way or back along it,
@@ -5638,7 +5641,7 @@ fn blocked_by(
     tree: &Tree,
     fixed: &Fixed,
     carry: &Carry,
-    (from, to, floor): (([i64; 2], [i64; 2]), ([i64; 2], [i64; 2]), i64),
+    (from, to, floor): (Ends, Ends, i64),
     lead: Option<&(Vec3, Vec<[i64; 2]>)>,
 ) -> (Option<Id>, Vec<[i64; 2]>) {
     use sim::activity::carry::way;
@@ -5659,7 +5662,7 @@ fn blocked_by(
         return (thing, Vec::new());
     };
     // The way the load was going (its heading when it did not move).
-    let mid = |e: ([i64; 2], [i64; 2])| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
+    let mid = |e: Ends| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
     let (m0, m1) = (mid(from), mid(to));
     let mut u = [m1[0] - m0[0], m1[1] - m0[1]];
     if u == [0, 0] {
@@ -5685,7 +5688,7 @@ fn crew_at(acts: &Activities, c: &Controller, activity: Id) -> Vec<[i64; 2]> {
 fn clear_aside(
     fixed: &Fixed,
     carry: &Carry,
-    from: ([i64; 2], [i64; 2]),
+    from: Ends,
     u: [i64; 2],
     (l, bodies): (Vec3, &[[i64; 2]]),
 ) -> Vec<[i64; 2]> {
