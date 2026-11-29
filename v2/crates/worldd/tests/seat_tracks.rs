@@ -123,9 +123,11 @@ fn world_of(
     // way is seen.
     let west = Quat::from_yaw_mdeg(180_000).expect("a turn");
     let first = town.surfaces[&ground].place(body(), frame, first, west)?;
+    // The others face +z, the chair's way, as they stood when these tests were written.
+    let others_facing = Quat::from_yaw_mdeg(-90_000).expect("a turn");
     let mut more = Vec::new();
     for &(id, p) in others {
-        more.push(town.surfaces[&ground].place(id, frame, p, west)?);
+        more.push(town.surfaces[&ground].place(id, frame, p, others_facing)?);
     }
     let mut b = Bodies::new(town, TICK)?;
     b.add_body_at(humanoid(), first, placed)?;
@@ -766,12 +768,14 @@ fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
     let handed = place(&b);
     let at_hand_out = dist(handed, place_of(&b, other()));
     println!("handed out at {handed:?}, {at_hand_out} µm from the second");
-    assert_eq!(
-        handed,
-        (seat().x, seat().z),
-        "handed onto the floor at the seat's point"
+    // Handed onto the floor at the seat's point, and carried from there: by the tick it is seen out of the chair, at
+    // most one tick's walk along its line (the path below starts at the seat's point).
+    let tick_walk = sim::gaits::WALK.speed * TICK / 1_000_000 + 1_000;
+    assert!(
+        dist(handed, (seat().x, seat().z)) <= tick_walk,
+        "handed onto the floor at the seat's point, carried at most a tick: {handed:?}"
     );
-    let mut path = vec![handed];
+    let mut path = vec![(seat().x, seat().z), handed];
     let mut landed = None;
     for _ in 0..200 {
         now += TICK;

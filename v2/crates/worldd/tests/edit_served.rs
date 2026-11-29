@@ -3653,17 +3653,25 @@ fn point_hands(w: &Seeded, body: Id) -> Vec<Vec<String>> {
     hands
 }
 
-/// N2's test world with the given chairs and one Soul at (-40 m, 30 m), served; the Soul walks to (-37 m, 30 m).
+/// N2's test world with the given chairs and one Soul at (-40 m, 30 m), served; the Soul walks to (-37 m, 30 m). With
+/// `seats`, the chairs are seats (the chair's entry is in the world's entries), else only things to point at.
 fn point_world(
     name: &str,
     chairs: &[(&str, i64, i64)],
+    seats: bool,
 ) -> (Seeded, BTreeMap<String, Id>, UnixStream, Served) {
     let d = scratch(name);
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/body/humanoid.json");
-    std::fs::copy(root, entries.join("humanoid.json")).unwrap();
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    if seats {
+        std::fs::copy(kinds.join("seating/chair.json"), entries.join("chair.json")).unwrap();
+    }
     let text = chairs_world(chairs);
     let nodes = import_eden::load(&text).expect("loads").nodes;
     let w = seed_entries(&d, &text, 1, (-40, 30), Some(&entries));
@@ -3692,6 +3700,7 @@ fn a_point_takes_the_hand_on_its_things_side() {
             ("p4e-right", -35_000, 32_000),
             ("p4e-left", -35_000, 28_000),
         ],
+        false,
     );
     let body = body_of(&w, w.souls[0]);
     point_at(&mut souls, &w, body, 2, nodes["p4e-right"]);
@@ -3718,6 +3727,7 @@ fn a_seated_point_takes_the_hand_on_its_things_side() {
             ("p4e-west", -39_000, 29_600),
             ("p4e-east", -33_000, 29_600),
         ],
+        true,
     );
     let body = body_of(&w, w.souls[0]);
     act(&mut souls, &w, w.souls[0], 2, "eden:sit", nodes["p4e-seat"]);
