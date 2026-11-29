@@ -210,10 +210,11 @@ async fn six_souls_seat_one_rack_beam_each_at_its_own_grip() {
     let got = six[0].act("part:take", c, part_of(beam)).await;
     println!("six take the beam: {got:?}");
     assert_eq!(got.kind, 1, "six take the beam");
-    let end = l.places()[1];
     let slot = v3(m_hl.x, 0, m_hl.z);
     let west = v3(slot.x - 2_500_000, 0, slot.z);
     let mouth = v3(slot.x - BEAM_MOUTH, 0, slot.z);
+    // E209: the front and the back inside the frames' planes, clear of the frames' holders at the mouth.
+    let end = BEAM_MOUTH_END;
     walk_all(
         &s,
         six,

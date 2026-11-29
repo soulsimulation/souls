@@ -215,6 +215,21 @@ impl Site {
         }
     }
 
+    /// [`Site::edit`] as the next of `sequence`, asked again (at most 5 times) while the world answers
+    /// `edit.stale`: the world writes an assembly's facts right after each edit, so the copy an edit is made on can be a
+    /// part behind.
+    async fn edit_next(&mut self, sequence: &mut u64, ops: Vec<Op>) -> Got {
+        for _ in 0..5 {
+            *sequence += 1;
+            let got = self.edit(*sequence, ops.clone()).await;
+            if got.reason != "edit.stale" {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        panic!("the edit stayed stale")
+    }
+
     async fn edit(&mut self, sequence: u64, ops: Vec<Op>) -> Got {
         let bytes = edit_batch_intent(&self.w, self.actor, sequence, 0, ops);
         let (got, _) = send(&mut self.maker, bytes).await;
@@ -845,8 +860,8 @@ async fn the_rows_facts_are_written_after_each_creators_edit_and_agree_with_real
     let plan = RowPlan::read();
     let all: BTreeSet<u64> = plan.places.iter().map(|p| p.1).collect();
     let frames = ["frame_1", "frame_2", "frame_3"];
-    let mut sequence = 1;
-    let got = site.edit(sequence, vec![the_row(&site, 1)]).await;
+    let mut sequence = 0;
+    let got = site.edit_next(&mut sequence, vec![the_row(&site, 1)]).await;
     assert_eq!(got.kind, 1, "the empty row placed: {got:?}");
     let row = got.names[&1];
     let mut filled: BTreeSet<u64> = BTreeSet::new();
@@ -871,7 +886,6 @@ async fn the_rows_facts_are_written_after_each_creators_edit_and_agree_with_real
     ];
     for (stage, places, want_braced) in stages {
         if !places.is_empty() {
-            sequence += 1;
             let ops: Vec<Op> = places
                 .iter()
                 .enumerate()
@@ -885,7 +899,7 @@ async fn the_rows_facts_are_written_after_each_creators_edit_and_agree_with_real
                     )
                 })
                 .collect();
-            let got = site.edit(sequence, ops).await;
+            let got = site.edit_next(&mut sequence, ops).await;
             assert_eq!(got.kind, 1, "{stage}: placed: {got:?}");
             filled.extend(places.iter().map(|p| plan.number(p)));
         }
@@ -912,9 +926,11 @@ async fn the_rows_facts_are_written_after_each_creators_edit_and_agree_with_real
                 );
                 continue;
             }
-            sequence += 1;
             let got = site
-                .edit(sequence, vec![into(&site, 1, kind, Ref::Node(row), *n)])
+                .edit_next(
+                    &mut sequence,
+                    vec![into(&site, 1, kind, Ref::Node(row), *n)],
+                )
                 .await;
             if wait.is_empty() {
                 assert_eq!(
@@ -922,6 +938,8 @@ async fn the_rows_facts_are_written_after_each_creators_edit_and_agree_with_real
                     "{stage}: {name} waits on nothing, taken: {got:?}"
                 );
                 filled.insert(*n);
+                // Written right after the edit, before the next is made.
+                facts_for(&site.w, row, &filled, &all);
             } else {
                 refused_as(
                     &got,
