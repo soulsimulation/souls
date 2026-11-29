@@ -4237,8 +4237,8 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
     assert_eq!(got.kind, 1, "the same goal again: already done: {got:?}");
     assert_eq!(
         whys_caused(&w, &got.entries, "souls:already-done"),
-        vec![(crew_a, "carry:goal".to_owned())],
-        "said already done"
+        vec![(fa, "carry:goal".to_owned())],
+        "said already done, of frame A"
     );
     // A step toward the goal is any member's; one away from it, by one who did not open the crew, is refused.
     let far = v3(where_is(&w, fa).2.x - 9_000_000, 0, where_is(&w, fa).2.z);
@@ -4260,7 +4260,7 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
     );
     let got = hands[2].act("carry:goal", crew_b, goal("upright_b"));
     assert_eq!(got.kind, 1, "crew B's goal: {got:?}");
-    let (ua, ub) = (slot_at("upright_a"), slot_at("upright_b"));
+    let ua = slot_at("upright_a");
     let (p, q) = ends(ua, 0);
     both(&mut hands, (0, 1), p, q, "frame A to the bay");
     // 0.4 m short: from there each of crew B's carriers still reaches its hold where the frame would go (#5067).
@@ -6330,14 +6330,24 @@ fn a_frame_carried_from_the_pile_is_turned_set_down_at_its_slot_and_raised_into_
         (h0.x as f64 * c + h0.z as f64 * sn) as i64,
         (-(h0.x as f64) * sn + h0.z as f64 * c) as i64,
     ];
-    let got = hands[1].act(
-        "carry:turn",
-        crew,
-        BTreeMap::from([(
-            3,
-            Value::Array(vec![int(heading[0]), int(0), int(heading[1])]),
-        )]),
-    );
+    // The turn waits for the crew to stand (`carry-turn-walking`): its back, walked in its place by the world
+    // (#5373), may still be closing the last centimetres.
+    let mut got;
+    let t0 = std::time::Instant::now();
+    loop {
+        got = hands[1].act(
+            "carry:turn",
+            crew,
+            BTreeMap::from([(
+                3,
+                Value::Array(vec![int(heading[0]), int(0), int(heading[1])]),
+            )]),
+        );
+        if got.reason != "carry-turn-walking" || t0.elapsed() > Duration::from_secs(10) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     println!("turned {} degrees: {got:?}", (turn.to_degrees()).round());
     assert_eq!(got.kind, 1, "the turn: {got:?}");
     std::thread::sleep(Duration::from_secs(5));
@@ -6794,9 +6804,8 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
             if led {
                 let x = souls[a].act("eden:walk", g, heading_walk(pa, pb)).await;
                 walked(w, souls[a].soul, &x, pa, what);
+                // #5373: the world keeps the back in its place; a walk of its own would lead the crew again.
                 settled(w, souls[b].soul, pb, what);
-                let y = souls[b].act("eden:walk", g, p(pb)).await;
-                walked(w, souls[b].soul, &y, pb, what);
                 continue;
             }
             souls[a].send("eden:walk", g, p(pa)).await;

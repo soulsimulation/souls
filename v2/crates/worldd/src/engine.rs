@@ -1965,9 +1965,8 @@ impl Engine {
                 } else {
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         // #5373: a load the crew has set down already (asked again, or set down as its carry broke
-                        // off), let go and lying on the ground its carriers stand on, is already done.
-                        if let Some(h) =
-                            holds_on(&tree, activity).filter(|h| h.phase == grips::RELEASED)
+                        // off), out of its hands and lying on the ground its carriers stand on, is already done.
+                        if let Some(h) = holds_on(&tree, activity)
                             && tree
                                 .handle(h.load)
                                 .and_then(|n| tree.node(n))
