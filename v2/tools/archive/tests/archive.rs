@@ -1690,7 +1690,10 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
             m20_store_sum(&store),
             to_hex(&replica::ids::sha256(&again))
         ),
-        ("pending".to_owned(), "pending".to_owned()),
+        (
+            "6c315cf3e476aa9764010da10bb745d3b4e6f9dbbb8c27b9e603d3af103f3969".to_owned(),
+            "60ece502a22c46faa18d0b32ba154768bb9fbedfec74410032964b0c717098c9".to_owned()
+        ),
         "the store and the bundles made again, as the whole-world bundler wrote them"
     );
 }
