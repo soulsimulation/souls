@@ -22,6 +22,9 @@
 //                                     world keeps each carrier's place), and, into a slot or a loading spot's bay,
 //                                     turns it square (the walk names the load's heading there, parameter 3); sent
 //                                     while the crew walks, another's is already done
+//                                     #5501: when a thing stands in a carrier's first metre along the walk, the crew
+//                                     first steps square to the load clear of it (one crew walk), then walks on;
+//                                     --via <x,z>: this Soul walks the crew to that point first
 //   carry to <crew id> the loading spot   into the spot's first free bay that takes the load (spot.mjs)
 //   carry set-down <crew id>          sets the lifted load down where it is
 //   carry list                        the crews in the copy, each with what it holds
@@ -64,7 +67,7 @@ const ONE = 2 ** 30;
 const no = (code, detail) => ({ code, detail });
 
 export const USAGE = {
-  carry: 'carry offer <name or body id> [...] [--on <thing id>] | carry accept|decline <offer id> | carry leave <crew id> | carry grip <thing id> front|back|left|right [<n>]|side <n>|top|foot [--from <m>] [--out <m>] | carry lift <crew id> <load id> | carry to <crew id> <x,z | thing id> [<slot> | <degrees>] [--go <hh:mm:ss>] | carry turn <crew id> <degrees> | carry to <crew id> the loading spot | carry set-down <crew id> | carry list',
+  carry: 'carry offer <name or body id> [...] [--on <thing id>] | carry accept|decline <offer id> | carry leave <crew id> | carry grip <thing id> front|back|left|right [<n>]|side <n>|top|foot [--from <m>] [--out <m>] | carry lift <crew id> <load id> | carry to <crew id> <x,z | thing id> [<slot> | <degrees>] [--go <hh:mm:ss>] [--via <x,z>] | carry turn <crew id> <degrees> | carry to <crew id> the loading spot | carry set-down <crew id> | carry list',
   part: 'part take|unseat <crew id> <part id> | part put <crew id> <bay id> <slot> | part put <crew id> here | x,z | part raise <crew id> <part id> | part lower <crew id> [<part id> | x,z]',
 };
 
@@ -339,13 +342,188 @@ const heading = (w, h) => {
  * (where a crew's load is now, µm on the plan, or null).
  */
 export function carryIntents(req, ctx) {
-  const out = intentsOf(req, ctx);
+  let out = intentsOf(req, ctx);
+  // #5501: a crew's carry starts clear. With `--via x,z`, or when a thing stands in a carrier's first metre along the
+  // walk (`clearStart`), the crew first walks there (one crew walk, square to the load), and the asked walk is the
+  // command's second step (`then`, sent by the command once the first has ended: `goOn`).
+  if (req.kind !== 'part' && req.do === 'to' && Array.isArray(out) && req.clear !== false) {
+    const via = req.via === undefined ? null : pointOf(req.via);
+    if (req.via !== undefined && !via) return no('carry-usage', 'carry to <crew id> <x,z | thing id> [<slot>] --via <x,z>: the point this Soul walks the crew to first');
+    const goal = out.find((w) => /:walk$/.test(w.verb))?.params[1];
+    const clear = via ? null : goal && clearStart(ctx, req.crew, [goal[0], goal[2]]);
+    const first = via ?? clear?.point;
+    if (first) {
+      const then = { ...req, clear: false };
+      delete then.via; delete then.go;
+      out = Object.assign([walk(ctx.ns, ctx.ground, first)], { via: [first[0] / M, first[1] / M], then, ...(clear ? { clear: { carrier: clear.carrier, thing: clear.thing } } : {}) });
+    }
+  }
   // #5373: `carry to`'s walk names its crew (parameter 4, worldd `engine::CREW_WALK`): while a load is carried only such
   // a walk moves a carrier, and it walks the whole crew, whoever of it sends it.
   if (req.kind !== 'part' && req.do === 'to' && Array.isArray(out)) {
     for (const w of out) if (/:walk$/.test(w.verb)) w.params[CREW_WALK] = req.crew;
   }
   return out;
+}
+
+/** sim::ground: how near a box a standing body's middle comes (a standard body's radius, 280 mm, and the ground's
+ *  60 mm margin), µm (#5501). */
+export const WALKER = 340_000;
+/** How much more than that a carrier stepping clear keeps, µm. */
+export const CLEAR_SPARE = 100_000;
+/** The stretch of a carrier's straight way that is checked before a crew sets off, µm: its first metre. */
+export const FIRST = 1_000_000;
+/** replica `kinds::place::FLAT`, sim::ground::STEP: a thing lower than this is walked over, µm. */
+export const STEP = 220_000;
+/** sim::ground::BODY_HIGH: a box wholly higher than this above a carrier's feet is walked under, µm. */
+export const BODY_HIGH = 1_800_000;
+/** The most a crew steps aside to start clear, µm, and the step it is looked for in. */
+export const ASIDE_MOST = 2_000_000;
+const ASIDE_EVERY = 50_000;
+
+/**
+ * The boxes walkers go round of a thing at `at` ({pos, rot}), as the world reads its entry (replica
+ * `kinds::defined::solids_of`): its `geometry.solids_mm` rows (`[cx, cz, hx, hz, yaw mdeg, y0, y1]`, mm, its own
+ * frame), else its bounds as one box when it is at least STEP tall. Each `{c, half, inv, y}`: its middle on the plan and
+ * half sides (µm), the turn into its frame, and the heights it spans in the world (µm).
+ */
+export function boxesOf(at, entry) {
+  const g = entry?.geometry, b = g?.bounds_mm;
+  const rows = Array.isArray(g?.solids_mm) ? g.solids_mm
+    : Array.isArray(b) && b.length === 3 && b[1] >= STEP / 1000 ? [[0, 0, b[0] / 2, b[2] / 2, 0, 0, b[1]]] : [];
+  const rot = at.rot ?? [ONE, 0, 0, 0];
+  return rows.filter((r) => Array.isArray(r) && r.length === 7 && r.every(Number.isFinite)).map(([cx, cz, hx, hz, yaw, y0, y1]) => {
+    const c = turn(rot, [cx * 1000, 0, cz * 1000]), q = times(rot, yawQuat(yaw)), inv = [q[0], -q[1], -q[2], -q[3]];
+    return { c: [at.pos[0] + c[0], at.pos[2] + c[2]], half: [hx * 1000, hz * 1000], inv, y: [at.pos[1] + y0 * 1000, at.pos[1] + y1 * 1000] };
+  });
+}
+
+/** How far a point on the plan (µm) is from a box of `boxesOf`, µm: 0 inside it. */
+function fromBox(box, p) {
+  const l = turn(box.inv, [p[0] - box.c[0], 0, p[1] - box.c[1]]);
+  return Math.hypot(Math.max(Math.abs(l[0]) - box.half[0], 0), Math.max(Math.abs(l[2]) - box.half[1], 0));
+}
+
+/** Whether a carrier going straight from `p` to `q` comes nearer a box than `within`, nearer than it starts: a box it
+ *  walks into (one beside or behind it, that it moves along or away from, is not). */
+function into(box, p, q, within) {
+  const start = fromBox(box, p);
+  for (let k = 1; k <= 20; k++) {
+    const d = fromBox(box, [p[0] + (q[0] - p[0]) * k / 20, p[1] + (q[1] - p[1]) * k / 20]);
+    if (d < within && d < start - 1_000) return true;
+  }
+  return false;
+}
+
+/** The boxes on the open ground a crew's carriers may meet: each thing there and what is seated in it, but the crew's
+ *  own load, each with its id. `ctx.loose()` lists what stands on the open ground, `ctx.seated(id)` what fills a node's
+ *  slots; without them, none. */
+function boxesNear(ctx, crew) {
+  const held = ctx.heldBy?.(crew), out = [], seen = new Set();
+  const add = (id, depth) => {
+    if (seen.has(id) || id === held || depth > 3) return;
+    seen.add(id);
+    const at = ctx.placeOf(id);
+    if (at) for (const box of boxesOf(at, ctx.kinds?.[ctx.kindOf(id)])) out.push({ id, ...box });
+    for (const s of ctx.seated?.(id) ?? []) add(s.id, depth + 1);
+  };
+  for (const id of ctx.loose?.() ?? []) add(id, 0);
+  return out;
+}
+
+/**
+ * #5501, the decision on #5441: whether a crew's walk would start into something. For each carrier, whether a thing's
+ * box in the copy crosses the first metre of its straight way toward `goal` (this Soul's walk's end, µm on the plan; the
+ * crew keeps its places, so each goes the same way), within a body's reach of it; if so, the nearest point square to
+ * the load (across the line its front and back stand on), on a side where no carrier walks into anything as it steps,
+ * from which every carrier's first metre is clear by a body's radius and CLEAR_SPARE: `{point, carrier, thing}`, the
+ * point this Soul walks to (µm). `point` is null when both sides are taken; the whole answer null when nothing is in the
+ * way. Any load, any thing: only boxes and places. `ctx.crewBodies(crew)` lists the crew's bodies (else its front and
+ * back, `ctx.crewEnds`).
+ */
+export function clearStart(ctx, crew, goal) {
+  const mine = ctx.placeOf(ctx.me);
+  if (!mine || !goal) return null;
+  const ids = ctx.crewBodies?.(crew) ?? ctx.crewEnds?.(crew)?.ids ?? [ctx.me];
+  const bodies = ids.map((b) => ({ id: b, at: ctx.placeOf(b) })).filter((b) => b.at);
+  const boxes = boxesNear(ctx, crew);
+  if (!bodies.length || !boxes.length) return null;
+  const from = [mine.pos[0], mine.pos[2]];
+  // The boxes at a carrier's height: wholly under its step or over its head it walks past.
+  const met = (b) => boxes.filter((x) => x.y[1] > b.at.pos[1] + STEP && x.y[0] < b.at.pos[1] + BODY_HIGH);
+  // Each carrier's first metre, its place moved by `by`, toward the goal from this Soul's place moved the same: the
+  // first carrier and box it walks into within `within`, or null.
+  const ahead = (by, within) => {
+    const d = [goal[0] - from[0] - by[0], goal[1] - from[1] - by[1]], n = Math.hypot(...d);
+    if (n < 1_000) return null;
+    const len = Math.min(FIRST, n);
+    for (const b of bodies) {
+      const p = [b.at.pos[0] + by[0], b.at.pos[2] + by[1]], q = [p[0] + d[0] / n * len, p[1] + d[1] / n * len];
+      const box = met(b).find((x) => into(x, p, q, within));
+      if (box) return { carrier: b.id, thing: box.id };
+    }
+    return null;
+  };
+  const now = ahead([0, 0], WALKER);
+  if (!now) return null;
+  // Square to the load: across its front and back's line; with none, across the walk.
+  const e = ctx.crewEnds?.(crew), line = e ? [e.at[0][0] - e.at[1][0], e.at[0][1] - e.at[1][1]] : [goal[0] - from[0], goal[1] - from[1]];
+  const f = Math.hypot(...line) || 1, across = [-line[1] / f, line[0] / f];
+  const taken = new Set();
+  for (let t = ASIDE_EVERY; t <= ASIDE_MOST; t += ASIDE_EVERY) {
+    for (const s of [1, -1]) {
+      if (taken.has(s)) continue;
+      const by = [across[0] * s * t, across[1] * s * t];
+      // a side is taken once a carrier would walk into a box stepping there
+      if (bodies.some((b) => met(b).some((x) => into(x, [b.at.pos[0], b.at.pos[2]], [b.at.pos[0] + by[0], b.at.pos[2] + by[1]], WALKER)))) { taken.add(s); continue; }
+      if (!ahead(by, WALKER + CLEAR_SPARE)) return { ...now, point: [Math.round(from[0] + by[0]), Math.round(from[1] + by[1])] };
+    }
+    if (taken.size === 2) break;
+  }
+  return { ...now, point: null };
+}
+
+/**
+ * `carry to`'s second step (#5501): when its first walk stepped the crew clear (`then`), the asked walk is sent once it
+ * has ended, and its answer is the command's, with where the crew stepped first (`cleared`). A first walk refused is
+ * the answer as it is. `ask(req)` sends a request and waits for its end.
+ */
+export async function goOn(answer, ask) {
+  if (!answer || typeof answer !== 'object' || !answer.then) return answer;
+  const { then, via, clear, ...first } = answer;
+  if (first.ok !== true) return first;
+  const on = await ask(then);
+  return on && typeof on === 'object' ? { ...on, cleared: { via, ...(clear ?? {}) } } : on;
+}
+
+/** The point square to the load a `souls:crew-held-up` refusal names first (worldd's `next: carry to <crew> x,z or
+ *  x,z`): [x, z] metres, or null. */
+export function heldUpAside(detail) {
+  const m = /next: carry to \S+ (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) or /.exec(String(detail ?? ''));
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+/**
+ * The `next` of a `carry to` the world ended with a carrier off its place (#5501): held up (`souls:crew-held-up`, the
+ * crew still holds its load), the same walk again from a step square to the load, clear of what held it
+ * (`--via x,z`: where the copy shows a side clear, `clearStart`, else the world's own first point); broken off
+ * (`souls:carriers-apart`, the load set down), the world's next, taking it again. `plan(req)` asks the daemon where
+ * `clearStart` steps from the copy: `{via, where, slot}`. Null for any other answer.
+ */
+export async function clearNext(req, answer, plan) {
+  if (req?.op !== 'carry' || req.do !== 'to' || req.kind === 'part' || answer?.ok !== false) return null;
+  if (answer.code === 'souls:carriers-apart') {
+    const m = /next: (part take \S+ \S+)/.exec(String(answer.detail ?? ''));
+    return m ? `the carry broke off and the load was set down; each carrier back at its grip, take it again: \`${m[1]}\`` : null;
+  }
+  if (answer.code !== 'souls:crew-held-up') return null;
+  const ask = { ...req, plan: true };
+  delete ask.via;
+  const p = await plan(ask).catch(() => null);
+  const via = Array.isArray(p?.via) ? p.via : heldUpAside(answer.detail);
+  if (!via) return null;
+  const where = p?.where ?? req.where, slot = p?.slot ?? req.slot, m = (v) => Math.round(v * 1000) / 1000;
+  return `the crew still holds its load: step square to it, clear of what held it up, then on: \`carry to ${req.crew} ${where}${slot !== undefined ? ` ${slot}` : ''} --via ${m(via[0])},${m(via[1])}\``;
 }
 
 function intentsOf(req, ctx) {
@@ -587,7 +765,8 @@ export async function putFromAdmitted(answer, req, ask) {
   const at = admittedAt(answer.detail);
   if (!at) return answer;
   const held = crewHolds(await ask({ op: 'carry', do: 'list' }), req.crew);
-  const walked = await ask({ op: 'carry', do: 'to', crew: req.crew, where: `${at[0]},${at[1]}` });
+  // #5501: a short walk to where the put is admitted, sent as it is (its answer is not followed by a second step).
+  const walked = await ask({ op: 'carry', do: 'to', crew: req.crew, where: `${at[0]},${at[1]}`, clear: false });
   // #5375: a walk there that is refused moves nothing: the crew is as it was, and the answer says so.
   if (walked?.ok !== true) return { ...answer, retried: `could not move to ${at[0]},${at[1]} (${walked?.code ?? 'no answer'}): nothing moved; ${held === false ? 'set down' : 'still holding'} as before` };
   const again = await ask(req);
