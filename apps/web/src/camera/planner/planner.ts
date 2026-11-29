@@ -68,6 +68,9 @@ export const TUNING = {
   stillGap: 8,
   /** After a turn-back the camera is behind its subject at once: it tires of that this soon. */
   turned: 1.5,
+  /** The body covered in the drawn scene for this long is tired of as a view from behind is; a shot taken for that
+   *  has `coveredAge` seconds before the next is (where nothing shows the body, the camera does not hunt). */
+  covered: 1.5, coveredAge: 5,
   /** A view from behind for a destination coming near is held this long at most (the scorecard's "behind" is 6 s). */
   arrive: 6.5,
   /** The close shot (C15): the subject has stood this long; none in the `closeRest` seconds after one. */
@@ -122,7 +125,7 @@ export class FollowPlanner {
   private types: string[] = [];
   private lastClose = -Infinity; private lastVista = -Infinity; private fromWide = false;
   private readonly seed: number; private side = 0;
-  private arrivingSince: number | null = null; private roamSince: number | null = null;
+  private arrivingSince: number | null = null; private roamSince: number | null = null; private coveredSince: number | null = null;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -136,7 +139,7 @@ export class FollowPlanner {
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
-    this.types = []; this.lastClose = this.lastVista = -Infinity; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = null;
+    this.types = []; this.lastClose = this.lastVista = -Infinity; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = null;
   }
 
   /** What a decision knows beyond the subject (shots.ts `Scene`). `opening`: the camera is being set down afresh. */
@@ -441,7 +444,12 @@ export class FollowPlanner {
     // (nor is a subject that goes nowhere: its front turns about, and no side of it stays its back)
     const behind = s.kind !== 'ride' && !ctx.arriving && !s.roam && off(shot) > T.back;
     this.behindSince = behind ? this.behindSince ?? t : null;
-    const tired = behind && t - this.behindSince! >= (t - s.moment < 2 * T.turned ? T.turned : T.behind);
+    // (C15: and so is a view in which the drawn scene covers the body while the head shows: a load carried in front of
+    // it, a counter, a neighbour. The camera looks for a shot that shows it, in its own time.)
+    this.coveredSince = this.probe && !this.real(s, eye, true) ? this.coveredSince ?? t : null;
+    const covered = this.coveredSince !== null && t - this.coveredSince >= T.covered;
+    const behindTired = behind && t - (this.behindSince ?? t) >= (t - s.moment < 2 * T.turned ? T.turned : T.behind);
+    const tired = covered || behindTired;
     // C15: a change of shot is for a natural moment (a turn, a start, a stop, a beat) or for a shot that has had a long
     // time; in the middle of a stretch only a clearly better shot takes over. A close shot, and any slow move, is
     // left to finish.
@@ -454,7 +462,7 @@ export class FollowPlanner {
     const moment = (!s.roam && since(s.moment)) || (still && beat) || came;
     // (the first shot is the best from where the page's camera happened to be: the camera settles from it at once)
     const settling = this.reason === 'start' || this.reason === 'exit';
-    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = tired ? 0.01 : moment || old || settling ? T.marginMoment : T.margin;
+    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = covered ? -0.03 : tired ? 0.01 : moment || old || settling ? T.marginMoment : T.margin;
     if (!tired && shot.over && age < shot.over + 1) { this.betterSince = null; return; }
     // a close shot is steady or it is not taken: it must stand through the whole forecast, with nothing in the line
     // (and the big-sky wide is drawn back to from near where the camera is, never cut to)
@@ -465,15 +473,15 @@ export class FollowPlanner {
     // hand: from behind its subject, or with a destination coming near, the nearest are all on the wrong side)
     const reachable = (c: { shot: Shot; v: Verdict }) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (!!c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend));
     const within = tired || moment || old || settling ? [...reach, ...[...list].sort((a, b) => b.v.quality - a.v.quality).slice(0, 48).filter((c) => !reach.includes(c) && reachable(c))] : reach;
-    for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + margin && (!tired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
-    if (!better && tired && this.mayCut(t)) {
+    for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + margin && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
+    if (!better && behindTired && this.mayCut(t)) {
       // (this cut is the camera's own choice, so it never crosses the line; straight behind, the camera is on it)
       const cut = this.confirmed(t, s, best, (c) => fit(c) && c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= cur.lasts && stays(c.shot));
       if (cut) return this.take(t, cut.shot, 'cut');
     }
     if (!better) { this.betterSince = null; return; }
     this.betterSince ??= t;
-    if (t - this.betterSince >= T.steady && age >= (tired || settling || came ? 1.5 : moment && !still ? T.ageMoment : still && beat ? (better.shot.kind === 'close' || shot.kind === 'close' ? 1.5 : T.stillGap) : T.age)) {
+    if (t - this.betterSince >= T.steady && age >= (behindTired || settling || came ? 1.5 : covered ? T.coveredAge : moment && !still ? T.ageMoment : still && beat ? (better.shot.kind === 'close' || shot.kind === 'close' ? 1.5 : T.stillGap) : T.age)) {
       const c = this.confirmed(t, s, [better], undefined, true);
       if (!c) return;
       // how the camera goes there. To and from a close shot, and at a beat or on a long hold of a still subject: by a
