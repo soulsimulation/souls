@@ -5,12 +5,14 @@ mod compactor;
 mod entries_upgrade;
 mod fork;
 mod gateway_link;
+mod m4;
 mod serve;
 mod sleep;
 mod stopped;
 mod watchdog;
 
 fn main() {
+    m4::start();
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),

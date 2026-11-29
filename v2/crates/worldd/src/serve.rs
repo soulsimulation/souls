@@ -178,6 +178,7 @@ static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::n
 fn stamp(stage: &str) {
     if let Some(t) = STARTED.get() {
         println!("start-up: {stage} at {} ms", t.elapsed().as_millis());
+        crate::m4::stage(stage);
         crate::progress();
     }
 }

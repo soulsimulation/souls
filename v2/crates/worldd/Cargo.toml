@@ -24,7 +24,12 @@ skills = { path = "../skills" }
 import-eden = { path = "../../tools/import-eden" }
 testworld = { path = "../../tools/testworld" }
 
+# THROWAWAY (M4 measurement)
+dhat = { version = "0.3", optional = true }
+
 [features]
+m4-count = []
+m4-dhat = ["dep:dhat"]
 # A test's long load, `$WORLDD_HOLD_LOAD_S` seconds of progress before `serve` loads (#4013, x5-start-progress.sh).
 hold-load = []
 
