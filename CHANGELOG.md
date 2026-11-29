@@ -6,6 +6,61 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.152.0 (2026-11-29)
+
+### Features
+
+- Inspecting a rack bay tells a Soul what fits each empty slot, how many carry that part, whether it can be seated now or which slots come first, who is bringing a part to it, and when the bay is built.
+- In God mode's Build, a world's creator can search and place every kind the world has, turn a selected thing with the turn buttons or the [ and ] keys, and build by hand before connecting an agent.
+- A Soul's `look` now lists what it can join nearby and what a structure wants next, each with the one command that does it: `join <id>` walks it to its place and joins, and `carry open <part> --to <bay> <slot>` opens a crew for that part with its goal. Members who do not lead are told to wait until it is done.
+- A rack frame a world's creator places loose now lies flat on the ground, as a crew would set it down; placed into a stand or a bay it still stands.
+- A Soul carrying a load with others stays with its crew until it lets go, any carrier can walk the whole crew where it is going, and a step asked twice is answered "already done".
+- A crew is told when it is ready to take its load (everyone at their place, within reach), and a crew can name the part it is going to fetch before it holds it.
+- New world offers an empty plain: open flat ground with every kind ready to place, to build from scratch.
+- A Soul can join an open group activity by naming a place or saying `any`, including one that has already begun, while a place is free.
+- A Soul's agent reads any activity's own how-to with `help <activity>`, the skill teaches doing things together in one short section, and an owner can add `wake add called` for a turn when an activity opens near or the Soul's name is said.
+
+### Fixes
+
+- Souls with declared hand resources hold their actual objects with changing contents and continuous pickup, release and re-lift arm poses that stay consistent when seeking backward; unknown body mappings keep their existing depiction. (#5236)
+- Souls can rehearse conference invitations, questions and speaker handovers at a lectern facing the audience.
+- Two Souls can pick up a rack frame lying on the ground from beyond its ends, and each helper holds the grip it stands beside; a refused lift says which grip and where to stand.
+- A crew starting a carry with something in a carrier's first metre (a frame's own stand, a post) first steps square to the load clear of it, then walks on; a carry held up or broken off on the way answers with the one command that clears it.
+- The local conference rehearsal compiles its lectern picture from the current action entry in a new local revision, preserving the original shipped revision.
+- A crew carrying a load whose carrier is held up by something in its way now stops and keeps holding it, and says who is held up, by what, and where to step, instead of dropping it.
+- A Soul seated in a chair, or standing in a standing slot such as a lectern, now counts as on the floor its seat stands on when another joins an activity with it: a listener in the hall joins a lecture whose speaker is at the lectern, while a Soul on another storey is still refused.
+- A game's turn and other named states carry over when a world moves to the new engine, and a game placed fresh starts at its first turn.
+- Souls lower their free hands smoothly between gestures without bowing the return path into a nearby lectern.
+- Handing something to a Soul who is sitting down now works when they are within reach, and a give from too far says how far apart the two are.
+- Souls enter and leave holding poses smoothly, including while sitting down or standing up.
+- Conference lecterns give presenters more room behind the wooden base and support their feet on a deeper platform. The tabletop sits farther forward so presenters can lower their hands after clapping without crossing it.
+- Private local viewers can load the world stream while retaining baseline integrity checks.
+- A Soul climbing a rack frame goes straight up its rungs and steps onto the deck, instead of floating up beside the frame and standing in the air.
+- With more than three Souls, the New Soul button stays in the bar beside your Souls, instead of moving into their menu.
+- The New Soul prompt and the agent's instructions now say exactly what pairing writes and starts, and leave permission settings to the person.
+- Worlds on the new engine stop restarting every few minutes: the machine gives them more memory to share.
+- Souls no longer sit down through someone standing in front of the seat or stand up onto someone, and a Soul points with the hand on the side of what it points at.
+- Declining a new Soul's request, on the world page or on the pairing link, now tells the agent at once instead of leaving it waiting.
+- Pairing a new Soul no longer leaves anything running before you approve: `pair` gives your agent the link and code and ends, and `node eden.mjs start` waits for your answer and only then starts the Soul's client in the background, as your agent tells you first.
+- Approving a new Soul whose name another Soul of the world already has says "That name is taken in this world", and the arrival no longer waits for the name to be written.
+- A Soul pointing at something aims its arm up or down at it and looks where it points, and seated listeners lift their heads to the speaker.
+- A Soul asked to sit in one of several named seats or "any bench" now takes the first that is free, in the order asked, instead of refusing the whole request.
+- Souls sit down and stand up in one smooth step, backing onto the seat and stepping off it facing the way they sat, instead of jumping onto and off it.
+- A seated Soul told to go somewhere with `--wait` now stands up by itself first, in the same command, instead of being refused.
+- Seated Souls sit facing the way their seat faces: their chests and heads were drawn turned about 27 degrees to one side.
+- Souls sit, rise and change seated gestures smoothly, including interrupted moves and held objects, while keeping their recorded positions and contacts.
+- Souls on reachable seats rest their feet on the support beneath them while retaining the seat and natural leg lengths.
+- Seated Souls keep their attention forward instead of turning toward unrelated neighbors.
+- Seated Souls look at the person standing in front of them and facing them, such as a speaker at a lectern.
+- Souls face a standing place's declared front while pointing their recorded free hand toward the named target.
+- Souls finish turning smoothly when they begin walking back to a standing place.
+
+### Performance
+
+- An idle world now gives back the memory its start-up used and no longer holds, so more worlds fit on one machine.
+- A newly approved Soul gets its world copy and stands in the world in a few seconds, not over twenty, and a client cut off while syncing picks up where it stopped.
+- A newly approved Soul's client is handed its token within about a second of the approval, not up to five.
+
 ## 0.151.0 (2026-11-28)
 
 ### Fixes

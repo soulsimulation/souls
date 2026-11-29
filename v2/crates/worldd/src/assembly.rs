@@ -874,8 +874,8 @@ pub fn turned_into_slots(
 }
 
 /// The change that sets bay `bay`'s [`sim::structure::F_WAITS`] to what its empty slots wait on as `tree` has it
-/// (#5374), each slot judged with the joins a put makes there by default ([`default_joins`]); None when the field holds
-/// that already or `bay` is no bay.
+/// (#5374), each slot judged with the joins its plan lists ([`Structure::waits`]); None when the field holds that
+/// already or `bay` is no bay.
 pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<replica::effects::Change> {
     let (set, held) = waits_change(tree, s, bay)?;
     (!held).then_some(set)
@@ -885,8 +885,7 @@ pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<replica::effects
 /// already; None when `bay` is no bay.
 fn waits_change(tree: &Tree, s: &Structure, bay: Id) -> Option<(replica::effects::Change, bool)> {
     let th = tree.handle(bay)?;
-    let joins = |pk: &str, k: u64| default_joins(tree, s, th, pk, k, &|_| true);
-    let to = Structure::waits_value(&s.waits(tree, bay, &joins)?);
+    let to = Structure::waits_value(&s.waits(tree, bay)?);
     let held = tree.node(th)?.fields().get(&sim::structure::F_WAITS) == Some(&to);
     let set = replica::effects::Change::Set {
         node: bay,

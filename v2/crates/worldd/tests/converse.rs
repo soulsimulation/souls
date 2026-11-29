@@ -338,7 +338,7 @@ fn serve_on(tag: &str, store: Mem, text: Arc<Store>) -> Run {
     cfg.engine = Some((tree_rules(), vec![conversation()]));
     cfg.text = Some(Arc::clone(&text));
     let rules = Rules {
-        kinds: Json::Obj(Vec::new()),
+        kinds: Json::Obj(Vec::new()).into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");

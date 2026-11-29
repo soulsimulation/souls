@@ -49,6 +49,7 @@ use crate::pose::{Frame, HandOff, Pose};
 use crate::time::TimeEffect;
 use crate::world_model::{Audience, End};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// A node's head (its record up to its children) of this many bytes or more is kept between state hashes
 /// ([`Tree::head`]): below it, encoding the record again costs less than keeping a SHA-256 state per node.
@@ -160,7 +161,7 @@ impl Tree {
     /// before the children as a head that ends where field 10's array begins, and checks that only in debug builds.
     fn record(&self, rec: &NodeRec, parent: Option<Id>, bigs: &Bigs) -> Value {
         let fields = if bigs.is_empty() {
-            rec.fields.clone()
+            (*rec.fields).clone()
         } else {
             rec.fields
                 .iter()
@@ -851,7 +852,7 @@ impl Tree {
         let root_id = self.nodes[self.root as usize].id;
         let slot = if n.id == root_id && life == Life::Live {
             let r = &mut self.nodes[self.root as usize];
-            (r.kind, r.fields) = (kind, n.fields);
+            (r.kind, r.fields) = (kind, Arc::new(n.fields));
             self.root
         } else {
             let parent = n
@@ -879,7 +880,7 @@ impl Tree {
                 depth,
                 children: Vec::new(),
                 links,
-                fields: n.fields,
+                fields: Arc::new(n.fields),
                 at: Where::Still(n.place.unwrap_or(Place {
                     position: crate::pose::Vec3::ZERO,
                     orientation: crate::pose::Quat::IDENTITY,

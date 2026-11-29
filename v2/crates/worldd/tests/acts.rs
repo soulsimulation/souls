@@ -905,7 +905,7 @@ fn serve_as(tag: &str, store: Mem, with_bodies: bool) -> (Run, Client, Client) {
         ],
     ));
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
@@ -1814,7 +1814,7 @@ fn lockstep_on(built: Replica, make: fn() -> Result<Bodies, replica::effects::Re
         ],
     ));
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(built, rules, store.clone(), cfg).expect("the world starts");
@@ -2858,7 +2858,7 @@ fn crews_lift(deadline: Option<replica::time::Micros>, both: bool) -> Lifted {
         vec![activity(CARRY, ["test:front", "test:back"])],
     ));
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(crews_world(), rules, store.clone(), cfg).expect("the world starts");

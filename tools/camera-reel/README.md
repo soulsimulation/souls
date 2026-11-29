@@ -10,19 +10,21 @@ the same moment, and a scorecard worked out from a per-frame camera log.
 
 ## Scenes
 
-45 scenes over six worlds. Each names its world template, its Souls (seats `a` to `f`), the commands in order, its
+47 scenes over six worlds. Each names its world template, its Souls (seats `a` to `f`), the commands in order, its
 length, the camera mode, portrait or landscape, the light, and its set.
 
 | Group | Kinds | Scenes |
 |---|---|---|
 | Walking | open ground, street with turns, past trees and posts, narrow passage, U-turn, stop-and-start, jog, round a building | 13 |
-| Buildings | in and out of a house, activity in a tiny room, large hall, stairs | 9 |
+| Buildings | in and out of a house, activity in a tiny room, large hall, stairs, stairs inside a building | 11 |
 | Still | bench, activity with an object, two talking, circle of four | 8 |
 | Rides | balloon, cable car, big wheel, boat, carousel | 6 |
 | Groups | six in a line, carry crew, field game, others crossing | 6 |
 | Broadcast | three-minute sessions: quiet, busy, medium | 3 |
 
-Round a building, the carousel and the medium Broadcast session are kinds added to the plan's list.
+Round a building, the carousel and the medium Broadcast session are kinds added to the plan's list. Stairs inside a
+building (scenes 46 and 47, added 29 November 2026) take a Soul up flights of indoor stairs, a pause on an upper
+floor and back out; they may run to 60 s.
 
 **How a scene runs.** `setup` steps run to their end before recording (Souls run to their marks, sit, board, form a
 crew). `steps` run on the recording's clock: at `t` seconds, or when the same Soul's previous step is done. Every
@@ -30,7 +32,7 @@ command is one the Soul client has today (`v2/client/src/cli/souls.mjs`):
 
 - `act walk:<x>,<z>` with `gait=jog|run`, and `stop`;
 - `act sit:@thing`, `act rise`, `act yoga for=20s`, `act wave for=6s`, `act dance for=20s`;
-- `act go_up:@stairs`, `act play:@piano`, `act play:@court`, `act play_white:@table`;
+- `act @thing` (an id alone: walk to that thing, up or down floors on the way), `act go_up:@stairs`, `act play:@piano`, `act play:@court`, `act play_white:@table`;
 - `act ride:@ride` (balloon, cable car, big wheel, carousel) and `act sail:@boat`. The client has no `board:` word
   of its own: `ride` and `sail` are the rides' own acts that take a seat and start the ride;
 - `say`, `converse start|accept|say`, `together offer|accept|leave`, `carry grip|offer|accept|lift|to|set-down`.
@@ -48,7 +50,7 @@ world's map (`worlds` in the file names each). The stock launcher passes a map o
 
 ## Tuning set and held-out set
 
-Scenes are numbered in file order and every third is held out: 15 of 45. The order was fixed on 28 November 2026,
+Scenes are numbered in file order and every third is held out: 15 of 47. The order was fixed on 28 November 2026,
 before any camera ran on any scene, so that the held-out set covers all six worlds and all six groups, each named
 failure keeps at least two tuning scenes, and no kind the plan asks for is only held out. `set` never changes. A new
 scene goes at the end and takes the next number. Held-out scenes run only at gates.
@@ -112,8 +114,9 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
 node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet --blind
 ```
 
-- **Variants** are named query strings: `old` (no flag) and `new` (`camera=new`, C08), or `name=query` for any
-  other (`old,old-b=` films two pages of the old camera). A new variant needs no code.
+- **Variants** are named query strings: `old` (`camera=old`, the old Follow) and `new` (no flag: the new Follow is
+  the page's default since C13), or `name=query` for any other (`old,old-b=camera=old` films two pages of the old
+  camera). A new variant needs no code.
 - **One world per template, several pages.** A run starts each world template once (`old-page.mjs`, facts exported
   with the world's map) and runs that world's scenes back to back on it, with the same seats (paired and joined when a
   scene first needs them; a seat an earlier scene used is sent `stop` and `act rise` first). Each scene's `setup` runs

@@ -1,0 +1,52 @@
+{
+ "format": "souls-entry/1",
+ "kind": "mars:test_post",
+ "owner": "thing",
+ "state": {
+  "hold_crew": {
+   "n": 28,
+   "type": "int",
+   "unit": "count",
+   "default": 1,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "points": {
+  "face_a": {
+   "role": "joint",
+   "brace": "a",
+   "connector": "rail_seat",
+   "mates": "rail_end",
+   "at_mm": [0, 1000, 50],
+   "yaw_mdeg": 0
+  },
+  "face_b": {
+   "role": "joint",
+   "brace": "b",
+   "connector": "rail_seat",
+   "mates": "rail_end",
+   "at_mm": [50, 1000, 0],
+   "yaw_mdeg": 90000
+  }
+ },
+ "geometry": {
+  "bounds_mm": [100, 2000, 100]
+ },
+ "children": {
+  "crew": {
+   "kind": "mars:carry_activity",
+   "most": 2
+  }
+ },
+ "motion": {
+  "how": "two_hands"
+ },
+ "text": {
+  "card": "A test stage post: a rail joins each of its two faces, at a right angle."
+ },
+ "card": {
+  "text": "card"
+ }
+}

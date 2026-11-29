@@ -127,12 +127,9 @@ fn kinds() -> (Kinds, Vec<(String, String)>) {
     (kinds, files)
 }
 
-fn structure(kinds: &Kinds, files: &[(String, String)]) -> Structure {
-    let sources: Vec<(&str, &str)> = files
-        .iter()
-        .map(|(a, b)| (a.as_str(), b.as_str()))
-        .collect();
-    Structure::new(kinds, &sources)
+/// The rule, read from the same entries (E201: braces and plans are entry data).
+fn structure(_: &Kinds, _: &[(String, String)]) -> Structure {
+    Structure::from_entries(&crate::structure::library(&["construction"]))
 }
 
 fn family() -> Family {
