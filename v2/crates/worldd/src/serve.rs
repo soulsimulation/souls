@@ -181,6 +181,43 @@ fn stamp(stage: &str) {
         crate::progress();
     }
 }
+/// M2 (#5482): how long after a world first listens it gives its start-up memory back.
+const GIVE_BACK_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// M2 (#5482): a world gives back, once, the memory its start-up freed. glibc keeps memory a thread frees in that
+/// thread's arena; a world's start frees about half of what it allocated, and an idle world held it for ever (farm box,
+/// Eden content: 517-526 MB in use, 1,044-1,227 MB held). One `malloc_trim(0)` on its own thread, a little after the
+/// world serves, returns those free pages to the system. It changes no world state and never runs on the clock's
+/// thread; it says what the world held before and after. Linux with glibc only; elsewhere it does nothing.
+fn give_back_start_up_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let _ = std::thread::Builder::new()
+        .name("give-back".into())
+        .spawn(|| {
+            fn anon_kb() -> u64 {
+                std::fs::read_to_string("/proc/self/status")
+                    .ok()
+                    .and_then(|s| {
+                        s.lines()
+                            .find_map(|l| l.strip_prefix("RssAnon:"))
+                            .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+                    })
+                    .unwrap_or(0)
+            }
+            std::thread::sleep(GIVE_BACK_AFTER);
+            let before = anon_kb();
+            let t = std::time::Instant::now();
+            // SAFETY: malloc_trim takes glibc's own arena locks and only returns free pages; it reads no Rust state.
+            unsafe { libc::malloc_trim(0) };
+            println!(
+                "memory: start-up memory given back: anonymous {} MB before, {} MB after, in {} ms",
+                before / 1024,
+                anon_kb() / 1024,
+                t.elapsed().as_millis()
+            );
+        });
+}
+
 /// O10 (#2806): the room a start needs on its world's disk beyond a checkpoint (the largest one's size): the files it
 /// writes before it listens and the log's first ticks.
 const START_ROOM: u64 = 4 << 20;
@@ -4740,6 +4777,7 @@ fn serve(args: &[String]) -> R<()> {
     stamp("listening");
     println!("listening {}", socket.display());
     crate::ready();
+    give_back_start_up_memory();
     // O2 (0.133 S3b): asleep when still and nothing is due for a minute (`sleep.rs`).
     if let Some(alarms) = arg(args, "--sleep") {
         let name = arg(args, "--world-name").cloned().unwrap_or_else(|| {
