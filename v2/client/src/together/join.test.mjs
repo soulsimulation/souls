@@ -57,11 +57,13 @@ test('T5.1: look lists each open activity near with its exact join, and each wan
   assert.deepEqual(lines, [
     `Bo's dance-together (${dance}, 3 m, started) has free places: partner (7): \`join ${dance}\``,
     `Ada opened a carry crew to bring a rack upright to rack bay, slot upright_a (${crew}, 6 m, 1 of 2 hands); free places: back, side (4): \`join ${crew}\``,
-    // upright_a has a crew bringing it: upright_b is the step wanted, with the frame nearest that fits.
-    `rack bay (${bay}, 11 m) slot upright_b wants a rack upright, 2 hands, and can be seated now; rack frame 1 (${frame}, 6 m) fits it: \`carry open ${frame} --to ${bay} upright_b\``,
+    // E303: the bay's count line; upright_a has a crew bringing it, so upright_b is the place listed, with the frame
+    // nearest that fits.
+    `rack bay (${bay}, 11 m): 0 of 6 places filled, 1 being brought, 1 more can be filled now: \`look ${bay}\``,
+    `upright_b of rack bay: a rack upright, 2 hands, a loose one 6 m away (${frame}): \`carry open ${frame} --to ${bay} upright_b\``,
   ]);
   // The frame an open crew is for is not offered to a second crew.
-  assert.deepEqual(wantedNear(rows, cards, { metres, entryOf, kinds, claimed: new Set([frame]) }).map((w) => w.part.id), [frame2]);
+  assert.deepEqual(wantedNear(rows, cards, { metres, entryOf, kinds, claimed: new Set([frame]) }).flatMap((w) => w.places.map((p) => p.part.id)), [frame2]);
   // A crew this Soul is in, one whose load is up, or one with all the hands its load takes is not listed.
   const full = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: ada }, { role: 'mars:back', body: bo }] }],
     [frame, { id: frame, name: 'rack frame 1', kind: 'mars:rack_upright', parent: crew }]]);
@@ -69,13 +71,13 @@ test('T5.1: look lists each open activity near with its exact join, and each wan
   const inIt = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, members: [{ role: 'mars:front', body: me }] }]]);
   assert.deepEqual(openNear(inIt, { served, kinds, mine, metres: metresOf(inIt), entryOf }), []);
   assert.equal(busyIn(inIt, mine)?.id, crew, 'and the daemon lists nothing to join while it is in one');
-  // A slot the world says waits on others is no wanted step; a bay with no slot that can be seated now lists none.
+  // A slot the world says waits on others is no wanted step; a bay with no slot that can be filled now lists no place.
   const waiting = rowsOf();
   waiting.get(bay).waits.set(1, [3]).set(2, [3]);
   const card = slotsCard(waiting, waiting.get(bay), kinds['mars:rack_bay'], () => null, (k) => kinds[k]);
-  assert.deepEqual(wantedNear(waiting, [{ row: waiting.get(bay), entry: kinds['mars:rack_bay'], card }], { metres: metresOf(waiting), entryOf, kinds }), []);
+  assert.deepEqual(wantedNear(waiting, [{ row: waiting.get(bay), entry: kinds['mars:rack_bay'], card }], { metres: metresOf(waiting), entryOf, kinds }).map((w) => [w.now, w.places]), [[0, []]]);
   // Each line's command is the one the strangers' policy runs: no placeholder, no choice, at most 12 words.
-  for (const l of lines) assert.match(l, /: `(join|carry open) [^`<>|]+`$/);
+  for (const l of lines) assert.match(l, /: `(join|carry open|look) [^`<>|]+`$/);
 });
 
 test('T5.2: join plans the place, by its plain name or any, and where to walk; its refusals name the free places', () => {

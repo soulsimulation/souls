@@ -16,7 +16,10 @@
 // the opener's every answer and event says its one next command.
 
 import { crewNeeds, isCrew, loadOf } from '../carry/carry.mjs';
+import { assemblyLines } from './assembly.mjs';
 import { activityWord, nameIn } from './members.mjs';
+
+export { wantedNear } from './assembly.mjs';
 
 /** The world's name for "the first free place" (`replica::activity::ANY`). */
 export const ANY = 'souls:any';
@@ -115,35 +118,9 @@ export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, at =
 }
 
 /**
- * The slots near this Soul that want a part now, each with a loose part that fits: an empty slot of a structure
- * (`../together/members.mjs` `slotsCard`'s `can_seat: now`, the world's own check, else with no such statement in the
- * copy the first empty slot), no crew bringing it, and the nearest part of a kind it takes that is not in this bay, a
- * bay of its kind or a crew, nor the load an open crew is for (`claimed`, `crewLoad`'s ids). One per structure.
- * `cards`: [{row, card, entry}] of the structures near (slotsCard each).
- * → [{bay, slot, takes, hands, part, m, pm}]
- */
-export function wantedNear(rows, cards, { metres, entryOf, kinds = {}, claimed = new Set(), within = JOIN_NEAR_M }) {
-  const out = [];
-  for (const { row, card, entry } of cards) {
-    const m = metres(row.id);
-    if (!card?.slots || !(m <= within)) continue;
-    const stated = card.slots.some((s) => s.can_seat || s.waits_on);
-    const s = card.slots.find((x) => x.empty && !x.bringing && (stated ? x.can_seat === 'now' : true));
-    if (!s) continue;
-    const takes = new Set((entry.slots[s.slot]?.kinds ?? []).map(plainKind));
-    const parts = [...rows.values()].filter((r) => takes.has(plainKind(r.entry ?? r.kind)) && r.parent !== row.id && !isCrew(rows.get(r.parent)?.kind) && !claimed.has(r.id)
-      && plainKind(rows.get(r.parent)?.entry ?? rows.get(r.parent)?.kind) !== plainKind(row.entry ?? row.kind))
-      .map((r) => ({ r, pm: metres(r.id) })).filter((x) => x.pm <= within).sort((a, b) => a.pm - b.pm);
-    if (!parts.length) continue;
-    const part = parts[0].r;
-    out.push({ bay: row, slot: s.slot, takes: s.takes ?? local(part.kind).replace(/_/g, ' '), hands: crewNeeds(entryOf(part) ?? kinds[plainKind(part.kind)]), part, m, pm: parts[0].pm });
-  }
-  return out.sort((a, b) => a.m - b.m);
-}
-
-/**
- * `look`'s `to_join`: one plain line for each open activity near and each wanted step, each ending in its exact
- * command. `open`: `openNear`; `wanted`: `wantedNear`; `nameOf(id)`: a body's or thing's name.
+ * `look`'s `to_join`: one plain line for each open activity near, then each assembly near in a few (E303,
+ * `./assembly.mjs`: its count line, then the places that can be filled now that no crew is bringing), each ending in
+ * its exact command, at most `most`. `open`: `openNear`; `wanted`: `wantedNear`; `nameOf(id)`: a body's or thing's name.
  */
 export function toJoinLines(open, wanted, { nameOf, most = TO_JOIN_MOST }) {
   const lines = open.map((a) => {
@@ -155,11 +132,7 @@ export function toJoinLines(open, wanted, { nameOf, most = TO_JOIN_MOST }) {
     }
     return `${who}'s ${a.word} (${a.id}, ${metresText(a.m)}, ${a.started ? 'started' : 'not started yet'}) has free places: ${free}: \`join ${a.id}\``;
   });
-  for (const w of wanted) {
-    lines.push(`${w.bay.name ?? 'a structure'} (${w.bay.id}, ${metresText(w.m)}) slot ${w.slot} wants a ${w.takes}, ${w.hands} hands, and can be seated now; `
-      + `${w.part.name ?? 'a part'} (${w.part.id}, ${metresText(w.pm)}) fits it: \`carry open ${w.part.id} --to ${w.bay.id} ${w.slot}\``);
-  }
-  return lines.slice(0, most);
+  return [...lines, ...assemblyLines(wanted, most - lines.length)].slice(0, most);
 }
 
 /**
