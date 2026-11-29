@@ -1389,7 +1389,15 @@ impl Activities {
             (3, Value::Text(name(MEMBER_GONE))),
             (4, missing.to_value()),
         ]);
-        self.emit(tree, activity, audience, by, "souls:hold-kept", fields, Vec::new())
+        self.emit(
+            tree,
+            activity,
+            audience,
+            by,
+            "souls:hold-kept",
+            fields,
+            Vec::new(),
+        )
     }
 
     /// The world's word that member `body` of Soul `soul` was taken out of `activity`, its Soul's client away since

@@ -717,7 +717,13 @@ fn serve_indoors(tag: &str) -> Run {
 }
 
 fn serve_with(tag: &str, store: Mem, indoor: bool) -> Run {
+    serve_gone(tag, store, indoor, worldd::away::GONE_AFTER)
+}
+
+/// [`serve_with`] where a Soul's client away `gone_after` leaves its activities (#5378).
+fn serve_gone(tag: &str, store: Mem, indoor: bool, gone_after: Micros) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
+    cfg.gone_after = gone_after;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
         bodies_on(indoor)
     }));
@@ -2274,6 +2280,141 @@ fn t2_a_join_at_any_is_taken_from_near_and_refused_from_far() {
     assert!(r.contains("together.too-far"), "{r}");
     c[1].act("activity:join", Some(open), &[])
         .expect("from 0.6 m, naming no place");
+    run.stop();
+}
+
+/// #5378: a gateway's connection to the world that tells it whose clients are connected (its presence frame, as
+/// `gatewayd::world_link::presence_frame` writes it): Souls by number, here or not, and whether the word is whole.
+fn tell(s: &mut UnixStream, rows: &[(u64, bool)], whole: bool) {
+    let grant = |n: u64| {
+        let s = soul(n);
+        let scope = replica::encode::to_hex(&s.scope().0);
+        format!("soul-{scope}-{}", s.counter())
+    };
+    let rows: Vec<(String, bool)> = rows.iter().map(|(n, h)| (grant(*n), *h)).collect();
+    let f = worldd::away::frame(&rows, whole);
+    s.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+        .unwrap();
+    s.write_all(&f).unwrap();
+}
+
+/// The `souls:member-gone` events logged: (activity, Soul, away since, when written).
+fn gones(run: &Run) -> Vec<(Id, Id, Micros, Micros)> {
+    run.entries()
+        .into_iter()
+        .flat_map(|e| {
+            let at = e.envelope.at;
+            e.events
+                .into_iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
+                .map(move |ev| {
+                    let since = match ev.fields[&4] {
+                        Value::Uint(t) => t as Micros,
+                        _ => panic!("since"),
+                    };
+                    (
+                        read_id(&ev.fields[&1]).unwrap(),
+                        read_id(&ev.fields[&3]).unwrap(),
+                        since,
+                        at,
+                    )
+                })
+        })
+        .collect()
+}
+
+/// #5378 T8.1: a member whose Soul's client is away (here a test's 1.5 s, two minutes in a world) is taken out of its
+/// activity, a membership change only: the rest are told (`souls:member-gone`, to the members), and its place is free
+/// again for a later arrival. A Soul whose client comes back first stays in.
+#[test]
+fn t8_1_a_member_away_too_long_is_taken_out_and_its_place_is_free() {
+    let run = serve_gone("gone-member", Mem::with(Vec::new()), false, 1_500_000);
+    let mut c: Vec<Client> = (1..=3).map(|n| run.client(n)).collect();
+    let mut gw = UnixStream::connect(&run.path).unwrap();
+    tell(&mut gw, &[(1, true), (2, true), (3, true)], true);
+    let kind = [(1, Value::Text(name(&full(GROUP))))];
+    let open = run.created(
+        &c[0]
+            .act("activity:propose", Some(ground()), &kind)
+            .expect("proposed"),
+    );
+    for k in [0, 1] {
+        c[k].act("activity:join", Some(open), &[]).expect("joined");
+    }
+    let place = |run: &Run| {
+        let (p, _) = run.last(2);
+        p
+    };
+    let stood = place(&run);
+    // Soul 1's client goes and comes back within the time: it stays in.
+    tell(&mut gw, &[(1, false)], false);
+    std::thread::sleep(Duration::from_millis(500));
+    tell(&mut gw, &[(1, true)], false);
+    // Soul 2's client goes.
+    tell(&mut gw, &[(2, false)], false);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while gones(&run).is_empty() {
+        assert!(std::time::Instant::now() < end, "Soul 2 never gone");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(2_000));
+    let g = gones(&run);
+    println!("t8.1: gone {g:?}");
+    assert_eq!(g.len(), 1, "Soul 2 alone, once: {g:?}");
+    let (activity, who, since, at) = g[0];
+    assert_eq!((activity, who), (open, soul(2)));
+    assert!(
+        at - since >= 1_500_000,
+        "after its time away: {}",
+        at - since
+    );
+    assert_eq!(place(&run), stood, "Soul 2 was not moved");
+    // Its place is free: Soul 3 takes it, and Soul 2, back, finds the group full.
+    c[2].act("activity:join", Some(open), &[])
+        .expect("Soul 3 joins in Soul 2's place");
+    tell(&mut gw, &[(2, true)], false);
+    let r = c[1]
+        .act("activity:join", Some(open), &[])
+        .expect_err("full again");
+    assert!(r.contains("activity-full"), "{r}");
+    run.stop();
+}
+
+/// #5378 T8.3: when the gateway's connection ends nobody's client is connected; after the time away every member is
+/// taken out, and an activity with no members left ends: nothing outlives it with nobody connected.
+#[test]
+fn t8_3_an_activity_with_nobody_connected_ends() {
+    let run = serve_gone("gone-all", Mem::with(Vec::new()), false, 1_000_000);
+    let mut c: Vec<Client> = (1..=2).map(|n| run.client(n)).collect();
+    let mut gw = UnixStream::connect(&run.path).unwrap();
+    tell(&mut gw, &[(1, true), (2, true)], true);
+    let kind = [(1, Value::Text(name(&full(GROUP))))];
+    let open = run.created(
+        &c[0]
+            .act("activity:propose", Some(ground()), &kind)
+            .expect("proposed"),
+    );
+    for k in [0, 1] {
+        c[k].act("activity:join", Some(open), &[]).expect("joined");
+    }
+    drop(gw);
+    let removed = |run: &Run| {
+        run.entries().iter().any(|e| match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .any(|c| matches!(c.change, Change::Remove { node } if node == open)),
+            _ => false,
+        })
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while !removed(&run) {
+        assert!(std::time::Instant::now() < end, "the activity never ended");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let who: BTreeSet<Id> = gones(&run).iter().map(|g| g.1).collect();
+    println!("t8.3: gone {who:?}; the activity's node removed");
+    assert_eq!(who, BTreeSet::from([soul(1), soul(2)]));
     run.stop();
 }
 

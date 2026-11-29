@@ -3226,7 +3226,11 @@ impl Engine {
                 && let Err(r) =
                     self.carrier_leaves(&mut tree, activity, m.body, now, (m.intent, soul))
             {
-                eprintln!("worldd: gone {} not let go of {}: {r}", show(soul), show(activity));
+                eprintln!(
+                    "worldd: gone {} not let go of {}: {r}",
+                    show(soul),
+                    show(activity)
+                );
                 free = false;
                 continue;
             }
@@ -3245,20 +3249,39 @@ impl Engine {
             if left.as_ref().is_err_and(|r| r.name == "support.holders") {
                 // Its share of the hold stays on the crew's node, so the rest hold the part as B18 had it.
                 let share = kept_of(&tree, activity) + 1;
-                kept = true;
-                left = self.mark(&mut tree, now, activity, audience, share).and_then(|()| {
-                    self.activities.next = tree.next();
-                    self.activities.leave(
-                        &mut tree,
-                        c,
-                        &mut self.moves,
-                        &mut self.due,
-                        &mut self.mint,
-                        ask,
-                        m.body,
-                        activity,
-                    )
-                });
+                let saved = (
+                    tree.frozen(),
+                    self.activities.stream.len(),
+                    self.activities.next,
+                );
+                let again = self
+                    .mark(&mut tree, now, activity, audience, share)
+                    .and_then(|()| {
+                        self.activities.next = tree.next();
+                        self.activities.leave(
+                            &mut tree,
+                            c,
+                            &mut self.moves,
+                            &mut self.due,
+                            &mut self.mint,
+                            ask,
+                            m.body,
+                            activity,
+                        )
+                    });
+                left = match again {
+                    Ok(at) => {
+                        kept = true;
+                        Ok(at)
+                    }
+                    // Letting go would drop it even with its share kept (it was the last but the kept shares): its
+                    // share is not written, and it stays holding.
+                    Err(r) => {
+                        (tree, self.activities.next) = (saved.0, saved.2);
+                        self.activities.stream.truncate(saved.1);
+                        Err(refusal("support.none", r.detail))
+                    }
+                };
             }
             let said = match left {
                 Ok(_) => {
@@ -3281,7 +3304,11 @@ impl Engine {
                 }
             };
             if let Err(r) = said {
-                eprintln!("worldd: gone {} did not leave {}: {r}", show(soul), show(activity));
+                eprintln!(
+                    "worldd: gone {} did not leave {}: {r}",
+                    show(soul),
+                    show(activity)
+                );
             }
             if let (true, Some(part)) = (kept, part) {
                 self.activities.next = tree.next();

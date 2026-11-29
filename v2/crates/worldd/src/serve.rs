@@ -4253,6 +4253,13 @@ fn serve(args: &[String]) -> R<()> {
     let mut looks = BTreeMap::new();
     imported_births(&dir, initial.header(), &catalogue, &mut born, &mut looks)?;
     let mut cfg = Config::new(built.header.lineage, EPOCH);
+    // #5378: how long a Soul's client is away before it leaves its activities, ms (a test shortens it).
+    if let Some(ms) = std::env::var("WORLDD_GONE_AFTER_MS")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+    {
+        cfg.gone_after = ms * 1000;
+    }
     cfg.public_names = Arc::clone(&built.public_names);
     cfg.stocks = Arc::clone(&built.stock.stocks);
     cfg.library_words = Arc::clone(&built.stock.words);

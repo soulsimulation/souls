@@ -91,19 +91,41 @@ fn soul_of(grant: &[u8]) -> Option<Id> {
 }
 
 /// The world's word of whose clients are away.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Away {
+    /// How long a Soul is away before it is gone: [`GONE_AFTER`]; a test world shortens it.
+    after: Micros,
     /// Whether a gateway has told the world every Soul connected since it started.
     known: bool,
     /// The gateway connection that sent the newest whole word.
     from: Option<u64>,
+    /// The Souls whose clients are connected.
+    here: BTreeSet<Id>,
     /// Since when each Soul known away has been away, µs of world time.
     since: BTreeMap<Id, Micros>,
     /// When each away Soul is next given to the engine, and the Soul.
     due: BTreeSet<(Micros, Id)>,
 }
 
+impl Default for Away {
+    fn default() -> Away {
+        Away::after(GONE_AFTER)
+    }
+}
+
 impl Away {
+    /// Nobody's presence known yet; a Soul away `after` is gone.
+    pub fn after(after: Micros) -> Away {
+        Away {
+            after,
+            known: false,
+            from: None,
+            here: BTreeSet::new(),
+            since: BTreeMap::new(),
+            due: BTreeSet::new(),
+        }
+    }
+
     /// A presence frame on gateway connection `conn`: the input to record and apply at the next tick, or `None` when
     /// it is a change from a connection that no longer speaks for the gateway.
     pub fn told(&mut self, conn: u64, rows: Vec<(Id, bool)>, whole: bool) -> Option<Input> {
@@ -141,17 +163,25 @@ impl Away {
         };
         if *whole {
             self.known = true;
-            let here: BTreeSet<Id> = here.iter().copied().collect();
-            let gone: Vec<Id> = embodied.into_iter().filter(|s| !here.contains(s)).collect();
-            self.since.retain(|s, _| !here.contains(s));
+            let now_here: BTreeSet<Id> = here.iter().copied().collect();
+            // Away: each embodied Soul, and each Soul here before, that the word does not name.
+            let gone: Vec<Id> = embodied
+                .into_iter()
+                .chain(std::mem::take(&mut self.here))
+                .filter(|s| !now_here.contains(s))
+                .collect();
+            self.since.retain(|s, _| !now_here.contains(s));
             for s in gone {
                 self.left(s, now);
             }
+            self.here = now_here;
         } else {
             for s in here {
                 self.since.remove(s);
+                self.here.insert(*s);
             }
             for s in away {
+                self.here.remove(s);
                 self.left(*s, now);
             }
         }
@@ -161,7 +191,7 @@ impl Away {
     fn left(&mut self, soul: Id, now: Micros) {
         if !self.since.contains_key(&soul) {
             self.since.insert(soul, now);
-            self.due.insert((now + GONE_AFTER, soul));
+            self.due.insert((now + self.after, soul));
         }
     }
 
@@ -211,14 +241,22 @@ mod tests {
     }
 
     fn grant(s: Id) -> String {
-        format!("soul-{}-{}", replica::encode::to_hex(&s.scope().0), s.counter())
+        format!(
+            "soul-{}-{}",
+            replica::encode::to_hex(&s.scope().0),
+            s.counter()
+        )
     }
 
     #[test]
     fn a_frame_reads_back_its_souls_and_a_creator_is_passed_over() {
         let (a, b) = (id(1), id(2));
         let f = frame(
-            &[(grant(a), true), (grant(b), false), ("creator-00-1".into(), true)],
+            &[
+                (grant(a), true),
+                (grant(b), false),
+                ("creator-00-1".into(), true),
+            ],
             true,
         );
         assert_eq!(read_frame(&f), Some((vec![(a, true), (b, false)], true)));

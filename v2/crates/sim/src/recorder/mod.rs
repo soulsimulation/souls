@@ -127,7 +127,7 @@ impl Input {
                 (3, Value::Uint(*taken)),
             ]),
             Input::Presence { here, away, whole } => {
-                let ids = |v: &[Id]| Value::Array(v.iter().map(Id::to_value).collect());
+                let ids = |v: &[Id]| Value::Array(v.iter().map(|i| i.to_value()).collect());
                 map(vec![
                     (1, Value::Uint(6)),
                     (2, ids(here)),

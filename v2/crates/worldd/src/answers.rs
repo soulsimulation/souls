@@ -765,6 +765,9 @@ pub struct Config {
     pub views: bool,
     /// Nodes the auditor checks a tick (K11).
     pub audit: usize,
+    /// #5378: how long a Soul's client is away before it is gone ([`crate::away::GONE_AFTER`]; a test world shortens
+    /// it).
+    pub gone_after: Micros,
     /// `<version> <place hash hex>` appended after each tick that changed the world, the tree sealed for it (R5b's
     /// relay test checks a client's copy against it).
     pub roots: Option<File>,
@@ -1052,6 +1055,7 @@ impl Config {
             restoring: None,
             views: false,
             audit: 64,
+            gone_after: crate::away::GONE_AFTER,
             roots: None,
             measures: true,
             health: None,
@@ -6489,7 +6493,13 @@ impl Clock {
             return;
         };
         for (soul, since) in gone {
-            if !e.gone(self.replica.tree(), &mut b.runner.controller, soul, since, now) {
+            if !e.gone(
+                self.replica.tree(),
+                &mut b.runner.controller,
+                soul,
+                since,
+                now,
+            ) {
                 self.away.again(soul, now);
             }
         }
@@ -7539,7 +7549,7 @@ pub fn start<S: Storage + 'static>(
         states: BTreeMap::new(),
         loose,
         unlinked: Vec::new(),
-        away: crate::away::Away::default(),
+        away: crate::away::Away::after(cfg.gone_after),
         presence: Vec::new(),
     };
     let lockstep = cfg.lockstep;
