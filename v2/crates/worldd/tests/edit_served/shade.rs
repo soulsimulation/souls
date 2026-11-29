@@ -884,11 +884,12 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
         "bent 1 in the new site's bent_a",
     );
     assert_eq!(where_is(&w, bent).0, Some(site), "bent 1 in the new site");
+    // Seated, the back stays to hold it (a bent's hold crew is one), clear of the west post.
     still(&w, w.souls[1]);
     let b = body_at(&w, back);
     println!("the back after: {b:?}");
     assert!(
-        apart_mm(b, at(8_000 - 1_350, -1_500)) <= 50,
-        "the back on its place: {b:?}"
+        apart_mm(b, post) * 1000 >= 340_000,
+        "the back stands clear of the west post: {b:?}"
     );
 }
