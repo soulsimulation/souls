@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { offerNote } from '../converse/converse.mjs';
 import { requestOf } from '../cli/souls.mjs';
-import { MOUTH_CLEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
+import { CREW_WALK, MOUTH_CLEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
 import { newCrew, nextOf } from '../cli/souls.mjs';
 import { slotsCard } from '../together/members.mjs';
 
@@ -64,11 +64,11 @@ test('the crew is offered, joined and left; the load lifted and set down', () =>
 
 test('a grip is the load\'s place from its entry; a standing part\'s beside its edges along its x; beside it 1.2 m along its x', () => {
   const beam = loadOf(kinds['mars:rack_beam']);
-  assert.deepEqual(beam.places, [-1_447_000, 1_447_000]);
+  assert.deepEqual(beam.places, [-1_711_500, 1_711_500]);
   const walk = (req) => send(req)[0].params[1];
-  near(walk({ do: 'grip', thing: id(2), end: 'front' }), [2e6, 0, 6e6 + 1_447_000], 'the beam\'s front');
+  near(walk({ do: 'grip', thing: id(2), end: 'front' }), [2e6, 0, 6e6 + 1_711_500], 'the beam\'s front');
   near(walk({ do: 'grip', thing: id(2), end: 'back', from: '2.2' }), [2e6, 0, 3.8e6], 'its back, 2.2 m off');
-  near(walk({ do: 'grip', thing: id(9), end: 'front' }), [-12e6 + 1_447_000, 0, 20e6], 'a beam turned east: its front is east');
+  near(walk({ do: 'grip', thing: id(9), end: 'front' }), [-12e6 + 1_711_500, 0, 20e6], 'a beam turned east: its front is east');
   // #5067: a frame standing in a stand is taken from beside its edges (its own x, 0.35 m beyond its 0.61 m half width),
   // where each carrier is within part:take's 0.7 m of the edge it holds; 2.2 m off its faces was 2.16 m from the hold.
   near(walk({ do: 'grip', thing: id(4), end: 'back' }), [-959_500, 0, 5.85e6], 'the standing frame\'s back, beside its edge');
@@ -81,13 +81,14 @@ test('a grip is the load\'s place from its entry; a standing part\'s beside its 
 
 test('#5067: a standing frame is approached where both part:take and carry:lift admit it, not 2.2 m off its faces', () => {
   // Beside its edges, along its own x. part:take holds it at its edges (sim grips::assign: its grips along the carriers'
-  // line, no further out than its edge); carry:lift lays it along that line, its grips ±0.78 m from its middle
-  // (Load::check_lift). Each end within GRIP_REACH (0.7 m) of both, on the floor (a frame set down) and in its stand.
+  // line, no further out than its edge); carry:lift lays it along that line, its grips 0.9 m and 1.088 m from its
+  // middle on its end braces (E202; Load::check_lift). Each end within GRIP_REACH (0.7 m) of both, on the floor (a frame
+  // set down) and in its stand.
   const GRIP_REACH = 700_000, frame = loadOf(kinds['mars:rack_upright']);
   assert.equal(frame.hold, 609_500, 'held at its edge');
   assert.equal(frame.joins, true, 'a part crews seat');
-  const grip = frame.places.map((p, k) => p + (k === 0 ? REACH : -REACH));
-  assert.deepEqual(grip, [-780_000, 780_000]);
+  const grip = frame.places.map((p, k) => p + (k === 0 ? frame.reach[0] : -frame.reach[1]));
+  assert.deepEqual(grip, [-900_000, 1_088_000]);
   const on = { ...ctx, parentOf: (n) => (n === id(4) ? id(1) : rows.get(n)?.parent ?? null) };
   const mid = at(id(4)).pos;
   for (const c of [on, ctx]) {
@@ -106,6 +107,24 @@ test('#5067: a standing frame is approached where both part:take and carry:lift 
   const tall = loadOf(kinds['mars:rack_upright_6m']);
   assert.equal(tall.joins, false);
   near(gripSpot({ pos: [0, 0, 0] }, tall, 'front', null, null, true), [0, tall.places[1]], 'the tall frame\'s front');
+});
+
+test('E202: a lying frame is taken from off its ends: carry grip front|back stands each beyond its own end, never on it', () => {
+  // Each lying along world +z (its own y turned onto z, a quarter turn about x), its foot at (5, 0.038, -3) m: its
+  // middle half its length along +z from there. The places from its middle (E103 D2, its body's 0.34 m clear of each
+  // end): the 2.4 m frame's 1.559 m each way, the 12 ft frame's 2.169 m.
+  const H = Math.round(Math.SQRT1_2 * ONE), lying = { pos: [5e6, 38_000, -3e6], rot: [H, H, 0, 0] };
+  const twelve = entry('construction', 'rack_upright_12ft.json');
+  for (const [e, half, back, front] of [[kinds['mars:rack_upright'], 1_219_000, 1_559_000, 1_559_000], [twelve, 1_829_000, 2_169_000, 2_169_000]]) {
+    const c = { ...ctx, kinds: { ...kinds, [e.kind]: e }, placeOf: (n) => (n === id(30) ? lying : at(n)), kindOf: (n) => (n === id(30) ? e.kind : rows.get(n)?.kind) };
+    const walk = (end) => carryIntents({ do: 'grip', thing: id(30), end }, c)[0].params[1];
+    const mid = -3e6 + half;
+    near(walk('front'), [5e6, 0, mid + front], `${e.kind}: its front beyond its top end`);
+    near(walk('back'), [5e6, 0, mid - back], `${e.kind}: its back beyond its foot`);
+    assert.ok(front > half && back > half, `${e.kind}: both off its ends`);
+    const load = loadOf(e);
+    assert.deepEqual(load.places, [-back, front], `${e.kind}: its places`);
+  }
 });
 
 test('front or back --out stands that far off the part\'s line, outside what it is seated in: it comes down there', () => {
@@ -194,6 +213,9 @@ test('carry to walks this Soul so the load reaches the point or the slot, keepin
     [12e6, 0, 6e6 - 1_448_000 - Math.hypot(0.7e6, 2.35e6)], 'askew, into the slot');
   assert.equal(send({ do: 'to', crew: id(8), where: id(5), slot: 'roof' }).code, 'part-slot-unknown');
   assert.equal(carryIntents({ do: 'to', crew: id(8), where: '1,2' }, { ...ctx, crewMiddle: () => null }).code, 'carry-crew-unseen');
+  // #5373: the walk names its crew (parameter 4), so the world walks the whole crew with it, whoever of it sends it
+  assert.equal(send({ do: 'to', crew: id(8), where: '25,6' })[0].params[CREW_WALK], id(8));
+  assert.equal(send({ do: 'to', crew: id(8), where: id(5), slot: 'upright_a' })[0].params[4], id(8));
 });
 
 test('into a slot, the walk names the load\'s heading there, from its back toward this carrier\'s end: the front\'s turns the crew', () => {
@@ -366,8 +388,8 @@ test('each step says what comes next; a seated part says what is left of its bay
   const crew = id(8);
   assert.match(nextStep({ do: 'grip' }), /carry offer <name>.*carry accept/);
   assert.match(nextStep({ do: 'offer', crew }), new RegExp(`part take ${crew}`));
-  assert.match(nextStep({ do: 'accept', crew }), /carry grip <load> back.*you walk with it, keeping your place/);
-  assert.match(nextStep({ kind: 'part', do: 'take', crew }, { load: 'rack frame 1' }), new RegExp(`rack frame 1 is up: say where it goes; the front sends carry to ${crew}`));
+  assert.match(nextStep({ do: 'accept', crew }), /carry grip <load> back.*the whole crew walks, each in its place/);
+  assert.match(nextStep({ kind: 'part', do: 'take', crew }, { load: 'rack frame 1' }), new RegExp(`rack frame 1 is up: say where it goes; any of you sends carry to ${crew}`));
   assert.match(nextStep({ do: 'to', crew }), /part put/);
   assert.match(nextStep({ kind: 'part', do: 'put', crew, into: id(5) }, { bay: bayWith(['upright_a']) }), /1 of 6 slots filled; still to fill: upright_b: a rack upright/);
   assert.match(nextStep({ kind: 'part', do: 'put', crew, into: id(5) }, { bay: bayWith(['upright_a', 'upright_b', 'beam_high_l', 'beam_high_r', 'beam_low_l', 'beam_low_r']) }), /6 of 6 slots filled, so it is built/);
@@ -501,9 +523,9 @@ test('#5067: part raise into a bay slot, named or found at the foot; lower away 
 
 test('racks T2: the deck kinds are loads: a 4x6 sheet and a 6 ft 2x4 carried by two from their ends, a 12 ft frame by two', () => {
   const sheet = loadOf(entry('construction', 'plywood_sheet.json')), joist = loadOf(entry('construction', 'two_by_four.json'));
-  // both lie lower than a walker is blocked by, so each end carrier stands 0.25 m (the 2x4: 75 mm past its end) beyond its grip
-  assert.deepEqual([sheet.axis, sheet.places, sheet.inner.length, sheet.joins], [0, [-1_164_000, 1_164_000], 2, true]);
-  assert.deepEqual([joist.axis, joist.places, joist.joins], [0, [-989_500, 989_500], true]);
+  // both lie lower than a walker is blocked by, so each end carrier stands 0.34 m past its end (E202)
+  assert.deepEqual([sheet.axis, sheet.places, sheet.inner.length, sheet.joins], [0, [-1_254_500, 1_254_500], 2, true]);
+  assert.deepEqual([joist.axis, joist.places, joist.joins], [0, [-1_254_500, 1_254_500], true]);
   assert.equal(crewNeeds(entry('construction', 'plywood_sheet.json')), 2);
   assert.equal(crewNeeds(entry('construction', 'two_by_four.json')), 2);
   assert.equal(crewNeeds(entry('construction', 'rack_upright_12ft.json')), 2);

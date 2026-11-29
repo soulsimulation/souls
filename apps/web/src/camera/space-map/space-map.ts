@@ -2,7 +2,7 @@
 // publishes, that the camera asks thousands of times a second: can this point see that one, how much room is round
 // this point, which room is this, is this path clear. It is a pure function of public world data (`inputs.ts` reads it
 // from the stream's nodes or an old world's SpatialScene), with no page dependencies, so it can later be built on the
-// server unchanged in meaning (C24). The builder runs in a worker (`worker.ts`); the page holds the finished tiles and
+// server unchanged in meaning (C24). The builder runs in a worker (`space-map.worker.ts`); the page holds the finished tiles and
 // asks them (`client.ts`). An edit redraws only the tiles it touches.
 //
 // Layout (metres, the world frame: x east, z south, y up):
@@ -27,6 +27,8 @@
 //   roomAt(x, y, z)                  the room index the point is in (0: none); `roomId(i)` is its node id
 //   pathClear(points, radius)        whether a body of `radius` passes along the polyline `points` (flat x, y, z …)
 //   groundAt(x, z)                   the ground height there
+//
+// The view rose (C14) is in rose.ts: per spot and compass direction, room for a camera, background depth, skyline.
 //
 // Known limits: one span per cell, so a table under a lamp reads as one block from the table's foot to the lamp's top,
 // and arches and bridges only roughly (§4.3). Roofs are estimated from their rooms (the stream publishes no roof).
@@ -107,6 +109,8 @@ export class SpaceMap {
    *  radius (blockedNear). */
   private readonly arg = new Float64Array(9);
   private lastKey = -1; private last: Tile | undefined = undefined;
+  /** Called with each update after it is applied (the view roses drop what an edit can change, rose.ts). */
+  readonly watchers: ((u: TileUpdate) => void)[] = [];
 
   /** The tile at (tx, tz), or undefined. */
   tileAt(tx: number, tz: number): Tile | undefined {
@@ -122,6 +126,7 @@ export class SpaceMap {
     for (const t of u.tiles) this.tiles.set(tileKey(t.tx, t.tz), t);
     if (u.rooms) this.rooms = u.rooms;
     if (u.terrain !== undefined) this.terrain = u.terrain;
+    for (const w of this.watchers) w(u);
   }
 
   /** Bytes held by the tiles, the room table and the terrain copy. */

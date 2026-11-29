@@ -869,3 +869,43 @@ mod offers;
 mod places;
 mod roles;
 mod together;
+
+/// worldd #5441: a carry set down because a carrier was off its place says so in its own word: the three fields of
+/// `souls:carry-set-down` and the carrier (4), how far off its place (5) and what was in its way (6).
+#[test]
+fn a_carry_set_down_word_carries_who_was_off_its_place() {
+    let mut w = world(2, 41);
+    let act = w.pair(0, 1, 0);
+    let (load, thing) = (w.bodies[1], w.root);
+    let more = BTreeMap::from([
+        (4, w.bodies[0].to_value()),
+        (5, Value::Uint(1_100_000)),
+        (6, thing.to_value()),
+    ]);
+    w.acts
+        .carry_set_down_with(
+            &mut w.tree,
+            act,
+            load,
+            "souls:carriers-apart",
+            (5, Actor::World, Cause::World),
+            more,
+        )
+        .expect("said");
+    let ev = w
+        .acts
+        .stream
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .rfind(|ev| ev.name.as_str() == "souls:carry-set-down")
+        .expect("the word");
+    let want = [
+        (1, act.to_value()),
+        (2, load.to_value()),
+        (3, Value::Text(n("souls:carriers-apart"))),
+        (4, w.bodies[0].to_value()),
+        (5, Value::Uint(1_100_000)),
+        (6, thing.to_value()),
+    ];
+    assert_eq!(ev.fields, BTreeMap::from(want));
+}

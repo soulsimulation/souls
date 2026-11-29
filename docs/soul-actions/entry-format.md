@@ -77,24 +77,27 @@ the floor at its top. A thing whose facts give their own `floors` or `stairs` ke
 
 - `floors`: `[{"top_mm", "size_mm": [x, z], "at_mm": [x, z], "while_joined"}]`, a rectangle `size_mm` about `at_mm` (the
   origin when left out) at height `top_mm`. Like any floor it is cut back at each edge by a body's radius and a margin
-  (341 mm for a standard body), so a place to stand needs about 0.9 m each way (a rack frame's standing place is
-  0.9 m deep and as wide as the frame). Lying within a step of the ground it is ground cover; seated in a bay's slot it
+  (341 mm for a standard body), so a place to stand needs about 0.9 m each way. Lying within a step of the ground it is ground cover; seated in a bay's slot it
   is a floor where it sits; carried it is no floor at all.
 - `"while_joined": true` makes it a standing place. It is ground only while a part joined to the thing, beside it in
   the same parent (a beam beside a frame in its bay), sits at the floor's height in the thing's frame, within half that
   part's own height (its walk boxes'; with none, exactly). It is also ground only while nothing else in that parent
   lies over it within a standing body's height (1.8 m): another part's walk box, or another part's floor (a sheet's
-  top). So a frame's standing place is there while a beam braces the frame at that level, and gone once the beam comes
-  out. One on a frame's inner face, under a deck, is never there. A standing place is declared only 1.8 m or more
+  top). A rack frame declares none (N14): a beam beside it is nothing to stand on, so its ladders lead onto the deck
+  built on it, or nowhere. A standing place is declared only 1.8 m or more
   above the ground or the thing's floor under it, so nobody walks under a floor they cannot fit beneath; a ladder may
   still reach a lower level (a step stood on from the ladder).
 - `stairs`: `[{"from_mm": [x, z], "to_mm": [x, z], "bottom_mm", "top_mm", "width_mm"}]`, a flight from its foot to its
   top. A top with no floor of the thing at its height lands on the floor it meets there (a deck's sheet), as a roof
   stair's does.
 - `ladders`: `[{"face", "at_mm", "bottom_mm", "top_mm", "width_mm", "run_mm"}]`, a ladder up the `front` (+z) or `back`
-  (-z) face. It sits `at_mm` along x (default 0) and runs from `run_mm` out from the face (default 600) to the face,
-  600 mm wide unless `width_mm` says. Its top lands on the floor of the thing nearest it at `top_mm`. It is climbed as
-  any ladder: a track, with free hands.
+  (-z) face. It sits `at_mm` along x (default 0), its foot `run_mm` out from the face (default 600), 600 mm wide unless
+  `width_mm` says. It is climbed up the rungs: straight up at its foot to `top_mm`, then across to the face (N14). Its
+  top lands on the floor of the thing nearest it at `top_mm`; with none there, on another thing's floor its top meets
+  within a step of that height, carried across past the face (a deck built on a rack frame: the 12 ft frame's ladders
+  stand 0.33 m out and reach the 1.8 m beam level, 0.21 m under the deck's top), as a stair's does. With neither, it
+  leads nowhere, and a Soul's client refuses a climb up it as `climb.nothing-to-stand-on`. It is climbed as any
+  ladder: a track, with free hands.
 
 A body on a stair or a ladder is carried along the link's line (FOR-FABLE 8). The tick's record writes its row every
 tick it moves, as a walk's: `[body, pose, [link, along]]`, its place on the line (in the frame of the floor it set out
@@ -149,10 +152,14 @@ never turned back for it; past that the raise stops held where it stands: `souls
 (`souls:lower` why `souls:lower-asked`). Another slot named is refused `raise.not-at-slot`, a holder out of reach
 `part.grip-out-of-reach`; a leave is refused `raise.under-way` until it is seated or laid down; a world started again
 lays it down (`souls:world-restarted`), as any raise part way. A put's set-in waits the same 30 s, then is refused.
+A part raised about its foot cannot stand loose: a creator's place of one on a surface, not into a slot and with a turn
+about the vertical (or none), lies as a crew's set-down leaves it (`Load::resting`; worldd's `buildsafe::rest_as_kinds`,
+E203): its middle over the place's point, its lowest side at that point's height, its front face up, its top along the
+turn's +x. A place into a slot stands as the slot says; a place whose turn already lies or leans is kept as stated.
 
 Carried together (Engine v2 B9, 0.135 C2), a load is what its entry states: its longest side is carried lengthways, its
 width is the larger of its other two sides, its two outermost `grip` points along its length are where its two carriers
-hold it (each stands 0.35 m beyond its grip), and `state.carry_crew`'s default is how many must carry it (else
+hold it (each stands beyond its grip, off that end of the load: below), and `state.carry_crew`'s default is how many must carry it (else
 `state.hold_crew`'s, how many hold it standing: 0.135 C6, so a part one holds standing can take four to carry). Before the
 lift, a crew too small, a carrier more than 0.7 m from its grip, and (when the lift names where the front goes) a way
 too narrow for the load are refused by name (`carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-load-blocked`).
@@ -164,8 +171,10 @@ the next tick when the search is quick), and one whose way has not come back by 
 `carry-way-late`. A way found is said to the carry's audience at the lift (`souls:carry-way`, each pose where the front
 and the back carriers stand), and the carriers walk it.
 Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
-outermost grips go to the front and the back (the back the one at the carry's back as the load is held), the grips
-between to the side carriers in join order from the back. It is kept on the carry's node (its field 6) and said to its
+outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
+carrier holds the free grip between them that it stands nearest along the load, in join order, ties to the lower number
+counted from the load's own − end (E202), so a side beside a grip holds that grip whichever end the lift was opened from
+and in whatever order the sides joined. It is kept on the carry's node (its field 6) and said to its
 audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: phase, 4: since µs, 5?: until µs, 6:
 [{1: body, 2: point:<grip>, 3: grip [x, y, z], 4: [hand, hand]}, ...]}`, points in µm in the load's own (entry) frame,
 the two hands 0.1 m either side of where the carrier holds along the load's length, from the carry's back toward its
@@ -183,18 +192,23 @@ and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 120
 1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
 `hold_crew` 2), each holder holds its own post from the frame's outer side (away from its bay's other upright, else its
 back), both hands on the post's outward face: `[±571.5, 1050, ±38]` and `[±571.5, 1350, ±38]` mm; the world walks each
-round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip,
-or as near as 0.25 m for a load too low to block a walker where it is set down (a rack beam: its hands 0.15 m and
-0.35 m ahead of it). Every carrier must be within reach of its
+round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip
+for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
+sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
+load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
+rack beam: 1.711 m from its middle; a lying 2.4 m rack frame: 1.559 m; a lying 12 ft frame: 2.169 m). So a load's
+end grips lie within 0.36 m of its ends, or its end carriers could not reach them (0.7 m). Every carrier must be within reach of its
 own hold, measured from its feet to the middle of its two hands as they are said: at most 0.7 m on the plan, and its
 standing reach above its feet. No carrier is exempt, at any step:
 
-- **Take** (`part:take`, `part:unseat`): refused `part.grip-out-of-reach`, naming the carrier and how far it stands,
-  before anything is written, when any carrier would not reach its hold as the crew will hold the part. A part that
+- **Take** (`part:take`, `part:unseat`): refused `part.grip-out-of-reach`, naming the carrier, its grip by its point
+  name and how far it stands, and ending `; next: stand at (x, z) mm` (where it is admitted from, on the ground's plan:
+  an end carrier's place above, a side's beside its grip 0.45 m off the load's side it is on), before anything is written, when any carrier would not reach its hold as the crew will hold the part. A part that
   stands is held at its edges along its carriers' line, so it is taken from beside its edges, along its wider side
   (0.35 m beyond each, within arm's reach of both hands: the client's `carry grip <part> front|back`), not from off its
   faces. A part that lies is measured, and held, by its middle.
-- **Lift** (`carry:lift`): the same check against the same holds, refused `carry-grip-out-of-reach`.
+- **Lift** (`carry:lift`): the same check against the same holds, refused `carry-grip-out-of-reach`, naming the grip and
+  ending `; next: stand at (x, z) mm` the same way.
 - **Put** (`part:put`): refused `part.grip-out-of-reach` before anyone moves when any carrier is out of reach where the
   set-in track starts. A carrier who stepped away walks back to its grip and the crew puts again. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's

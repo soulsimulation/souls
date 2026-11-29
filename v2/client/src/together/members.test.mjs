@@ -47,6 +47,11 @@ test('a carry set down tells each carrier why, the load by name; a decline is na
   assert.deepEqual(shownEvent(rows, offered, { mine }), { ...offered, from: 'Bo', from_id: boBody });
 });
 
+test('#5412: a crew ready for its load\'s step tells each member, the load by name and the step', () => {
+  const n = memberNotes(entry('souls:activity-ready', { 1: crew, 2: beam, 3: 'part:take' }, { actor: null, node: crew }), mine);
+  assert.deepEqual(shownEvent(rows, n[0], { mine }), { kind: 'carry', what: 'ready', activity: crew, load: 'rack beam 7', load_id: beam, step: 'part:take' });
+});
+
 test('look names the activities this Soul is in and with whom; inspect gives members, roles and the leave', () => {
   assert.deepEqual(doingLines(rows, mine), [
     `you are in dance-together with Bo (started); leave: together leave ${dance}`,
@@ -67,6 +72,63 @@ test('inspect on a bay shows each slot, what fills it, and what is left to build
     built: '1 of 3 slots filled', left: ['upright_b: a rack upright', 'beam_high_l: a rack beam'],
   });
   assert.equal(slotsCard(rows, rows.get(beam), { slots: { seat: { admits: 'body' } } }, () => null), null);
+});
+
+test('#5374 T4.1, T4.4, T4.5: each empty slot states what fits and how many carry it; a full bay says built; facts only', () => {
+  const bayEntry = { slots: { upright_a: { admits: 'thing', kinds: ['mars:rack_upright'] }, beam_high_l: { admits: 'thing', kinds: ['mars:rack_beam'] } } };
+  // The hands are the part's own entry's, as the world reads them: its carry crew, else its hold crew, else two.
+  const kinds = { 'mars:rack_upright': { state: { hold_crew: { default: 2 } } }, 'mars:rack_beam': { state: { carry_crew: { default: 3 } } } };
+  const half = slotsCard(rows, rows.get(bay), bayEntry, (n) => (n === id(10) ? 1 : null), (k) => kinds[k]);
+  assert.deepEqual(half, {
+    slots: [{ slot: 'upright_a', holds: `rack upright 10 (${id(10)})` }, { slot: 'beam_high_l', empty: true, takes: 'rack beam', hands: 3 }],
+    built: '1 of 2 slots filled', left: ['beam_high_l: a rack beam, 3 hands'],
+  });
+  // A part kind whose entry is not on this machine: what fits is said, its hands are not.
+  assert.deepEqual(slotsCard(rows, rows.get(bay), bayEntry, () => null, () => null).left, ['upright_a: a rack upright', 'beam_high_l: a rack beam']);
+  // Every slot filled: built.
+  const full = new Map([...rows, [id(11), { id: id(11), name: 'rack beam 11', kind: 'mars:rack_beam', parent: bay }]]);
+  const card = slotsCard(full, full.get(bay), bayEntry, (n) => ({ [id(10)]: 1, [id(11)]: 2 })[n] ?? null, (k) => kinds[k]);
+  assert.deepEqual(card, {
+    slots: [{ slot: 'upright_a', holds: `rack upright 10 (${id(10)})` }, { slot: 'beam_high_l', holds: `rack beam 11 (${id(11)})` }],
+    built: '2 of 2 slots filled', status: 'built',
+  });
+  // Facts only: no advice or labels in what the card says (no "you should", "next", "try", "ready", "easy").
+  const said = JSON.stringify([half, card]);
+  assert.doesNotMatch(said, /\b(should|next|try|ready|easy|hard|best|first)\b/i);
+});
+
+test('#5374 T4.2, T4.3: each empty slot says it can be seated now or what it waits on, from the world; and the crew bringing a part', () => {
+  const bayEntry = { slots: { upright_a: { admits: 'thing', kinds: ['mars:rack_upright'] }, upright_b: { admits: 'thing', kinds: ['mars:rack_upright'] },
+    beam_low_l: { admits: 'thing', kinds: ['mars:rack_beam'] }, beam_low_r: { admits: 'thing', kinds: ['mars:rack_beam'] } } };
+  // The world's waits (field 147 on the bay, as `../brief/copy.mjs` reads it) and a crew's goal (field 148): not printed.
+  const withFacts = (waits, goal) => {
+    const r = new Map([...rows].map(([k, v]) => [k, { ...v }]));
+    if (waits) Object.defineProperty(r.get(bay), 'waits', { value: new Map(waits) });
+    if (goal) Object.defineProperty(r.get(crew), 'goal', { value: goal });
+    return r;
+  };
+  const slotOf = (n) => (n === id(10) ? 1 : null);
+  // Frame a in upright_a: upright_b can be seated now; each beam waits on upright_b; Bo's crew brings its beam to beam_low_l.
+  const r = withFacts([[2, []], [3, [2]], [4, [2]]], { bay, slot: 3 });
+  const card = slotsCard(r, r.get(bay), bayEntry, slotOf);
+  assert.deepEqual(card.slots.slice(1), [
+    { slot: 'upright_b', empty: true, takes: 'rack upright', can_seat: 'now' },
+    { slot: 'beam_low_l', empty: true, takes: 'rack beam', waits_on: 'upright_b', bringing: `Bo's crew (${crew}) with rack beam 7` },
+    { slot: 'beam_low_r', empty: true, takes: 'rack beam', waits_on: 'upright_b' },
+  ]);
+  assert.deepEqual(card.left, ['upright_b: a rack upright, can be seated now',
+    `beam_low_l: a rack beam, waits on upright_b; being brought by Bo's crew (${crew}) with rack beam 7`, 'beam_low_r: a rack beam, waits on upright_b']);
+  // A slot the world states nothing of, or one whose statement the copy disagrees with (it names a filled slot): no order said.
+  const stale = withFacts([[3, [1, 2]]], null);
+  const s = slotsCard(stale, stale.get(bay), bayEntry, slotOf).slots;
+  assert.deepEqual(s.map((x) => x.can_seat ?? x.waits_on ?? null), [null, null, null, null]);
+  // A statement naming a slot the copy has filled (written before that part came) says nothing of any slot.
+  const filledSince = withFacts([[1, []], [2, []], [3, [2]]], null);
+  assert.deepEqual(slotsCard(filledSince, filledSince.get(bay), bayEntry, slotOf).slots.map((x) => x.can_seat ?? x.waits_on ?? null), [null, null, null, null]);
+  // No field at all (a world before this, a bay a creator just placed): not stated.
+  assert.deepEqual(slotsCard(rows, rows.get(bay), bayEntry, slotOf).slots.map((x) => x.can_seat ?? x.waits_on ?? null), [null, null, null, null]);
+  // Facts only.
+  assert.doesNotMatch(JSON.stringify(card), /\b(should|next|try|ready|easy|hard|best|first)\b/i);
 });
 
 test('one asked is told its offer lapsed, by whom and what, and that nothing is left to accept', () => {

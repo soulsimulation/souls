@@ -1682,7 +1682,15 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
             "the old order ends before the replacement's admission; its in-flight reply is stale"
         );
     }
-    let started = b.start(Vec::new());
+    let mut started = b.start(Vec::new());
+    // P4e: the far request's way crosses the first body gliding onto the near slot, so it is held in place until
+    // that body is in its seat, then answered.
+    let mut t = 50_000;
+    while first_is_near && started.len() < 2 && t < 1_000_000 {
+        t += 50_000;
+        assert!(b.step(t).iter().all(|(_, r)| r.is_ok()));
+        started.extend(b.start(Vec::new()));
+    }
     assert_eq!(started[0].0, soul(41_000));
     assert!(
         started[0].1.is_ok(),

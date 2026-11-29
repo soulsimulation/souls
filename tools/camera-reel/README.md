@@ -35,7 +35,8 @@ command is one the Soul client has today (`v2/client/src/cli/souls.mjs`):
   of its own: `ride` and `sail` are the rides' own acts that take a seat and start the ride;
 - `say`, `converse start|accept|say`, `together offer|accept|leave`, `carry grip|offer|accept|lift|to|set-down`.
 
-`@alias` stands for a thing the scene names by its name in the template; `$a` for a seat's body id; `{name}` for a
+`@alias` stands for a thing the scene names by its name in the template (with `in` or `kind` when two things share
+the name); `$a` for a seat's body id; `{name}` for a
 value captured from an earlier answer. `conventions` in the file states each rule exactly, and how a ride scene
 times its recording to the take-off.
 
@@ -76,7 +77,7 @@ formulas, each with the subjects it applies to and its starting target:
 
 | Measure | In short | Target |
 |---|---|---|
-| Overhead time | looking down more than 35° at a subject that is not riding, outside a chosen high wide | under 2% |
+| Overhead time | looking down more than 50° at a subject that is not riding, outside a chosen high wide; the share over 35° beside it | under 2% |
 | Forced climbs | the camera gains 2 m over its subject in 2 s without a cut | none |
 | Zigzags | sideways or vertical motion reversing twice within 3 s | 80% fewer than today |
 | Head outside the frame | the head, with its radius, not wholly on screen | under 1% |
@@ -88,3 +89,109 @@ formulas, each with the subjects it applies to and its starting target:
 Heights are measured from the subject, so stairs, hills and rides do not count as the camera climbing. A rider is
 never "overhead" and has its own band and size. A climb counts as chosen only when the shot says so and the subject
 was in view before it began: a climb that follows a blocked view is forced whatever the shot is called.
+
+`node tools/camera-reel/score.mjs <run or scene folder> ...` scores only the scene itself: the rows from the
+`align.startTick` of the `scene.json` beside each log, for the scene's length. A take's log also holds the seconds of
+setup before it (the page opening, Souls running to their marks), which scored whole added climbs and cuts that are
+not in the scene. A log with no `scene.json` beside it is scored whole, and the report says so.
+
+## Running the reel
+
+`run.mjs` stages scenes and films them; `montage.mjs` and `sheet.mjs` work on what it wrote. Everything goes under
+`.local/camera-reel/` and is never committed.
+
+```sh
+# one scene, or a whole set, filmed by the old and the new camera at once
+node tools/camera-reel/run.mjs --scene walk-open-hamlet --variants old,new
+node tools/camera-reel/run.mjs --set tuning --variants old,new
+# several scenes' side-by-side clips joined into one file
+node tools/camera-reel/montage.mjs --run .local/camera-reel/runs/<stamp> --scenes walk-open-hamlet,ride-balloon-eden
+# one frame a second per variant, a dense strip (10 a second) of 12–15 s, and a blind pair
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet --dense 12-15
+node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene walk-open-hamlet --blind
+```
+
+- **Variants** are named query strings: `old` (no flag) and `new` (`camera=new`, C08), or `name=query` for any
+  other (`old,old-b=` films two pages of the old camera). A new variant needs no code.
+- **One world per template, several pages.** A run starts each world template once (`old-page.mjs`, facts exported
+  with the world's map) and runs that world's scenes back to back on it, with the same seats (paired and joined when a
+  scene first needs them; a seat an earlier scene used is sent `stop` and `act rise` first). Each scene's `setup` runs
+  to its end, then one page per variant opens on the world, each in its own headless Chromium (`take.mjs`), and is
+  captured whole, the interface in the picture, as the frames Chromium composites (JPEG, each with its capture time):
+  nothing is encoded while the world runs. The steps run on the recording's clock; at `length_s` every Soul gets
+  `stop` and the takes end. A world that does not start is tried once more; if it still does not, its
+  scenes are reported not staged and the run goes on. The launcher waits up to 9 minutes for a world's page shell
+  (`shellWaitMs`, its own default 90 s), as Eden 2026 is slow to start on a busy machine. One world at a time, fake
+  minds, ports from `--port` (default 7440) to 19 above it.
+- **Aligned frame by frame on the world tick.** Every page is opened with `?camera-log=1`; `take.mjs` drains the
+  page's camera log (`window.__soulsCameraLog`, C03) every 20 s and at the end into `<variant>.camera-log.json` (with
+  `scene`, `variant` and `bodies_by_seat`, ready for `score.mjs`). Each row's `t` and `tick` say which world moment
+  each drawn frame showed and when, so each captured frame's world moment is known; each output frame (25 a second
+  from the scene's start) of each take is the last captured frame at or before that moment, so every take shows the
+  same world moment and a page that stalls holds its last frame. `scene.json` `align.residual` is what is left: at
+  each output frame, how far apart in world time the frames the takes show are (a stall shows as its own length);
+  `align.oneOffset` is the older single-offset cut's drift on the same takes, for comparison. Over 0.2 s, the runner
+  says so.
+- **Labels only where clips are joined.** The variant's name and the scene's timecode (m:ss.d from the scene's start)
+  are burned into the side-by-side and each sheet frame (`labels.mjs`: Chromium draws the chips and a strip of
+  glyphs once, ffmpeg crops the digits per frame), never into a take.
+- **Rides** open their pages before boarding and start `lead_s` before the take-off the boarding answer names.
+  Only the balloon names one (it flies its own course); a boarding refused while it is on its lap is asked again
+  every 10 s. A ride whose seats move (cable car, big wheel, carousel, sailboat) stands three minutes at each station
+  and names no take-off: those scenes have no `record` and film from the moment the rider is aboard.
+- **Staging report.** `report.json` and the printed table list every world (start time, attempts, load average, cost
+  a scene) and every scene: filmed, or failed and why (a refused
+  setup step, a thing not found, a page that never arrived). A failed scene with a `fallback` is tried once more
+  with it. Scenes are reported, not mended: a catalogue fix is a change to `catalogue.json`.
+- **Worlds in parallel.** `--jobs N` runs N world templates at once, each in its own process of the runner with its
+  own 20 ports (the first from `--port`, the next 20 above it, and so on); a world's scenes still run back to back.
+  Each job writes `_worlds/<world>/report.json` and the run's `report.json` joins them. Only for a machine with cores
+  and a GPU to spare.
+- **Frame rate per take.** Each take's record (`scene.json` and `report.json`, `takes[].fps`) has the page's drawn
+  frame rate during the scene, from the gaps between the camera log's frames: the median and the 5th percentile (the
+  rate of the slowest twentieth of frames). A take under 20 frames a second median is listed in the scene's `lowFps`
+  and marked `LOW` in the printed table: its footage and log are not fit for judging camera motion. `takes[].gl` is
+  the page's WebGL renderer; a software one in a run without `--software` is marked `SOFTWARE GL`.
+- **Needs** a built `apps/web` (`pnpm --filter @souls/web build`), the people's character set (`pnpm build:viewer`),
+  Playwright's Chromium, caddy, ffmpeg and the new engine's release programs: `V2_BIN=<folder>` uses programs already built, else they are
+  built once (`old-page.mjs` `releaseBin`). `v2/web` is built once if missing. `--software` records with SwiftShader
+  instead of the GPU. A take of a 30–40 s scene is 2–50 MB of JPEG frames under `.local/` (as many frames as the page draws).
+
+## Running the reel on another machine
+
+A page on a busy laptop draws a few frames a second, and takes at that rate say nothing about camera motion. One
+command runs a set on a build machine with idle cores and a GPU, and brings the results back:
+
+```sh
+tools/camera-reel/remote.sh tuning-old --set tuning --variants old
+tools/camera-reel/remote.sh c08 --scene walk-open-hamlet,ride-balloon-eden --variants old,new
+```
+
+The first word names the run; the rest are `run.mjs`'s arguments. It pushes the checkout's HEAD to its branch (commit
+first: only committed work runs there), has the machine's clone fetch and check out that commit, builds what changed
+(`remote-setup.sh`: dependencies, media, `apps/web`, the character set, the engine's release programs, the Soul
+client's replica package), runs `run.mjs --jobs` detached with its log followed (a dropped connection loses nothing;
+the same command picks a running run up again), and streams the run into `.local/camera-reel/runs/<name>/`: camera
+logs, takes' records, aligned clips, side-by-sides, `scene.json`, `report.json`, `run.log`. The raw frames and the
+worlds' data stay on the machine. It exits with the run's code.
+
+The machine is never named in git. `.local/camera-reel/remote.env` (ignored) or the environment holds:
+
+| Name | What | Default |
+|---|---|---|
+| `REEL_SSH` | the ssh command that reaches the machine | required |
+| `REEL_DIR` | its folder for the reel: a clone of this repository at `src/`, runs under `runs/` | `camera-reel` |
+| `REEL_ENV` | a file there sourced first, putting Node 22, cargo and caddy on `PATH` | `$REEL_DIR/env.sh` |
+| `REEL_CPUS` | a `taskset` list the build, worlds and browsers are pinned to (keep off cores others measure on) | not pinned |
+| `REEL_JOBS` | worlds at once | 3 |
+| `REEL_SKIP` | more names left on the machine when streaming back, such as `aligned` (about 50 MB a take; `sheet.mjs` needs them) | none |
+
+One run at a time per `REEL_DIR`: a second run checks out its own commit in the same clone and uses the same ports.
+Give a second lane its own `REEL_DIR` (and `--port`), or wait.
+
+Once per machine: clone the repository into `$REEL_DIR/src`, write `env.sh`, have caddy on its `PATH`, and install
+Playwright's Chromium for the user. Headless Chromium uses the machine's GPU through EGL with the flags `take.mjs`
+already passes (no display needed); every scene's log line and `takes[].gl` name the renderer, so a fall back to
+software shows. Old runs are not cleared: delete `$REEL_DIR/runs/<name>` when its frames are no longer needed (a
+30–40 s take at 60 frames a second is about 300 MB of frames).

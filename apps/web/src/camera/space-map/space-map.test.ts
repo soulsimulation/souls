@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BLOCKED, CLEAR, SOFT, SpaceMap, tileKey } from './space-map.ts';
-import { SpaceWorkerState } from './worker.ts';
+import { SpaceWorkerState } from './space-map.worker.ts';
 import type { MapNode } from './inputs.ts';
 
 const Q = 2 ** 30;

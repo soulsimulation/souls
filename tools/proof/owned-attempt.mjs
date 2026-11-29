@@ -14,6 +14,7 @@ import { checkPort, portFree } from '../../e2e/local-smoke.mjs';
 import { config } from '../../e2e/config.mjs';
 import { assertImportedAttemptBudget, assertContinuationAuthority } from './imported-attempt-budget.mjs';
 import { launchArgs } from '../playtest/lib/platform.mjs';
+import { distinctPictures, ENOUGH as ENOUGH_PICTURES } from './distinct-pictures.mjs';
 
 const TOOL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const PROCESS_USED = Symbol.for('souls.owned-proof-attempt.production-used');
@@ -23,7 +24,7 @@ const writeNew = (file, value) => writeFileSync(file, typeof value === 'string' 
 const requireThat = (ok, why) => { if (!ok) throw new Error(`proof.${why}`); };
 const git = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const loadedToolHead = git(TOOL_ROOT, 'rev-parse', 'HEAD');
-const loadedFiles = ['tools/proof/owned-attempt.mjs', 'tools/proof/imported-attempt-budget.mjs', 'tools/proof/v2-account-fixture.mjs', 'tools/proof/v2-body-fixture.mjs', 'tools/god-skill/dev-world.mjs', 'e2e/config.mjs', 'e2e/local-smoke.mjs', 'tools/playtest/lib/platform.mjs', 'tools/proof/native-page-fixture.mjs', 'tools/proof/capture-viewport.mjs', 'tools/playtest/arena/new-engine/old-page.mjs', 'tools/playtest/arena/new-engine/world.mjs'].map(path => ({ path, hash: digest(readFileSync(join(TOOL_ROOT, path))) }));
+const loadedFiles = ['tools/proof/owned-attempt.mjs', 'tools/proof/imported-attempt-budget.mjs', 'tools/proof/v2-account-fixture.mjs', 'tools/proof/v2-body-fixture.mjs', 'tools/god-skill/dev-world.mjs', 'e2e/config.mjs', 'e2e/local-smoke.mjs', 'tools/playtest/lib/platform.mjs', 'tools/proof/native-page-fixture.mjs', 'tools/proof/capture-viewport.mjs', 'tools/playtest/arena/new-engine/old-page.mjs', 'tools/playtest/arena/new-engine/world.mjs', 'tools/proof/distinct-pictures.mjs'].map(path => ({ path, hash: digest(readFileSync(join(TOOL_ROOT, path))) }));
 const source = root => { requireThat(!git(root, 'status', '--porcelain'), 'source-dirty'); return { root: resolve(root), head: git(root, 'rev-parse', 'HEAD') }; };
 const within = (root, path) => { const p = relative(root, resolve(path)); return p && p !== '..' && !p.startsWith('../') && !isAbsolute(p); };
 const sameSource = (a, b) => !!a && !!b && JSON.stringify(Object.keys(a).sort()) === JSON.stringify(Object.keys(b).sort()) && Object.keys(a).every(k => a[k].head === b[k].head && a[k].root === b[k].root);
@@ -80,11 +81,26 @@ function reviewThird(review, attempts, owner, current, repair, now, lineChanged)
   requireThat(within(repair.root, path) && readFileSync(path, 'utf8').split('\n').length >= review.change.line, 'review-file-line-invalid');
   requireThat(lineChanged(repair.root, repair.from, repair.to, review.change.path, review.change.line), 'review-line-not-changed');
 }
+// A ledger moved to another machine or folder (state.moves) keeps every record as written; a path or source root
+// recorded by attempt `written` (its index; -1 before any) under a root moved after it (the longest root that holds
+// it) is read at its new place, through each later move in order.
+const moved = (state, path, written) => (state.moves ?? []).filter(m => m.attempts > written).reduce((at, m) => {
+  const r = m.roots.filter(r => at === r.from || at.startsWith(r.from + '/')).sort((a, b) => b.from.length - a.from.length)[0];
+  return r ? r.to + at.slice(r.from.length) : at;
+}, path);
+/** Record a move of this ledger: `move` = {from: the ledger file it was, hash: its bytes there and here, roots: [{from, to}]}. */
+function recordMove(state, move, ledger, now) {
+  requireThat(move?.from && isAbsolute(move.from) && resolve(move.from) !== ledger && /^[a-f0-9]{64}$/.test(move.hash ?? ''), 'ledger-move-invalid');
+  requireThat(digest(readFileSync(ledger)) === move.hash, 'ledger-move-hash');
+  requireThat(!(state.moves ?? []).some(m => m.hash === move.hash), 'ledger-move-repeated');
+  requireThat(move.roots?.length && move.roots.every(r => isAbsolute(r.from) && isAbsolute(r.to) && resolve(r.from) !== resolve(r.to) && existsSync(r.to)), 'ledger-move-roots');
+  (state.moves ??= []).push({ from: resolve(move.from), to: ledger, hash: move.hash, attempts: state.attempts.length, roots: move.roots.map(r => ({ from: resolve(r.from), to: resolve(r.to) })), at: new Date(now).toISOString() });
+}
 function verifyRecords(state) {
-  for (const attempt of state.attempts) {
-    requireThat(digest(readFileSync(attempt.report)) === attempt.reportHash, 'attempt-record-changed');
-    const report = json(attempt.report);
-    for (const e of report.evidence) requireThat(digest(readFileSync(e.file)) === e.hash, 'evidence-changed');
+  for (const [i, attempt] of state.attempts.entries()) {
+    requireThat(digest(readFileSync(moved(state, attempt.report, i))) === attempt.reportHash, 'attempt-record-changed');
+    const report = json(moved(state, attempt.report, i));
+    for (const e of report.evidence) requireThat(digest(readFileSync(moved(state, e.file, i))) === e.hash, 'evidence-changed');
   }
 }
 export async function stopOwnedChild(child, { processGroup = false } = {}) {
@@ -116,12 +132,13 @@ async function openBrowser(o, paths, base) {
   requireThat(o.browserExecutable && within(resolve(o.browserCache), resolve(o.browserExecutable)) && existsSync(o.browserExecutable), 'explicit-browser-executable-required');
   // Resolve only the explicitly selected checkout dependency; never inspect default package/browser stores.
   process.env.PLAYWRIGHT_BROWSERS_PATH = resolve(o.browserCache);
+  const launch = launchArgs({ gpu: o.gpu ?? 'metal' });
   const pw = createRequire(join(o.playwrightRoot ?? o.sourceRoot, 'mars/viewer/package.json'))('@playwright/test');
   const context = await pw.chromium.launchPersistentContext(paths.profile, { executablePath: o.browserExecutable,
     // The owner controller must finish evidence/ledger/world cleanup; Playwright's default SIGINT handler exits early.
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
     timeout: o.phaseTimeoutMs ?? 30000,
-    headless: o.headless ?? true, args: launchArgs({ gpu: o.gpu ?? 'metal' }).args,
+    headless: o.headless ?? true, args: launch.args,
     viewport: o.viewport ?? { width: 1920, height: 1080 }, deviceScaleFactor: 1,
     ...(o.world.kind === 'native-page' ? {} : { recordVideo: { dir: paths.video, size: o.viewport ?? { width: 1920, height: 1080 } } }),
     env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: resolve(o.browserCache) } });
@@ -131,9 +148,16 @@ async function openBrowser(o, paths, base) {
   o.onOpened?.(owned);
   owned.page = context.pages()[0] ?? await context.newPage();
   if (o.world.kind !== 'native-page') return owned;
+  // What the browser draws with: the launch path and the WebGL renderer it reports (a card, or software).
+  const gl = await owned.page.evaluate(() => {
+    const canvas = document.createElement('canvas'), g = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    if (!g) return { vendor: null, renderer: null };
+    const info = g.getExtension('WEBGL_debug_renderer_info');
+    return { vendor: g.getParameter(info ? info.UNMASKED_VENDOR_WEBGL : g.VENDOR), renderer: g.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : g.RENDERER) };
+  });
   const capture = await prepareCaptureViewport(owned.page, { size: o.viewport ?? { width: 1920, height: 1080 }, directory: join(paths.dir, 'capture'), signal: o.signal });
   await owned.page.screencast.start({ path: join(paths.video, 'native-page.webm'), size: o.viewport ?? { width: 1920, height: 1080 } }); recording = true;
-  owned.provenance = { executableHash: digest(readFileSync(o.browserExecutable)), browser: context.browser()?.version() ?? null, playwright: createRequire(join(o.playwrightRoot ?? o.sourceRoot, 'mars/viewer/package.json'))('@playwright/test/package.json').version, viewport: o.viewport, capture };
+  owned.provenance = { executableHash: digest(readFileSync(o.browserExecutable)), browser: context.browser()?.version() ?? null, playwright: createRequire(join(o.playwrightRoot ?? o.sourceRoot, 'mars/viewer/package.json'))('@playwright/test/package.json').version, viewport: o.viewport, capture, gl: { backend: launch.gpu, ...gl } };
   return owned;
 }
 
@@ -211,7 +235,8 @@ async function run(o, d) {
     requireThat(state.owner === o.owner, 'owner-mismatch');
     requireThat(Number.isSafeInteger(state.historicalCaptures) && state.historicalCaptures >= 0, 'historical-count-invalid');
     if (!d.test && state.historicalCaptures) requireThat(state.historicalEvidence.length, 'historical-evidence-required');
-    for (const e of state.historicalEvidence) requireThat(digest(readFileSync(e.file)) === e.hash, 'historical-evidence-changed');
+    if (o.ledgerMove) recordMove(state, o.ledgerMove, ledger, d.now());
+    for (const e of state.historicalEvidence) requireThat(digest(readFileSync(moved(state, e.file, -1))) === e.hash, 'historical-evidence-changed');
     verifyRecords(state);
     let cycle = state.cycles.at(-1);
     requireThat(!cycle?.inFlight, 'unfinished-attempt');
@@ -220,7 +245,8 @@ async function run(o, d) {
       changed(o.cycle.fix, current, d.changed);
       if (cycle) {
         const recorded = { product: Object.values(cycle.armSources), tool: [cycle.toolSource], driver: [cycle.driverSource] };
-        const direct = Object.values(recorded).flat().filter(Boolean).some(s => s.root === resolve(o.cycle.fix.root) && s.head === o.cycle.fix.from);
+        const written = state.attempts.findLastIndex(a => a.cycle === cycle.id);   // a cycle's sources are its last attempt's
+        const direct = Object.values(recorded).flat().filter(Boolean).some(s => moved(state, s.root, written) === resolve(o.cycle.fix.root) && s.head === o.cycle.fix.from);
         const relocated = continuation?.relocations.some(r => {
           const kind = r.kind ?? 'product';
           return recorded[kind]?.some(s => s && sameSource({ [kind]: s }, { [kind]: r.from }))
@@ -411,6 +437,15 @@ async function run(o, d) {
             const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', at], { encoding: 'utf8', timeout: 5000 }));
             requireThat(Number.isFinite(seconds) && seconds > 0 && seconds <= journeyCap(o) / 1000, 'video-duration-out-of-bounds');
             (report.videoDurations ??= []).push({ file: at, seconds });
+            if (o.world.kind === 'native-page') {
+              // A film drawn too slowly cannot show motion: under ENOUGH pictures a second while the picture moves, it fails.
+              const { times, ...pictures } = await distinctPictures(at);
+              (report.distinctPictures ??= []).push({ file: at, ...pictures });
+              if (!pictures.enough && report.status === 'PASS') {
+                report.status = 'FAIL'; report.assertion = 'proof.distinct-pictures-below-' + ENOUGH_PICTURES;
+                report.error = `proof.distinct-pictures-below-${ENOUGH_PICTURES}: ${pictures.movingPerSecond} a second over the ${pictures.movingSeconds} seconds in which the picture moved`;
+              }
+            }
           }
         }
         if (!d.test && report.browserStarted) requireThat(report.teardown.browserClosed && readdirSync(paths.video).some(f => f.endsWith('.webm')), 'finalized-video-required');

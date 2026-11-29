@@ -66,6 +66,13 @@
 //!     does, to where it started, which every carrier could reach; there its carry goes on, or breaks off when its
 //!     carriers have gone (`crate::engine`).
 //!
+//! - **What a bay's empty slots wait on** (#5374, [`sim::structure::F_WAITS`]): written in the same part as each change
+//!   to its slots, a take, an unseat, a raise into or a lowering out of a slot, a seating ([`Assembly::waits_written`];
+//!   `crate::engine` adds it to a lone holder's lay-down and a retiring holder's set-down), its value computed again
+//!   at that part's commit from the world as it is then ([`waits_at_commit`]), so a part for the same bay committed
+//!   meanwhile never leaves it stale; and at the start for every bay whose field is absent or differs
+//!   ([`Assembly::start_waits`]), each bay's entry a part of its own. A creator's edit does not write it.
+//!
 //! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint, more than one bay.
 
 use std::collections::BTreeMap;
@@ -171,6 +178,8 @@ impl Ready {
                 Body::Transfer(TransferRec::Arrive { transfer, .. }) => kept.contains(transfer),
                 Body::Changes(cs) => cs.iter().all(|c| match &c.change {
                     Change::Link { ends, .. } => !ends.contains(&crew),
+                    // A bay's waits (#5374) change nothing walkers go round.
+                    Change::Set { field, .. } => *field != sim::structure::F_WAITS,
                     _ => true,
                 }),
                 _ => true,
@@ -227,6 +236,18 @@ pub struct Assembly {
     /// Crews' nodes going back to where their set-in started: the setting, when each gets there, and where and when
     /// its way back began.
     returning: BTreeMap<Id, (Setting, Micros, (Vec3, Quat), Micros)>,
+    /// Whether the start's pass over the bays' waits ran ([`Assembly::start_waits`]).
+    waits_started: bool,
+}
+
+/// What slot `slot` of `node` holds on `tree`, if anything (#5373).
+pub fn in_slot(tree: &Tree, node: Id, slot: u64) -> Option<Id> {
+    let h = tree.handle(node)?;
+    tree.children(h)?
+        .iter()
+        .filter_map(|c| tree.node(*c))
+        .find(|n| n.slot() == Some(slot))
+        .map(|n| n.id())
 }
 
 fn kind_of(tree: &Tree, id: Id) -> R<Name> {
@@ -587,6 +608,137 @@ impl Crew<'_> {
     }
 }
 
+impl Crew<'_> {
+    /// [`out_of_reach`] for the crew's carriers ([`Crew::carriers`]), the load held at `held` with the crew's node at
+    /// `node`, its refusal in E103 D3's words (E202, #5424): the carrier by its role, its grip by its point name, how far
+    /// it stands from its hold, and `; next: stand at (x, z) mm` on the ground's plan: an end carrier at its place
+    /// beyond its grip ([`Load::places`]; for a load that stands, [`sim::activity::carry::REACH`] beyond its edge on the
+    /// carriers' line), a side beside its grip, [`sim::activity::carry::SIDE_REACH`] off the load's side it stands on.
+    /// The carrier named is the one farthest from its place when one stands more than [`PLACED`] off it (the crew's
+    /// hold is between its front and its back, so one end too far off takes the other's hold out of its reach as
+    /// well), else the first out of reach. One out of reach only above its standing reach is refused as
+    /// [`out_of_reach`] says, with no place: walking does not reach it. The load's middle on the plan at `middle`, its
+    /// long axis there `axis` (none when it stands).
+    pub fn reach(
+        &self,
+        held: (Vec3, Quat),
+        node: (Vec3, Quat),
+        middle: [i64; 2],
+        axis: Option<[i64; 2]>,
+    ) -> R<()> {
+        use sim::activity::carry::{REACH, SIDE_REACH};
+        let carriers = self.carriers(held)?;
+        let Err(r) = out_of_reach(&carriers, node) else {
+            return Ok(());
+        };
+        let (f, k) = (self.front.feet, self.back.feet);
+        let line = [f.x - k.x, f.z - k.z];
+        let dot = |a: [i64; 2], b: [i64; 2]| {
+            i128::from(a[0]) * i128::from(b[0]) + i128::from(a[1]) * i128::from(b[1])
+        };
+        // The load as the carry will hold it: turned round when the front stands at its own − end, as the lift has it.
+        let (load, a) = match axis {
+            Some(v) if dot(v, line) < 0 => (self.load.reversed()?, [-v[0], -v[1]]),
+            Some(v) => (*self.load, v),
+            None => (*self.load, line),
+        };
+        let holds = grips::assign(
+            self.grips,
+            self.load,
+            held,
+            self.front.body,
+            self.back.body,
+            &self
+                .sides
+                .iter()
+                .map(|s| (s.body, Carry::place_of(f, k, s.feet)))
+                .collect::<Vec<_>>(),
+        )?;
+        let end = |front: bool| -> R<i64> {
+            Ok(match axis {
+                Some(_) => load.places()[usize::from(front)],
+                None => {
+                    let e = load.held_at(held.0, held.1)?.held_half()?.x + REACH;
+                    if front { e } else { -e }
+                }
+            })
+        };
+        let plan = |p: [i64; 2], q: [i64; 2]| {
+            (i128::from(p[0] - q[0]).pow(2) + i128::from(p[1] - q[1]).pow(2)).isqrt()
+        };
+        // Each carrier with its role, its grip's name and its place.
+        let mut placed = Vec::new();
+        for c in &carriers {
+            let name = holds
+                .iter()
+                .find(|h| h.body == c.body)
+                .map_or("its grip".to_owned(), |h| h.grip.clone());
+            let (role, place) = if c.body == self.front.body {
+                ("the front".to_owned(), [end(true)?, 0])
+            } else if c.body == self.back.body {
+                ("the back".to_owned(), [end(false)?, 0])
+            } else {
+                // Its grip between the ends, by its own order (the kind's grips: its ends first and last).
+                let k = self.grips[1..]
+                    .iter()
+                    .position(|g| g.name == name)
+                    .unwrap_or(0);
+                let along = load.inner_own().get(k).copied().unwrap_or(0);
+                let d = [c.feet.x - middle[0], c.feet.z - middle[1]];
+                let plus =
+                    i128::from(a[0]) * i128::from(d[1]) - i128::from(a[1]) * i128::from(d[0]) > 0;
+                let off = load.half_width + SIDE_REACH;
+                (
+                    format!("the side carrier {}", show(c.body)),
+                    [along, if plus { off } else { -off }],
+                )
+            };
+            let to = Load::stand_at(middle, a, place);
+            placed.push((c, role, name, to, plan([c.feet.x, c.feet.z], to)));
+        }
+        let farthest = placed
+            .iter()
+            .max_by_key(|p| p.4)
+            .filter(|p| p.4 > i128::from(PLACED));
+        let first = placed.iter().find(|p| out_of_reach(&[*p.0], node).is_err());
+        let Some((c, role, name, to, _)) = farthest.or(first) else {
+            return Err(r);
+        };
+        // Where it holds the load, on the plan, with the crew's node at `node`.
+        let g = node
+            .1
+            .rotate(c.grip)
+            .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
+        let grip = [node.0.x + g.x, node.0.z + g.z];
+        let off = plan([c.feet.x, c.feet.z], grip);
+        if off <= i128::from(GRIP_REACH) && farthest.is_none() {
+            // Out of reach above it, not on the plan: no place on the ground reaches it.
+            return Err(r);
+        }
+        let between = if role.starts_with("the side") {
+            ", the nearest free grip between its ends,"
+        } else {
+            ""
+        };
+        Err(refusal(
+            r.name,
+            format!(
+                "{role} stands {} mm from {name}{between} at ({}, {}) mm; at most {} mm; next: stand at ({}, {}) mm",
+                off / 1000,
+                grip[0] / 1000,
+                grip[1] / 1000,
+                GRIP_REACH / 1000,
+                to[0] / 1000,
+                to[1] / 1000
+            ),
+        ))
+    }
+}
+
+/// How far a carrier may stand off the place a refusal gives it and still count as standing there, µm (E202): a
+/// walk ends within a body's width of where it was sent.
+pub const PLACED: i64 = 150_000;
+
 /// A crew's node on its set-in track or its way back (#5067 item 3, [`Assembly::tracks`]): its crew, where the node is
 /// on its ground (µm), when the track ends, whether it is the way back, and its carriers, held to their reach on it.
 #[derive(Clone, Copy, Debug)]
@@ -721,6 +873,98 @@ pub fn turned_into_slots(
     }
 }
 
+/// The change that sets bay `bay`'s [`sim::structure::F_WAITS`] to what its empty slots wait on as `tree` has it
+/// (#5374), each slot judged with the joins a put makes there by default ([`default_joins`]); None when the field holds
+/// that already or `bay` is no bay.
+pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<replica::effects::Change> {
+    let (set, held) = waits_change(tree, s, bay)?;
+    (!held).then_some(set)
+}
+
+/// The change that sets bay `bay`'s [`sim::structure::F_WAITS`] as `tree` has it, and whether the field holds it
+/// already; None when `bay` is no bay.
+fn waits_change(tree: &Tree, s: &Structure, bay: Id) -> Option<(replica::effects::Change, bool)> {
+    let th = tree.handle(bay)?;
+    let joins = |pk: &str, k: u64| default_joins(tree, s, th, pk, k, &|_| true);
+    let to = Structure::waits_value(&s.waits(tree, bay, &joins)?);
+    let held = tree.node(th)?.fields().get(&sim::structure::F_WAITS) == Some(&to);
+    let set = replica::effects::Change::Set {
+        node: bay,
+        field: sim::structure::F_WAITS,
+        to,
+        by: None,
+    };
+    Some((set, held))
+}
+
+/// The bay an entry sets the [`sim::structure::F_WAITS`] of, when that is all it does.
+fn waits_entry(e: &Effect) -> Option<Id> {
+    use replica::effects::{Body, Change};
+    match &e.body {
+        Body::Changes(cs) => match cs.as_slice() {
+            [c] => match c.change {
+                Change::Set { node, field, .. } if field == sim::structure::F_WAITS => Some(node),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A crew's part (`effects`, [`Ready::effects`]) at its commit on `live` (#5374 review): each bay's
+/// [`sim::structure::F_WAITS`] entry in it computed again from `live` as the rest of the part leaves it, so what the
+/// field says is true at the commit that writes it, whatever other parts for the same bay were committed since this one
+/// was prepared; an entry the field holds already is left out. The rest of the part as it was; the part is refused as a
+/// whole by the write when it would not apply.
+pub fn waits_at_commit(
+    live: &replica::apply::Replica,
+    s: &Structure,
+    effects: Vec<Effect>,
+) -> Vec<Effect> {
+    use replica::encode::{Value, encode};
+    let (waits, mut rest): (Vec<Effect>, Vec<Effect>) =
+        effects.into_iter().partition(|e| waits_entry(e).is_some());
+    if waits.is_empty() {
+        return rest;
+    }
+    for (k, e) in rest.iter_mut().enumerate() {
+        e.envelope.sequence = live.version() + k as u64;
+    }
+    let part = Value::Map(BTreeMap::from([
+        (1, Value::Bytes(live.header().hash().to_bytes())),
+        (2, Value::Array(rest.iter().map(Effect::to_value).collect())),
+    ]));
+    let applied;
+    let after: &Tree = match rest.is_empty() {
+        true => live.tree(),
+        false => {
+            let t = encode(&part)
+                .ok()
+                .and_then(|b| replica::effects::Part::read(&b).ok())
+                .and_then(|p| {
+                    let mut t = live.tree().frozen();
+                    t.apply(live.header(), &p).ok().map(|()| t)
+                });
+            let Some(t) = t else {
+                return rest;
+            };
+            applied = t;
+            &applied
+        }
+    };
+    for mut w in waits {
+        let Some((set, false)) = waits_entry(&w).and_then(|b| waits_change(after, s, b)) else {
+            continue;
+        };
+        if let replica::effects::Body::Changes(cs) = &mut w.body {
+            cs[0].change = set;
+        }
+        rest.push(w);
+    }
+    rest
+}
+
 impl Assembly {
     pub fn new(header: Header, rules: Rules, structure: Structure) -> Assembly {
         Assembly {
@@ -738,6 +982,7 @@ impl Assembly {
             setting: BTreeMap::new(),
             committing: BTreeMap::new(),
             ready: Vec::new(),
+            waits_started: false,
             refused: Vec::new(),
             stopped: Vec::new(),
             moved: Vec::new(),
@@ -753,6 +998,53 @@ impl Assembly {
     /// Whether `kind` is a bay (B18's reading).
     pub fn is_bay(&self, kind: &str) -> bool {
         self.seating.structure.is_bay(kind)
+    }
+
+    /// Whether slot `slot` of `bay` on `tree` takes `load` as a crew's goal (#5373, T3 of #5269): refused
+    /// `goal.not-a-bay` for a node B18 reads as no bay, `slot.unknown` for a slot its kind has not, `slot.occupied`
+    /// naming what the slot holds, and `child-not-admitted` when the slot's kind does not admit the load's, as the
+    /// seating's own commit would refuse it ([`Assembly::put`]); with no `load` known, only a filled slot.
+    pub fn goal_admits(
+        &self,
+        tree: &Tree,
+        rules: &Rules,
+        bay: Id,
+        slot: u64,
+        load: Option<Id>,
+    ) -> R<()> {
+        let bk = kind_of(tree, bay)?;
+        if !self.is_bay(bk.as_str()) {
+            return Err(refusal("goal.not-a-bay", show(bay)));
+        }
+        let list = rules
+            .kinds
+            .get(bk.as_str())
+            .and_then(|k| k.slots.get(&slot))
+            .ok_or_else(|| refusal("slot.unknown", format!("{} has no slot {slot}", show(bay))))?;
+        if let Some(other) = in_slot(tree, bay, slot) {
+            return Err(refusal(
+                "slot.occupied",
+                format!("slot {slot} of {} holds {}", show(bay), show(other)),
+            ));
+        }
+        // A load not known yet (a crew on the open ground before its lift): only a filled slot is refused.
+        let Some(load) = load else {
+            return Ok(());
+        };
+        let lk = kind_of(tree, load)?;
+        let plain = replica::world_model::plain(lk.as_str());
+        let owner = rules.kinds.get(lk.as_str()).map(|k| k.owner.as_str());
+        if list.contains(plain) || (owner == Some("thing") && list.contains("thing")) {
+            return Ok(());
+        }
+        Err(refusal(
+            "child-not-admitted",
+            format!(
+                "slot {slot} of {} does not admit {plain} ({})",
+                show(bay),
+                show(load)
+            ),
+        ))
     }
 
     /// The joined-part rule (B18) the crews' seating is checked by.
@@ -775,7 +1067,20 @@ impl Assembly {
         Ok(())
     }
 
-    fn drain(&mut self, by: (Id, Id), activity: Id, step: Step) {
+    /// The seating's entries as a part waiting for its commit; with them, when `bay` is a bay whose slots it changed
+    /// (#5374), what the bay's empty slots wait on now ([`sim::structure::F_WAITS`]), written on `tree` where it differs.
+    #[allow(clippy::too_many_arguments)]
+    fn drain(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        by: (Id, Id),
+        activity: Id,
+        step: Step,
+        bay: Option<Id>,
+    ) {
+        let waits = self.waits_written(tree, now, bay);
+        self.seating.parts.push(waits);
         let effects: Vec<Effect> = self
             .seating
             .parts
@@ -794,6 +1099,70 @@ impl Assembly {
             step,
             effects,
         });
+    }
+
+    /// What bay `bay`'s empty slots wait on as `tree` has it now ([`sim::structure::F_WAITS`], #5374), written on
+    /// `tree`, its entry returned to go in the same part as the change to the bay's slots (a seating, a take, a frame
+    /// laid down, a retiring holder's set-down), even when the field holds it already: the entry names the bay, and its
+    /// value is computed again at the part's commit ([`waits_at_commit`]), which leaves it out where the field holds it.
+    /// Nothing for a node not a bay; a write refused is said and left out.
+    pub fn waits_written(&self, tree: &mut Tree, now: Micros, bay: Option<Id>) -> Vec<Effect> {
+        let Some((bay, (set, _))) =
+            bay.and_then(|b| Some((b, waits_change(tree, &self.seating.structure, b)?)))
+        else {
+            return Vec::new();
+        };
+        let Some(audience) = tree
+            .handle(bay)
+            .and_then(|h| tree.node(h))
+            .map(|n| n.audience())
+        else {
+            return Vec::new();
+        };
+        let body = replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
+            change: set,
+            rest: replica::effects::Rest::new(),
+        }]);
+        let mut log = sim::slots::hands::Log::new(
+            self.seating.header.clone(),
+            self.seating.rules.clone(),
+            tree.next(),
+        );
+        match log.write(tree, now, vec![(bay, audience, body)]) {
+            Ok(()) => log.parts.into_iter().flatten().collect(),
+            Err(r) => {
+                eprintln!("worldd: {}'s waits are not written: {r}", show(bay));
+                Vec::new()
+            }
+        }
+    }
+
+    /// At the world's start (#5374): every bay whose [`sim::structure::F_WAITS`] is absent or not what its slots wait
+    /// on now, its entry as the world's own: a seeded or imported bay, or one a creator's edit changed before a restart.
+    /// Each is written in a part of its own (`crate::answers`), its value computed again there ([`waits_at_commit`]), so
+    /// a bay the rule refuses as it stands takes nothing else of the tick with it. Once; a restart with nothing changed
+    /// writes nothing.
+    pub fn start_waits(&mut self, tree: &Tree, now: Micros) -> Vec<Effect> {
+        if std::mem::replace(&mut self.waits_started, true) || !self.any() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut todo = vec![tree.root()];
+        while let Some(h) = todo.pop() {
+            let Some(n) = tree.node(h) else { continue };
+            todo.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+            if !self.seating.structure.is_bay(n.kind().as_str()) {
+                continue;
+            }
+            let Some(set) = waits_set(tree, &self.seating.structure, n.id()) else {
+                continue;
+            };
+            match crate::carrier::entry(tree, n.id(), vec![set], now, Cause::World, Actor::World) {
+                Ok(e) => out.push(e),
+                Err(r) => eprintln!("worldd: {}'s waits are not written: {r}", show(n.id())),
+            }
+        }
+        out
     }
 
     /// `part:take` (`unseat` false) or `part:unseat` (true) by crew `activity`, whose carriers stand at `front` and
@@ -817,6 +1186,44 @@ impl Assembly {
         reach: i64,
         crew: Option<&Crew>,
     ) -> R<Taken> {
+        let (taken, held) = self.take_check(
+            tree,
+            acts,
+            activity,
+            part,
+            (front, back),
+            ground,
+            unseat,
+            reach,
+            crew,
+        )?;
+        let was = tree
+            .handle(part)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
+        self.aim(tree, activity, ground)?;
+        self.seating
+            .take(tree, acts, mint, now, activity, part, taken.from, held)?;
+        self.drain(tree, now, by, activity, Step::Taken, was);
+        self.held.insert(activity, part);
+        Ok(taken)
+    }
+
+    /// [`Assembly::take`]'s checks, written nothing (#5412: a crew's `ready` is judged by them): the take as it would
+    /// be written and the part's pose in the crew's slot, or the refusal the take would get.
+    #[allow(clippy::too_many_arguments)]
+    pub fn take_check(
+        &self,
+        tree: &Tree,
+        acts: &Activities,
+        activity: Id,
+        part: Id,
+        (front, back): (Vec3, Vec3),
+        ground: Id,
+        unseat: bool,
+        reach: i64,
+        crew: Option<&Crew>,
+    ) -> R<(Taken, (Vec3, Quat))> {
         if self.held.contains_key(&activity) {
             return Err(refusal("part.held", show(activity)));
         }
@@ -937,31 +1344,27 @@ impl Assembly {
             Some(crew) => crew.carriers((slot, inside))?,
             None => Vec::new(),
         };
+        // E202: refused naming the grip and where to stand for it.
+        if let Some(c) = crew {
+            let axis = c.load.lies_along(at.rot)?;
+            let m = [at.pos.x + off.x, at.pos.z + off.z];
+            c.reach((slot, inside), (frame, turn), m, axis)?;
+        }
         out_of_reach(&carriers, (frame, turn))?;
         // The crew's node is set where the part is, so its change of parent moves nothing (#5067): from there the
         // crew's carry takes it into its carriers' hands on a track (`Carry::take_up`), never in one step.
         let off = turn.rotate(slot).map_err(pose)?;
         let from = Vec3::new(at.pos.x - off.x, at.pos.y - off.y, at.pos.z - off.z);
-        self.aim(tree, activity, ground)?;
-        self.seating.take(
-            tree,
-            acts,
-            mint,
-            now,
-            activity,
-            part,
-            (from, turn),
+        Ok((
+            Taken {
+                from: (from, turn),
+                to: (frame, turn),
+                lay: (at.pos, at.rot),
+                carriers,
+                rested,
+            },
             (slot, inside),
-        )?;
-        self.drain(by, activity, Step::Taken);
-        self.held.insert(activity, part);
-        Ok(Taken {
-            from: (from, turn),
-            to: (frame, turn),
-            lay: (at.pos, at.rot),
-            carriers,
-            rested,
-        })
+        ))
     }
 
     /// The take of `part:raise` and `part:lower` (#5067): `part`, lying or standing on `ground`, into crew `activity`'s
@@ -1019,6 +1422,7 @@ impl Assembly {
             return Err(refusal("part.held-by-another", show(other)));
         }
         let at = xform_to(tree, ph, gh).map_err(|e| refusal("part-pose", e))?;
+        let was = tree.node(ph).and_then(|n| n.parent());
         self.aim(tree, activity, ground)?;
         self.seating.take(
             tree,
@@ -1030,7 +1434,7 @@ impl Assembly {
             (at.pos, at.rot),
             (Vec3::ZERO, Quat::IDENTITY),
         )?;
-        self.drain(by, activity, Step::Taken);
+        self.drain(tree, now, by, activity, Step::Taken, was);
         self.held.insert(activity, part);
         Ok((at.pos, at.rot))
     }
@@ -1086,7 +1490,7 @@ impl Assembly {
             self.seating.parts.clear();
             return Err(r);
         }
-        self.drain(by, activity, Step::Seated);
+        self.drain(tree, now, by, activity, Step::Seated, None);
         Ok(())
     }
 
@@ -1151,7 +1555,7 @@ impl Assembly {
             self.seating.parts.clear();
             return Err(r);
         }
-        self.drain(by, activity, Step::Seated);
+        self.drain(tree, now, by, activity, Step::Seated, Some(bay));
         Ok(())
     }
 
@@ -1442,6 +1846,16 @@ impl Assembly {
         }
     }
 
+    /// Where crew `activity`'s part is being set in, while it is on its set-in track or waits for its commit (#5373):
+    /// the node and the slot its put named.
+    pub fn setting_to(&self, activity: Id) -> Option<(Id, Option<u64>)> {
+        let s = self
+            .setting
+            .get(&activity)
+            .or_else(|| self.committing.get(&activity))?;
+        Some((s.target.to.node, s.target.to.slot))
+    }
+
     /// Whether a crew is setting a part in.
     pub fn setting_in(&self) -> bool {
         !self.setting.is_empty() || !self.returning.is_empty()
@@ -1499,7 +1913,14 @@ impl Assembly {
             });
             match done {
                 Ok(()) => {
-                    self.drain(s.by, activity, Step::Seated);
+                    self.drain(
+                        tree,
+                        s.due,
+                        s.by,
+                        activity,
+                        Step::Seated,
+                        Some(s.target.to.node),
+                    );
                     self.committing.insert(activity, s);
                 }
                 Err(r) => {
@@ -1713,6 +2134,57 @@ mod tests {
         assert!(r.detail.contains(&show(id(1))), "{}", r.detail);
         assert!(
             r.detail.contains("2162 mm") || r.detail.contains("2161 mm"),
+            "{}",
+            r.detail
+        );
+    }
+
+    /// E202 (#5424): a 12 ft frame lying along x is taken with its front at its place and its back 1 m beyond its own:
+    /// the back, the one off its place, is named, with its grip and where to stand, though the front's hold is out of
+    /// its reach too (the crew holds the frame between them); from there the take is admitted.
+    #[test]
+    fn e202_the_carrier_off_its_place_is_named_with_where_to_stand() {
+        use replica::rules::json;
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_upright_12ft.json");
+        let e = json::parse(&std::fs::read_to_string(p).expect("the entry")).expect("json");
+        let (load, grips) = (
+            Load::of(&e).expect("a load"),
+            grips::grips_of(&e).expect("grips"),
+        );
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let stood = |n, x: i64| Stood {
+            body: id(n),
+            feet: Vec3::new(x, 0, 0),
+            reach: 2_060_000,
+        };
+        let [back, front] = load.places();
+        // Its middle at the origin, lying along +x; the take holds it with its middle at the crew's node, between them.
+        let take = |f: i64, b: i64| {
+            let crew = Crew {
+                grips: &grips,
+                load: &load,
+                front: stood(1, f),
+                back: stood(2, b),
+                sides: &[],
+            };
+            let m = load.turn.rotate(load.middle).expect("its middle");
+            let held = (Vec3::new(-m.x, 0, -m.z), load.turn);
+            crew.reach(
+                held,
+                (Vec3::new((f + b) / 2, HEIGHT, 0), Quat::IDENTITY),
+                [0, 0],
+                Some([1, 0]),
+            )
+        };
+        assert_eq!(take(front, back), Ok(()));
+        let r = take(front, back - 1_000_000).expect_err("the back 1 m off");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert!(r.detail.starts_with("the back stands "), "{}", r.detail);
+        assert!(r.detail.contains("grip_low"), "{}", r.detail);
+        assert!(
+            r.detail
+                .ends_with(&format!("next: stand at ({}, 0) mm", back / 1000)),
             "{}",
             r.detail
         );
