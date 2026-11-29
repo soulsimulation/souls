@@ -4560,7 +4560,7 @@ impl Engine {
                 show(a)
             )));
         }
-        if !self.carries.get(&a).is_some_and(|c| !c.lowering()) {
+        if self.carries.get(&a).is_none_or(Carry::lowering) {
             return Some(bound(
                 "its part is on its way into or out of its carriers' hands: wait until it is held or down".into(),
             ));
