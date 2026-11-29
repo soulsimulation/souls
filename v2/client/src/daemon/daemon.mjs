@@ -2900,11 +2900,18 @@ async function carry(req) {
   const walked = intents.find((i) => /:walk$/.test(i.verb));
   // #5375: the load a crew was opened for (`carry open`), for its opener's take once every hand is in.
   if (req.kind === 'part' && req.do === 'put' && state.opened?.[req.crew] !== undefined) { delete state.opened[req.crew]; save(); }
-  if (req.do === 'goal') { state.opened = Object.fromEntries([...Object.entries(state.opened ?? {}), [req.crew, req.load ?? null]].slice(-8)); save(); }
+  if (req.do === 'goal') {
+    state.opened = Object.fromEntries([...Object.entries(state.opened ?? {}), [req.crew, req.load ?? null]].slice(-8));
+    // #5377: the goal this Soul named, kept here too: the world's crew has none after a set-down on the way, and the
+    // take that follows still says where its load goes.
+    state.goals = Object.fromEntries([...Object.entries(state.goals ?? {}), [req.crew, { bay: req.into, slot: req.slot }]].slice(-8));
+    save();
+  }
   // What to do next, plainly; the command drops it when the step is refused. With the crew's goal (#5373), each step's
   // one command toward it (#5375).
   const g = rows.get(req.crew)?.goal, slotName = g ? Object.keys(kinds[kindOf(g.bay)]?.slots ?? {})[g.slot - 1] : null;
-  const goal = slotName && (req.do !== 'to' || req.where === g.bay) ? { bay: g.bay, slot: slotName } : null;
+  const kept = !g && state.goals?.[req.crew]?.bay && rows.has(state.goals[req.crew].bay) ? state.goals[req.crew] : null;
+  const goal = slotName && (req.do !== 'to' || req.where === g.bay) ? { bay: g.bay, slot: slotName } : kept && (req.do !== 'to' || req.where === kept.bay) ? kept : null;
   const next = nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null, goal });
   return closing({ ok: true, sequence: sent.at(-1).sequence, sent, basis: sequenceOf(basis), ...(req.crew ? { crew: req.crew } : {}), ...(before ? { before } : {}), ...(walked ? { to: walked.params[1].filter((_, k) => k !== 1).map((v) => Math.round(v / 1000) / 1000) } : {}), ...(late > 50 ? { late_ms: late } : {}), ...(next ? { next } : {}), ...(intents.bay ? { bay: intents.bay } : {}), ...(intents.then ? { then: intents.then, via: intents.via, ...(intents.clear ? { clear: intents.clear } : {}) } : {}) }, null, { now: true });
 }
