@@ -2095,6 +2095,18 @@ impl Bodies {
                 )
                 .pop()
                 .map_or_else(|| Err(refusal("place-unknown", thing)), |(_, r)| r);
+            // P4e: a body moving across the sit's way holds it in place; it is asked again the next tick.
+            if r.as_ref()
+                .is_err_and(|e| e.name == sim::slots::WAY_CROSSING)
+            {
+                self.waiting.push(Waiting {
+                    id,
+                    body,
+                    place: Some(thing),
+                    stance: Some(stance),
+                });
+                continue;
+            }
             out.push((id, self.started(id, body, r)));
         }
         out

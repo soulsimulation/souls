@@ -1183,13 +1183,24 @@ impl Slots {
                 ),
             );
         }
-        // A sit whose way is taken is refused (P4e R1): a body standing on the seat's floor within LANDING_ROOM of the
-        // line from where this one stands to its place in the seat. Nothing is reserved and no move starts.
-        if let Some(by) = way_taken(c, at, spot, r.body) {
-            return refuse(
-                "seat-way-taken",
-                format!("{}: {} stands in the way", show(r.thing), show(by)),
-            );
+        // A sit whose way is taken is refused (P4e R1): a body standing still on the seat's floor within LANDING_ROOM
+        // of the line from where this one stands to its place in the seat. One moving across that line (a walk, a
+        // glide or a carry in progress) makes it wait: refused `seat-way-crossing`, which the caller holds and asks
+        // again the next tick (main's decision, 28 Nov). Nothing is reserved and no move starts.
+        match way_taken(c, at, spot, r.body) {
+            Some((by, false)) => {
+                return refuse(
+                    "seat-way-taken",
+                    format!("{}: {} stands in the way", show(r.thing), show(by)),
+                );
+            }
+            Some((by, true)) => {
+                return refuse(
+                    WAY_CROSSING,
+                    format!("{}: {} crosses the way", show(r.thing), show(by)),
+                );
+            }
+            None => {}
         }
         let instance = moves.start(c, due, mint, geo, r.body, r.mv, r.thing, now)?;
         // A sit begins facing the way the seat faces (P4d D3): the world turns it at once, the page eases it.
@@ -1886,11 +1897,16 @@ fn lit(s: &'static str) -> Name {
     Name::new(s).unwrap_or_else(|| unreachable!("a literal name"))
 }
 
-/// The body that stands in the way of `body`'s sit into place `spot` of seat `at` (P4e R1): of the other bodies
-/// standing on the seat's floor's frame (not one in a slot), those whose centre is within
-/// [`crate::controller::LANDING_ROOM`] of the segment, x and z, from where `body` stands to its place in the seat, the
-/// lowest id. None when `body` does not stand on that floor's frame.
-fn way_taken(c: &Controller, at: &PlaceAt, spot: u32, body: Id) -> Option<Id> {
+/// A sit's refusal while a body moving across its way (a walk, a glide or a carry in progress) is in it (P4e R1, main's
+/// decision of 28 Nov): the caller holds the sit and asks again the next tick, so it waits in place; never answered.
+pub const WAY_CROSSING: &str = "seat-way-crossing";
+
+/// The body in the way of `body`'s sit into place `spot` of seat `at` (P4e R1): of the other bodies on the seat's
+/// floor's frame (not one in a slot), those whose centre is within [`crate::controller::LANDING_ROOM`] of the segment,
+/// x and z, from where `body` stands to its place in the seat. The lowest id standing still, with `false`; else, when
+/// every one is moving (carried, or with a velocity: a walk in progress), the lowest id, with `true`. None when `body`
+/// does not stand on that floor's frame.
+fn way_taken(c: &Controller, at: &PlaceAt, spot: u32, body: Id) -> Option<(Id, bool)> {
     let floor = Frame {
         node: at.floor,
         slot: None,
@@ -1917,7 +1933,7 @@ fn way_taken(c: &Controller, at: &PlaceAt, spot: u32, body: Id) -> Option<Id> {
             let q = c.body(o)?.pose;
             (q.frame == floor).then_some((o, q.position))
         })
-        .find(|(_, q)| {
+        .filter(|(_, q)| {
             // The distance², x and z, from `q` to the segment a–b: to its nearest point, clamped to the ends.
             let (wx, wz) = (i128::from(q.x - a[0]), i128::from(q.z - a[1]));
             let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
@@ -1928,7 +1944,11 @@ fn way_taken(c: &Controller, at: &PlaceAt, spot: u32, body: Id) -> Option<Id> {
             };
             ex * ex + ez * ez < room * room
         })
-        .map(|(o, _)| o)
+        .map(|(o, _)| {
+            let moving = c.carried(o) || c.input(o).is_some_and(|i| i.velocity != Vec3::ZERO);
+            (o, moving)
+        })
+        .min_by_key(|&(o, moving)| (moving, o))
 }
 
 /// The nearest point to `from` (µm, x and z) on `floor` at least `apart` µm from every point of `taken`, searched on

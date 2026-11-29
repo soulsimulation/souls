@@ -95,7 +95,9 @@ fn world(place: Place) -> World {
 }
 
 /// A chair of `place` with its slot at `point` on a floor from z `front` mm to 5 m (the floor's walkable piece, as
-/// clearance cut it), with two bodies at z `at` µm, 100 mm either side of the chair's line.
+/// clearance cut it), with the first body at z `at` µm, 100 mm west of the chair's line, and the second out of the
+/// first's way to the seat (P4e R1): 300 mm east of the chair and 200 mm behind its slot, within a sit's reach of it,
+/// or, where the floor does not reach behind the chair, 1.2 m east at z `at`.
 fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
     let floor = fixture(1);
     let corners = vec![
@@ -117,15 +119,21 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
     let chair = mint.mint().expect("id");
     let mut c = Controller::new();
     let mut bodies = Vec::new();
-    // Two bodies by the chair's stand point (300 mm in front of it), 100 mm either side.
-    for x in [-100_000, 100_000] {
+    // The first body by the chair's stand point, 100 mm west of its line; the second out of its way.
+    let behind = point.z - 200_000;
+    let second = if behind >= i64::from(front) * 1000 + 300_000 {
+        Vec3::new(300_000, 0, behind)
+    } else {
+        Vec3::new(1_200_000, 0, at)
+    };
+    for p in [Vec3::new(-100_000, 0, at), second] {
         let id = mint.mint().expect("id");
         let frame = Frame {
             node: floor,
             slot: None,
         };
         let placed = surface
-            .place(id, frame, Vec3::new(x, 0, at), Quat::IDENTITY)
+            .place(id, frame, p, Quat::IDENTITY)
             .expect("placed");
         c.add(family(), placed).expect("added");
         bodies.push(id);

@@ -655,6 +655,9 @@ pub struct Forms {
     /// Runs whose rise ended while the world still carries their body out of the seat (E11d, a climb out): each is
     /// woken by how its move ended once the body stands on the floor ([`Forms::tick`]).
     landing: BTreeMap<RunId, Name>,
+    /// Runs whose sit a body moving across its way holds (P4e, `seat-way-crossing`): node, slot, lie and stand, asked
+    /// again each tick ([`Forms::tick`]) until it starts or is refused.
+    seat_way: BTreeMap<RunId, (Id, u64, bool, bool)>,
     /// The slots each kind declares, by the kind's full name: a slot argument on another thing names one of these
     /// (E14, [`other_slots`]).
     slots_of: BTreeMap<String, BTreeSet<u64>>,
@@ -2177,6 +2180,9 @@ impl Forms {
                             self.out.push(seat_move(run, fr, body, r, now));
                         }
                     }
+                    Some(Err(r)) if r.name == crate::slots::WAY_CROSSING => {
+                        self.seat_way.insert(run, (node, slot, lie, stand));
+                    }
                     Some(Err(r)) => self.refused(w, run, r, now),
                     None => self.wake(w, run, Woke::Moved(name("place-unknown")), now),
                 }
@@ -2414,6 +2420,7 @@ impl Forms {
     ) {
         self.planning.remove(&run);
         self.landing.remove(&run);
+        self.seat_way.remove(&run);
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
         };
@@ -2552,6 +2559,17 @@ impl Forms {
                 && self.runs.contains_key(&run)
             {
                 self.wake(w, run, Woke::Moved(how), now);
+            }
+        }
+        for (run, (node, slot, lie, stand)) in std::mem::take(&mut self.seat_way) {
+            if self.runs.contains_key(&run) {
+                let sit = Next::Sit {
+                    node,
+                    slot,
+                    lie,
+                    stand,
+                };
+                self.handle(w, run, sit, now);
             }
         }
         // A run whose walk is running (an entry in the walks) and lost its claim on the legs (its Soul's own walk took
