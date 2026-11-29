@@ -176,7 +176,7 @@ fn three_born_walk(facts: &str, (ex, ez): (f64, f64), d: f64, tag: &str) -> Vec<
 fn the_first_soul_born_on_the_empty_template_walks() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = format!("{root}/worlds/templates/empty/facts.json");
-    let failed = three_born_walk(&facts, (0.0, 0.0), 6.0, "empty");
+    let failed = three_born_walk(&facts, (0.0, 0.0), 4.0, "empty");
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
@@ -186,7 +186,7 @@ fn the_first_soul_born_in_eden_walks() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = std::env::var("EDEN_FACTS")
         .unwrap_or_else(|_| format!("{root}/.local/import-eden/eden-2026.facts.json"));
-    let failed = three_born_walk(&facts, (74.0, -1.0), 6.0, "eden");
+    let failed = three_born_walk(&facts, (74.0, -1.0), 4.0, "eden");
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
@@ -196,6 +196,6 @@ fn the_first_soul_born_in_the_mars_camp_walks() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = std::env::var("MARS_FACTS")
         .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-two.facts.json"));
-    let failed = three_born_walk(&facts, (-6.0, -30.0), 6.0, "mars");
+    let failed = three_born_walk(&facts, (-6.0, -30.0), 4.0, "mars");
     assert!(failed.is_empty(), "{failed:#?}");
 }
