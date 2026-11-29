@@ -42,6 +42,9 @@ test('browsers path: set value kept; macOS cache only when it exists; /opt/pw-br
   const e1 = {}; assert.equal(browsersPath({ env: e1, platform: 'darwin', exists: () => false, home: '/h' }), null); assert.equal(e1.PLAYWRIGHT_BROWSERS_PATH, undefined);
   const e2 = {}; assert.equal(browsersPath({ env: e2, platform: 'darwin', exists: (p) => p === '/h/Library/Caches/ms-playwright', home: '/h' }), '/h/Library/Caches/ms-playwright');
   const e3 = {}; assert.equal(browsersPath({ env: e3, platform: 'linux', exists: (p) => p === '/opt/pw-browsers', home: '/h' }), '/opt/pw-browsers');
+  const e4 = {}; assert.equal(browsersPath({ env: e4, platform: 'linux', exists: (p) => p === '/h/.cache/ms-playwright', home: '/h' }), '/h/.cache/ms-playwright');
+  assert.equal(e4.PLAYWRIGHT_BROWSERS_PATH, '/h/.cache/ms-playwright');
+  assert.equal(browsersPath({ env: {}, platform: 'darwin', exists: (p) => p === '/h/.cache/ms-playwright', home: '/h' }), null);
 });
 
 test('memory: vm_stat reclaimable pages and /proc/meminfo MemAvailable', () => {

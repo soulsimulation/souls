@@ -39,12 +39,14 @@ export function resolvePlaywright(opts = {}) {
   return null;
 }
 
-/** PLAYWRIGHT_BROWSERS_PATH: keep a set value; else the macOS cache or /opt/pw-browsers when they exist. Returns the value. */
+/** PLAYWRIGHT_BROWSERS_PATH: keep a set value; else the macOS cache, /opt/pw-browsers or (Linux) Playwright's default
+ *  ~/.cache/ms-playwright when they exist. Returns the value. */
 export function browsersPath({ env = process.env, platform = process.platform, exists = existsSync, home = homedir() } = {}) {
   if (env.PLAYWRIGHT_BROWSERS_PATH) return env.PLAYWRIGHT_BROWSERS_PATH;
-  const mac = join(home, 'Library/Caches/ms-playwright');
+  const mac = join(home, 'Library/Caches/ms-playwright'), linux = join(home, '.cache/ms-playwright');
   if (platform === 'darwin' && exists(mac)) return (env.PLAYWRIGHT_BROWSERS_PATH = mac);
   if (exists('/opt/pw-browsers')) return (env.PLAYWRIGHT_BROWSERS_PATH = '/opt/pw-browsers');
+  if (platform === 'linux' && exists(linux)) return (env.PLAYWRIGHT_BROWSERS_PATH = linux);
   return null;
 }
 
