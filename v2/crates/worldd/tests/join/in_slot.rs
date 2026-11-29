@@ -503,8 +503,7 @@ impl Run {
                 _ => Vec::new(),
             })
             .filter_map(|v| read_row(&v))
-            .filter(|(b, _, _)| *b == soul)
-            .last()
+            .rfind(|(b, _, _)| *b == soul)
             .is_some_and(|(_, p, _)| p.support == Support::Slot)
     }
 
