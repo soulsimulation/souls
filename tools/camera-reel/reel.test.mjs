@@ -2,7 +2,7 @@
 //   node --test tools/camera-reel/reel.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alignTakes, findKey, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl } from './reel.mjs';
+import { alignFrames, alignTakes, findKey, pickList, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl } from './reel.mjs';
 import { parseRange } from './sheet.mjs';
 
 test('variants are named query strings; new ones need no code', () => {
@@ -49,4 +49,37 @@ test('takes are cut to start on the same tick, and drift is what is left', () =>
   const slow = { ...b, ticks: b.ticks.map((x) => ({ ...x, at: x.at + (x.at - 5300) * 0.01 })) };
   assert.ok(Math.abs(alignTakes([a, slow], { startEpochMs: 5000, lengthS: 30 }).drift.maxS - 0.15) < 0.02);
   assert.deepEqual(parseRange('12-15'), { from: 12, to: 15 });
+});
+
+test('takes are picked frame by frame by the tick each frame showed; a stall is what is left', () => {
+  // two pages of one world (epoch ms): A draws and is captured every 20 ms and shows the world as it is; B shows each
+  // tick 300 ms late, is captured 7 ms after it draws, and draws nothing for 800 ms from 10 s; with `resumeLate` it
+  // then plays on from where it stopped (800 ms later still), else it jumps back to 300 ms late
+  const page = (late, stall = null, resumeLate = false) => {
+    const rows = [], frames = [];
+    for (let at = 0; at < 40_000; at += 20) {
+      if (stall && at > stall[0] && at < stall[0] + stall[1]) continue;
+      const lag = late + (resumeLate && stall && at >= stall[0] + stall[1] ? stall[1] : 0);
+      rows.push([at, 1000 + (at - lag) / 50]);
+      frames.push({ f: `${at}.jpg`, at: at + (late ? 7 : 0) });
+    }
+    return { rows, frames };
+  };
+  const a = { name: 'a', ...page(0) };
+  const r = alignFrames([a, { name: 'b', ...page(300, [10_000, 800]) }], { startEpochMs: 5000, lengthS: 30 });
+  assert.equal(r.startTick, 1100);
+  assert.equal(r.lengthS, 30);
+  assert.equal(r.takes[0].pick.length, 750);
+  assert.equal(r.takes[0].pick[0], '5000.jpg');
+  assert.equal(r.takes[1].pick[0], '5300.jpg');           // B shows tick 1100 300 ms later
+  assert.ok(Math.abs(r.takes[1].stallS - 0.8) < 0.01, String(r.takes[1].stallS));
+  // away from the stall both show the same world moment to within a capture; during it B holds its last frame
+  assert.ok(r.residual.p95S <= 0.04, JSON.stringify(r.residual));
+  assert.ok(r.residual.maxS > 0.7 && r.residual.maxS < 0.85, JSON.stringify(r.residual));
+  // B resumes 800 ms later than before: frame by frame it still shows each moment; one offset per take is 0.8 s out
+  // for the rest of the scene
+  const late = alignFrames([a, { name: 'b', ...page(300, [10_000, 800], true) }], { startEpochMs: 5000, lengthS: 30 });
+  assert.ok(late.residual.maxS <= 0.04, JSON.stringify(late.residual));
+  assert.ok(late.residualOneOffset.maxS > 0.7, JSON.stringify(late.residualOneOffset));
+  assert.equal(pickList(['a.jpg', 'b.jpg']), "ffconcat version 1.0\nfile 'a.jpg'\nduration 0.040000\nfile 'b.jpg'\nduration 0.040000\nfile 'b.jpg'\n");
 });

@@ -8,12 +8,14 @@
 // --blind        the variants are shuffled and named A, B, C…; which is which is written to a separate key file
 //                (key.json) beside the sheets, never in their names.
 //
-// Default out: <run>/<scene>/sheets/. Writes <variant or letter>.<1fps|10fps-from-to>.png and sheets.json.
+// Default out: <run>/<scene>/sheets/. Writes <variant or letter>.<1fps|10fps-from-to>.png and sheets.json. Each frame
+// carries its label (the variant's name, or its letter when blind) and its scene time: the takes are recorded raw.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomInt } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
+import { renderLabels } from './labels.mjs';
 import { sheetArgs } from './reel.mjs';
 
 /** Fisher–Yates with the system's randomness (this is a blind for a reviewer, not part of a world). */
@@ -30,7 +32,7 @@ export function parseRange(text) {
   return { from: Number(m[1]), to: Number(m[2]) };
 }
 
-export function sheets({ run, scene, dense = null, blind = false, out = null }) {
+export async function sheets({ run, scene, dense = null, blind = false, out = null }) {
   const dir = join(resolve(run), scene), s = JSON.parse(readFileSync(join(dir, 'scene.json'), 'utf8'));
   if (!s.side) throw Error(`${scene} was not filmed in this run (${s.reason ?? s.cutError ?? 'no side-by-side clip'})`);
   out = resolve(out ?? join(dir, 'sheets'));
@@ -41,9 +43,11 @@ export function sheets({ run, scene, dense = null, blind = false, out = null }) 
   const order = blind ? shuffled(s.side.order) : s.side.order;
   const label = (i) => (blind ? String.fromCharCode(65 + i) : order[i]);
   const tag = dense ? `10fps-${range.from}-${range.to}` : '1fps';
+  // the takes are raw: each frame gets its label (the variant, or its letter when blind) and its scene time here
+  const labels = await renderLabels(order.map((_, i) => label(i)), mkdirSync(join(out, '.labels'), { recursive: true }) ?? join(out, '.labels'));
   const made = order.map((name, i) => {
     const file = join(out, `${label(i)}.${tag}.png`);
-    execFileSync('ffmpeg', sheetArgs(join(dir, 'aligned', `${name}.mp4`), file, { fps, from: range.from, to: range.to, cols, cellW: dense ? 192 : 256, frames }), { stdio: ['ignore', 'ignore', 'pipe'] });
+    execFileSync('ffmpeg', sheetArgs(join(dir, 'aligned', `${name}.mp4`), file, { fps, from: range.from, to: range.to, cols, cellW: dense ? 192 : 256, frames, chip: labels.chips[i], glyphs: labels.glyphs }), { stdio: ['ignore', 'ignore', 'pipe'] });
     return { label: label(i), file };
   });
   const meta = { scene, fps, from: range.from, to: range.to, startTick: s.align.startTick, sheets: made.map((m) => m.file.slice(out.length + 1)), blind };
@@ -55,6 +59,6 @@ export function sheets({ run, scene, dense = null, blind = false, out = null }) 
 if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : null; };
   if (!opt('run') || !opt('scene')) { console.error('sheet.mjs --run <run folder> --scene <id> [--dense from-to] [--blind] [--out folder]'); process.exit(2); }
-  const r = sheets({ run: opt('run'), scene: opt('scene'), dense: opt('dense'), blind: a.includes('--blind'), out: opt('out') });
+  const r = await sheets({ run: opt('run'), scene: opt('scene'), dense: opt('dense'), blind: a.includes('--blind'), out: opt('out') });
   console.log(`${r.out}: ${r.sheets.join(', ')}${r.blind ? ' (key in key.*.json)' : ''}`);
 }
