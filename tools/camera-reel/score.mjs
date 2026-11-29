@@ -346,7 +346,10 @@ export function scoreLog(log, scene = null, window = null) {
   const jolts = joltsOf(ds, riderFrame), slow = jut.filter((z) => !jolts.some((j) => j.end >= z.start && j.start <= z.end));
   out.measures.jutting = { value: jolts.length + slow.length, jolts: jolts.length }; out.ranges.jutting = [...slow, ...jolts].sort((a, b) => a.start - b.start);
   const sampledBlocked = frames.some((f) => f.blocked === 0 || f.blocked === 1), passes = [];
-  for (let i = 0; i < frames.length; i++) if (frames[i].blocked === 1 && !cuts.isCut[i]) { const t = frames[i].t; if (passes.length && t - passes.at(-1).end < 1000) passes.at(-1).end = t; else passes.push({ start: t, end: t }); }
+  // `blocked` is the line from the last sampled eye to this one: a cut on any frame since that sample is the camera
+  // being set down, not a pass through what lies between (C12)
+  const cutSince = (i) => { for (let j = i; j >= 0; j--) { if (cuts.isCut[j]) return true; if (j < i && frames[j].blocked !== -1) return false; } return false; };
+  for (let i = 0; i < frames.length; i++) if (frames[i].blocked === 1 && !cutSince(i)) { const t = frames[i].t; if (passes.length && t - passes.at(-1).end < 1000) passes.at(-1).end = t; else passes.push({ start: t, end: t }); }
   out.measures['wall-pass'] = { value: sampledBlocked ? passes.length : NaN }; out.ranges['wall-pass'] = passes;
 
   for (const k of Object.keys(out.ranges)) out.ranges[k] = out.ranges[k].map((r) => ({ start: (r.start - t0) / 1000, end: (r.end - t0) / 1000 }));

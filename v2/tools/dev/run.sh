@@ -25,10 +25,12 @@
 # bodies; default 0). Otherwise no Soul stands in it until one joins: a client pairs against the directory
 # (port + 1) and a test person approves, as client/served/e2e/world.test.mjs does.
 #
-# What it needs: `caddy` and `node` on PATH (CADDY names another caddy). What is missing it builds, as `tools/ci.sh`
-# does: the four programs (`cargo build`, into target/debug), replica's WASM package (target/wasm-load/pkg) and the
-# page (`vite build`, each start, so the page is this checkout's). Prebuilt instead: V2_BIN names the folder holding
-# worldd, gatewayd, directoryd, testworld and assets-check (the gateway's uploads checker); V2_REPLICA_PKG the WASM package; V2_WEB a built page (its `dist`).
+# What it needs: `caddy` and `node` on PATH (CADDY names another caddy). Its programs (release) and replica's WASM
+# package are this engine version's shared build (`engine-build.mjs`: built once per v2/ version on this machine, and
+# only when that version is new); in CI, what is missing it builds, as `tools/ci.sh` does (`cargo build`, into
+# target/debug, and target/wasm-load/pkg). The page is built (`vite build`) each start, so the page is this checkout's.
+# Prebuilt instead: V2_BIN names the folder holding worldd, gatewayd, directoryd, testworld and assets-check (the
+# gateway's uploads checker); V2_REPLICA_PKG the WASM package; V2_WEB a built page (its `dist`).
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
@@ -60,6 +62,11 @@ DIRECTORY=127.0.0.1:$((PORT + 1)) GATEWAY=127.0.0.1:$((PORT + 2)) ORIGIN=127.0.0
 TARGET=${CARGO_TARGET_DIR:-$V2/target}
 BIN=${V2_BIN:-$TARGET/debug}
 PKG=${V2_REPLICA_PKG:-$TARGET/wasm-load/pkg}
+# Outside CI, what V2_BIN and V2_REPLICA_PKG do not name is this engine version's shared build (#5500).
+if [ -z "${CI:-}" ] && [ -z "${V2_BIN:-}" -o -z "${V2_REPLICA_PKG:-}" ]; then
+  SHARED=$(node "$V2/tools/dev/engine-build.mjs" --env) || die "engine-build.mjs failed"
+  BIN=${V2_BIN:-$(sed -n 's/^V2_BIN=//p' <<< "$SHARED")} PKG=${V2_REPLICA_PKG:-$(sed -n 's/^V2_REPLICA_PKG=//p' <<< "$SHARED")}
+fi
 for b in worldd gatewayd directoryd testworld assets-check; do
   [ -x "$BIN/$b" ] && continue
   [ -z "${V2_BIN:-}" ] || die "V2_BIN has no $b"

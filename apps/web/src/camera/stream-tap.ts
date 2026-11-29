@@ -4,6 +4,9 @@
 type StreamMsg = { t: string; s?: unknown; p?: unknown };
 
 export const newCamera = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera') === 'new';
+/** `?camera-log=1` without the new camera (C12): the camera log takes the stream itself, to read riding and rooms
+ *  from the world's tree on the old camera too (log.ts). With the new camera the log reads the new Follow's tree. */
+export const logTakesStream = (): boolean => typeof location !== 'undefined' && !newCamera() && new URLSearchParams(location.search).get('camera-log') === '1';
 
 let waiting: StreamMsg[] = [];
 let sink: ((m: StreamMsg, fresh: boolean) => void) | null = null;
@@ -11,7 +14,7 @@ let fresh = false;
 
 /** Listens to a stream reader beside the page's own listeners (use-v2-souls.ts); returns the reader. */
 export function watchCameraStream<W extends { addEventListener(type: 'message', f: (e: MessageEvent) => void): void }>(reader: W): W {
-  if (!newCamera()) return reader;
+  if (!newCamera() && !logTakesStream()) return reader;
   waiting = []; fresh = true; // a new reader starts from its own snapshot
   reader.addEventListener('message', (e) => {
     const m = e.data as StreamMsg | null;
