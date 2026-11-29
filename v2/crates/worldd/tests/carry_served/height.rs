@@ -109,6 +109,33 @@ fn height_world(d: &Path, stair: bool) -> String {
     f.to_json()
 }
 
+/// The lowest corner of a thing of `entry`'s bounds (x and z about its origin, y from it up) at `pose`, µm.
+fn lowest(entry: &json::Value, pose: &Pose) -> i64 {
+    let b: Vec<i64> = entry
+        .get("geometry")
+        .and_then(|g| g.get("bounds_mm"))
+        .and_then(json::Value::arr)
+        .unwrap()
+        .iter()
+        .map(|v| match v {
+            json::Value::Int(n) => *n as i64 * 1000,
+            _ => panic!("a side"),
+        })
+        .collect();
+    (0..8)
+        .map(|k| {
+            let s = |bit: i64, half: i64| if k & bit == 0 { half } else { -half };
+            let y = if k & 2 == 0 { 0 } else { b[1] };
+            let c = pose
+                .orientation
+                .rotate(Vec3::new(s(1, b[0] / 2), y, s(4, b[2] / 2)))
+                .unwrap();
+            pose.position.y + c.y
+        })
+        .min()
+        .unwrap()
+}
+
 /// The carry `activity`'s node where its lift's track ended (`souls:carry-track` `souls:lifted`, within 20 s).
 fn node_lifted(dir: &Path, activity: Id) -> Pose {
     let end = Instant::now() + Duration::from_secs(20);
@@ -325,10 +352,21 @@ async fn carry_each(stair: bool) {
             hands.len() == 2 * places.len() && hands.iter().all(|y| (y - hands_at).abs() <= 1_000),
             "{what}: each carrier's hands at {hands_at} µm: {hands:?}"
         );
+        let lifted_moves = moves_of(&dir, load).len();
         souls[1]
             .act("carry:set-down", carry, BTreeMap::new())
             .await
             .expect("set down");
+        // Set down from its own height onto the ground: its lowest corner on it.
+        let end = Instant::now() + Duration::from_secs(20);
+        while moves_of(&dir, load).len() == lifted_moves {
+            assert!(Instant::now() < end, "{what}: not set down");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let rest = *moves_of(&dir, load).last().unwrap();
+        let low = lowest(&construction(file), &rest);
+        println!("{what}: set down, its lowest corner {low} µm up");
+        assert!(low.abs() <= 2_000, "{what}: rests on the ground: {low}");
         for k in &crew {
             souls[*k]
                 .act("activity:leave", carry, BTreeMap::new())

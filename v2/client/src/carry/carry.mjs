@@ -117,7 +117,7 @@ export function loadOf(entry) {
   if (!Array.isArray(b) || b.length !== 3 || !b.every(Number.isInteger)) return null;
   const axis = [0, 1, 2].reduce((best, i) => (b[i] > b[best] ? i : best), 0);
   const middle = axis === 1 ? b[1] / 2 : 0;
-  const grips = Object.values(entry.points ?? {}).filter((p) => p?.role === 'grip' && Number.isInteger(p.at_mm?.[axis]))
+  const grips = Object.values(entry.points ?? {}).filter((p) => p?.role === 'grip' && [0, 1, 2].every((k) => Number.isInteger(p.at_mm?.[k])))
     .map((p) => ({ a: (p.at_mm[axis] - middle) * 1000, at: p.at_mm })).sort((x, y) => x.a - y.a);
   const along = grips.map((g) => g.a);
   if (along.length < 2 || along.at(-1) <= along[0]) return null;

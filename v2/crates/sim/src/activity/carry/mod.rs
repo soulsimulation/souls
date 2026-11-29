@@ -389,7 +389,8 @@ impl Load {
     /// standing from its stand), its [`Load::rest`] the half of it that stands upright so turned: set down, it rests on
     /// its lowest side on the floor, not its middle (which would sink a standing frame half its height into the ground).
     /// Its middle is [`Load::above`] its carry's node there. One that stands so held (its long axis more than half
-    /// upright, [`Load::lies_along`]) is carried [`STAND_LIFT`] above its carriers' feet, any other at [`HEIGHT`].
+    /// upright, [`Load::lies_along`]) is carried [`STAND_LIFT`] above its carriers' feet, any other by its grips
+    /// ([`Load::carried_at`]).
     pub fn held_at(&self, position: Vec3, turn: Quat) -> R<Load> {
         let mut l = Load { turn, ..*self };
         l.rest = l.held_half()?.y;
@@ -405,7 +406,10 @@ impl Load {
     /// How high above its carriers' feet its carry's node is, held turned [`Load::turn`] (E210, #5462, E103 D4): its
     /// grips where a standing body holds a load, [`HEIGHT`] minus how far its two end grips are above its middle as it
     /// is held (their mean). Never so low its lowest side is under [`LOW_CLEAR`]; a load whose top would then be above
-    /// [`TOP_CLEAR`] is carried with its node at [`HEIGHT`] (a stair flight, gripped at its foot, 2 m tall).
+    /// [`TOP_CLEAR`] is carried with its node at [`HEIGHT`] (a stair flight, gripped at its foot, 2 m tall). The node is
+    /// the middle only of a load held by its middle: a part taken where its origin is ([`Load::held_at`], a beam whose
+    /// origin is its underside) has its middle, and so its grips, [`Load::above`] higher, as before (E103 D4 measures
+    /// from the node).
     pub fn carried_at(&self) -> R<i64> {
         let g = self.turn.rotate(self.grip_mid).map_err(pose_refusal)?.y;
         let e = self.held_half()?.y;
