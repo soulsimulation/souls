@@ -1,5 +1,6 @@
 import {HELD_ARM_EASE,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { heldProjections, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
+import { applyOpenHand, handGoal, headAxesOf, mouthOf, openHandOf, restOnPalm, setHand, sipWeight, type OpenHand } from './held-hold.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -260,6 +261,9 @@ type View = {
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   heldArmCache?:Map<string,DrawnOrigin>;
+  /** E309: per arm, its open hand (from the bind pose); the mouth and the head's axes in the head bone's frame. */
+  openHands?:Map<Arm,OpenHand|null>;
+  mouth?:{at:THREE.Vector3;forward:THREE.Vector3}|null;
   heldArmContext?:object;
   instrument?:string;
   game?:RecordedGame;
@@ -643,7 +647,7 @@ export class HumanViews {
   private climbs: { id: string; path: [number, number, number][] }[] = [];
 
   private heldPictureFactory?: HeldPictureFactory;
-  private readonly heldPictures = new Map<string, Map<string, {key:string; picture:HeldPicture; hand:'left'|'right'}>>();
+  private readonly heldPictures = new Map<string, Map<string, {key:string; picture:HeldPicture; hand:'left'|'right'; rest?:THREE.Matrix4}>>();
   setHeldPictureFactory(factory: HeldPictureFactory | undefined) { this.clearHeldPictures(); this.heldPictureFactory = factory; }
   private clearHeldPictures(id?: string) { for (const [actor, pictures] of this.heldPictures) if (id === undefined || id === actor) { for (const p of pictures.values()) p.picture.dispose(); this.heldPictures.delete(actor); } }
 
@@ -1795,6 +1799,23 @@ export class HumanViews {
         const entry = v.heldEntries?.entries.find(e => e.id === id), i = v.arms.findIndex((_,i)=>armSide(v,i)===current.hand);
         if (!entry || i < 0) continue;
         const arm = v.arms[i], out = current.hand === 'left' ? -1 : 1;
+        const rest = this.palmRest(v,arm,current);
+        if (rest) {
+          // E309: resting on an open, upturned palm, rigid in the hand; sipped at the mouth by a recorded consume.
+          const target = arm.upper.getWorldPosition(V()).addScaledVector(_fwd,CARRY_HAND[0]).addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
+          if (sitW > 0) {
+            let lap = -Infinity;
+            for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lap=Math.max(lap,p.y);});
+            // the hand's lowest skin is 24 mm under the palm point; it clears the lap by 5 mm (never raise the body)
+            if (Number.isFinite(lap)) target.y = Math.max(target.y, lap + .029);
+          }
+          const weight = (v.heldArmKnown !== undefined ? 1 : carryW) * (v.heldArmKnown === false ? seatOwnerShare : 1);
+          if (weight <= 0) continue;
+          current.picture.object.userData.heldReach = {requested:target.toArray(),reachable:arm.upper.getWorldPosition(V()).distanceTo(target)<=armLen(arm)*.98};
+          targets[i]=target; source='carry';
+          this.restingHold(v,arm,current,entry.id,rest,target,out,weight,h);
+          continue;
+        }
         const target = arm.upper.getWorldPosition(V()).addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
           .addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
         if (sitW > 0) {
@@ -1966,8 +1987,78 @@ export class HumanViews {
     const rotation = v.rig.holder.getWorldQuaternion(new THREE.Quaternion());
     for (const [id, current] of pictures) {
       const entry = v.heldEntries?.entries.find(e => e.id === id), i = v.arms.findIndex((_, i) => armSide(v,i) === current.hand);
-      if (entry && i >= 0) placeHeld(current.picture,entry,palm(v.arms[i],V()),rotation,this.group);
+      if (!entry || i < 0) continue;
+      const rest = this.palmRest(v,v.arms[i],current);
+      if (rest) {
+        // E309: rigid in the hand; it follows the wrist bone exactly
+        // (the matrix itself, so the wrist's own shear is kept and the thing is exactly rigid with it)
+        const o = current.picture.object; this.group.updateWorldMatrix(true,false);
+        o.matrix.copy(this.group.matrixWorld).invert().multiply(v.arms[i].hand.matrixWorld).multiply(rest);
+        o.matrix.decompose(o.position,o.quaternion,o.scale); o.matrixAutoUpdate = false; o.updateMatrixWorld(true);
+      } else placeHeld(current.picture,entry,palm(v.arms[i],V()),rotation,this.group);
     }
+  }
+
+  /** E309: a thing resting on the palm, its pose in the wrist bone's frame (once per arm and picture; the same at any
+   * pose, so seeks and history agree). Null for every other held thing. */
+  private palmRest(v: View, arm: Arm, current: {picture:HeldPicture; rest?:THREE.Matrix4}): THREE.Matrix4 | null {
+    if (!current.picture.restsOnPalm || !current.picture.solid) return null;
+    if (current.rest) return current.rest;
+    const open = this.openHandOf(v,arm); if (!open) return null;
+    const bones = [...arm.fingers, ...arm.thumb], saved = bones.map(b => b.quaternion.clone());
+    applyOpenHand(arm,open);
+    current.rest = restOnPalm(arm,v.rig.holder,current.picture.grip,current.picture.solid);
+    bones.forEach((b,k) => b.quaternion.copy(saved[k])); arm.hand.updateMatrixWorld(true);
+    return current.rest;
+  }
+  private openHandOf(v: View, arm: Arm): OpenHand | null {
+    const hands = v.openHands ??= new Map();
+    if (!hands.has(arm)) hands.set(arm, openHandOf(arm,v.rig.holder));
+    return hands.get(arm) ?? null;
+  }
+
+  /** E309 A4/A5: the holding arm puts its open palm up under the thing at the carry target; a recorded consume of
+   * this thing by this hand with a contact point the thing has brings that point to the mouth, the thing turned to the
+   * head and tilted 20 degrees, near rim down. The head is not moved. Blended from the attained pose by `weight`. */
+  private restingHold(v: View, arm: Arm, current: {picture:HeldPicture; hand:'left'|'right'}, id: string, rest: THREE.Matrix4,
+    carry: THREE.Vector3, out: number, weight: number, h: THREE.Object3D) {
+    const move = v.consumeMove, contact = move?.contact ? current.picture.points?.[move.contact] : undefined;
+    const sip = move && contact && v.shoreTime !== undefined && move.target === id && move.body === v.nativeHands?.body
+      && move.limbs?.includes(current.hand === 'left' ? 'souls:hand-left' : 'souls:hand-right') ? sipWeight(move, v.shoreTime * 1e6) : 0;
+    const carryGoal = handGoal(V().copy(_fwd).addScaledVector(_right,-out*Math.tan(.5)).normalize(), UP);
+    let goal = carryGoal, mouth: THREE.Vector3 | null = null, hF: THREE.Vector3 | null = null;
+    const head = v.spine?.head;
+    if (sip > 0 && head && contact) {
+      if (v.mouth === undefined) { const at = mouthOf(h,head), axes = headAxesOf(h,head); v.mouth = at && axes ? {at,forward:axes.forward} : null; }
+      if (v.mouth) {
+        h.updateMatrixWorld(true);
+        mouth = v.mouth.at.clone().applyMatrix4(head.matrixWorld);
+        hF = v.mouth.forward.clone().transformDirection(head.matrixWorld).setY(0);
+        if (hF.lengthSq() < 1e-8) hF = null; else hF.normalize();
+      }
+      if (mouth && hF) {
+        const hR = V().crossVectors(hF,UP).normalize();
+        const sipGoal = new THREE.Quaternion().setFromAxisAngle(hR,20*Math.PI/180).multiply(new THREE.Quaternion().setFromUnitVectors(_fwd,hF)).multiply(carryGoal);
+        goal = carryGoal.clone().slerp(sipGoal,sip);
+      }
+    }
+    const pole = V().copy(_right).multiplyScalar(out*.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2);
+    if (mouth && hF) pole.lerp(V().copy(_right).multiplyScalar(out*.8).addScaledVector(UP,-.6),sip);
+    const bones = [arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb], attained = bones.map(b => b.quaternion.clone());
+    applyOpenHand(arm,this.openHandOf(v,arm)!);
+    const point = contact ? new THREE.Vector3(...contact) : null, target = V();
+    for (let k = 0; k < 6; k++) {
+      setHand(arm,goal); target.copy(carry);
+      if (mouth && hF && point) {
+        // the palm position that puts the contact point 0.5 mm in front of the mouth along the head's forward
+        const bite = point.clone().applyMatrix4(rest).applyMatrix4(arm.hand.matrixWorld), from = palm(arm,V());
+        target.lerp(mouth.clone().addScaledVector(hF,.0005).sub(bite).add(from),sip);
+      }
+      armTo(arm,target,1,.98,h,pole);
+    }
+    setHand(arm,goal);
+    if (weight < 1) bones.forEach((b,k) => b.quaternion.copy(attained[k].slerp(b.quaternion,weight)));
+    h.updateMatrixWorld(true);
   }
 
   /** Fold immutable observed predecessors in an isolated rig, then affect only the declared arm bones. */

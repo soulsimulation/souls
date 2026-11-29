@@ -30,7 +30,7 @@ test('emitted bytes → verified world loader → SAME registry → real soup2/1
  const {value}=await loaded(),f=appearanceFixture();const kinds=new CreatorKinds();
  kinds.apply([{id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(f.stored)]]}],[]);kinds.appearances(value.rows);
  const entry={id:'native-bowl',kind:KIND,def:f.stored.ref,origin:'e_bowl0001',parent:'native-body',slot:1,pos:[0,0,0]as const,rot:[2**30,0,0,0]as const,fields:{28:2}};
- assert.deepEqual(kinds.held(entry)?.grip,[.12,.06,0]);assert.deepEqual(heldProjections({observedAt:0,entries:[entry]},undefined),[],'appearance does not fabricate default body hand metadata');assert.equal(kinds.held({...entry,kind:KIND.replace(/.$/,'e')}),null);assert.equal(kinds.held({...entry,def:'other@1'}),null);assert.equal(kinds.held({...entry,origin:'e_other001'}),null);
+ assert.deepEqual(kinds.held(entry)?.grip,[0,0,0]);assert.deepEqual(heldProjections({observedAt:0,entries:[entry]},undefined),[],'appearance does not fabricate default body hand metadata');assert.equal(kinds.held({...entry,kind:KIND.replace(/.$/,'e')}),null);assert.equal(kinds.held({...entry,def:'other@1'}),null);assert.equal(kinds.held({...entry,origin:'e_other001'}),null);
  const release=setHeldKinds(kinds);(globalThis as {location?:unknown}).location??=new URL('https://world.example/w/meal/');
  const index=new URL('../gen-mesh/index.ts',import.meta.url).href;
  const hook=registerHooks({load(url,context,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,context);}});
@@ -71,7 +71,7 @@ test('creator and appearance definition lifetimes stay in separate full/plain na
  const authority={id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(f.stored)]]as[string,string][]};
  kinds.apply([authority],[]);kinds.appearances(value.rows);
  const custom=structuredClone(f.entry);custom.points.grip.at_mm=[40,50,60];const creator={id:'creator',kind:'souls:kind',parent:null,defines:KIND,entry:new TextEncoder().encode(JSON.stringify(custom))};
- kinds.apply([creator],[]);assert.deepEqual(kinds.held(entry)?.grip,[.04,.05,.06]);kinds.apply([],['creator']);assert.deepEqual(kinds.held(entry)?.grip,[.12,.06,0],'creator removal restores canonical shape');
+ kinds.apply([creator],[]);assert.deepEqual(kinds.held(entry)?.grip,[.04,.05,.06]);kinds.apply([],['creator']);assert.deepEqual(kinds.held(entry)?.grip,[0,0,0],'creator removal restores canonical shape');
  const model={entities:new Map(),defs:new Map()};assert.equal(kinds.next({model,seq:1},0),null);
  kinds.apply([],['entry:appearance:'+KIND]);assert.equal(kinds.held(entry),null,'appearance removal removes its full key');
  kinds.apply([{id:'plain-bowl',kind:KIND.split('@')[0],parent:'root',pos:[0,0,0],rot:[2**30,0,0,0],slot:null}],[]);assert.equal(kinds.next({model,seq:1},0),null,'appearance plain alias is removed too');

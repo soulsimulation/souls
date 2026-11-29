@@ -181,7 +181,7 @@ for (const changedOwner of [false, true]) test(`serialized adapter keeps actual 
   const kitURL = `data:text/javascript,${encodeURIComponent('export class TakePeople { show(...args) { this.calls.push(args); return "production-return"; } }')}`;
   const { TakePeople } = await import(kitURL), originalShow = TakePeople.prototype.show;
   const world = worldOf(), { holder, anchors } = body(world), root = picture(2), people = new TakePeople();
-  world.scene.add(root); root.position.set(-.12, .74, 0); people.group = new THREE.Group(); world.scene.add(people.group);
+  world.scene.add(root); root.position.set(...entry.points.grip.at_mm.map((n, i) => (i === 1 ? .8 : 0) - n * .001)); people.group = new THREE.Group(); world.scene.add(people.group);
   people.calls = []; people.frame = { tick: 10 }; people.take = { startTick: 100 }; people.bodyObject = () => holder;
   people.palmOf = (_id, side, out) => { assert.equal(side, 'left'); out.set(0, .8, 0); return true; };
   const native = { ...held, fields: { 28: 2 } }, expected = { phase: 'seated', soup: 2, native: { worker: 0, bowl: native }, depicted: { tick: 110 } };

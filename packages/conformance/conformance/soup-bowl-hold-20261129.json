@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-11-29 E309 (#5439) a held bowl rests in the hand. A new revision of the Engine v2 entry eden:soup_bowl (content/kinds/food/soup_bowl.json): its grip point moves to the middle of its underside, [0, 0, 0] mm, so the hand supports the bowl on an open palm, and its bite point moves to the rim's outer edge, [-114, 100, 0] mm (the rim's flat face toward the body), so a sip meets the lip at the rim. Nothing else changes. Only the page reads these points: the world holds a thing at a zero local position and identity rotation in the hand, and a held target reads distance 0 for reach, so no engine behaviour changes. An entry's reference is the hash of its bytes, so the old revision keeps its bytes; the pinned Soul Actions snapshot (v2/crates/replica/cases/form-rules-snapshot) keeps the old bytes until its next refresh. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

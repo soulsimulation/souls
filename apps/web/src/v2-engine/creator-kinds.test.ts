@@ -250,8 +250,8 @@ test('held pictures resolve the exact loaded bowl revision, canonical grip and c
   const entry = {id:'bowl',kind:'eden:soup_bowl@aa',parent:'body',slot:7,pos:[0,0,0],rot:[Q,0,0,0]} as const;
   for (const quantity of [2,1,0,2]) {
     const held = k.held({...entry,fields:{28:quantity}})!;
-    assert.deepEqual(held.grip,[.12,.06,0]); assert.equal(held.state.soup,quantity);
-    assert.deepEqual(held.points.bite.at,[-.11,.1,0]);
+    assert.deepEqual(held.grip,[0,0,0]); assert.equal(held.state.soup,quantity);
+    assert.deepEqual(held.points.bite.at,[-.114,.1,0]);
     assert.equal(held.def.make.kind,'gen'); assert.doesNotMatch(held.def.ref,/-box@/);
   }
   assert.equal(k.held({...entry,fields:{28:{big:'9007199254740993'}}}),null,'lossless large integer is unsupported, never default full soup');

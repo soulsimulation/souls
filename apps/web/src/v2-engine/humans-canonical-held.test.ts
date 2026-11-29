@@ -38,6 +38,8 @@ test('canonical held quantity, owner and arrival controls follow production palm
   (layer as unknown as {model:WorldModel}).model=new WorldModel({constants:{ground:'land'},seed:'canonical-held'});
   (layer as unknown as {model:WorldModel}).model.library=coreLibrary();
   const bowl=JSON.parse(readFileSync(new URL('../../../../content/kinds/food/soup_bowl.json',import.meta.url),'utf8'));
+  // The bowl's previous revision, gripped by its side: a held kind that does not rest on the palm (E309 keeps it as it was).
+  bowl.points.grip.at_mm=[120,60,0];bowl.points.bite.at_mm=[-110,100,0];
   const kinds=new CreatorKinds();kinds.apply([{id:'entry:bowl',kind:'souls:kind',parent:null,defines:'eden:soup_bowl@aa',entry:new TextEncoder().encode(JSON.stringify(bowl))}],[]);setHeldKinds(kinds);
   const builds:THREE.Object3D[]=[],disposed:THREE.Object3D[]=[];
   views.setHeldPictureFactory((entry,mode)=>{const picture=layer.heldPicture(entry,mode);if(!picture)return null;if(mode==='probe')return picture;builds.push(picture.object);return {...picture,dispose(){disposed.push(picture.object);picture.dispose();}};});

@@ -1,5 +1,6 @@
 import type { HeldEntry } from '../../../mars/viewer/app/engine-view/held-entry.ts';
 import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engine-view/held-projection.ts';
+import { restsOnPalm, solidOf } from '../../../mars/viewer/app/engine-view/held-hold.ts';
 import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-actuator.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
@@ -1770,7 +1771,7 @@ export class WorldEntityLayer {
     const box = heldMeshBounds(object);
     if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }
     let disposed = false;
-    return { object, grip: resolved.grip, bounds: {min:box.min.toArray(),max:box.max.toArray()}, dispose: () => {
+    return { object, grip: resolved.grip, bounds: {min:box.min.toArray(),max:box.max.toArray()}, ...heldSolid(object, resolved, box), dispose: () => {
       if (disposed) return; disposed = true; object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
     } };
   }
@@ -1793,7 +1794,7 @@ export class WorldEntityLayer {
       object=applyLook(object,ctx);if(!object)return null;
       const box=heldMeshBounds(object);if(box.isEmpty())return null;
       const metadata=new THREE.Group();
-      return {object:metadata,grip:resolved.grip,bounds:{min:box.min.toArray(),max:box.max.toArray()},dispose(){metadata.removeFromParent();}};
+      return {object:metadata,grip:resolved.grip,bounds:{min:box.min.toArray(),max:box.max.toArray()},...heldSolid(object,resolved,box),dispose(){metadata.removeFromParent();}};
     } finally {
       if(object)object.traverse(c=>{const m=c as THREE.Mesh;if(!m.isMesh)return;geometries.add(m.geometry);for(const mat of Array.isArray(m.material)?m.material:[m.material])if(!initialMaterials.has(mat))mat.dispose();});
       for(const geometry of geometries)geometry.dispose();materials.dispose();object?.removeFromParent();
@@ -1818,6 +1819,11 @@ export class WorldEntityLayer {
   }
 
   private material(key: string, make: () => THREE.Material) { let m = this.materials.get(key); if (!m) { m = make(); this.materials.set(key, m); } return m; }
+}
+
+/** E309: a held picture's solid, named points and whether it rests on the palm (D3), from its drawn mesh. */
+function heldSolid(object: THREE.Object3D, resolved: NonNullable<ReturnType<typeof heldKindOf>>, box: THREE.Box3) {
+  return { solid: solidOf(object), points: Object.fromEntries(Object.entries(resolved.points).map(([k, p]) => [k, p.at])), restsOnPalm: restsOnPalm(resolved.grip, box.min.y) };
 }
 
 const BUILD_SLICE_MS = 50;

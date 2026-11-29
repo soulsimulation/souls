@@ -18,11 +18,11 @@
   "points": {
     "grip": {
       "role": "grip",
-      "at_mm": [120, 60, 0]
+      "at_mm": [0, 0, 0]
     },
     "bite": {
       "role": "contact",
-      "at_mm": [-110, 100, 0]
+      "at_mm": [-114, 100, 0]
     }
   },
   "geometry": {
