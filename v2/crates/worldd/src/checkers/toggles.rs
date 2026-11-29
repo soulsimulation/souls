@@ -47,7 +47,7 @@ pub struct World {
 pub fn rules() -> Rules {
     let entry = entry();
     Rules {
-        kinds: Value::Obj(vec![(toggle_kind(&entry), entry)]),
+        kinds: Value::Obj(vec![(toggle_kind(&entry), entry)]).into(),
         moves: parse(r#"{"press": {"reach_mm": 400}}"#).unwrap_or_else(|e| panic!("moves: {e}")),
     }
 }

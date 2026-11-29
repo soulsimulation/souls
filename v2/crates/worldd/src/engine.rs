@@ -260,8 +260,9 @@ pub struct Engine {
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
-    /// The entries the joined-part rule was read from, to read it again for the activities after a restart.
-    joining: Option<Json>,
+    /// The entries the joined-part rule was read from, to read it again for the activities after a restart: the
+    /// world's one shared library (M13, #5512).
+    joining: Option<Arc<Json>>,
     /// Loads found riding a carry at a restart, set down at the first tick (0.135 C3): (activity, load).
     riding: Vec<(Id, Id)>,
     /// How often each retiring holder's set-down has been checked again (0.135 A2): its maps go stale as its body goes.
@@ -282,7 +283,8 @@ pub struct Engine {
     /// Each way back and not yet read by its lift run again, by intent: what was asked, and the way or its refusal.
     found: BTreeMap<Id, (WayAsk, Way)>,
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
-    entries: Json,
+    /// The world's one shared library (M13, #5512).
+    entries: Arc<Json>,
     /// Each lifted carry whose front has walked (`v2/docs/moving-group.md` rule 3): its front, which leads, the
     /// front's latest walk, and the turn that walk takes the crew through, if any. While the carry lasts its other
     /// carriers keep their places from the front, by follow orders `crate::answers` keeps ([`Engine::carry_follows`]).
@@ -903,8 +905,8 @@ impl Engine {
     /// The engine carrying each load whose kind `entries` states as its entry says (0.135 C2): `entries` is the
     /// world's kinds, an object of entries; one that is not a load (no bounds, fewer than two grips) is left out. The
     /// entries are kept, so a touch reaches a seated body at its seat (0.135 E21, [`feet_of`]).
-    pub fn with_loads(mut self, entries: &Json) -> Engine {
-        self.entries = entries.clone();
+    pub fn with_loads(mut self, entries: &Arc<Json>) -> Engine {
+        self.entries = Arc::clone(entries);
         for (_, e) in entries.obj().unwrap_or(&[]) {
             if let (Some(kind), Some(spec)) = (
                 e.get("kind").and_then(Json::str),
@@ -977,7 +979,7 @@ impl Engine {
             asked: Vec::new(),
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
-            entries: Json::Null,
+            entries: Arc::new(Json::Null),
             led: BTreeMap::new(),
             broke: BTreeMap::new(),
             broke_said: BTreeMap::new(),
@@ -1096,7 +1098,7 @@ impl Engine {
     /// The engine seating parts by the joined-part rule `structure` (0.135 A2), when the world's kinds join any.
     /// The joined-part rule of the world's `entries` (B18) also guards the activities' own writes: a holder leaving a
     /// part that would then hang is refused `support.none`, as it is after a restart.
-    pub fn with_structure(mut self, entries: &Json) -> Engine {
+    pub fn with_structure(mut self, entries: &Arc<Json>) -> Engine {
         let structure = sim::structure::Structure::from_entries;
         let mut asm = crate::assembly::Assembly::new(
             self.header.clone(),
@@ -1108,7 +1110,7 @@ impl Engine {
         if asm.any() {
             self.activities.structure = structure(entries);
             self.asm = Some(asm);
-            self.joining = Some(entries.clone());
+            self.joining = Some(Arc::clone(entries));
         }
         self
     }

@@ -68,7 +68,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-use replica::effects::{Actor, Body, Effect, Refusal, TimerRec};
+use replica::effects::{Actor, Body, Effect, Header, Refusal, TimerRec};
 use replica::encode::Name;
 use replica::host::{Answer, Ask, F_CROSSING, Seen};
 use replica::ids::{Id, Minter, Scope};
@@ -1511,7 +1511,7 @@ use sim::reach::{obj_mut, targets};
 
 /// `kinds` (entries by kind) with each form's `create` kind written as `pinned` names it (`<kind>@<hash>`), where it
 /// pins one; any other is left as it is, and its make is refused by name (`name-not-pinned`).
-fn pin_made(kinds: Json, pinned: &[Name]) -> Json {
+pub(crate) fn pin_made(kinds: Json, pinned: &[Name]) -> Json {
     let pin = |k: &str| {
         pinned
             .iter()
@@ -1628,7 +1628,7 @@ impl HeldOf for Held {
 pub struct Acts {
     pub forms: Forms,
     /// The world's entries by kind (`souls-entry/1`).
-    kinds: Json,
+    kinds: Arc<Json>,
     due: DueList,
     mint: Minter,
     moves: Moves,
@@ -2325,7 +2325,12 @@ impl Acts {
         scope: Scope,
     ) -> Acts {
         // A form's `create` names its kind plainly; the world makes it as the header pins it (#3703).
-        let kinds = pin_made(kinds, &header.kinds);
+        let kinds = Arc::new(pin_made(kinds, &header.kinds));
+        Acts::pinned(kinds, library, header, scope)
+    }
+
+    /// [`Acts::new`] over entries already pinned by `header` ([`pin_made`]), kept shared (M13, #5512).
+    pub fn pinned(kinds: Arc<Json>, library: Vec<Move>, header: Header, scope: Scope) -> Acts {
         let mut forms = Forms::new();
         forms.kinds(&loaded(&kinds));
         forms.zone(header.clone());

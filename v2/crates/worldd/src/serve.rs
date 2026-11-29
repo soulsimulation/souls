@@ -4169,8 +4169,10 @@ fn serve(args: &[String]) -> R<()> {
         &built.activities,
         &worldd::moves::library().map_err(refusal)?,
     );
+    // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
+    // keep this copy, never their own.
     let rules = Rules {
-        kinds: Json::Obj(kinds),
+        kinds: Arc::new(Json::Obj(kinds)),
         moves,
     };
     // The joined-part rule the world checks every write on (B18, B20 #3356), read from its entries.
@@ -7473,7 +7475,7 @@ mod s10c_lockstep {
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
-                kinds: Json::Obj(kinds),
+                kinds: Arc::new(Json::Obj(kinds)),
                 moves: Json::Obj(Vec::new()),
             };
             let mut cfg = Config::new(built.header.lineage, EPOCH);

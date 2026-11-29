@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { labelGraph, stillInput } from './labels.mjs';
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
-export const CATALOGUE = join(HERE, 'catalogue.json');
+/** (`CAMERA_REEL_CATALOGUE`: another catalogue file, for a scene staged outside the tree.) */
+export const CATALOGUE = process.env.CAMERA_REEL_CATALOGUE || join(HERE, 'catalogue.json');
 /** One world tick, seconds (the engine's fixed tick: 50 ms). */
 export const TICK_S = 0.05;
 
@@ -23,9 +24,9 @@ export function selectScenes(cat, { scene = null, set = null } = {}) {
   return String(scene).split(',').map((id) => cat.scenes.find((s) => s.id === id) ?? (() => { throw Error(`no scene ${id} in the catalogue`); })());
 }
 
-/** Named camera variants: the query string each one's page is opened with. `old` is today's page as it is; `new` the
- *  new camera behind its flag (C08). Any other variant is given inline as `name=query` (`--variants old,wide=camera=new&shot=wide`). */
-export const VARIANTS = { old: '', new: 'camera=new' };
+/** Named camera variants: the query string each one's page is opened with. `old` is the old Follow behind its flag
+ *  (`camera=old`); `new` the page as it is, whose default is the new Follow (C13). Any other variant is given inline as `name=query` (`--variants old,wide=camera=new&shot=wide`). */
+export const VARIANTS = { old: 'camera=old', new: '' };
 export function parseVariants(text = 'old,new') {
   const out = String(text).split(',').filter(Boolean).map((v) => {
     const i = v.indexOf('=');

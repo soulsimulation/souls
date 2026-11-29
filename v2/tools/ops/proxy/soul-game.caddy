@@ -127,6 +127,11 @@ https://soul.game {
 			header_up X-Forwarded-For {client_ip}
 		}
 	}
+	# The watcher's look (O15, M10 #5490): look.mjs on loopback 8091, files only; it checks the watcher's token itself.
+	handle /ops/watch {
+		header X-Robots-Tag "noindex, nofollow"
+		reverse_proxy localhost:8091
+	}
 	handle {
 		header X-Souls-System today
 		reverse_proxy localhost:@@PRODUCTION_PORT@@ {

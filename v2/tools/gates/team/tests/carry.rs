@@ -829,7 +829,7 @@ fn start_world_of(
         watch(&mut cfg);
     }
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let served =
