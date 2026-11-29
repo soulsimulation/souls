@@ -18,15 +18,17 @@ export const INTERIOR = {
   /** The cut inside is made when the forecast has the Soul in the room in `lead` seconds and still at `stay`. */
   lead: 0.75, stay: 1.25,
   /** The vantage: metres in from each wall at its corner (then this much more where that has no room), under the
-   *  ceiling by `under`, at most `height` over the floor and at least `low`. */
-  inset: 0.7, more: 0.5, under: 0.35, height: 2.3, low: 1.5,
+   *  ceiling by `under`, at most `height` over the floor and at least `low`; and no higher than looks down on the
+   *  Soul's middle (`aim` over its feet) by `down`, so a small room is filmed from eye level, not from over its head. */
+  inset: 0.7, more: 0.5, under: 0.35, height: 2.3, low: 1.5, aim: 1.1, down: 20 * DEG,
   /** The camera needs this much room round it on the map. */
   room: 0.3,
   /** The lens widens to at most `fov` degrees, so that a Soul at the door takes about `fill` of the frame's height. */
   fov: 70, fill: 0.3,
-  /** In a large room the camera stands at most this far from the door; it is set down again when the Soul is more
-   *  than `away` from it, or has been out of its sight for `lost` seconds. */
-  far: 8, away: 12, lost: 1.5,
+  /** In a large room the camera stands at most this far from the door. It is set down again in the same room when
+   *  the Soul has been more than `away` from it, nearer than `near`, or out of its sight, for `lost` seconds: when the
+   *  limiter has a cut, or the vantage has stood for `again` seconds (the limiter's own spacing). */
+  far: 8, away: 12, near: 1.4, lost: 1.5, again: 8,
   /** Seconds a vantage stands before another room's takes over, and seconds the Soul is outside before the camera leaves. */
   gap: 2, out: 0.4,
   /** A room that gave no vantage is tried again after this long. */
@@ -41,7 +43,7 @@ export type RoomMap = { rooms: Rooms; roomAt(x: number, y: number, z: number): n
 export function vantage(space: Space, rooms: Rooms, i: number, at: Vec3, fov: number): Shot | null {
   const I = INTERIOR, ring = rooms.rings[i], n = ring ? ring.length / 2 : 0;
   if (n < 3) return null;
-  const y0 = rooms.y0[i], y = y0 + Math.max(I.low, Math.min(I.height, rooms.y1[i] - y0 - I.under));
+  const y0 = rooms.y0[i], most = Math.min(I.height, rooms.y1[i] - y0 - I.under);
   let best: Vec3 | null = null, top = -Infinity;
   for (let k = 0; k < n; k++) {
     const vx = ring[2 * k], vz = ring[2 * k + 1];
@@ -55,6 +57,7 @@ export function vantage(space: Space, rooms: Rooms, i: number, at: Vec3, fov: nu
       const d = Math.hypot(px - at[0], pz - at[2]);
       if (d > I.far) { px = at[0] + ((px - at[0]) * I.far) / d; pz = at[2] + ((pz - at[2]) * I.far) / d; }
       if (!inRing(ring, px, pz)) continue;
+      const y = y0 + Math.max(I.low, Math.min(most, I.aim + Math.tan(I.down) * Math.min(d, I.far)));
       const gap = space.clearance(px, y, pz, 1);
       if (gap < I.room) continue;
       const sees = space.sight(px, y, pz, at[0], at[1] + 1.5, at[2]) !== BLOCKED;
@@ -66,7 +69,7 @@ export function vantage(space: Space, rooms: Rooms, i: number, at: Vec3, fov: nu
   if (!best) return null;
   const dist = Math.max(1, Math.hypot(best[0] - at[0], best[2] - at[2]));
   const wide = (2 * Math.atan(1.75 / (2 * I.fill * dist))) / DEG;
-  return { kind: 'hold', az: 0, frame: 0, dist, height: y - at[1], fov: Math.max(fov, Math.min(I.fov, wide)), anchor: best };
+  return { kind: 'hold', az: 0, frame: 0, dist, height: best[1] - at[1], fov: Math.max(fov, Math.min(I.fov, wide)), anchor: best };
 }
 
 /** Says, each frame, which vantage the camera should be at: the same shot object while one stands, another when the
@@ -99,13 +102,14 @@ export class Interior {
     }
     this.outSince = null;
     if (this.held && want === this.room) {
-      // the same room: set down again only when the Soul is far off or out of sight, and a cut is to be had
-      const e = this.held.anchor!, hidden = space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED;
-      this.lostSince = hidden ? this.lostSince ?? t : null;
-      const lost = this.lostSince !== null && t - this.lostSince >= I.lost;
-      if (free && t - this.at >= I.gap && (lost || Math.hypot(e[0] - c[0], e[2] - c[2]) > I.away)) {
+      // the same room: set down again only when the Soul is far off, too near or out of sight, and a cut is to be had
+      const e = this.held.anchor!, flat = Math.hypot(e[0] - c[0], e[2] - c[2]);
+      const poor = flat > I.away || flat < I.near || space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED;
+      this.lostSince = poor ? this.lostSince ?? t : null;
+      if (this.lostSince !== null && t - this.lostSince >= I.lost && t - this.at >= (free ? I.gap : I.again)) {
         const again = vantage(space, m.rooms, want, [c[0], c[1], c[2]], fov);
-        if (again && Math.hypot(again.anchor![0] - e[0], again.anchor![2] - e[2]) > 1) { this.held = again; this.at = t; this.lostSince = null; }
+        if (again && Math.hypot(again.anchor![0] - e[0], again.anchor![2] - e[2]) > 1 && Math.hypot(again.anchor![0] - c[0], again.anchor![2] - c[2]) > I.near) { this.held = again; this.at = t; }
+        this.lostSince = null;
       }
       return this.held;
     }
