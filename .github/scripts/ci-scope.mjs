@@ -36,9 +36,11 @@ import { TEST_LEGS } from './test-legs.mjs';
 // `heavy: true` sends the job to the self-hosted pool CI_HEAVY_RUNNER when that variable is set (runnerFor, ci.yml's
 // qualify runs-on): the server shards and the legs whose hosted median is over about 8 minutes. The short legs stay on
 // ubuntu-latest, so one run uses both pools at once (docs/testing.md#self-hosted-runners). `native` never is heavy (#1162).
-/** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests; the WASM
- * build against the native answers; the client and page tests against the built binaries. */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'wasm', 'client'];
+/** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests but
+ * tests/edit_served.rs; tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests in one job ran
+ * into the v2 jobs' 45-minute limit); the WASM build against the native answers; the client and page tests against the
+ * built binaries. */
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-edit', 'wasm', 'client'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
@@ -54,6 +56,7 @@ export const V2_PATHS = {
   rust: v2Paths(String.raw`v2/(?:client|web)/`),
   sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/`),
   worldd: v2Paths(''),
+  'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/src/history/`),
   client: v2Paths(String.raw`v2/(?:client|web|docs/site)/`),
 };
