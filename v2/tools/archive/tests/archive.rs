@@ -1704,3 +1704,35 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
         "the store and the bundles made again, as the whole-world bundler wrote them"
     );
 }
+
+/// M20 (#5554), on a recorded world's own store (a folder store, `ARCHIVE_FOLDER`, the world's keys under
+/// `ARCHIVE_PREFIX`): prints the SHA-256 of the bundles made again from its archive, to compare one build's with
+/// another's, and checks they equal the stored ones but for the last (a world stopped mid-window leaves it open).
+/// `ARCHIVE_FOLDER=<store> cargo test --release -p archive --test archive -- --ignored --nocapture m20_recorded`
+#[test]
+#[ignore = "needs a recorded world's store"]
+fn m20_recorded_store_bundles_made_again() {
+    let Ok(dir) = std::env::var("ARCHIVE_FOLDER") else {
+        return;
+    };
+    let prefix = std::env::var("ARCHIVE_PREFIX").unwrap_or_default();
+    let store = directoryd::directory::folder::Folder::new(dir.into());
+    let f = fetch(&store, &prefix).unwrap();
+    let records: usize = f.segments.iter().map(|s| s.records.len()).sum();
+    let stored = stored_bundles(&store, &prefix, &f).unwrap();
+    let again = rebuild_bundles(&f).unwrap();
+    let mut all = Vec::new();
+    for b in &again {
+        all.extend(b.bytes());
+    }
+    println!(
+        "m20: {records} records, {} bundles stored, {} made again ({} bytes), sha256 {}",
+        stored.len(),
+        again.len(),
+        all.len(),
+        to_hex(&replica::ids::sha256(&all))
+    );
+    let closed = stored.len().saturating_sub(1);
+    assert!(again.len() >= closed);
+    assert_eq!(stored[..closed], again[..closed]);
+}
