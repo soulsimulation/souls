@@ -255,6 +255,36 @@ struct Aside {
     back: bool,
 }
 
+/// The steps of `asides` due by `now` on the way in, each once ([`Assembly::asides`]).
+fn steps_out(asides: &mut [Aside], now: Micros) -> Vec<Walk> {
+    let mut out = Vec::new();
+    for a in asides.iter_mut().filter(|a| !a.out && a.at <= now) {
+        a.out = true;
+        out.push(a.walk);
+    }
+    out
+}
+
+/// The steps back onto the line of `asides` due on a way back that is now where the way in was at `replay`: each step
+/// taken, once, as `replay` passes the time it was there, at its own pace, so it is back by the time it set off. A step
+/// never taken is never taken back.
+fn steps_back(asides: &mut [Aside], replay: Micros) -> Vec<Walk> {
+    let mut out = Vec::new();
+    for a in asides
+        .iter_mut()
+        .filter(|a| a.out && !a.back && replay <= a.there)
+    {
+        a.back = true;
+        out.push(Walk {
+            body: a.walk.body,
+            from: a.walk.to,
+            to: a.walk.from,
+            speed: a.walk.speed,
+        });
+    }
+    out
+}
+
 /// The crews' seating in a running world.
 pub struct Assembly {
     seating: Seating,
@@ -728,6 +758,25 @@ pub struct Fed {
 /// that near the place it let go from (E102, found on #5386: else the two end in one place). More than a standard
 /// body's width (two of `replica::kinds::sizes::Size::Standard`'s 280 mm radius).
 pub const STEP_ASIDE: i64 = 600_000;
+/// A standard body's width, µm: two of its radius.
+const BODY_WIDTH: i64 = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
+/// The fastest a carrier who let go steps aside, µm a second: a walk's pace.
+pub const STEP_MOST_PACE: i64 = 1_400_000;
+
+/// How far `p` is from the segment from `a` to `b` on the plan, µm.
+fn off_segment(p: Vec3, a: Vec3, b: Vec3) -> i128 {
+    let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+    let (px, pz) = (i128::from(p.x - a.x), i128::from(p.z - a.z));
+    let len = ux * ux + uz * uz;
+    let (x, z) = match len {
+        0 => (px, pz),
+        _ => {
+            let k = (px * ux + pz * uz).clamp(0, len);
+            (px - ux * k / len, pz - uz * k / len)
+        }
+    };
+    (x * x + z * z).isqrt()
+}
 
 /// How far beyond the seated part's end its leading carrier stands where [`fed_from`] names a place, µm.
 const FEED_CLEAR: i64 = 200_000;
@@ -881,13 +930,35 @@ fn step_asides<T>(
         let comes = (0..=slide / tick)
             .find(|k| walks.iter().any(|w| near(w, *k)))
             .map(|k| k * tick);
-        let side = [(-dz, dx), (dz, -dx)]
+        // Review of the step (#5386, 2): each side's end is judged by how near it comes to the lines of the walkers,
+        // the feet of the crew who stand, and the ends of steps already taken; the side farther from them first, and
+        // only one more than a body's width from all of them.
+        let clearance = |to: Vec3| {
+            let lines = walks.iter().map(|w| (w.from, w.to));
+            let points = carriers
+                .iter()
+                .filter(|o| o.body != c.body && !walks.iter().any(|w| w.body == o.body))
+                .map(|o| (o.feet, o.feet))
+                .chain(out.iter().map(|(w, _): &(Walk, Micros)| (w.to, w.to)));
+            lines
+                .chain(points)
+                .map(|(a, b)| off_segment(to, a, b))
+                .min()
+                .unwrap_or(i128::MAX)
+        };
+        let mut sides: Vec<(i128, Vec3)> = [(-dz, dx), (dz, -dx)]
             .into_iter()
             .map(|(x, z)| Vec3::new(c.feet.x + off(x), c.feet.y, c.feet.z + off(z)))
-            .find(|to| (feed.walk)(t, c.body, c.feet, *to))
+            .map(|to| (clearance(to), to))
+            .collect();
+        sides.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
+        let side = sides
+            .into_iter()
+            .find(|(d, to)| *d > i128::from(BODY_WIDTH) && (feed.walk)(t, c.body, c.feet, *to))
+            .map(|(_, to)| to)
             .ok_or_else(|| {
                 blocked(format!(
-                    "could not step {} mm off the part's line where it lets go",
+                    "could not step {} mm off the part's line where it lets go, clear of the crew",
                     STEP_ASIDE / 1000
                 ))
             })?;
@@ -901,6 +972,14 @@ fn step_asides<T>(
             Some(k) => pace(c.feet, side, k - at).max(SET_IN_PACE),
             None => SET_IN_PACE,
         };
+        // Review of the step (#5386, 4): never faster than a walk; with less time than that, refused.
+        if speed > STEP_MOST_PACE {
+            return Err(blocked(format!(
+                "would have to step {} mm off the part's line faster than a walk before a carrier walked in beside it \
+                 comes near",
+                STEP_ASIDE / 1000
+            )));
+        }
         out.push((
             Walk {
                 body: c.body,
@@ -2025,39 +2104,26 @@ impl Assembly {
             .collect()
     }
 
-    /// The steps off a fed part's line due by `now` ([`STEP_ASIDE`]), each once, on the ground given: on the way in,
+    /// The steps off a fed part's line due by `now` ([`STEP_ASIDE`]), each once, by crew, on the ground given, and
+    /// whether it is a step back: on the way in,
     /// from where a carrier let go; on a way back, onto the line again from wherever its body is, set off as the way
     /// back passes the time it was there and paced to be back by the time it stepped off. The caller's to start (a
     /// step back takes the place of a step still under way).
-    pub fn asides(&mut self, now: Micros) -> Vec<(Id, Walk)> {
+    pub fn asides(&mut self, now: Micros) -> Vec<(Id, Id, Walk, bool)> {
         let mut out = Vec::new();
-        for s in self.setting.values_mut() {
-            for a in s.asides.iter_mut().filter(|a| !a.out && a.at <= now) {
-                a.out = true;
-                out.push((s.ground, a.walk));
+        for (a, s) in self.setting.iter_mut() {
+            for w in steps_out(&mut s.asides, now) {
+                out.push((*a, s.ground, w, false));
             }
         }
-        for (s, end, _, _) in self.returning.values_mut() {
+        for (a, (s, end, _, _)) in self.returning.iter_mut() {
             if s.via.is_none() {
                 continue;
             }
             // The way back replays the way in: at `now` it is where the way in was at `replay`.
             let replay = s.t0 + (*end - now).max(0);
-            for a in s
-                .asides
-                .iter_mut()
-                .filter(|a| a.out && !a.back && replay <= a.there)
-            {
-                a.back = true;
-                out.push((
-                    s.ground,
-                    Walk {
-                        body: a.walk.body,
-                        from: a.walk.to,
-                        to: a.walk.from,
-                        speed: a.walk.speed,
-                    },
-                ));
+            for w in steps_back(&mut s.asides, replay) {
+                out.push((*a, s.ground, w, true));
             }
         }
         out
@@ -2542,6 +2608,127 @@ mod tests {
             fed_from(&(), to, HEIGHT, &west),
             Some((Vec3::new(-2_196_000, HEIGHT, 0), true))
         );
+    }
+
+    /// Review of the step aside (#5386): on the way in a step sets off once, at its let-go; on a way back it is taken
+    /// back once, toward where it set off, as the way back passes the time it was there; one never taken is never
+    /// taken back. The side is the one clear of the crew's other lines, and a step that would be faster than a walk is
+    /// refused.
+    #[test]
+    fn a_step_aside_is_taken_once_and_back_once_clear_of_the_crew_at_a_walk() {
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let walk = Walk {
+            body: id(2),
+            from: Vec3::new(1_000_000, 0, 0),
+            to: Vec3::new(1_000_000, 0, -STEP_ASIDE),
+            speed: SET_IN_PACE,
+        };
+        let aside = |w: Walk| Aside {
+            walk: w,
+            at: 5_000_000,
+            there: 6_500_000,
+            out: false,
+            back: false,
+        };
+        let mut a = [
+            aside(walk),
+            aside(Walk {
+                body: id(3),
+                ..walk
+            }),
+        ];
+        assert!(
+            steps_out(&mut a, 4_980_000).is_empty(),
+            "not before its let-go"
+        );
+        assert_eq!(steps_out(&mut a, 5_000_000).len(), 2, "at its let-go");
+        assert!(steps_out(&mut a, 5_020_000).is_empty(), "once");
+        // The way back replays the way in: a stop at 7 s replays 7 s, then 6.98 s, ...
+        assert!(
+            steps_back(&mut a, 6_520_000).is_empty(),
+            "not while the way back is past where it stood aside"
+        );
+        let back = steps_back(&mut a, 6_500_000);
+        assert_eq!(back.len(), 2);
+        assert_eq!(
+            (back[0].from, back[0].to, back[0].speed),
+            (walk.to, walk.from, walk.speed)
+        );
+        assert!(steps_back(&mut a, 6_000_000).is_empty(), "once");
+        let mut never = [aside(walk)];
+        assert!(
+            steps_back(&mut never, 4_000_000).is_empty(),
+            "a step never taken is never taken back"
+        );
+        // The side: walkers on the line and 0.6 m to one side of it: it steps to the other.
+        let c = |n, x: i64| Carrier {
+            body: id(n),
+            feet: Vec3::new(x, 0, 0),
+            reach: 2_060_000,
+            grip: Vec3::ZERO,
+        };
+        let crew = [c(1, 3_200_000), c(2, 1_000_000), c(4, 3_200_000)];
+        let on_line = Walk {
+            body: id(1),
+            from: Vec3::new(3_200_000, 0, 0),
+            to: Vec3::new(1_000_000, 0, 0),
+            speed: 0,
+        };
+        let beside = Walk {
+            body: id(4),
+            from: Vec3::new(3_200_000, 0, -600_000),
+            to: Vec3::new(1_000_000, 0, -600_000),
+            speed: 0,
+        };
+        let open = |_: &(), _: Id, _: Vec3, _: Vec3| true;
+        let feed = Feed {
+            most: 3_000_000,
+            half_length: 900_000,
+            place: 1_000_000,
+            clear: &|_, _, _| Ok(()),
+            bears: &|_, _| true,
+            walk: &open,
+        };
+        let slide = 5_500_000;
+        let lets = [(id(2), 1_000_000)];
+        let steps = step_asides(
+            &(),
+            &crew,
+            (-2_200_000, 0),
+            slide,
+            &[on_line, beside],
+            &lets,
+            &feed,
+        )
+        .expect("a side clear of both");
+        assert_eq!(
+            steps[0].0.to,
+            Vec3::new(1_000_000, 0, STEP_ASIDE),
+            "away from the walker beside it"
+        );
+        // Its far side's ground shut too: refused by name.
+        let south = |_: &(), _: Id, _: Vec3, b: Vec3| b.z <= 0;
+        let shut = Feed {
+            walk: &south,
+            ..Feed { ..feed }
+        };
+        let r = step_asides(
+            &(),
+            &crew,
+            (-2_200_000, 0),
+            slide,
+            &[on_line, beside],
+            &lets,
+            &shut,
+        )
+        .expect_err("no side clear");
+        assert_eq!(r.name, "part.way-blocked");
+        // Let go only a few ticks before the walker comes near: faster than a walk, refused.
+        let late = [(id(2), 3_700_000)];
+        let r = step_asides(&(), &crew, (-2_200_000, 0), slide, &[on_line], &late, &feed)
+            .expect_err("no time");
+        assert_eq!(r.name, "part.way-blocked");
+        assert!(r.detail.contains("faster than a walk"), "{}", r.detail);
     }
 
     /// #5067 item 3: a carrier whose grip a track would take beyond its reach, on the plan or above it, is named.

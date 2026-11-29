@@ -1052,9 +1052,61 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             "the 2x4 carried to where it is fed from",
         );
         let by_bay = body_on(&k.w, body_of(&k.w, k.w.souls[3])).1;
+        let (walker, stepper) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
+        let since = body_ticks(&k.w, walker)
+            .into_iter()
+            .chain(body_ticks(&k.w, stepper))
+            .map(|(t, _, _)| t)
+            .max()
+            .unwrap_or(0);
         let got = k.put(2, c, slot, Some(&high));
         k.ok(got, slot);
         assert_eq!(joints_at(&k.w, j), 2, "{slot} rests on both 1.8 m beams");
+        // Through the whole set-in, tick by tick: the two carriers never within a body's width of each other, and the
+        // one by the bay moving at most a walk's tick at a time (a track, never a jump).
+        let width = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
+        let rows = |b: Id| -> BTreeMap<u64, Vec3> {
+            body_ticks(&k.w, b)
+                .into_iter()
+                .filter(|(t, _, _)| *t > since)
+                .map(|(t, _, p)| (t, p))
+                .collect()
+        };
+        let (wr, sr) = (rows(walker), rows(stepper));
+        let ticks: std::collections::BTreeSet<u64> = wr.keys().chain(sr.keys()).copied().collect();
+        let (mut w_at, mut s_at, mut least) = (None, None, i128::MAX);
+        let mut prev: Option<(u64, Vec3)> = None;
+        for t in &ticks {
+            w_at = wr.get(t).copied().or(w_at);
+            if let Some(p) = sr.get(t) {
+                if let Some((t0, q)) = prev {
+                    let moved =
+                        (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+                    assert!(
+                        moved <= 75_000 * i128::from(t - t0),
+                        "{slot}: the carrier by the bay moved {} mm in {} ticks",
+                        moved / 1000,
+                        t - t0
+                    );
+                }
+                prev = Some((*t, *p));
+                s_at = Some(*p);
+            }
+            if let (Some(a), Some(b)) = (w_at, s_at) {
+                least = least
+                    .min((i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt());
+            }
+        }
+        println!(
+            "{slot}: the carriers at least {} mm apart over {} ticks",
+            least / 1000,
+            ticks.len()
+        );
+        assert!(
+            least > i128::from(width),
+            "{slot}: the carriers came {} mm apart",
+            least / 1000
+        );
         // E102 (found on #5386): the carrier by the bay fed it from where it stood, then, once it let go, stepped
         // 0.6 m off the 2x4's line (along z: the slot lies along x) before the one behind came near.
         let after = body_on(&k.w, body_of(&k.w, k.w.souls[3])).1;

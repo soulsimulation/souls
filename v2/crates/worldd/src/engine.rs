@@ -2913,7 +2913,31 @@ impl Engine {
             }
             // E102 (found on #5386): one who let go steps off the part's line before a walker comes near; on a way
             // back, onto it again.
-            for (ground, w) in self.asm.as_mut().map(|s| s.asides(now)).unwrap_or_default() {
+            // Review of the step (#5386, 5): judged again from where the body is, on its ground as it is now. A step
+            // off that is no longer clear stops the set-in by name before the walker comes near; a step back that is
+            // not clear is left, the part coming back without that carrier's hold (`came_back`).
+            for (activity, ground, w, back) in
+                self.asm.as_mut().map(|s| s.asides(now)).unwrap_or_default()
+            {
+                let at = c
+                    .body(w.body)
+                    .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
+                    .map(|m| m.pose.position);
+                if !at.is_some_and(|at| way_is_ground(c, town, ground, w.body, at, w.to)) {
+                    let why = refusal(
+                        "part.way-blocked",
+                        format!(
+                            "{} could not step {} mm off its part's line: no ground there now",
+                            show(w.body),
+                            crate::assembly::STEP_ASIDE / 1000
+                        ),
+                    );
+                    eprintln!("worldd: {}", why.detail);
+                    if !back && let Some(s) = self.asm.as_mut() {
+                        s.refuse_set_in(activity, why);
+                    }
+                    continue;
+                }
                 if let Err(r) = c.carry_on(w.body, walk_track(ground, &w)) {
                     eprintln!(
                         "worldd: {} did not step off its part's line: {r}",
