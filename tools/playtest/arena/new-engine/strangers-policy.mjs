@@ -8,7 +8,9 @@
 //   2. else `look`: if `to_join` has a line, run its command (a line whose command is a `join` first)
 //   3. else, when its owner's one message names a goal and a wanted step is listed that names it (two of the
 //      message's words in a row, `named`), open it (run that line's command)
-//   4. else `wait`, and a `next` in what the wait brought is the next turn's command
+//   4. else, a `look <id>` line that names the goal: read it, and a place it lists that can be filled now
+//      (`can_fill`, the same lines) is the next turn's command, by the same rule
+//   5. else `wait`, and a `next` in what the wait brought is the next turn's command
 //
 // What it reads, the contract with the client (T5 builds `to_join`; on main it is absent):
 //   - `look`'s `to_join`: lines, each a string or {line|text, command}. A line's command is its `command`, else its
@@ -104,6 +106,9 @@ export function decide({ look = null, message = null, pending = null, refused = 
   if (message) {
     const best = lines.filter((x) => !x.joins && !/^look /.test(x.command)).map((x) => ({ ...x, run: named(message, x.line), score: shared(message, x.line) })).filter((x) => x.run > 0).sort((a, b) => b.run - a.run || b.score - a.score)[0];
     if (best) return { command: best.command, why: 'wanted step for the owner\'s goal', line: best.line };
+    // #5377: `look` lists the nearest assemblies' places within its four lines; the goal's own are read from its look
+    const read = lines.filter((x) => /^look /.test(x.command) && named(message, x.line) > 0)[0];
+    if (read) return { command: read.command, why: 'read the owner\'s goal', line: read.line };
   }
   return { command: 'wait', why: lines.length ? 'nothing here fits the owner\'s goal' : 'look lists nothing to join' };
 }
@@ -146,6 +151,11 @@ export async function live({ cli, think = [2, 90], seed = 1, untilMs, note = () 
     const isRefused = answer.ok === false || answer.phase === 'refused';
     if (isRefused && choice.command !== 'wait') refused.add(choice.command);
     pending = followUp(answer);
+    // #5377: a read goal's places that can be filled now, chosen as a look's lines are
+    if (!pending && Array.isArray(answer.can_fill)) {
+      const c = decide({ look: { to_join: answer.can_fill }, message, refused });
+      if (c.command !== 'wait') pending = { command: c.command, from: 'can_fill' };
+    }
     note({ at: now(), turn, think_s: Math.round(t * 10) / 10, why: choice.why, line: choice.line ?? null, command: words.join(' '),
       ok: !isRefused, code: answer.code ?? answer.receipt?.reason ?? null, to_join: look ? (look.to_join ?? null) : undefined,
       work: look ? (look.work ?? null) : undefined, then: pending?.command ?? null });

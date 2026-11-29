@@ -199,10 +199,10 @@ import { feederFor } from '../memory/feeder.mjs';
 import { KIND_PLAIN, OFFER_EVENTS, converseIntents, offerNote, offerPlace } from '../converse/converse.mjs';
 import { KIND as GIVE_KIND, giveIntents } from '../give/give.mjs';
 import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/together.mjs';
-import { GO_MOST_MS, NEAR_WORDS, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
+import { GO_MOST_MS, NEAR_WORDS, blockedNext, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
 import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
-import { assemblyLook, holderLines } from '../together/assembly.mjs';
+import { assemblyLook, holderLines, placeLine } from '../together/assembly.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
@@ -396,6 +396,9 @@ function receiptAnswered(e) {
   const at = new Date();
   const ends = e.left_ms !== undefined ? { ends_by: new Date(at.getTime() + e.left_ms).toISOString(), left_s: Math.round(e.left_ms / 1000) } : {};
   if (r) r.answers.push({ answer: ANSWER_NAMES[e.answer] ?? String(e.answer), ...(e.reason ? { reason: e.reason } : {}), ...(e.detail ? { detail: e.detail } : {}), ...(e.version ? { version: e.version } : {}), ...ends, at: at.toISOString() });
+  // #5377: a carry stopped by what its load met: the first clear point the world named, for the take's next (`nextStep`)
+  const blocked = r && e.reason === 'souls:carry-blocked' ? blockedNext(e.detail) : null;
+  if (blocked?.via.length) { state.vias = Object.fromEntries([...Object.entries(state.vias ?? {}), [blocked.crew, blocked.via[0]]].slice(-8)); save(); }
   const order = r && ORDERS.has(r.verbs[0]) && e.answer === 1;
   // R5: an act of this Soul's that ends (not words, not a progress answer) is the client's `client:act-ended`, which a
   // wake rule (`wake add act-ended`) or a reflex can match: field 1 its sequence, 2 how it ended, 3 the reason.
@@ -1339,10 +1342,25 @@ function toJoinOf(rows, metres) {
   // The structures near that the world states waits for (sim `structure::F_WAITS`, #5374), each read as `inspect` does.
   const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
     .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
-  // The loads the open crews holding nothing yet are for: no second crew is asked to bring one.
-  // #5377: the load the world writes on the crew (#5412's field) first; the nearest to its opener only when it has none
-  const claimed = new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length && groundIn(rows) === r.parent && ![...rows.values()].some((c) => c.parent === r.id && !c.soul)).map((r) => r.load ?? crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
-  return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed }), { nameOf: (id) => nameIn(rows, id, mine) });
+  return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed: claimedLoads(rows, at, entryOf) }), { nameOf: (id) => nameIn(rows, id, mine) });
+}
+
+/** The loads the open crews holding nothing yet are for: no second crew is asked to bring one. #5377: the load the
+ *  world writes on the crew (#5412's field) first; the nearest to its opener only when it has none. */
+const claimedLoads = (rows, at, entryOf) => new Set([...rows.values()].filter((r) => isCrew(r.kind) && r.members?.length && groundIn(rows) === r.parent && ![...rows.values()].some((c) => c.parent === r.id && !c.soul)).map((r) => r.load ?? crewLoad(rows, r, { at, entryOf })?.id).filter(Boolean));
+
+/** #5377: `look <assembly id>`'s places that can be filled now, each with the nearest loose part that fits and its
+ *  command, as `look` lists them (`placeLine`), with no line budget: `look` keeps the nearest assemblies' lines in its
+ *  four, so a Soul nearer another one reads this one's here. */
+function fillableLines(rows, row, metres) {
+  // in an activity already: nothing else to open until it is done or left, as in `look`
+  if (!metres || busyIn(rows, mineIn(rows))) return [];
+  const kinds = heldKinds(), poses = posesOf(copy), entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
+  if (!(row?.waits instanceof Map) || !entryOf(row)?.slots) return [];
+  const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
+  const card = slotsCard(rows, row, entryOf(row), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]);
+  const [w] = wantedNear(rows, [{ row, entry: entryOf(row), card }], { metres: from, entryOf, kinds, claimed: claimedLoads(rows, at, entryOf), within: Infinity });
+  return (w?.places ?? []).map((p) => placeLine(row, p));
 }
 
 /** "Who needs help?" (`look`'s `work`): the crew offers to this Soul still open and the crews near it, as lines
@@ -2089,7 +2107,8 @@ async function answer(req, conn = null) {
     case 'look': if (req.this !== undefined) { // E303: `look <assembly id>`, every place of it
       const age = await ageAfter(), rows = rowsOf(copy), row = rows.get(String(req.this)), kinds = heldKinds(), poses = posesOf(copy);
       const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
-      return closing(card ? { ok: true, ...card } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
+      const fill = card ? fillableLines(rows, row, meNow(rows).metres) : [];
+      return closing(card ? { ok: true, ...card, ...(fill.length ? { can_fill: fill } : {}) } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
     } return closing({ ok: true }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
       const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
@@ -2974,7 +2993,10 @@ async function carry(req) {
   const g = rows.get(req.crew)?.goal, slotName = g ? Object.keys(kinds[kindOf(g.bay)]?.slots ?? {})[g.slot - 1] : null;
   const kept = !g && state.goals?.[req.crew]?.bay && rows.has(state.goals[req.crew].bay) ? state.goals[req.crew] : null;
   const goal = slotName && (req.do !== 'to' || req.where === g.bay) ? { bay: g.bay, slot: slotName } : kept && (req.do !== 'to' || req.where === kept.bay) ? kept : null;
-  const next = nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null, goal });
+  // #5377: a clear point kept from this crew's blocked carry is for its next walk only
+  const via = state.vias?.[req.crew] ?? null;
+  if (via && req.do === 'to') { delete state.vias[req.crew]; save(); }
+  const next = nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null, goal, via });
   return closing({ ok: true, sequence: sent.at(-1).sequence, sent, basis: sequenceOf(basis), ...(req.crew ? { crew: req.crew } : {}), ...(before ? { before } : {}), ...(walked ? { to: walked.params[1].filter((_, k) => k !== 1).map((v) => Math.round(v / 1000) / 1000) } : {}), ...(late > 50 ? { late_ms: late } : {}), ...(next ? { next } : {}), ...(intents.bay ? { bay: intents.bay } : {}), ...(intents.then ? { then: intents.then, via: intents.via, ...(intents.clear ? { clear: intents.clear } : {}) } : {}) }, null, { now: true });
 }
 

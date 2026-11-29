@@ -55,6 +55,27 @@ test('to_join lines: joins first; a wanted step is opened only when it shares th
   assert.equal(decide({ look: { to_join: [deck, ...opening.to_join] }, message: 'Please help build the rack bay.' }).command, 'carry open f-2 --to b-3 upright_a');
 });
 
+test('#5377: a goal look lists past look\'s budget is read, and a place it can fill is the next turn\'s command', async () => {
+  const msg = 'Please help build the rack bay.';
+  const lines = ['shade-site (s-1, 21 m): 0 of 5 places filled, 0 being brought, 2 more can be filled now: `look s-1`',
+    'bent_a of shade-site: a timber bent, 2 hands, a loose one 18 m away (t-1): `carry open t-1 --to s-1 bent_a`',
+    'rack-bay (b-3, 22 m): 2 of 6 places filled, 0 being brought, 4 more can be filled now: `look b-3`'];
+  assert.deepEqual(decide({ look: { to_join: lines }, message: msg }), { command: 'look b-3', why: 'read the owner\'s goal', line: lines[2] });
+  assert.equal(decide({ look: { to_join: lines.slice(0, 2) }, message: msg }).command, 'wait', 'another assembly\'s look is not read');
+  let clock = 0;
+  const sent = [];
+  const answers = {
+    pending: { ok: true, open: [{ id: 'm1', text: msg }] },
+    look: { ok: true, to_join: lines },
+    'look b-3': { ok: true, places: [], can_fill: ['beam_low_l of rack-bay: a rack beam, 2 hands, a loose one 3 m away (p-4): `carry open p-4 --to b-3 beam_low_l`'] },
+  };
+  const cli = async (...w) => { sent.push(w.join(' ')); return answers[w.join(' ')] ?? { ok: true }; };
+  const rows = [];
+  await live({ cli, think: [2, 3], untilMs: 9_000, now: () => clock, nap: async (ms) => { clock += ms; }, note: (r) => rows.push(r) });
+  assert.deepEqual(sent.slice(2, 5), ['look', 'look b-3', 'carry open p-4 --to b-3 beam_low_l']);
+  assert.equal(rows.filter((r) => r.turn > 0)[1].why, 'can_fill');
+});
+
 test('after an answer: a refusal\'s try, else a next that is a command', () => {
   assert.deepEqual(followUp({ ok: false, code: 'role-taken', try: 'join a-1 any' }), { command: 'join a-1 any', from: 'try' });
   assert.deepEqual(followUp({ ok: true, phase: 'refused', receipt: { try: { act: 'rise', name: 'rise' } } }), { command: 'act rise', from: 'try' });
