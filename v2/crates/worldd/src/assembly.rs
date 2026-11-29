@@ -232,10 +232,25 @@ pub struct Setting {
     pub fed: Vec<(Id, Micros)>,
     /// Whether the walks beside a fed part's slide have been started ([`Assembly::slides`]).
     walked: bool,
+    /// The steps off the part's line of those who let go ([`STEP_ASIDE`], [`Assembly::asides`]).
+    asides: Vec<Aside>,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
     pub holding: Vec<Id>,
     /// Its carriers who walk beside the part on the track, each from where it stood to where it stands at the end.
     pub walks: Vec<Walk>,
+}
+
+/// A carrier of a fed part stepping off its line where it let go ([`STEP_ASIDE`]): its walk, when it sets off and when
+/// it is there (µs, the world's clock on the way in), whether it has set off, and whether it has turned back (the
+/// set-in stopped: it steps back onto the line as the way back passes the time it stepped off, so it is there to take
+/// its hold again when its part comes back within its reach).
+#[derive(Clone, Debug)]
+struct Aside {
+    walk: Walk,
+    at: Micros,
+    there: Micros,
+    out: bool,
+    back: bool,
 }
 
 /// The crews' seating in a running world.
@@ -702,7 +717,15 @@ pub struct Fed {
     pub slide: Micros,
     pub walks: Vec<Walk>,
     pub lets: Vec<(Id, Micros)>,
+    /// Each carrier who lets go steps off the part's line from where it lets go, and when (µs after the slide starts),
+    /// before a walker comes near ([`STEP_ASIDE`]).
+    pub asides: Vec<(Walk, Micros)>,
 }
+
+/// How far off a fed part's line a carrier who let go steps, µm, before a carrier walked in beside the part comes
+/// that near the place it let go from (E102, found on #5386: else the two end in one place). More than a standard
+/// body's width (two of `replica::kinds::sizes::Size::Standard`'s 280 mm radius).
+pub const STEP_ASIDE: i64 = 600_000;
 
 /// How far beyond the seated part's end its leading carrier stands where [`fed_from`] names a place, µm.
 const FEED_CLEAR: i64 = 200_000;
@@ -803,13 +826,90 @@ pub fn fed<T>(
             "no carrier would hold the part to its slot: one stands behind it and walks it in",
         ));
     }
+    let asides = step_asides(t, carriers, (dx, dz), slide, &walks, &lets, feed)?;
     Ok(Fed {
         via,
         rise,
         slide,
         walks,
         lets,
+        asides,
     })
+}
+
+/// Where walk `w`, set off as a slide of `slide` µs starts, has its body `at` µs into the slide (its pace brings it
+/// there [`WALK_EARLY`] before the slide ends: [`pace`]).
+fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
+    let whole = i128::from((slide - WALK_EARLY).max(WALK_EARLY));
+    let done = i128::from(at.clamp(0, slide)).min(whole);
+    let k = |a: i64, b: i64| a + i64::try_from(i128::from(b - a) * done / whole).unwrap_or(0);
+    Vec3::new(k(w.from.x, w.to.x), w.from.y, k(w.from.z, w.to.z))
+}
+
+/// For each carrier of `lets` (who lets go when, µs into a slide of `slide` µs along `(dx, dz)` on the plan), its
+/// step [`STEP_ASIDE`] off the part's line, to whichever side it may walk (`feed.walk`), from when it lets go: at a
+/// set-in's pace, or faster where a walker of `walks` would otherwise come within [`STEP_ASIDE`] of it first. Refused
+/// `part.way-blocked`, naming it, when it can step to neither side, or a walker would be that near before it lets go.
+fn step_asides<T>(
+    t: &T,
+    carriers: &[Carrier],
+    (dx, dz): (i64, i64),
+    slide: Micros,
+    walks: &[Walk],
+    lets: &[(Id, Micros)],
+    feed: &Feed<T>,
+) -> R<Vec<(Walk, Micros)>> {
+    let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2))
+        .isqrt()
+        .max(1);
+    let off = |v: i64| i64::try_from(i128::from(v) * i128::from(STEP_ASIDE) / far).unwrap_or(0);
+    let tick = sim::activity::carry::HOIST_TICK;
+    let mut out = Vec::new();
+    for (body, at) in lets {
+        let Some(c) = carriers.iter().find(|c| c.body == *body) else {
+            continue;
+        };
+        let blocked = |why: String| refusal("part.way-blocked", format!("{} {why}", show(c.body)));
+        // The first tick a walker comes within STEP_ASIDE of where it lets go from.
+        let near = |w: &Walk, k: i64| {
+            let p = walked_to(w, slide, k * tick);
+            let (x, z) = (i128::from(p.x - c.feet.x), i128::from(p.z - c.feet.z));
+            (x * x + z * z).isqrt() < i128::from(STEP_ASIDE)
+        };
+        let comes = (0..=slide / tick)
+            .find(|k| walks.iter().any(|w| near(w, *k)))
+            .map(|k| k * tick);
+        let side = [(-dz, dx), (dz, -dx)]
+            .into_iter()
+            .map(|(x, z)| Vec3::new(c.feet.x + off(x), c.feet.y, c.feet.z + off(z)))
+            .find(|to| (feed.walk)(t, c.body, c.feet, *to))
+            .ok_or_else(|| {
+                blocked(format!(
+                    "could not step {} mm off the part's line where it lets go",
+                    STEP_ASIDE / 1000
+                ))
+            })?;
+        let speed = match comes {
+            Some(k) if k <= *at => {
+                return Err(blocked(
+                    "would have a carrier walked in beside the part on it before it lets go"
+                        .to_owned(),
+                ));
+            }
+            Some(k) => pace(c.feet, side, k - at).max(SET_IN_PACE),
+            None => SET_IN_PACE,
+        };
+        out.push((
+            Walk {
+                body: c.body,
+                from: c.feet,
+                to: side,
+                speed,
+            },
+            *at,
+        ));
+    }
+    Ok(out)
 }
 
 /// Where the part would be fed from, nearest its slot, on the line of its length as it is seated (the crew's node at
@@ -1867,6 +1967,26 @@ impl Assembly {
             Some(f) if f.rise > 0 => (Vec::new(), false),
             _ => (walks.clone(), true),
         };
+        let asides = feeding
+            .as_ref()
+            .map(|f| {
+                f.asides
+                    .iter()
+                    .map(|(w, t)| {
+                        let at = now + f.rise + t;
+                        let far = i128::from(dist(w.from, w.to));
+                        let takes = far * 1_000_000 / i128::from(w.speed.max(1));
+                        Aside {
+                            walk: *w,
+                            at,
+                            there: at + Micros::try_from(takes).unwrap_or(Micros::MAX / 4),
+                            out: false,
+                            back: false,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.setting.insert(
             activity,
             Setting {
@@ -1885,6 +2005,7 @@ impl Assembly {
                 via,
                 fed: lets,
                 walked,
+                asides,
             },
         );
         Ok((effects, now_walks))
@@ -1900,6 +2021,44 @@ impl Assembly {
                 (s.ground, s.walks.clone())
             })
             .collect()
+    }
+
+    /// The steps off a fed part's line due by `now` ([`STEP_ASIDE`]), each once, on the ground given: on the way in,
+    /// from where a carrier let go; on a way back, onto the line again from wherever its body is, set off as the way
+    /// back passes the time it was there and paced to be back by the time it stepped off. The caller's to start (a
+    /// step back takes the place of a step still under way).
+    pub fn asides(&mut self, now: Micros) -> Vec<(Id, Walk)> {
+        let mut out = Vec::new();
+        for s in self.setting.values_mut() {
+            for a in s.asides.iter_mut().filter(|a| !a.out && a.at <= now) {
+                a.out = true;
+                out.push((s.ground, a.walk));
+            }
+        }
+        for (s, end, _, _) in self.returning.values_mut() {
+            if s.via.is_none() {
+                continue;
+            }
+            // The way back replays the way in: at `now` it is where the way in was at `replay`.
+            let replay = s.t0 + (*end - now).max(0);
+            for a in s
+                .asides
+                .iter_mut()
+                .filter(|a| a.out && !a.back && replay <= a.there)
+            {
+                a.back = true;
+                out.push((
+                    s.ground,
+                    Walk {
+                        body: a.walk.body,
+                        from: a.walk.to,
+                        to: a.walk.from,
+                        speed: a.walk.speed,
+                    },
+                ));
+            }
+        }
+        out
     }
 
     /// Whether crew `activity`'s part is being fed in, or is on its way back from a feed.
@@ -2274,6 +2433,43 @@ mod tests {
         assert_eq!(who, id(2));
         let there = between(f.via, to, (0, f.slide), when).unwrap().0;
         assert!((1_100_000..1_160_000).contains(&there.x), "{there:?}");
+        // E102 (found on #5386): from where it lets go it steps 0.6 m off the part's line, there before the one walked
+        // in beside the part comes within 0.6 m of where it stood: the two never end in one place.
+        let [(step, set_off)] = f.asides[..] else {
+            panic!("one steps aside: {:?}", f.asides)
+        };
+        assert_eq!((step.body, set_off), (id(2), when));
+        assert_eq!(step.from, crew[1].feet);
+        assert_eq!((step.to.x, step.to.z.abs()), (crew[1].feet.x, STEP_ASIDE));
+        let there_by = set_off + (STEP_ASIDE * 1_000_000).div_ceil(step.speed);
+        let walker = f.walks[0];
+        let gap = |at: Micros| {
+            let p = walked_to(&walker, f.slide, at);
+            (i128::from(p.x - step.from.x).pow(2) + i128::from(p.z - step.from.z).pow(2)).isqrt()
+        };
+        assert!(
+            gap(there_by) >= i128::from(STEP_ASIDE),
+            "stepped off before the walker is near: {} mm at {there_by} µs",
+            gap(there_by) / 1000
+        );
+        // Each end of the slide, the two stand more than a body's width apart.
+        let width = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
+        let end = walked_to(&walker, f.slide, f.slide);
+        let apart =
+            (i128::from(end.x - step.to.x).pow(2) + i128::from(end.z - step.to.z).pow(2)).isqrt();
+        assert!(
+            apart > i128::from(width),
+            "{} mm apart at the end",
+            apart / 1000
+        );
+        // With no ground either side of the line where it lets go, it is refused by name before anyone moves.
+        let pinned = Feed {
+            walk: &|_, _, _, b| b.x > 900_000 && b.z == 0,
+            ..Feed { ..feed }
+        };
+        let r = fed(&(), &crew, from, to, &pinned).expect_err("no step aside");
+        assert_eq!(r.name, "part.way-blocked");
+        assert!(r.detail.contains(&show(id(2))), "{}", r.detail);
         // Nothing under it where the carrier by the bay would let go.
         let bare = Feed {
             bears: &|_, _| false,

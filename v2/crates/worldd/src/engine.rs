@@ -2911,6 +2911,16 @@ impl Engine {
                     }
                 }
             }
+            // E102 (found on #5386): one who let go steps off the part's line before a walker comes near; on a way
+            // back, onto it again.
+            for (ground, w) in self.asm.as_mut().map(|s| s.asides(now)).unwrap_or_default() {
+                if let Err(r) = c.carry_on(w.body, walk_track(ground, &w)) {
+                    eprintln!(
+                        "worldd: {} did not step off its part's line: {r}",
+                        show(w.body)
+                    );
+                }
+            }
             let tracks: Vec<_> = self
                 .asm
                 .as_ref()
