@@ -52,7 +52,7 @@ export const MOTION = {
   turn: 38 * DEG, arc: 4, reach: 2, rise: 0.8, slide: 4,
   /** …and in distance and to a hold's place while the subject is aboard a ride (m/s): by its rider a camera that
    *  closes or opens half a metre in 0.3 s is the jolt the reel counts, the "juts in and out" of rides. */
-  aboard: 1.2,
+  aboard: 1.2, aboardRise: 0.5,
   /** Peak accelerations of a move: the same five, a second. */
   turnAccel: 60 * DEG, arcAccel: 4, reachAccel: 3, riseAccel: 1.2, slideAccel: 3,
   /** A slow move (a cut was the answer and none was to be had) takes at most this long. */
@@ -208,7 +208,7 @@ export class Rig {
     // a ride's shots stand at any height (no eye-level band), so aboard a ride every move keeps the rise limit, a slide
     // to a standing camera and a slow move too (a slide went 3 m up in 2 s to a carousel's high view, a forced climb);
     // and it comes nearer or draws back gently, however long that takes
-    const aboard = s.kind === 'ride' || !!s.rider, up = aboard ? needs(to[1] - e[1], M.rise, M.riseAccel) : 0;
+    const aboard = s.kind === 'ride' || !!s.rider, up = aboard ? needs(to[1] - e[1], M.aboardRise, M.riseAccel) : 0;
     if (shot.anchor) {
       const far = Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]);
       T = Math.max(up, needs(far, aboard ? M.aboard : M.slide, M.slideAccel));

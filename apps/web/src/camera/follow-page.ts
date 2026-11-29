@@ -158,7 +158,7 @@ export class NewFollow {
     const lead: MemberIn = { id: f.id, p: [me.p[0], me.p[1], me.p[2]], facing: me.yaw ?? null, future: futureOf(f.chunks, f.id, f.tick, f.dt) };
     const members: MemberIn[] = [lead], things: ThingIn[] = [];
     const w = this.world, node = nodeFor(w, f.id), facts = node ? w.facts.of(node) : null;
-    let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'], rider = false;
+    let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'], rider: SubjectIn['rider'];
     this.own = []; this.through = [];
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
@@ -185,7 +185,8 @@ export class NewFollow {
           }
         } else this.rideOf = '';
         // at rest the subject is the rider, a Soul with its place on the ride as the thing it uses
-        if (r.rest) rider = true; else kind = 'ride';
+        if (!r.rest) kind = 'ride';
+        rider = r.rider;
         carrier = r.carrier; this.through = this.own = r.own; if (r.near) this.through = r.near; things.push(...(r.things ?? []));
       } else {
         const box = facts.ride?.box ?? (still ? facts.reserved?.box : null) ?? null;

@@ -105,7 +105,11 @@ export class Carried {
 
 /** `rest`: the ride is at rest and the subject is its rider (a Soul, with `things` as what it uses); `near` is then
  *  the rider's own place on the ride, the only part of the ride a look at the rider may pass through. */
-export type RideSubject = Pick<SubjectIn, 'carrier' | 'things'> & { own: Own[]; whole: boolean; rest?: boolean; near?: Own[] };
+export type RideSubject = Pick<SubjectIn, 'carrier' | 'things' | 'rider'> & { own: Own[]; whole: boolean; rest?: boolean; near?: Own[] };
+/** A rider whose seat moves with its cabin is drawn sat in an open car with sides to its shoulders (the page's
+ *  WorldRideCars: a cable car's cabin, a boat's cockpit); from eye level only the top of its head shows over the side.
+ *  From this far above, its head and shoulders do. */
+export const CAR_DOWN = (30 * Math.PI) / 180;
 
 /** The ride part of a subject. `ride`: what holds the followed body; `now`: world time, µs; `at`: the body's feet;
  *  `carried`: whether the ride is carrying it now (`Carried`; a ride at rest is framed for its rider). */
@@ -138,7 +142,7 @@ export function rideSubject(ride: Ride, places: ReadonlyMap<string, number[]>, n
   // from it on the reel, so the camera framed the empty station with the Soul behind it)
   if (home && radius <= WHOLE && Math.hypot(at[0] - home.x, at[2] - home.z) <= radius + AWAY) return { carrier: { p: [home.x, home.y0, home.z] }, things: [{ id: ride.id, p: [home.x, home.y0, home.z], radius, height }], own, whole: true };
   const cabin: ThingIn = { id: ride.slot === null ? ride.id : seatKey(ride.id, ride.slot), p: at, radius: CABIN.radius, height: CABIN.height };
-  return { things: [cabin], own, whole: false };
+  return { things: [cabin], own, whole: false, ...(ride.seat ? { rider: { down: CAR_DOWN } } : {}) };
 }
 
 /** A ride at rest: its rider is the subject, framed as a Soul is (near enough to read, from a side that shows it),
@@ -147,7 +151,7 @@ export function rideSubject(ride: Ride, places: ReadonlyMap<string, number[]>, n
  *  what is at the rider's own place (`near`) may stand in the line, so a view through the boat's own sail is no view. */
 function rider(ride: Ride, at: Vec3, own: Own[]): RideSubject {
   const place: ThingIn = { id: ride.slot === null ? ride.id : seatKey(ride.id, ride.slot), p: at, radius: CABIN.radius, height: RIDER };
-  return { things: [place], own, near: [{ x: at[0], z: at[2], r: CABIN.radius, y0: at[1] - 1, y1: at[1] + CABIN.height }], whole: false, rest: true };
+  return { things: [place], own, near: [{ x: at[0], z: at[2], r: CABIN.radius, y0: at[1] - 1, y1: at[1] + CABIN.height }], whole: false, rest: true, rider: { down: ride.seat ? CAR_DOWN : 0 } };
 }
 
 /** Whether point (x, y, z) is inside one of the ride's own bounds, grown by `pad`. */

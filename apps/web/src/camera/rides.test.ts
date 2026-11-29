@@ -9,7 +9,7 @@ import type { MapNode } from './space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import { BAND, DEG } from './planner/shots.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
-import { CABIN, Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject } from './rides.ts';
+import { CABIN, CAR_DOWN, Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject } from './rides.ts';
 import type { Ride } from './world-facts.ts';
 
 const Q = 2 ** 30;
@@ -145,7 +145,7 @@ function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; boar
     space.own = [];
     if (now >= (o.board ?? 0)) {
       const r = rideSubject(o.facts, places.held, now * 1e6, p, carried.update(o.facts.id, now, p, future, rideSpeed(o.facts, places.held, now * 1e6)));
-      space.own = r.own; input = { kind: r.rest ? 'soul' : 'ride', members: input.members, things: r.things, ...(r.carrier ? { carrier: r.carrier } : {}), ...(r.rest ? { rider: true } : {}) };
+      space.own = r.own; input = { kind: r.rest ? 'soul' : 'ride', members: input.members, things: r.things, ...(r.carrier ? { carrier: r.carrier } : {}), ...(r.rider ? { rider: r.rider } : {}) };
     }
     const step = input.kind === 'ride' && !o.real ? played : dt;
     t += step;
@@ -268,6 +268,25 @@ test('a ride at rest is framed for its rider: near, from a side that shows the r
   const slow = film({ frames: 30 * 60, facts: boat, rider, course: at, facing: 0, view: { eye: [-14, 4, 12], look: [-2, 1, 0], fov: 45, aspect: 16 / 9 }, spent: 12.5 }).filter((f) => f.t >= 1);
   assert.ok(!slow.some((f) => f.cut) && Math.hypot(slow.at(-1)!.eye[0] - slow.at(-1)!.c[0], slow.at(-1)!.eye[2] - slow.at(-1)!.c[2]) > 4 + 0.9, 'no cut, and it is framed whole in the end');
   assert.ok(jolt(slow) < 0.5, `no jolt by the rider (${jolt(slow).toFixed(2)} m in 0.3 s)`);
+});
+
+test('a rider sat in an open car (its seat is a cabin) is looked at from above the car\'s side, and getting in is no forced climb', () => {
+  // a cable car's cabin standing 30 m out from its station; a Soul walks up, and from 5 s sits in it, 0.35 m lower
+  const station = ride('station', 2, 2, 5, { seat: true, slot: 1 }), board = 5;
+  const rider = (t: number): Vec3 => t < board ? [30 - 1.4 * (board - t), 0, 0] : [30, -0.35, 0];
+  assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), false).rider, { down: CAR_DOWN }, 'at rest, and in a car');
+  assert.deepEqual(rideSubject(ride('balloon', 2, 2, 6, { course: true }), new Map(), 0, [0, 0, 0], false).rider, { down: 0 }, "a balloon's basket is no car: eye level");
+  const run = (spent?: number) => film({ frames: 30 * 60, facts: station, rider, board, facing: 0, view: { eye: [20, 2, 6], look: [24, 1, 0], fov: 45, aspect: 16 / 9 }, spent });
+  for (const frames of [run(), run(4)]) {
+    const down = (f: Frame) => Math.atan2(f.eye[1] - f.p[1] - 1, Math.hypot(f.eye[0] - f.p[0], f.eye[2] - f.p[2])) / DEG;
+    for (const f of frames.filter((x) => x.t >= 22)) {
+      assert.ok(down(f) > 25 && down(f) < 45 && f.high, `looks into the car from above at ${f.t.toFixed(1)} s (${down(f).toFixed(0)}°)`);
+      assert.ok(size(f, 1.2) >= 0.12, `the seated rider is ${size(f, 1.2).toFixed(2)} of the frame's height`);
+      assert.ok(Math.abs(Math.atan2(f.eye[2] - f.p[2], f.eye[0] - f.p[0])) <= 120 * DEG, 'not from behind it');
+    }
+    assert.ok(climb(frames) < 2, `getting in is no forced climb (${climb(frames).toFixed(2)} m in 2 s)`);
+    assert.ok(jolt(frames.filter((f) => f.t >= board + 0.5)) < 0.5, `and no jolt (${jolt(frames.filter((f) => f.t >= board + 0.5)).toFixed(2)} m in 0.3 s)`);
+  }
 });
 
 test('getting on a ride is never a forced climb: a turning carousel is taken up by a cut, or with no cut to be had by a rise no faster than the rig moves', () => {
