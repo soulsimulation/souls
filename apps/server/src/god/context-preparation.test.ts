@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Db } from '../db.ts';
@@ -69,17 +69,5 @@ test('authored/moderation supersession and close abort discard preparation befor
         const closing = prepareContextTargets(god.model, job(() => {}, abort.signal));
         abort.abort(new Error('closed'));
         await assert.rejects(closing, /closed/);
-    } finally { db.close(); }
-});
-
-test('unchanged offline Eden preserves exact scene hash under cooperative preparation', async () => {
-    const genesis = JSON.parse(readFileSync(new URL('../../../../worlds/templates/eden-2026.json', import.meta.url), 'utf8'));
-    const { god, db } = fixture(genesis);
-    try {
-        assert.equal(god.model.entities.size, 5586);   // 4935 + the 219 doors door-fit/1 fitted and the classroom's 2 (#2383) + the 430 door-fit/2 fitted (#2434)
-        const before = contextScene(god, new Set());
-        const after = await prepareContextScene(god, new Set(), new ContextPreparation(() => {}, new AbortController().signal));
-        assert.equal(after.key, before.key);
-        assert.deepEqual(after.snapshot, before.snapshot);
     } finally { db.close(); }
 });

@@ -48,7 +48,7 @@ test('no site parses a forwarded address by itself', async () => {
   const root = new URL('../../../', import.meta.url).pathname;
   const sites = ['tools/world-launcher/flood.mjs', 'tools/world-launcher/launcher.mjs', 'apps/server/src/hub.ts', 'apps/server/src/http.ts',
     'apps/server/src/flood.ts', 'apps/server/src/welcome.ts', 'apps/server/src/edge/comms/index.ts'];
-  for (const f of sites) assert.match(readFileSync(join(root, f), 'utf8'), /import \{ ?addressKey(, forwardedAddress)? ?\} from '[./]+(apps\/server\/src\/)?address-key\.ts'/, `${f} imports addressKey`);
+  for (const f of sites) assert.match(readFileSync(join(root, f), 'utf8'), /import \{ ?addressKey(, forwardedAddress)? ?\} from '[./]+(apps\/server\/src\/)?address-key\.(ts|mjs)'/, `${f} imports addressKey`);
   const files = (dir: string): string[] => readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => e.isDirectory()
     ? (e.name === 'node_modules' ? [] : files(join(dir, e.name)))
     : /\.(ts|mjs)$/.test(e.name) && !/\.test\.(ts|mjs)$/.test(e.name) && e.name !== 'address-key.ts' ? [join(dir, e.name)] : []);

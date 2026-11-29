@@ -25,7 +25,6 @@ const LATER = 'one per program for now, listed in docs/design/world-cost.md (A4)
 /** file → [count, why]. */
 const ALLOWED: Record<string, [number, string]> = {
   'apps/server/src/auth.ts': [1, KEYED],
-  'apps/server/src/edge/body/pip.ts': [1, CACHE],
   'apps/server/src/edge/body/routes.ts': [1, KEYED],
   'apps/server/src/edge/comms/objects/framework.ts': [2, KEYED],
   'apps/server/src/edge/comms/objects/table.ts': [2, KEYED],
@@ -62,7 +61,6 @@ const ALLOWED: Record<string, [number, string]> = {
   'apps/server/src/moderation/classifier.ts': [1, LATER],
   'apps/server/src/moderation/routes.ts': [1, CACHE],
   'apps/server/src/moderation/store.ts': [1, KEYED],
-  'apps/server/src/moderation/validate.ts': [1, KEYED],
   'apps/server/src/split/delta-oracle.ts': [9, TOOL],
   'apps/server/src/split/delta.ts': [1, `${KEYED}; spotsN, spatialsN: ${PROGRAM}`],
   'apps/server/src/split/menu-world.ts': [1, KEYED],
