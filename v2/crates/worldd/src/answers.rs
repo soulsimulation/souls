@@ -3126,7 +3126,9 @@ impl Clock {
             let done = checked.and_then(|pm| {
                 let maps = pm.map(|pm| pm.maps);
                 let (replica, structure) = (&mut self.replica, &self.structure);
-                let mut effects = r.effects.clone();
+                // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
+                let mut effects =
+                    crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
                 for (k, e) in effects.iter_mut().enumerate() {
                     e.envelope.sequence = replica.version() + k as u64;
                 }
@@ -5338,6 +5340,20 @@ impl Clock {
                     );
                 }
                 self.end(id, |c| c.refused(actor, sequence, &r));
+            }
+        }
+        // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
+        let waits = self
+            .engine
+            .as_mut()
+            .map(Engine::start_waits)
+            .unwrap_or_default();
+        for w in waits {
+            let w = crate::assembly::waits_at_commit(&self.replica, &self.structure, vec![w]);
+            if !w.is_empty()
+                && let Err(r) = self.commit_forms(w)
+            {
+                eprintln!("worldd: a bay's waits were not written: {r}");
             }
         }
         for id in std::mem::take(&mut self.engine_done) {
