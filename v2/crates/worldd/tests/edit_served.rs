@@ -3192,6 +3192,108 @@ fn t4_two_crews_in_one_bay_leave_its_waits_true_at_each_commit() {
     );
 }
 
+/// #5374 review: the start's pass on an imported world whose bay is built (its two frames and four beams in its slots
+/// as the world's facts place them). Each bay's waits are written in a part of their own: written, the built bay says
+/// it is full (the empty map); refused by the joined-part rule (an imported bay holds no joints), the refusal is said,
+/// the field stays absent ("not stated") and nothing else of the start goes with it: the world serves and a Soul walks.
+#[test]
+fn t4_the_start_pass_on_an_imported_built_bay() {
+    let d = scratch("t4built");
+    let (facts, slots) = yard_world(&d);
+    let mut f = json::parse(&facts).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let at = |slot: &str| -> [i64; 3] {
+        match slot {
+            "upright_a" => [0, 0, -1_448],
+            "upright_b" => [0, 0, 1_448],
+            "beam_high_l" => [-572, 863, 0],
+            "beam_high_r" => [572, 863, 0],
+            "beam_low_l" => [-572, 254, 0],
+            _ => [572, 254, 0],
+        }
+    };
+    let built: BTreeMap<&str, &str> = BTreeMap::from([
+        ("yard-frame-1", "upright_a"),
+        ("yard-frame-2", "upright_b"),
+        ("yard-beam-1", "beam_low_l"),
+        ("yard-beam-2", "beam_low_r"),
+        ("yard-beam-3", "beam_high_l"),
+        ("yard-beam-4", "beam_high_r"),
+    ]);
+    let num = |v: i64| json::Value::Int(i128::from(v));
+    for (k, v) in top.iter_mut() {
+        let ("things", json::Value::Arr(a)) = (k.as_str(), v) else {
+            continue;
+        };
+        for t in a.iter_mut() {
+            let json::Value::Obj(o) = t else { continue };
+            let Some(slot) = o.iter().find_map(|(k, v)| match (k.as_str(), v) {
+                ("id", json::Value::Str(id)) => built.get(id.as_str()).copied(),
+                _ => None,
+            }) else {
+                continue;
+            };
+            o.retain(|(k, _)| !["parent", "pose", "slot"].contains(&k.as_str()));
+            let p = at(slot);
+            o.push(("parent".into(), json::Value::s("site-bay")));
+            o.push((
+                "pose".into(),
+                json::Value::Arr(vec![num(p[0]), num(p[1]), num(p[2]), num(0)]),
+            ));
+            o.push((
+                "slot".into(),
+                json::Value::Obj(vec![("n".into(), num(slots[slot] as i64))]),
+            ));
+        }
+    }
+    let facts = f.to_json();
+    let w = seed_entries(&d, &facts, 1, (36, -20), Some(&d.join("entries")));
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let bay = import_eden::load(&facts).unwrap().nodes["site-bay"];
+    let held = {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let h = t.handle(bay).unwrap();
+        t.children(h).unwrap_or(&[]).len()
+    };
+    assert_eq!(
+        held, 6,
+        "the imported bay holds its two frames and four beams"
+    );
+    // The start's pass: the field written, or its refusal said.
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut refused = None;
+    let waits = loop {
+        if let Some(v) = waits_of(&w, bay) {
+            break Some(v);
+        }
+        while let Ok(l) = s.lines.try_recv() {
+            if l.starts_with("worldd: a bay's waits were not written") {
+                refused = Some(l);
+            }
+        }
+        if refused.is_some() || Instant::now() > end {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    println!("the built bay's waits from the start: {waits:?}; refused: {refused:?}");
+    match (&waits, &refused) {
+        (Some(v), _) => assert_eq!(v, &Value::Map(BTreeMap::new()), "a full bay: the empty map"),
+        (None, Some(l)) => assert!(l.contains("support"), "refused by the rule: {l}"),
+        (None, None) => panic!("the start's pass neither wrote the field nor said why"),
+    }
+    // Nothing else of the start went with it: the world serves, and its Soul walks.
+    let mut hand = Hand::new(&socket, &w, w.souls[0]);
+    hand.walk_to(w.ground, v3(40 * M, 0, -22 * M));
+    let got = socket_end(&mut hand.s);
+    assert_eq!(got.kind, 1, "a Soul walks after the start: {got:?}");
+}
+
 /// 0.135 A2, review round seven: parts rest at the ground's height. On ground raised 1 m (terrain tiles, as Eden's),
 /// a frame set down as a holder leaves the world rests on the raised ground, not 1 m under it. Under the two-holder
 /// rule and the coordinator's decision of 28 Nov (N4), a frame is put in its slot by two, and when one of them

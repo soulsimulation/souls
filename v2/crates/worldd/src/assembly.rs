@@ -802,7 +802,7 @@ pub fn waits_at_commit(
                 .ok()
                 .and_then(|b| replica::effects::Part::read(&b).ok())
                 .and_then(|p| {
-                    let mut t = live.tree().clone();
+                    let mut t = live.tree().frozen();
                     t.apply(live.header(), &p).ok().map(|()| t)
                 });
             let Some(t) = t else {
