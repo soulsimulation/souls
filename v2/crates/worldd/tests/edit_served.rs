@@ -5886,7 +5886,7 @@ fn stand_crew(tag: &str) -> StandCrew {
 
 /// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
 fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew {
-    stand_crew_by(tag, souls, bay_at, &|_| {}, &mut |_, _| {})
+    stand_crew_by(tag, souls, bay_at, &|_| {}, &mut |_, _| None)
 }
 
 /// A creator's batch of edits, the names it gave: what [`stand_crew_by`]'s `build` places with.
@@ -5903,13 +5903,14 @@ struct Yard<'a> {
 
 /// [`stand_crew_in`] with `entries` run on the entries folder before the world is seeded (more kinds), and `build` run
 /// with the creator's place and the [`Yard`], before the crew is made (#5571: parts seated in the bay, an assembly of
-/// other kinds).
+/// other kinds). When `build` names a load and where its front and back stand to take it, the crew takes that instead
+/// of frame A (its `fa`).
 fn stand_crew_by(
     tag: &str,
     souls: u64,
     bay_at: Option<(i64, i64)>,
     entries: &dyn Fn(&Path),
-    build: &mut dyn FnMut(&mut PlaceEdit<'_>, Yard<'_>),
+    build: &mut dyn FnMut(&mut PlaceEdit<'_>, Yard<'_>) -> Option<(Id, Vec3, Vec3)>,
 ) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
@@ -6001,7 +6002,7 @@ fn stand_crew_by(
             return got.names;
         }
     };
-    build(
+    let other = build(
         &mut batch,
         Yard {
             rules: &rules,
@@ -6012,7 +6013,10 @@ fn stand_crew_by(
     );
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let (front, back) = frame_ends(where_is(&w, fa).2);
+    let (fa, (front, back)) = match other {
+        Some((load, f, b)) => (load, (f, b)),
+        None => (fa, frame_ends(where_is(&w, fa).2)),
+    };
     hands[0].walk_to(g, front);
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
