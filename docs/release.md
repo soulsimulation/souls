@@ -161,7 +161,7 @@ main's HEAD under the freeze below, as before.
 One dispatch takes a merged sha through both releases at that sha (0.133 R13): today's system (ship, eyes, publish)
 and Engine v2's ([release-v2.yml](../v2/docs/release.md), called twice). Preflight runs Engine v2's checks too, so a
 refusal on either side stops both before anything moves. The **v2** job builds and stages by hash while ship stages,
-under ship's own conditions; **v2-move** runs after ship's verdict and moves every world by canary; **eden-check**
+under ship's own conditions; **v2-move** runs after ship's verdict and moves every world by canary (a world whose `worldd@` unit is disabled was stopped on purpose and stays stopped: not deployed, not counted); **eden-check**
 reads `/w/eden/` (HTTP 200 and the build it should name); publish waits for all of it and makes the tag, the GitHub
 Release and the changelog pull request once. Engine v2's checks count the merge queue's green `ci` run at the sha, so a
 merged fix needs no CI run of its own on main: the v2 legs' tests ran on the pull request's own head, not on the tree
