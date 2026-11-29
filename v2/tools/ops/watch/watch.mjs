@@ -126,9 +126,9 @@ export function transitions(prev, seen, instances, now) {
       delete checks[name];
     }
   }
-  // A world that was down and is on no look of a reachable instance (it was moved or removed) is no longer watched.
+  // A world or memory check that was down and is on no look of a reachable instance (moved, removed) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:restarts of )?world .+ on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of )?world .+|memory) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push(`- ${name} (no longer on the machine)`);
       delete checks[name];
