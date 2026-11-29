@@ -287,13 +287,13 @@ export class FollowPlanner {
   }
 
   /** Whether the drawn scene sees the subject's head from `eye` (true without a probe). */
-  private real(s: Subject, eye: Vec3, body = false): boolean {
+  private real(s: Subject, eye: Vec3, body = false, head = true): boolean {
     if (!this.probe) return true;
     const cx = s.centre[0], cz = s.centre[2], flat = Math.hypot(eye[0] - cx, eye[2] - cz), u = flat > 1e-6 ? Math.min(0.9, s.shell / flat) : 0;
     const x = cx + (eye[0] - cx) * u, z = cz + (eye[2] - cz) * u;
     // (C15, `body`: a shot the camera chooses for its looks must show the body too: a load carried in front of it, a
     // counter, a neighbour stand in the drawn scene and not on the map)
-    return this.probe(eye[0], eye[1], eye[2], x, s.centre[1] + Math.min(s.height, 2.6) * 0.9, z) && (!body || this.probe(eye[0], eye[1], eye[2], x, s.centre[1] + 0.6 * Math.min(s.height, 1.75), z));
+    return (!head || this.probe(eye[0], eye[1], eye[2], x, s.centre[1] + Math.min(s.height, 2.6) * 0.9, z)) && (!body || this.probe(eye[0], eye[1], eye[2], x, s.centre[1] + 0.6 * Math.min(s.height, 1.75), z));
   }
 
   private doubt(t: number, eye: Vec3): void {
@@ -446,7 +446,8 @@ export class FollowPlanner {
     this.behindSince = behind ? this.behindSince ?? t : null;
     // (C15: and so is a view in which the drawn scene covers the body while the head shows: a load carried in front of
     // it, a counter, a neighbour. The camera looks for a shot that shows it, in its own time.)
-    this.coveredSince = this.probe && !this.real(s, eye, true) ? this.coveredSince ?? t : null;
+    // (asked of the drawn scene once a second: a ray there is the dearest thing a decision does)
+    if (this.probe && this.stats.decisions % 3 === 0) this.coveredSince = !this.real(s, eye, true, false) ? this.coveredSince ?? t : null;
     const covered = this.coveredSince !== null && t - this.coveredSince >= T.covered;
     const behindTired = behind && t - (this.behindSince ?? t) >= (t - s.moment < 2 * T.turned ? T.turned : T.behind);
     const tired = covered || behindTired;
