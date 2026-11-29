@@ -1204,12 +1204,26 @@ fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
     let got = socket_end(&mut k.hands[2].s);
     k.ok(got, "j1 fed in");
     assert_eq!(joints_at(&k.w, j), 2, "j1 rests on both 1.8 m beams");
-    let s = node_samples(&k.w, c)[n0..].to_vec();
+    // The world's set-in track starts where the carry's last sample left the node (the samples before it are the
+    // carry's own, at its height, as it settles in the crew's last steps): its first sample above that height is the
+    // rise's, so the rise's line is the sample before it.
+    let all = node_samples(&k.w, c)[n0..].to_vec();
+    let base = all
+        .windows(2)
+        .position(|w| w[1].y > w[0].y)
+        .expect("the 2x4 is raised");
+    assert!(
+        all[..base].iter().all(|p| p.y == all[base].y),
+        "before the rise, the node is carried at one height: {:?}",
+        &all[..=base]
+    );
+    let s = all[base..].to_vec();
     let (start, top) = (s[0], s.iter().map(|p| p.y).max().unwrap());
     let off = |p: &Vec3| (p.x - start.x).abs().max((p.z - start.z).abs());
     let slid = s.iter().filter(|p| off(p) > 1_000).count();
     println!(
-        "{} samples, {slid} off its rise's line; at most {} mm along the ground, {} mm up",
+        "{} carry samples, then {} on the set-in's track, {slid} off its rise's line; at most {} mm along the ground, {} mm up",
+        base,
         s.len(),
         s.iter().map(off).max().unwrap() / 1000,
         top / 1000
