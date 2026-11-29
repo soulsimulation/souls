@@ -31,11 +31,11 @@ step toolchain bash -c 'rustup component add rustfmt clippy && rustup target add
 # lines and lines that embed a fixture file (data) are set aside; tests and fixtures name kinds on purpose.
 # Nor a library kind (E107, #5421): no quoted name starting `mars:` or `eden:`, and no quoted plain name of a
 # construction kind (`"rack_bay"`, from `content/kinds/construction`), outside test files (`tests.rs`, `*_tests.rs`),
-# `#[cfg(test)]` items and comment lines. The one exception is ENGINE_OWN: the structural kinds and the verbs the import
+# `#[cfg(test)]` items and comment lines. The one exception is ENGINE_OWN: the structural and link kinds the import
 # names (N1, #2649; `sim::ground::scene`, `sim::links`), which the engine is built on, not a library's kinds; the
 # release canary's verb (`supervisor::deploy`); and `"carry"`, the format's word for how a need moves a thing
 # (`replica::rules`' `moves`, `"by": "carry" | "push"`), which the carry activity's plain name shares.
-ENGINE_OWN='"eden:(ground|floor|room|window|place|doorway|water|door|door_opened|stairs|ramp|ladder|walk|sit|lie|rise|describe)[@"]|"carry"'
+ENGINE_OWN='"eden:(ground|floor|room|window|place|doorway|water|door|door_opened|stairs|ramp|ladder|describe)[@"]|"carry"'
 library_kinds() {
   local plain
   plain=$(node -e 'const fs = require("fs"), d = process.argv[1];
