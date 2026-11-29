@@ -565,6 +565,14 @@ test('#5501: a post in the back carrier\'s first metre steps the crew square to 
     assert.equal(plain.then, undefined, JSON.stringify(things));
     assert.deepEqual(plain[0].params[1], [5.7e6, 0, 0]);
   }
+  // A frame lying flat on the ground (its posts' boxes turned on their side, 76 mm high), across the back's way, and
+  // 20 m behind it with a post's line just beside the back's: walked over, and no box far off on the plan (the
+  // strangers' first farm run read a lying 12 ft frame 24 m off as a strip in the back's way).
+  const lying = { kind: 'mars:rack_upright_12ft', rot: [ONE / 2, -ONE / 2, ONE / 2, ONE / 2] };
+  for (const pos of [[-0.9e6, 38_000, 0], [-20e6, 38_000, 0.272e6]]) {
+    const r = copy([{ id: id(11), ...lying, pos }]), c2 = { ...ctxOf(r), kinds: { ...k, 'mars:rack_upright_12ft': entry('construction', 'rack_upright_12ft.json') } };
+    assert.equal(carryIntents({ do: 'to', crew: CREW, where: '4.35,-0.5' }, c2).then, undefined, `a frame lying at ${pos}`);
+  }
   // A post on both sides of the back: each side is taken, so no step is found and the walk goes as asked.
   const both = ctxOf(copy([post, { id: POST2, kind: 'test:post', pos: [-0.9e6, 0, -0.12e6] }, { id: id(9), kind: 'test:post', pos: [-1.35e6, 0, 0.5e6] }, { id: id(10), kind: 'test:post', pos: [-1.35e6, 0, -0.5e6] }]));
   assert.equal(clearStart(both, CREW, [5.7e6, 0]).point, null);
@@ -584,7 +592,7 @@ test('#5501: a post in the back carrier\'s first metre steps the crew square to 
 test('#5501: held up, the next is the same walk from a step clear of it; broken off, taking it again', async () => {
   const { clearNext, heldUpAside } = await import('./carry.mjs');
   const crew = id(8), bay = id(5);
-  const detail = `s_b is 512 mm off its place (at -6.951,19.799 m; place -6.400,19.790 m); in its way: s_st; still held; next: carry to ${crew} -4.971,18.443 or -4.971,20.443, then on`;
+  const detail = `s_b is 512 mm off its place (at -6.951,19.799 m; place -6.400,19.790 m); in its way: s_st; still held; next: carry to carry_activity 8 (${crew}) -4.971,18.443 or -4.971,20.443, then on`;
   assert.deepEqual(heldUpAside(detail), [-4.971, 18.443]);
   const req = { op: 'carry', do: 'to', crew, where: 'rack bay', slot: 'upright_a' };
   const held = { ok: false, phase: 'refused', code: 'souls:crew-held-up', detail };

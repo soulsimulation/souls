@@ -392,7 +392,18 @@ export function boxesOf(at, entry) {
   const rows = Array.isArray(g?.solids_mm) ? g.solids_mm
     : Array.isArray(b) && b.length === 3 && b[1] >= STEP / 1000 ? [[0, 0, b[0] / 2, b[2] / 2, 0, 0, b[1]]] : [];
   const rot = at.rot ?? [ONE, 0, 0, 0];
+  // Turned about y only, a box stays a box on the plan; tilted (a frame lying down), its corners' extent on the plan and
+  // in height (a frame lying flat is a low box, walked over).
+  const tilted = Math.hypot(rot[1], rot[3]) > 1e-3 * Math.hypot(...rot);
   return rows.filter((r) => Array.isArray(r) && r.length === 7 && r.every(Number.isFinite)).map(([cx, cz, hx, hz, yaw, y0, y1]) => {
+    if (tilted) {
+      const corners = [-1, 1].flatMap((a) => [y0, y1].flatMap((y) => [-1, 1].map((b) => {
+        const v = turn(yawQuat(yaw), [a * hx * 1000, y * 1000, b * hz * 1000]), p = turn(rot, [cx * 1000 + v[0], v[1], cz * 1000 + v[2]]);
+        return p.map((c, k) => c + at.pos[k]);
+      })));
+      const lo = [0, 1, 2].map((k) => Math.min(...corners.map((p) => p[k]))), hi = [0, 1, 2].map((k) => Math.max(...corners.map((p) => p[k])));
+      return { c: [(lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2], half: [(hi[0] - lo[0]) / 2, (hi[2] - lo[2]) / 2], inv: [ONE, 0, 0, 0], y: [lo[1], hi[1]] };
+    }
     const c = turn(rot, [cx * 1000, 0, cz * 1000]), q = times(rot, yawQuat(yaw)), inv = [q[0], -q[1], -q[2], -q[3]];
     return { c: [at.pos[0] + c[0], at.pos[2] + c[2]], half: [hx * 1000, hz * 1000], inv, y: [at.pos[1] + y0 * 1000, at.pos[1] + y1 * 1000] };
   });
@@ -499,7 +510,8 @@ export async function goOn(answer, ask) {
 /** The point square to the load a `souls:crew-held-up` refusal names first (worldd's `next: carry to <crew> x,z or
  *  x,z`): [x, z] metres, or null. */
 export function heldUpAside(detail) {
-  const m = /next: carry to \S+ (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) or /.exec(String(detail ?? ''));
+  // the crew as the world shows it: its name and id (`carry_activity 2 (<id>)`), or its id alone
+  const m = /next: carry to .*? (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) or -?\d/.exec(String(detail ?? ''));
   return m ? [Number(m[1]), Number(m[2])] : null;
 }
 
