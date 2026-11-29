@@ -5,6 +5,7 @@ import { recordedTakeChunkSchema } from '@souls/protocol';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { cutSeatMoves, glideOf, type SeatMove } from './take-gestures.ts';
 import { activityAt, chunkEnd, chunkOf, motionAt, positionAt, facingHandoffs, DT, TICKS, TICK_US, TURN_RATE, type Body } from './takes.ts';
 
 const FROM = 1000; // a chunk's first tick (aligned to TICKS)
@@ -168,4 +169,33 @@ test('P5d: the glides move no position; every track position is the samples\'', 
     const p = at(s).p, want = positionAt(b.samples, us(s))!;
     assert.ok(Math.hypot(p[0] * 1000 - want[0], p[1] * 1000 - want[1], p[2] * 1000 - want[2]) <= 1, `${s}: ${p} vs ${want}`);
   }
+});
+
+test('P5d review: a run\'s end cuts only its own seat moves', () => {
+  const moves: SeatMove[] = [{ kind: 'sit', start: us(2), contact: us(2.6), end: us(3), run: 'mine' }];
+  cutSeatMoves(moves, us(2.2), 'another'); assert.equal(moves[0].cut, undefined, 'another run ending leaves the sit whole');
+  cutSeatMoves(moves, us(2.2), 'mine'); assert.equal(moves[0].cut, us(2.2), 'its own run ending cuts it');
+});
+
+test('P5d review: a sit cut before its contact glides back for as long as it had run, and is not drawn as a walk', () => {
+  const m: SeatMove = { kind: 'sit', start: us(2), contact: us(2.6), end: us(3), cut: us(2.3) };
+  assert.deepEqual(glideOf(m), [us(2), us(2.6)]);
+  const samples: Body['samples'] = [{ at: us(0), p: [1100, 0, 574] }, { at: us(0.5), p: [1100, 0, 574] }];
+  for (let k = 1; k <= 15; k++) samples.push({ at: us(0.5 + k * 0.1), p: lerp([1100, 0, 574], S0, k / 15) });
+  const mid = lerp(S0, Q, ease(.5));
+  for (let k = 1; k <= 6; k++) samples.push({ at: us(2 + k * 0.05), p: lerp(S0, mid, k / 6) });
+  for (let k = 1; k <= 6; k++) samples.push({ at: us(2.3 + k * 0.05), p: lerp(mid, S0, k / 6) });
+  samples.push({ at: us(4), p: S0 });
+  const b: Body = { entity: 'v2_s_1', soul: 'soul-s-1', name: 'Sol', heading: Math.PI, samples, seatMoves: [m] };
+  for (const s of ticksIn(2, 2.55)) assert.notEqual(activityAt(b, us(s)), 'walk', `activityAt at ${s}`);
+});
+
+test('P5d review: a seat sample a tick after the record\'s contact does not flicker to standing; a rise from a bed keeps its timing', () => {
+  const late = seatBody(), seat = late.samples.find(x => x.seat)!;
+  late.samples.splice(late.samples.indexOf(seat), 1, { ...seat, at: us(2.65) });
+  for (const s of ticksIn(2.05, 2.8)) assert.equal(activityAt(late, us(s)), 'sit', `sit at ${s}`);
+  const bed = { height: 400, lie: true }, lying: Body = { entity: 'v2_s_1', soul: 'soul-s-1', name: 'Sol', heading: 0,
+    samples: [{ at: us(0), p: Q, seat: bed }, { at: us(2.45), p: Q, seat: bed }, { at: us(2.5), p: Q }, { at: us(3.1), p: S0 }],
+    seatMoves: [{ kind: 'rise', start: us(2), contact: us(2.5), end: us(2.8) }] };
+  for (const s of ticksIn(2, 2.45)) assert.equal(activityAt(lying, us(s)), 'lie', `lying until its contact at ${s}`);
 });

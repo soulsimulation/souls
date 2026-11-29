@@ -721,10 +721,14 @@ export class TakePeople {
   /** P5d: the glides of `id`'s recorded sits, lies and rises (v2 takes.ts), on this take's tick axis. */
   private glideTicks(id: string): [number, number][] {
     const out: [number, number][] = [], tick = (us: number) => us / (this.take.dt * 1e6) - this.take.startTick;
-    for (const r of new Set(this.seatMoves.get(id)?.v ?? [])) {
-      if (!r) continue;
+    // each record as last written (a later chunk may carry its cut), keyed by its kind and start
+    const newest = new Map<string, SeatMoveRec>();
+    for (const r of this.seatMoves.get(id)?.v ?? []) if (r) newest.set(r.kind + '@' + r.start, r);
+    for (const r of newest.values()) {
       if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(r.land)]); }
-      else if (Math.min(r.contact, r.cut ?? Infinity) > r.start) out.push([tick(r.start), tick(Math.min(r.contact, r.cut ?? Infinity))]);
+      // a sit cut before its contact glides back for as long as it had run (D1b)
+      else if (r.cut !== undefined && r.cut < r.contact) { if (r.cut > r.start) out.push([tick(r.start), tick(r.cut + Math.max(r.cut - r.start, this.take.dt * 1e6))]); }
+      else if (r.contact > r.start) out.push([tick(r.start), tick(r.contact)]);
     }
     return out;
   }
