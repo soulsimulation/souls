@@ -2389,6 +2389,9 @@ mod put_holders;
 #[path = "edit_served/carry_blocked.rs"]
 mod carry_blocked;
 
+#[path = "edit_served/put_off_surface.rs"]
+mod put_off_surface;
+
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
