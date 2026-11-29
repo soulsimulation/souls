@@ -233,7 +233,8 @@ export class FollowPlanner {
   private scored(t: number, s: Subject, view: View, from: Vec3, opening = false): { shot: Shot; v: Verdict }[] {
     const lens = visibleLens(view), ctx = this.scene(t, s, view, opening), list = candidates(s, lens.fov, lens.aspect, ctx).map((shot) => ({ shot, v: judge(this.space, s, shot, from, t, this.distrust, true, ctx) }));
     this.stats.scored = list.length;
-    return list.filter((c) => c.v.ok).sort((a, b) => b.v.score - a.v.score);
+    // (a close shot and a big-sky wide are taken on purpose, at their moment, by a decision: never as a first shot)
+    return list.filter((c) => c.v.ok && c.shot.kind !== 'close' && !c.shot.drop).sort((a, b) => b.v.score - a.v.score);
   }
 
   /** The first shot: the best from where the page's camera already is, eased into; a cut when that is far off. */
