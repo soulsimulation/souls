@@ -3,7 +3,8 @@
 // three.js), a function of the engine's body point and the frame's pose — renderers only read.
 //
 // * LADDER (climb-up / climb-down): on a W2 `climb:` link (up the frame's outside face, beside the
-//   column) or a year-build frame stance (`stance:…`, up beside the column, round it onto the face).
+//   column) or a year-build frame stance (`stance:…`, up beside the column, round it onto the face); on the new
+//   engine, a floor's ladder row the take names (`ladder:…`, E205: `ladderOn`), climbed up at its foot against its face.
 //   The climber faces the frame: the hold line is the frame plane point in front of the climb axis
 //   (clamped between the columns, so a climber beside a column holds the column). Feet on rungs of a
 //   0.35 m pitch from the ground (0.25 m first — the Kit frame's lowest bracing node, then half its
@@ -109,6 +110,28 @@ function stanceAt(u: Entity, ref: NonNullable<ReturnType<typeof parseStance>>): 
 }
 
 /**
+ * E205: a new-engine ladder as the take's `on` names it (apps/web/src/v2-engine/takes.ts), self-contained because a
+ * new-engine take carries no climb links: `ladder:<link>|ax,az,hx,hz,ground,top,ex,ez`, metres, world. `ax, az` is the
+ * foot (the climb axis), `hx, hz` the face it is climbed against (the world's link row's last rung point), `ground`
+ * and `top` the heights the body rises between at the foot, `ex, ez` the furthest point across it went at the top.
+ */
+export function ladderOn(link: string, l: Pick<Ladder, 'axis' | 'hold' | 'ground' | 'top' | 'exit'>): string {
+  const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
+  return `ladder:${link}|${[...l.axis, ...l.hold, l.ground, l.top, ...l.exit].map(f).join(',')}`;
+}
+
+/** The ladder a `ladderOn` names, or null: the hold is its face, the direction foot to face. */
+export function ladderOf(on: string | undefined): Ladder | null {
+  const m = /^ladder:[^|]*\|(.+)$/.exec(on ?? '');
+  const v = m ? m[1].split(',').map(Number) : [];
+  if (v.length !== 8 || !v.every(Number.isFinite)) return null;
+  const axis: V2 = [v[0], v[1]], hold: V2 = [v[2], v[3]];
+  const d = sub(hold, axis), dl = len(d);
+  if (dl < 1e-3 || v[5] <= v[4]) return null;
+  return { kind: 'ladder', axis, hold, dir: [d[0] / dl, d[1] / dl], ground: v[4], top: v[5], exit: [v[6], v[7]], stance: null };
+}
+
+/**
  * What the rack structure does to this person's pose, or null: `on` = engine human.on, `activity`,
  * `get` = entity lookup (the frame), `links` = the scene's climb links (W2 `climb:` paths).
  */
@@ -116,6 +139,7 @@ export function frameCtx(on: string | undefined, activity: string, get: (id: str
   if (activity === 'beam-walk') return { kind: 'beam' };
   if (!on) return null;
   const climbing = activity === 'climb-up' || activity === 'climb-down';
+  if (on.startsWith('ladder:')) return climbing ? ladderOf(on) : null;
   const st = parseStance(on);
   if (st) {
     const u = get(st.upright);
