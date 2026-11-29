@@ -155,7 +155,7 @@ test('a Soul that walks into a small room and stops is held at eye level from it
   assert.ok(last!.fov < 70 && last!.fov >= 45, `${last!.fov}`);
 });
 
-test('another storey hides: its floor between the camera and the Soul is not seen through; on a flight the room changes two thirds up', () => {
+test('another storey hides: its floor between the camera and the Soul is not seen through; on a flight the room changes as the Soul comes into the next floor\'s sight', () => {
   const st = new SpaceWorkerState(), map = new SpaceMap(), ring = [[0, 0], [6000, 0], [6000, 5000], [0, 5000]];
   map.apply(st.receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), node('r', 'eden:room', [0, 0, 0], { outline: ring, fields: { 9: 2600 } }), node('r2', 'eden:room', [0, 2.9, 0], { outline: ring, fields: { 9: 2600 } })], removed: [] } })!);
   const plans = new RoomPlans(map), low = map.roomAt(3, 1, 3), up = map.roomAt(3, 4, 3);
@@ -166,9 +166,12 @@ test('another storey hides: its floor between the camera and the Soul is not see
   assert.equal(plans.shows([3, 1.5, 3], [4, 2.9, 4]), false);
   assert.equal(plans.shows([3, 1.5, 3], [4, 0, 4]), true);
   assert.equal(plans.shows([3, 4.4, 3], [4, 2.9, 4]), true);
-  // on a flight: the floor below until two thirds up, then the floor above
-  assert.equal(map.roomAt(3, 1.7 + INTERIOR.mid, 3), low);
-  assert.equal(map.roomAt(3, 2 + INTERIOR.mid, 3), up);
+  // on a flight up: the floor above once the head is through it (here from 1.35 m up); on a flight down: the floor below
+  // once the legs are under it (here from 1.7 m up)
+  assert.equal(map.roomAt(3, 1.25 + INTERIOR.midUp, 3), low);
+  assert.equal(map.roomAt(3, 1.45 + INTERIOR.midUp, 3), up);
+  assert.equal(map.roomAt(3, 1.8 + INTERIOR.midDown, 3), up);
+  assert.equal(map.roomAt(3, 1.6 + INTERIOR.midDown, 3), low);
 });
 
 test('the close view stands on the face side at eye level, about 2 m off, clear of the table', () => {

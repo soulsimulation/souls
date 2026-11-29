@@ -41,10 +41,10 @@
 //   where the page gives one, and against the map only away from the walls.
 //
 // **Storeys.** The map holds no floor between storeys (a cell has one span), so a look up a stairwell reads clear on
-// it. A room's floor between the camera and the Soul hides it here (`floorBetween`). On a flight the Soul's room is
-// the lower one until it is two thirds up (`mid`), then the upper: the floor above is cut to as the Soul comes up
-// through it (not as the flight starts: the camera then stood upstairs for seconds with nobody in sight), and the
-// floor below as it goes down under it.
+// it. A room's floor between the camera and the Soul hides it here (`floorBetween`). On a flight up the Soul's room
+// is the upper one once its head is through that floor (`midUp`), on a flight down the lower one once its legs are
+// under it (`midDown`): the floor it goes to is cut to as the Soul comes into its sight (not as the flight starts:
+// the camera then stood upstairs for seconds with nobody in sight).
 //
 // Which room: the room that holds the subject's centre on the map (space-map.ts `roomAt`, the rooms' own outlines: so
 // imported buildings with room data are covered as generated ones are), and, a little before it is in, the room its
@@ -80,10 +80,11 @@ export const INTERIOR = {
   /** A room that gave no vantage is tried again after this long. */
   retry: 0.5,
   /** Stairs: a forecast that rises or falls `climb` m in `stay` seconds is on a flight (no cut ahead of it then). The
-   *  Soul's room is the one that holds the point `mid` m over its feet: on a flight between two storeys of 2.8 m that
-   *  is the upper one from 1.85 m up, where its middle is as near the eye level of a camera upstairs as of one below
-   *  (earlier, the camera upstairs looked down at its own floor for seconds; later, the one below up at a ceiling). */
-  climb: 0.4, mid: 0.65,
+   *  Soul's room is the one that holds the point `mid` m over its feet; on a flight up `midUp`, down `midDown`: between
+   *  two storeys 2.8 m apart it is upstairs from 1.25 m up (its head is through the floor above: later, the camera below
+   *  looked up at that floor's underside for 2 s with nobody in sight) and downstairs from 1.6 m up on the way down
+   *  (its legs are under that floor: later, the camera upstairs looked down at its own floor). */
+  climb: 0.4, mid: 1, midUp: 1.25, midDown: 0.9,
   /** Settled: still `settle` s within `uses` m of the thing it has reserved (it sits, it uses it), or still `idle` s
    *  without one. The close view is cut to once then (keeping the limiter's spacing). It stands about `closeDists[0]` m
    *  from the Soul (tried in `closeDists`, nearer in a small room), at `closeTurns` from its front (profile only as a
@@ -504,6 +505,8 @@ export class Interior {
   private readonly map: RoomMap;
   private at = -Infinity; private outSince: number | null = null; private lostSince: number | null = null; private tried = -Infinity;
   private stillSince: number | null = null; private settled = false;
+  /** On a flight of stairs: 1 going up, -1 going down, 0 off one. */
+  private climbing = 0;
   /** The room wanted and since when (a Soul headed for a thing in a small room is waited for from then). */
   private wanted = 0; private wantedAt = 0;
   /** The drawn scene's last word on whether the held vantage shows the Soul, and when it was asked. */
@@ -515,7 +518,7 @@ export class Interior {
 
   constructor(map: RoomMap) { this.map = map; this.plans = new RoomPlans(map); }
 
-  reset(): void { this.set(null); this.room = this.released = this.wanted = 0; this.at = this.tried = this.askedAt = -Infinity; this.outSince = this.lostSince = this.stillSince = null; this.used = this.settled = false; this.seen = true; }
+  reset(): void { this.set(null); this.room = this.released = this.wanted = 0; this.at = this.tried = this.askedAt = -Infinity; this.outSince = this.lostSince = this.stillSince = null; this.used = this.settled = false; this.seen = true; this.climbing = 0; }
   /** The planner set the camera down at `held`. */
   took(t: number): void { this.used = true; this.at = t; }
   /** The planner took an outdoor shot (or an ordinary one in a hall). */
@@ -541,13 +544,17 @@ export class Interior {
   update(t: number, s: Subject, space: Space, _fov: number, free: boolean, spaced = free): Shot | null {
     const I = INTERIOR, m = this.map, P = this.plans, c = s.centre, p = s.path;
     if (s.kind === 'ride') return null;
-    // the Soul's room, by a point at its hips: on a flight, the floor above from two thirds of the way up
-    const now = m.roomAt(c[0], c[1] + I.mid, c[2]);
     const k1 = Math.round(I.lead / STEP) * 3, k2 = Math.round(I.stay / STEP) * 3;
+    const rise = s.known >= I.lead ? p[k2 + 1] - c[1] : 0, flight = Math.abs(rise) >= I.climb;
+    // which way it climbs, from the flight's start until it stands on a room's floor again
+    const on = m.roomAt(c[0], c[1] + I.mid, c[2]);
+    if (flight) this.climbing = Math.sign(rise); else if (!on || Math.abs(c[1] - m.rooms.y0[on]) < 0.3) this.climbing = 0;
+    // the Soul's room: on a flight up, the floor above once its head is through; on a flight down, the floor below
+    // once its legs are
+    const now = this.climbing ? m.roomAt(c[0], c[1] + (this.climbing > 0 ? I.midUp : I.midDown), c[2]) : on;
     // ahead of it: the room its forecast has it in at `stay`, once it has left this one at `lead` (a room it only
     // crosses on the way between is passed over: one cut, to where it will be). Not on a flight of stairs: the floor it
-    // goes to is cut to when it is two thirds up, never before (the camera stood there with nobody in sight)
-    const flight = s.known >= I.lead && Math.abs(p[k2 + 1] - c[1]) >= I.climb;
+    // goes to is cut to as it comes to it, never before (the camera stood there with nobody in sight)
     const a1 = m.roomAt(p[k1], p[k1 + 1] + I.mid, p[k1 + 2]), a2 = m.roomAt(p[k2], p[k2 + 1] + I.mid, p[k2 + 2]);
     const ahead = !flight && a1 && a2 && s.known >= I.lead && (a1 === a2 || a1 !== now) ? a2 : 0;
     const want = ahead || now;
