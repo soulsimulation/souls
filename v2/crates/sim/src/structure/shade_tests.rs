@@ -106,6 +106,13 @@ pub(super) fn shade_with(extra: &[(&'static str, &str)], site: &'static str) -> 
         "mars:shade_cloth",
         "mars:rack_upright",
         "mars:rack_beam",
+        // E201: the two-bay plan's kinds.
+        "mars:deck_row_2",
+        "mars:rack_upright_12ft",
+        "mars:deck_beam",
+        "mars:two_by_four",
+        "mars:plywood_sheet",
+        "mars:stair_flight",
     ]
     .into_iter()
     .chain(extra.iter().map(|(name, _)| *name))
@@ -409,6 +416,82 @@ impl World {
         let k = usize::from(self.bents[1] == bent);
         self.holds[k] = Some((act, links));
         changes
+    }
+
+    /// A part of standing kind `kind` raised into the site's `slot` and held by `crew` (E201: any standing kind): the
+    /// hold's activity, for [`World::let_go`].
+    pub(super) fn stand(
+        &mut self,
+        part: Id,
+        kind: &str,
+        slot: &str,
+        crew: usize,
+    ) -> Result<Id, (String, String)> {
+        let act = self.id();
+        let mut changes = vec![Change::Create {
+            node: part,
+            kind: n(&self.s.full[kind]),
+            pose: pose(self.site, Some(self.s.slots[slot])),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }];
+        changes.push(Change::Create {
+            node: act,
+            kind: n(HOLD),
+            pose: pose(part, None),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
+        });
+        for _ in 0..crew {
+            let (body, link) = (self.id(), self.id());
+            changes.push(Change::Link {
+                link,
+                ty: n(MEMBER),
+                ends: [body, act],
+                owner: End::Second,
+                audience: Audience::Everyone,
+            });
+        }
+        self.write(self.site, changes)?;
+        Ok(act)
+    }
+
+    /// Every holder of hold `act` lets go: it ends.
+    pub(super) fn let_go(&mut self, act: Id) -> Result<(), (String, String)> {
+        self.write(act, vec![Change::Remove { node: act }])
+    }
+
+    /// The site's filled places whose standing parts are braced now ([`Structure::braced`]), by place name.
+    pub(super) fn braced(&self) -> Vec<String> {
+        let name = |k: u64| {
+            self.s
+                .slots
+                .iter()
+                .find(|(_, v)| **v == k)
+                .map_or_else(|| k.to_string(), |(s, _)| s.clone())
+        };
+        self.s
+            .structure
+            .braced(self.live.tree(), self.site)
+            .expect("an assembly")
+            .into_iter()
+            .map(name)
+            .collect()
+    }
+
+    /// Whether `changes` (written by the site) would be taken by the rule, as [`Structure::check`] judges them on the
+    /// tree as it is; nothing is written.
+    pub(super) fn judge(&mut self, changes: Vec<Change>) -> Result<(), (String, String)> {
+        let e = effect(self.live.version(), self.site, changes);
+        self.s
+            .structure
+            .check(self.live.tree(), &[e])
+            .map_err(|r| (r.name.to_owned(), r.detail))
+    }
+
+    /// The site's node.
+    pub(super) fn site(&self) -> Id {
+        self.site
     }
 
     /// A hold taken up again on a standing bent.

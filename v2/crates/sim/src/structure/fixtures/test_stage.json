@@ -1,0 +1,171 @@
+{
+ "format": "souls-entry/1",
+ "kind": "mars:test_stage",
+ "owner": "thing",
+ "slots": {
+  "post_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:test_post"
+   ],
+   "most": 1,
+   "at_mm": [
+    -1000,
+    0,
+    -1000
+   ]
+  },
+  "post_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:test_post"
+   ],
+   "most": 1,
+   "at_mm": [
+    1000,
+    0,
+    -1000
+   ]
+  },
+  "post_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:test_post"
+   ],
+   "most": 1,
+   "at_mm": [
+    1000,
+    0,
+    1000
+   ]
+  },
+  "post_4": {
+   "admits": "thing",
+   "kinds": [
+    "mars:test_post"
+   ],
+   "most": 1,
+   "at_mm": [
+    -1000,
+    0,
+    1000
+   ]
+  },
+  "rail_12": {
+   "admits": "thing",
+   "kinds": [
+    "mars:test_rail"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    1000,
+    -1000
+   ],
+   "turn_mdeg": 90000,
+   "joins": [
+    {
+     "to": "post_1",
+     "own": "end_l",
+     "its": "face_a"
+    },
+    {
+     "to": "post_2",
+     "own": "end_r",
+     "its": "face_a"
+    }
+   ]
+  },
+  "rail_23": {
+   "admits": "thing",
+   "kinds": [
+    "mars:test_rail"
+   ],
+   "most": 1,
+   "at_mm": [
+    1000,
+    1000,
+    0
+   ],
+   "turn_mdeg": 0,
+   "joins": [
+    {
+     "to": "post_2",
+     "own": "end_l",
+     "its": "face_b"
+    },
+    {
+     "to": "post_3",
+     "own": "end_r",
+     "its": "face_b"
+    }
+   ]
+  },
+  "rail_34": {
+   "admits": "thing",
+   "kinds": [
+    "mars:test_rail"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    1000,
+    1000
+   ],
+   "turn_mdeg": 90000,
+   "joins": [
+    {
+     "to": "post_3",
+     "own": "end_l",
+     "its": "face_a"
+    },
+    {
+     "to": "post_4",
+     "own": "end_r",
+     "its": "face_a"
+    }
+   ]
+  },
+  "rail_41": {
+   "admits": "thing",
+   "kinds": [
+    "mars:test_rail"
+   ],
+   "most": 1,
+   "at_mm": [
+    -1000,
+    1000,
+    0
+   ],
+   "turn_mdeg": 0,
+   "joins": [
+    {
+     "to": "post_4",
+     "own": "end_l",
+     "its": "face_b"
+    },
+    {
+     "to": "post_1",
+     "own": "end_r",
+     "its": "face_b"
+    }
+   ]
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   2200,
+   2000,
+   2200
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "text": {
+  "card": "A test four-post stage, not a rack: four posts at the corners of a square, a rail along each side."
+ },
+ "card": {
+  "text": "card"
+ }
+}

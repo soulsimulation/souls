@@ -53,6 +53,8 @@
 #[cfg(test)]
 mod deck_tests;
 #[cfg(test)]
+mod plan_tests;
+#[cfg(test)]
 mod shade_tests;
 #[cfg(test)]
 mod tests;
@@ -60,7 +62,7 @@ mod tests;
 use replica::activity::{F_STATE, MEMBER};
 use replica::effects::{Body, Change, Effect, Refusal, TransferRec};
 use replica::encode::Value;
-use replica::ids::{Id, KindSource};
+use replica::ids::Id;
 use replica::kinds::Kinds;
 use replica::pose::Frame;
 use replica::tree::Tree;
@@ -893,8 +895,8 @@ impl Structure {
     /// The filled places of assembly `at` whose standing parts are braced now, as `tree` has it: they stand with no
     /// holder (E101.3's `F_BRACED`). None when `at` is no assembly in `tree`.
     pub fn braced(&self, tree: &Tree, at: Id) -> Option<BTreeSet<u64>> {
-        let kind = plain(tree.node(tree.handle(at)?)?.kind().as_str());
-        let plan = self.plans.get(kind)?;
+        let node = tree.node(tree.handle(at)?)?;
+        let plan = self.plans.get(plain(node.kind().as_str()))?;
         let a = self.read(tree, at);
         Some(
             a.parts
