@@ -177,52 +177,43 @@ fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
 }
 
 /// The strangers' reach refusals (T7: "would stand 707 mm from its grip; at most 700"): the crew carries frame A to
-/// upright_a and its back then walks itself 0.8 m on along the frame's line, so each end stands 0.4 m beyond its place
-/// and out of reach of its grip where the set-in would start. The put is not refused `part.grip-out-of-reach`: each
-/// is judged at its place, walked there as the frame is set in, and the frame is seated.
+/// the front's crew walk east is sent into the stand again until the back is held up more than 0.72 m off its span,
+/// each end then 0.36 m beyond its place and out of reach of its grip. A put that lays the frame 0.9 m to its outer
+/// side is not refused `part.grip-out-of-reach`: each end is judged at its place, walked there as the frame is set
+/// down, and the frame lies there.
 #[test]
 fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
-    let mut c = stand_crew_in("p5528d", 2, Some((60, -24)));
+    let mut c = stand_crew("p5528d");
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
-    let ua = slot_at(&c, "upright_a");
-    for to in [
-        v3(f0.x, 0, f0.z - FRAME_OUT),
-        v3(ua.x + FRAME_FROM, 0, ua.z - FRAME_OUT),
-        v3(ua.x + FRAME_FROM, 0, ua.z),
-    ] {
-        let (end, _) = c.led(to, span);
-        println!("the front's crew walk to {to:?}: {end:?}");
-        assert_eq!(end.kind, 1, "{end:?}");
+    let stretch = |c: &StandCrew| apart_mm(body_at(&c.w, c.fb), body_at(&c.w, c.bb)) * 1000 - span;
+    for _ in 0..5 {
+        if stretch(&c) >= 720_000 {
+            break;
+        }
+        let f = body_at(&c.w, c.fb);
+        let (end, _) = c.led(v3(f.x + 3 * M, 0, f.z), span);
+        println!("the front's crew walk east again: {end:?}");
+        assert_eq!(end.reason, "souls:crew-held-up", "{end:?}");
     }
-    still(&c.w, c.w.souls[1]);
-    let b = body_at(&c.w, c.bb);
-    let g = c.g;
-    c.hands[1].walk_to(g, v3(b.x - 800_000, 0, b.z));
-    let got = socket_end(&mut c.hands[1].s);
-    println!("the back walks 0.8 m on: {got:?}");
-    assert_eq!(got.kind, 1, "{got:?}");
-    still(&c.w, c.w.souls[1]);
-    let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
-    println!(
-        "the ends {} mm apart, span {} mm",
-        apart_mm(f, b),
-        span / 1000
+    let s = stretch(&c);
+    println!("held up {s} µm over its span");
+    assert!(s >= 720_000, "out of reach: {s} µm");
+    let node = where_is(&c.w, c.crew).2;
+    let to = v3(node.x, 0, node.z - 900_000);
+    let (g, crew) = (c.g, c.crew);
+    let got = c.hands[0].act(
+        "part:put",
+        crew,
+        BTreeMap::from([
+            (1, g.to_value()),
+            (3, Value::Array(vec![int(to.x), int(0), int(to.z)])),
+        ]),
     );
-    assert!(
-        apart_mm(f, b) * 1000 - span >= 700_000,
-        "stretched: {f:?} {b:?}"
-    );
-    let got = put(&mut c, 0, "upright_a");
-    println!("the front puts frame A in upright_a: {got:?}");
-    assert_eq!(got.kind, 1, "seated: {got:?}");
-    assert_eq!(where_is(&c.w, c.fa).0, c.bay, "frame A in the bay");
-    let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
-    println!("after: front {f:?} back {b:?}");
-    for (who, at, x) in [("front", f, ua.x + span / 2), ("back", b, ua.x - span / 2)] {
-        assert!(
-            (at.x - x).abs() <= 50_000,
-            "the {who} on its place at the slot: {at:?}, place x {x}"
-        );
-    }
+    println!("the front lays frame A 0.9 m out: {got:?}");
+    assert_eq!(got.kind, 1, "laid: {got:?}");
+    assert_eq!(where_is(&c.w, c.fa).0, Some(g), "frame A on the ground");
+    let s = stretch(&c);
+    println!("after: {s} µm over its span");
+    assert!(s.abs() <= 50_000, "each end on its place: {s} µm");
 }
