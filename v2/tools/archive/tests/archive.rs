@@ -1722,16 +1722,12 @@ fn m20_recorded_fork_archived_and_made_again() {
     let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap()).unwrap();
     let store = Memory::default();
     let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
-    let started = std::time::Instant::now();
     for (i, raw) in log.records.iter().enumerate() {
         a.push(log.first + i as u64, raw.clone()).unwrap();
     }
     a.flush().unwrap();
-    let pushed = started.elapsed();
     drop(a);
-    let reopened = std::time::Instant::now();
     drop(Archiver::open_based(&store, PREFIX, &base).unwrap());
-    let reopened = reopened.elapsed();
     let f = fetch(&store, PREFIX).unwrap();
     let effects: usize = log
         .records
@@ -1747,8 +1743,7 @@ fn m20_recorded_fork_archived_and_made_again() {
         all.extend(b.bytes());
     }
     println!(
-        "m20: {} records, {effects} effects, {} bundles ({} bytes); store sha256 {}, bundles sha256 {}; \
-         archived in {pushed:?}, reopened in {reopened:?}",
+        "m20: {} records, {effects} effects, {} bundles ({} bytes); store sha256 {}, bundles sha256 {}",
         log.records.len(),
         again.len(),
         all.len(),
