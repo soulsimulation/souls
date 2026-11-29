@@ -59,6 +59,16 @@ tests_worldd() {
   step tests-worldd-doc cargo test -p worldd --locked --doc
 }
 tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
+# The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
+# by name, after the rest: `--include-ignored` would also run the tests ignored for a gap or a facts file CI lacks.
+tests_worldd_nightly() {
+  local names
+  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
+    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
+  [[ -n $names ]] || { echo "v2: no nightly tests found in edit_served" >&2; return 1; }
+  # shellcheck disable=SC2086 # one filter per name
+  step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+}
 
 small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
@@ -313,9 +323,10 @@ hatch() {
 # the same WASM build in Node, the daemon's runtime, and in a headless browser, each giving the world's table exactly.
 step hatch-three-hosts bash -c 'node --test client/src/hatch/*.test.mjs && node web/src/hatch/hatch.browser.mjs'
 }
-# The form rules' drift report (R2, #2685): the live packages/form-rules cases against this library, whose required
-# test reads a pinned snapshot. Only the daily full run on main (schedule) or V2_FULL=1, never per change; it prints
-# each disagreement and never fails the job.
+# The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`), never per change:
+# the nightly tests (tests_worldd_nightly), the drift report and the speed bars. The form rules' drift report (R2,
+# #2685): the live packages/form-rules cases against this library, whose required test reads a pinned snapshot; it
+# prints each disagreement and never fails the job.
 full=
 [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${V2_FULL:-}" == 1 ]] && full=1
 rules_drift() {
@@ -364,7 +375,10 @@ if on rust; then
 fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
 if on worldd; then tests_worldd; fi
-if on worldd-edit; then tests_worldd_edit; fi
+if on worldd-edit; then
+  tests_worldd_edit
+  [[ -z $full ]] || tests_worldd_nightly
+fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
