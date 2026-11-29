@@ -139,6 +139,16 @@ fn faces_out(q: Quat) -> bool {
     f.x.abs() <= 1_000 && (f.z - 1_000_000).abs() <= 1_000
 }
 
+/// The way the body faces: its pose's turn on the floor, its facing input in the chair (a seated pose is the slot's
+/// frame, turned by nothing).
+fn facing_now(b: &Bodies) -> Quat {
+    if in_chair(b) {
+        b.runner.controller.input(body()).expect("the body").facing
+    } else {
+        pose(b).orientation
+    }
+}
+
 fn in_chair(b: &Bodies) -> bool {
     let p = pose(b);
     p.support == Support::Slot && p.frame.node == chair()
@@ -282,13 +292,13 @@ fn a_sit_glides_onto_the_seat_over_its_start_up() {
     );
     ask(&mut b, 2, Ask::Sit { thing: chair() }, &mut now).expect("the sit starts");
     let started = now;
-    let mut was = (place(&b), pose(&b).orientation);
+    let mut was = (place(&b), facing_now(&b));
     let mut contact = None;
     let mut facing = None;
     while contact.is_none_or(|c| now < c + 2 * TICK) {
         now += TICK;
         b.step(now);
-        let here = (place(&b), pose(&b).orientation);
+        let here = (place(&b), facing_now(&b));
         let d = dist(was.0, here.0);
         println!(
             "sit t+{} ms: {:?} moved {d} µm",
