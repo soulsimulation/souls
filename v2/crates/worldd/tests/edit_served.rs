@@ -7014,6 +7014,11 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
             println!("DIAG {} at {:?}", replica::world_model::show(b), body_at(&w, b));
         }
         println!("DIAG slot {:?} ua {ua:?} ub {ub:?}", slot_of(bay, slots[slot]));
+        while let Ok(l) = s.lines.try_recv() {
+            if l.contains("stance") || l.contains("holds from") || l.contains("walked") {
+                println!("DIAG {l}");
+            }
+        }
         assert_eq!(got.kind, 1, "beam seated");
     }
     for (k, c, what) in [
