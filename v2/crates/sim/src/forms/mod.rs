@@ -228,7 +228,11 @@ fn seat_reach<'b, R: Reach>(
             (replica::pose::Support::Slot, Some(p)) => {
                 (at(p).unwrap_or(b.pose.position), Some(p.floor))
             }
-            _ => (b.pose.position, Some(crate::walk::node_of(b))),
+            // A body the world glides onto its seat is measured from where it stood (P4d).
+            _ => (
+                slots.sit_from(body).unwrap_or(b.pose.position),
+                Some(crate::walk::node_of(b)),
+            ),
         }
     });
     SeatReach {
@@ -473,7 +477,9 @@ struct Waiting {
 /// rule a walk to a thing keeps too): the way the step's stand point says (its `face`), else toward the walk's point,
 /// else (on the point) toward the thing's origin. The node is read as the runner read it (the world's geometry, else
 /// the tree), the point in its parent's frame; a body standing in another frame has it carried over through the tree.
-/// None for a body in a slot, a node gone, or nothing to turn to.
+/// None for a body in a slot, a node gone, or nothing to turn to. A walk right before a `sit` (not a `lie`, not a
+/// standing slot) into a slot of the thing it walked to ends with the body's back to the seat (P4d D4): the way the
+/// seat faces ([`crate::slots::PlaceAt::sat_facing`]), whatever its stand point says.
 fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica::pose::Quat> {
     let Some(Step::WalkTo { at, on, face, .. }) = fr.runner.step() else {
         return None;
@@ -481,6 +487,20 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
     let b = w.controller.body(fr.body)?;
     if b.pose.frame.slot.is_some() {
         return None;
+    }
+    if let Some(Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: place,
+    }) = fr.runner.next_step()
+        && place == on
+        && let Some(place_at) = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.place_in(place.unwrap_or(fr.node), *slot))
+    {
+        return place_at.sat_facing().ok();
     }
     let node = on.unwrap_or(fr.node);
     let (parent, origin) = match w.geometry.read(node) {
@@ -2146,7 +2166,13 @@ impl Forms {
                     .pop()
                     .map(|(_, r)| r);
                 match taken {
-                    Some(Ok(n)) => fr.mv = Some(n),
+                    Some(Ok(n)) => {
+                        fr.mv = Some(n);
+                        // A sit, lie or standing slot's move is a record for viewers, as a move's is (P4d D6).
+                        if let Some(r) = w.moves.record(n) {
+                            self.out.push(seat_move(run, fr, body, r, now));
+                        }
+                    }
                     Some(Err(r)) => self.refused(w, run, r, now),
                     None => self.wake(w, run, Woke::Moved(name("place-unknown")), now),
                 }
@@ -2212,7 +2238,13 @@ impl Forms {
                     found,
                     now,
                 ) {
-                    Ok(n) => fr.mv = Some(n),
+                    Ok(n) => {
+                        fr.mv = Some(n);
+                        // A rise is a record for viewers, as a move is (P4d D6).
+                        if let Some(r) = w.moves.record(n) {
+                            self.out.push(seat_move(run, fr, body, r, now));
+                        }
+                    }
                     Err(r) => self.refused(w, run, r, now),
                 }
             }
@@ -2772,13 +2804,38 @@ fn drives(tree: &Tree, body: Id, node: Id, entry: &replica::rules::json::Value) 
 
 /// `v` with every text as bytes: a move record's names (a contact point such as `grip`) need not be namespaced, and an
 /// entry's texts must be (rule 10), so the record goes out as `souls:act-ended`'s how does (#3741).
-fn as_bytes(v: Value) -> Value {
+pub fn as_bytes(v: Value) -> Value {
     match v {
         Value::Text(t) => Value::Bytes(t.as_str().as_bytes().to_vec()),
         Value::Array(a) => Value::Array(a.into_iter().map(as_bytes).collect()),
         Value::Map(m) => Value::Map(m.into_iter().map(|(k, v)| (k, as_bytes(v))).collect()),
         v => v,
     }
+}
+
+/// A sit, lie or rise of run `run` as a record for viewers (P4d D6): the `souls:form-move` entry a move writes, with
+/// the run, the body and the move's record `r`, its target the seat's thing.
+fn seat_move(
+    run: RunId,
+    fr: &FormRun,
+    body: Id,
+    r: &replica::moves::MoveRecord,
+    now: Micros,
+) -> Effect {
+    let o = Open {
+        run,
+        body,
+        node: fr.node,
+        intent: fr.intent.id,
+        actor: fr.intent.actor,
+        link: None,
+    };
+    let fields = BTreeMap::from([
+        (1, Value::Uint(run)),
+        (2, body.to_value()),
+        (3, as_bytes(r.to_value())),
+    ]);
+    entry(&o, now, Vec::new(), name(MOVED), fields)
 }
 
 /// One entry of run `o` at `at`: `changes`, and one event, `event`, that names them all.

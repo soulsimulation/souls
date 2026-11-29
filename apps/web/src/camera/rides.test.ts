@@ -93,10 +93,13 @@ const down = (f: Frame) => Math.atan2(f.eye[1] - f.look[1], Math.hypot(f.eye[0] 
 
 test('a balloon ride: the camera draws back, then travels with the balloon from outside it, level or above, steadily', () => {
   const { frames } = fly(42, 5);
-  assert.equal(frames.filter((f) => f.cut).length, 0, 'no cut on boarding or at take-off');
+  // boarding is a far change of size: the executor (C09) may answer it with its one cut to the wide shot; none after
+  const cuts = frames.filter((f) => f.cut);
+  assert.ok(cuts.length <= 1 && cuts.every((f) => f.t >= 5 && f.t < 7), `no cut but at boarding (${cuts.map((f) => f.t.toFixed(1)).join(', ')})`);
   let jolt = 0;
   for (let i = 2; i < frames.length; i++) {
     const a = frames[i - 2], b = frames[i - 1], c = frames[i];
+    if (b.cut || c.cut) continue;
     jolt = Math.max(jolt, Math.hypot(...[0, 1, 2].map((k) => (c.eye[k] - b.eye[k]) * 60 - (b.eye[k] - a.eye[k]) * 60)));
   }
   assert.ok(jolt < 0.5, `no step in the camera's velocity (largest ${jolt.toFixed(2)} m/s)`);
