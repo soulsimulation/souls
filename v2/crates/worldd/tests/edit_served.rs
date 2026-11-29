@@ -2337,6 +2337,9 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/body_family.rs"]
+mod body_family;
+
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
 
@@ -7296,9 +7299,11 @@ fn heading_walk(front: Vec3, back: Vec3) -> BTreeMap<u64, Value> {
 }
 
 /// A walk's end as Soul `soul`'s gateway answered it (`got`): its receipt, or, when the answer is the gateway's own
-/// `act.timed-out` (its wall clock: 10 s with no word from a world slowed by a busy machine, FOR-FABLE 24), the world
-/// showing the body at `at` ([`settled`]). Any other answer fails.
-fn walked(w: &Seeded, soul: Id, got: &Got, at: Vec3, what: &str) {
+/// `act.timed-out` (its wall clock: 10 s with no word from a world slowed by a busy machine, FOR-FABLE 24), the walk's
+/// end as the world writes it ([`walk_end`]): done as a receipt is (at its point, as near as the crowd allows, or at a
+/// point moved off a passage), never a distance of the test's own, so a walk held off its point by a body standing
+/// there passes as its receipt would. Any other answer or end fails.
+fn walked(w: &Seeded, soul: Id, got: &Got, _at: Vec3, what: &str) {
     if got.kind == 1 {
         return;
     }
@@ -7307,7 +7312,47 @@ fn walked(w: &Seeded, soul: Id, got: &Got, at: Vec3, what: &str) {
         "{what}: {got:?}"
     );
     println!("{what}: the gateway timed the walk out; waiting on the world: {got:?}");
-    settled(w, soul, at, what);
+    let body = body_of(w, soul);
+    let t0 = Instant::now();
+    loop {
+        if let Some(how) = walk_end(w, body) {
+            println!("{what}: the world ended the walk {how}");
+            assert!(
+                ["done", answers::DONE_SHORT, answers::GOAL_MOVED].contains(&how.as_str()),
+                "{what}: the world ended the walk {how}"
+            );
+            return;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(90),
+            "{what}: the world has not ended the walk"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// How the world ended body `body`'s last walk (`souls:move-ended` after its last `souls:move-started`, field 2), once
+/// it has.
+fn walk_end(w: &Seeded, body: Id) -> Option<String> {
+    let moves: Vec<(bool, Option<String>)> = logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.fields.get(&1) == Some(&body.to_value()))
+        .filter_map(|ev| match ev.name.as_str() {
+            answers::MOVE_STARTED => Some((true, None)),
+            answers::MOVE_ENDED => Some((
+                false,
+                match ev.fields.get(&2) {
+                    Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+                    _ => Some(String::new()),
+                },
+            )),
+            _ => None,
+        })
+        .collect();
+    let last = moves.iter().rposition(|(started, _)| *started)?;
+    moves[last + 1..].iter().find_map(|(_, how)| how.clone())
 }
 
 /// Waits until Soul `soul`, kept in its place by the world as its crew's front walks ([`heading_walk`]), stands within

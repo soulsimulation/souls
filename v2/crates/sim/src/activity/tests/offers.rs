@@ -423,7 +423,16 @@ fn e26_two_souls_talking_start_another_activity_and_go_on_talking() {
         let ask = w.ask(who, 1_000);
         let body = w.bodies[who];
         w.acts
-            .join(&mut w.tree, &mut w.mint, ask, body, talk, &n(role), 1)
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                talk,
+                &n(role),
+                1,
+            )
             .expect("joined");
     }
     let ask = w.ask(0, 1_000);
@@ -448,7 +457,16 @@ fn e26_two_souls_talking_start_another_activity_and_go_on_talking() {
         let ask = w.ask(who, 4_000);
         let body = w.bodies[who];
         w.acts
-            .join(&mut w.tree, &mut w.mint, ask, body, other, &n(role), 1)
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                other,
+                &n(role),
+                1,
+            )
             .expect("joined");
     }
     let ask = w.ask(2, 4_000);
