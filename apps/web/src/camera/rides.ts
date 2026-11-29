@@ -180,6 +180,7 @@ const THIN = 0.3;
 
 /** The space map with the ride's own solids taken out (§4.10: the ride is never a wall): a sight line is tested only
  *  outside the ride's bounds, and a point whose nearest solid may be the ride's own is free. Set `own` each frame. */
+const FAR = [140, 200, 280, 380, 500];
 export class OwnSpace implements Space {
   own: readonly Own[] = [];
   private readonly space: Space;
@@ -191,8 +192,27 @@ export class OwnSpace implements Space {
     if (!r) return false;
     // the rose's directions go clockwise from north (-z); a bearing is atan2(z, x)
     const h = r.rose(x, z), d = ((Math.round(Math.atan2(Math.cos(bearing), -Math.sin(bearing)) / ((2 * Math.PI) / DIRS)) % DIRS) + DIRS) % DIRS;
-    out[0] = r.back(h, d); out[1] = r.deep(h, d); out[2] = r.sky(h, d);
+    out[0] = r.back(h, d); out[1] = r.deep(h, d); out[2] = Math.max(r.sky(h, d), this.farSky(x, z, d));
     return true;
+  }
+  /** The skyline past the rose's reach (it marches 100 m): the ground's own rise at FAR metres behind the subject,
+   *  degrees above level, for each of the rose's directions, kept for the cell the subject stands in. Hills and
+   *  mountains half a kilometre off are what closes the sky in an open world. */
+  private far = new Float32Array(DIRS); private farAt = '';
+  private farSky(x: number, z: number, d: number): number {
+    const key = `${Math.floor(x / 2)} ${Math.floor(z / 2)}`;
+    if (key !== this.farAt) {
+      this.farAt = key;
+      const eye = this.space.groundAt(x, z) + 1.6;
+      for (let k = 0; k < DIRS; k++) {
+        // behind the subject, seen from direction k, is direction k + 8
+        const a = ((k + DIRS / 2) * 2 * Math.PI) / DIRS, dx = Math.sin(a), dz = -Math.cos(a);
+        let top = 0;
+        for (const far of FAR) top = Math.max(top, Math.atan2(this.space.groundAt(x + dx * far, z + dz * far) - eye, far));
+        this.far[k] = (top * 180) / Math.PI;
+      }
+    }
+    return this.far[d];
   }
   trackRoom(path: ArrayLike<number>, side: 'left' | 'right', distance: number): number { return this.roses ? this.roses.trackRoom(path, side, distance) : Infinity; }
   groundAt(x: number, z: number): number { return this.space.groundAt(x, z); }

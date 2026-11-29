@@ -276,7 +276,7 @@ export function candidates(s: Subject, fov: number, aspect: number, ctx: Scene =
 const TIMES = [0, 0.5, 1, 1.5, 2.5, 4], COUNTS = [3, 2, 2, 1.5, 1, 0.5], COUNT_SUM = COUNTS.reduce((a, b) => a + b, 0);
 /** A hold keeps a subject between these multiples of its distance, and looks down no more than BAND.down + this. */
 // (C15: 2.6 let a Soul walk off to a third of its size before a hold gave it up)
-const HOLD_RANGE = [0.45, 2.1], HOLD_DOWN = 8 * DEG;
+const HOLD_RANGE = [0.45, 2.1], HOLD_DOWN = 8 * DEG, HOLD_UNDER = 0.9;
 
 /** `lasts` of a shot that does not fail anywhere in the forecast. */
 export const NEVER = HORIZON + 1;
@@ -338,6 +338,9 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
     // (C15: nor will a travelling camera be: one that leads its subject to a door would go in ahead of it)
     if (good) { const r = space.roomAt(eye[0], eye[1], eye[2]); if (r !== 0 && r !== (i === 0 ? room : space.roomAt(cx, cy + 1, cz))) good = false; }
     if (shot.anchor && (flat < range[0] * shot.dist || flat > range[1] * shot.dist || Math.atan2(eye[1] - cy - aim, flat) > most + HOLD_DOWN)) good = false;
+    // (C15: nor from below it. A camera that stands while its subject walks uphill ends under its feet, looking up:
+    // the shot is over once the camera is less than `HOLD_UNDER` over the subject's ground.)
+    if (shot.anchor && !ride && !into && eye[1] - cy < HOLD_UNDER) good = false;
     if (i === 4) later = flat;
     // a rider sat in an open car: from lower than this the car's side is all there is to see
     if (into && Math.atan2(eye[1] - cy - aim, flat) < into - UNDER) good = false;
