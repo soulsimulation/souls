@@ -4104,6 +4104,214 @@ fn rest_of(w: &Seeded, id: Id, up_mm: i64) -> (i64, i64, bool) {
     (x.pos.y, x.pos.y + mid.y, up.y.abs() < 100_000)
 }
 
+/// #5373 (T3.3, T3.2, T3.4) on the rack yard, by Souls' intents: crew A's opener names its goal, upright_a, on the
+/// crew's node (`F_GOAL`); its back may not, a beam's slot is refused (`child-not-admitted`), the same goal again is
+/// already done, and its back's walk away from the goal is refused `in-a-crew`. Once frame A is seated there the goal
+/// is `[]`; crew B, holding frame B, is refused that slot as its goal (`slot.occupied`), and its goal is `[]` once it
+/// sets frame B down.
+#[test]
+fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or_set_down() {
+    let d = scratch("t3goal");
+    let (facts, slots) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 7, (36, -20), Some(&d.join("entries")));
+    let (creator_id, _) = creator(0xa2);
+    static_creator(&w, creator_id);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let (bay, fa, fb) = (
+        im.nodes["site-bay"],
+        im.nodes["yard-frame-1"],
+        im.nodes["yard-frame-2"],
+    );
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let both = |hands: &mut [Hand], (a, b): (usize, usize), pa: Vec3, pb: Vec3, what: &str| {
+        let legs = frame_legs(crew_now(&w, hands[a].soul, hands[b].soul), (pa, pb));
+        let led = legs.len() > 1;
+        for (pa, pb) in legs {
+            // A frame's crew is led by its front ([`heading_walk`]): the world keeps the other in its place, and its own
+            // walk then closes on it.
+            if led {
+                hands[a].send("eden:walk", g, heading_walk(pa, pb));
+                let x = socket_end(&mut hands[a].s);
+                assert_eq!(x.kind, 1, "{what}: {x:?}");
+                settled(&w, hands[b].soul, pb, what);
+                hands[b].walk_to(g, pb);
+                let y = socket_end(&mut hands[b].s);
+                assert_eq!(y.kind, 1, "{what}: {y:?}");
+                continue;
+            }
+            let (x, y) = {
+                hands[a].walk_to(g, pa);
+                hands[b].walk_to(g, pb);
+                let x = socket_end(&mut hands[a].s);
+                (x, socket_end(&mut hands[b].s))
+            };
+            assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
+        }
+    };
+    let role = |r: &str| Value::Text(Name::new(r).unwrap());
+    // An activity of `kind` on `place`: Soul `a` offers as `first`, Soul `b` accepts and it starts.
+    let offer = |hands: &mut [Hand], (a, b): (usize, usize), kind: &str, first: &str, place: Id| {
+        let body = body_of(&w, w.souls[b]);
+        let got = hands[a].act(
+            "activity:offer",
+            place,
+            BTreeMap::from([
+                (1, pinned_activity(&w, kind)),
+                (2, role(first)),
+                (3, Value::Array(vec![body.to_value()])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offered: {got:?}");
+        let made = created_by(&w, &got.entries, &format!("{kind}@"));
+        let got = hands[b].act("activity:accept", made, BTreeMap::new());
+        assert_eq!(got.kind, 1, "accepted: {got:?}");
+        made
+    };
+    let crew = |hands: &mut [Hand], ab: (usize, usize), place: Id| {
+        offer(hands, ab, "mars:carry_activity", "mars:front", place)
+    };
+    let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
+    let into = |slot: &str| BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots[slot]))]);
+    let slot_at = |slot: &str| {
+        let k = slots[slot];
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        sim::ground::scene::slot_points(t, t.handle(bay).unwrap(), t.handle(g).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| *n == k)
+            .unwrap()
+            .1
+    };
+    // A frame's carriers stand beside its edges ([`frame_ends`]), `dz` along z from it: they walk east in file and
+    // keep their span (a carry whose carriers drift apart breaks off, C3).
+    let ends = |at: Vec3, dz: i64| frame_ends(v3(at.x, 0, at.z + dz));
+    let refused = |got: &Got, name: &str, what: &str| {
+        println!("{what}: {got:?}");
+        assert_eq!((got.kind, got.reason.as_str()), (2, name), "{what}");
+    };
+
+    // Crews A (Souls 1, 2) and B (Souls 3, 4) each take a frame off the stand and carry it to the bay.
+    let (p, q) = ends(where_is(&w, fa).2, 0);
+    both(&mut hands, (0, 1), p, q, "crew A to frame A");
+    let crew_a = crew(&mut hands, (0, 1), g);
+    let got = hands[0].act("part:take", crew_a, part(fa));
+    println!("crew A takes frame A off the stand: {got:?}");
+    assert_eq!(got.kind, 1, "taken");
+    assert_eq!(where_is(&w, fa).0, Some(crew_a), "frame A rides its crew");
+    // #5373 (T3.3): crew A's opener names its goal, upright_a, on the crew's node (`F_GOAL`); its other member may
+    // not; a slot that does not admit a frame is refused, and the same goal named again is already done.
+    let goal = |slot: &str| BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots[slot]))]);
+    refused(
+        &hands[1].act("carry:goal", crew_a, goal("upright_a")),
+        "goal.not-the-opener",
+        "crew A's goal from its back",
+    );
+    refused(
+        &hands[0].act("carry:goal", crew_a, goal("beam_low_l")),
+        "child-not-admitted",
+        "crew A's goal a beam's slot",
+    );
+    let got = hands[0].act("carry:goal", crew_a, goal("upright_a"));
+    assert_eq!(got.kind, 1, "crew A's goal: {got:?}");
+    let goal_of = |crew: Id| {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        t.node(t.handle(crew).unwrap())
+            .unwrap()
+            .fields()
+            .get(&sim::activity::carry::F_GOAL)
+            .cloned()
+    };
+    let named = Value::Array(vec![bay.to_value(), Value::Uint(slots["upright_a"])]);
+    assert_eq!(
+        goal_of(crew_a),
+        Some(named.clone()),
+        "F_GOAL on crew A's node"
+    );
+    let got = hands[0].act("carry:goal", crew_a, goal("upright_a"));
+    assert_eq!(got.kind, 1, "the same goal again: already done: {got:?}");
+    assert_eq!(
+        whys_caused(&w, &got.entries, "souls:already-done"),
+        vec![(crew_a, "carry:goal".to_owned())],
+        "said already done"
+    );
+    // A step toward the goal is any member's; one away from it, by one who did not open the crew, is refused.
+    let far = v3(where_is(&w, fa).2.x - 9_000_000, 0, where_is(&w, fa).2.z);
+    hands[1].walk_to(g, far);
+    let got = socket_end(&mut hands[1].s);
+    refused(
+        &got,
+        "in-a-crew",
+        "crew A's back walks it away from its goal",
+    );
+    assert!(got.detail.contains("its goal is slot"), "{}", got.detail);
+    let (p, q) = ends(where_is(&w, fb).2, 0);
+    both(&mut hands, (2, 3), p, q, "crew B to frame B");
+    let crew_b = crew(&mut hands, (2, 3), g);
+    assert_eq!(
+        hands[2].act("part:take", crew_b, part(fb)).kind,
+        1,
+        "frame B taken"
+    );
+    let got = hands[2].act("carry:goal", crew_b, goal("upright_b"));
+    assert_eq!(got.kind, 1, "crew B's goal: {got:?}");
+    let (ua, ub) = (slot_at("upright_a"), slot_at("upright_b"));
+    let (p, q) = ends(ua, 0);
+    both(&mut hands, (0, 1), p, q, "frame A to the bay");
+    // 0.4 m short: from there each of crew B's carriers still reaches its hold where the frame would go (#5067).
+    let (p, q) = ends(ua, -400_000);
+    both(
+        &mut hands,
+        (2, 3),
+        p,
+        q,
+        "frame B to the bay, 0.4 m short of upright_a",
+    );
+    // Both crews ask for upright_a; crew A's track is the shorter, so frame A is in when crew B's ends.
+    hands[0].send("part:put", crew_a, into("upright_a"));
+    hands[2].send("part:put", crew_b, into("upright_a"));
+    let got = socket_end(&mut hands[0].s);
+    println!("crew A puts frame A in upright_a: {got:?}");
+    assert_eq!(got.kind, 1, "frame A in");
+    let got = socket_end(&mut hands[2].s);
+    refused(
+        &got,
+        "slot.occupied",
+        "crew B into the same slot, at its track's end",
+    );
+    assert_eq!(where_is(&w, fa).0, Some(bay), "frame A in the bay");
+    assert_eq!(
+        goal_of(crew_a),
+        Some(Value::Array(Vec::new())),
+        "crew A's goal cleared once frame A is seated"
+    );
+    assert_eq!(
+        where_is(&w, fb).0,
+        Some(crew_b),
+        "frame B still rides crew B"
+    );
+    refused(
+        &hands[2].act("carry:goal", crew_b, goal("upright_a")),
+        "slot.occupied",
+        "crew B's goal the slot frame A fills",
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    let got = hands[2].act("carry:set-down", crew_b, BTreeMap::new());
+    assert_eq!(got.kind, 1, "crew B sets frame B down: {got:?}");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(
+        goal_of(crew_b),
+        Some(Value::Array(Vec::new())),
+        "crew B's goal cleared once its frame is set down"
+    );
+    drop(s);
+}
+
 /// 0.135 A2 (#3340's B19, by intents): Souls take, put and unseat rack parts in a running world, each step its own
 /// intent on its own connection, on N2's test world with a bay at the build site and the construction entries (B17).
 /// A body plays in one activity at a time, and a crew of two starts it.
@@ -4252,53 +4460,6 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     println!("crew A takes frame A off the stand: {got:?}");
     assert_eq!(got.kind, 1, "taken");
     assert_eq!(where_is(&w, fa).0, Some(crew_a), "frame A rides its crew");
-    // #5373 (T3.3): crew A's opener names its goal, upright_a, on the crew's node (`F_GOAL`); its other member may
-    // not; a slot that does not admit a frame is refused, and the same goal named again is already done.
-    let goal = |slot: &str| BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots[slot]))]);
-    refused(
-        &hands[1].act("carry:goal", crew_a, goal("upright_a")),
-        "goal.not-the-opener",
-        "crew A's goal from its back",
-    );
-    refused(
-        &hands[0].act("carry:goal", crew_a, goal("beam_low_l")),
-        "child-not-admitted",
-        "crew A's goal a beam's slot",
-    );
-    let got = hands[0].act("carry:goal", crew_a, goal("upright_a"));
-    assert_eq!(got.kind, 1, "crew A's goal: {got:?}");
-    let goal_of = |crew: Id| {
-        let (copy, _) = served_copy(&w);
-        let t = copy.tree();
-        t.node(t.handle(crew).unwrap())
-            .unwrap()
-            .fields()
-            .get(&sim::activity::carry::F_GOAL)
-            .cloned()
-    };
-    let named = Value::Array(vec![bay.to_value(), Value::Uint(slots["upright_a"])]);
-    assert_eq!(
-        goal_of(crew_a),
-        Some(named.clone()),
-        "F_GOAL on crew A's node"
-    );
-    let got = hands[0].act("carry:goal", crew_a, goal("upright_a"));
-    assert_eq!(got.kind, 1, "the same goal again: already done: {got:?}");
-    assert_eq!(
-        whys_caused(&w, &got.entries, "souls:already-done"),
-        vec![(crew_a, "carry:goal".to_owned())],
-        "said already done"
-    );
-    // A step toward the goal is any member's; one away from it, by one who did not open the crew, is refused.
-    let far = v3(where_is(&w, fa).2.x - 9_000_000, 0, where_is(&w, fa).2.z);
-    hands[1].walk_to(g, far);
-    let got = socket_end(&mut hands[1].s);
-    refused(
-        &got,
-        "in-a-crew",
-        "crew A's back walks it away from its goal",
-    );
-    assert!(got.detail.contains("its goal is slot"), "{}", got.detail);
     let (p, q) = ends(where_is(&w, fb).2, 0);
     both(&mut hands, (2, 3), p, q, "crew B to frame B");
     let crew_b = crew(&mut hands, (2, 3), g);
