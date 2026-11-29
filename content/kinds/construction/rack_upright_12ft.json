@@ -166,6 +166,7 @@
   }
  },
  "geometry": {
+  "under": "open",
   "bounds_mm": [
    1219,
    3658,

@@ -1182,6 +1182,12 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     let text = declared.as_deref().unwrap_or(text);
     // A kind that declares ways holds floors, seeded or not: a creator's place of one brings them (`placed::way_ops`).
     let with_ways = declared_ways(entries)?;
+    // E107: the kinds whose entry says the ground under their slots stays open (`geometry.under`), by plain name.
+    let open_under: BTreeSet<String> = (entries.iter())
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .filter(replica::kinds::defined::under_open)
+        .filter_map(|e| Some(plain(e.get("kind")?.str()?).to_owned()))
+        .collect();
     let f = json::parse(text)?;
     if s(&f, "format")? != "souls/import-eden/1" {
         return Err("not a souls/import-eden/1 file".into());
@@ -1531,6 +1537,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 })
                 .collect::<R<_>>()?;
             fields.insert(F_SLOTS, Value::Array(rows));
+        }
+        if open_under.contains(entry_name(&kind, &fields)) {
+            fields.insert(replica::kinds::defined::F_UNDER_OPEN, Value::Uint(1));
         }
         let mut pose = pose4(need(t, "pose")?)?;
         if let (Some(n), Some(p)) = (slot, t.get("parent").and_then(Json::str))

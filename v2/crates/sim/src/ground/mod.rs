@@ -12,7 +12,8 @@
 //!   slot above [`STEP`] and within [`BODY_HIGH`] (a seat, a surface, a bunk) also has the box its legs span, up to
 //!   that slot (`scene::under_slots`): no body stands inside a bench or a table, and a walk to one ends beside it. Not
 //!   a thing more than [`scene::UNDER_MOST`] across (a campfire's ring of logs, a swing set), a building, or one with a
-//!   slot at floor height inside that box (a kiosk its vendor stands in), nor a rack's part ([`scene::UNDER_NEVER`]).
+//!   slot at floor height inside that box (a kiosk its vendor stands in), nor one whose kind says its ground stays open
+//!   (`geometry.under: "open"`, [`scene::F_UNDER_OPEN`]: a rack's part).
 //!   The box is the legs' whole span, so their cuts never seal a pocket between two such things. A seat's stand point
 //!   is never moved into ground sealed off from the main ground (`View::sealed`). Every reader of a thing's boxes in the engine
 //!   sees it (the cut, a seat's footprint a body climbs out over at a rise or a restart, G2's safety); the import's

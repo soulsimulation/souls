@@ -21,6 +21,7 @@
   }
  },
  "geometry": {
+  "under": "open",
   "bounds_mm": [1419, 300, 600]
  },
  "looks": {

@@ -53,6 +53,7 @@
   }
  },
  "geometry": {
+  "under": "open",
   "bounds_mm": [1219, 2438, 2972]
  },
  "motion": {

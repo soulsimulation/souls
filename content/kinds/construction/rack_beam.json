@@ -65,6 +65,7 @@
   }
  },
  "geometry": {
+  "under": "open",
   "bounds_mm": [51, 102, 2743]
  },
  "looks": {

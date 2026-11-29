@@ -137,3 +137,11 @@ test('A5: a form owned by the body\'s family and one owned by a kind of ground b
   const loop = copy(castle); loop.forms.crumble = {who: 'anyone', starts: 'act', needs: [], steps: [], effects: [{change: 'create', kind: 'eden:sand', into: 'here', event: 'crumbled'}]};
   assert.throws(() => F.hashKinds([sand, loop]), /circle: eden:sand -> eden:sandcastle -> eden:sand/);
 });
+
+test('E107: a kind says whether the ground under its slots is blocked, "boxed" (the default) or "open"; nothing else', () => {
+  const stand = load('content/kinds/construction/frame_stand.json');
+  assert.equal(stand.geometry.under, 'open');
+  assert.deepEqual(F.validateEntry(stand), []);
+  const bad = copy(stand); bad.geometry.under = 'never';
+  refused(bad, 'geometry.under', 'open');
+});
