@@ -9,12 +9,8 @@ use super::*;
 use std::collections::BTreeSet;
 
 /// N2's test world with an empty deck bay of the camp's kinds (`content/kinds/construction/deck_bay.json`) at its
-/// site, the construction kinds its entries. Returns the facts and the bay's slot numbers, by name.
-fn bay_only(d: &Path) -> (String, BTreeMap<String, u64>) {
-    plan_world(d, true)
-}
-
-/// [`bay_only`], its deck bay seeded only when `seeded` (else the site is empty, the construction kinds its entries).
+/// site when `seeded` (else the site is empty), the construction kinds its entries. Returns the facts and the bay's
+/// slot numbers, by name.
 fn plan_world(d: &Path, seeded: bool) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
