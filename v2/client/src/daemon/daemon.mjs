@@ -2884,6 +2884,15 @@ async function carry(req) {
   }
   const basis = shownVersion ?? state.cursor;
   // An offer makes the crew's node: the crews already in the copy, so the command can name the new one once it is done.
+  // #5377: a load an open crew is for already (its `load`, #5412), or that a crew holds, gets no second crew: two
+  // Souls who both read the same wanted step would each lead one, and the second could never take its part.
+  if (req.kind !== 'part' && req.do === 'open') {
+    const holder = rows.get(rows.get(req.load)?.parent), other = isCrew(holder?.kind) ? holder : [...rows.values()].find((r) => isCrew(r.kind) && r.members?.length && r.load === req.load);
+    if (other) {
+      const whose = `${nameIn(rows, other.members?.[0]?.body, mine)}'s crew (${other.id})`;
+      return closing({ ok: false, code: 'carry-load-claimed', detail: other === holder ? `${whose} holds it: \`look\` for another` : `${whose} is for it already`, ...(other === holder ? {} : { next: `join it: \`join ${other.id}\`` }) }, null, { age });
+    }
+  }
   const before = req.do === 'offer' || req.do === 'open' ? crews.map((c) => c.id) : null;
   const sent = intents.map((i) => ({ verb: i.verb, ...sendIntent([i.verb], { target: i.target, params: i.params, basis }) }));
   const walked = intents.find((i) => /:walk$/.test(i.verb));
