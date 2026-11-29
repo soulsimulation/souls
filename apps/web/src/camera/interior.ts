@@ -17,18 +17,20 @@ import { STEP, type Subject, type Vec3 } from './planner/subject.ts';
 export const INTERIOR = {
   /** The cut inside is made when the forecast has the Soul in the room in `lead` seconds and still at `stay`. */
   lead: 0.75, stay: 1.25,
-  /** The vantage: metres in from each wall at its corner (then this much more where that has no room), under the
+  /** The vantage: metres in from each wall at its corner (a fifth of the room's shorter side, between `tight` and
+   *  `inset`: a small room needs every step back it has; then `more` again where that has no room), under the
    *  ceiling by `under`, at most `height` over the floor and at least `low`; and no higher than looks down on the
    *  Soul's middle (`aim` over its feet) by `down`, so a small room is filmed from eye level, not from over its head. */
-  inset: 0.7, more: 0.5, under: 0.35, height: 2.3, low: 1.5, aim: 1.1, down: 20 * DEG,
+  inset: 0.7, tight: 0.45, more: 0.5, under: 0.35, height: 2.3, low: 1.5, aim: 1.1, down: 20 * DEG,
   /** The camera needs this much room round it on the map. */
   room: 0.3,
   /** The lens widens to at most `fov` degrees, so that a Soul at the door takes about `fill` of the frame's height. */
   fov: 70, fill: 0.3,
   /** In a large room the camera stands at most this far from the door. It is set down again in the same room when
    *  the Soul has been more than `away` from it, nearer than `near`, or out of its sight, for `lost` seconds: when the
-   *  limiter has a cut, or the vantage has stood for `again` seconds (the limiter's own spacing). */
-  far: 8, away: 12, near: 1.4, lost: 1.5, again: 8,
+   *  limiter has a cut, or the vantage has stood for `again` seconds (the limiter's own spacing). A Soul too near is
+   *  answered only by a place at least `step` farther from it. */
+  far: 8, away: 12, near: 1.4, step: 0.5, lost: 1.5, again: 8,
   /** Seconds a vantage stands before another room's takes over, and seconds the Soul is outside before the camera leaves. */
   gap: 2, out: 0.4,
   /** A room that gave no vantage is tried again after this long. */
@@ -44,6 +46,9 @@ export function vantage(space: Space, rooms: Rooms, i: number, at: Vec3, fov: nu
   const I = INTERIOR, ring = rooms.rings[i], n = ring ? ring.length / 2 : 0;
   if (n < 3) return null;
   const y0 = rooms.y0[i], most = Math.min(I.height, rooms.y1[i] - y0 - I.under);
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let k = 0; k < n; k++) { x0 = Math.min(x0, ring[2 * k]); x1 = Math.max(x1, ring[2 * k]); z0 = Math.min(z0, ring[2 * k + 1]); z1 = Math.max(z1, ring[2 * k + 1]); }
+  const first = Math.max(I.tight, Math.min(I.inset, 0.2 * Math.min(x1 - x0, z1 - z0)));
   let best: Vec3 | null = null, top = -Infinity;
   for (let k = 0; k < n; k++) {
     const vx = ring[2 * k], vz = ring[2 * k + 1];
@@ -52,7 +57,7 @@ export function vantage(space: Space, rooms: Rooms, i: number, at: Vec3, fov: nu
     if (la < 1e-6 || lb < 1e-6) continue;
     // into the room along both walls of the corner: `inset` from each where they meet at a right angle
     const ux = ax / la + bx / lb, uz = az / la + bz / lb;
-    for (const inset of [I.inset, I.inset + I.more]) {
+    for (const inset of [first, first + I.more]) {
       let px = vx + ux * inset, pz = vz + uz * inset;
       const d = Math.hypot(px - at[0], pz - at[2]);
       if (d > I.far) { px = at[0] + ((px - at[0]) * I.far) / d; pz = at[2] + ((pz - at[2]) * I.far) / d; }
@@ -108,7 +113,7 @@ export class Interior {
       this.lostSince = poor ? this.lostSince ?? t : null;
       if (this.lostSince !== null && t - this.lostSince >= I.lost && t - this.at >= (free ? I.gap : I.again)) {
         const again = vantage(space, m.rooms, want, [c[0], c[1], c[2]], fov);
-        if (again && Math.hypot(again.anchor![0] - e[0], again.anchor![2] - e[2]) > 1 && Math.hypot(again.anchor![0] - c[0], again.anchor![2] - c[2]) > I.near) { this.held = again; this.at = t; }
+        if (again && Math.hypot(again.anchor![0] - e[0], again.anchor![2] - e[2]) > 1 && (flat >= I.near || Math.hypot(again.anchor![0] - c[0], again.anchor![2] - c[2]) >= flat + I.step)) { this.held = again; this.at = t; }
         this.lostSince = null;
       }
       return this.held;
