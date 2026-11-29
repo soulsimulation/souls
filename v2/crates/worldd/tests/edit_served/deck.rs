@@ -1213,8 +1213,9 @@ fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
         .position(|w| w[1].y > w[0].y)
         .expect("the 2x4 is raised");
     assert!(
-        all[..base].iter().all(|p| p.y == all[base].y),
-        "before the rise, the node is carried at one height: {:?}",
+        all[..base].iter().all(|p| p.y == all[base].y
+            && (p.x - all[base].x).abs().max((p.z - all[base].z).abs()) <= 300_000),
+        "before the rise, the node is carried at one height, within 0.3 m of where it rises: {:?}",
         &all[..=base]
     );
     let s = all[base..].to_vec();
