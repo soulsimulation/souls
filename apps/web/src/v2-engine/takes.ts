@@ -435,8 +435,9 @@ function sitSeat(s: readonly WorldSample[], m: SeatMove): WorldSample | null {
 function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null {
   let m: SeatMove | undefined;
   for (const x of b.seatMoves ?? []) { if (x.start > t) break; m = x; }
-  // a sit stays live to a tick past its contact, as long as its seat's sample may come after the record's contact
-  const live = m && t < m.contact + (m.kind === 'sit' ? TICK_US + 1 : 0) && (m.cut === undefined || t < m.cut);
+  // a move stays live to a tick past its contact: the world's hand-over sample (into the seat, or onto the floor) may
+  // come a tick after the record's contact, and the drawing must not flicker back for that tick
+  const live = m && t <= m.contact + TICK_US && (m.cut === undefined || t < m.cut);
   const seat = seatAt(b.samples, t);
   // a rise out of a bed (a lying slot) keeps today's timing: the early change is for the seat clips (D1b)
   if (live && m!.kind === 'rise') return seat?.lie ? seat : null;

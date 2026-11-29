@@ -194,6 +194,11 @@ test('P5d review: a seat sample a tick after the record\'s contact does not flic
   const late = seatBody(), seat = late.samples.find(x => x.seat)!;
   late.samples.splice(late.samples.indexOf(seat), 1, { ...seat, at: us(2.65) });
   for (const s of ticksIn(2.05, 2.8)) assert.equal(activityAt(late, us(s)), 'sit', `sit at ${s}`);
+  // and a floor sample a tick after a rise's contact (as the world stamps it on the page, 29 Nov film) does not flicker to sitting
+  const rise = seatBody(), floor = rise.samples.find(x => x.at === us(6.5))!;
+  rise.samples.splice(rise.samples.indexOf(floor), 1, { ...floor, seat: rise.samples.find(x => x.seat)!.seat }, { at: us(6.55), p: lerp(Q, S0, ease(1 / 12)) });
+  rise.samples.splice(rise.samples.findIndex(x => x.at === us(6.55)) + 1, 1);
+  for (const s of ticksIn(6.0, 7.0)) assert.notEqual(activityAt(rise, us(s)), 'sit', `risen at ${s}`);
   const bed = { height: 400, lie: true }, lying: Body = { entity: 'v2_s_1', soul: 'soul-s-1', name: 'Sol', heading: 0,
     samples: [{ at: us(0), p: Q, seat: bed }, { at: us(2.45), p: Q, seat: bed }, { at: us(2.5), p: Q }, { at: us(3.1), p: S0 }],
     seatMoves: [{ kind: 'rise', start: us(2), contact: us(2.5), end: us(2.8) }] };
