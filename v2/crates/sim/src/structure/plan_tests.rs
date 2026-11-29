@@ -29,7 +29,10 @@ struct Build {
 
 impl Build {
     fn rows() -> Build {
-        Build::of(World::of(shade_with(&[], "mars:deck_row_2")), "mars:deck_row_2")
+        Build::of(
+            World::of(shade_with(&[], "mars:deck_row_2")),
+            "mars:deck_row_2",
+        )
     }
 
     fn stage() -> Build {
@@ -150,7 +153,10 @@ fn plan_two_bays_the_shared_frame_is_braced_from_either_side_and_an_end_frame_by
     // Bay 1 alone, then bay 2 alone: the middle frame stands with nobody holding it.
     for k in [1, 2] {
         let mut b = with(bay(k, &["low", "high"]));
-        accepted(b.let_go("frame_2"), &format!("bay {k} alone: frame_2 let go"));
+        accepted(
+            b.let_go("frame_2"),
+            &format!("bay {k} alone: frame_2 let go"),
+        );
         assert!(b.w.braced().contains(&"frame_2".to_owned()));
     }
     // A low beam from bay 1 and a high one from bay 2: the middle frame has both levels on each brace. Frame 1 has only
@@ -165,7 +171,12 @@ fn plan_two_bays_the_shared_frame_is_braced_from_either_side_and_an_end_frame_by
         "each brace needs 2 levels, it is joined at 1 on left and 1 on right",
         "bay 1 low, bay 2 high: frame_1 let go",
     );
-    refused(b.let_go("frame_3"), "support.none", "would stand held by nobody", "frame_3 let go");
+    refused(
+        b.let_go("frame_3"),
+        "support.none",
+        "would stand held by nobody",
+        "frame_3 let go",
+    );
     assert_eq!(b.w.braced(), ["frame_2"]);
     // Both bays whole, every frame let go; the last high beam on frame 3's left taken while nobody holds frame 3 is
     // refused, naming frame 3 by its kind; held, it may go, and the middle frame stays braced by bay 1.
@@ -180,13 +191,19 @@ fn plan_two_bays_the_shared_frame_is_braced_from_either_side_and_an_end_frame_by
     refused(
         b.take("beam_2_high_l"),
         "support.none",
-        &format!("{f3} would stand held by nobody; each brace needs 2 levels, it is joined at 1 on left and 2 on right"),
+        &format!(
+            "{f3} would stand held by nobody; each brace needs 2 levels, it is joined at 1 on left and 2 on right"
+        ),
         "beam_2_high_l taken, frame 3 unheld",
     );
     assert_eq!(b.w.braced(), frames, "a refusal changes nothing");
     accepted(b.raise_again("frame_3", 2), "frame_3 held again");
     accepted(b.take("beam_2_high_l"), "beam_2_high_l taken, frame 3 held");
-    assert_eq!(b.w.braced(), ["frame_1", "frame_2"], "the middle frame stays braced by bay 1");
+    assert_eq!(
+        b.w.braced(),
+        ["frame_1", "frame_2"],
+        "the middle frame stays braced by bay 1"
+    );
 }
 
 impl Build {
@@ -222,11 +239,16 @@ impl Build {
 fn plan_four_post_stage_two_posts_and_a_rail_never_stand_the_fourth_rail_frees_the_last_two() {
     let mut b = Build::stage();
     let s = &b.w.s.structure;
-    assert!(s.is_assembly("mars:test_stage") && s.stands("mars:test_post") && s.bears("mars:test_rail"));
+    assert!(
+        s.is_assembly("mars:test_stage") && s.stands("mars:test_post") && s.bears("mars:test_rail")
+    );
     for p in ["post_1", "post_2"] {
         accepted(b.raise(p, 1), &format!("{p} raised and held"));
     }
-    accepted(b.put("rail_12"), "rail_12 joins post_1 and post_2 on face a");
+    accepted(
+        b.put("rail_12"),
+        "rail_12 joins post_1 and post_2 on face a",
+    );
     for p in ["post_1", "post_2"] {
         refused(
             b.let_go(p),
@@ -238,8 +260,14 @@ fn plan_four_post_stage_two_posts_and_a_rail_never_stand_the_fourth_rail_frees_t
     for p in ["post_3", "post_4"] {
         accepted(b.raise(p, 1), &format!("{p} raised and held"));
     }
-    accepted(b.put("rail_23"), "rail_23 joins post_2 and post_3 on face b");
-    accepted(b.put("rail_34"), "rail_34 joins post_3 and post_4 on face a");
+    accepted(
+        b.put("rail_23"),
+        "rail_23 joins post_2 and post_3 on face b",
+    );
+    accepted(
+        b.put("rail_34"),
+        "rail_34 joins post_3 and post_4 on face a",
+    );
     assert_eq!(b.w.braced(), ["post_2", "post_3"]);
     accepted(b.let_go("post_2"), "three rails: post_2 let go");
     accepted(b.let_go("post_3"), "three rails: post_3 let go");
@@ -269,7 +297,12 @@ fn plan_two_bays_waits_agree_with_a_real_put_at_three_stages() {
         (
             "three frames, bay 1's beams",
             &["frame_1", "frame_2", "frame_3"],
-            &["beam_1_low_l", "beam_1_low_r", "beam_1_high_l", "beam_1_high_r"],
+            &[
+                "beam_1_low_l",
+                "beam_1_low_r",
+                "beam_1_high_l",
+                "beam_1_high_r",
+            ],
         ),
     ];
     for (stage, frames, beams) in stages {
@@ -282,17 +315,20 @@ fn plan_two_bays_waits_agree_with_a_real_put_at_three_stages() {
         }
         let waits = b.w.waits();
         println!("{stage}: {waits:?}");
-        let empty: Vec<String> = b
-            .w
-            .s
-            .slots
-            .keys()
-            .filter(|k| !b.at.contains_key(*k))
-            .cloned()
-            .collect();
+        let empty: Vec<String> =
+            b.w.s
+                .slots
+                .keys()
+                .filter(|k| !b.at.contains_key(*k))
+                .cloned()
+                .collect();
         let mut stated: Vec<&String> = waits.keys().collect();
         stated.sort();
-        assert_eq!(stated, empty.iter().collect::<Vec<_>>(), "{stage}: every empty place stated");
+        assert_eq!(
+            stated,
+            empty.iter().collect::<Vec<_>>(),
+            "{stage}: every empty place stated"
+        );
         for place in &empty {
             let wait = &waits[place];
             let kind = b.kind(place);
@@ -336,14 +372,19 @@ fn plan_two_bays_waits_agree_with_a_real_put_at_three_stages() {
                 });
             }
             let verdict = b.w.judge(changes);
-            let own: Vec<String> = b
-                .w
-                .s
-                .structure
-                .plan_joins(b.plan, b.number(place))
-                .into_iter()
-                .filter_map(|k| b.w.s.slots.iter().find(|(_, v)| **v == k).map(|(s, _)| s.clone()))
-                .collect();
+            let own: Vec<String> =
+                b.w.s
+                    .structure
+                    .plan_joins(b.plan, b.number(place))
+                    .into_iter()
+                    .filter_map(|k| {
+                        b.w.s
+                            .slots
+                            .iter()
+                            .find(|(_, v)| **v == k)
+                            .map(|(s, _)| s.clone())
+                    })
+                    .collect();
             match (&verdict, wait.is_empty()) {
                 (Ok(()), true) => {}
                 (Err((name, _)), false) => {

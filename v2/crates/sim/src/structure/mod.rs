@@ -241,14 +241,6 @@ fn uint(v: Option<&Value>) -> Option<u64> {
     }
 }
 
-fn int(v: &Value) -> Option<i64> {
-    match v {
-        Value::Uint(n) => i64::try_from(*n).ok(),
-        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
-        _ => None,
-    }
-}
-
 impl Structure {
     /// Reads a world's entries (`souls-entry/1`, by name, as a running world's rules carry them: B20, #3356): each
     /// turned into its kind (K3's `entry_to_kind`, its forms and timed fields left out, as `worldd` loads them for its
@@ -379,11 +371,9 @@ impl Structure {
             tiers.insert(me, 0);
             // Its braces and the levels each needs, from its entry: each join point that names a brace, at its height.
             let e = entry.get(name);
-            let levels = whole(
-                e.and_then(|e| e.get("state")?.get("brace_levels")?.get("default")),
-            )
-            .and_then(|n| usize::try_from(n).ok())
-            .unwrap_or(1);
+            let levels = whole(e.and_then(|e| e.get("state")?.get("brace_levels")?.get("default")))
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(1);
             let braces: BTreeMap<String, (String, i64)> = e
                 .and_then(|e| e.get("points")?.obj())
                 .unwrap_or(&[])
@@ -1090,7 +1080,11 @@ impl Assembly {
 
     /// A part named for a refusal: its kind's plain name and its id.
     fn name(&self, s: &Structure, id: Id) -> String {
-        match self.parts.get(&id).and_then(|p| s.names.get(p.0.kind as usize)) {
+        match self
+            .parts
+            .get(&id)
+            .and_then(|p| s.names.get(p.0.kind as usize))
+        {
             Some(kind) => format!("{kind} {}", show(id)),
             None => show(id),
         }
@@ -1099,11 +1093,20 @@ impl Assembly {
     /// For standing part `u`: each brace its kind names, and the different heights it is joined at for it (see the
     /// module's notes): a joint to a part that is also joined to another standing part, at the join point the plan
     /// says it mates on `u`. Empty when its kind names no brace.
-    fn bracing<'s>(&self, s: &'s Structure, plan: &Plan, u: Id) -> BTreeMap<&'s str, BTreeSet<i64>> {
+    fn bracing<'s>(
+        &self,
+        s: &'s Structure,
+        plan: &Plan,
+        u: Id,
+    ) -> BTreeMap<&'s str, BTreeSet<i64>> {
         let Some((role, place)) = self.parts.get(&u) else {
             return BTreeMap::new();
         };
-        let Some(points) = s.names.get(role.kind as usize).and_then(|k| s.braces.get(k)) else {
+        let Some(points) = s
+            .names
+            .get(role.kind as usize)
+            .and_then(|k| s.braces.get(k))
+        else {
             return BTreeMap::new();
         };
         let mut out: BTreeMap<&str, BTreeSet<i64>> = points

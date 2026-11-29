@@ -92,7 +92,12 @@ fn rack(height: i64, crew: u64) -> Rack {
     let entries = super::entries_of(&files);
     let files: Vec<(String, String)> = files
         .into_iter()
-        .map(|(name, json)| (name, entry_to_kind(&without_roles(&json)).expect("an entry")))
+        .map(|(name, json)| {
+            (
+                name,
+                entry_to_kind(&without_roles(&json)).expect("an entry"),
+            )
+        })
         .collect();
     let sources: Vec<(&str, &str)> = files
         .iter()
@@ -690,10 +695,14 @@ fn a2a_a_souls_act_that_unjoins_a_beam_is_refused_naming_it_before_anything_move
     let r = write_guarded(&mut live, &es, &rack.structure).expect_err("refused");
     println!("{}: {}", r.name, r.detail);
     assert_eq!(r.name, "support.none");
-    assert!(r.detail.starts_with(&show(b.beams[0])), "{}", r.detail);
+    // E201: a part is named by its kind's name and its id.
+    let beam = format!("mars:rack_beam {}", show(b.beams[0]));
+    assert!(r.detail.starts_with(&beam), "{}", r.detail);
     assert!(
-        r.detail
-            .contains(&format!("its joint to {}", show(b.frames[1]))),
+        r.detail.contains(&format!(
+            "its joint to mars:rack_upright {}",
+            show(b.frames[1])
+        )),
         "{}",
         r.detail
     );
@@ -739,7 +748,9 @@ fn a2b_a_creators_edit_that_removes_the_frame_under_four_beams_is_refused_naming
     println!("remove frame a: {} {}", r.name, r.detail);
     assert_eq!(r.name, "support.none");
     assert!(
-        b.beams.iter().any(|x| r.detail.starts_with(&show(*x))),
+        b.beams.iter().any(|x| r
+            .detail
+            .starts_with(&format!("mars:rack_beam {}", show(*x)))),
         "{}",
         r.detail
     );
@@ -959,7 +970,8 @@ fn a2c_a_holder_leaving_a_frame_that_needs_them_is_refused_by_b5s_leave() {
     let (name, detail, frame) = leave_one(2).expect_err("refused");
     println!("crew 2, one of two leaves: {name}: {detail}");
     assert_eq!(name, "support.holders");
-    assert!(detail.starts_with(&show(frame)), "{detail}");
+    let named = format!("mars:rack_upright {}", show(frame));
+    assert!(detail.starts_with(&named), "{detail}");
     assert!(detail.contains("held by 1 of the 2"), "{detail}");
     // With a hold crew of one, the other holder is enough: the leave is accepted.
     leave_one(1).expect("one holder is enough");
@@ -1208,20 +1220,12 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
     }
     // The bytes the bay holds: each slot's number to its list, the same on every run; a full bay the empty map.
     let (live, _, bay, _) = built(&ft12, &build(LYING, LYING, vec![]));
-    let w = ft12
-        .structure
-        .waits(live.tree(), bay.bay)
-        .expect("a bay");
+    let w = ft12.structure.waits(live.tree(), bay.bay).expect("a bay");
     let v = Structure::waits_value(&w);
     assert_eq!(v, Structure::waits_value(&w.clone()));
     assert_eq!(
         Structure::waits_value(&BTreeMap::new()),
         Value::Map(BTreeMap::new())
     );
-    assert_eq!(
-        ft12.structure
-            .waits(live.tree(), bay.root),
-        None,
-        "no bay"
-    );
+    assert_eq!(ft12.structure.waits(live.tree(), bay.root), None, "no bay");
 }
