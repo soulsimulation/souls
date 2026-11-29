@@ -84,7 +84,7 @@ export const TUNING = {
   /** A view from behind for a destination coming near is held this long at most (the scorecard's "behind" is 6 s). */
   arrive: 6.5,
   /** The close shot (C15): the subject has stood this long; none in the `closeRest` seconds after one. */
-  settle: 1.2, closeRest: 30, closeTurn: 130 * DEG, closeHold: 9,
+  settle: 1.2, closeRest: 30, closeTurn: 130 * DEG, closeHold: 6,
   /** The big-sky wide: on a walk this long, none in the `vistaRest` seconds after one. */
   vistaWalk: 12, vistaShot: 8, vistaRest: 45, vistaLong: 10, vistaTurn: 40 * DEG,
   /** Slow moves (`Shot.over`), seconds: a push in or out, an arc at a beat or on a long hold, the way down from a
@@ -168,12 +168,13 @@ export class FollowPlanner {
       const d = shot && !shot.anchor ? shot.dist : 5;
       room = { left: this.space.trackRoom(s.path, 'left', d), right: this.space.trackRoom(s.path, 'right', d), length };
     }
-    // (a close shot has `closeHold` seconds: after that it no longer fits the moment, whatever began meanwhile)
+    // (a close shot has `closeHold` seconds once the camera has come to it: after that it no longer fits the moment,
+    // whatever began meanwhile)
     // walking up to a destination: for as long as a walk of that length takes and no longer (a reservation the world
     // still holds from before, with the Soul passing by its thing, is not an arrival)
     this.arrivingSince = arriving(s) ? this.arrivingSince ?? t : null;
     const arrive = this.arrivingSince !== null && t - this.arrivingSince <= T.arrive;
-    const beat = s.beatKind === 'begin' && !(shot?.kind === 'close' && t - this.since > T.closeHold) ? t - s.beat : Infinity;
+    const beat = s.beatKind === 'begin' && !(shot?.kind === 'close' && t - this.since > (shot.over ?? 0) + T.closeHold) ? t - s.beat : Infinity;
     return {
       sun: view.sun ?? null, beat, room, favour: this.side, arriving: arrive,
       close: plain && !opening && !s.moving && s.stood >= T.settle && beat <= BEAT && t - this.lastClose >= T.closeRest && shot?.kind !== 'close' && !shot?.high,
@@ -478,7 +479,7 @@ export class FollowPlanner {
     const moment = (!s.roam && since(s.moment)) || (still && beat) || came;
     // (the first shot is the best from where the page's camera happened to be: the camera settles from it at once)
     const settling = this.reason === 'start' || this.reason === 'exit';
-    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = covered ? -0.03 : tired ? 0.01 : settling || old || came || (still && moment) ? T.marginMoment : moment ? T.marginTurn : T.margin;
+    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? (shot.over ?? 0) + T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = covered ? -0.03 : tired ? 0.01 : settling || old || came || (still && moment) ? T.marginMoment : moment ? T.marginTurn : T.margin;
     if (!tired && shot.over && age < shot.over + 1) { this.betterSince = null; return; }
     // a close shot is steady or it is not taken: it must stand through the whole forecast, with nothing in the line
     // (and the big-sky wide is drawn back to from near where the camera is, never cut to)
