@@ -5,7 +5,7 @@ import { recordedTakeChunkSchema } from '@souls/protocol';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { chunkEnd, chunkOf, motionAt, positionAt, facingHandoffs, TICKS, TICK_US, type Body } from './takes.ts';
+import { activityAt, chunkEnd, chunkOf, motionAt, positionAt, facingHandoffs, DT, TICKS, TICK_US, TURN_RATE, type Body } from './takes.ts';
 
 const FROM = 1000; // a chunk's first tick (aligned to TICKS)
 const t0 = FROM * TICK_US;
@@ -110,6 +110,62 @@ test('a seat takes ownership at its recorded arrival without cancelling the prec
     { at: t0 + 1_450_000, p: [70, 0, 0] as [number, number, number], seat: { height: 450, lie: false, heading: .7 } }];
   const at = facingHandoffs(samples, Math.PI, [{ at: t0 + 950_000, from: Math.PI, to: 0 }]);
   assert.ok(at(t0 + 1_000_000)! > 3 && at(t0 + 1_000_000)! < Math.PI, 'the preceding free turn remains in flight');
-  assert.equal(at(t0 + 1_450_000), null, 'the seat starts owning its recorded instant');
+  // P5d D2 (no sit record): the seat's facing is eased in from its recorded instant, from the heading attained then
+  const attained = at(t0 + 1_449_999)!;
+  assert.ok(Math.abs(at(t0 + 1_450_000)! - attained) < .002, 'the seat starts its turn at its recorded instant, from the attained heading');
+  assert.ok(Math.abs(at(t0 + 1_450_000 + 1_000_000)! - .7) < 1e-9, 'and ends facing out of the seat');
   assert.equal(motionAt(samples, t0 + 1_450_000, Math.PI).heading, .7);
+});
+
+// P5d: a sit and a rise as P4d's world records them, on Eden's bench (stand point S0, seat point Q on the floor).
+const B = 100_000_000, S0: [number, number, number] = [-400, 0, 574], Q: [number, number, number] = [-400, 0, 20];
+const ease = (u: number) => u * u * (3 - 2 * u), us = (s: number) => B + Math.round(s * 1e6);
+const lerp = (a: readonly number[], b: readonly number[], u: number) => a.map((x, i) => x + (b[i] - x) * u) as [number, number, number];
+function seatBody({ turn = true, records = true } = {}): Body {
+  const seat = { height: 465, lie: false, heading: Math.PI / 2 };
+  const samples: Body['samples'] = [{ at: us(0), p: [1100, 0, 574] }, { at: us(0.5), p: [1100, 0, 574] }];
+  for (let k = 1; k <= 15; k++) samples.push({ at: us(0.5 + k * 0.1), p: lerp([1100, 0, 574], S0, k / 15) });
+  for (let k = 1; k <= 11; k++) samples.push({ at: us(2 + k * 0.05), p: lerp(S0, Q, ease(k / 12)) });
+  samples.push({ at: us(2.6), p: Q, seat }, { at: us(4), p: Q, seat }, { at: us(6.45), p: Q, seat }, { at: us(6.5), p: Q });
+  for (let k = 1; k <= 12; k++) samples.push({ at: us(6.5 + k * 0.05), p: lerp(Q, S0, ease(k / 12)) });
+  samples.push({ at: us(7.2), p: S0 });
+  for (let k = 1; k <= 13; k++) samples.push({ at: us(7.2 + k * 0.1), p: lerp(S0, [-1700, 0, 574], k / 13) });
+  return { entity: 'v2_s_1', soul: 'soul-s-1', name: 'Sol', heading: Math.PI, samples,
+    ...(turn ? { turns: [{ at: us(2), from: Math.PI, to: Math.PI / 2 }] } : {}),
+    ...(records ? { seatMoves: [{ kind: 'sit' as const, start: us(2), contact: us(2.6), end: us(3) }, { kind: 'rise' as const, start: us(6), contact: us(6.5), end: us(6.8) }] } : {}) };
+}
+function seatTake(b: Body) {
+  const chunks = Array.from({ length: 10 }, (_, i) => chunkOf([b], B / TICK_US + i * TICKS, frame).take as unknown as Take);
+  return (s: number) => { const i = Math.min(9, Math.floor(s + 1e-9)); return sampleTake(chunks[i], s - i).entities[b.entity]; };
+}
+const turnBy = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+const ticksIn = (from: number, to: number) => Array.from({ length: Math.round((to - from) / 0.05) + 1 }, (_, i) => +(from + i * 0.05).toFixed(2));
+
+test('P5d D1a: the world gliding a body onto and off its seat is never drawn as a walk', () => {
+  const b = seatBody(), at = seatTake(b);
+  for (const s of [...ticksIn(2, 3), ...ticksIn(6, 7.15)]) {
+    assert.notEqual(at(s).activity, 'walk', `take activity at ${s}`);
+    assert.notEqual(activityAt(b, us(s)), 'walk', `activityAt at ${s}`);
+  }
+  assert.equal(at(1.5).activity, 'walk'); assert.equal(at(7.6).activity, 'walk');
+});
+
+test('P5d D2/D3: the drawn heading eases into the seat from the sit\'s start, holds through the rise, and turns into the walk', () => {
+  for (const turn of [true, false]) {
+    const at = seatTake(seatBody({ turn }));
+    for (const s of ticksIn(1.9, 7.65))
+      assert.ok(turnBy(at(s + 0.05).yaw, at(s).yaw) <= 1.5 * TURN_RATE * DT + 0.002, `turn ${turn}: ${s} -> ${s + 0.05}: ${at(s).yaw} -> ${at(s + 0.05).yaw}`);
+    for (const s of ticksIn(2.6, 7.15)) assert.ok(turnBy(at(s).yaw, Math.PI / 2) < 0.002, `turn ${turn}: facing out of the seat at ${s}: ${at(s).yaw}`);
+    assert.ok(turnBy(at(7.6).yaw, Math.PI) < 0.002, `turn ${turn}: walking -x by 7.6 s: ${at(7.6).yaw}`);
+    assert.ok(turnBy(at(2).yaw, Math.PI) < 0.002, `turn ${turn}: still facing its walk at the sit's start`);
+    assert.ok(turnBy(at(2.05).yaw, Math.PI) > 0.01 && turnBy(at(2.05).yaw, Math.PI / 2) > 0.5, `turn ${turn}: turning from the sit's start: ${at(2.05).yaw}`);
+  }
+});
+
+test('P5d: the glides move no position; every track position is the samples\'', () => {
+  const b = seatBody(), at = seatTake(b);
+  for (const s of ticksIn(0, 9.5)) {
+    const p = at(s).p, want = positionAt(b.samples, us(s))!;
+    assert.ok(Math.hypot(p[0] * 1000 - want[0], p[1] * 1000 - want[1], p[2] * 1000 - want[2]) <= 1, `${s}: ${p} vs ${want}`);
+  }
 });

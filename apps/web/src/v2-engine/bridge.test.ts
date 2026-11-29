@@ -223,8 +223,10 @@ test('standing facing preserves unknown, seated, lying and main-owned carried he
   assert.equal(seated.at(3).activity, 'sit'); assert.equal(seated.at(3).p[1], 0);
   assert.notEqual(seated.at(3).yaw, seated.expected, 'seat facing keeps its own slot-yaw owner');
   assert.equal(lying.at(3).activity, 'lie'); assert.equal(lying.at(3).p[1], 0);
-  const reseated = standingSlotProjection({ updates: true, leaveToSeat: true }).at(5);
-  assert.equal(reseated.activity, 'sit'); assert.ok(Math.abs(reseated.yaw - Math.PI / 2) < .002, 'new seat owns facing immediately, without a standing release tail');
+  const reseat = standingSlotProjection({ updates: true, leaveToSeat: true }), reseated = reseat.at(5);
+  // P5d D2 (no sit record): the drawing eases into the new seat's facing from its hand-over, at the turn rate
+  for (let i = 0; i < 12; i++) assert(Math.abs(Math.atan2(Math.sin(reseat.at(4.95 + (i + 1) * .05).yaw - reseat.at(4.95 + i * .05).yaw), Math.cos(reseat.at(4.95 + (i + 1) * .05).yaw - reseat.at(4.95 + i * .05).yaw))) <= 1.5 * Math.PI / .6 * .05 + .005, `seat turn bounded, tick ${i}`);
+  assert.equal(reseated.activity, 'sit'); assert.ok(Math.abs(reseat.at(5.6).yaw - Math.PI / 2) < .002, 'new seat owns facing after its turn, without a standing release tail');
   try {
     setCarryHeading(() => .37);
     const carried = standingSlotProjection();

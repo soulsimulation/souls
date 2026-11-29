@@ -64,6 +64,39 @@ export function gestureOf(move: string): string | null {
   return GESTURES[name] ?? null;
 }
 
+/** P5d: a sit, lie or rise as the world records it (P4d's `souls:form-move`), world µs: its start S, its contact C (the
+ *  body is handed into or out of the seat), its end E, and when it was cut (its own `ended`, or its run's end), if
+ *  that came before E. A sit or lie glides the root onto the seat over [S, C]; a rise glides it off over [C, C + RISE_GLIDE]. */
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number };
+/** How long the world glides a risen body to its stand point after the contact, µs (P4d `STEP_OFF`). */
+export const RISE_GLIDE = 600_000;
+const SEAT_MOVES: Readonly<Record<string, SeatMove['kind']>> = { sit: 'sit', lie: 'lie', rise: 'rise' };
+
+/** A sit, lie or rise record as a seat move (`souls:sit@1` and `sit` alike), or null. */
+export function seatMoveFrom(move: { name: string; start: number; ends: readonly number[]; ended?: { at: number } }): SeatMove | null {
+  const kind = SEAT_MOVES[move.name.slice(move.name.indexOf(':') + 1).split('@')[0]], contact = move.ends[0], end = move.ends[move.ends.length - 1];
+  if (!kind || !(contact >= move.start) || !(end >= contact)) return null;
+  return { kind, start: move.start, contact, end, ...(move.ended && move.ended.at < end ? { cut: Math.max(move.start, move.ended.at) } : {}) };
+}
+
+/** Adds a seat move, or (the same move again, `ended`) its cut; a run's end cuts the moves it interrupts. */
+export function recordSeatMove(moves: SeatMove[], m: SeatMove): void {
+  const same = moves.find(x => x.kind === m.kind && x.start === m.start);
+  if (!same) { moves.push(m); moves.sort((a, b) => a.start - b.start); return; }
+  if (m.cut !== undefined && (same.cut === undefined || m.cut < same.cut)) same.cut = m.cut;
+}
+export function cutSeatMoves(moves: SeatMove[], at: number): void {
+  for (const m of moves) if (m.start <= at && at < m.end && (m.cut === undefined || at < m.cut)) m.cut = at;
+}
+
+/** The glide a seat move gives its body, world µs: [S, C] for a sit or lie (to its cut, if earlier), [C, C + RISE_GLIDE]
+ *  for a rise (cut before contact: none). While world time is inside one, the body is carried, not walking. */
+export function glideOf(m: SeatMove): [number, number] | null {
+  if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, m.contact + RISE_GLIDE];
+  const end = Math.min(m.contact, m.cut ?? Infinity);
+  return end > m.start ? [m.start, end] : null;
+}
+
 /** A move record (start and phase ends, µs) as a gesture, or null when its move is not one. */
 export function gestureFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[]; contact?: string }, toward?: [number, number] | [number, number, number] | null): Gesture | null {
   const activity = gestureOf(move.name), last = move.ends[move.ends.length - 1];
