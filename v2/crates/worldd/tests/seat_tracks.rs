@@ -107,8 +107,9 @@ fn world(placed: &Placed, at: i64) -> Result<Bodies, Refusal> {
         node: ground,
         slot: None,
     };
-    // Facing west, away from the way the chair faces (+z), so a turn to the seat's way is seen.
-    let west = Quat::from_yaw_mdeg(-90_000).expect("a turn");
+    // Facing west (-x, a half turn from +x), a quarter turn from the way the chair faces (+z), so a turn to the seat's
+    // way is seen.
+    let west = Quat::from_yaw_mdeg(180_000).expect("a turn");
     let first = town.surfaces[&ground].place(body(), frame, start(), west)?;
     let mut b = Bodies::new(town, TICK)?;
     b.add_body_at(humanoid(), first, placed)?;
@@ -312,7 +313,10 @@ fn a_sit_glides_onto_the_seat_over_its_start_up() {
     );
     // Seated, it faces that way still: the facing the page draws the body with at contact.
     let seated = b.runner.controller.input(body()).expect("the body").facing;
-    assert!(faces_out(seated), "seated facing the seat's way: {seated:?}");
+    assert!(
+        faces_out(seated),
+        "seated facing the seat's way: {seated:?}"
+    );
     let contact = contact.unwrap();
     assert!(
         (contact - started - SIT_START_UP).abs() <= TICK,
