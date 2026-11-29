@@ -1272,6 +1272,12 @@ fn t3_a_loaded_carrier_walks_only_with_its_crew_and_a_step_asked_twice_is_alread
         other.as_ref().is_err_and(|r| r.contains("in-a-crew")),
         "{other:?}"
     );
+    // A standing order of its own (a follow) is an act of its own too.
+    let follow = b.act("souls:follow", Some(w1()), BTreeMap::new());
+    assert!(
+        follow.as_ref().is_err_and(|r| r.contains("in-a-crew")),
+        "{follow:?}"
+    );
     // T3.3: the back's walk that names the crew walks it; the front's, sent as it goes, is already done.
     b.send("eden:walk", Some(g), east(at2(), Some(carry)));
     a.send("eden:walk", Some(g), east(at1(), Some(carry)));

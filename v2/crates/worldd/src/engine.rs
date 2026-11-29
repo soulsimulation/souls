@@ -1421,6 +1421,20 @@ impl Engine {
                 // slot's number. Refused for a slot that is filled or does not admit the load; the same goal named
                 // again is already done.
                 let activity = target("goal-needs-a-crew")?;
+                // A crew is an activity whose kind has the slot a load rides in, for a thing (as a lift's).
+                let kind = tree
+                    .handle(activity)
+                    .and_then(|h| tree.node(h))
+                    .map(|n| n.kind().as_str().to_owned())
+                    .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                if !self.rules.kinds.get(&kind).is_some_and(|k| {
+                    k.owner == "activity"
+                        && k.slots
+                            .get(&sim::activity::carry::SLOT)
+                            .is_some_and(|s| s.contains("thing"))
+                }) {
+                    return Err(refusal("not-a-carry", plain(&kind).to_owned()));
+                }
                 let opener = e
                     .members(activity)
                     .ok_or_else(|| refusal("activity-missing", show(activity)))?
@@ -2089,6 +2103,10 @@ impl Engine {
             && (carry.sides.len() + 1) as u64 >= carry.load.crew
         {
             carry.sides.remove(i);
+            // #5373: a side that led the crew's walk leads it no more; the rest stop where they are.
+            if self.led.get(&activity).is_some_and(|l| l.front == body) {
+                self.led.remove(&activity);
+            }
             let word = (now, Actor::Soul(by.1), Cause::Intent(by.0));
             let (load, e) = (carry.board, &mut self.activities);
             self.carries.insert(activity, carry);
@@ -4465,18 +4483,19 @@ impl Engine {
         loaded.then_some(a)
     }
 
-    /// Bound while loaded (#5373, T3.2, Gene 28 Nov): what intent `id` of `body` (`verb` at `target`, `params`) is
+    /// Bound while loaded (#5373, T3.2, Gene 28 Nov): what an intent of `body` (`verb` at `target`, `params`) is
     /// refused, if it is. While `body` carries a load with its crew, a walk that does not name that crew (walk
     /// parameter [`CREW_WALK`]) and any act that is not the crew's own are refused `in-a-crew`, try `leave`: the
     /// crew's own verbs (`carry:*`, `part:*` at it), a decline and any `activity:leave` are taken, as speech is
     /// (answered before it reaches here). With the crew's goal (`F_GOAL`), a member who is not its opener may only walk
-    /// it to within the load's length and [`GOAL_NEAR`] of the goal's slot. A walk that names the crew is kept here,
-    /// by intent, until it starts ([`Engine::crew_walks`], [`Engine::walked`]). Before the lift nothing is bound.
+    /// it to within the load's length and [`GOAL_NEAR`] of the goal's slot. Only a lifted load is walked: while its
+    /// part is taken up, set in or lowered, the crew waits. A Soul's own standing order (a follow, a queue) is an act
+    /// of its own. Before the lift nothing is bound. The leave the refusal offers is the world's own: while a part is
+    /// set in or turned it waits too (`crew.setting-in`, `raise.under-way`).
     pub fn bound(
-        &mut self,
+        &self,
         live: &Tree,
         body: Id,
-        id: Id,
         verb: &str,
         target: Option<Id>,
         params: &BTreeMap<u64, Value>,
@@ -4530,6 +4549,11 @@ impl Engine {
                 show(a)
             )));
         }
+        if !self.carries.get(&a).is_some_and(|c| !c.lowering()) {
+            return Some(bound(
+                "its part is on its way into or out of its carriers' hands: wait until it is held or down".into(),
+            ));
+        }
         // With a goal, one who is not the opener walks the crew only to it; the opener may go round anything.
         let opener = self
             .activities
@@ -4549,8 +4573,23 @@ impl Engine {
                 )));
             }
         }
-        self.marked.insert(id, a);
         None
+    }
+
+    /// Walk intent `id` of `body`, taken (#5373): kept until it starts when it names the crew whose lifted load `body`
+    /// carries ([`Engine::bound`] admitted it), to lead that crew ([`Engine::crew_walks`], [`Engine::walked`]).
+    pub fn mark(&mut self, id: Id, body: Id, params: &BTreeMap<u64, Value>) {
+        let named = params.get(&CREW_WALK).and_then(|v| read_id(v).ok());
+        if let Some(a) = self.loaded_crew(body).filter(|a| named == Some(*a)) {
+            self.marked.insert(id, a);
+        }
+    }
+
+    /// Whether `body` is a member of `activity` now.
+    fn member(&self, activity: Id, body: Id) -> bool {
+        self.activities
+            .members(activity)
+            .is_some_and(|m| m.iter().any(|m| m.body == body))
     }
 
     /// Whether walk parameter 1 `point` at `target` ends within the load's length and [`GOAL_NEAR`] of slot `slot` of
@@ -4599,7 +4638,7 @@ impl Engine {
         let mut leading: BTreeMap<Id, Id> = self
             .led
             .iter()
-            .filter(|(_, l)| moving(l.front) == Some(l.walk))
+            .filter(|(a, l)| moving(l.front) == Some(l.walk) && self.member(**a, l.front))
             .map(|(a, l)| (*a, l.front))
             .collect();
         let mut done = Vec::new();
@@ -4608,6 +4647,11 @@ impl Engine {
             let Some(&a) = self.marked.get(&id) else {
                 continue;
             };
+            // One who left the crew since leads nothing.
+            if !self.member(a, body) {
+                self.marked.remove(&id);
+                continue;
+            }
             match leading.get(&a) {
                 Some(l) if *l != body => {}
                 _ => {
@@ -4653,10 +4697,9 @@ impl Engine {
         // Carrying together (moving-group rule 3): a walk that names a lifted carry's crew (#5373, whoever sent it;
         // else its front's) leads the crew, turning it when the walk names the carry's heading at its goal or goes to
         // a pose of the way the lift found.
-        let crew = self
-            .marked
-            .remove(&intent)
-            .filter(|a| self.carries.get(a).is_some_and(|c| !c.lowering()));
+        let crew = self.marked.remove(&intent).filter(|a| {
+            self.carries.get(a).is_some_and(|c| !c.lowering()) && self.member(*a, body)
+        });
         if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
             let turn = self.turn_of(a, goal, heading);
             self.led.insert(

@@ -2618,6 +2618,29 @@ impl Clock {
                 (vec![reply], stamps),
             );
         }
+        // #5373: bound while loaded, a carrier's walk that does not name its crew, its own standing order, and any
+        // act not the crew's own are refused `in-a-crew` (`Engine::bound`); a cancel is always taken. An edit drives
+        // no body.
+        let at = match &intent.target {
+            Some(Target::Node(n)) => Some(*n),
+            _ => None,
+        };
+        if intent.verb.as_str() != "souls:cancel"
+            && !matches!(intent.kind(), Ok(Kind::Edit))
+            && let Ok(body) = self.body_of(&intent)
+            && let Some(r) = self.engine.as_ref().and_then(|e| {
+                e.bound(
+                    self.replica.tree(),
+                    body,
+                    intent.verb.as_str(),
+                    at,
+                    &intent.parameters,
+                )
+            })
+        {
+            let a = self.refused(actor, sequence, &r);
+            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+        }
         // Standing orders are accepted once and recorded now; their later inputs and named ends are logged.
         if matches!(intent.kind(), Ok(Kind::Order)) || intent.verb.as_str() == "souls:cancel" {
             let result = self
@@ -2772,27 +2795,6 @@ impl Clock {
                 return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
             }
         };
-        // #5373: bound while loaded, a carrier's walk that does not name its crew, and any act not the crew's own, are
-        // refused `in-a-crew` (`Engine::bound`).
-        let at = match &intent.target {
-            Some(Target::Node(n)) => Some(*n),
-            _ => None,
-        };
-        if !matches!(taken, Taken::Edit(_) | Taken::Undo(_))
-            && let Ok(body) = self.body_of(&intent)
-            && let Some(e) = self.engine.as_mut()
-            && let Some(r) = e.bound(
-                self.replica.tree(),
-                body,
-                id,
-                intent.verb.as_str(),
-                at,
-                &intent.parameters,
-            )
-        {
-            let a = self.refused(actor, sequence, &r);
-            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
-        }
         let form_args = if matches!(&taken, Taken::Form(a) if self.bodies.is_some() && a.spot.is_none())
         {
             match thing_args(&value) {
@@ -2860,6 +2862,10 @@ impl Clock {
                 stamps,
             },
         );
+        // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
+        if let (Taken::Move(m), Some(e)) = (&taken, self.engine.as_mut()) {
+            e.mark(id, m.body, &intent.parameters);
+        }
         // Moving-group rule 3: a walk's parameter 3, a carry's heading at its goal (`[x, z]`), kept until it starts.
         if let (Taken::Move(_), Some(Value::Array(h))) = (&taken, intent.parameters.get(&3))
             && let [Some(x), Some(z)] = [
@@ -5683,7 +5689,12 @@ impl Clock {
                 Some((_, made_for, _)) if made_for == walk => continue,
                 // The front's new walk: a turn either way takes the places again; a straight one keeps them.
                 Some((order, _, turned)) => {
-                    if !going || (!turned && k.led.turn.is_none()) {
+                    // #5373: an order that follows another member (the crew's last leader) is taken again from this
+                    // walk's leader.
+                    let same = b.orders.open(walker).is_some_and(|o| {
+                        o.intent == order && o.source.target == Some(Target::Node(k.front))
+                    });
+                    if same && (!going || (!turned && k.led.turn.is_none())) {
                         if going {
                             self.carry_follows.insert((a, walker), (order, walk, false));
                         }
@@ -5853,6 +5864,9 @@ impl Clock {
                 .collect();
             let done = e.crew_walks(self.replica.tree(), &who, |w| b.moving(w), now);
             asks.retain(|(id, _)| !done.contains(id));
+            for id in &done {
+                self.headings.remove(id);
+            }
             self.engine_done.extend(done);
         }
         let mut headings = BTreeMap::new();
