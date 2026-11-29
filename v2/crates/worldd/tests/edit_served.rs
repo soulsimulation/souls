@@ -7051,12 +7051,14 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
         assert_eq!(held, 0, "nobody holds the bay");
     }
 
-    // Take down. Two hold each frame again (Souls 3, 4 on frame A and Souls 5, 6 on frame B) while crew D (Souls 1, 2)
+    // Take down. Two hold each frame again (Souls 5, 6 on frame A and Souls 3, 4 on frame B) while crew D (Souls 1, 2)
     // takes the beams out, the right one first, and lays each where it lay.
     let mut holds = Vec::new();
     for (f, at, (a, b), what) in [
-        (fa, ua, (2, 3), "Souls 3 and 4 to frame A"),
-        (fb, ub, (4, 5), "Souls 5 and 6 to frame B"),
+        // E209: each pair to the frame whose ends it stands beside (Souls 5 and 6 held frame A last, Souls 3 and 4
+        // frame B): a pair sent to the other frame finds its holders' places taken by the pair that let go there.
+        (fa, ua, (4, 5), "Souls 5 and 6 to frame A"),
+        (fb, ub, (2, 3), "Souls 3 and 4 to frame B"),
     ] {
         // Behind its posts, outside the bay, where its holders stood (`grips::stance`: its posts 571.5 mm either side
         // of its middle, 0.35 m off its 38 mm face): the bay's seated parts keep a walker off its edges' places.
@@ -7090,7 +7092,7 @@ async fn a3_four_souls_build_a_bay_and_take_it_down() {
     leave(&mut souls, 0, crew_d, "crew D goes").await;
     leave(&mut souls, 1, crew_d, "crew D goes").await;
     // Each frame out by its hold crew of two, back to its slot on the stand.
-    for (f, hold, (a, b), stand_slot) in [(fb, hold_b, (4, 5), 2), (fa, hold_a, (2, 3), 1)] {
+    for (f, hold, (a, b), stand_slot) in [(fb, hold_b, (2, 3), 2), (fa, hold_a, (4, 5), 1)] {
         let got = souls[a].act("part:unseat", hold, part(f)).await;
         println!(
             "frame {} out of the bay by its hold crew: {got:?}",
