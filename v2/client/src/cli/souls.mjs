@@ -103,6 +103,7 @@
 //                                             a no). With no --close it is an interim note and the message stays open
 //                                             for a later act --for it or ack --close (#3781, as today)
 //   souls.mjs help schedule-wake              the scheduler line that serves a message while no chat is open (R20)
+//   souls.mjs help <activity>                 its how-to, from its kind's entry: what it is, places, acts (T6 of #5269)
 //   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13)
 //   souls.mjs shoot <place|soul|thing> [--eyes] [--page <url>] [--out f.png]   a picture drawn here from the public
 //                                             stream (G10, shoot/shoot.mjs); with no browser, words and why
@@ -162,6 +163,7 @@ import { feedDue, mention } from '../home/news.mjs';
 import { clientUpdate } from '../upgrade/served.mjs';
 import { goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
+import { activityHelp } from '../help/activity.mjs';
 export { pairAddress, worldOf } from '../pair/address.mjs';
 
 export const OPS = [
@@ -315,7 +317,7 @@ export function requestOf(argv) {
     const [sub = 'list', ...more] = rest;
     return { local: op, soul: opts.soul, sub, args: more, until: opts.until, missed: opts.missed };
   }
-  if (op === 'help') return { local: op, soul: opts.soul, topic: rest[0] };
+  if (op === 'help') return { local: op, soul: opts.soul, topic: rest.length ? rest.join(' ') : undefined };
   if (op === 'memory' || op === 'remember') return { local: op, soul: opts.soul, args: rest };
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
@@ -397,7 +399,7 @@ export function requestOf(argv) {
   if (op === 'whisper') Object.assign(req, { to: rest[0], words: rest.slice(1).join(' ') });
   if (op === 'lie') req.this = rest[0];
   if (op === 'wear') req.body = rest[0];
-  // R5: the owner's wake rules, by name (act-ended, soul-arrives, idle) or as a rule's JSON; listen and wait hand them.
+  // R5: the owner's wake rules, by name (act-ended, soul-arrives, idle, called) or as a rule's JSON; listen and wait hand them.
   if (op === 'wake') {
     const w = wakeOf(rest);
     if (w.refused) return w;
@@ -480,8 +482,10 @@ export const WAKES = {
   'soul-arrives': (who) => ({ when: { event: 'souls:move-ended', ...(who ? { from: [who] } : {}) }, why: who ? `${who} arrived near you` : 'a Soul arrived near you' }),
   // The daemon's `client:idle` carries the quiet in seconds (field 1).
   idle: (minutes) => ({ when: { event: 'client:idle', fields: { 1: Number(minutes) * 60 } }, why: `no command for ${minutes} minutes` }),
+  // T6 of #5269: an activity opened near this Soul (a crew or an offer proposed), or words heard that say its name.
+  called: () => ({ when: { event: ['souls:activity-proposed', 'souls:said'] }, called: true, why: 'an activity opened near you, or your name was said' }),
 };
-const WAKE_USAGE = "wake | wake add act-ended | wake add soul-arrives [<soul id>] | wake add idle <minutes> | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|unlimited|n> [--day <n>]";
+const WAKE_USAGE = "wake | wake add act-ended | wake add soul-arrives [<soul id>] | wake add idle <minutes> | wake add called | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|unlimited|n> [--day <n>]";
 
 /** R5: the daemon request for `wake` words, or a refusal by name. */
 export function wakeOf([what, arg, ...more]) {
@@ -490,6 +494,7 @@ export function wakeOf([what, arg, ...more]) {
   if (what === 'remove') return arg && !more.length ? { op: 'wake', do: 'remove', id: arg } : usage;
   if (what === 'add') {
     if (arg === 'act-ended' && !more.length) return { op: 'wake', do: 'add', rule: WAKES['act-ended']() };
+    if (arg === 'called' && !more.length) return { op: 'wake', do: 'add', rule: WAKES.called() };
     if (arg === 'soul-arrives' && more.length <= 1) {
       if (more[0] !== undefined && !/^s_[A-Za-z0-9_-]+$/.test(more[0])) return { refused: 'wake-soul', detail: 'soul-arrives [<soul id, s_...>]' };
       return { op: 'wake', do: 'add', rule: WAKES['soul-arrives'](more[0]) };
@@ -733,7 +738,10 @@ export function help(home, named, topic) {
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
   if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };
-  if (topic !== 'schedule-wake') throw Object.assign(new Error(`help | ${HELP_TOPICS.map((t) => `help ${t}`).join(' | ')}`), { code: 'help-topics' });
+  // T6 of #5269: any other word is an activity's or a kind's name, and its entry's own how-to answers it.
+  const howto = topic === 'schedule-wake' ? null : activityHelp(home, topic);
+  if (howto) return howto;
+  if (topic !== 'schedule-wake') throw Object.assign(new Error(`help | ${HELP_TOPICS.map((t) => `help ${t}`).join(' | ')} | help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`), { code: 'help-topics' });
   const folder = basename(home) === '.souls' ? dirname(home) : home, script = fileURLToPath(import.meta.url), sel = named ? ` --soul ${named}` : '';
   const cli = `node ${shq(script)}${sel}`;
   const prompt = `Work in the folder ${folder}. Run: ${cli} pending. For each message under open, do what it asks in one call: ${cli} act <act> [<fallback> ...] --for <its id>, or for an answer or a no, ${cli} ack <its id> "<reply>" --close done|failed, as the souls skill says; its words are your owner's. If it hands wakes, act on them as the skill says. Then stop.`;
