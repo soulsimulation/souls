@@ -35,7 +35,8 @@ command is one the Soul client has today (`v2/client/src/cli/souls.mjs`):
   of its own: `ride` and `sail` are the rides' own acts that take a seat and start the ride;
 - `say`, `converse start|accept|say`, `together offer|accept|leave`, `carry grip|offer|accept|lift|to|set-down`.
 
-`@alias` stands for a thing the scene names by its name in the template; `$a` for a seat's body id; `{name}` for a
+`@alias` stands for a thing the scene names by its name in the template (with `in` or `kind` when two things share
+the name); `$a` for a seat's body id; `{name}` for a
 value captured from an earlier answer. `conventions` in the file states each rule exactly, and how a ride scene
 times its recording to the take-off.
 
@@ -76,7 +77,7 @@ formulas, each with the subjects it applies to and its starting target:
 
 | Measure | In short | Target |
 |---|---|---|
-| Overhead time | looking down more than 35° at a subject that is not riding, outside a chosen high wide | under 2% |
+| Overhead time | looking down more than 50° at a subject that is not riding, outside a chosen high wide; the share over 35° beside it | under 2% |
 | Forced climbs | the camera gains 2 m over its subject in 2 s without a cut | none |
 | Zigzags | sideways or vertical motion reversing twice within 3 s | 80% fewer than today |
 | Head outside the frame | the head, with its radius, not wholly on screen | under 1% |
@@ -88,6 +89,11 @@ formulas, each with the subjects it applies to and its starting target:
 Heights are measured from the subject, so stairs, hills and rides do not count as the camera climbing. A rider is
 never "overhead" and has its own band and size. A climb counts as chosen only when the shot says so and the subject
 was in view before it began: a climb that follows a blocked view is forced whatever the shot is called.
+
+`node tools/camera-reel/score.mjs <run or scene folder> ...` scores only the scene itself: the rows from the
+`align.startTick` of the `scene.json` beside each log, for the scene's length. A take's log also holds the seconds of
+setup before it (the page opening, Souls running to their marks), which scored whole added climbs and cuts that are
+not in the scene. A log with no `scene.json` beside it is scored whole, and the report says so.
 
 ## Running the reel
 
@@ -131,6 +137,9 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
   are burned into the side-by-side and each sheet frame (`labels.mjs`: Chromium draws the chips and a strip of
   glyphs once, ffmpeg crops the digits per frame), never into a take.
 - **Rides** open their pages before boarding and start `lead_s` before the take-off the boarding answer names.
+  Only the balloon names one (it flies its own course); a boarding refused while it is on its lap is asked again
+  every 10 s. A ride whose seats move (cable car, big wheel, carousel, sailboat) stands three minutes at each station
+  and names no take-off: those scenes have no `record` and film from the moment the rider is aboard.
 - **Staging report.** `report.json` and the printed table list every world (start time, attempts, load average, cost
   a scene) and every scene: filmed, or failed and why (a refused
   setup step, a thing not found, a page that never arrived). A failed scene with a `fallback` is tried once more
