@@ -65,8 +65,8 @@ pub enum Input {
     /// outstanding batch is taken, as lockstep takes them.
     Planned { at: u64, taken: u64 },
     /// #5378: the gateway's word of whose clients are connected: the Souls `here` now are, those `away` are not. A
-    /// `whole` word names every Soul connected (an embodied Soul it does not name is away): sent at each connection to
-    /// the world, and taken at the connection's end with nobody here.
+    /// `whole` word names every Soul connected (an embodied Soul, or one here before, that it does not name is away):
+    /// sent at each connection to the world, and taken at the connection's end with nobody here.
     Presence {
         here: Vec<Id>,
         away: Vec<Id>,

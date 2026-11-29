@@ -30,6 +30,9 @@
 //! - **A restart keeps its activities** (E26, #3329): once the bodies are back, [`Engine::restore`] reads them from
 //!   their nodes and membership links, so a member speaks in one and leaves it as before. Open offers and carries in
 //!   progress are not restored.
+//! - **A member whose Soul's client is away two minutes leaves** (#5378, [`Engine::gone`], told by `crate::away`):
+//!   as its own leave would, a membership change only; a part that would fall stays held, the world naming who is
+//!   missing. An activity whose last member goes ends.
 //!
 //! A served world reads its activity kinds from its entries (`crate::serve::activity_kinds`) and births its Souls'
 //! bodies as tree nodes (C3), so these acts run there as in a world given them (0.135 A2's served test,
@@ -3207,11 +3210,13 @@ impl Engine {
             else {
                 continue;
             };
-            let node = tree.handle(activity).and_then(|h| tree.node(h));
-            let Some(audience) = node.map(|n| n.audience()) else {
+            let Some((audience, part)) = tree
+                .handle(activity)
+                .and_then(|h| tree.node(h))
+                .map(|n| (n.audience(), n.parent()))
+            else {
                 continue;
             };
-            let part = node.and_then(|n| n.parent());
             let ask = Ask {
                 soul,
                 intent: m.intent,
