@@ -199,10 +199,11 @@ export class FollowPlanner {
     this.count(reason);
   }
 
-  /** Whether the forecast has the subject in a room within a second and a half (with rooms to go into: C11). */
+  /** Whether the forecast has the subject in a room within two and a half seconds (with rooms to go into: C11; C16:
+   *  a second and a half let a cut fall 1.6 s before the one inside a tower, whose stair delays that one). */
   private entering(s: Subject): boolean {
     if (!this.interior) return false;
-    for (const i of [2, 4, 6]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) !== 0) return true;
+    for (const i of [2, 4, 6, 8, 10]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) !== 0) return true;
     return false;
   }
 
