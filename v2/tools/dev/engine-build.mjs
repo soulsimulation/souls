@@ -37,7 +37,7 @@ const say = (line) => process.stderr.write(`engine-build: ${line}\n`);
 export function engineKey(checkout = HERE_CHECKOUT) {
   const index = join(tmpdir(), `engine-key-${process.pid}-${Date.now()}.index`);
   try {
-    const real = git(checkout, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    const real = resolve(checkout, git(checkout, ['rev-parse', '--git-path', 'index']));
     if (existsSync(real)) copyFileSync(real, index);
     const env = { GIT_INDEX_FILE: index };
     git(checkout, ['add', '-A', '--', 'v2', 'content'], env);
@@ -49,7 +49,8 @@ export function engineKey(checkout = HERE_CHECKOUT) {
 /** The machine's shared folder: SOULS_ENGINE_BUILDS, else .local/engine-builds beside the main checkout. */
 export function sharedRoot(checkout = HERE_CHECKOUT) {
   if (process.env.SOULS_ENGINE_BUILDS) return resolve(process.env.SOULS_ENGINE_BUILDS);
-  return join(dirname(git(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir'])), '.local/engine-builds');
+  // (no --path-format: older git, as on the farm, does not know it)
+  return join(dirname(resolve(checkout, git(checkout, ['rev-parse', '--git-common-dir']))), '.local/engine-builds');
 }
 
 /** The environment cargo builds in: the shared sccache when it is installed (a wrapper already set is kept), else a
