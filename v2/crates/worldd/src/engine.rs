@@ -3567,9 +3567,14 @@ impl Engine {
             v => v,
         };
         let xz = |v: Vec3| [v.x, v.z];
-        load.check_lift(crew, xz(f), xz(k), xz(middle), axis)?;
+        // E202: a refusal names the grip by its point name and where to stand for it.
+        let names = self
+            .grips
+            .get(plain(node.kind().as_str()))
+            .map_or(&[][..], |g| &g[..]);
+        load.check_lift(crew, xz(f), xz(k), xz(middle), axis, names)?;
         let on_plan: Vec<(Id, [i64; 2])> = sides.iter().map(|(b, at)| (*b, xz(*at))).collect();
-        load.check_sides(crew, xz(f), xz(k), xz(middle), axis, &on_plan)?;
+        load.check_sides(crew, xz(f), xz(k), xz(middle), axis, &on_plan, names)?;
         let mut facing = None;
         // #5067: and each carrier within reach of the hold it will be said to have, the load lifted between
         // its front and its back: the lift admits no carrier a seating would then find out of reach.
@@ -3588,6 +3593,9 @@ impl Engine {
                 sides: &beside,
             };
             let holding = lifted.carriers(load.held()?)?;
+            lifted
+                .reach(load.held()?, Carry::pose(f, k)?, xz(middle), axis)
+                .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
             crate::assembly::out_of_reach(&holding, Carry::pose(f, k)?)
                 .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
             facing = Some((holding, Carry::pose(f, k)?));

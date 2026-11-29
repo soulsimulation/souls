@@ -4862,7 +4862,7 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
 ///   where it was, and Soul 1 may leave the crew.
 /// - Taking frame A out from under beam 1 is refused `support.none`, and nothing changes.
 #[test]
-#[ignore = "N4 item 5: passes under the two-holder rule up to frame B laid down beside its bay; taking it up again from where it lies and putting it back is refused part.grip-out-of-reach (a lying frame's grip places lie on it: FOR-FABLE 20)"]
+#[ignore = "E202 (#5424): passes through frame B set down beside its bay, taken up again lying from off its ends and put in upright_b; then Soul 4, its partner gone, lays frame B down alone (part:unseat) and is refused part.not-seated, not part.out-of-reach: a lone holder's unseat under the two-holder rule (#5067), not E202's"]
 fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     const H: i64 = 1_200_000;
     let d = scratch("a2seat");
@@ -5026,14 +5026,17 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         Some(crew_b),
         "frame B still rides crew B"
     );
-    // Its node goes back along a track to where its set-in started; its carriers walk 2.5 m apart meanwhile, each its
-    // own way along their line, so its carry, if it starts again there, breaks off (`souls:carriers-apart`): frame B
-    // is set down where its set-in started, never pulled after them.
-    let (p, q) = ends(ua, -400_000);
-    hands[2].walk_to(g, v3(p.x + 2_500_000, 0, p.z));
-    hands[3].walk_to(g, v3(q.x - 2_500_000, 0, q.z));
-    let (x, y) = (socket_end(&mut hands[2].s), socket_end(&mut hands[3].s));
-    println!("crew B walks apart while frame B comes back: {x:?} {y:?}");
+    // Its node goes back along a track to where its set-in started; there crew B sets it down (#5413: a loaded crew's
+    // walks now walk it together, so walking apart no longer breaks the carry off; a set-down asked while the frame is
+    // on its way back is refused until it is held again): frame B lies where its set-in started.
+    for _ in 0..60 {
+        let got = hands[2].act("carry:set-down", crew_b, BTreeMap::new());
+        println!("crew B sets frame B down once it is back: {got:?}");
+        if got.kind == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
     std::thread::sleep(Duration::from_secs(3));
     let (parent, _, laid) = where_is(&w, fb);
     println!(
@@ -8576,8 +8579,9 @@ fn stand_now(w: &Seeded, a: Id, b: Id) -> Option<(Vec3, Vec3)> {
 }
 
 /// Rack frame `frame`'s two carriers where it is now: beside its edges when it stands ([`frame_ends`]); when it lies (a
-/// lone holder laid it flat), at its two ends along its length, `sim::activity::carry::REACH` beyond its grips
-/// (0.78 m either side of its middle), where a take holds it by its middle.
+/// lone holder laid it flat), off its two ends along its length, at the places its entry gives
+/// (`sim::activity::carry::Load::places`, E202: 1.559 m either way from its middle, 0.34 m beyond each end),
+/// the top end's first, where a take holds it by its middle.
 fn frame_ends_of(w: &Seeded, frame: Id) -> (Vec3, Vec3) {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
@@ -8587,12 +8591,19 @@ fn frame_ends_of(w: &Seeded, frame: Id) -> (Vec3, Vec3) {
     if up.y.abs() >= 600_000 {
         return frame_ends(x.pos);
     }
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/construction/rack_upright.json");
+    let load = sim::activity::carry::Load::of(
+        &json::parse(&std::fs::read_to_string(entry).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let [foot, top] = load.places();
     let far = ((up.x as f64).hypot(up.z as f64)).max(1.0);
-    let out = |v: i64| (v as f64 * 1_130_000.0 / far) as i64;
+    let out = |v: i64, by: i64| (v as f64 * by as f64 / far) as i64;
     let mid = v3(x.pos.x + up.x, 0, x.pos.z + up.z);
     (
-        v3(mid.x + out(up.x), 0, mid.z + out(up.z)),
-        v3(mid.x - out(up.x), 0, mid.z - out(up.z)),
+        v3(mid.x + out(up.x, top), 0, mid.z + out(up.z, top)),
+        v3(mid.x + out(up.x, foot), 0, mid.z + out(up.z, foot)),
     )
 }
 
