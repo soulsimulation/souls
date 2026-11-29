@@ -71,10 +71,10 @@ export const OUTSIDE = [
   'a 2x4\'s first put is refused with where it would be fed from: the driver reads x and z out of the refusal\'s words and walks the crew there',
   'the sheets are placed by the creator under their places only once the 2x4s are in (lying there earlier they stand in the beam crews\' way)',
   'the flight is carried 0.8 m west of its place before its put',
-  'a step the world refuses for a moment (walk.stopped-short, part.out-of-reach, edit.body-stale, part.held, part.not-held) is asked again; a grip whose walk ended short (`away_m`) is asked again',
+  'a step the world refuses for a moment (walk.stopped-short, spot-none-free, part.out-of-reach, edit.body-stale, part.held, part.not-held) is asked again; a grip whose walk ended short (`away_m`) is asked again',
 ];
 /** Refusals the driver asks again, as a Soul's own agent does, a few seconds later. */
-const AGAIN = /^(walk\.stopped-short|part\.out-of-reach|part\.grip-out-of-reach|edit\.body-stale|part\.held|part\.not-held|edit\.stale)$/;
+const AGAIN = /^(walk\.stopped-short|spot-none-free|part\.out-of-reach|part\.grip-out-of-reach|edit\.body-stale|part\.held|part\.not-held|edit\.stale)$/;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const xz = ([x, z]) => `${(ROW[0] + x).toFixed(3)},${(ROW[1] + z).toFixed(3)}`;
@@ -147,7 +147,7 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
     await all(['ed', 'carry', 'leave', bc], ['fy', 'carry', 'leave', bc]);
   };
   // Each Soul to its own spot south-west of the row.
-  await walks(...SIX.map((s, k) => [s, [-5, -6 + 1.2 * k]]));
+  await walks(...SIX.map((s, k) => [s, [-7.5, -6 + 1.5 * k]]));
   await mark('souls-at-the-site');
   // The middle frame, lying into bay 1, by Ada and Bo; then frame 1 by Cy and Di; bay 1's beams; both crews let go.
   const letMiddle = await raise('frame_2', -1, 'ada', 'bo');
