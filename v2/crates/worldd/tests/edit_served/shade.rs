@@ -759,9 +759,9 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
 }
 
-/// #5528, the same rule on an assembly that is not a rack: a crew of two takes bent 1 (its posts' boxes on) where it
-/// stands, and its front walks the crew 0.3 m east along the bent's line, so as the bent goes back into bent_a its back
-/// would stand 0.19 m inside the west post's clearance. The put is not refused `site.occupied` for the crew's own back:
+/// #5528, the same rule on an assembly that is not a rack: a crew of two takes bent 1 (its posts' boxes on), sets it
+/// down 3 m south and takes it again, and its front walks the crew back to bent_a, 0.3 m east along the bent's line,
+/// so as the bent goes into bent_a its back would stand 0.19 m inside the west post's clearance. The put is not refused `site.occupied` for the crew's own back:
 /// the back is walked to its place as the bent is set in, and the bent is seated.
 #[test]
 fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated() {
@@ -790,9 +790,25 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
         "the crew beside bent 1's edges",
     );
     let c = crew_of_all(&w, &mut hands, 0, &[1]);
+    let take = BTreeMap::from([(1, bent.to_value())]);
     done(
-        hands[0].act("part:take", c, BTreeMap::from([(1, bent.to_value())])),
+        hands[0].act("part:take", c, take.clone()),
         "the crew takes bent 1",
+    );
+    // Set down 3 m south first, so the walkers' ground has its posts there, not where it goes.
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(1_350, -4_500)), (1, at(-1_350, -4_500))],
+        "bent 1 carried 3 m south",
+    );
+    done(
+        hands[0].act("carry:set-down", c, BTreeMap::new()),
+        "bent 1 set down",
+    );
+    done(
+        hands[0].act("part:take", c, take),
+        "the crew takes it again",
     );
     hands[0].send(
         "eden:walk",
@@ -801,7 +817,7 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
     );
     done(
         socket_end(&mut hands[0].s),
-        "the front walks the crew 0.3 m east",
+        "the front walks the crew back, 0.3 m east of bent_a",
     );
     still(&w, w.souls[1]);
     let back = body_of(&w, w.souls[1]);

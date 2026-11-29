@@ -124,9 +124,9 @@ fn put_holders_a_held_up_back_is_on_its_place_at_the_next_crew_walks_end() {
     assert_eq!(where_is(&c.w, c.fa).0, c.bay, "frame A in the bay");
 }
 
-/// A Soul not in the crew stands at upright_a's middle; the crew carries frame A to 0.45 m short of the slot. Its
-/// put is refused `site.occupied`, naming that Soul, with a next step the putter can run (`part put` again); the
-/// Soul walks away and that next step seats the frame.
+/// The crew carries frame A to 0.5 m short of upright_a, and a Soul not in the crew stands beside where its west column
+/// goes. Its put is refused `site.occupied`, naming that Soul, with a next step the putter can run (`part put`
+/// again); the Soul walks away and that next step seats the frame.
 #[test]
 fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
     let mut c = stand_crew_in("p5528c", 3, Some((60, -24)));
@@ -137,20 +137,20 @@ fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
     for to in [
         v3(f0.x, 0, f0.z - FRAME_OUT),
         v3(ua.x + FRAME_FROM, 0, ua.z - FRAME_OUT),
-        v3(ua.x + FRAME_FROM, 0, ua.z - 450_000),
+        v3(ua.x + FRAME_FROM, 0, ua.z - 500_000),
     ] {
         let (end, _) = c.led(to, span);
         println!("the front's crew walk to {to:?}: {end:?}");
         assert_eq!(end.kind, 1, "{end:?}");
     }
     still(&c.w, c.w.souls[1]);
-    // Soul 3 walks in from the bay's middle to upright_a's, 0.45 m in from the frame the crew holds.
-    c.hands[2].walk_to(g, v3(ua.x, 0, ua.z + 2 * M));
+    // Soul 3 walks in from the bay's middle to 0.16 m inside where the frame's west column goes, 0.5 m from the frame.
+    c.hands[2].walk_to(g, v3(ua.x - 450_000, 0, ua.z + 2 * M));
     assert_eq!(socket_end(&mut c.hands[2].s).kind, 1, "Soul 3 in the bay");
-    c.hands[2].walk_to(g, ua);
+    c.hands[2].walk_to(g, v3(ua.x - 450_000, 0, ua.z));
     let got = socket_end(&mut c.hands[2].s);
     let third_at = body_at(&c.w, body_of(&c.w, c.w.souls[2]));
-    println!("Soul 3 to upright_a's middle: {got:?}, at {third_at:?}");
+    println!("Soul 3 beside where the west column goes: {got:?}, at {third_at:?}");
     assert_eq!(got.kind, 1, "{got:?}");
     let got = put(&mut c, 0, "upright_a");
     println!("the front puts frame A in upright_a: {got:?}");

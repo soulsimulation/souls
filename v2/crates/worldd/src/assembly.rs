@@ -1592,9 +1592,10 @@ impl Assembly {
     /// bay's standing parts, a resting part to its bearing ones). `carriers`: everyone holding the part, each within
     /// reach of its hold where the set-in track starts, and to its end standing within reach or walking beside the part
     /// ([`ways`], `walkable` as there), or the put is refused `part.grip-out-of-reach` (#5067). `places`: each
-    /// carrier's place from the crew's node, in its frame (µm), where one that would stand where the part goes is
-    /// walked to (#5528). Refused before anyone moves; else the set-in track is written on `tree`, the seating waits for its end ([`Assembly::due`]), and the
-    /// walks returned are the caller's to start.
+    /// carrier's place from the crew's node, in its frame (µm), where one that would stand where the part goes, or
+    /// one off its place and out of reach, is walked to (#5528). Refused before anyone moves; else the set-in track is
+    /// written on `tree`, the seating waits for its end ([`Assembly::due`]), and the walks returned are the caller's to
+    /// start.
     #[allow(clippy::too_many_arguments)]
     pub fn put(
         &mut self,
