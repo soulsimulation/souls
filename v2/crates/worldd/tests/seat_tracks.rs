@@ -131,6 +131,13 @@ fn pose(b: &Bodies) -> Pose {
     b.runner.controller.body(body()).expect("the body").pose
 }
 
+/// Whether facing `q` faces the way the chair faces, its +z (toward its stand point): a body faces along its +x
+/// turned by `q`, to within 1 mm at 1 m (the page draws a body's heading from it, `-rotation.y`).
+fn faces_out(q: Quat) -> bool {
+    let f = q.rotate(Vec3::new(1_000_000, 0, 0)).expect("a turn");
+    f.x.abs() <= 1_000 && (f.z - 1_000_000).abs() <= 1_000
+}
+
 fn in_chair(b: &Bodies) -> bool {
     let p = pose(b);
     p.support == Support::Slot && p.frame.node == chair()
@@ -209,9 +216,8 @@ fn at_the_chair() -> (Bodies, i64) {
     now += TICK;
     b.step(now);
     println!("at the chair: {:?}", pose(&b));
-    assert_ne!(
-        pose(&b).orientation,
-        Quat::IDENTITY,
+    assert!(
+        !faces_out(pose(&b).orientation),
         "not facing the seat's way"
     );
     (b, now)
@@ -300,11 +306,13 @@ fn a_sit_glides_onto_the_seat_over_its_start_up() {
         was = here;
         assert!(now < started + 2_000_000, "never in the chair");
     }
-    assert_eq!(
-        facing,
-        Some(Quat::IDENTITY),
-        "facing the way the seat faces"
+    assert!(
+        facing.is_some_and(faces_out),
+        "facing the way the seat faces, its +z: {facing:?}"
     );
+    // Seated, it faces that way still: the facing the page draws the body with at contact.
+    let seated = b.runner.controller.input(body()).expect("the body").facing;
+    assert!(faces_out(seated), "seated facing the seat's way: {seated:?}");
     let contact = contact.unwrap();
     assert!(
         (contact - started - SIT_START_UP).abs() <= TICK,
@@ -352,10 +360,10 @@ fn a_rise_glides_off_the_seat_and_stands_facing_the_seats_way() {
             landed = Some(now);
         }
         if let Some(l) = landed {
-            assert_eq!(
-                pose(&b).orientation,
-                Quat::IDENTITY,
-                "facing the seat's way at {now}"
+            assert!(
+                faces_out(pose(&b).orientation),
+                "facing the seat's way, its +z, at {now}: {:?}",
+                pose(&b).orientation
             );
             if now >= l + 10 * TICK {
                 break;

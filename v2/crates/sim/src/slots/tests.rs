@@ -476,7 +476,7 @@ fn steps_off(mut w: World) {
     );
     assert_eq!(
         w.c.input(b).expect("a body").facing,
-        at.facing,
+        at.sat_facing().expect("a facing"),
         "facing the way it sat"
     );
     assert!(!w.c.carried(b) && matches!(p.support, Support::Surface { .. }));

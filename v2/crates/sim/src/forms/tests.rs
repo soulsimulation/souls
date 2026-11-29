@@ -3558,7 +3558,8 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
         facings.push(facing);
         b.run(30_000_000);
     }
-    let sits_facing = Quat::IDENTITY;
+    // The chair's +z, its out (its stand point's side): a body faces along its +x.
+    let sits_facing = crate::activity::carry::yaw_toward([0, 1_000_000]).expect("a way");
     let stand_way = crate::controller::facing_toward(Vec3::ZERO, face).expect("a way");
     assert_ne!(
         stand_way, sits_facing,
