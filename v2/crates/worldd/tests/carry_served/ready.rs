@@ -290,10 +290,13 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         .expect("the crew takes the beam");
     let end = Instant::now() + Duration::from_secs(20);
     while last_set(&dir, crew, F_LOAD) != Some(Value::Array(Vec::new())) {
-        assert!(
-            Instant::now() < end,
-            "the load field cleared once the crew holds the beam"
-        );
+        if Instant::now() > end {
+            while let Ok(l) = served.lines.try_recv() {
+                println!("served: {l}");
+            }
+            println!("goal {:?}, moves {:?}", last_set(&dir, crew, F_GOAL), moves_of(&dir, beam));
+            panic!("the load field cleared once the crew holds the beam");
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(
