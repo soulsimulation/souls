@@ -1437,7 +1437,7 @@ mod cut_round_tests {
 
     /// #5547: a floor 6 m square with a 76 mm post in its middle (a rack frame's post, 2.4 m high), cut for the
     /// standard body. Every point of a quarter-millimetre sweep out from the post, straight out from a face and out from a
-    /// corner, that the cut floor leaves no place on is one [`cut_round`] counts in; straight out from a face it counts
+    /// corner at 45 and 22.5 degrees, that the cut floor leaves no place on is one [`cut_round`] counts in; straight out from a face it counts
     /// in none 5 mm beyond the cut. The circle a put judged its crew by before (the radius and the margin) missed some.
     #[test]
     fn cut_round_holds_every_point_the_cut_ground_leaves_off_it() {
@@ -1465,7 +1465,7 @@ mod cut_round_tests {
         let floor = crate::mover::Surface::new(node, patch.pieces);
         let frame = Frame { node, slot: None };
         let (mut off, mut missed, mut last) = (0, 0, 0);
-        for (corner, (dx, dz)) in [(false, (1_000, 0)), (true, (707, 707))] {
+        for (corner, (dx, dz)) in [(false, (1_000, 0)), (true, (707, 707)), (true, (924, 383))] {
             for k in 1_000..=1_800 {
                 let p = [
                     38_000 + dx * k / 4,
