@@ -8,7 +8,8 @@
 // - from world-facts.ts (C05): its partners in a joint activity or a conversation, as members that count less the
 //   farther they stand; the ride that holds it and the thing it has reserved and reached, as things in use;
 // - the space map (C06), built in its worker from the same stream;
-// - a probe of the drawn scene (WorldRenderedVisibility), which the planner asks a few times a second.
+// - a probe of the drawn scene (WorldRenderedVisibility), which the planner asks a few times a second;
+// - the safe area (C09): the part of the canvas no panel covers, which the executor (executor.ts) composes in.
 //
 // LiveWorld.tsx hands it the camera each frame while Follow runs and the viewer's hand is off: it then skips the old
 // follow motion, WorldFollow.resolve and the ground clamp. A drag or a zoom takes the camera back at once (LiveWorld
@@ -20,6 +21,7 @@ import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { startSpaceMap, type SpaceMapClient } from './space-map/client.ts';
 import { takeCameraStream } from './stream-tap.ts';
 import { WorldFacts } from './world-facts.ts';
+import { safeArea } from './executor.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
 
@@ -37,6 +39,8 @@ export type FollowFrame = {
   /** The orbit pivot (the look point), moved with the camera. */
   target: THREE.Vector3;
   fov: number; aspect: number;
+  /** The canvas in CSS pixels and what covers its edges (on a phone, the Soul card): the camera composes in the rest. */
+  box?: { width: number; height: number; insets?: { top?: number; right?: number; bottom?: number; left?: number } };
   roots: readonly THREE.Object3D[];
 };
 
@@ -156,7 +160,7 @@ export class NewFollow {
   readout(): Record<string, unknown> {
     const w = this.world, node = nodeFor(w, this.id), facts = node ? w.facts.of(node) : null, p = this.planner, eye = this.pose?.eye;
     return {
-      shot: this.pose?.shot ?? null, reason: this.pose?.reason ?? null, successor: !!p.next, changes: { ...p.stats.changes }, scored: p.stats.scored, decisions: p.stats.decisions,
+      shot: this.pose?.shot ?? null, reason: this.pose?.reason ?? null, successor: !!p.next, changes: { ...p.stats.changes }, moves: { ...p.stats.moves }, scored: p.stats.scored, decisions: p.stats.decisions,
       frameMs: this.frames ? this.spent / this.frames : 0, worstMs: this.worst, probes: this.visibility.work,
       facts, partners: node ? w.facts.partners(node) : [],
       map: { tiles: w.space.map.tiles.size, updates: w.space.stats.updates, room: eye ? w.space.map.roomAt(eye[0], eye[1], eye[2]) : 0 },
@@ -172,7 +176,7 @@ export class NewFollow {
     const eye = f.camera.position, look = f.target;
     this.id = f.id;
     const t0 = performance.now();
-    const pose = this.pose = this.planner.update(this.t, f.step, input, { eye: [eye.x, eye.y, eye.z], look: [look.x, look.y, look.z], fov: f.fov, aspect: f.aspect });
+    const pose = this.pose = this.planner.update(this.t, f.step, input, { eye: [eye.x, eye.y, eye.z], look: [look.x, look.y, look.z], fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null });
     const ms = performance.now() - t0; this.spent += ms; this.frames++; this.worst = Math.max(this.worst, ms);
     eye.set(pose.eye[0], pose.eye[1], pose.eye[2]); look.set(pose.look[0], pose.look[1], pose.look[2]);
     f.camera.up.set(0, 1, 0); f.camera.lookAt(look);
