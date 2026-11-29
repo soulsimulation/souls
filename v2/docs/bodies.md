@@ -219,12 +219,16 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
 - **Reserved at commit.** One tick's requests are taken together and ordered by a stable key: the body's id, then the
   seat's. The first takes the seat. Each later request is refused `place-taken`, and the refusal names the holder. The
   hold is keyed by the seat's thing, so finding the holder is one lookup, never a scan.
-- **A sit keeps clear of other bodies** (P4e). Another body standing still on the seat's floor within the landing
-  room (315 mm, `controller::LANDING_ROOM`) of the line from the sitter to its place in the seat refuses the sit
-  `place-way-taken`, naming that body (the lowest id); nothing is reserved and nothing moves, and the Soul's agent asks
-  again or sits elsewhere. One moving across that line (a walk, a glide or a carry in progress) holds the sit in place,
-  unanswered (`slots::WAY_CROSSING`, asked again each tick by the gateway's sits and a form's sit step), until the
-  line is clear; if it stops in the way it is standing still, and the sit is refused by name. No timeout is added.
+- **A sit keeps clear of other bodies** (P4e). Another body on the seat's floor, nearer the seat's place than the
+  sitter (at the same distance, a lower id, so two side by side never refuse each other for good), standing still
+  within the landing room (315 mm, `controller::LANDING_ROOM`) of the line from the sitter to its place refuses the
+  sit, lie or standing slot `place-way-taken`, naming that body (the lowest id) and saying to ask again once it has
+  moved, or ask it to move; nothing is reserved and nothing moves. One moving across that line (a glide or a carry in
+  progress, or any velocity: a walk) holds the request in place, unanswered (`slots::WAY_CROSSING`,
+  `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and ended `left` if the Soul
+  leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and the sit is refused by
+  name. A walker paused for a tick counts as still. No timeout is added. A sit beyond the move's reach is refused
+  `out-of-reach` by the move, never for its way, and boarding a cabin at its stop is never judged for the way.
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.
@@ -265,7 +269,10 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   boxes are refreshed when an edit changes anything under it.
 - **A taken stand point.** A rise never lands on a standing body (P4e): `slots::rise_point` passes over each point
   within the landing room of another body standing there, so with one at the stand point the rise climbs out as
-  above, to the nearest clear floor (`climb-out`), or ends `off-surface` with the body seated when there is none.
+  above, to the nearest clear floor (`climb-out`), or ends `off-surface` with the body seated when there is none, its
+  words naming the body that stands there. A body moving across the stand point when the rise is asked holds it in
+  place, seated and unanswered (`place-way-crossing`), until it is clear; riders leaving a cabin at its stop are not
+  held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
 
 ## Moves from the gateway (I4b)
