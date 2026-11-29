@@ -216,10 +216,11 @@ standing reach above its feet. No carrier is exempt, at any step:
   set in. The crew's own carriers never count as standing where the part goes: one that would stand there is walked
   to its place too, and one whose place is there as well, or that cannot walk there, refuses the put `site.occupied`
   by name with its place and `next: carry to …, then part put …`. Any other body there refuses it `site.occupied`,
-  `next: part put … when it has stepped out`. On the track each
+  `next: part put … when it has stepped out`; one that cannot walk to its place refuses `part.grip-out-of-reach`, saying
+  why, with the same `next`. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's
   own line at its pace, over ground it can stand on, so it is where its hold is all the way. A set-in that moves the
-  part less than 50 mm on the plan moves nobody. Beyond that a side carrier walks with the part where the straight way
+  part less than 50 mm on the plan moves nobody but those walked to their places. Beyond that a side carrier walks with the part where the straight way
   beside it is ground it can stand on, else it stands; the front and the back stand while they reach their holds at
   both ends of the track, else they walk with it. A carrier who can neither stand within reach nor walk beside the part
   refuses the put by the same name before anyone moves. While the set-in runs, a carrier who moves out of reach stops

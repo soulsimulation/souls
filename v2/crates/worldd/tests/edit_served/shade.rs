@@ -776,6 +776,8 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
         ((x - 4_000) / 1000, (z - 5_000) / 1000),
         Some(&d.join("entries")),
     );
+    let (creator_id, creator_actor) = creator(0xa9);
+    static_creator(&w, creator_id);
     let socket = d.join("s");
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
@@ -807,6 +809,27 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
         hands[0].act("carry:set-down", c, BTreeMap::new()),
         "bent 1 set down",
     );
+    // A creator's edit far off: the walkers' ground is built again from the world as it is, bent 1 where it lies.
+    let mut world = connect_socket(&socket);
+    world
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let (mut sequence, mut planned) = (0, 0);
+    let got = loop {
+        sequence += 1;
+        let far = wall(&w, (x + 12_000) * 1000, (z + 12_000) * 1000);
+        let bytes = edit_intent(&w, creator_actor, sequence, planned, far);
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            break got;
+        }
+    };
+    assert_eq!(got.kind, 1, "a creator's wall far off: {got:?}");
     done(
         hands[0].act("part:take", c, take),
         "the crew takes it again",

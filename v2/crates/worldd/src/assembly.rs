@@ -61,7 +61,8 @@
 //!     at both ends of the track (on a straight track a carrier who stands is farthest from its hold at one end or the
 //!     other), else they walk with it. A carrier who can neither stand within reach nor walk beside the part refuses
 //!     the put by name before anyone moves. No carrier is exempt: none is named as holding on a track while out of
-//!     reach. A seating refused at its track's end or its commit takes its walkers back with the part.
+//!     reach; one off its place in the crew but in reach from it is walked there by the world as the part is set in,
+//!     and one that would stand where the part goes is walked to its place (#5528). A seating refused at its track's end or its commit takes its walkers back with the part.
 //!   - **While a set-in runs**, a carrier who moves out of reach stops it by name: it goes back as a refused seating
 //!     does, to where it started, which every carrier could reach; there its carry goes on, or breaks off when its
 //!     carriers have gone (`crate::engine`).
@@ -209,6 +210,7 @@ pub struct Setting {
     /// Between its carriers along the ground when the put was asked, µm: the carry's span when it starts again.
     pub span: i64,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
+    /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
     /// Its carriers who walk beside the part on the track, each from where it stood to where it stands at the end.
     pub walks: Vec<Walk>,
@@ -462,17 +464,12 @@ fn at_level(tree: &Tree, th: replica::tree::Handle, k: u64, parts: Vec<Id>) -> V
     }
 }
 
-/// What a Soul's client sends after `part put` to put crew `activity`'s part to `target` again (#5528, a refusal's
-/// next step): `<crew> <bay> <slot>`, or `<crew> x,z` (m, on the crew's ground) for a point.
-fn put_words(activity: Id, target: &Target) -> String {
-    match target.to.slot {
-        Some(k) => format!("{} {} {k}", show(activity), show(target.to.node)),
-        None => format!(
-            "{} {},{}",
-            show(activity),
-            metres(target.at.x),
-            metres(target.at.z)
-        ),
+/// What a Soul's client sends after `part put` (or `carry to`) to put crew `activity`'s part in `to` again (#5528, a
+/// refusal's next step): `<crew> <bay> <slot>`, or `<crew> x,z` (m, `at` on the crew's ground) for a point.
+fn put_words(activity: Id, to: Frame, at: Vec3) -> String {
+    match to.slot {
+        Some(k) => format!("{} {} {k}", show(activity), show(to.node)),
+        None => format!("{} {},{}", show(activity), metres(at.x), metres(at.z)),
     }
 }
 
@@ -483,7 +480,7 @@ fn next_put(mut r: Refusal, activity: Id, target: &Target) -> Refusal {
         r.detail = format!(
             "{}; next: part put {} when it has stepped out",
             r.detail,
-            put_words(activity, target)
+            put_words(activity, target.to, target.at)
         );
     }
     r
@@ -1704,7 +1701,6 @@ impl Assembly {
         };
         // #5067: every carrier is within reach of its hold where the set-in starts, and to its end stands within reach
         // or walks beside the part. One who can do neither is refused by name, never named as holding.
-        let holding = carriers.to_vec();
         let ends = match acts.members(activity) {
             Some([f, b, ..]) => [f.body, b.body],
             _ => return Err(refusal("crew.size", show(activity))),
@@ -1772,8 +1768,31 @@ impl Assembly {
                         speed: 0,
                     });
                 }
-                // It cannot walk to its place: refused by its reach where it stands.
-                _ => out_of_reach(&[*c], from)?,
+                // It cannot walk to its place: refused by its reach where it stands, saying why and what next.
+                there => {
+                    let mut r = out_of_reach(&[*c], from)
+                        .err()
+                        .unwrap_or_else(|| refusal("part.grip-out-of-reach", show(c.body)));
+                    let why = match there {
+                        Some(p) => format!(
+                            "its place at the track's end, {},{} m, is {}",
+                            metres(p.x),
+                            metres(p.z),
+                            if out_of_reach(&[moved(c, p)], end).is_ok() {
+                                "not ground it can walk to"
+                            } else {
+                                "out of its reach"
+                            }
+                        ),
+                        None => "it has no place in the crew".to_owned(),
+                    };
+                    let again = put_words(activity, Frame { node: to, slot }, at);
+                    r.detail = format!(
+                        "{}; off its place: {why}; next: carry to {again}, then part put {again}",
+                        r.detail
+                    );
+                    return Err(r);
+                }
             }
         }
         // Joins named by the put are its own (`--joins`): never filtered. Else the default ([`default_joins`]).
@@ -1844,7 +1863,7 @@ impl Assembly {
                     let its = there.map_or("none".to_owned(), |p| {
                         format!("{},{} m", metres(p.x), metres(p.z))
                     });
-                    let again = put_words(activity, &target);
+                    let again = put_words(activity, target.to, target.at);
                     return Err(refusal(
                         "site.occupied",
                         format!(
@@ -1906,7 +1925,7 @@ impl Assembly {
                 t0: now,
                 end,
                 span: apart,
-                holding: holding.iter().map(|c| c.body).collect(),
+                holding: rest.iter().map(|c| c.body).collect(),
                 walks: walks.clone(),
             },
         );
