@@ -165,52 +165,42 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
   await sleep(3000);
   await letMiddle(); await letFirst();
   await mark('bay-1-stands-unheld');
-  // Frame 3 by Cy and Di, the others clear; bay 2's beams while it is held; its crew lets go.
-  await walks(['ada', [-5, -6]], ['bo', [-5, -4.8]], ['ed', [3.6, -1]], ['fy', [3.6, -2.2]]);
-  // Bay 2: should its frame or a beam be refused, the build goes on with bay 1's deck (the refusal is in the record).
-  let bays = [1, 2];
-  try {
-    const letLast = await raise('frame_3', 1, 'cy', 'di');
-    await beams(2);
-    await sleep(3000);
-    await letLast();
-    await mark('frames-and-beams-stand-unheld');
-  } catch (e) {
-    out.bay2 = { failed: e.message, answer: e.answer ?? null }; bays = [1];
-    log(`bay 2 stopped: ${e.message}; the build goes on with bay 1`);
-    for (const who of SIX) await seats[who].cli('carry', 'list').then(async (l) => { for (const c of l.crews ?? []) await seats[who].cli('carry', 'leave', c.id ?? c.crew ?? c); }).catch(() => {});
-  }
-  const ofBays = (names) => names.filter((n) => bays.some((b) => new RegExp(`_${b}_`).test(n)));
-  // The others stand off west; Cy and Di feed each 2x4 over the near beam from the east.
-  await walks(['ada', [-5, -6]], ['bo', [-5, -4.8]], ['ed', [-6.2, -6]], ['fy', [-6.2, -4.8]]);
-  for (const name of ofBays(named('mars:two_by_four'))) {
-    const j = ids[title(name)];
-    await all(['cy', 'carry', 'grip', j, 'front'], ['di', 'carry', 'grip', j, 'back']);
-    const c = await crew('cy', 'di');
-    await step('cy', 'part', 'take', c, j);
-    const ask = await seats.cy.cli('part', 'put', c, row, name);
-    out.feeds.push({ name, ok: !!ask.ok, code: ask.code ?? null, detail: String(ask.detail ?? '').slice(0, 300), next: ask.next ?? null });
-    if (!ask.ok) {
-      const m = /fed with the crew's node at x=(-?\d+) z=(-?\d+) mm/.exec(String(ask.detail ?? ''));
-      if (!m) throw Object.assign(new Error(`${name}: the put named no place to feed from`), { answer: ask });
-      await step('cy', 'carry', 'to', c, `${(Number(m[1]) / 1000).toFixed(3)},${(Number(m[2]) / 1000).toFixed(3)}`);
-      await step('cy', 'part', 'put', c, row, name);
+  // Bay 1's 2x4s, fed over the near beam from the east by Cy and Di, the others standing off west.
+  const joists = async (bay) => {
+    for (const name of named('mars:two_by_four').filter((n) => n.startsWith(`joist_${bay}_`))) {
+      const j = ids[title(name)];
+      await all(['cy', 'carry', 'grip', j, 'front'], ['di', 'carry', 'grip', j, 'back']);
+      const c = await crew('cy', 'di');
+      await step('cy', 'part', 'take', c, j);
+      const ask = await seats.cy.cli('part', 'put', c, row, name);
+      out.feeds.push({ name, ok: !!ask.ok, code: ask.code ?? null, detail: String(ask.detail ?? '').slice(0, 300), next: ask.next ?? null });
+      if (!ask.ok) {
+        const m = /fed with the crew's node at x=(-?\d+) z=(-?\d+) mm/.exec(String(ask.detail ?? ''));
+        if (!m) throw Object.assign(new Error(`${name}: the put named no place to feed from`), { answer: ask });
+        await step('cy', 'carry', 'to', c, `${(Number(m[1]) / 1000).toFixed(3)},${(Number(m[2]) / 1000).toFixed(3)}`);
+        await step('cy', 'part', 'put', c, row, name);
+      }
+      await mark(`${name}-fed`);
+      await all(['cy', 'carry', 'leave', c], ['di', 'carry', 'leave', c]);
     }
-    await mark(`${name}-fed`);
-    await all(['cy', 'carry', 'leave', c], ['di', 'carry', 'leave', c]);
-  }
-  await walks(['cy', [3.5, 4.5]], ['di', [3.5, 5.7]]);
-  // The creator places the four sheets lying under their places; Ada and Bo put each in.
-  await god('the sheets laid under their places', sheetsBatch(ground).filter((o) => bays.some((b) => o.title.startsWith(`sheet ${b} `))));
-  for (const name of ofBays(named('mars:plywood_sheet'))) {
-    const s = ids[title(name)] = await idOf(seats.ada, title(name));
-    await all(['ada', 'carry', 'grip', s, 'back'], ['bo', 'carry', 'grip', s, 'front']);
-    const c = await crew('ada', 'bo');
-    await step('ada', 'part', 'take', c, s);
-    await step('ada', 'part', 'put', c, row, name);
-    await mark(`${name}-placed`);
-    await all(['ada', 'carry', 'leave', c], ['bo', 'carry', 'leave', c]);
-  }
+  };
+  // A bay's sheets, laid by the creator under their places once its 2x4s are in, each put in by `a` and `b`.
+  const sheets = async (bay, a, b) => {
+    await god(`bay ${bay}'s sheets laid under their places`, sheetsBatch(ground).filter((o) => o.title.startsWith(`sheet ${bay} `)));
+    for (const name of named('mars:plywood_sheet').filter((n) => n.startsWith(`sheet_${bay}_`))) {
+      const s = ids[title(name)] = await idOf(seats[a], title(name));
+      await all([a, 'carry', 'grip', s, 'back'], [b, 'carry', 'grip', s, 'front']);
+      const c = await crew(a, b);
+      await step(a, 'part', 'take', c, s);
+      await step(a, 'part', 'put', c, row, name);
+      await mark(`${name}-placed`);
+      await all([a, 'carry', 'leave', c], [b, 'carry', 'leave', c]);
+    }
+  };
+  await walks(['ada', [-5, -6]], ['bo', [-5, -4.8]], ['ed', [-6.2, -6]], ['fy', [-6.2, -4.8]]);
+  await joists(1);
+  await walks(['cy', [3.5, -4.5]], ['di', [3.5, -5.7]]);
+  await sheets(1, 'ada', 'bo');
   // The flight, carried 0.8 m west of its place and put in.
   const f = ids.stair;
   await all(['ada', 'carry', 'grip', f, 'back'], ['bo', 'carry', 'grip', f, 'front']);
@@ -220,11 +210,27 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
   await step('ada', 'part', 'put', sc, row, 'stair');
   await all(['ada', 'carry', 'leave', sc], ['bo', 'carry', 'leave', sc]);
   await mark('stair-in');
-  // Ada walks up the stair onto bay 1's deck and across it.
+  // Ada walks up the stair onto bay 1's deck and across it: the first bay is a building.
   await step('ada', 'act', ids['sheet 1 1'], '--wait');
   await mark('a-soul-on-the-deck');
   await step('ada', 'act', ids['sheet 1 2'], '--wait');
-  await sleep(2000); await mark('finished-building-a-soul-on-the-deck');
+  await sleep(2000); await mark('bay-1-built-a-soul-on-its-deck');
+  // Bay 2 on the standing middle frame: frame 3 raised and held by Cy and Di while Ed and Fy put its beams in; its
+  // 2x4s fed; its sheets by Bo and Ed. A refusal here ends the run with bay 1 built (the refusal is in the record).
+  try {
+    await walks(['bo', [-5, -4.8]], ['ed', [3.6, -1]], ['fy', [3.6, -2.2]]);
+    const letLast = await raise('frame_3', 1, 'cy', 'di');
+    await beams(2);
+    await sleep(3000);
+    await letLast();
+    await mark('bay-2-stands-unheld');
+    await walks(['ed', [-6.2, -6]], ['fy', [-6.2, -4.8]]);
+    await joists(2);
+    await walks(['cy', [3.5, 4.5]], ['di', [3.5, 5.7]]);
+    await sheets(2, 'bo', 'ed');
+    await sleep(2000); await mark('two-bays-built');
+    out.bays = 2;
+  } catch (e) { out.bay2 = { failed: e.message, answer: e.answer ?? null }; out.bays = 1; log(`bay 2 stopped: ${e.message}`); }
 }
 
 /** A thing's id in this seat's copy by its title (asked again while the copy has not yet seen it). */
