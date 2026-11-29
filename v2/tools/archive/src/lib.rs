@@ -893,6 +893,64 @@ enum Public {
     Held(Value),
 }
 
+/// [`observation_delta`] between two projections this bundler made, each checked when it was projected (M20, #5554):
+/// the same rows, found by walking both id-ordered lists in step, so neither is checked again nor copied whole.
+/// `None` if a list is not in strict id order, as a projection's always is; the caller then asks replica.
+fn projected_delta(before: &Value, after: &Value) -> R<Option<Value>> {
+    let (Value::Map(old), Value::Map(new)) = (before, after) else {
+        return Ok(None);
+    };
+    let mut delta = BTreeMap::new();
+    for (k, v) in new.iter().filter(|(k, v)| old.get(k) != Some(*v)) {
+        if ![2, 3, 4, 6, 8, 9].contains(k) {
+            delta.insert(*k, v.clone());
+            continue;
+        }
+        let (Some(Value::Array(a)), Value::Array(b)) = (old.get(k), v) else {
+            return Ok(None);
+        };
+        let id = |rows: &[Value], i: usize| -> R<Option<Id>> {
+            rows.get(i)
+                .map(|r| match r {
+                    Value::Array(p) if p.len() == 2 => read_id(&p[0]),
+                    _ => refuse("public-stream-record", "expected an id/value pair"),
+                })
+                .transpose()
+        };
+        let mut rows = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        let mut last: Option<Id> = None;
+        loop {
+            let (x, y) = (id(a, i)?, id(b, j)?);
+            let at = match (x, y) {
+                (None, None) => break,
+                (Some(x), Some(y)) => x.min(y),
+                (Some(x), None) => x,
+                (None, Some(y)) => y,
+            };
+            if last.is_some_and(|l| l >= at) {
+                return Ok(None);
+            }
+            last = Some(at);
+            let was = (x == Some(at)).then(|| &a[i]);
+            let now = (y == Some(at)).then(|| &b[j]);
+            i += usize::from(was.is_some());
+            j += usize::from(now.is_some());
+            let value = |r: Option<&Value>| match r {
+                Some(Value::Array(p)) => Some(&p[1]),
+                _ => None,
+            };
+            if value(was) != value(now) {
+                let mut row = vec![at.to_value()];
+                row.extend(value(now).cloned());
+                rows.push(Value::Array(row));
+            }
+        }
+        delta.insert(*k, Value::Array(rows));
+    }
+    Ok(Some(Value::Map(delta)))
+}
+
 /// Two projections equal but for field 1 (`State::next`), compared in place.
 fn same_but_next(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -1133,7 +1191,10 @@ impl Bundler {
                         });
                     }
                     let open = mode.open.as_mut().expect("observation window");
-                    let delta = observation_delta(header, &open.observed, &after)?;
+                    let delta = match projected_delta(&open.observed, &after)? {
+                        Some(d) => d,
+                        None => observation_delta(header, &open.observed, &after)?,
+                    };
                     let prior = match open.observed_digest.take() {
                         Some(d) => d,
                         None => digest(&open.observed)?,
