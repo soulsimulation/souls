@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
-import {defSchema,hashOf} from '@souls/world-compiler';
+import {defSchema,hashOf} from '../../packages/world-compiler/src/index.ts';
 import {canonicalAppearance} from './canonical-appearance.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 export const KIND='eden:soup_bowl@12207564419b011f4ce981686d39b826d5d31c2efb240185c0fead65f515f3cd162f';

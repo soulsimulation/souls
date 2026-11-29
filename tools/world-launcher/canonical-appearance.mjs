@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,readdirSync,lstatSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {defSchema,hashOf,coreLibrary} from '@souls/world-compiler';
+import {defSchema,hashOf,coreLibrary} from '../../packages/world-compiler/src/index.ts';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fail=why=>{throw Error('canonical-appearance.'+why);};
 const read=file=>{const s=lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.size>8*1024*1024)fail('source');return readFileSync(file);};
