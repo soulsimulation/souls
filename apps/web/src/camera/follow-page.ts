@@ -10,6 +10,8 @@
 //   (rides.ts, C10): framed whole or by its cabin, with its future from its course's places, and never a wall;
 // - the space map (C06), built in its worker from the same stream;
 // - a probe of the drawn scene (WorldRenderedVisibility), which the planner asks a few times a second;
+// - the rooms' outlines (C11, interior.ts): indoors the camera stands at the room's vantage, with a wider lens
+//   (`pose.fov`, which the page draws with while the planner holds the camera);
 // - the safe area (C09): the part of the canvas no panel covers, which the executor (executor.ts) composes in.
 //
 // LiveWorld.tsx hands it the camera each frame while Follow runs and the viewer's hand is off: it then skips the old
@@ -23,6 +25,7 @@ import { startSpaceMap, type SpaceMapClient } from './space-map/client.ts';
 import { takeCameraStream } from './stream-tap.ts';
 import { WorldFacts } from './world-facts.ts';
 import { safeArea } from './executor.ts';
+import { Interior } from './interior.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
 import { OwnSpace, ownHit, RidePlaces, rideSubject, type Own } from './rides.ts';
@@ -135,7 +138,7 @@ export class NewFollow {
         const u = d / (Math.hypot(bx - ax, by - ay, bz - az) || 1);
         return ownHit(this.own, ax + (bx - ax) * u, ay + (by - ay) * u, az + (bz - az) * u);
       } catch { return true; }
-    });
+    }, new Interior(this.world.space.map));
     (window as unknown as { __soulsNewFollow?: unknown }).__soulsNewFollow = this;
   }
 
