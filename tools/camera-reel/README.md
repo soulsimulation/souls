@@ -35,7 +35,8 @@ command is one the Soul client has today (`v2/client/src/cli/souls.mjs`):
   of its own: `ride` and `sail` are the rides' own acts that take a seat and start the ride;
 - `say`, `converse start|accept|say`, `together offer|accept|leave`, `carry grip|offer|accept|lift|to|set-down`.
 
-`@alias` stands for a thing the scene names by its name in the template; `$a` for a seat's body id; `{name}` for a
+`@alias` stands for a thing the scene names by its name in the template (with `in` or `kind` when two things share
+the name); `$a` for a seat's body id; `{name}` for a
 value captured from an earlier answer. `conventions` in the file states each rule exactly, and how a ride scene
 times its recording to the take-off.
 
@@ -131,6 +132,9 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
   are burned into the side-by-side and each sheet frame (`labels.mjs`: Chromium draws the chips and a strip of
   glyphs once, ffmpeg crops the digits per frame), never into a take.
 - **Rides** open their pages before boarding and start `lead_s` before the take-off the boarding answer names.
+  Only the balloon names one (it flies its own course); a boarding refused while it is on its lap is asked again
+  every 10 s. A ride whose seats move (cable car, big wheel, carousel, sailboat) stands three minutes at each station
+  and names no take-off: those scenes have no `record` and film from the moment the rider is aboard.
 - **Staging report.** `report.json` and the printed table list every world (start time, attempts, load average, cost
   a scene) and every scene: filmed, or failed and why (a refused
   setup step, a thing not found, a page that never arrived). A failed scene with a `fallback` is tried once more

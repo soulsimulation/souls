@@ -114,6 +114,8 @@ async function setupStep(step, ctx, poll = true) {
     const m = nearestWalk(answer);
     if (m) { words = [...words]; words[1] = `walk:${m[1]},${m[2]}`; ({ answer, state } = await toEnd(seat, words, ctx)); }
   }
+  // a walk that ends a step short of its point (`walk.stopped-short`) is sent once more, as its refusal says
+  if (state === 'refused' && /stopped-short/.test(code)) ({ answer, state } = await toEnd(seat, words, ctx));
   if (state === 'timeout') failStage(`setup ran past setup_max_s at ${step.who}: ${step.cmd.join(' ')}`);
   if (state === 'refused') failStage(`setup refused at ${step.who}: ${step.cmd.join(' ')} → ${code || JSON.stringify(answer).slice(0, 200)}`);
   for (const [v, key] of Object.entries(step.capture ?? {})) {
