@@ -295,3 +295,29 @@ test('actual seated active and cancelled form presses keep their selected hand o
   }finally{views.clear();}
  }}finally{setHumanGround(null);}
 });
+
+test('point to seat retains the old named target in the immutable seat origin and its drawn boundary', async () => {
+  const at = (s: number) => (100 + s) * 1e6, body = takeBody(.465, 0);
+  const old = { start: at(.3), end: at(1), activity: 'point', target: 'old-question', toward: [3000, 3000] as [number, number], run: 'old-point', point: { hand: 'left' as const, ends: [at(.6), at(1.3)] } };
+  const next = { start: at(1), end: at(1.6), activity: 'point', target: 'next-question', toward: [-3000, 3000] as [number, number], run: 'next-point', point: { hand: 'right' as const, ends: [at(1.3), at(1.6)] } };
+  const take = chunkOf([{ ...body, gestures: [old, next] }], 2000, { rulesVersion: 'point-seat/1', datetime: null }, 120).take as unknown as Take;
+  const source = await template('woman'), people = new TakePeople(take); people.setTemplates([source]);
+  const views = (people as unknown as { humans: Views }).humans;
+  let sample: SampledHuman | undefined; const set = views.setFrame.bind(views);
+  views.setFrame = (frames, ...args) => { sample = frames[0]; return set(frames, ...args); };
+  const draw = (time: number) => { people.show(time, 100 + time); return skin(views, base.id); };
+  setHumanGround(() => 0);
+  try {
+    const before = draw(1 - 1e-5), after = draw(1 + 1e-5), origin = sample!.seatOrigin!.sample!;
+    assert.equal(sample!.pointAim?.target, 'next-question');
+    assert.equal(origin.pointAim?.target, 'old-question', 'the seat source keeps the actual old target, not a generic point or the new target');
+    assert.equal(origin.pointAim?.hand, 'left'); assert.deepEqual(origin.pointAim?.at, [3, 3]);
+    assert.equal(origin.pointAim?.cut, at(1)); assert(origin.pointAimTime! < at(1), 'source time stays before the seat boundary');
+    assert(separation(before, after) < .001, 'the same 1mm whole indexed-skin seat boundary bar');
+    const saved = structuredClone(origin); draw(1.12); const expected = skin(views, base.id), cold = new TakePeople(take); cold.setTemplates([source]);
+    try { cold.show(1.12, 101.12); assert(separation(expected, skin((cold as unknown as { humans: Views }).humans, base.id)) < 1e-5, 'cold seat seek retains target-specific skin'); }
+    finally { cold.dispose(); }
+    draw(4.25); assert.deepEqual(origin, saved, 'later samples do not mutate the old seat/point context');
+    draw(1.12); assert(separation(expected, skin(views, base.id)) < 1e-5, 'backward seek reconstructs the same old target');
+  } finally { people.dispose(); setHumanGround(null); }
+});

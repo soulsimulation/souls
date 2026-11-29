@@ -209,7 +209,8 @@ export function scoreLog(log, scene = null) {
   if (!frames.length) return null;
   const t0 = frames[0].t;
   const modeName = scene?.camera?.mode ?? (Object.entries(MODES).find(([, v]) => v === mostCommon(frames.map((f) => f.mode)))?.[0] ?? 'follow');
-  // the runner names bodies as the Soul client does (`<hex>-<n>`); the page logs its own form of them (`v2_<hex>_<n>_b`)
+  // the runner names bodies as the Soul client does (`<hex>-<n>`); the page logs its own form of them (`v2_<hex>_<n>`,
+  // with a letter a, b or c when the page gave the body a default look: take-bodies.ts entityWithLook)
   const known = new Map((log.bodies ?? []).map((b) => [bodyKey(b), b]));
   const mode = MODES[modeName], bySeat = Object.fromEntries(Object.entries(log.bodies_by_seat ?? {}).map(([k, b]) => [k, known.get(bodyKey(b)) ?? b]));
   const subjectId = scene?.camera?.subject ? bySeat[scene.camera.subject] ?? null : null;
@@ -337,7 +338,7 @@ export function scoreLog(log, scene = null) {
   out.mode = modeName;
   return out;
 }
-const bodyKey = (id) => String(id).toLowerCase().replace(/^v2_/, '').replace(/_b$/, '').replace(/_/g, '-');
+export const bodyKey = (id) => String(id).toLowerCase().replace(/^v2_/, '').replace(/_[abc]$/, '').replace(/_/g, '-');
 function groupStill(d, prev) {
   if (!prev?.group) return true;
   const span = (d.t - prev.t) / 1000; if (!(span > 0)) return true;

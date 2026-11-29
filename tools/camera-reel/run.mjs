@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // run.mjs — the camera reel's runner (camera tranche C02, #5342). Stages catalogue scenes on a local fake-mind world and
-// films each with every camera variant at once: one page per variant on the same live world, recorded whole (the UI in
-// the picture) at real speed by the proof recorder, then cut to the same world ticks and joined side by side.
+// films each with every camera variant at once: one page per variant on the same live world, captured whole (the UI in
+// the picture) at real speed as raw frames (take.mjs), then each take's frames picked by the world tick they showed and
+// the takes joined side by side.
 //
 //   node tools/camera-reel/run.mjs (--scene <id>[,<id>…] | --set tuning|held-out) [--variants old,new]
-//        [--out <folder>] [--port 7440] [--software]
+//        [--out <folder>] [--port 7440] [--jobs N] [--software]
 //
 // --variants  comma-separated names: `old` (today's page), `new` (`?camera=new`), or `name=query` for any other
 //             (`old,old-b=` films two pages of the old camera; `new,wide=camera=new&shot=wide`). Left to right in the
@@ -12,33 +13,49 @@
 // --out       default .local/camera-reel/runs/<UTC stamp>/; one folder per scene.
 // --port      the first of 20 loopback ports (default 7440): the page's front door and launcher, the engine's four,
 //             and the launcher's shell worlds in the top ten.
+// --jobs      how many world templates run at once (default 1), each in its own process of this runner with its own 20
+//             ports (the first job's from --port, the next 20 above, …). For a machine with cores and a GPU to spare:
+//             the report's frame rates say whether it had them.
 // --software  record with SwiftShader instead of the machine's GPU.
 //
-// Per scene: the world (the catalogue's template, exported to facts with its world's map), its Souls paired and joined
-// (seats a–f), the scene's things found, `setup` run to its end, then one page per variant opened (`?hour=` for its
-// light, `?follow=1#soul/<id>` when it follows); once every page shows the world the steps run on the recording's
-// clock; at `length_s` each Soul is sent `stop`, the takes end and the world stops. A ride scene opens its pages before
-// it boards and starts `lead_s` before the take-off the boarding answer names. Then every take is cut to start on the
-// same world tick (each page logs which tick it shows, and when) and the cuts are joined left to right.
+// Per world template: the world is started once (the catalogue's template, exported to facts with its world's map; a
+// world that does not start is tried once more, then its scenes are reported not staged) and its scenes run back to
+// back on it, with the same seats (a–f, paired and joined when a scene first needs them). Per scene: its Souls are
+// stopped and stood up, the scene's things found, `setup` run to its end (it places the Souls), then one page per
+// variant opened (`?hour=` for its light, `?follow=1#soul/<id>` when it follows, `?camera-log=1`); once every page
+// shows the world the steps run on the recording's clock; at `length_s` each Soul is sent `stop` and the takes end. A
+// ride scene opens its pages before it boards and starts `lead_s` before the take-off the boarding answer names.
+// Takes are raw frames with their capture times (no timecode). Each output frame of each take is the captured frame
+// that showed that world moment (the page's camera log: the tick each drawn frame showed, and when), and the takes are
+// joined left to right with the variant names and the scene's timecode.
 //
-// Written per scene: <variant>.mp4 (the whole take) and its .json, <variant>.ticks.json, aligned/<variant>.mp4,
-// <scene>.side.mp4, scene.json (staging, every command and answer, the alignment and drift). report.json and the
-// printed table say which scenes staged and which failed, and why. Nothing here is committed: it is all under .local/.
-import { spawn, execFileSync } from 'node:child_process';
+// Written per scene: <variant>.frames/ (the whole take: JPEG frames and the pick list), <variant>.take.json (frames and
+// their capture times), <variant>.camera-log.json (the page's camera log, for score.mjs), <variant>.ticks.json,
+// aligned/<variant>.mp4, <scene>.side.mp4, scene.json (staging, every
+// command and answer, the alignment and its residual). report.json and the printed table say which worlds started
+// and how long they took, which scenes staged and which failed, and why. Nothing here is committed: it is all under
+// .local/.
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage, releaseBin } from '../playtest/arena/new-engine/old-page.mjs';
 import { pairSeat, REPLICA_PKG } from '../playtest/arena/new-engine/seat.mjs';
 import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
-import { alignTakes, findKey, loadCatalogue, matchThing, parseVariants, receiptState, selectScenes, sideArgs, substitute, takeoffIn, trimArgs, variantUrl } from './reel.mjs';
+import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
+import { openTake } from './take.mjs';
+import { renderLabels } from './labels.mjs';
 
-const RECORD = join(REPO_ROOT, '.claude/skills/proof/record.mjs');
-const STEPS = join(REPO_ROOT, 'tools/camera-reel/page-steps.mjs');
 const FACTS = join(REPO_ROOT, '.local/camera-reel/facts');
 /** The escape hatch (#5342): two pages of one world further apart than this after alignment are reported first. */
 export const DRIFT_LIMIT_S = 0.2;
+/** A take whose page drew slower than this (median, frames a second) is flagged: not fit for judging camera motion. */
+export const LOW_FPS = 20;
+/** How long a world may take to start (the new engine's world, then the launcher's page shell), and the launcher's
+ *  wait for that shell (its own default is 90 s): Eden 2026 takes minutes on a busy machine (#5342). */
+const WORLD_START_MS = 600_000, SHELL_WAIT_MS = 540_000;
 /** Recorded before the scene's clock starts, so every page shows its first tick. */
 const PREROLL_MS = 2000;
 /** What an interrupted run must stop: the scene's world and its pages (SIGINT, SIGTERM). */
@@ -46,8 +63,8 @@ const running = new Set();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ffmpeg = (args) => execFileSync('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
 
-/** A clip's length, s, as ffprobe reads it (the recorder's own figure counts its closing too). */
-const clipSeconds = (file) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { encoding: 'utf8' }).trim());
+/** A clip's width, px. */
+const clipWidth = (file) => Number(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width', '-of', 'csv=p=0', file], { encoding: 'utf8' }).trim());
 
 class StageError extends Error {}
 const failStage = (why) => { throw new StageError(why); };
@@ -107,41 +124,28 @@ async function setupStep(step, ctx, poll = true) {
   return answer;
 }
 
-/** Opens one page per variant (the proof recorder with page-steps.mjs) and waits until every one is recording. */
-async function openTakes({ scene, variants, page, follow, dir, software, log }) {
-  const shape = scene.shape === 'portrait' ? 'phone' : 'desktop', hour = loadCatalogue().conventions.light[scene.light] ?? '13:00';
-  const takes = variants.map((v) => {
-    const f = (ext) => join(dir, `${v.name}${ext}`);
-    for (const e of ['.ready', '.stop', '.ticks.json']) rmSync(f(e), { force: true });
-    const url = variantUrl(page, v, follow);
-    const child = spawn(process.execPath, [RECORD, '--url', url, '--out', f('.mp4'), '--viewport', shape, '--time-of-day', hour, '--steps', STEPS,
-      '--max-seconds', String(scene.length_s + 900), '--arrival-seconds', '180'], {
-      cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, REEL_TICKS: f('.ticks.json'), REEL_READY: f('.ready'), REEL_STOP: f('.stop'), ...(follow ? { REEL_FOLLOW: follow } : {}), ...(software ? {} : { SIM_PROOF_GPU: 'hardware' }) },
-    });
-    let text = '';
-    child.stdout.on('data', (d) => { text += d; }); child.stderr.on('data', (d) => { text += d; });
-    const done = new Promise((ok) => child.on('close', (code) => { writeFileSync(f('.record.log'), text); ok(code); }));
-    return { variant: v, url, child, done, exit: null, file: f('.mp4'), ready: f('.ready'), stop: f('.stop'), ticks: f('.ticks.json') };
+/** Opens one take per variant (take.mjs); `takesReady` waits until every one is capturing. */
+function openTakes({ scene, variants, page, follow, dir, software }) {
+  const viewport = scene.shape === 'portrait' ? 'phone' : 'desktop', hour = loadCatalogue().conventions.light[scene.light] ?? '13:00';
+  return variants.map((v) => {
+    const url = variantUrl(page, { query: [v.query, `hour=${hour}`, 'camera-log=1'].filter(Boolean).join('&') }, follow);
+    return { variant: v, url, ...openTake({ url, name: v.name, dir, viewport, follow, software }) };
   });
-  for (const t of takes) t.done.then((c) => { t.exit = c; });
-  const until = Date.now() + 240_000;
-  while (!takes.every((t) => existsSync(t.ready))) {
-    const gone = takes.find((t) => t.exit !== null);
-    if (gone || Date.now() > until) {
-      for (const t of takes) { writeFileSync(t.stop, ''); t.child.kill('SIGTERM'); }
-      failStage(gone ? `the ${gone.variant.name} page ended before it recorded (exit ${gone.exit}; ${gone.variant.name}.record.log)` : 'a page did not arrive in 240 s');
-    }
-    await sleep(200);
-  }
+}
+
+async function takesReady(takes, log) {
+  const until = sleep(240_000).then(() => { throw new StageError('a page did not arrive in 240 s'); });
+  try { await Promise.race([Promise.all(takes.map((t) => t.ready)), until]); }
+  catch (e) { await Promise.all(takes.map((t) => t.kill())); failStage(e instanceof StageError ? e.message : `a page did not open: ${String(e?.message ?? e).slice(0, 300)}`); }
   log(`recording: ${takes.map((t) => t.variant.name).join(', ')}`);
   return takes;
 }
 
+/** Ends the takes. → seconds until every take was written */
 async function endTakes(takes) {
-  for (const t of takes) writeFileSync(t.stop, '');
-  // the recorder burns in its timecode once the take ends: minutes on a busy machine
-  await Promise.all(takes.map((t) => Promise.race([t.done, sleep(1_200_000).then(() => t.child.kill('SIGKILL'))])));
+  const t0 = Date.now();
+  await Promise.all(takes.map(async (t) => { t.meta = await t.stop().catch((e) => { t.error = String(e?.message ?? e); return null; }); }));
+  return +((Date.now() - t0) / 1000).toFixed(1);
 }
 
 /** The scene's steps on the recording's clock: `t` from `startMs`, `after: "prev"` once that Soul's previous step is
@@ -168,29 +172,69 @@ function playSteps(scene, ctx, { startMs, endMs }) {
   return Promise.all(sent);
 }
 
-/** Stages and films one scene. → its record (also written to <dir>/scene.json) */
-export async function runScene(scene, { cat, variants, out, port = 7440, software = false, bin, say = (s) => console.error(s) }) {
+/** Starts one world template for a run of its scenes: tried once more when it does not start. → {name, old, seats,
+ *  bodies, used, dir, startS, attempts} (old null and `reason` set when it never started) */
+export async function startWorld(name, { cat, out, port = 7440, bin, say = (s) => console.error(s) }) {
+  const w = { name, ...cat.worlds[name] }, dir = resolve(out, '_worlds', name), log = (s) => say(`${name}: ${s}`);
+  const world = { name, old: null, seats: {}, bodies: {}, used: new Set(), dir, attempts: [], startS: null, reason: null };
+  const facts = factsFor(w);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const t0 = Date.now(), wdir = join(dir, `world-${attempt}`);
+    rmSync(wdir, { recursive: true, force: true });
+    try {
+      world.old = await startOldPage({ template: w.template, facts, dir: wdir, port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, timeoutMs: WORLD_START_MS, shellWaitMs: SHELL_WAIT_MS, log });
+      world.startS = +((Date.now() - t0) / 1000).toFixed(1);
+      world.attempts.push({ ok: true, s: world.startS });
+      log(`started in ${world.startS} s`);
+      running.add(world.stopAll = () => stopWorld(world));
+      return world;
+    } catch (e) {
+      const s = +((Date.now() - t0) / 1000).toFixed(1);
+      world.reason = `the world did not start (${s} s): ${String(e?.message ?? e).slice(0, 300)}`;
+      world.attempts.push({ ok: false, s, reason: world.reason });
+      log(`${world.reason}${attempt < 2 ? '; trying once more' : ''}`);
+    }
+  }
+  return world;
+}
+
+export async function stopWorld(world) {
+  for (const s of Object.values(world.seats)) await s.stop().catch(() => {});
+  world.seats = {};
+  await world.old?.stop();
+  world.old = null;
+  running.delete(world.stopAll);
+}
+
+/** Stages and films one scene on a running world. → its record (also written to <dir>/scene.json) */
+export async function runScene(scene, { cat, world, variants, out, labels, software = false, say = (s) => console.error(s) }) {
   const dir = resolve(out, scene.id), t0 = Date.now();
-  for (const d of ['world', 'seats', 'aligned']) rmSync(join(dir, d), { recursive: true, force: true });
+  for (const d of ['aligned']) rmSync(join(dir, d), { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const record = { id: scene.id, n: scene.n, world: scene.world, set: scene.set, shape: scene.shape, light: scene.light, camera: scene.camera, variants: variants.map((v) => v.name), staged: false, reason: null, fallback: false, commands: [], timings: {} };
   const save = () => writeFileSync(join(dir, 'scene.json'), JSON.stringify(record, null, 1));
   const log = (s) => say(`${scene.id}: ${s}`);
-  const w = { name: scene.world, ...cat.worlds[scene.world] };
-  let old = null, takes = null;
-  const seats = {};
-  const stopAll = async () => { if (takes) for (const t of takes) t.child.kill('SIGTERM'); await old?.stop(); };
+  if (!world.old) { record.reason = `not staged: ${world.reason}`; save(); return record; }
+  let takes = null;
+  const seats = world.seats;
+  const stopTakes = async () => { if (takes) for (const t of takes) await t.kill(); };
   try {
-    running.add(stopAll);
-    old = await startOldPage({ template: w.template, facts: factsFor(w), dir: join(dir, 'world'), port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, timeoutMs: 600_000, log: (s) => log(s) });
-    record.timings.worldS = +((Date.now() - t0) / 1000).toFixed(1);
-    const ctx = { seats, things: {}, bodies: {}, vars: {}, log: (c) => record.commands.push({ ms: Date.now() - t0, ...c }) };
+    running.add(stopTakes);
+    const ctx = { seats, things: {}, bodies: world.bodies, vars: {}, log: (c) => record.commands.push({ ms: Date.now() - t0, ...c }) };
     for (const id of scene.souls) {
-      seats[id] = await pairSeat({ world: old.world, dir: join(dir, 'seats'), label: id });
-      const { body } = await seats[id].join();
-      if (!body) failStage(`seat ${id} joined but has no body`);
-      ctx.bodies[id] = body;
+      if (!seats[id]) {
+        seats[id] = await pairSeat({ world: world.old.world, dir: join(world.dir, 'seats'), label: id });
+        const { body } = await seats[id].join();
+        if (!body) failStage(`seat ${id} joined but has no body`);
+        world.bodies[id] = body;
+      } else if (world.used.has(id)) {
+        // left by an earlier scene: stopped and stood up (sitting, riding); a refused rise means it was standing
+        ctx.log({ who: id, words: ['stop'], answer: await seats[id].cli('stop') });
+        await toEnd(seats[id], ['act', 'rise', '--wait'], { until: Date.now() + 60_000, log: ctx.log });
+      }
+      world.used.add(id);
     }
+    record.bodies_by_seat = Object.fromEntries(scene.souls.map((id) => [id, world.bodies[id]]));
     for (const [alias, spec] of Object.entries(scene.things ?? {})) {
       const found = await seats[scene.souls[0]].cli('find', spec.name, '--limit', '50');
       const m = matchThing(found.found, spec);
@@ -202,9 +246,13 @@ export async function runScene(scene, { cat, variants, out, port = 7440, softwar
     const ride = scene.record?.start === 'takeoff', setup = scene.setup ?? [];
     const before = ride ? setup.slice(0, -1) : setup;
     const s0 = Date.now();
-    for (const step of before) await setupStep(step, sctx);
+    // the pages open (a minute or more on a busy machine) while the setup places the Souls
     const follow = scene.camera?.mode === 'follow' ? seats[scene.camera.subject].soul : null;
-    takes = await openTakes({ scene, variants, page: old.page, follow, dir, software, log });
+    takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software });
+    const opened = takesReady(takes, log).then(() => Date.now());
+    opened.catch(() => {});
+    for (const step of before) await setupStep(step, sctx);
+    const setupAt = Date.now(), takesAt = await opened;
     await sleep(PREROLL_MS);
     let startMs = Date.now();
     if (ride) {
@@ -220,46 +268,69 @@ export async function runScene(scene, { cat, variants, out, port = 7440, softwar
       await sleep(Math.max(0, startMs - Date.now()));
     }
     record.timings.setupS = +((startMs - s0) / 1000).toFixed(1);
+    record.timings.pagesS = +((takesAt - s0) / 1000).toFixed(1);
+    record.timings.placeS = +((setupAt - s0) / 1000).toFixed(1);
     record.staged = true; record.startMs = startMs;
     log(`staged; ${scene.length_s} s on the clock`);
     const endMs = startMs + scene.length_s * 1000;
     const playing = playSteps(scene, ctx, { startMs, endMs });
+    const startTick = await takes[0].tick();
     await sleep(Math.max(0, endMs - Date.now()));
     for (const id of scene.souls) ctx.log({ who: id, words: ['stop'], answer: await seats[id].cli('stop') });
-    await endTakes(takes);
+    // a page on a busy machine can play the world slower than it runs: each take stays open until its page has shown
+    // the scene's last moment (at most another length_s), so the side-by-side covers the whole scene
+    const w0 = Date.now(), endTick = startTick === null ? null : startTick + scene.length_s / TICK_S;
+    while (endTick !== null && Date.now() - w0 < scene.length_s * 1000 && (await Promise.all(takes.map((t) => t.tick()))).some((k) => k === null || k < endTick)) await sleep(500);
+    record.timings.catchUpS = +((Date.now() - w0) / 1000).toFixed(1);
+    record.timings.closeS = await endTakes(takes);
     await Promise.race([playing, sleep(5000)]);
   } catch (e) {
     record.reason = e instanceof StageError ? e.message : `error: ${String(e?.message ?? e).slice(0, 400)}`;
-    if (takes) await endTakes(takes).catch(() => {});
+    if (takes) await Promise.all(takes.map((t) => t.kill()));
   } finally {
-    for (const s of Object.values(seats)) await s.stop();
-    if (old) await old.stop();
-    running.delete(stopAll);
+    running.delete(stopTakes);
     save();
   }
-  if (record.staged) cut(scene, record, takes, dir, log);
+  const c0 = Date.now();
+  if (record.staged) cut(scene, record, takes, dir, labels, log);
+  record.timings.cutS = +((Date.now() - c0) / 1000).toFixed(1);
   record.timings.totalS = +((Date.now() - t0) / 1000).toFixed(1);
   save();
   return record;
 }
 
-/** Aligns the takes on the world tick, cuts each and joins them left to right. */
-function cut(scene, record, takes, dir, log) {
+/** Picks every take's frames by the world tick each showed (its camera log) and joins the takes left to right with
+ *  their labels. The single-offset cut on the page's tick attribute (`alignTakes`) is kept beside it for comparison. */
+function cut(scene, record, takes, dir, labels, log) {
   try {
     const got = takes.map((t) => {
-      const meta = JSON.parse(readFileSync(`${t.file}.json`, 'utf8'));
-      return { name: t.variant.name, url: t.url, exit: t.exit, file: join(dir, meta.file), ticks: JSON.parse(readFileSync(t.ticks, 'utf8')), startedAtMs: Date.parse(meta.startedAt), durationSec: clipSeconds(join(dir, meta.file)), gl: meta.gl?.renderer ?? null, software: meta.gl?.software ?? null };
+      if (!t.meta?.frames.length) throw Error(`the ${t.variant.name} take captured no frames${t.error ? ` (${t.error.slice(0, 200)})` : ''}`);
+      const camlog = join(dir, `${t.variant.name}.camera-log.json`);
+      if (!existsSync(camlog)) throw Error(`the ${t.variant.name} page kept no camera log`);
+      const camLog = { ...JSON.parse(readFileSync(camlog, 'utf8')), scene: scene.id, variant: t.variant.name, bodies_by_seat: record.bodies_by_seat };
+      writeFileSync(camlog, JSON.stringify(camLog));
+      const startedAtMs = t.meta.frames[0].at, ticks = JSON.parse(readFileSync(join(dir, `${t.variant.name}.ticks.json`), 'utf8'));
+      return { name: t.variant.name, url: t.url, size: t.meta.size, gl: t.meta.gl.renderer, software: t.meta.gl.software, frames: t.meta.frames, rows: logRows(camLog), dropped: camLog.dropped, ticks, startedAtMs, durationSec: (t.meta.frames.at(-1).at - startedAtMs) / 1000 };
     });
-    record.takes = got.map(({ ticks, ...t }) => ({ ...t, file: t.file.slice(dir.length + 1), tickRows: ticks.length }));
-    const a = alignTakes(got, { startEpochMs: record.startMs, lengthS: scene.length_s });
-    record.align = a;
-    if (a.drift && a.drift.maxS > DRIFT_LIMIT_S) { record.driftOverLimit = true; log(`drift ${a.drift.maxS} s is over ${DRIFT_LIMIT_S} s`); }
+    const during = { fromMs: record.startMs, toMs: record.startMs + scene.length_s * 1000 };
+    record.takes = got.map(({ name, url, size, gl, software, frames, rows, dropped, ticks }) => ({ name, url, size, gl, software, frames: frames.length, logRows: rows.length, dropped, tickRows: ticks.length, fps: drawnFps(rows, during) }));
+    record.lowFps = record.takes.filter((t) => !(t.fps.medianFps >= LOW_FPS)).map((t) => t.name);
+    log(`drawn: ${record.takes.map((t) => `${t.name} ${t.fps.medianFps} fps median, ${t.fps.p5Fps} 5th percentile, ${t.gl}`).join('; ')}${record.lowFps.length ? ` — UNDER ${LOW_FPS} FPS: ${record.lowFps.join(', ')}` : ''}`);
+    const a = alignFrames(got, { startEpochMs: record.startMs, lengthS: scene.length_s });
+    record.align = { startTick: a.startTick, lengthS: a.lengthS, residual: a.residual, residualOneOffset: a.residualOneOffset, behindWorld: a.behindWorld, takes: a.takes.map(({ pick: _p, ...t }) => t) };
+    try { record.align.oneOffset = alignTakes(got, { startEpochMs: record.startMs, lengthS: scene.length_s }).drift; } catch { /* comparison only */ }
+    if (a.residual && a.residual.maxS > DRIFT_LIMIT_S) { record.driftOverLimit = true; log(`residual ${a.residual.maxS} s is over ${DRIFT_LIMIT_S} s (longest stall ${Math.max(...a.takes.map((t) => t.stallS))} s)`); }
     mkdirSync(join(dir, 'aligned'), { recursive: true });
-    const cuts = got.map((t, i) => { const f = join(dir, 'aligned', `${t.name}.mp4`); ffmpeg(trimArgs(t.file, a.trims[i], f)); return f; });
+    const cuts = a.takes.map((t) => {
+      const list = join(dir, `${t.name}.frames`, 'aligned.ffconcat'), f = join(dir, 'aligned', `${t.name}.mp4`);
+      writeFileSync(list, pickList(t.pick));
+      ffmpeg(pickArgs(list, f));
+      return f;
+    });
     const side = join(dir, `${scene.id}.side.mp4`);
-    ffmpeg(sideArgs(cuts, side));
+    ffmpeg(sideArgs(cuts, side, labels ? { chips: labels.chips, glyphs: labels.glyphs, widths: cuts.map(clipWidth) } : {}));
     record.side = { file: `${scene.id}.side.mp4`, order: got.map((t) => t.name) };
-    log(`side by side (${record.side.order.join(' | ')}): drift max ${a.drift?.maxS ?? '-'} s`);
+    log(`side by side (${record.side.order.join(' | ')}): residual max ${a.residual?.maxS ?? '-'} s, p95 ${a.residual?.p95S ?? '-'} s`);
   } catch (e) { record.filmed = false; record.cutError = String(e?.message ?? e).slice(0, 400); log(`cut failed: ${record.cutError}`); }
 }
 
@@ -268,11 +339,14 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--software') o.software = true;
-    else if (['--scene', '--set', '--variants', '--out', '--port'].includes(k)) o[k.slice(2)] = argv[++i];
+    else if (['--scene', '--set', '--variants', '--out', '--port', '--jobs', '--part'].includes(k)) o[k.slice(2)] = argv[++i];
     else throw Error(`unknown argument ${k}`);
   }
   return o;
 }
+
+/** Scenes grouped by world, the worlds in order of their first scene, the scenes in the order asked. */
+export const byWorld = (scenes) => [...Map.groupBy(scenes, (s) => s.world)];
 
 if (isMain(import.meta.url)) {
   const quit = async () => { for (const f of running) await f().catch(() => {}); process.exit(130); };
@@ -281,24 +355,64 @@ if (isMain(import.meta.url)) {
   const scenes = selectScenes(cat, o), variants = parseVariants(o.variants ?? 'old,new');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const out = resolve(o.out ?? join(REPO_ROOT, '.local/camera-reel/runs', stamp)), port = Number(o.port ?? 7440);
-  mkdirSync(out, { recursive: true });
+  const jobs = Math.max(1, Number(o.jobs ?? 1) || 1), worlds = byWorld(scenes);
   v2Web();
-  const bin = releaseBin(), t0 = Date.now(), report = { variants: variants.map((v) => v.name), scenes: [] };
-  const writeReport = () => writeFileSync(join(out, 'report.json'), JSON.stringify({ ...report, wallS: +((Date.now() - t0) / 1000).toFixed(1) }, null, 1));
-  for (const scene of scenes) {
-    console.error(`== ${scene.n} ${scene.id} (${scene.world})`);
-    let r = await runScene(scene, { cat, variants, out, port, software: o.software, bin });
-    if (!r.staged && scene.fallback) {
-      console.error(`${scene.id}: ${r.reason}; trying its fallback`);
-      const { note: _note, ...fields } = scene.fallback;
-      r = { ...(await runScene({ ...scene, ...fields }, { cat, variants, out, port, software: o.software, bin })), fallback: true, firstReason: r.reason };
-      writeFileSync(join(out, scene.id, 'scene.json'), JSON.stringify(r, null, 1));
+  const bin = releaseBin(), t0 = Date.now(), report = { variants: variants.map((v) => v.name), jobs, load: os.loadavg().map((x) => +x.toFixed(1)), worlds: [], scenes: [] };
+  // --part <world> (set by --jobs): this process is one world's job, its report and labels under _worlds/<world>/
+  const reportFile = o.part ? join(out, '_worlds', o.part, 'report.json') : join(out, 'report.json');
+  const writeReport = () => writeFileSync(reportFile, JSON.stringify({ ...report, wallS: +((Date.now() - t0) / 1000).toFixed(1) }, null, 1));
+  if (jobs > 1 && worlds.length > 1) {
+    // one process of this runner per world template, `jobs` at a time: a world's start and a scene's cut never hold up
+    // another world's takes
+    const parts = worlds.map(([name, list]) => ({ name, row: { name, scenes: list.length, startS: null, attempts: [] }, scenes: [] })), queue = [...worlds.entries()];
+    const job = async (slot) => {
+      for (let next; (next = queue.shift());) {
+        const [i, [name, list]] = next;
+        mkdirSync(join(out, '_worlds', name), { recursive: true });
+        const child = spawn(process.execPath, [process.argv[1], '--scene', list.map((s) => s.id).join(','), '--variants', o.variants ?? 'old,new', '--out', out, '--port', String(port + 20 * slot), '--part', name, ...(o.software ? ['--software'] : [])],
+          { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, V2_BIN: bin } });
+        const end = async () => { child.kill('SIGTERM'); };
+        running.add(end);
+        const code = await new Promise((done) => child.on('exit', done));
+        running.delete(end);
+        try { const r = JSON.parse(readFileSync(join(out, '_worlds', name, 'report.json'), 'utf8')); parts[i] = { name, row: r.worlds[0], scenes: r.scenes }; }
+        catch { parts[i].scenes = list.map((s) => ({ id: s.id, n: s.n, world: name, staged: false, reason: `not staged: the world's job ended (${code}) without a report` })); }
+        report.worlds = parts.map((p) => p.row); report.scenes = parts.flatMap((p) => p.scenes);
+        writeReport();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(jobs, worlds.length) }, (_, slot) => job(slot)));
+  } else {
+    const labelsDir = o.part ? join(out, '_worlds', o.part, '_labels') : join(out, '_labels');
+    mkdirSync(labelsDir, { recursive: true });
+    const labels = await renderLabels(variants.map((v) => v.name), labelsDir);
+    for (const [name, list] of worlds) {
+      console.error(`== ${name}: ${list.length} scene(s)`);
+      const w0 = Date.now(), world = await startWorld(name, { cat, out, port, bin });
+      const row = { name, scenes: list.length, startS: world.startS, attempts: world.attempts, loadAtStart: os.loadavg().map((x) => +x.toFixed(1)) };
+      report.worlds.push(row);
+      for (const scene of list) {
+        console.error(`== ${scene.n} ${scene.id} (${scene.world})`);
+        let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software });
+        if (!r.staged && scene.fallback && world.old) {
+          console.error(`${scene.id}: ${r.reason}; trying its fallback`);
+          const { note: _note, ...fields } = scene.fallback;
+          r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software })), fallback: true, firstReason: r.reason };
+          writeFileSync(join(out, scene.id, 'scene.json'), JSON.stringify(r, null, 1));
+        }
+        const { commands: _c, ...brief } = r;
+        report.scenes.push(brief);
+        writeReport();
+      }
+      await stopWorld(world);
+      row.wallS = +((Date.now() - w0) / 1000).toFixed(1); row.perSceneS = +(row.wallS / list.length).toFixed(1); row.loadAtEnd = os.loadavg().map((x) => +x.toFixed(1));
+      writeReport();
     }
-    const { commands: _c, ...brief } = r;
-    report.scenes.push(brief);
-    writeReport();
   }
   writeReport();
-  for (const s of report.scenes) console.log([String(s.n).padStart(2), s.id.padEnd(32), s.staged ? (s.side ? 'filmed' : 'staged, not cut') : 'FAILED', s.align?.drift ? `drift ${s.align.drift.maxS}s` : '', s.reason ?? s.cutError ?? ''].join('  '));
-  console.log(`${report.scenes.filter((s) => s.side).length}/${report.scenes.length} filmed in ${((Date.now() - t0) / 60000).toFixed(1)} min; ${join(out, 'report.json')}`);
+  for (const w of report.worlds) console.log(`${w.name.padEnd(20)} start ${w.startS ?? 'FAILED'} s (${w.attempts.length} attempt(s)), ${w.scenes} scene(s) in ${w.wallS} s: ${w.perSceneS} s a scene`);
+  const fps = (s) => (s.takes ?? []).map((t) => `${t.name} ${t.fps?.medianFps ?? '-'}/${t.fps?.p5Fps ?? '-'} fps${t.fps?.medianFps >= LOW_FPS ? '' : ' LOW'}${t.software && !o.software ? ' SOFTWARE GL' : ''}`).join(', ');
+  for (const s of report.scenes) console.log([String(s.n).padStart(2), s.id.padEnd(32), s.staged ? (s.side ? 'filmed' : 'staged, not cut') : 'FAILED', s.align?.residual ? `residual ${s.align.residual.maxS}s` : '', fps(s), s.reason ?? s.cutError ?? ''].join('  '));
+  const low = report.scenes.filter((s) => s.lowFps?.length);
+  console.log(`${report.scenes.filter((s) => s.side).length}/${report.scenes.length} filmed in ${((Date.now() - t0) / 60000).toFixed(1)} min; frame rates are median/5th percentile drawn; ${low.length} scene(s) with a take under ${LOW_FPS} fps${low.length ? ` (${low.map((s) => s.id).join(', ')})` : ''}; ${reportFile}`);
 }
