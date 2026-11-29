@@ -1460,3 +1460,221 @@ fn b15_an_idle_fresh_world_publishes_its_open_window() {
     assert_eq!(closed.len(), 1, "one row per start after it closes");
     assert_eq!(closed[0].0, first[0].0);
 }
+
+/// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler
+/// writes the same bytes after it stopped copying the whole world per record and per effect.
+fn m20_store_sum(store: &Memory) -> String {
+    let mut all = Vec::new();
+    for key in store.keys() {
+        let bytes = store.get(&key).unwrap().unwrap().bytes;
+        all.extend(key.as_bytes());
+        all.extend((bytes.len() as u64).to_le_bytes());
+        all.extend(bytes);
+    }
+    to_hex(&replica::ids::sha256(&all))
+}
+
+/// One record of several effects, applied to the fork's tree and appended to its log.
+fn m20_part(
+    fork: &mut sim::checkpoint::fork::Forked,
+    effects: Vec<(
+        i64,
+        replica::ids::Id,
+        replica::world_model::Audience,
+        replica::effects::Body,
+    )>,
+) -> Vec<u8> {
+    use replica::effects::{Actor, Cause, Effect, Envelope, Part};
+    use replica::encode::{Value, encode};
+    let first = fork.tree.next();
+    let effects = effects
+        .into_iter()
+        .enumerate()
+        .map(|(i, (at, node, audience, body))| {
+            Effect {
+                envelope: Envelope {
+                    sequence: first + i as u64,
+                    at,
+                    node,
+                    audience,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                },
+                body,
+                events: None,
+                rest: Default::default(),
+            }
+            .to_value()
+        })
+        .collect();
+    let bytes = encode(&Value::Map(
+        [
+            (1, Value::Bytes(fork.header.hash().to_bytes())),
+            (2, Value::Array(effects)),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    fork.tree
+        .apply(&fork.header, &Part::read(&bytes).unwrap())
+        .unwrap();
+    w3c_append(fork, &bytes);
+    bytes
+}
+
+/// M20 (#5554): a recorded fork history of public and private changes, sampled and thinned motion, records of
+/// several effects, open windows published mid-minute and a reopen that derives the public history again; its
+/// bundles and indices are pinned byte for byte to what the whole-world bundler wrote.
+#[test]
+fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::encode::Value;
+    use replica::ids::{Id, Scope};
+    use replica::pose::{HandOff, Owner, Vec3};
+    use replica::world_model::Audience;
+    let (_scratch, mut fork, base) = w3c_fork("m20");
+    let h = fork.header.clone();
+    let private = Id::new(Scope([0x6a; 16]), 1).unwrap();
+    let room = fork
+        .tree
+        .to_state()
+        .nodes
+        .iter()
+        .find(|(id, n)| **id != h.zone && n.kind.as_str().starts_with("souls:room@"))
+        .map(|(id, _)| *id)
+        .unwrap();
+    let kind = |plain: &str| {
+        h.kinds
+            .iter()
+            .find(|k| k.as_str().starts_with(plain))
+            .unwrap()
+            .clone()
+    };
+    let cup = fork.minter.mint().unwrap();
+    let hidden = fork.minter.mint().unwrap();
+    let create = |node, kind, audience| ChangeRec {
+        change: Change::Create {
+            node,
+            kind,
+            pose: script::world::pose(room, None, 0),
+            audience,
+            fields: Default::default(),
+        },
+        rest: Default::default(),
+    };
+    let set = |node, field, to| {
+        Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node,
+                field,
+                to,
+                by: None,
+            },
+            rest: Default::default(),
+        }])
+    };
+    let motion = |at, x| {
+        Body::Changes(vec![ChangeRec {
+            change: Change::Motion(HandOff {
+                node: cup,
+                at,
+                from: Owner::Mover,
+                to: Owner::Mover,
+                pose: script::world::pose(room, None, x),
+                linear: Vec3::new(17, 0, 0),
+                angular: Vec3::ZERO,
+            }),
+            rest: Default::default(),
+        }])
+    };
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    let mut n = 0u64;
+    let mut push = |a: &mut Archiver<&Memory>, raw: Vec<u8>| {
+        a.push(n, raw).unwrap();
+        n += 1;
+    };
+    let made = m20_part(
+        &mut fork,
+        vec![
+            (
+                60_000_000,
+                room,
+                Audience::Everyone,
+                Body::Changes(vec![create(cup, kind("souls:cup@"), Audience::Everyone)]),
+            ),
+            (
+                60_000_000,
+                room,
+                Audience::Of(private),
+                Body::Changes(vec![create(
+                    hidden,
+                    kind("souls:body@"),
+                    Audience::Of(private),
+                )]),
+            ),
+        ],
+    );
+    push(&mut a, made);
+    for i in 0..240u64 {
+        let at = 60_500_000 + i as i64 * 1_500_000;
+        let x = (i % 9) as u32;
+        let effects = match i % 4 {
+            0 => vec![
+                (at, cup, Audience::Everyone, motion(at, x)),
+                (at, h.zone, Audience::Everyone, set(h.zone, 77, Value::Uint(i))),
+            ],
+            1 => vec![(
+                at,
+                hidden,
+                Audience::Of(private),
+                set(hidden, 99, Value::Uint(i)),
+            )],
+            2 => vec![
+                (at, cup, Audience::Everyone, motion(at, x)),
+                (at + 100_000, cup, Audience::Everyone, motion(at + 100_000, x + 1)),
+            ],
+            _ => vec![
+                (at, cup, Audience::Everyone, motion(at, x)),
+                (
+                    at,
+                    hidden,
+                    Audience::Of(private),
+                    set(hidden, 99, Value::Uint(i)),
+                ),
+                (at, cup, Audience::Everyone, set(cup, 78, Value::Uint(i))),
+            ],
+        };
+        let raw = m20_part(&mut fork, effects);
+        push(&mut a, raw);
+        if i % 37 == 36 {
+            a.publish_open().unwrap();
+        }
+        if i == 120 {
+            a.flush().unwrap();
+            a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+        }
+    }
+    a.flush().unwrap();
+    drop(a);
+    let f = fetch(&store, PREFIX).unwrap();
+    assert_eq!(
+        state_hash(&mut restore(&f).unwrap()).unwrap(),
+        state_hash(&mut fork.tree).unwrap()
+    );
+    let stored = stored_bundles(&store, PREFIX, &f).unwrap();
+    assert!(stored.len() >= 6, "a bundle a minute: {}", stored.len());
+    assert_eq!(stored, rebuild_bundles(&f).unwrap());
+    let mut again = Vec::new();
+    for b in rebuild_bundles(&f).unwrap() {
+        again.extend(b.bytes());
+    }
+    assert_eq!(
+        (
+            m20_store_sum(&store),
+            to_hex(&replica::ids::sha256(&again))
+        ),
+        ("pending".to_owned(), "pending".to_owned()),
+        "the store and the bundles made again, as the whole-world bundler wrote them"
+    );
+}
