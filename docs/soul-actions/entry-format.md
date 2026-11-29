@@ -159,7 +159,7 @@ turn's +x. A place into a slot stands as the slot says; a place whose turn alrea
 
 Carried together (Engine v2 B9, 0.135 C2), a load is what its entry states: its longest side is carried lengthways, its
 width is the larger of its other two sides, its two outermost `grip` points along its length are where its two carriers
-hold it (each stands 0.35 m beyond its grip), and `state.carry_crew`'s default is how many must carry it (else
+hold it (each stands beyond its grip, off that end of the load: below), and `state.carry_crew`'s default is how many must carry it (else
 `state.hold_crew`'s, how many hold it standing: 0.135 C6, so a part one holds standing can take four to carry). Before the
 lift, a crew too small, a carrier more than 0.7 m from its grip, and (when the lift names where the front goes) a way
 too narrow for the load are refused by name (`carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-load-blocked`).
@@ -171,8 +171,10 @@ the next tick when the search is quick), and one whose way has not come back by 
 `carry-way-late`. A way found is said to the carry's audience at the lift (`souls:carry-way`, each pose where the front
 and the back carriers stand), and the carriers walk it.
 Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
-outermost grips go to the front and the back (the back the one at the carry's back as the load is held), the grips
-between to the side carriers in join order from the back. It is kept on the carry's node (its field 6) and said to its
+outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
+carrier holds the free grip between them that it stands nearest along the load, in join order, ties to the lower number
+counted from the load's own − end (E202), so a side beside a grip holds that grip whichever end the lift was opened from
+and in whatever order the sides joined. It is kept on the carry's node (its field 6) and said to its
 audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: phase, 4: since µs, 5?: until µs, 6:
 [{1: body, 2: point:<grip>, 3: grip [x, y, z], 4: [hand, hand]}, ...]}`, points in µm in the load's own (entry) frame,
 the two hands 0.1 m either side of where the carrier holds along the load's length, from the carry's back toward its
@@ -190,18 +192,22 @@ and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 120
 1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
 `hold_crew` 2), each holder holds its own post from the frame's outer side (away from its bay's other upright, else its
 back), both hands on the post's outward face: `[±571.5, 1050, ±38]` and `[±571.5, 1350, ±38]` mm; the world walks each
-round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip,
-or as near as 0.25 m for a load too low to block a walker where it is set down (a rack beam: its hands 0.15 m and
-0.35 m ahead of it). Every carrier must be within reach of its
+round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip
+for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
+sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
+load than 75 mm beyond it, so nobody stands on the part it takes (a rack beam: its hands 0.15 m and 0.35 m ahead of
+it; a lying 2.4 m rack frame: 1.294 m and 1.338 m from its middle; a lying 12 ft frame: 1.904 m). Every carrier must be within reach of its
 own hold, measured from its feet to the middle of its two hands as they are said: at most 0.7 m on the plan, and its
 standing reach above its feet. No carrier is exempt, at any step:
 
-- **Take** (`part:take`, `part:unseat`): refused `part.grip-out-of-reach`, naming the carrier and how far it stands,
-  before anything is written, when any carrier would not reach its hold as the crew will hold the part. A part that
+- **Take** (`part:take`, `part:unseat`): refused `part.grip-out-of-reach`, naming the carrier, its grip by its point
+  name and how far it stands, and ending `; next: stand at (x, z) mm` (where it is admitted from, on the ground's plan:
+  an end carrier's place above, a side's beside its grip 0.45 m off the load's side it is on), before anything is written, when any carrier would not reach its hold as the crew will hold the part. A part that
   stands is held at its edges along its carriers' line, so it is taken from beside its edges, along its wider side
   (0.35 m beyond each, within arm's reach of both hands: the client's `carry grip <part> front|back`), not from off its
   faces. A part that lies is measured, and held, by its middle.
-- **Lift** (`carry:lift`): the same check against the same holds, refused `carry-grip-out-of-reach`.
+- **Lift** (`carry:lift`): the same check against the same holds, refused `carry-grip-out-of-reach`, naming the grip and
+  ending `; next: stand at (x, z) mm` the same way.
 - **Put** (`part:put`): refused `part.grip-out-of-reach` before anyone moves when any carrier is out of reach where the
   set-in track starts. A carrier who stepped away walks back to its grip and the crew puts again. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's
