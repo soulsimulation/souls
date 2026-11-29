@@ -2,6 +2,7 @@
 """A worldd heap profile (dhat, the `heap-profile` build) read by owner (M12, #5511; README.md).
 Bytes live when the profile was written (eb), at the peak (gb) or allocated in all (tb).
 usage: owners.py <profile.json> [eb|gb|tb] [--rules owners.txt] [--site N] [--path DEPTH] [--grep REGEX]
+With --grep, only stacks with a frame matching REGEX are read, and their sum is printed after the total.
 With --rules: bytes by owner, then the largest sites no rule names. Without: by allocation site and by outer path."""
 import json,sys,re,collections
 f=sys.argv[1]; field=sys.argv[2] if len(sys.argv)>2 and sys.argv[2] in('eb','gb','tb','mb') else 'eb'
@@ -27,11 +28,13 @@ if '--rules' in sys.argv:
 grep=re.compile(sys.argv[sys.argv.index('--grep')+1]) if '--grep' in sys.argv else None
 site=collections.Counter(); siteb=collections.Counter(); path=collections.Counter(); own=collections.Counter(); ownb=collections.Counter(); unk=collections.Counter()
 depth=int(sys.argv[sys.argv.index('--path')+1]) if '--path' in sys.argv else 4
+matched=0
 for p in d['pps']:
     v=p[field]
     if not v: continue
     fr=[names[i] for i in p['fs']]          # innermost first
     if grep and not any(grep.search(x) for x in fr): continue
+    matched+=v
     mine=[x for x in fr if not SKIP.match(x)]
     s=mine[0] if mine else fr[-1]
     site[short(s)]+=v; siteb[short(s)]+=p[field+'k']
@@ -43,6 +46,7 @@ for p in d['pps']:
             if all(any(r.search(x) for x in fr) for r in rx): o=owner; break
         if o is None: o='(unassigned)'; unk[short(s)]+=v
         own[o]+=v; ownb[o]+=p[field+'k']
+if grep: print('matching --grep: %.1f MB (%.1f%% of the total)'%(matched/2**20,100*matched/tot))
 N=int(sys.argv[sys.argv.index('--site')+1]) if '--site' in sys.argv else 40
 if rules:
     print('\n== by owner (rules)')

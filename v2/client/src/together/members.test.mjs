@@ -29,6 +29,9 @@ test('the offerer hears another join, the start, a leave and the end, each by na
   assert.deepEqual(shown(entry('souls:activity-started', {}, { actor: null })), [{ kind: 'together', what: 'started', activity: dance, touch: 'dance-together' }]);
   assert.deepEqual(shown(entry('souls:activity-left')), [{ kind: 'together', what: 'left', activity: dance, touch: 'dance-together', who: 'Bo',
     note: `Bo left the dance-together; you are the only one left in it, and it holds you (other acts are refused) until you leave: together leave ${dance}` }]);
+  // #5378: a member the world took out, its client away too long, is named with what happened.
+  assert.deepEqual(shown(entry('souls:member-gone', { 1: dance, 2: boBody, 3: bo, 4: 5 }, { actor: null })), [{ kind: 'together',
+    what: 'gone', activity: dance, touch: 'dance-together', who: 'Bo', note: 'Bo was taken out of the dance-together: their client was away two minutes' }]);
   // The leave that removes the activity is its end; one gone from the copy is still named by the kinds kept.
   const end = memberNotes(entry('souls:activity-left', {}, { actor: me, removed: [dance] }), mine)[0];
   assert.deepEqual(shownEvent(new Map(), end, { mine, kinds: new Map([[dance, DANCE]]) }), { kind: 'together', what: 'ended', activity: dance, touch: 'dance-together' });

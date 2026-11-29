@@ -411,6 +411,17 @@ pub enum Event {
     Directory(Box<(Directory, Reply)>),
     /// A gateway connection that is told each Soul's wind-down word (#3784): now, all of them, then each change.
     States(Reply),
+    /// #5378: a gateway connection's word of whose clients are connected ([`crate::away::PRESENCE`]): the connection,
+    /// each Soul and whether it is here, and whether the word is whole.
+    Presence(u64, Vec<(Id, bool)>, bool),
+    /// #5378: a gateway connection that told presence ended.
+    PresenceEnded(u64),
+    /// #5378: a recorded presence word (`sim::recorder::Input::Presence`) taken at this tick, as a replay feeds the
+    /// recorder's inputs back.
+    InputAt {
+        tick: i64,
+        input: Input,
+    },
     /// Holds the clock thread for this long: the stuck-thread run (O4 A4).
     Stall(Duration),
     Stop,
@@ -491,8 +502,9 @@ type Kept = (Vec<u8>, u64, Vec<(u64, Vec<u8>)>);
 /// What a restart needs besides the tree, kept in a checkpoint's seed (K5 keeps the seed opaque; K18c, #3176):
 /// `{1: [[actor, last sequence, [[sequence, answer frame], ...]], ...], 2: next intent counter, 3: [body row, ...]
 /// (`crate::bodies::row`), 4: the tick, 5: the active order starts, 6: the wind-down's state, one record of the rule
-/// per body (S6)}`. Without it a restart from a checkpoint would forget the answers kept for repeats, the bodies that
-/// had not moved since, and how long each body's agent had been silent.
+/// per body (S6), 7: when the wind-down began counting, 8: whose clients are away (#5378)}`. Without it a restart from
+/// a checkpoint would forget the answers kept for repeats, the bodies that had not moved since, how long each body's
+/// agent had been silent, and since when each Soul's client has been away.
 #[derive(Debug, Default)]
 struct Carry {
     sequences: Vec<Kept>,
@@ -504,6 +516,8 @@ struct Carry {
     wind: Vec<Value>,
     /// When the wind-down began counting the bodies no record names: the world's first start (S6).
     wind_since: Option<i64>,
+    /// #5378: whose clients are away (`crate::away::Away::to_value`), field 8.
+    away: Option<Value>,
 }
 
 impl Carry {
@@ -526,6 +540,7 @@ impl Carry {
             orders: orders.iter().map(Effect::to_value).collect(),
             wind: wind.iter().map(Effect::to_value).collect(),
             wind_since: None,
+            away: None,
         }
     }
 
@@ -572,6 +587,9 @@ impl Carry {
         if let Some(t) = self.wind_since.and_then(|t| u64::try_from(t).ok()) {
             m.insert(7, Value::Uint(t));
         }
+        if let Some(a) = &self.away {
+            m.insert(8, a.clone());
+        }
         encode(&Value::Map(m)).unwrap_or_default()
     }
 
@@ -580,7 +598,7 @@ impl Carry {
     /// (`checkpoint-carry`): a key this build does not read, a field of another type, or a row in a shape it does not
     /// read is never dropped. A build put back after a newer one would otherwise restart the world from part of what
     /// the newer one kept, and checkpoint it again without the rest (#5211: Eden's terrain went that way). Fields 4
-    /// to 7 may be absent, as in a carry from before each was added. A body's row in a known shape whose id or pose
+    /// to 8 may be absent, as in a carry from before each was added. A body's row in a known shape whose id or pose
     /// its own reader refuses is passed over, as before: the body is still in the tree.
     fn read(seed: &[u8]) -> R<Option<Carry>> {
         fn bad(what: String) -> Refusal {
@@ -608,7 +626,7 @@ impl Carry {
         let Ok(Value::Map(m)) = decode(seed).map(|d| d.value) else {
             return Ok(None);
         };
-        if let Some(k) = m.keys().find(|k| !(1..=7).contains(*k)) {
+        if let Some(k) = m.keys().find(|k| !(1..=8).contains(*k)) {
             return Err(bad(format!(
                 "the carry holds key {k}, which this build does not read"
             )));
@@ -662,6 +680,11 @@ impl Carry {
         c.orders = rows(&m, 5)?.to_vec();
         c.wind = rows(&m, 6)?.to_vec();
         c.wind_since = uint(&m, 7)?.and_then(|t| i64::try_from(t).ok());
+        c.away = match m.get(&8) {
+            None => None,
+            Some(a @ Value::Map(_)) => Some(a.clone()),
+            Some(_) => return Err(bad("the carry's field 8 is not a map".into())),
+        };
         Ok(Some(c))
     }
 }
@@ -760,6 +783,9 @@ pub struct Config {
     pub views: bool,
     /// Nodes the auditor checks a tick (K11).
     pub audit: usize,
+    /// #5378: how long a Soul's client is away before it is gone ([`crate::away::GONE_AFTER`]; a test world shortens
+    /// it).
+    pub gone_after: Micros,
     /// `<version> <place hash hex>` appended after each tick that changed the world, the tree sealed for it (R5b's
     /// relay test checks a client's copy against it).
     pub roots: Option<File>,
@@ -1047,6 +1073,7 @@ impl Config {
             restoring: None,
             views: false,
             audit: 64,
+            gone_after: crate::away::GONE_AFTER,
             roots: None,
             measures: true,
             health: None,
@@ -1525,6 +1552,11 @@ struct Clock {
     /// Loose things' ends (F10b, #3476), and the ends of owner's links the tick's acts ended.
     loose: Ends,
     unlinked: Vec<Id>,
+    /// #5378: whose clients are away, and the gateway's words of it taken at the next tick.
+    away: crate::away::Away,
+    presence: Vec<Input>,
+    /// Recorded presence words a replay set for a tick.
+    scheduled_inputs: BTreeMap<i64, Vec<Input>>,
 }
 
 /// The edit checker's queue (S10): each job goes with the tick whose bodies it is checked against, the newest tick
@@ -3341,6 +3373,10 @@ impl Clock {
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.parts.push(c.part);
+                    // E209: an undo or redo changes what fills an assembly as an edit does.
+                    if let Some(e) = self.engine.as_mut() {
+                        e.edited();
+                    }
                     if weather {
                         self.weather_back(now);
                     }
@@ -3489,6 +3525,10 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.parts.push(c.part);
+                    // E209: the assemblies' facts, written again at the next tick where the edit changed them.
+                    if let Some(e) = self.engine.as_mut() {
+                        e.edited();
+                    }
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }
@@ -6157,6 +6197,10 @@ impl Clock {
                 self.arrival(&bytes, reply, Stamps::default(), now);
             }
         }
+        if let Some(words) = self.scheduled_inputs.remove(&n) {
+            self.presence.extend(words);
+        }
+        self.take_presence(now);
         at[2] = mark();
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it.
@@ -6449,7 +6493,47 @@ impl Clock {
             && self.forming.is_empty()
             && self.engine_acts.is_empty()
             && self.inputs.is_empty()
+            && self.presence.is_empty()
+            && self.scheduled_inputs.is_empty()
+            // #5378: a Soul away is freed on time, never after a sleep that forgot it (at most two minutes awake).
+            && self.away.next_due().is_none()
             && self.bodies.as_ref().is_none_or(Bodies::still)
+    }
+
+    /// #5378 (T8 of #5269): the gateway's words of whose clients are connected since the last tick, each recorded as
+    /// an input and taken ([`crate::away::Away::apply`]); then each Soul whose client has been away
+    /// [`crate::away::GONE_AFTER`] leaves its activities ([`Engine::gone`], a membership change only, all on one copy
+    /// of the tree); one holding a part alone is asked again when its crew changes ([`Engine::kept_changed`]), one
+    /// refused for a passing reason (a part on its way up) shortly ([`crate::away::AGAIN`]).
+    fn take_presence(&mut self, now: Micros) {
+        let mut told = false;
+        for i in std::mem::take(&mut self.presence) {
+            let embodied: Vec<Id> = self
+                .life
+                .as_ref()
+                .map(|l| l.life.embodied().map(|(soul, _)| soul).collect())
+                .unwrap_or_default();
+            let i = self.away.resolve(i, embodied);
+            self.away.apply(&i, now);
+            self.inputs.push(i);
+            told = true;
+        }
+        let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {
+            return;
+        };
+        let away = &self.away;
+        if told {
+            e.kept_retain(|soul| away.since(soul));
+        }
+        // Due now, and those holding a part alone whose crew changed since (still away since then).
+        let mut gone = self.away.gone(now);
+        gone.extend(e.kept_changed());
+        if gone.is_empty() {
+            return;
+        }
+        for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
+            self.away.again(soul, now);
+        }
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the
@@ -6461,6 +6545,7 @@ impl Clock {
             self.engine.as_ref().and_then(Engine::next_due),
             self.loose.next_due(),
             self.forms.next_due(),
+            self.away.next_due(),
         ]
         .into_iter()
         .flatten()
@@ -6476,7 +6561,7 @@ impl Clock {
         if !c.due() || at.record < self.records {
             return;
         }
-        let carry = Carry::of(
+        let mut carry = Carry::of(
             &self.sequences,
             self.next_intent,
             self.bodies.as_ref().map(Bodies::placed).unwrap_or_default(),
@@ -6488,6 +6573,7 @@ impl Clock {
                 .map(|b| b.wind.carried())
                 .unwrap_or_default(),
         );
+        carry.away = Some(self.away.to_value());
         let version = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -6877,6 +6963,9 @@ pub fn start<S: Storage + 'static>(
     // S6: when the wind-down began counting the bodies no record names, if a checkpoint carries it, and when each body
     // born in the log after the checkpoint was born (counted from then, not from the first start).
     let mut carried_since: Option<i64> = None;
+    // #5378: whose clients were away as the checkpoint carried it, and the log's presence words after it.
+    let mut carried_away: Option<Value> = None;
+    let mut presence_log: Vec<(u64, Input)> = Vec::new();
     let mut births: BTreeMap<Id, Micros> = BTreeMap::new();
     // A compacted log (#3837) holds no records before its cut: only a checkpoint at or after it can start the world.
     let held_from = found.first;
@@ -6922,6 +7011,7 @@ pub fn start<S: Storage + 'static>(
                     wind_records = carried_effects(world.header(), c.wind)?;
                 }
                 carried_since = c.wind_since;
+                carried_away = c.away;
             }
             restart.checkpoint = Some(r.root.record);
             blobs = r.blobs;
@@ -6932,8 +7022,17 @@ pub fn start<S: Storage + 'static>(
     restart.read = records.len() as u64;
     let first = found.first + (found.records.len() - records.len()) as u64;
     for (n, record) in (first..).zip(records) {
-        // The recorder's input records are what the world was handed, not what it did (K12): passed by.
+        // The recorder's input records are what the world was handed, not what it did (K12): passed by, but for the
+        // presence words (#5378), which rebuild whose clients are away below.
         if recorder::is_input(record) {
+            if let Ok((tick, inputs)) = recorder::read(record) {
+                presence_log.extend(
+                    inputs
+                        .into_iter()
+                        .filter(|i| matches!(i, Input::Presence { .. }))
+                        .map(|i| (tick, i)),
+                );
+            }
             continue;
         }
         // A record its reader refuses stops the restart, named with its place; the log is kept as written (#3765).
@@ -7086,6 +7185,20 @@ pub fn start<S: Storage + 'static>(
     // World time starts as real time, µs from the Unix epoch (rate one); tick n starts at n ticks from it. The logged
     // mappings follow, and the configured rate's (E7b).
     let (line, mapping, publish) = timeline(&world, cfg.rate, real0, tick_us)?;
+    // #5378: whose clients are away, rebuilt as the checkpoint carried it and each presence word logged after it, at
+    // its tick: a restart frees each Soul on the same time as the run before it would have.
+    let mut away_state = crate::away::Away::after(cfg.gone_after);
+    if let Some(a) = &carried_away
+        && away_state.carried(a).is_none()
+    {
+        eprintln!("worldd: the checkpoint's away state does not read; nobody's presence is known");
+    }
+    for (tick, i) in &presence_log {
+        let at = line
+            .tick_start(i64::try_from(*tick).unwrap_or(i64::MAX))
+            .map_err(time)?;
+        away_state.apply(i, at);
+    }
     if cfg.rate.is_some() {
         eprintln!(
             "worldd: clock world {} real {} rate {}/{}",
@@ -7132,6 +7245,7 @@ pub fn start<S: Storage + 'static>(
                     .collect::<Vec<_>>(),
             );
             carry.wind_since = Some(wind_since);
+            carry.away = Some(away_state.to_value());
             let version = Version {
                 lineage: cfg.lineage,
                 zone,
@@ -7495,6 +7609,9 @@ pub fn start<S: Storage + 'static>(
         states: BTreeMap::new(),
         loose,
         unlinked: Vec::new(),
+        away: away_state,
+        presence: Vec::new(),
+        scheduled_inputs: BTreeMap::new(),
     };
     let lockstep = cfg.lockstep;
     let thread_beat = Arc::clone(&beat);
@@ -7651,6 +7768,13 @@ pub fn start<S: Storage + 'static>(
                         if r.send(states_frame(&all)).is_ok() {
                             c.states_to.push(r);
                         }
+                    }
+                    Event::Presence(conn, rows, whole) => {
+                        c.presence.extend(c.away.told(conn, rows, whole));
+                    }
+                    Event::PresenceEnded(conn) => c.presence.extend(c.away.ended(conn)),
+                    Event::InputAt { tick, input } => {
+                        c.scheduled_inputs.entry(tick).or_default().push(input)
                     }
                     Event::Stall(d) => thread::sleep(d),
                     Event::RunTo { done, .. } => return Some(done),
@@ -8398,9 +8522,14 @@ pub fn serve(world: Door, mut stream: UnixStream) {
             }
         });
     }
+    // #5378: a connection that told presence takes it with it when it ends.
+    let told = AtomicBool::new(false);
     let end = || {
         ended.store(true, SeqCst);
         handover.ended(n);
+        if told.load(SeqCst) {
+            let _ = world.events.send(Event::PresenceEnded(n));
+        }
     };
     loop {
         let mut len = [0u8; 4];
@@ -8435,6 +8564,14 @@ pub fn serve(world: Door, mut stream: UnixStream) {
                 }
             });
             if world.events.send(Event::States(words)).is_err() {
+                return end();
+            }
+            continue;
+        }
+        // #5378: the gateway's word of whose clients are connected; it answers nothing.
+        if let Some((rows, whole)) = crate::away::read_frame(&bytes) {
+            told.store(true, SeqCst);
+            if world.events.send(Event::Presence(n, rows, whole)).is_err() {
                 return end();
             }
             continue;
@@ -10800,6 +10937,7 @@ mod standing_order_carry_tests {
             orders: Vec::new(),
             wind: Vec::new(),
             wind_since: Some(7),
+            away: Some(crate::away::Away::default().to_value()),
         };
         let bytes = carry.to_bytes();
         assert_eq!(
@@ -10829,9 +10967,9 @@ mod standing_order_carry_tests {
             r.push(more);
         };
         let later_key = with(&|m| {
-            m.insert(8, Value::Uint(1));
+            m.insert(9, Value::Uint(1));
         });
-        assert!(refused(later_key, "a later build's key").contains("key 8"));
+        assert!(refused(later_key, "a later build's key").contains("key 9"));
         refused(
             with(&|m| {
                 m.insert(2, Value::Bytes(vec![1]));

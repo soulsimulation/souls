@@ -18,6 +18,8 @@ export const MEMBER_EVENTS = Object.freeze({
   'souls:activity-joined': 'joined', 'souls:activity-started': 'started', 'souls:activity-left': 'left',
   'souls:activity-ended': 'ended', 'souls:activity-expired': 'expired', 'souls:carry-set-down': 'set-down',
   'souls:activity-ready': 'ready',
+  // #5378: a member whose client was away two minutes, taken out by the world (field 3 its Soul).
+  'souls:member-gone': 'gone',
 });
 const ID = /^[0-9a-f]{32}-\d+$/;
 const local = (v) => String(v).replace(/^[^:]*:/, '');
@@ -53,13 +55,14 @@ export function memberNotes(entry, mine) {
   for (const ev of entry.events ?? []) {
     let what = MEMBER_EVENTS[ev.name];
     if (!what) continue;
-    const f = ev.fields ?? {}, activity = ID.test(String(f[1] ?? '')) ? f[1] : entry.node, who = entry.actor ?? null;
+    const f = ev.fields ?? {}, activity = ID.test(String(f[1] ?? '')) ? f[1] : entry.node;
+    const who = what === 'gone' ? (f[3] ?? null) : (entry.actor ?? null);
     if (what === 'joined' && mine.includes(who)) continue;
     if (what === 'left' && entry.removed?.includes(activity)) what = 'ended';
     const why = what === 'set-down' ? f[3] : what === 'ended' ? f[2] : undefined;
     out.push({
       kind: 'activity', what, activity,
-      ...(who && (what === 'joined' || what === 'left') ? { who } : {}),
+      ...(who && (what === 'joined' || what === 'left' || what === 'gone') ? { who } : {}),
       ...(typeof why === 'string' ? { why: local(why) } : {}),
       ...((what === 'set-down' || what === 'ready') && ID.test(String(f[2] ?? '')) ? { load: f[2] } : {}),
       // #5412: the step the crew is ready for (`carry:lift`, `part:take`, `part:unseat`)
@@ -117,6 +120,7 @@ function noteOf(e, { word, id, from, who, still, others }) {
       ? `you accepted ${from}'s ${word}, but it never started before it ran out: it is over, nothing to leave`
       : `${from}'s ${word} offer ran out before you answered: it is gone, so accept would be refused; ask ${from} yourself if you still want to` };
   }
+  if (e.what === 'gone' && who) return { note: `${who} was taken out of the ${word}: their client was away two minutes` };
   if (e.what === 'left' && who && who !== 'you') {
     if (!still) return { note: `${who} left the ${word}` };
     return { note: `${who} left the ${word}; ${others.length ? `you are still in it with ${others.join(', ')}` : 'you are the only one left in it'}${holds(word)}: ${leaveOf(word, id)}` };

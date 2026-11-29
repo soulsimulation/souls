@@ -126,7 +126,7 @@ test('move: the directory and the origin go on the release once, after the world
   writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
   const bundled = run(['bundle', out, sha, '0.135.1', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
-  for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
+  for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
   const unitsDir = join(here, '../units');
   const read = (f) => readFileSync(f, 'utf8');
 
@@ -145,6 +145,13 @@ test('move: the directory and the origin go on the release once, after the world
     writeFileSync(join(units, 'souls-directory.service'), '# the previous unit\n');
     writeFileSync(join(units, 'souls-origin.service'), readFileSync(join(unitsDir, 'souls-origin.service')));
     writeFileSync(join(etc, 'directory.args'), 'DIRECTORYD_ARGS=--listen 127.0.0.1:7999 --store /nowhere\n');
+    // WATCH: the operator installed the watcher's look (its env file), a hand-made copy and unit before releases moved it
+    if (extra.WATCH) {
+      writeFileSync(join(etc, 'watch.env'), 'WATCH_TOKEN=test\n');
+      mkdirSync(join(lib, 'watch'));
+      writeFileSync(join(lib, 'watch/look.mjs'), '// the previous look\n');
+      writeFileSync(join(units, 'souls-watch-look.service'), '# the previous look unit\n');
+    }
     // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
     exe(join(shim, 'systemctl'), [
       'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled; exit 0 ;; esac',
@@ -155,6 +162,7 @@ test('move: the directory and the origin go on the release once, after the world
       'echo "curl $url" >> "$LOG"',
       'case $url in',
       '  */v1/account/session) if [ -n "$BAD_DIRECTORY" ] && grep -q release "$RELEASE_LIB/directoryd"; then printf 500; else printf 401; fi ;;',
+      '  */ops/watch) if [ -n "$BAD_WATCH" ] && [ -f "$RELEASE_LIB/watch/watch/look.mjs" ]; then printf 000; else printf 401; fi ;;',
       '  *) if [ -n "$BAD_ORIGIN" ] && ! grep -q previous "$RELEASE_LIB/origin/origin.mjs"; then printf 503; else printf 200; fi ;;',
       'esac',
     ].join('\n'));
@@ -182,6 +190,7 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(moved.stdout, /souls-directory\.service answers 401/);
   assert.match(moved.stdout, /souls-origin\.service answers 200/);
   assert.match(moved.stdout, /the directory and the origin$/m);
+  assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
   // R13: the move gave the directory the mailbox key before it restarted it, and checked the gateways (none here)
   assert.match(read(join(ok.env.RELEASE_ETC, 'directory.args')), / --mailbox-key \S+mailbox\.key\n$/);
   assert.match(moved.stdout, /mailbox: add --mailbox-key [\s\S]*mailbox: no gateway here to check/);
@@ -226,6 +235,35 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(existsSync(join(badOrigin.rel, 'moved/origin')), false);
   // the origin's unit was already the release's: only the directory's change reloaded systemd
   assert.equal(badOrigin.lines().filter((l) => l === 'systemctl daemon-reload').length, 1);
+
+  // M10: where the operator installed the watcher's look (its env file), each release refreshes its copy and unit, and
+  // puts them back when it does not answer.
+  const wanted = (lines) => lines.filter((l) => /watch/.test(l));
+  const m = machine('watch', { WATCH: '1' });
+  const watched = run(['move', sha], m.env);
+  assert.equal(watched.status, 0, watched.stdout + watched.stderr);
+  assert.deepEqual(wanted(m.lines()), ['systemctl restart souls-watch-look.service', 'curl http://127.0.0.1:8091/ops/watch']);
+  assert.match(watched.stdout, /souls-watch-look\.service answers 401/);
+  assert.equal(read(join(m.lib, 'watch/watch/look.mjs')), read(join(here, '../watch/look.mjs')));
+  assert.equal(read(join(m.lib, 'watch/health/read.mjs')), read(join(here, '../health/read.mjs')));
+  assert.equal(existsSync(join(m.lib, 'watch/look.mjs')), false, 'the hand-made copy is replaced, not kept beside');
+  assert.equal(read(join(m.units, 'souls-watch-look.service')), read(join(here, '../units/souls-watch-look.service')));
+  assert.match(read(join(m.units, 'souls-watch-look.service')), /ExecStart=\/usr\/bin\/node \/usr\/local\/lib\/souls\/watch\/watch\/look\.mjs /);
+  // the installed copy loads where it is: its imports stay inside $LIB/watch
+  const loads = spawnSync(process.execPath, ['--input-type=module', '-e', `const l = await import(${JSON.stringify(join(m.lib, 'watch/watch/look.mjs'))}); console.log(l.PATH)`], { encoding: 'utf8' });
+  assert.equal(loads.stdout.trim(), '/ops/watch', loads.stderr);
+  // once per release
+  const seen = m.lines().length;
+  assert.equal(run(['move', sha], m.env).status, 0);
+  assert.deepEqual(wanted(m.lines().slice(seen)), []);
+
+  // A look that does not answer: the previous copy and unit go back, and the release stops
+  const badWatch = machine('bad-watch', { WATCH: '1', BAD_WATCH: '1' });
+  const refusedWatch = run(['move', sha], badWatch.env);
+  assert.equal(refusedWatch.status, 3, refusedWatch.stdout + refusedWatch.stderr);
+  assert.match(refusedWatch.stdout, /refused: release\.watch-unhealthy: souls-watch-look\.service answered 000, not 401, .*answers 401/);
+  assert.equal(read(join(badWatch.lib, 'watch/look.mjs')), '// the previous look\n');
+  assert.equal(read(join(badWatch.units, 'souls-watch-look.service')), '# the previous look unit\n');
 });
 
 test('a move gives each world the page\'s body catalogue before its deploy, and the binding the page\'s catalogue folder', () => {

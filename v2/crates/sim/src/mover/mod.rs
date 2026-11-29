@@ -145,10 +145,18 @@ impl RebindTriangle {
     }
 }
 
-/// The walkable pieces of one node, in its frame, ready to walk on.
+/// The walkable pieces of one node, in its frame, ready to walk on. Cheap to clone: the cut is shared (M15, #5514), so
+/// the clock's, the planner's and the build check's towns hold one copy of each node's ground; a town that cuts a node
+/// again ([`Surface::replace`]) copies that node's cut first and never writes through a shared one.
 #[derive(Clone)]
 pub struct Surface {
     pub node: Id,
+    cut: Arc<Cut>,
+}
+
+/// A surface's pieces as cut, with what the mover finds in them.
+#[derive(Clone)]
+struct Cut {
     pieces: Vec<Piece>,
     /// Per piece, per triangle: its vertices counter-clockwise (µm, x and z), and the triangle across each edge `k`
     /// (vertex `k` to `k + 1`), or `NONE`.
@@ -233,10 +241,12 @@ impl Surface {
         }
         Surface {
             node,
-            pieces,
-            tris,
-            cells,
-            terrain: None,
+            cut: Arc::new(Cut {
+                pieces,
+                tris,
+                cells,
+                terrain: None,
+            }),
         }
     }
 
@@ -271,37 +281,38 @@ impl Surface {
     /// follow the last, each with whether each of its triangles lies on the terrain (`on`, when the surface has one).
     /// Returns the first new piece's number.
     pub fn replace(&mut self, drop: &[u32], add: Vec<Piece>, on: Vec<Vec<bool>>) -> u32 {
+        let c = Arc::make_mut(&mut self.cut);
         for &q in drop {
-            let Some(pc) = self.pieces.get_mut(q as usize) else {
+            let Some(pc) = c.pieces.get_mut(q as usize) else {
                 continue;
             };
             pc.outline.clear();
             pc.vertices.clear();
             pc.triangles.clear();
-            self.tris[q as usize].clear();
-            if let Some((_, flags)) = &mut self.terrain
+            c.tris[q as usize].clear();
+            if let Some((_, flags)) = &mut c.terrain
                 && let Some(f) = flags.get_mut(q as usize)
             {
                 f.clear();
             }
         }
         if !drop.is_empty() {
-            for list in self.cells.values_mut() {
+            for list in c.cells.values_mut() {
                 list.retain(|q| !drop.contains(q));
             }
         }
-        let first = self.pieces.len() as u32;
+        let first = c.pieces.len() as u32;
         for (k, pc) in add.iter().enumerate() {
-            let t = tris_of(pc, first + k as u32, &mut self.cells);
-            self.tris.push(t);
+            let t = tris_of(pc, first + k as u32, &mut c.cells);
+            c.tris.push(t);
         }
-        if let Some((_, flags)) = &mut self.terrain {
+        if let Some((_, flags)) = &mut c.terrain {
             let mut on = on.into_iter();
             for pc in &add {
                 flags.push(on.next().unwrap_or_else(|| vec![false; pc.triangles.len()]));
             }
         }
-        self.pieces.extend(add);
+        c.pieces.extend(add);
         first
     }
 
@@ -314,17 +325,28 @@ impl Surface {
 
     /// Uses the authoritative immutable terrain without cloning its tile storage.
     pub fn on_terrain_shared(mut self, t: Arc<Terrain>, on: Vec<Vec<bool>>) -> Surface {
-        self.terrain = Some((t, on));
+        Arc::make_mut(&mut self.cut).terrain = Some((t, on));
         self
     }
 
     pub fn pieces(&self) -> &[Piece] {
-        &self.pieces
+        &self.cut.pieces
+    }
+
+    /// Whether `other` holds this very cut, not a copy (M15's tests).
+    #[cfg(test)]
+    pub(crate) fn same_cut(&self, other: &Surface) -> bool {
+        Arc::ptr_eq(&self.cut, &other.cut)
     }
 
     /// Whether `p` (µm, x and z) lies in triangle `t` of piece `q`, its edges included.
     pub fn inside(&self, q: u32, t: u32, p: [i64; 2]) -> bool {
-        let Some((v, ..)) = self.tris.get(q as usize).and_then(|l| l.get(t as usize)) else {
+        let Some((v, ..)) = self
+            .cut
+            .tris
+            .get(q as usize)
+            .and_then(|l| l.get(t as usize))
+        else {
             return false;
         };
         let p = [i128::from(p[0]), i128::from(p[1])];
@@ -336,11 +358,11 @@ impl Surface {
     /// test), without reading every triangle of the surface.
     pub fn holds(&self, p: [i64; 2]) -> bool {
         let p = [i128::from(p[0]), i128::from(p[1])];
-        let Some(qs) = self.cells.get(&(cell(p[0]), cell(p[1]))) else {
+        let Some(qs) = self.cut.cells.get(&(cell(p[0]), cell(p[1]))) else {
             return false;
         };
         qs.iter().any(|&q| {
-            self.tris[q as usize].iter().any(|(v, ..)| {
+            self.cut.tris[q as usize].iter().any(|(v, ..)| {
                 orient(v[0], v[1], v[2]) != 0
                     && (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
             })
@@ -349,9 +371,9 @@ impl Surface {
 
     /// The piece and triangle holding `p`, other than piece `not`.
     fn locate(&self, p: [i128; 2], not: u32) -> Option<(u32, u32)> {
-        let qs = self.cells.get(&(cell(p[0]), cell(p[1])))?;
+        let qs = self.cut.cells.get(&(cell(p[0]), cell(p[1])))?;
         qs.iter().filter(|&&q| q != not).find_map(|&q| {
-            self.tris[q as usize]
+            self.cut.tris[q as usize]
                 .iter()
                 .position(|(v, ..)| (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0))
                 .map(|t| (q, t as u32))
@@ -361,9 +383,9 @@ impl Surface {
     /// The piece and triangle, other than piece `not`, that a walk from `p` toward `to` enters: it holds `p`, and on
     /// every edge `p` lies on, `to` is on its side. At a corner several squares hold `p`; only this one is ahead.
     fn enter(&self, p: [i128; 2], to: [i128; 2], not: u32) -> Option<(u32, u32)> {
-        let qs = self.cells.get(&(cell(p[0]), cell(p[1])))?;
+        let qs = self.cut.cells.get(&(cell(p[0]), cell(p[1])))?;
         qs.iter().filter(|&&q| q != not).find_map(|&q| {
-            self.tris[q as usize]
+            self.cut.tris[q as usize]
                 .iter()
                 .position(|(v, ..)| {
                     (0..3).all(|k| {
@@ -378,11 +400,11 @@ impl Surface {
 
     /// The surface's height at `p` in triangle `t` of piece `q`, µm.
     fn height(&self, q: u32, t: u32, p: [i128; 2]) -> i64 {
-        let (v, idx, _) = &self.tris[q as usize][t as usize];
+        let (v, idx, _) = &self.cut.tris[q as usize][t as usize];
         let heights = std::array::from_fn(|k| {
-            i128::from(self.pieces[q as usize].vertices[idx[k] as usize][1]) * 1000
+            i128::from(self.cut.pieces[q as usize].vertices[idx[k] as usize][1]) * 1000
         });
-        let terrain = self.terrain.as_ref().and_then(|(ground, on)| {
+        let terrain = self.cut.terrain.as_ref().and_then(|(ground, on)| {
             on.get(q as usize)
                 .and_then(|l| l.get(t as usize))
                 .copied()
@@ -395,7 +417,12 @@ impl Surface {
     /// Captures a fixed triangle off-clock, retaining only its authoritative terrain handle.
     pub fn rebind_triangle(&self, q: u32, t: u32, piece_offset: u32) -> R<RebindTriangle> {
         crate::commit::off_clock();
-        let Some((v, idx, _)) = self.tris.get(q as usize).and_then(|l| l.get(t as usize)) else {
+        let Some((v, idx, _)) = self
+            .cut
+            .tris
+            .get(q as usize)
+            .and_then(|l| l.get(t as usize))
+        else {
             return refuse("edit.body-stale", "prepared triangle missing");
         };
         if orient(v[0], v[1], v[2]) <= 0 {
@@ -411,9 +438,9 @@ impl Surface {
             node: self.node,
             vertices: *v,
             heights: std::array::from_fn(|k| {
-                i128::from(self.pieces[q as usize].vertices[idx[k] as usize][1]) * 1000
+                i128::from(self.cut.pieces[q as usize].vertices[idx[k] as usize][1]) * 1000
             }),
-            terrain: self.terrain.as_ref().and_then(|(ground, on)| {
+            terrain: self.cut.terrain.as_ref().and_then(|(ground, on)| {
                 on.get(q as usize)
                     .and_then(|l| l.get(t as usize))
                     .copied()
@@ -465,7 +492,7 @@ impl Surface {
             if steps > WALK {
                 return legal;
             }
-            let (v, _, adj) = &self.tris[q as usize][t as usize];
+            let (v, _, adj) = &self.cut.tris[q as usize][t as usize];
             let out: Vec<usize> = (0..3)
                 .filter(|&k| orient(v[k], v[(k + 1) % 3], target) < 0)
                 .collect();
@@ -493,7 +520,7 @@ impl Surface {
             let (a, b) = (v[k], v[(k + 1) % 3]);
             if adj[k] < SEAM {
                 let n = adj[k];
-                entry = (0..3).find(|&e| self.tris[q as usize][n as usize].2[e] == t);
+                entry = (0..3).find(|&e| self.cut.tris[q as usize][n as usize].2[e] == t);
                 t = n;
                 continue;
             }

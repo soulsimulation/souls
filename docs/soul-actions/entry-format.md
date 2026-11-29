@@ -190,9 +190,11 @@ is held (a frame taken standing) is lifted 0.15 m, not carried by its grips at 1
 its front and its back at its edge on the line they stand on (a rack frame's posts, a timber bent's), its hands 0.9 m
 and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 1200, 0]` mm in its own frame, 1.05 m and
 1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
-`hold_crew` 2), each holder holds its own post from the frame's outer side (away from its bay's other upright, else its
-back), both hands on the post's outward face: `[±571.5, 1050, ±38]` and `[±571.5, 1350, ±38]` mm; the world walks each
-round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried with its end grips 1.05 m above its carriers' feet, where a standing body holds a load (E210): its middle that much less how far those grips are above it as it is held (a generator or a pallet, gripped at its skid, 1.54 m and 1.525 m; a beam, a sheet, a 2x4 or a frame laid flat 1.05 m), never with its lowest side under 50 mm; a load whose top would then be above 2.1 m (a stair flight, gripped at its foot) is carried with its middle at 1.05 m. A part taken where its origin is (a beam taken by `part take`, its origin its
+`hold_crew` 2), each holder holds its own end of the part, in its own plane, as it is held when carried standing (End
+goal E209, [#5460](https://github.com/soulsimulation/souls/issues/5460)): both hands on that end's outer edge,
+`[±609.5, 1050, 0]` and `[±609.5, 1350, 0]` mm for the rack frame; the world walks each round that end to stand 0.35 m
+beyond it, in the part's plane, facing it. So a frame two bays share is held from beside its ends, and no holder
+stands where a part joining its faces goes. A load is carried with its end grips 1.05 m above its carriers' feet, where a standing body holds a load (E210): its middle that much less how far those grips are above it as it is held (a generator or a pallet, gripped at its skid, 1.54 m and 1.525 m; a beam, a sheet, a 2x4 or a frame laid flat 1.05 m), never with its lowest side under 50 mm; a load whose top would then be above 2.1 m (a stair flight, gripped at its foot) is carried with its middle at 1.05 m. A part taken where its origin is (a beam taken by `part take`, its origin its
 underside) is carried that much higher, as before. An end carrier stands 0.35 m beyond its end grip
 for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
@@ -231,6 +233,27 @@ standing reach above its feet. No carrier is exempt, at any step:
   line, so nobody can stand on it within reach of an end grip). Its two end carriers stand, 0.57 m from their holds
   when it is seated; its side carriers walk in beside it, those on the bay's side into the open bay. A side carrier's
   place is 0.45 m off the load's side, so it still stands on ground when the part is seated beside it.
+- **A long part fed over what it rests on** (`part:put`, a part that rests on others: a joist on two beams). Once a
+  bay's frames and beams stand, a joist cannot be set in from between its carriers: they would stand either side of
+  the bay, and nothing takes it there but through a frame or a beam. So when the straight set-in is not admitted, the
+  same put feeds it. The crew stands in line beside the bay, the part pointing at its slot, its near end outside what
+  it will rest on. The world raises it straight up to the slot's height, then slides it level to the slot, over the
+  top of the near beam and onto both. Both legs are checked against everything fixed on the ground at the part's own
+  height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
+  carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
+  (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
+  then on and another carrier holds it to the end (`part.feed-unborne`, `part.feed-unheld`). Once it lets go, the
+  world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
+  that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
+  is no time). A part held across its
+  slot's line is not swung in (`part.feed-turned`), and a feed slides at most the part's length and 1 m. A put that
+  can be neither set in nor fed keeps the straight set-in's name; its detail starts with where it would work, then why
+  not from here: `it would be fed with the crew's node at x=<mm> z=<mm> mm, its crew's front|back toward its slot`.
+  A fed set-in that is stopped goes back the way it came; the carrier who let go steps back onto the line as the
+  part comes back, and takes its hold again once it reaches it from where it stands (one who walked off does not, and the carry breaks off where the part comes back).
+  The feed is not limited to joists: any part that rests on others (a sheet, a beam) is fed the same way wherever
+  both legs are clear and the support rule holds, from up to its length and 1 m off in any direction. A part that
+  needs someone on the far side to receive it is refused by the same rules (nobody behind it holds it to the end).
 - Not checked yet: where the part is before a take. It still goes to its carriers' middle in one change of parent.
 
 While it is carried (0.135 C7), with or without a destination named, every step is checked: a step that would take the
@@ -457,6 +480,11 @@ with a body on it, in a standing place it gives or on a floor it holds, is not t
 [#5415](https://github.com/soulsimulation/souls/issues/5415#issuecomment-7249327304)). An assembly is one thing made from
 a plan, a kind whose slots are its places. Three keys say how its parts join; the support rule reads all three (E201,
 above), from the world's entries by name. What an empty place waits on (`F_WAITS`) is judged with its plan's joins.
+A put into a place, and a creator's place into one, makes every joint the plan lists between that place and a filled
+one, whichever of the two lists it (E209), so the finished assembly is joined the same whatever order it is filled in;
+joins named by hand (`--joins`) stay as named. The world writes an assembly's facts, `F_WAITS` and the filled places
+whose standing parts are braced now (`F_BRACED`, field 150), in the same part as each change to what fills it, right
+after a creator's edit that places it or changes what fills it, and at its start.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on

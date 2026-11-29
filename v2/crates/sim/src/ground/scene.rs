@@ -226,10 +226,13 @@ fn seams_of(tree: &Tree, floor: Handle) -> Vec<(i64, [Xz; 2])> {
 /// byte as exported): square tiles of `side` µm, each with (n + 1)² heights at side / n spacing, sampled bilinearly,
 /// and n² cells, each with a class byte (today's media codes, which the engine does not name). Read on demand, so a
 /// [`Scene`] that has no use for the heights does not copy them. A point off every tile has no terrain (`None`).
+///
+/// Cheap to clone (M15, #5514): its tiles are shared, never copied, so the towns of a world and their surfaces hold one
+/// terrain.
 #[derive(Clone, Default)]
 pub struct Terrain {
     pub side: i64,
-    tiles: std::collections::HashMap<(i64, i64), Tile>,
+    tiles: std::collections::HashMap<(i64, i64), std::sync::Arc<Tile>>,
 }
 
 #[derive(Clone)]
@@ -346,7 +349,7 @@ impl Terrain {
                 heights,
                 classes: c.clone(),
             };
-            tiles.insert(k, tile);
+            tiles.insert(k, std::sync::Arc::new(tile));
         }
         Ok(Some(Terrain { side, tiles }))
     }
@@ -361,7 +364,7 @@ impl Terrain {
         if !self.tiles.contains_key(&(tx, tz)) && z.rem_euclid(self.side) == 0 {
             tz -= 1;
         }
-        let tile = self.tiles.get(&(tx, tz))?;
+        let tile: &Tile = self.tiles.get(&(tx, tz))?;
         let cell = self.side / tile.n as i64;
         let (fx, fz) = (x - tx * self.side, z - tz * self.side);
         let last = tile.n as i64 - 1;

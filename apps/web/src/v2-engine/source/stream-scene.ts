@@ -172,6 +172,8 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     if (!def) { def = solidsDef(n.kind, n.solids); plain.add(`${plainKind(n.kind)}: ${def ? 'its solids as boxes' : 'not drawn (no def, no solids)'}`); }
     if (!def) continue;
     defs.set(def.ref, def);
+    // a world's own def is kept as stored (import-eden's ground.defs): the defs it extends come with it, for resolvedDef
+    for (let d: StoredDef | undefined = def, i = 0; d?.extends && i < 9; i++) { d = own.get(d.extends) ?? lib.get(d.extends); if (d) defs.set(d.ref, d); }
     const e: Entity = { id: o, def: def.ref, in: { parent: 'world' }, by: 'v2', born: 0, v: 1 };
     const shape = shapeOf(def, n);
     if (shape) e.shape = shape;
