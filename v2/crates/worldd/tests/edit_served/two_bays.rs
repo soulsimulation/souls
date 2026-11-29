@@ -966,17 +966,23 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         .iter()
         .position(|(n, _)| *n == decks[0])
         .expect("on the first sheet");
-    // Up the stair: before the first sheet, its rows climb off the open ground on something of the row's.
-    let climbed: BTreeSet<Id> = on[..first]
-        .iter()
-        .filter(|(n, p)| *n != g && p.y > 0)
-        .map(|(n, _)| *n)
-        .collect();
+    // Up the stair: before the first sheet, its rows rise off the ground within the flight's run (its place's x less
+    // its 2.5 m length, to its place's x), on its line.
+    let (sx, sz) = (k.plan.x("stair"), k.plan.z("stair"));
+    let climb: Vec<&(Id, Vec3)> = on[..first].iter().filter(|(_, p)| p.y > 0).collect();
+    let on_flight = climb.iter().all(|(n, p)| {
+        let (dx, dz) = (
+            p.x / 1000 - testworld::SITE_X,
+            p.z / 1000 - testworld::YARD_Z,
+        );
+        *n == g && (sx - 2_500..=sx + 1_250).contains(&dx) && (dz - sz).abs() <= 450
+    });
     println!(
-        "Soul 6 up onto the deck by {:?}; the flight is {}",
-        climbed.iter().map(|n| show(*n)).collect::<Vec<_>>(),
-        show(k.nodes["stair"])
+        "Soul 6 up the stair: {} rows off the ground, up to {} mm, all on the flight's run: {on_flight}",
+        climb.len(),
+        climb.iter().map(|(_, p)| p.y).max().unwrap_or(0) / 1000
     );
+    assert!(climb.len() > 5 && on_flight, "Soul 6 walks up the stair");
     let nodes_on: BTreeSet<Id> = on[first..].iter().map(|(n, _)| *n).collect();
     println!(
         "Soul 6 across the decks: {} rows on {:?}",
