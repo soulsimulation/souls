@@ -502,17 +502,20 @@ export function clearStart(ctx, crew, goal) {
 export async function goOn(answer, ask) {
   if (!answer || typeof answer !== 'object' || !answer.then) return answer;
   const { then, via, clear, ...first } = answer;
-  if (first.ok !== true) return first;
+  // refused, still going after the command's wait (the asked walk would replace the step), or a keyed command's kept
+  // answer (its second step was sent with the first): the first answer as it is
+  if (first.ok !== true || first.stillRunning || first.repeat) return first;
   const on = await ask(then);
   return on && typeof on === 'object' ? { ...on, cleared: { via, ...(clear ?? {}) } } : on;
 }
 
-/** The point square to the load a `souls:crew-held-up` refusal names first (worldd's `next: carry to <crew> x,z or
- *  x,z`): [x, z] metres, or null. */
+/** The two points square to the load a `souls:crew-held-up` refusal names (worldd's `next: carry to <crew> x,z or
+ *  x,z`), one either side: [[x, z], [x, z]] metres, or null. */
 export function heldUpAside(detail) {
-  // the crew as the world shows it: its name and id (`carry_activity 2 (<id>)`), or its id alone
-  const m = /next: carry to .*? (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) or -?\d/.exec(String(detail ?? ''));
-  return m ? [Number(m[1]), Number(m[2])] : null;
+  // the crew as the client shows it: its name and id (`carry_activity 2 (<id>)`), or its id alone
+  const n = '(-?\\d+(?:\\.\\d+)?)';
+  const m = new RegExp(`next: carry to .*? ${n},${n} or ${n},${n}`).exec(String(detail ?? ''));
+  return m ? [[Number(m[1]), Number(m[2])], [Number(m[3]), Number(m[4])]] : null;
 }
 
 /**
@@ -525,14 +528,20 @@ export function heldUpAside(detail) {
 export async function clearNext(req, answer, plan) {
   if (req?.op !== 'carry' || req.do !== 'to' || req.kind === 'part' || answer?.ok !== false) return null;
   if (answer.code === 'souls:carriers-apart') {
-    const m = /next: (part take \S+ \S+)/.exec(String(answer.detail ?? ''));
-    return m ? `the carry broke off and the load was set down; each carrier back at its grip, take it again: \`${m[1]}\`` : null;
+    // the crew and the part as the client shows them (`<name> (<id>)`, or the id alone): the part is the last id named
+    const ids = String(answer.detail ?? '').split('next: part take ')[1]?.match(/[0-9a-f]{32}-\d+/g) ?? [];
+    const crew = ID.test(String(req.crew ?? '')) ? req.crew : ids.length === 2 ? ids[0] : null, part = ids.at(-1);
+    return crew && part && part !== crew ? `the carry broke off and the load was set down; each carrier back at its grip, take it again: \`part take ${crew} ${part}\`` : null;
   }
   if (answer.code !== 'souls:crew-held-up') return null;
   const ask = { ...req, plan: true };
-  delete ask.via;
+  delete ask.via; delete ask.key;
   const p = await plan(ask).catch(() => null);
-  const via = Array.isArray(p?.via) ? p.via : heldUpAside(answer.detail);
+  // Where the copy shows a side clear; else the world's own point: its first, or, held up again after a step aside,
+  // the one farther from that step (the other side).
+  const two = heldUpAside(answer.detail), was = req.via === undefined ? null : pointOf(req.via);
+  const far = two && was && Math.hypot(two[1][0] - was[0] / M, two[1][1] - was[1] / M) > Math.hypot(two[0][0] - was[0] / M, two[0][1] - was[1] / M);
+  const via = Array.isArray(p?.via) ? p.via : two ? two[far ? 1 : 0] : null;
   if (!via) return null;
   const where = p?.where ?? req.where, slot = p?.slot ?? req.slot, m = (v) => Math.round(v * 1000) / 1000;
   return `the crew still holds its load: step square to it, clear of what held it up, then on: \`carry to ${req.crew} ${where}${slot !== undefined ? ` ${slot}` : ''} --via ${m(via[0])},${m(via[1])}\``;
