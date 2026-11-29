@@ -49,7 +49,7 @@ function player(b: Body, source: Template) {
   const frame = { rulesVersion: 'seat-approach/1', datetime: '2026-06-01T12:00:00.000Z' };
   const takes = Array.from({ length: 10 }, (_, i) => chunkOf([b], B / TICK_US + i * TICKS, frame).take as unknown as Take);
   const p = new TakePeople(takes[0]); p.setTemplates([source]); p.setWaterHistory(takes);
-  const views = (p as unknown as { humans: HumanViews & { views: Map<string, { rig: { holder: THREE.Object3D } }> } }).humans;
+  const views = (p as unknown as { humans: { views: Map<string, { rig: { holder: THREE.Object3D } }>; clear: HumanViews['clear'] } }).humans;
   const V = () => new THREE.Vector3();
   const at = (s: number) => {
     const i = Math.min(9, Math.floor(s + 1e-9)), take = takes[i];

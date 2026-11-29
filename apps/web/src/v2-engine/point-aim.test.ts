@@ -193,7 +193,7 @@ test('P5e D2: the pointing head turns toward the target with the arm, the chest 
 });
 
 test('P5d: the world\'s right hand is the rig\'s right arm: facing +x, a right-hand point raises the +z arm',async()=>{
-  assert.equal(projection({limbs:['souls:hand-right','souls:eyes']}).at(1.2).state.pointAim?.hand,'right','souls:hand-right reaches the page as the right hand');
+  assert.equal((projection({limbs:['souls:hand-right','souls:eyes']}).at(1.2).state.pointAim as {hand?:string}|null)?.hand,'right','souls:hand-right reaches the page as the right hand');
   setHumanGround(()=>0);
   try {for(const name of ['casual','woman'] as const){const source=await template(name);for(const hand of ['right','left'] as const){
     const v=new HumanViews();v.setTemplates([source]);
