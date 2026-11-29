@@ -3539,9 +3539,9 @@ impl Engine {
     /// The part or load crew `activity` was opened on (#5373, #5412): its node's parent, when that is a part or a load.
     fn opened_on(&self, tree: &Tree, activity: Id) -> Option<Id> {
         let p = tree.handle(activity).and_then(|h| tree.node(h))?.parent()?;
-        let kind = tree.handle(p).and_then(|h| tree.node(h))?.kind().as_str();
-        let part = self.asm.as_ref().is_some_and(|s| s.is_part(kind));
-        (part || self.loads.contains_key(plain(kind))).then_some(p)
+        let kind = tree.handle(p).and_then(|h| tree.node(h))?.kind().as_str().to_owned();
+        let part = self.asm.as_ref().is_some_and(|s| s.is_part(&kind));
+        (part || self.loads.contains_key(plain(&kind))).then_some(p)
     }
 
     /// Whether activity `a` on `tree` is a crew: its kind has the slot a load rides in, for a thing (0.135 C4).
