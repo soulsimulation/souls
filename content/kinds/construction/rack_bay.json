@@ -163,7 +163,8 @@
   "ever": true
  },
  "text": {
-  "card": "A rack bay: two frames 2.9 m apart, four beams between, each seated by a crew."
+  "card": "A rack bay: two frames 2.9 m apart, four beams between, each seated by a crew.",
+  "howto_build": "Six build it: two carry each frame from its stand into upright_a or upright_b and keep holding it there, since a frame alone does not stand; two more carry each beam into a beam slot, from the side its slot is on. Beams wait on both frames. With a beam on the left and one on the right the frames stand by themselves and their holders can let go. Six slots filled is a built bay."
  },
  "card": {
   "text": "card"

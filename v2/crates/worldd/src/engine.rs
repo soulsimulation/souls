@@ -3825,12 +3825,14 @@ impl Engine {
                 sides: &beside,
             };
             let holding = lifted.carriers(load.held()?)?;
+            // E210: at the load's own height, its grips where a standing body holds it.
+            let node = Carry::pose_at(f, k, load.carried)?;
             lifted
-                .reach(load.held()?, Carry::pose(f, k)?, xz(middle), axis)
+                .reach(load.held()?, node, xz(middle), axis)
                 .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-            crate::assembly::out_of_reach(&holding, Carry::pose(f, k)?)
+            crate::assembly::out_of_reach(&holding, node)
                 .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-            facing = Some((holding, Carry::pose(f, k)?));
+            facing = Some((holding, node));
         }
         Ok((load, lay, facing))
     }
@@ -4200,7 +4202,7 @@ impl Engine {
             [st.pos.x - a[0], st.pos.z - a[1]],
             &entry,
         );
-        let over = Vec3::new(st.pos.x, st.pos.y + sim::activity::carry::HEIGHT, st.pos.z);
+        let over = Vec3::new(st.pos.x, st.pos.y + entry.carried, st.pos.z);
         if self.room_at(tree, c, ground, part, &flat, body) {
             return Some((entry, over, yaw, "souls:holder-left-flat"));
         }
@@ -4463,7 +4465,7 @@ impl Engine {
         .ok()
         .flatten();
         let floor = sim::ground::scene::Terrain::ground(base.as_ref(), c0[0], c0[1], bay_at.y);
-        let place = Vec3::new(c0[0], floor + sim::activity::carry::HEIGHT, c0[1]);
+        let place = Vec3::new(c0[0], floor + load.carried, c0[1]);
         Ok((
             ground,
             place,

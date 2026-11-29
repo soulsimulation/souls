@@ -820,7 +820,16 @@ const BUILD_NOTE = 'Four Souls build one bay well: two carry, one holds a seated
  */
 export async function nextOf(ask, req, answer) {
   if (!answer || typeof answer !== 'object') return;
-  if (answer.ok !== true || answer.stillRunning) { delete answer.next; const n = await clearNext(req, answer, (r) => ask(r, 15_000)); if (n) answer.next = n; return; }
+  if (answer.ok !== true || answer.stillRunning) { delete answer.next; const n = await clearNext(req, answer, (r) => ask(r, 15_000)); if (n) answer.next = n;
+    // #5377: a take of a part another crew holds can never go through: the one command left is to leave this crew
+    if (req.kind === 'part' && req.do === 'take' && answer.code === 'part.held-by-another') { delete answer.try; delete answer.receipt?.try; answer.next = `another crew holds it, so this crew has nothing to carry: leave it, then look: \`carry leave ${req.crew}\``; }
+    // #5377 (#5528): a put refused because one of this crew's own holders stands where the part goes: the world's next
+    // is the crew's walk to its places at the slot, then the put again
+    const why = String(answer.detail ?? answer.receipt?.answers?.at(-1)?.detail ?? '');
+    if (req.kind === 'part' && req.do === 'put' && (answer.code ?? answer.receipt?.answers?.at(-1)?.reason) === 'site.occupied' && req.slot && / holds .* would stand where it goes/.test(why) && /next: carry to /.test(why)) {
+      delete answer.try; delete answer.receipt?.try; answer.next = `one of this crew stands where it goes: the crew walks to its places at the slot, then seats it: \`carry to ${req.crew} ${req.into} ${req.slot}\``;
+    }
+    return; }
   if (req.do === 'offer' && answer.crew) answer.next = nextStep({ ...req, crew: answer.crew });
   // A walk that ended while the crew holds nothing: the carry broke off on the way, and the load lies where it was.
   if (req.do === 'to' && req.kind !== 'part') {

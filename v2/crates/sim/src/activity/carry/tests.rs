@@ -881,6 +881,69 @@ mod from_entry {
         assert!(loads >= 12, "the library's loads: {loads}");
     }
 
+    /// E210 (#5462, E103 D4): a load is carried with its two end grips 1.05 m above its carriers' feet, its node
+    /// [`HEIGHT`] less how far they are above its middle as it is held. The issue's values within 1 mm: the generator
+    /// rises to 1.54 m; the beam, the 2x4, the sheet and the lying frames stay; the stair flight, whose top would be
+    /// 3.03 m so carried, keeps its middle at 1.05 m. Held the other way round, the same; a part taken lying turned its
+    /// own way (`Load::held_at`) by its grips too, one taken standing [`STAND_LIFT`].
+    #[test]
+    fn e210_a_load_is_carried_with_its_grips_at_1_05_m() {
+        use super::super::{HEIGHT, STAND_LIFT};
+        use replica::pose::{Quat, Vec3};
+        let cases = [
+            ("rack_beam.json", 1_050_000, HEIGHT),
+            ("deck_beam.json", 1_050_000, HEIGHT),
+            ("plywood_sheet.json", 1_050_500, HEIGHT),
+            ("two_by_four.json", 1_050_500, HEIGHT),
+            ("rack_upright.json", 1_050_000, HEIGHT),
+            ("rack_upright_12ft.json", 1_050_000, HEIGHT),
+            ("rack_upright_6m.json", 1_050_000, HEIGHT),
+            ("generator.json", 1_540_000, HEIGHT),
+            ("pallet_crates.json", 1_525_000, HEIGHT),
+            ("timber_bundle.json", 1_050_000, HEIGHT),
+            ("stair_flight.json", 1_050_000, 60_000),
+        ];
+        for (file, node, hands) in cases {
+            let l = Load::of(&entry(file)).expect("a load");
+            let grip = l.carried + l.turn.rotate(l.grip_mid).expect("turned").y;
+            println!("{file}: its node {} µm, its grips {grip} µm up", l.carried);
+            assert!(
+                (l.carried - node).abs() <= 1_000,
+                "{file}: its node {}",
+                l.carried
+            );
+            assert!((grip - hands).abs() <= 1_000, "{file}: its grips {grip}");
+            let (_, [low, high]) = l.as_held().expect("held");
+            assert!(low >= 50_000, "{file}: its lowest side {low}");
+            assert!(
+                high <= 2_100_000 || l.carried == HEIGHT,
+                "{file}: its top {high}"
+            );
+            let r = l.reversed().expect("turned round");
+            assert_eq!(r.carried, l.carried, "{file}: held the other way round");
+        }
+        // Taken lying turned its own way: the 2.4 m frame laid flat (its middle on its node), the beam where its origin
+        // is (its middle 51 mm above its node): each as it was, its grips at 1.05 m and 1.101 m. Taken standing, lifted.
+        let frame = Load::of(&entry("rack_upright.json")).expect("the frame");
+        let lying = frame.held_at(Vec3::ZERO, frame.turn).expect("taken lying");
+        assert!(
+            (lying.carried - HEIGHT).abs() <= 1_000,
+            "a lying frame taken: {}",
+            lying.carried
+        );
+        let standing = frame
+            .held_at(Vec3::ZERO, Quat::IDENTITY)
+            .expect("taken standing");
+        assert_eq!(standing.carried, STAND_LIFT, "a frame taken standing");
+        let beam = Load::of(&entry("rack_beam.json")).expect("the beam");
+        let taken = beam.held_at(Vec3::ZERO, beam.turn).expect("taken");
+        assert_eq!(
+            (taken.carried, taken.above),
+            (HEIGHT, 51_000),
+            "a beam taken where its origin is"
+        );
+    }
+
     /// E202 (#5424, E103 D3): each side carrier holds the free grip between the ends it stands nearest along the load,
     /// in join order, ties to the lower number; past the grips, none.
     #[test]

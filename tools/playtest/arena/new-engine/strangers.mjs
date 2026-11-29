@@ -4,7 +4,11 @@
 // owner sends its Soul one message; nothing else steers them. The result is judged from the world's public stream
 // only (observer/new-engine/stream.mjs): never a seat's copy, token or transcript.
 //
-//   node tools/playtest/arena/new-engine/strangers.mjs [--case rack-bay] [--seats 4] [--minutes 20] [--late 120] [--seed 1] [--dir <folder>]
+//   node tools/playtest/arena/new-engine/strangers.mjs [--case rack-bay] [--seats 4] [--minutes 20] [--late 120] [--seed 1] [--dir <folder>] [--record <seconds>]
+//
+// --record (#5377): the same world under the old page (old-page.mjs) and one uncut clip of the yard from rack-bay's
+// fixed camera, `<dir>/strangers.mp4`, from the seats' start to the run's end or <seconds>. The verdict is still the
+// stream's; the clip is for looking.
 //
 // The rack bay case: the Mars College camp template (rack-bay/rack-bay.mjs's TEMPLATE) exported with the Mars map, so
 // its own rack yard is the construction kinds as it stands: a frame stand holding two frames, four loose beams and one
@@ -29,7 +33,7 @@ import { startWorld, stopWorld } from './world.mjs';
 import { pairSeat, seatEnv } from './seat.mjs';
 import { mailboxSoul } from './director.mjs';
 import { streamViewer, closeViewers } from '../../observer/new-engine/stream.mjs';
-import { TEMPLATE, MAP, templateFacts } from '../../rack-bay/rack-bay.mjs';
+import { TEMPLATE, MAP, CAMERA, templateFacts } from '../../rack-bay/rack-bay.mjs';
 
 export const POLICY = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-policy.mjs');
 /** Each seat's think range (s), uneven, all within the plan's 2 to 90 s: quick, steady, slow, anything. */
@@ -88,7 +92,8 @@ async function main() {
   const out = { case: opt('case', 'rack-bay'), seats: n, minutes, late_s: late, seed, think: THINK.slice(0, n), message: c.message, timeline: [] };
   const save = () => writeFileSync(join(dir, 'strangers.json'), JSON.stringify(out, null, 2));
   const procs = [], seats = [], abort = new AbortController();
-  let world = null, viewer = null, stopping = false, cleaned = null;
+  let world = null, viewer = null, stopping = false, cleaned = null, page = null, clip = null, endClip = () => {};
+  const record = Number(opt('record', 0));
   // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
   const cleanup = () => (cleaned ??= (async () => {
     for (const p of procs) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
@@ -98,13 +103,19 @@ async function main() {
     out.perSeat = Object.fromEntries(seats.map((s) => [s.label, seatSummary(s.folder)]));
     save();
     closeViewers();
-    if (world) await stopWorld(world);
+    endClip(); if (clip) out.clip = await clip;
+    if (page) await page.stop(); else if (world) await stopWorld(world);
+    save();
     log(`out ${join(dir, 'strangers.json')}`);
   })());
   const onSignal = (sig) => { if (stopping) return; stopping = true; out.stopped = sig; log(`${sig}: stopping`); abort.abort(Error(sig)); cleanup().finally(() => process.exit(1)); };
   process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal); process.on('SIGHUP', onSignal);
   try {
-    world = await startWorld({ facts: templateFacts({ template: c.template, out: dir }), dir: join(dir, 'world'), signal: abort.signal });
+    const facts = templateFacts({ template: c.template, out: dir });
+    if (record) {
+      page = await (await import('./old-page.mjs')).startOldPage({ template: c.template, dir: join(dir, 'world'), facts, history: false, log });
+      world = page.world;
+    } else world = await startWorld({ facts, dir: join(dir, 'world'), signal: abort.signal });
     log(`world ${world.page}`);
     viewer = await streamViewer({ world });
     // each owner pairs its own Soul and sends it one message; the seats never meet but in the world
@@ -125,6 +136,11 @@ async function main() {
       procs.push(p);
       log(`${s.label}: started${delay ? ` ${delay} s late` : ''}, thinks ${th.join('-')} s`);
     };
+    if (record) {
+      const { capture } = await import('../../../launch-video/capture.mjs'), { cameraShot } = await import('../../../launch-video/scene.mjs');
+      const until = new Promise((r) => { endClip = r; });
+      await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size: '1280x720', hour: '12:00', shot: cameraShot({ fixed: CAMERA }, record, 16 / 9), fps: 30, mbps: 8, preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
+    }
     const start = Date.now();
     for (let k = 0; k < n - 1; k++) startSeat(k, 0);
     let lateStarted = false;

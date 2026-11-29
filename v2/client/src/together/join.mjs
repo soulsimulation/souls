@@ -208,11 +208,14 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
 }
 
 /**
- * The load a crew that holds nothing yet is for: among the things near its opener (6 m) a part its goal slot takes
+ * The load a crew that holds nothing yet is for: the load its node names (#5412's field), else among the things near its opener (6 m) a part its goal slot takes
  * (#5373's goal), else any thing that is carried (`loadOf` of its entry), the one whose middle is nearest the opener
  * (who stands at its front). Null when none.
  */
 export function crewLoad(rows, crew, { at, entryOf }) {
+  // #5377: the load the world writes on the crew (#5412's field, from its goal) is the one; two frames stacked on one
+  // stand are the same distance from the opener, so the nearest is a guess
+  if (crew.load && rows.has(crew.load) && !isCrew(rows.get(rows.get(crew.load).parent)?.kind)) return { id: crew.load, d: 0 };
   const lead = crew.members?.[0] && at(crew.members[0].body);
   if (!lead) return null;
   const slot = goalSlot(rows, crew, entryOf), takes = slot ? new Set(slot.kinds.map(plainKind)) : null;
@@ -267,7 +270,7 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
  * A place asked as `any` taken by another while this Soul walked is asked once more (the next free place); any other
  * refusal is the answer, with `joined: false` and a note that the activity is as it was.
  */
-export async function joinSteps(ask, req, end) {
+export async function joinSteps(ask, req, end, { sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   const asked = { op: 'join', step: 'plan', activity: req.activity, ...(req.place !== undefined ? { place: req.place } : {}) };
   let plan = await ask(asked), short = null;
   for (let tries = 0; ; tries++) {
@@ -286,6 +289,13 @@ export async function joinSteps(ask, req, end) {
     const any = req.place === undefined || req.place === 'any';
     if (tries === 0 && any && j?.code === 'role-taken') { plan = await ask({ ...asked, place: 'any' }); continue; }
     return { ...j, ok: false, joined: false, note: `not joined: ${as} is as it was` };
+  }
+  // #5377: joined from short of its end of a load (another walker or a box in the way): the take would be refused
+  // `part.grip-out-of-reach` naming this Soul, which only it can mend, so it walks on to its end once the way may be clear
+  for (let k = 0; short && plan.walk?.carry && k < 2; k++) {
+    await sleep(1500);
+    const w = await end({ op: 'carry', do: 'grip', thing: plan.walk.carry.thing, end: plan.walk.carry.end });
+    if (w?.ok === true) short = null;
   }
   const s = await end({ op: 'join', step: 'start', activity: plan.activity });
   const started = s?.started === true || (s?.ok === true && s.sequence !== undefined);
