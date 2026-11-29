@@ -532,3 +532,8 @@ test('racks T2: the deck kinds are loads: a 4x6 sheet and a 6 ft 2x4 carried by 
   const frame = loadOf(entry('construction', 'rack_upright_12ft.json'));
   assert.deepEqual([frame.axis, frame.hold, frame.joins], [1, 609_500, true], 'a standing frame held at its edges');
 });
+
+test('E210: a load is carried with its grips at 1.05 m: the generator at 1.54 m, the stair flight by its middle (sim Load::of)', () => {
+  const cases = { rack_beam: 1_050_000, plywood_sheet: 1_050_500, two_by_four: 1_050_500, rack_upright: 1_050_000, rack_upright_12ft: 1_050_000, rack_upright_6m: 1_050_000, generator: 1_540_000, pallet_crates: 1_525_000, timber_bundle: 1_050_000, stair_flight: 1_050_000 };
+  for (const [f, node] of Object.entries(cases)) assert.equal(loadOf(entry('construction', `${f}.json`)).carried, node, f);
+});
