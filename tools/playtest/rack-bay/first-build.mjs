@@ -230,7 +230,7 @@ async function main() {
   copyFileSync(join(REPO_ROOT, TEMPLATE), join(dir, 'empty.json'));
   const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
   const world = await startOldPage({ template: join(dir, 'empty.json'), dir: join(dir, 'world'), facts: join(REPO_ROOT, FACTS), history: false, log });
-  const seats = {}, bodies = {}, views = {};
+  const seats = {}, bodies = {}, views = {}, spare = [];
   let god = null, browser = null, stop = false, stills = null;
   try {
     god = await pairCreator({ world: world.world, worldDir: join(dir, 'world', 'world'), dir });
@@ -243,13 +243,19 @@ async function main() {
     // The six arrive one at a time, as strangers do, each walking off to its own spot south-west of the row before the
     // next arrives (born together, the first and third were refused every walk, spot-none-free).
     out.born = {};
+    // Each owned by its own test person (not the creator's). A Soul refused its first walk is left where it stands and
+    // another arrives in its place (E305.4: the first Soul born in an empty world was refused every walk).
     for (const [k, l] of SIX.entries()) {
-      seats[l] = await pairSeat({ world: world.world, dir: join(dir, 'seats'), label: l, name: l[0].toUpperCase() + l.slice(1) });
-      bodies[l] = (await seats[l].join()).body;
-      out.born[l] = JSON.stringify((await god('describe', bodies[l])).node ?? null).slice(0, 400);
-      const w = await seats[l].cli('walk', xz([-7.5, -6 + 1.5 * k]), '--wait');
-      out.arrivals = [...(out.arrivals ?? []), { who: l, ok: !!w.ok, code: w.code ?? null }];
-      log(`${l}: body ${bodies[l]} walked to its spot -> ${w.ok ? 'ok' : `REFUSED ${w.code}`}`); save();
+      for (const label of [l, `${l}-two`]) {
+        const seat = await pairSeat({ world: world.world, dir: join(dir, 'seats'), label, owner: `owner-${label}`, name: label[0].toUpperCase() + label.slice(1).replace('-two', ' Two') });
+        const body = (await seat.join()).body;
+        const w = await seat.cli('walk', xz([-7.5, -6 + 1.5 * k]), '--wait');
+        out.arrivals = [...(out.arrivals ?? []), { who: label, body, ok: !!w.ok, code: w.code ?? null }];
+        log(`${label}: body ${body} walked to its spot -> ${w.ok ? 'ok' : `REFUSED ${w.code}`}`); save();
+        if (w.ok) { seats[l] = seat; bodies[l] = body; break; }
+        spare.push(seat);
+      }
+      if (!seats[l]) throw new Error(`no Soul for ${l} could walk`);
     }
     const ids = {};
     for (const t of ['deck row', ...[...named('mars:deck_beam'), ...named('mars:two_by_four'), 'stair'].map(title)]) ids[t] = await idOf(seats.ada, t);
@@ -289,7 +295,7 @@ async function main() {
     stop = true; await stills;
     for (const v of Object.values(views)) await v.context.close().catch(() => {});
     await browser?.close();
-    for (const s of Object.values(seats)) await s.stop();
+    for (const s of [...Object.values(seats), ...spare]) await s.stop();
     await god?.quit();
     save(); await world.stop();
   }
