@@ -240,7 +240,7 @@ struct Build {
 }
 
 /// The ids a built bay has.
-struct Bay {
+struct Assembly {
     root: Id,
     bay: Id,
     frames: [Id; 2],
@@ -252,7 +252,7 @@ struct Bay {
 }
 
 /// A replica holding `build`, loaded as a world's log would load it (the viewer's apply: no check).
-fn built(rack: &Rack, build: &Build) -> (Replica, Header, Bay, Minter) {
+fn built(rack: &Rack, build: &Build) -> (Replica, Header, Assembly, Minter) {
     let mut mint = Minter::new(Scope([0x18; 16]));
     let mut id = || mint.mint().expect("an id");
     let root = id();
@@ -335,7 +335,7 @@ fn built(rack: &Rack, build: &Build) -> (Replica, Header, Bay, Minter) {
     }
     live.apply(&part(&h, &[effect(0, root, Actor::World, changes)]))
         .expect("built");
-    let b = Bay {
+    let b = Assembly {
         root,
         bay,
         frames,
@@ -377,7 +377,7 @@ enum Do {
     PlaceLoose,
 }
 
-fn effects(rack: &Rack, b: &Bay, live: &Replica, mint: &mut Minter, d: &Do) -> Vec<Effect> {
+fn effects(rack: &Rack, b: &Assembly, live: &Replica, mint: &mut Minter, d: &Do) -> Vec<Effect> {
     let seq = live.version();
     let world = Actor::World;
     match d {
@@ -980,7 +980,7 @@ fn a2c_a_holder_leaving_a_frame_that_needs_them_is_refused_by_b5s_leave() {
 /// One check on a full bay (two frames held, four beams joined), `runs` times: the rack, the live copy, the bay and
 /// each check's real time in ns, sorted. Printed with p50, p99 and max; asserted only by the speed bar below.
 #[allow(clippy::disallowed_methods)] // measures the check's real time (A3); the rule itself reads no clock
-fn full_bay_checks(runs: usize) -> (Rack, Replica, Header, Bay, Vec<u64>) {
+fn full_bay_checks(runs: usize) -> (Rack, Replica, Header, Assembly, Vec<u64>) {
     let rack = rack(3_658, 1);
     let (live, h, b, _) = built(
         &rack,

@@ -159,6 +159,16 @@ fn plan_two_bays_the_shared_frame_is_braced_from_either_side_and_an_end_frame_by
         );
         assert!(b.w.braced().contains(&"frame_2".to_owned()));
     }
+    // Levels are heights, not join points: a low beam from each bay meets the middle frame at two points, one height.
+    let mut beams = bay(1, &["low"]);
+    beams.extend(bay(2, &["low"]));
+    let mut b = with(beams);
+    refused(
+        b.let_go("frame_2"),
+        "support.none",
+        "each brace needs 2 levels, it is joined at 1 on left and 1 on right",
+        "bay 1 low, bay 2 low: frame_2 let go",
+    );
     // A low beam from bay 1 and a high one from bay 2: the middle frame has both levels on each brace. Frame 1 has only
     // the low level and frame 3 only the high, so each stands only while held.
     let mut beams = bay(1, &["low"]);
@@ -283,6 +293,56 @@ fn plan_four_post_stage_two_posts_and_a_rail_never_stand_the_fourth_rail_frees_t
     accepted(b.let_go("post_1"), "four rails: post_1 let go");
     accepted(b.let_go("post_4"), "four rails: post_4 let go");
     assert_eq!(b.w.braced(), ["post_1", "post_2", "post_3", "post_4"]);
+}
+
+/// E201.1: a join braces only when the part joined there is also joined to another standing part. Two rails held by
+/// their crews, each joined to post 1 alone, one on each face, brace nothing; joined on to posts 2 and 4, they do.
+#[test]
+fn plan_a_rail_joined_to_one_post_only_braces_nothing() {
+    let mut b = Build::stage();
+    accepted(b.raise("post_1", 1), "post_1 raised and held");
+    let mut rails = Vec::new();
+    for r in ["rail_12", "rail_41"] {
+        let part = b.w.id();
+        accepted(
+            b.w.stand(part, "mars:test_rail", r, 2).map(|_| ()),
+            &format!("{r} held by its crew"),
+        );
+        rails.push(part);
+    }
+    let post_1 = b.at["post_1"];
+    for rail in rails.clone() {
+        accepted(b.join(rail, post_1), "a held rail joined to post_1");
+    }
+    refused(
+        b.let_go("post_1"),
+        "support.none",
+        "it is joined at 0 on a and 0 on b",
+        "rails joined to post_1 alone: post_1 let go",
+    );
+    assert!(b.w.braced().is_empty());
+    accepted(b.raise("post_2", 1), "post_2 raised and held");
+    accepted(b.raise("post_4", 1), "post_4 raised and held");
+    let (post_2, post_4) = (b.at["post_2"], b.at["post_4"]);
+    accepted(b.join(rails[0], post_2), "rail_12 joined on to post_2");
+    accepted(b.join(rails[1], post_4), "rail_41 joined on to post_4");
+    accepted(b.let_go("post_1"), "post_1 let go, braced on both faces");
+}
+
+impl Build {
+    /// A joint between two parts already in the site.
+    fn join(&mut self, part: Id, to: Id) -> Result<(), (String, String)> {
+        let link = self.w.id();
+        let change = Change::Link {
+            link,
+            ty: n("mars:joint"),
+            ends: [part, to],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let site = self.w.site();
+        self.w.write(site, vec![change])
+    }
 }
 
 /// E201.3: on the two-bay plan, what each empty place waits on agrees with a real put there at three stages: the empty

@@ -578,8 +578,8 @@ fn shade_kinds_read_as_a_bay_two_standing_two_bearing_and_one_resting_the_rack_a
     let s = shade();
     let (bays, standing, bearing) = s.structure.kinds();
     println!("bays {bays:?}\nstanding {standing:?}\nbearing or resting {bearing:?}");
-    assert!(s.structure.is_bay("mars:shade_site"));
-    assert!(s.structure.is_bay("mars:rack_bay"));
+    assert!(s.structure.is_assembly("mars:shade_site"));
+    assert!(s.structure.is_assembly("mars:rack_bay"));
     assert!(s.structure.stands("mars:timber_bent"));
     assert!(s.structure.bears("mars:timber_rail"));
     assert!(
