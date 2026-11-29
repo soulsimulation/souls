@@ -84,7 +84,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `release.directory-unhealthy` or `release.origin-unhealthy`, saying what the previous one answers.
    Then `mailbox check`: one owner's message, for a grant no Soul holds (nothing reads it; it expires unread), sent
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
-   (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`.
+   (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
+   `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
    is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
    restarted): it keeps its build, is named, and the other worlds move; the move then stops with
