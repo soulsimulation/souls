@@ -37,8 +37,8 @@ use sim::links::Doors;
 use sim::log::{Mem, recover};
 use sim::slots::PlaceAt;
 use sim::walk::town::Town;
-use worldd::answers::{self, Config};
-use worldd::bodies::{Bodies, Placed};
+use worldd::answers::{self, BODIES, Config};
+use worldd::bodies::{Bodies, Placed, read_row};
 use worldd::checkers::Rules;
 
 const LINEAGE: Scope = Scope([0x5e; 16]);
@@ -162,6 +162,11 @@ fn chair() -> Id {
 /// The lectern on the open ground between the square and the building (its middle 14 m west, at x = -60 m).
 fn lectern_at() -> Vec3 {
     Vec3::new(-46_000_000, 0, 0)
+}
+
+/// A chair on the upper floor, 1 m in front of Soul 4 in the building's axes.
+fn upper_chair() -> Id {
+    Id::new(Scope([0x5d; 16]), 3).unwrap()
 }
 
 fn chair_at() -> Vec3 {
@@ -310,6 +315,14 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         point: chair_at(),
         facing: Quat::IDENTITY,
         floor: ground,
+        more: Vec::new(),
+    })?;
+    b.add_place(PlaceAt {
+        thing: upper_chair(),
+        place: place(CHAIR)?,
+        point: Vec3::new(4_000_000, 450_000, 2_500_000),
+        facing: Quat::IDENTITY,
+        floor: upstairs,
         more: Vec::new(),
     })?;
     let pose = Pose {
@@ -477,6 +490,32 @@ impl Run {
             .unwrap_or_else(|| panic!("no lecture created in {seq:?}"))
     }
 
+    /// Whether the log's last row of `soul`'s body has it resting in a slot.
+    fn in_slot(&self, soul: Id) -> bool {
+        let log = self.store.0.lock().unwrap().bytes.clone();
+        recover(&log)
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .flat_map(|r| match Part::read(&r).unwrap().rest.get(&BODIES) {
+                Some(Value::Array(rows)) => rows.clone(),
+                _ => Vec::new(),
+            })
+            .filter_map(|v| read_row(&v))
+            .filter(|(b, _, _)| *b == soul)
+            .last()
+            .is_some_and(|(_, p, _)| p.support == Support::Slot)
+    }
+
+    /// Waits up to 10 s for `soul`'s body to rest in its seat.
+    fn seated(&self, soul: Id) -> bool {
+        (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            self.in_slot(soul)
+        })
+    }
+
     fn stop(self) {
         self.world.stop();
         let _ = std::fs::remove_file(&self.path);
@@ -495,25 +534,32 @@ fn e106_a_lecture_at_the_lectern_is_joined_standing_and_seated_and_refused_upsta
     );
     c[0].join(open, SPEAKER)
         .expect("the speaker joins at the lectern");
-    // E106.2: a listener standing in the hall, 8 m from the lectern.
+    // Soul 3 sits in the hall's chair, and Soul 4 in the upper floor's, through the gateway, before anyone joins.
+    for (k, seat) in [(2, chair()), (3, upper_chair())] {
+        c[k].act("eden:walk", Some(seat), &[])
+            .expect("walks to its chair");
+        c[k].act("eden:sit", Some(seat), &[]).expect("sits");
+        assert!(run.seated(soul(k as u64 + 1)), "Soul {} is seated", k + 1);
+    }
+    // E106.2: a listener standing in the hall, 8 m from the lectern; one seated in the hall; one seated upstairs.
     let standing = c[1].join(open, LISTENER);
-    println!("e106: standing in the hall: {standing:?}");
-    standing.expect("a listener standing in the hall joins");
-    // A Soul already seated in the hall, through the gateway.
-    c[2].act("eden:walk", Some(chair()), &[])
-        .expect("Soul 3 walks to the chair");
-    c[2].act("eden:sit", Some(chair()), &[])
-        .expect("Soul 3 sits");
     let seated = c[2].join(open, LISTENER);
-    println!("e106: seated in the hall: {seated:?}");
-    seated.expect("a Soul seated in the hall joins as a listener");
-    // One on another storey, within the listeners' distance on the level, is still refused.
     let upstairs = c[3].join(open, LISTENER);
-    println!("e106: upstairs: {upstairs:?}");
-    let r = upstairs.expect_err("upstairs is another floor");
-    assert!(
-        r.starts_with("together.too-far") && r.contains("not on one floor"),
-        "{r}"
-    );
+    println!("e106: standing in the hall: {standing:?}");
+    println!("e106: seated in the hall: {seated:?}");
+    println!("e106: seated upstairs: {upstairs:?}");
+    // Soul 4 rises and stands upstairs: still another floor.
+    c[3].act("eden:rise", None, &[]).expect("Soul 4 rises");
+    let risen = c[3].join(open, LISTENER);
+    println!("e106: standing upstairs: {risen:?}");
+    standing.expect("a listener standing in the hall joins");
+    seated.expect("a Soul seated in the hall joins as a listener");
+    for r in [upstairs, risen] {
+        let r = r.expect_err("upstairs is another floor");
+        assert!(
+            r.starts_with("together.too-far") && r.contains("not on one floor"),
+            "{r}"
+        );
+    }
     run.stop();
 }

@@ -783,31 +783,18 @@ fn kept_of(tree: &Tree, activity: Id) -> u64 {
 }
 
 /// Where `body` is for a join's reach (E106): the floor it is on and its point there (x, z µm). One standing is where it
-/// stands (`sim::index::place_of`); one held in a seat or a standing slot is at its seat's slot point, on the floor that
-/// seat stands on, carried up the world's tree to the first floor the walkers' `town` has when the seat stands in a
-/// place on it (a bandstand on the open ground).
-fn join_place(
-    c: &Controller,
-    slots: &Slots,
-    tree: &Tree,
-    town: &sim::walk::town::Town,
-    body: Id,
-) -> Option<(Id, [i64; 2])> {
+/// stands (`sim::index::place_of`); one resting in a seat or a standing slot is at its seat's slot point, on the floor
+/// the seat stands on (its place's `floor`). A seat that moves (a ride, a boat) is not where it was placed: one riding
+/// in it is read in the ride's frame, as before E106.
+fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])> {
     let m = c.body(body)?;
-    let Some(held) = slots.held_place(body) else {
-        return Some(sim::index::place_of(m));
-    };
-    let floors = c.build(body).and_then(|b| town.surfaces_for(b.size));
-    let (mut on, mut at) = (held.floor, held.point);
-    for _ in 0..64 {
-        if floors.is_none_or(|f| f.contains_key(&on)) {
-            break;
-        }
-        let up = tree.node(tree.handle(on)?)?.parent()?;
-        at = replica::select::point_in(tree, on, at, up).ok()?;
-        on = up;
-    }
-    Some((on, [at.x, at.z]))
+    let held = slots
+        .held_place(body)
+        .filter(|p| m.pose.support == replica::pose::Support::Slot && !slots.moves(p.thing));
+    Some(match held {
+        Some(p) => (p.floor, [p.point.x, p.point.z]),
+        None => sim::index::place_of(m),
+    })
 }
 
 fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
@@ -1203,7 +1190,7 @@ impl Engine {
                 {
                     // E106: one in a seat or a standing slot (a lecture's speaker at its lectern) is on the floor its
                     // seat stands on.
-                    let at = |b: Id| join_place(&*c, &*slots, &tree, town, b);
+                    let at = |b: Id| join_place(&*c, &*slots, b);
                     let apart = match (at(opener), at(a.body)) {
                         (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
                             let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
