@@ -14,12 +14,12 @@ import {templateFromGltf,type Template} from '../../../../mars/viewer/app/engine
 import {CHARACTER_WIRE} from '../../../../mars/viewer/app/engine-view/character-wire.ts';
 
 const Q=2**30,T0=1_000_000_000_000,E=entityWithLook('v2_b_7',defaultLookOf('b.7'));
-function projection({posture='stand',limbs=['souls:hand-left','souls:eyes'],target:stringTarget='question.a' as string|null,retarget=false,cut=false,futureTarget=false}={}) {
+function projection({posture='stand',limbs=['souls:hand-left','souls:eyes'],target:stringTarget='question.a' as string|null,retarget=false,cut=false,futureTarget=false,targetAt=[3_000_000,0,3_000_000]}={}) {
   const b=new V2Bridge({rulesVersion:'point-aim/1'}),node=(id:string,parent:string|null,pos:number[],extra={})=>({id,parent,pos:pos as [number,number,number],kind:'souls:place@1',slot:null,rot:[Q,0,0,0] as [number,number,number,number],at:null,...extra});
   const kind='fixture:station@1';
   b.receive({t:'snapshot',s:{nodes:[node('w.0',null,[0,0,0]),node('p.1','w.0',[0,0,4_000_000],{kind,rot:[0,0,Q,0]}),
     node('k.1',null,[0,0,0],{kind:'souls:kind@1',defines:kind,entry:new TextEncoder().encode(JSON.stringify({owner:'thing',slots:{place:{admits:'body',at_mm:[0,posture==='sit'?450:100,-350],posture}}}))}),
-    node('question.a','w.0',[3_000_000,0,3_000_000],{at:futureTarget?T0+1_200_000:null}),node('question.b','w.0',[-3_000_000,0,3_000_000]),
+    node('question.a','w.0',targetAt,{at:futureTarget?T0+1_200_000:null}),node('question.b','w.0',[-3_000_000,0,3_000_000]),
     node('b.7','p.1',[0,0,0],{kind:'souls:body@1',soul:'fixture-presenter',slot:1,at:T0})],removed:[]}});
   for(let n=0;n<19;n++)b.receive({t:'part',p:{number:n,from:T0+n*500_000,to:T0+(n+1)*500_000,nodes:[],removed:[],samples:[],
     moves:n===2?[{body:'b.7',name:'souls:point',target:stringTarget,limbs,contact:'souls:argument',run:'first',start:T0+1_000_000,ends:[T0+1_300_000,T0+1_800_000]}]
@@ -48,7 +48,7 @@ const maxDelta=(a:ReturnType<HumanViews['meshPoints']>,b:ReturnType<HumanViews['
 
 test('point metadata preserves exact selected resource, target, phases and cut without mutating published takes',()=>{
   const f=projection({cut:true}),before=JSON.stringify(f.takeAt(1.2));
-  assert.deepEqual(f.at(1.2).state.pointAim,{target:'question.a',at:[3,3],hand:'left',start:T0+1_000_000,ends:[T0+1_300_000,T0+1_800_000],contact:'souls:argument',run:'first',cut:T0+1_500_000});
+  assert.deepEqual(f.at(1.2).state.pointAim,{target:'question.a',at:[3,3,1],hand:'left',start:T0+1_000_000,ends:[T0+1_300_000,T0+1_800_000],contact:'souls:argument',run:'first',cut:T0+1_500_000});
   assert.equal(f.at(2.1).state.pointAim,null);assert.equal(JSON.stringify(f.takeAt(1.2)),before);
   for(const options of [{limbs:[]},{limbs:['souls:hand-left','souls:hand-right']},{target:null},{target:'not-public'},{futureTarget:true}])assert.equal(projection(options).at(1.6).state.pointAim,null,'unknown or future association retains legacy');
 });
@@ -63,7 +63,7 @@ test('real bridge to TakePeople aims the recorded arm at the named target while 
       const expected=new THREE.Vector2(3-arm.shoulder[0],3-arm.shoulder[2]).normalize(),actual=new THREE.Vector2(arm.palm[0]-arm.shoulder[0],arm.palm[2]-arm.shoulder[2]).normalize();
       assert(expected.dot(actual)>.999,'actual selected palm points toward independent public target, not the slot front');
       assert(Math.abs(sample.yaw+Math.PI/2)<.002,'declared slot/seat front remains authoritative');
-      assert.equal(sample.pointAim?.hand,'left');assert.deepEqual(sample.pointAim?.at,[3,3]);
+      assert.equal(sample.pointAim?.hand,'left');assert.deepEqual(sample.pointAim?.at,[3,3,1]);
       const points=r.views.meshPoints(E,1),root=r.views.bodyObject(E)!.matrixWorld.toArray(),lengths=diag.arms.map(a=>a.len);
       const plain=new HumanViews();plain.setTemplates([source]);
       try {plain.setFrame([{...sample,pointAim:undefined,pointAimTime:undefined,clipOrigin:undefined}],1.6);plain.render(1);
@@ -123,4 +123,71 @@ test('point bearing yields to existing hand/held/paired/press owners',async()=>{
     for(const prop of [undefined,'cup']){const v=new HumanViews();v.setTemplates([source]);try{v.setFrame([{...base,prop,nativeHands,heldEntries:{observedAt:T0,entries:[]},clipOrigin:undefined}],base.pointAimTime!/1e6);v.render(1);emptySkins.push(v.meshPoints(E,1));}finally{v.clear();}}
     assert(maxDelta(emptySkins[0],emptySkins[1])<1e-5,'known-empty native ownership suppresses a stale generic prop instead of blocking the actual point');
   }finally{r.clear();setHumanGround(null);}
+});
+
+type ArmBones={side:number;upper:THREE.Object3D;hand:THREE.Object3D};
+type ViewInternals={views:Map<string,{arms:ArmBones[];spine?:{head?:THREE.Object3D;torso?:THREE.Object3D}}>};
+/** Draws one sample alone and returns the pointing (left) arm's shoulder and wrist, world metres. */
+function pointArm(source:Template,sample:SampledHuman,at:number[]) {
+  const v=new HumanViews();v.setTemplates([source]);
+  try {v.setFrame([{...sample,pointAim:{...sample.pointAim!,at:at as [number,number,number]},clipOrigin:undefined}],sample.pointAimTime!/1e6);v.render(1);
+    const arm=v.bones(E)[E].arms.find(a=>a.side==='left')!,view=(v as unknown as ViewInternals).views.get(E)!;
+    const bones=view.arms.find(a=>a.upper.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(...arm.shoulder))<1e-3)!;
+    return {shoulder:new THREE.Vector3(...arm.shoulder),wrist:bones.hand.getWorldPosition(new THREE.Vector3())};
+  }finally{v.clear();}
+}
+
+test('P5e D1: the pointing arm pitches toward the height aimed at, clamped, and a level target keeps the old wrist',async()=>{
+  setHumanGround(()=>0);
+  try {for(const name of ['casual','woman'] as const){
+    const f=projection(),source=await template(name),r=player(f,source);
+    try {
+      const sample=r.show(1.6),yaw=sample.yaw,fwd=[Math.cos(yaw),Math.sin(yaw)],right=[-Math.sin(yaw),Math.cos(yaw)];
+      // 1.2 m in front of the body and 0.4 m to the pointing (left) hand's side, at y 0.2
+      const x=sample.p[0]+1.2*fwd[0]-.4*right[0],z=sample.p[2]+1.2*fwd[1]-.4*right[1];
+      const low=pointArm(source,sample,[x,z,.2]),level=Math.hypot(x-low.shoulder.x,z-low.shoulder.z);
+      const pitch=Math.max(-.6,Math.min(.6,Math.atan2(.2-low.shoulder.y,level)));
+      const want=new THREE.Vector3((x-low.shoulder.x)/level*Math.cos(pitch),Math.sin(pitch),(z-low.shoulder.z)/level*Math.cos(pitch));
+      const angle=(a:{shoulder:THREE.Vector3;wrist:THREE.Vector3})=>a.wrist.clone().sub(a.shoulder).normalize().angleTo(want);
+      assert(angle(low)<.2,`${name}: wrist-minus-shoulder within 0.2 rad of the clamped direction, ${angle(low).toFixed(3)}`);
+      const old=pointArm(source,sample,[x,z]);
+      assert(angle(old)>.4,`${name}: the level aim was well above it, ${angle(old).toFixed(3)}`);
+      const atShoulder=pointArm(source,sample,[x,z,low.shoulder.y]);
+      assert(atShoulder.wrist.distanceTo(old.wrist)<.005,`${name}: a target at shoulder height keeps today's wrist, ${atShoulder.wrist.distanceTo(old.wrist).toFixed(4)} m`);
+    }finally{r.clear();}
+  }}finally{setHumanGround(null);}
+});
+
+/** World yaw (engine convention, 0 faces +x) of a bone's local +z. */
+const boneYaw=(o:THREE.Object3D)=>{const f=new THREE.Vector3(0,0,1).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()));return Math.atan2(f.z,f.x);};
+const wrapAngle=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a));
+
+test('P5e D2: the pointing head turns toward the target with the arm, the chest stays, and both come back smoothly',async()=>{
+  setHumanGround(()=>0);
+  // the body stands at (0, 4.35) facing -z (engine yaw -pi/2); the target is 3 m away, 1.1 rad to its right
+  const yaw=-Math.PI/2,bearing=yaw+1.1,targetAt=[Math.round(3e6*Math.cos(bearing)),0,Math.round(4.35e6+3e6*Math.sin(bearing))];
+  try {for(const cut of [false,true]){
+    const f=projection({cut,targetAt}),source=await template('woman'),r=player(f,source);
+    try {
+      const head=()=>{const v=(r.views as unknown as ViewInternals).views.get(E)!;return {head:boneYaw(v.spine!.head!),torso:boneYaw(v.spine!.torso!)};};
+      const full=r.show(1.6);assert(Math.abs(full.yaw-yaw)<.002,'fixture heading');
+      if(!cut){const out=head(),chest=wrapAngle(out.torso-full.yaw);
+        // the turn is read from the same frame drawn without the point: the rig's resting head is not exactly on the heading
+        const plain=new HumanViews();plain.setTemplates([source]);
+        try {plain.setFrame([{...full,pointAim:undefined,pointAimTime:undefined,clipOrigin:undefined}],1.6);plain.render(1);
+          const turned=wrapAngle(out.head-boneYaw((plain as unknown as ViewInternals).views.get(E)!.spine!.head!));
+          assert(turned>=.9&&turned<=1.0,`head 0.9–1.0 rad right of where it faces without the point, at full extent, ${turned.toFixed(3)}`);
+        }finally{plain.clear();}
+        assert(Math.abs(chest)<.05,`torso within 0.05 rad of the heading, ${chest.toFixed(3)}`);}
+      let last:number|null=null,worst=0;
+      for(let t=.9;t<=2.9;t+=1/60){r.show(t);const y=head().head;if(last!==null)worst=Math.max(worst,Math.abs(wrapAngle(y-last)));last=y;}
+      assert(worst<=.08,`head yaw changes at most 0.08 rad per 1/60 s through start, ${cut?'cut':'end'} and return, ${worst.toFixed(3)}`);
+      const end=cut?1.5:1.8,back=r.show(end+.5),turnedBack=head().head;
+      const plain=new HumanViews();plain.setTemplates([source]);
+      try {plain.setFrame([{...back,pointAim:undefined,pointAimTime:undefined,clipOrigin:undefined}],end+.5);plain.render(1);
+        const rest=boneYaw((plain as unknown as ViewInternals).views.get(E)!.spine!.head!);
+        assert(Math.abs(wrapAngle(turnedBack-rest))<.03,`head back within 0.03 rad 0.5 s after the end, ${wrapAngle(turnedBack-rest).toFixed(3)}`);
+      }finally{plain.clear();}
+    }finally{r.clear();}
+  }}finally{setHumanGround(null);}
 });
