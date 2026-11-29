@@ -479,7 +479,7 @@ pub fn addressed(name: &str, fields: &BTreeMap<u64, Value>) -> Option<BTreeSet<I
 /// crew's `souls:activity-ready`, each with
 /// the activity in field 1 or as the node it is written at. The view tier addresses each to the bodies that were
 /// members as it was written and those it made members (`worldd`'s hub keeps the membership links).
-pub const TO_MEMBERS: [&str; 7] = [
+pub const TO_MEMBERS: [&str; 8] = [
     "souls:activity-joined",
     "souls:activity-started",
     "souls:activity-left",
@@ -488,7 +488,18 @@ pub const TO_MEMBERS: [&str; 7] = [
     "souls:carry-set-down",
     // #5412: a crew ready for its load's next step.
     "souls:activity-ready",
+    // #5378: a member whose Soul's client was away too long, taken out.
+    MEMBER_GONE,
 ];
+
+/// How long a member's Soul's client may be away before the world takes the member out of the activity (#5378, T8
+/// of #5269): two minutes of world time. Its place is free again and the rest are told ([`MEMBER_GONE`]).
+pub const GONE_AFTER: Micros = 120_000_000;
+
+/// A member taken out because its Soul's client was away [`GONE_AFTER`] (#5378):
+/// `souls:member-gone {1: activity, 2: body, 3: Soul, 4: away since µs}`, at the activity's node (at the body when
+/// the node went with it), acted and caused by the world. A membership change only: the body is not moved.
+pub const MEMBER_GONE: &str = "souls:member-gone";
 
 /// Whether an event named `name` is one an activity's members are told ([`TO_MEMBERS`]).
 pub fn to_members(name: &str) -> bool {
