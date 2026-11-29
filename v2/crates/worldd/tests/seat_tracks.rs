@@ -867,7 +867,8 @@ fn two_bodies_sit_at_once_on_a_two_seat_bench_from_its_stand_points() {
 
 /// Main's decision (28 Nov), R2: a body walking across the stand point holds the rise in place, seated and
 /// unanswered; it starts once the walker is clear of the stand point by `LANDING_ROOM`, and the body steps off onto
-/// the stand point (no climb out). The walker crosses 100 mm in front of the stand point, along x (at 20 mm it passes the seated body nearer than a walk keeps two bodies, and goes round behind the chair).
+/// the stand point (no climb out). The walker crosses 100 mm in front of the stand point, along x (at 20 mm it would
+/// pass the seated body, facing the seat's way, nearer than a walk keeps two bodies, and goes round behind the chair).
 #[test]
 fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
     let room = sim::controller::LANDING_ROOM;
