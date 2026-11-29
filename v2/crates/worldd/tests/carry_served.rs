@@ -2183,7 +2183,7 @@ async fn group_a_blocked_way_stops_the_whole_group() {
         "the back stopped with the front"
     );
     let down = b.act("carry:set-down", carry, BTreeMap::new()).await;
-    assert_eq!(down, Err("not-carried".to_owned()), "the carry had stopped");
+    down.expect("the carry had stopped and its load is down: already done (#5373)");
     for s in [&mut a, &mut b] {
         s.act("activity:leave", carry, BTreeMap::new())
             .await

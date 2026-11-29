@@ -6146,10 +6146,8 @@ fn a_frame_carried_from_the_pile_is_turned_set_down_at_its_slot_and_raised_into_
         hands[0].send("eden:walk", g, heading_walk(f1, b1));
         let e = socket_end(&mut hands[0].s);
         assert_eq!(e.kind, 1, "the front to the bay: {e:?}");
+        // #5373: the world keeps the back in its place; a walk of its own would lead the crew again.
         settled(&w, hands[1].soul, b1, "to the bay");
-        hands[1].walk_to(g, b1);
-        let e = socket_end(&mut hands[1].s);
-        assert_eq!(e.kind, 1, "the back to the bay: {e:?}");
         std::thread::sleep(Duration::from_millis(500));
         println!(
             "leg {leg}: its middle {} mm from where it turns",

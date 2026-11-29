@@ -600,7 +600,7 @@ async fn grips_a_seating_track_never_takes_the_part_out_of_a_carriers_reach() {
 
 /// #5067 (reachable carriers, acceptance 2 and 3b; the retained frame case): a crew of two takes the loose 2.4 m rack
 /// frame standing, from beside its edges.
-/// Its back walks 2.5 m off: the carry breaks off (`souls:carriers-apart`) and the frame is set down. Each carrier then
+/// Its crew sets it down (#5373: bound while loaded; before, its back walked off). Each carrier then
 /// walks to its end where the client's approach aims it (`v2/client/src/carry/carry.mjs` `gripSpot`: along the frame's
 /// long axis if it lies, else its own z, at its places), and the same crew lifts it again: admitted, not refused
 /// `carry-grip-out-of-reach` (the approach stood 2.2 m off, 1420 mm from its grip, before).
@@ -658,22 +658,13 @@ async fn grips_a_frame_set_down_by_carriers_apart_is_lifted_again_from_its_appro
         .await
         .expect("the crew takes the frame standing");
     word_that(&dir, carry, "taken", |h| h.phase == grips::CARRY).await;
-    let back = places[1];
+    // #5373: bound while loaded, its back can no longer walk off and break the carry; the crew sets it down.
     souls[1]
-        .send(
-            "eden:walk",
-            ground,
-            point(Vec3::new(back.x - 2_500_000, 0, back.z)),
-        )
-        .await;
-    let _ = souls[1].answer().await;
+        .act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("set down");
     word_that(&dir, carry, "set down", |h| h.phase == grips::RELEASED).await;
     said(&served);
-    assert_eq!(
-        broke(&dir).last().map(String::as_str),
-        Some("souls:carriers-apart"),
-        "the carry broke off and the frame was set down"
-    );
     let laid = moves_of(&dir, frame).last().cloned().expect("set down");
     let to = approach(&laid);
     println!(
@@ -701,13 +692,13 @@ async fn grips_a_frame_set_down_by_carriers_apart_is_lifted_again_from_its_appro
     drop(served);
 }
 
-/// #5067 (no exemption at the put): a crew of two takes a rack beam; its back steps 0.9 m back from its
-/// place (under the carry's 1 m stretch, so the carry goes on, the beam between them), which takes both carriers 0.8 m
-/// from their grips. A put from there is refused `part.grip-out-of-reach` before anything moves: no carrier out of reach
-/// where the set-in would start is named as holding on a track (no `set-in` word). The back walks back to its place
-/// (an ordinary walk, the authoritative way there) and the same put is laid, holding the same grips throughout.
+/// #5067 (no exemption at the put), with #5373's bound while loaded: a crew of two takes a rack beam; its back asks
+/// to step 0.9 m back from its place on a walk of its own (one that does not name its crew), which would take both
+/// carriers 0.8 m from their grips. Bound while loaded, that walk is refused `in-a-crew` and nobody moves, so a put
+/// from there is laid, holding the same grips throughout. (Before #5373 the step was taken and the put refused
+/// `part.grip-out-of-reach`; that refusal still guards a carrier who drifts, `crate::assembly::ways`.)
 #[tokio::test(flavor = "multi_thread")]
-async fn grips_a_carrier_out_of_reach_where_the_set_in_starts_is_refused_by_name() {
+async fn grips_a_loaded_carrier_never_steps_out_of_reach_of_its_grip() {
     let d = scratch("cstart");
     let facts = grips_world(&d);
     let socket = d.join("s");
@@ -747,7 +738,9 @@ async fn grips_a_carrier_out_of_reach_where_the_set_in_starts_is_refused_by_name
         .expect("the crew takes the beam");
     word_that(&dir, carry, "taken", |h| h.phase == grips::CARRY).await;
     let back = places[1];
-    souls[1]
+    // A walk of its own: it does not name the crew (the test Soul names its crew on every walk otherwise).
+    let crew = souls[1].crew.take();
+    let step = souls[1]
         .act(
             "eden:walk",
             ground,
@@ -757,25 +750,13 @@ async fn grips_a_carrier_out_of_reach_where_the_set_in_starts_is_refused_by_name
                 back.z + (back.z - at.z).signum() * 900_000,
             )),
         )
-        .await
-        .expect("the back steps back");
+        .await;
+    souls[1].crew = crew;
+    println!("the back steps back on its own: {step:?}");
+    assert_eq!(step, Err("in-a-crew".to_owned()), "bound while loaded");
     tokio::time::sleep(Duration::from_secs(1)).await;
     said(&served);
     let to = Vec3::new(at.x + 300_000, 0, at.z);
-    let got = souls[0].act("part:put", carry, here(to)).await;
-    println!("put with the back 0.9 m back: {got:?}");
-    assert_eq!(got, Err("part.grip-out-of-reach".to_owned()));
-    assert!(
-        words(&dir, carry)
-            .iter()
-            .all(|h| h.phase == grips::LIFT || h.phase == grips::CARRY),
-        "nobody named as holding on a set-in track while out of reach"
-    );
-    souls[1]
-        .act("eden:walk", ground, point(back))
-        .await
-        .expect("the back walks back to its grip");
-    tokio::time::sleep(Duration::from_secs(1)).await;
     souls[0]
         .act("part:put", carry, here(to))
         .await
