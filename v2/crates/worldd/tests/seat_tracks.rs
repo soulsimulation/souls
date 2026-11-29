@@ -802,7 +802,7 @@ fn a_rise_never_lands_on_a_body_standing_at_the_stand_point() {
     // A straight line from the seat's point: every point of the path on the line to the landing, within 1 mm.
     for p in &path {
         assert!(
-            to_segment(*p, handed, to) <= 1_000,
+            to_segment(*p, (seat().x, seat().z), to) <= 1_000,
             "{p:?} off the line to {to:?}"
         );
     }
@@ -888,6 +888,9 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
     while near(&b) >= room {
         now += TICK;
         b.step(now);
+        if (now - at) % 1_000_000 == 0 {
+            println!("walker at {:?}", place_of(&b, other()));
+        }
         assert!(now < at + 20_000_000, "never at the stand point");
     }
     let asked = now;
