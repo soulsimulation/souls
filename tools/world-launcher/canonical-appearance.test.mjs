@@ -42,3 +42,14 @@ test('existing pinned native editKinds accepts the exact import identity (option
  const pkg=process.env.SOULS_REPLICA_PKG,wire=await import(pathToFileURL(join(pkg,'replica.js')).href);wire.initSync({module:readFileSync(join(pkg,'replica_bg.wasm'))});
  const f=appearanceFixture();assert.equal(canonicalAppearance({...f.input,editKinds:wire.editKinds}).rows[0].kind,KIND);
 });
+test('an exported world keeps each own def as stored: its body hashes to the hash its kind row names (mars-camp stair)',async()=>{
+ const {execFileSync}=await import('node:child_process'),{mkdtempSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os');
+ const root=new URL('../../',import.meta.url).pathname,dir=mkdtempSync(join(tmpdir(),'appearance-export-')),out=join(dir,'facts.json');
+ try{
+  execFileSync(process.execPath,['v2/tools/import-eden/export/export.ts','--template','worlds/templates/mars-camp.json','--out',out],{cwd:root,timeout:60000,stdio:'pipe'});
+  const f=JSON.parse(readFileSync(out,'utf8')),kinds=new Map(f.kinds.map(k=>[k.ref,k.hash]));
+  assert.ok(f.ground.defs.some(r=>r.ref==='mars-lookout-stair@1'));
+  for(const row of f.ground.defs){const stored=JSON.parse(row.body),{budget,...body}=defSchema.parse(stored);
+   assert.equal(hashOf(body),stored.hash,`${row.ref}: body hashes to its stored hash`);if(kinds.has(row.ref))assert.equal(kinds.get(row.ref),stored.hash,row.ref);}
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
