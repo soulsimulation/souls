@@ -159,6 +159,11 @@ TODO, or already ran in the baseline, the id stays under `removed` with `rename.
 naming it, and the gate still blocks. Several old ids may name the same new replacement (tests merged into one). Anything unlisted blocks as before. The receipt lists
 `renamed` and records `renamesSha256` beside `quarantineSha256`.
 
+**Recorded removals (#5539).** A test deleted on purpose, with nothing replacing it (for example one that tests only the
+old engine), gets an entry with `removed: true` in place of `to`, plus `step`, `from`, `reason` and `pr`. The reason is
+required, so nothing disappears silently. The gate lists the id under `retired`, with its reason, and does not block on
+it. The PR check accepts the entry as it accepts a rename.
+
 **Declared in the PR (#1462).** CI's `repo` job runs `.github/scripts/gate-renames.mjs` on every pull request and merge
 group. It reads the literal titles of `test()`, `it()`, `describe()`, `suite()` and `t.test()` in each changed test file
 the gate runs (the step follows `one-validation.sh`), at the merge base and at the head. A title that is gone from its

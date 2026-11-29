@@ -246,7 +246,7 @@ impl World {
     }
 
     /// A new process: the activities read back from the tree, a new controller and due list.
-    fn restart(&mut self) {
+    pub(super) fn restart(&mut self) {
         let kinds = self.acts.kinds.values().cloned().collect();
         let mut c = super::controller(self.root, &self.bodies);
         self.acts = Activities::restore(

@@ -717,7 +717,31 @@ fn serve_indoors(tag: &str) -> Run {
 }
 
 fn serve_with(tag: &str, store: Mem, indoor: bool) -> Run {
+    serve_gone(tag, store, indoor, worldd::away::GONE_AFTER)
+}
+
+/// [`serve_with`] where a Soul's client away `gone_after` leaves its activities (#5378).
+fn serve_gone(tag: &str, store: Mem, indoor: bool, gone_after: Micros) -> Run {
+    let (cfg, rules) = config(indoor, gone_after);
+    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    let path = std::env::temp_dir().join(format!("t1-{tag}-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).unwrap();
+    let door = world.door();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let door = door.clone();
+            std::thread::spawn(move || answers::serve(door, stream));
+        }
+    });
+    Run { world, store, path }
+}
+
+/// The test world's configuration and rules: its bodies (indoors or not), its activity kinds, and how long a Soul's
+/// client is away before it is gone.
+fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
     let mut cfg = Config::new(LINEAGE, 1);
+    cfg.gone_after = gone_after;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
         bodies_on(indoor)
     }));
@@ -750,18 +774,7 @@ fn serve_with(tag: &str, store: Mem, indoor: bool) -> Run {
         kinds: Json::Obj(Vec::new()).into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
-    let path = std::env::temp_dir().join(format!("t1-{tag}-{}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path).unwrap();
-    let door = world.door();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let door = door.clone();
-            std::thread::spawn(move || answers::serve(door, stream));
-        }
-    });
-    Run { world, store, path }
+    (cfg, rules)
 }
 
 impl Run {
@@ -2274,6 +2287,337 @@ fn t2_a_join_at_any_is_taken_from_near_and_refused_from_far() {
     assert!(r.contains("together.too-far"), "{r}");
     c[1].act("activity:join", Some(open), &[])
         .expect("from 0.6 m, naming no place");
+    run.stop();
+}
+
+/// #5378: a gateway's connection to the world that tells it whose clients are connected (its presence frame, as
+/// `gatewayd::world_link::presence_frame` writes it): Souls by number, here or not, and whether the word is whole.
+fn tell(s: &mut UnixStream, rows: &[(u64, bool)], whole: bool) {
+    let grant = |n: u64| {
+        let s = soul(n);
+        let scope = replica::encode::to_hex(&s.scope().0);
+        format!("soul-{scope}-{}", s.counter())
+    };
+    let rows: Vec<(String, bool)> = rows.iter().map(|(n, h)| (grant(*n), *h)).collect();
+    let f = worldd::away::frame(&rows, whole);
+    s.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+        .unwrap();
+    s.write_all(&f).unwrap();
+}
+
+/// The `souls:member-gone` events logged: (activity, Soul, away since, when written).
+fn gones(run: &Run) -> Vec<(Id, Id, Micros, Micros)> {
+    run.entries()
+        .into_iter()
+        .flat_map(|e| {
+            let at = e.envelope.at;
+            e.events
+                .into_iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
+                .map(move |ev| {
+                    let since = match ev.fields[&4] {
+                        Value::Uint(t) => t as Micros,
+                        _ => panic!("since"),
+                    };
+                    (
+                        read_id(&ev.fields[&1]).unwrap(),
+                        read_id(&ev.fields[&3]).unwrap(),
+                        since,
+                        at,
+                    )
+                })
+        })
+        .collect()
+}
+
+/// #5378 T8.1: a member whose Soul's client is away (here a test's 1.5 s, two minutes in a world) is taken out of its
+/// activity, a membership change only: the rest are told (`souls:member-gone`, to the members), and its place is free
+/// again for a later arrival. A Soul whose client comes back first stays in.
+#[test]
+fn t8_1_a_member_away_too_long_is_taken_out_and_its_place_is_free() {
+    let run = serve_gone("gone-member", Mem::with(Vec::new()), false, 1_500_000);
+    let mut c: Vec<Client> = (1..=3).map(|n| run.client(n)).collect();
+    let mut gw = UnixStream::connect(&run.path).unwrap();
+    tell(&mut gw, &[(1, true), (2, true), (3, true)], true);
+    let kind = [(1, Value::Text(name(&full(GROUP))))];
+    let open = run.created(
+        &c[0]
+            .act("activity:propose", Some(ground()), &kind)
+            .expect("proposed"),
+    );
+    for k in [0, 1] {
+        c[k].act("activity:join", Some(open), &[]).expect("joined");
+    }
+    let place = |run: &Run| {
+        let (p, _) = run.last(2);
+        p
+    };
+    let stood = place(&run);
+    // Soul 1's client goes and comes back within the time: it stays in.
+    tell(&mut gw, &[(1, false)], false);
+    std::thread::sleep(Duration::from_millis(500));
+    tell(&mut gw, &[(1, true)], false);
+    // Soul 2's client goes.
+    tell(&mut gw, &[(2, false)], false);
+    assert!(until(&run, |r| !gones(r).is_empty()), "Soul 2 never gone");
+    std::thread::sleep(Duration::from_millis(2_000));
+    let g = gones(&run);
+    println!("t8.1: gone {g:?}");
+    assert_eq!(g.len(), 1, "Soul 2 alone, once: {g:?}");
+    let (activity, who, since, at) = g[0];
+    assert_eq!((activity, who), (open, soul(2)));
+    assert!(
+        at - since >= 1_500_000,
+        "after its time away: {}",
+        at - since
+    );
+    assert_eq!(place(&run), stood, "Soul 2 was not moved");
+    // Its place is free: Soul 3 takes it, and Soul 2, back, finds the group full.
+    c[2].act("activity:join", Some(open), &[])
+        .expect("Soul 3 joins in Soul 2's place");
+    tell(&mut gw, &[(2, true)], false);
+    let r = c[1]
+        .act("activity:join", Some(open), &[])
+        .expect_err("full again");
+    assert!(r.contains("activity-full"), "{r}");
+    run.stop();
+}
+
+/// #5378: Soul `n`'s intent `verb` (its `sequence`) on `target`, as its client sends it, never expiring.
+fn intent_bytes(n: u64, sequence: u64, verb: &str, target: Id, p: &[(u64, Value)]) -> Vec<u8> {
+    let i = Intent {
+        actor: Actor::Soul(soul(n)),
+        verb: name(verb),
+        target: Some(Target::Node(target)),
+        parameters: p.iter().cloned().collect(),
+        sequence,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: i64::MAX,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    encode(&i.to_value()).unwrap()
+}
+
+/// A lockstep world of the test's kinds on `store` (a restart when it holds a log), a Soul gone after 1 s away.
+fn lockstep(store: Mem) -> answers::World {
+    let (mut cfg, rules) = config(false, 1_000_000);
+    cfg.lockstep = true;
+    cfg.measures = false;
+    answers::start(world(), rules, store, cfg).expect("the world starts")
+}
+
+/// Runs a lockstep world to the end of tick `tick`.
+fn run_to(w: &answers::World, tick: i64) {
+    let (done, ran) = std::sync::mpsc::channel();
+    w.events.send(answers::Event::RunTo { tick, done }).unwrap();
+    ran.recv_timeout(Duration::from_secs(60)).unwrap();
+}
+
+/// The effect records of `store`'s log, and its presence words with their ticks.
+fn logged(store: &Mem) -> (Vec<Vec<u8>>, Vec<(u64, sim::recorder::Input)>) {
+    let records = recover(&store.0.lock().unwrap().bytes).unwrap().records;
+    let words = sim::recorder::inputs(&records)
+        .unwrap()
+        .into_iter()
+        .flat_map(|(tick, inputs)| {
+            inputs
+                .into_iter()
+                .filter(|i| matches!(i, sim::recorder::Input::Presence { .. }))
+                .map(move |i| (tick, i))
+        })
+        .collect();
+    (records, words)
+}
+
+/// The events named `name` in `records`.
+fn named(records: &[Vec<u8>], name: &str) -> usize {
+    records
+        .iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .flat_map(|r| Part::read(r).unwrap().effects)
+        .flat_map(|e| e.events.into_iter().flatten())
+        .filter(|ev| ev.name.as_str() == name)
+        .count()
+}
+
+/// #5378: the presence words are the log's inputs like any other. In a lockstep world Souls 1 and 2 join a group; the
+/// gateway's whole word has both here, then its connection ends; a second later both are gone and the group ends.
+/// - **Replay:** a fresh world fed the run's intents at their ticks and its recorded presence words at theirs
+///   (`Event::InputAt`) writes the same effects, byte for byte (`recorder::effect_hash`).
+/// - **Restore:** the same run stopped at tick 10, just after the gateway went and before anyone is gone, and started
+///   again from its log, reads the presence words from the log and frees both on the same ticks.
+#[test]
+fn t8_a_log_with_presence_words_replays_and_restores_to_the_same_effects() {
+    let kind = [(1, Value::Text(name(&full(GROUP))))];
+    let propose = (2, intent_bytes(1, 1, "activity:propose", ground(), &kind));
+    let arrive = |w: &answers::World, (tick, bytes): &(i64, Vec<u8>)| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        w.events
+            .send(answers::Event::ArrivalAt {
+                tick: *tick,
+                bytes: bytes.clone(),
+                reply,
+            })
+            .unwrap();
+        rx
+    };
+    let effects = |records: &[Vec<u8>]| -> Vec<Effect> {
+        records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .flat_map(|r| Part::read(r).unwrap().effects)
+            .collect()
+    };
+    // The script: propose at tick 2, the whole word, both join at tick 5, the gateway goes after tick 8; stopped and
+    // started again after tick 10 when `restart`; run to tick 60.
+    let run = |restart: bool| {
+        let store = Mem::with(Vec::new());
+        let mut w = lockstep(store.clone());
+        let mut replies = vec![arrive(&w, &propose)];
+        w.events
+            .send(answers::Event::Presence(
+                1,
+                vec![(soul(1), true), (soul(2), true)],
+                true,
+            ))
+            .unwrap();
+        run_to(&w, 4);
+        let group = effects(&logged(&store).0)
+            .iter()
+            .find_map(|e| match &e.body {
+                Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                    Change::Create { node, kind, .. } if kind.as_str() == full(GROUP) => {
+                        Some(*node)
+                    }
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the group proposed");
+        let joins = vec![
+            (5, intent_bytes(1, 2, "activity:join", group, &[])),
+            (5, intent_bytes(2, 1, "activity:join", group, &[])),
+        ];
+        replies.extend(joins.iter().map(|j| arrive(&w, j)));
+        run_to(&w, 8);
+        w.events.send(answers::Event::PresenceEnded(1)).unwrap();
+        run_to(&w, 10);
+        assert_eq!(named(&logged(&store).0, replica::activity::MEMBER_GONE), 0);
+        if restart {
+            w.stop();
+            w = lockstep(store.clone());
+        }
+        run_to(&w, 60);
+        w.stop();
+        drop(replies);
+        let (records, words) = logged(&store);
+        (records, words, joins)
+    };
+    let gone_at = |records: &[Vec<u8>]| -> Vec<Micros> {
+        effects(records)
+            .iter()
+            .filter(|e| {
+                e.events
+                    .iter()
+                    .flatten()
+                    .any(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
+            })
+            .map(|e| e.envelope.at)
+            .collect()
+    };
+    let (records, words, joins) = run(false);
+    assert_eq!(
+        named(&records, replica::activity::MEMBER_GONE),
+        2,
+        "both gone"
+    );
+    assert_eq!(named(&records, "souls:activity-left"), 2);
+    assert_eq!(
+        words.len(),
+        2,
+        "the whole word and the gateway's end: {words:?}"
+    );
+    let ticks: Vec<u64> = words.iter().map(|w| w.0).collect();
+    println!(
+        "t8 replay: presence words at ticks {ticks:?}; gone at {:?}",
+        gone_at(&records)
+    );
+
+    // Replay: the intents and the presence words, each at its tick.
+    let again = Mem::with(Vec::new());
+    let r = lockstep(again.clone());
+    let replies: Vec<_> = std::iter::once(&propose)
+        .chain(&joins)
+        .map(|a| arrive(&r, a))
+        .collect();
+    for (tick, input) in &words {
+        r.events
+            .send(answers::Event::InputAt {
+                tick: i64::try_from(*tick).unwrap(),
+                input: input.clone(),
+            })
+            .unwrap();
+    }
+    run_to(&r, 60);
+    r.stop();
+    drop(replies);
+    let (replayed, _) = logged(&again);
+    assert_eq!(
+        sim::recorder::effect_hash(&records),
+        sim::recorder::effect_hash(&replayed),
+        "the replay writes the same effects"
+    );
+
+    // Restore: stopped after tick 10 and started again from its log.
+    let (restored, _, _) = run(true);
+    assert_eq!(
+        gone_at(&restored),
+        gone_at(&records),
+        "the restarted world frees both from the logged presence words, on the same ticks"
+    );
+}
+
+/// #5378 T8.3: when the gateway's connection ends nobody's client is connected; after the time away every member is
+/// taken out, and an activity with no members left ends: nothing outlives it with nobody connected.
+#[test]
+fn t8_3_an_activity_with_nobody_connected_ends() {
+    let run = serve_gone("gone-all", Mem::with(Vec::new()), false, 1_000_000);
+    let mut c: Vec<Client> = (1..=2).map(|n| run.client(n)).collect();
+    let mut gw = UnixStream::connect(&run.path).unwrap();
+    tell(&mut gw, &[(1, true), (2, true)], true);
+    let kind = [(1, Value::Text(name(&full(GROUP))))];
+    let open = run.created(
+        &c[0]
+            .act("activity:propose", Some(ground()), &kind)
+            .expect("proposed"),
+    );
+    for k in [0, 1] {
+        c[k].act("activity:join", Some(open), &[]).expect("joined");
+    }
+    drop(gw);
+    let removed = |run: &Run| {
+        run.entries().iter().any(|e| match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .any(|c| matches!(c.change, Change::Remove { node } if node == open)),
+            _ => false,
+        })
+    };
+    assert!(until(&run, removed), "the activity never ended");
+    let who: BTreeSet<Id> = gones(&run).iter().map(|g| g.1).collect();
+    println!("t8.3: gone {who:?}; the activity's node removed");
+    assert_eq!(who, BTreeSet::from([soul(1), soul(2)]));
     run.stop();
 }
 

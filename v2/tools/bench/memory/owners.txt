@@ -1,5 +1,8 @@
 # Owners of a worldd heap profile (M12, #5511; read by owners.py, README.md). One rule a line:
 # owner<TAB>regex [&& regex]. The first rule, in this order, whose every regex matches some frame of a stack wins.
+J1 fork archive: the based bundler's whole-world projections, per record (archive::Bundler::feed_based)	Bundler::feed_based
+J2 fork archive: its open, the public history re-derived from the base (Archiver::open_based_with_redactions)	open_based_with_redactions
+J3 archive: the rest of the archiver's thread	archive::|serve::archiving
 A1 kind library: the parsed entries, read once (serve::entries)	rules::json && serve::entries
 A2 kind library: 4 more whole copies (answers::start x2, Engine::with_structure, Engine::with_loads)	rules::json::Value as core::clone
 A3 kind library: other parsed JSON (activities, served entries)	rules::json
@@ -11,6 +14,7 @@ C2 ground and nav: terrain, surfaces, routes, pieces (clock's and planner's town
 B4 world tree copy: readers' snapshot (frozen::Publisher)	Publisher::new|sim::frozen
 B5 world tree copy: answers' frozen start	Replica::frozen && answers::start
 B6 world tree x2 read from the checkpoint (the engine's live tree; the towns' and stream's base)	answers::restore|checkpoint::restore
+B7 world tree copies kept by serve itself (a fork's start: Replica::frozen, Tree::frozen)	Replica::frozen|Tree::frozen
 D1 public stream: the player's last whole picture (encoded values)	PublicPlayer
 D2 public stream: the public view's own tree and writer	PublicWriter|view_out
 E1 the world's import, kept encoded (Built.part)	encode::encode && build_from

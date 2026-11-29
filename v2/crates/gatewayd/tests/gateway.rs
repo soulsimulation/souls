@@ -547,14 +547,17 @@ fn unix_us() -> i64 {
         .as_micros() as i64
 }
 
-/// A stand-in world that takes `n` intents (after the gateway's handover ask), never answers, then goes away for good.
+/// A stand-in world that takes `n` intents (past the gateway's handover ask and presence words), never answers, then
+/// goes away for good.
 async fn mute_world(listener: UnixListener, n: usize) {
     let (mut s, _) = listener.accept().await.unwrap();
-    for _ in 0..=n {
+    let mut taken = 0;
+    while taken < n {
         let mut len = [0u8; 4];
         s.read_exact(&mut len).await.unwrap();
         let mut bytes = vec![0u8; u32::from_be_bytes(len) as usize];
         s.read_exact(&mut bytes).await.unwrap();
+        taken += usize::from(Intent::read(&bytes).is_ok());
     }
 }
 

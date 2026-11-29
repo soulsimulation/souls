@@ -539,6 +539,10 @@ pub struct Packer<S: Store> {
     head_etag: Option<String>,
     base: Option<[u8; 32]>,
     pub writes: Writes,
+    /// For [`Packer::took`]: the based manifests' rows, and the last closed object read (its first record, its
+    /// records), kept while records already taken are sent again.
+    rows: Option<Vec<Row>>,
+    read: Option<(u64, Vec<Vec<u8>>)>,
 }
 
 impl<S: Store> Packer<S> {
@@ -563,6 +567,8 @@ impl<S: Store> Packer<S> {
             head_etag: None,
             base: None,
             writes: Writes::default(),
+            rows: None,
+            read: None,
         };
         if let Some(h) = p.store.get(&p.key("head"))? {
             p.head_etag = Some(h.etag);
@@ -611,6 +617,8 @@ impl<S: Store> Packer<S> {
             head_etag: None,
             base: Some(hash),
             writes: Writes::default(),
+            rows: None,
+            read: None,
         };
         let key = p.key(&format!("base/{}", replica::encode::to_hex(&hash)));
         immutable_store(&p.store, &key, &bytes)?;
@@ -665,6 +673,7 @@ impl<S: Store> Packer<S> {
         if n > self.next {
             return refuse("archive-gap", format!("record {n} after {}", self.next));
         }
+        (self.rows, self.read) = (None, None);
         let day = if self.base.is_some() && sim::recorder::is_input(&bytes) {
             sim::recorder::read(&bytes)?;
             self.open_day
@@ -684,6 +693,61 @@ impl<S: Store> Packer<S> {
         Ok(())
     }
 
+    /// Whether a based archive took record `n` as `bytes` (M20, #5554): from the open object, or from the closed one
+    /// that holds it, read back from the store and checked against its manifest. A start sends again the records
+    /// since the log's last cut, in order, so the based manifests' rows are read once and the last object read is
+    /// kept, until a new record comes.
+    fn took(&mut self, n: u64, bytes: &[u8]) -> R<bool> {
+        if n >= self.next {
+            return Ok(false);
+        }
+        if n >= self.open_first {
+            return Ok(self
+                .open
+                .get((n - self.open_first) as usize)
+                .map(Vec::as_slice)
+                == Some(bytes));
+        }
+        if !self
+            .read
+            .as_ref()
+            .is_some_and(|(first, records)| n >= *first && n - first < records.len() as u64)
+        {
+            if self.rows.is_none() {
+                let mut rows = Vec::new();
+                let mut manifest = self.day.as_ref().map(|(m, _)| m.clone());
+                while let Some(m) = manifest {
+                    manifest = match &m.previous {
+                        Some(key) => Some(Manifest::read(&get(&self.store, key)?)?),
+                        None => None,
+                    };
+                    rows.extend(m.rows);
+                }
+                self.rows = Some(rows);
+            }
+            let Some(r) = self
+                .rows
+                .iter()
+                .flatten()
+                .find(|r| r.first <= n && n - r.first < r.count)
+            else {
+                return Ok(false);
+            };
+            let object = get(&self.store, &r.key)?;
+            if sha256(&object) != r.sha256 {
+                return refuse("archive-hash", r.key.clone());
+            }
+            let s = Segment::read(&object)?;
+            self.read = Some((s.first, s.records));
+        }
+        Ok(self.read.as_ref().is_some_and(|(first, records)| {
+            n.checked_sub(*first)
+                .and_then(|i| records.get(i as usize))
+                .map(Vec::as_slice)
+                == Some(bytes)
+        }))
+    }
+
     /// Closes the open object, if any (at shutdown, or a test's end).
     pub fn flush(&mut self) -> R<()> {
         if self.open.is_empty() {
@@ -693,6 +757,8 @@ impl<S: Store> Packer<S> {
     }
 
     fn close(&mut self) -> R<()> {
+        // A closed object gains a manifest row: read the rows again when a record is next sent again.
+        self.rows = None;
         let seg = Segment {
             header: self.header.clone(),
             first: self.open_first,
@@ -802,13 +868,14 @@ pub const WINDOW: i64 = WINDOW_LEAST;
 /// Builds bundles from records (rule 3): the root's public view at the history level ([`Level::Sampled`]: motion
 /// thinned to one sample a second per node, R3's lowest level that still draws motion), in windows of [`WINDOW`] of
 /// world time, each with the public snapshot at its start.
-#[derive(Clone)]
 struct BasedWindow {
     start: i64,
     snapshot: Value,
     view: View,
     baseline: Value,
     observed: Value,
+    /// `observed`'s digest, once taken (M20, #5554).
+    observed_digest: Option<Vec<u8>>,
     cursor: (u64, u64),
     rows: Vec<Value>,
     base_hash: [u8; 32],
@@ -820,6 +887,88 @@ struct BasedHistory {
     base_hash: [u8; 32],
 }
 
+/// What a based bundler knows of `before`'s public projection (M20, #5554), so that an effect projects the world once
+/// at most: the last projected effect's `after` is the next one's `before`.
+enum Public {
+    /// Not known (at the start, and after an effect it did not project): projected again when needed.
+    Unknown,
+    /// The open window's `observed`, but for field 1 (`State::next`), which is `before.next`.
+    Observed,
+    /// This value, exactly.
+    Held(Value),
+}
+
+/// [`observation_delta`] between two projections this bundler made, each checked when it was projected (M20, #5554):
+/// the same rows, found by walking both id-ordered lists in step, so neither is checked again nor copied whole.
+/// `None` if a list is not in strict id order, as a projection's always is; the caller then asks replica.
+fn projected_delta(before: &Value, after: &Value) -> R<Option<Value>> {
+    let (Value::Map(old), Value::Map(new)) = (before, after) else {
+        return Ok(None);
+    };
+    let mut delta = BTreeMap::new();
+    for (k, v) in new.iter().filter(|(k, v)| old.get(k) != Some(*v)) {
+        if ![2, 3, 4, 6, 8, 9].contains(k) {
+            delta.insert(*k, v.clone());
+            continue;
+        }
+        let (Some(Value::Array(a)), Value::Array(b)) = (old.get(k), v) else {
+            return Ok(None);
+        };
+        let id = |rows: &[Value], i: usize| -> R<Option<Id>> {
+            rows.get(i)
+                .map(|r| match r {
+                    Value::Array(p) if p.len() == 2 => read_id(&p[0]),
+                    _ => refuse("public-stream-record", "expected an id/value pair"),
+                })
+                .transpose()
+        };
+        let mut rows = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        let mut last: Option<Id> = None;
+        loop {
+            let (x, y) = (id(a, i)?, id(b, j)?);
+            let at = match (x, y) {
+                (None, None) => break,
+                (Some(x), Some(y)) => x.min(y),
+                (Some(x), None) => x,
+                (None, Some(y)) => y,
+            };
+            if last.is_some_and(|l| l >= at) {
+                return Ok(None);
+            }
+            last = Some(at);
+            let was = (x == Some(at)).then(|| &a[i]);
+            let now = (y == Some(at)).then(|| &b[j]);
+            i += usize::from(was.is_some());
+            j += usize::from(now.is_some());
+            fn value(r: Option<&Value>) -> Option<&Value> {
+                match r {
+                    Some(Value::Array(p)) => p.get(1),
+                    _ => None,
+                }
+            }
+            if value(was) != value(now) {
+                let mut row = vec![at.to_value()];
+                row.extend(value(now).cloned());
+                rows.push(Value::Array(row));
+            }
+        }
+        delta.insert(*k, Value::Array(rows));
+    }
+    Ok(Some(Value::Map(delta)))
+}
+
+/// Two projections equal but for field 1 (`State::next`), compared in place.
+fn same_but_next(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Map(a), Value::Map(b)) => a
+            .iter()
+            .filter(|(k, _)| **k != 1)
+            .eq(b.iter().filter(|(k, _)| **k != 1)),
+        _ => a == b,
+    }
+}
+
 pub struct Bundler {
     header: Option<Header>,
     redactions: Redactions,
@@ -828,6 +977,7 @@ pub struct Bundler {
     root: Id,
     open: Option<(i64, Value, View)>,
     based: Option<BasedHistory>,
+    public: Public,
 }
 
 impl Bundler {
@@ -841,6 +991,7 @@ impl Bundler {
             root,
             open: None,
             based: None,
+            public: Public::Unknown,
         }
     }
 
@@ -867,6 +1018,7 @@ impl Bundler {
                 base_hash: sha256(&base.bytes()?),
                 ..BasedHistory::default()
             }),
+            public: Public::Unknown,
         })
     }
     fn projected(&self, header: &Header, state: &State) -> R<Value> {
@@ -874,7 +1026,8 @@ impl Bundler {
         replica::stream::public::validate_projection(header, &public)?;
         Ok(public)
     }
-    fn close_based(&self, header: &Header, open: BasedWindow) -> R<Option<Bundle>> {
+    /// The window as a bundle, read in place: the open one is published every few seconds (M20, #5554).
+    fn close_based(&self, header: &Header, open: &BasedWindow) -> R<Option<Bundle>> {
         if open.rows.is_empty() && open.view.output().records.is_empty() {
             return Ok(None);
         }
@@ -908,16 +1061,20 @@ impl Bundler {
                     None
                 }
             });
+        let observed = match &open.observed_digest {
+            Some(d) => d.clone(),
+            None => digest(&open.observed)?,
+        };
         let observation = map(vec![
             (1, Value::Uint(1)),
             (2, Value::Bytes(header.hash().to_bytes())),
-            (3, open.baseline),
+            (3, open.baseline.clone()),
             (
                 4,
                 Value::Array(vec![Value::Uint(open.cursor.0), Value::Uint(open.cursor.1)]),
             ),
-            (5, Value::Array(open.rows)),
-            (6, Value::Bytes(digest(&open.observed)?)),
+            (5, Value::Array(open.rows.clone())),
+            (6, Value::Bytes(observed)),
             (7, terminal),
             (8, Value::Bytes(open.base_hash.to_vec())),
         ]);
@@ -928,16 +1085,22 @@ impl Bundler {
             header.hash().to_bytes(),
             open.start,
             WINDOW,
-            open.snapshot,
+            open.snapshot.clone(),
             view.to_value(),
             observation,
         )
         .map(Some)
     }
+    /// Feeds one record of a based archive. With no whole-world copy (M20, #5554): `before` and `after` take each
+    /// effect in turn; the world is projected only for an effect that may be observed (a motion sample the view thins
+    /// is not), and `before`'s projection is the last projected effect's `after`, so an effect projects it once at
+    /// most. The part is not first applied whole to a copy: every caller stops at a refusal, and an archiver's record
+    /// was applied whole to its canonical tree before it gets here.
     fn feed_based(&mut self, header: &Header, record: u64, bytes: &[u8]) -> R<Vec<Bundle>> {
         let part = Part::read(bytes)?;
-        let mut whole = self.before.clone();
-        whole.apply(header, &part)?;
+        if part.header != header.hash().to_bytes() {
+            return refuse("header-mismatch", "the part names another header");
+        }
         let mut mode = self.based.take().ok_or_else(|| Refusal {
             name: "archive-base",
             detail: "based builder missing".into(),
@@ -946,8 +1109,6 @@ impl Bundler {
             let mut done = Vec::new();
             for (offset, e) in part.effects.iter().enumerate() {
                 self.after.apply_entry(header, e)?;
-                let old = self.projected(header, &self.before)?;
-                let after = self.projected(header, &self.after)?;
                 let start = match mode.anchor {
                     Some(anchor) => e
                         .envelope
@@ -981,22 +1142,45 @@ impl Bundler {
                 let prior = view.output().records.len();
                 view.step(&self.before, e, &self.after, &self.redactions)?;
                 let kept = view.output().records.len() != prior;
-                let mut old_visible = old.clone();
-                let mut after_visible = after.clone();
-                if let Value::Map(m) = &mut old_visible {
-                    m.remove(&1);
-                }
-                if let Value::Map(m) = &mut after_visible {
-                    m.remove(&1);
-                }
                 let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
                     && !kept;
-                let observe = kept || (!thinned && old_visible != after_visible);
+                if thinned {
+                    // Never observed, so neither projection is needed; `before`'s is no longer known.
+                    self.public = Public::Unknown;
+                    self.before.apply_entry(header, e)?;
+                    continue;
+                }
+                let computed = match self.public {
+                    Public::Unknown => Some(self.projected(header, &self.before)?),
+                    _ => None,
+                };
+                let after = self.projected(header, &self.after)?;
+                let observe = kept || {
+                    let old = match (&computed, &self.public) {
+                        (Some(v), _) | (None, Public::Held(v)) => v,
+                        _ => &mode.open.as_ref().expect("observed window").observed,
+                    };
+                    !same_but_next(old, &after)
+                };
                 if observe {
                     mode.anchor.get_or_insert(e.envelope.at);
                     if !same {
+                        let old = match computed {
+                            Some(v) => v,
+                            None => match std::mem::replace(&mut self.public, Public::Unknown) {
+                                Public::Held(v) => v,
+                                _ => {
+                                    let open = mode.open.as_ref().expect("observed window");
+                                    let mut v = open.observed.clone();
+                                    if let Value::Map(m) = &mut v {
+                                        m.insert(1, Value::Uint(self.before.next));
+                                    }
+                                    v
+                                }
+                            },
+                        };
                         if let Some(open) = mode.open.take() {
-                            done.extend(self.close_based(header, open)?);
+                            done.extend(self.close_based(header, &open)?);
                         }
                         mode.open = Some(BasedWindow {
                             start,
@@ -1007,23 +1191,37 @@ impl Bundler {
                             view: probe.take().expect("candidate view"),
                             baseline: old.clone(),
                             observed: old,
+                            observed_digest: None,
                             cursor: (record, offset as u64),
                             rows: Vec::new(),
                             base_hash: mode.base_hash,
                         });
                     }
                     let open = mode.open.as_mut().expect("observation window");
-                    let delta = observation_delta(header, &open.observed, &after)?;
+                    let delta = match projected_delta(&open.observed, &after)? {
+                        Some(d) => d,
+                        None => observation_delta(header, &open.observed, &after)?,
+                    };
+                    let prior = match open.observed_digest.take() {
+                        Some(d) => d,
+                        None => digest(&open.observed)?,
+                    };
+                    let next = digest(&after)?;
                     open.rows.push(Value::Array(vec![
                         Value::Uint(record),
                         Value::Uint(offset as u64 + 1),
                         Value::Uint(e.envelope.sequence),
                         int(e.envelope.at),
-                        Value::Bytes(digest(&open.observed)?),
-                        Value::Bytes(digest(&after)?),
+                        Value::Bytes(prior),
+                        Value::Bytes(next.clone()),
                         delta,
                     ]));
                     open.observed = after;
+                    open.observed_digest = Some(next);
+                    self.public = Public::Observed;
+                } else if !matches!(self.public, Public::Observed) {
+                    // `before` takes the effect next: `after` is then its projection, exactly.
+                    self.public = Public::Held(after);
                 }
                 self.before.apply_entry(header, e)?;
             }
@@ -1098,7 +1296,7 @@ impl Bundler {
         .map(Some)
     }
     fn clone_based_open(&self) -> R<Option<Bundle>> {
-        match self.based.as_ref().and_then(|m| m.open.clone()) {
+        match self.based.as_ref().and_then(|m| m.open.as_ref()) {
             Some(open) => self.close_based(self.header.as_ref().expect("based header"), open),
             None => Ok(None),
         }
@@ -1106,12 +1304,8 @@ impl Bundler {
 
     /// Closes the open window (at shutdown).
     pub fn finish(&mut self) -> R<Option<Bundle>> {
-        if let Some(mode) = &mut self.based {
-            let open = mode.open.clone();
-            return match open {
-                Some(open) => self.close_based(self.header.as_ref().expect("based header"), open),
-                None => Ok(None),
-            };
+        if self.based.is_some() {
+            return self.clone_based_open();
         }
         self.close()
     }
@@ -1305,7 +1499,9 @@ pub struct Archiver<S: Store> {
     bundler: Bundler,
     indexer: Indexer,
     header: Header,
-    based: Option<(Tree, BTreeMap<u64, Vec<u8>>, Base)>,
+    /// A based archive's canonical tree and base. Its records are not kept here (M20, #5554): the store and the
+    /// packer's open object hold them.
+    based: Option<(Tree, Base)>,
 }
 
 impl<S: Store + Clone> Archiver<S> {
@@ -1362,20 +1558,10 @@ impl<S: Store + Clone> Archiver<S> {
             bundler: Bundler::from_base_with_redactions(&base, redactions.clone())?,
             indexer: Indexer::new(redactions.clone()),
             header,
-            based: Some((canonical, BTreeMap::new(), base)),
+            based: Some((canonical, base)),
         };
-        if let Some(f) = fetched {
-            for segment in f.segments {
-                for (offset, raw) in segment.records.into_iter().enumerate() {
-                    let n = segment.first + offset as u64;
-                    if sim::recorder::is_input(&raw) {
-                        sim::recorder::read(&raw)?;
-                    }
-                    out.based.as_mut().expect("based archive").1.insert(n, raw);
-                }
-            }
-        }
-        out.refresh_redactions_inner(redactions, true)?;
+        let segments = fetched.map(|f| f.segments).unwrap_or_default();
+        out.rederive(redactions, &segments)?;
         Ok(out)
     }
 }
@@ -1393,7 +1579,7 @@ impl<S: Store> Archiver<S> {
         self.based.is_some()
     }
     pub fn source_base(&self) -> u64 {
-        self.based.as_ref().map_or(0, |(_, _, base)| base.record)
+        self.based.as_ref().map_or(0, |(_, base)| base.record)
     }
     /// The existing authoritative text Store is consulted by the caller before publication. Rebuild only the
     /// derived public views when that list changes; private base/source and old hash-addressed bundles stay exact.
@@ -1401,24 +1587,45 @@ impl<S: Store> Archiver<S> {
         self.refresh_redactions_inner(redactions, false)
     }
     fn refresh_redactions_inner(&mut self, redactions: Redactions, force: bool) -> R<bool> {
-        let Some((_, known, base)) = &self.based else {
-            return Ok(false);
-        };
-        if !force && self.bundler.redactions.hash() == redactions.hash() {
+        if self.based.is_none() || (!force && self.bundler.redactions.hash() == redactions.hash()) {
             return Ok(false);
         }
+        // The records since the base, read back from the store: none are kept in memory (M20, #5554).
+        let segments = if self
+            .shelf
+            .store
+            .get(&format!("{}archive/head", self.shelf.prefix))?
+            .is_some()
+        {
+            fetch(&self.shelf.store, &self.shelf.prefix)?.segments
+        } else {
+            Vec::new()
+        };
+        self.rederive(redactions, &segments)?;
+        Ok(true)
+    }
+    /// Derives the public views again from the base, the closed `segments` and the packer's open object, and
+    /// publishes them.
+    fn rederive(&mut self, redactions: Redactions, segments: &[Segment]) -> R<()> {
+        let Some((_, base)) = &self.based else {
+            return Ok(());
+        };
         let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?;
         let mut indexer = Indexer::new(redactions);
         let mut bundles = Vec::new();
         let mut views = BTreeMap::new();
-        for (n, raw) in known {
-            if sim::recorder::is_input(raw) {
-                sim::recorder::read(raw)?;
-                continue;
-            }
-            bundles.extend(bundler.feed_based(&self.header, *n, raw)?);
-            for effect in &Part::read(raw)?.effects {
-                views.extend(indexer.feed(effect)?);
+        let open = (self.packer.open_first, self.packer.open.as_slice());
+        let closed = segments.iter().map(|s| (s.first, s.records.as_slice()));
+        for (first, records) in closed.chain([open]) {
+            for (offset, raw) in records.iter().enumerate() {
+                if sim::recorder::is_input(raw) {
+                    sim::recorder::read(raw)?;
+                    continue;
+                }
+                bundles.extend(bundler.feed_based(&self.header, first + offset as u64, raw)?);
+                for effect in &Part::read(raw)?.effects {
+                    views.extend(indexer.feed(effect)?);
+                }
             }
         }
         bundles.extend(bundler.finish()?);
@@ -1459,7 +1666,7 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()?;
         self.bundler = bundler;
         self.indexer = indexer;
-        Ok(true)
+        Ok(())
     }
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
@@ -1488,9 +1695,9 @@ impl<S: Store> Archiver<S> {
         Ok(())
     }
     pub fn push(&mut self, n: u64, bytes: Vec<u8>) -> R<()> {
-        if let Some((tree, known, _)) = &mut self.based {
+        if let Some((tree, _)) = &mut self.based {
             if n < self.packer.next {
-                return if known.get(&n) == Some(&bytes) {
+                return if self.packer.took(n, &bytes)? {
                     Ok(())
                 } else {
                     refuse(
@@ -1511,11 +1718,7 @@ impl<S: Store> Archiver<S> {
         if !(self.based.is_some() && sim::recorder::is_input(&bytes)) {
             self.feed_public(n, &bytes)?;
         }
-        self.packer.push(n, bytes.clone())?;
-        if let Some((_, known, _)) = &mut self.based {
-            known.insert(n, bytes);
-        }
-        Ok(())
+        self.packer.push(n, bytes)
     }
 
     /// Closes what is open: the object, the window and the day's index.

@@ -9,7 +9,7 @@
 // Titles are read statically from the first argument of test()/it()/describe()/suite() and t.test() in each changed test
 // file the gate runs (fileStep: the commands of tools/test-harness/one-validation.sh), at the merge base and at the head.
 // The gate's ids are `ancestors > title` (with the package first for V3-packages); a title gone from its step at the
-// head needs an entry with that step whose `from` ends with it. A suite (describe) title that is gone needs an entry
+// head needs an entry with that step whose `from` ends with it (a rename, or a removal recorded with `removed: true` and its reason). A suite (describe) title that is gone needs an entry
 // under it (`from` containing `<title> > `), since every test inside it changed id. Titles built at run time are listed
 // as unchecked and never fail. Renamed `to` titles that no changed file declares are reported, so typos show at the PR.
 // The release gate's own comparison (release-gate.mjs compareRuns) stays the backstop for anything this cannot read.
@@ -131,11 +131,11 @@ export function checkRenames(files, renamesJson, quarantineJson) {
       }
       const hit = c.kind === 'suite' ? renames.find(e => inStep(e) && (e.from.includes(`${t} > `) || e.from === t || e.from.endsWith(` > ${t}`)))
         : renames.find(e => inStep(e) && (e.from === t || e.from.endsWith(` > ${t}`)));
-      if (hit) declared.push({ step: g.step, title: t, from: hit.from, to: hit.to, pr: hit.pr });
+      if (hit) declared.push({ step: g.step, title: t, from: hit.from, to: hit.to, removed: !!hit.removed, pr: hit.pr });
       else problems.push({ kind: c.kind === 'suite' ? 'suite-gone' : 'gone', step: g.step, path: c.path, title: t,
         why: c.kind === 'suite'
           ? `suite "${t}" (${c.path}) is gone at the head: every test inside it changed id; add a renames.json entry (step ${g.step}) for each, from "${g.prefix ? g.prefix + ' > ' : ''}${t} > <test>"`
-          : `"${t}" (${c.path}) ran in ${g.step} at the base and is gone at the head: add a renames.json entry {step: "${g.step}", from: "${g.prefix ? g.prefix + ' > ' : ''}${t}", to, reason, pr}` });
+          : `"${t}" (${c.path}) ran in ${g.step} at the base and is gone at the head: add a renames.json entry {step: "${g.step}", from: "${g.prefix ? g.prefix + ' > ' : ''}${t}", to, reason, pr}, or {step, from, removed: true, reason, pr} for a test deleted on purpose` });
     }
     // a declared rename's replacement should be declared by some changed file of the step
     for (const d of declared.filter(d => d.step === g.step)) for (const to of d.to)
@@ -169,7 +169,7 @@ export function main(argv = process.argv.slice(2), log = console.log) {
   const r = checkRenames(files, json('tools/test-harness/renames.json', { schemaVersion: 1, entries: [] }),
     json('tools/test-harness/quarantine.json', { schemaVersion: 1, entries: [], scopeExclusions: [{ step: 'V7', owner: '-', reason: '-' }, { step: 'V8', owner: '-', reason: '-' }] }));
   log(`gate renames: ${files.length} changed gate test file(s) in ${r.groups} step group(s); ${r.declared.length} declared rename(s); ${r.problems.length} problem(s)`);
-  for (const d of r.declared) log(`  declared ${d.step}: "${d.from}" -> ${JSON.stringify(d.to)} (${d.pr})`);
+  for (const d of r.declared) log(`  declared ${d.step}: "${d.from}" -> ${d.removed ? 'removed' : JSON.stringify(d.to)} (${d.pr})`);
   for (const u of r.unchecked) log(`  unchecked ${u.path} (${u.side}): ${u.why}`);
   for (const n of r.notes) log(`  note: ${n}`);
   for (const p of r.problems) { log(`  PROBLEM: ${p.why}`); if (process.env.GITHUB_ACTIONS) log(`::error file=${p.path},title=gate rename::${p.why}`); }

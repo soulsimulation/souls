@@ -82,6 +82,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    (`/w/<world>/<views/world.json stream>pointer`, or `/v1/feed` when no world has a stream). When it does not, its
    previous program and unit go back, it is restarted on them, and the release stops with
    `release.directory-unhealthy` or `release.origin-unhealthy`, saying what the previous one answers.
+   Then, on a machine whose operator installed the watcher's look (`/etc/souls/watch.env`,
+   [alerts](runbook/alerts.md)), the look the same way: its files (`watch.tar`, `install.sh watch`) in
+   `/usr/local/lib/souls/watch` and `souls-watch-look.service`, which must answer `401` to `/ops/watch` without its
+   token, else `release.watch-unhealthy`; elsewhere the move says the look is not installed and goes on.
    Then `mailbox check`: one owner's message, for a grant no Soul holds (nothing reads it; it expires unread), sent
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
    (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose

@@ -138,6 +138,17 @@ take's checks, and `carry:lift` for any other load, judged by the lift's. It say
 being ready. A crew that is not started, knows no load, or holds its load already never says it, nor one whose part is
 seated in a bay (its unseat is judged by the structure rule at its commit).
 
+A member whose Soul's client has been away two minutes leaves its activities (#5378): the gateway tells the world on
+its own connection when a Soul's first socket signs in and its last one goes, and every Soul connected each time it
+connects (`{33: {1: [[grant, 1 | 0], ...], 2: 1 whole | 0}}`, recorded as an input); a gateway connection that ends
+leaves nobody connected, and before its first whole word the world takes nobody out. The member leaves as its own leave
+would (a carry breaks off and its load is set down where it is), caused and acted by the world, and its members are
+told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}`; its body is not moved. Where letting go
+would drop a part its crew holds up, its share of the hold is kept on the crew's node and it leaves; as the part's only
+holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:
+souls:member-gone, 4: the Soul missing}`. An activity whose last member goes ends, so none outlives two minutes with
+nobody connected.
+
 ## Versions and the checker
 
 12. **The first frame each way never changes:** `{1: protocol version, 2: build hash}`, and, from a world that cannot

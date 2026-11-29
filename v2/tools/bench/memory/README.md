@@ -43,6 +43,19 @@ SEED=./worldd-count ./tools/bench/memory/run.sh ./worldd-profile ../worlds/templ
   `SETTLE=420` to come to rest. `STARTS=2` starts it twice and measures the second start. `ENTRIES` is the kind
   library (`content/kinds`).
 
+### As production makes and serves a world
+
+`prod.sh fork|history <bin> <kinds> <facts.json> <run folder>` (M19, #5518): `<bin>` holds one commit's
+`worldd-count`, `worldd-profile`, `gatewayd`, `driver` and `templates` (installed as publish-template), `<kinds>` that
+commit's `content/kinds`. Every serve has a folder store (`WORLDD_STORE=folder:<run folder>/store`) and
+`MALLOC_ARENA_MAX=2`, as production's unit.
+
+- `fork`: the facts seeded as a template's support, published, forked with a creator (`worldd fork --template
+  --through`), then run.sh's count build (second start measured) and profile build (`PSETTLE`, 420 s).
+- `history`: the facts seeded with `SOULS` Souls (50), served with its gateway while the driver runs `LOAD`
+  (`ladder-50-uneven`, 600 s), stopped, then restarted with the count build for `SETTLE` s (600: what it holds ten
+  minutes after the start) and the profile build (`PSETTLE`, 300 s).
+
 ## Read
 
 - `owners.py <label>.dhat.json eb --rules owners.txt`: bytes in use when the profile was written, by owner, with the
@@ -50,6 +63,7 @@ SEED=./worldd-count ./tools/bench/memory/run.sh ./worldd-profile ../worlds/templ
 - Compare its total with the count build's `in_use_B` on its last `settled` line: the profile's sum should be within
   10 % of the counters (dhat counts the same bytes; the two runs differ only by what each start did). The readers'
   MB are 2^20 bytes, so divide `in_use_B` by 1,048,576 to compare: on the farm box the two agree within 1 %.
+- `owners.py <profile> eb --grep <regex>`: only the stacks with a frame matching it, and their sum.
 - `owners.txt`: one owner a line, `owner<TAB>regex [&& regex]`; the first rule whose every regex matches a frame of the
   stack wins, so the more specific rules come first. When a change moves code, an owner falls into `(unassigned)`:
   add or fix its rule so that every owner over 1 % of an Eden-content world is named and `(unassigned)` stays under 2 %.
