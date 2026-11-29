@@ -371,19 +371,32 @@ mod tests {
         let len = u32::try_from(f.len()).unwrap().to_be_bytes();
         gateway.write_all(&len).unwrap();
         gateway.write_all(&f).unwrap();
-        gateway
-            .set_read_timeout(Some(Duration::from_millis(50)))
-            .unwrap();
+        // The frames as they come, read whole on a thread of their own: a short read timeout could end a read between
+        // a frame's length and its bytes, and the next read would start inside the frame.
+        let (frames, got) = channel();
+        let closer = gateway.try_clone().unwrap();
+        std::thread::spawn(move || {
+            while let Some(m) = read(&mut gateway) {
+                if frames.send(m).is_err() {
+                    return;
+                }
+            }
+        });
 
-        // Each commit's record reaches the tier after its sync; the first read after the subscription opens it.
+        // Each commit's record reaches the tier after its sync; the first read after the subscription opens it. The
+        // node's count is sent once a world second (subscription rule 3): the toggles go on until it comes, whatever
+        // the load. Each is answered after its own tick, so 1000 of them span at least 10 world seconds: the bound is
+        // world time, never the machine's clock.
         let mut kinds = Vec::new();
-        for seq in 1..=40 {
+        let mut seq = 0;
+        while !kinds.contains(&4) && seq < 1000 {
+            seq += 1;
             let (reply, answer) = channel();
             assert!(world.door().arrive(toggle(body, thing, seq), reply));
             answer
                 .recv_timeout(Duration::from_secs(5))
                 .expect("an answer");
-            while let Some(m) = read(&mut gateway) {
+            for m in got.try_iter() {
                 assert_eq!(
                     m.get(&1),
                     Some(&Value::Uint(7)),
@@ -391,15 +404,13 @@ mod tests {
                 );
                 kinds.extend(m.get(&2).and_then(kind));
             }
-            if kinds.contains(&4) {
-                break;
-            }
         }
         assert_eq!(kinds.first(), Some(&5), "the grant first: {kinds:?}");
         assert!(
             kinds.contains(&4),
             "the node's count, from a committed part: {kinds:?}"
         );
+        let _ = closer.shutdown(std::net::Shutdown::Both);
         world.stop();
     }
 

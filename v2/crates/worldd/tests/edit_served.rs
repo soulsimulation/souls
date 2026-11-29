@@ -1312,13 +1312,19 @@ async fn row14_a_creators_edit_and_its_undo_reach_the_public_event_index() {
         let mut files = Vec::new();
         for day in std::fs::read_dir(&events).into_iter().flatten().flatten() {
             let p = day.path();
+            // A `.tmp` is an index being written (`view_out::write_whole`), renamed over its key once whole: the
+            // origin never serves it, and reading it beside its key reads each row twice.
+            if p.extension().is_some_and(|x| x == "tmp") {
+                continue;
+            }
             if p.is_dir() {
                 files.extend(
                     std::fs::read_dir(&p)
                         .into_iter()
                         .flatten()
                         .flatten()
-                        .map(|h| h.path()),
+                        .map(|h| h.path())
+                        .filter(|h| h.extension().is_none_or(|x| x != "tmp")),
                 );
             } else {
                 files.push(p);
@@ -2376,6 +2382,9 @@ mod teardown;
 
 #[path = "edit_served/rest.rs"]
 mod rest;
+
+#[path = "edit_served/put_holders.rs"]
+mod put_holders;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
@@ -5859,12 +5868,20 @@ struct StandCrew {
     crew: Id,
     fb: Id,
     bb: Id,
+    /// #5528: a rack bay placed with the stand, and the yard's slot numbers by name.
+    bay: Option<Id>,
+    slots: BTreeMap<String, u64>,
 }
 
 fn stand_crew(tag: &str) -> StandCrew {
+    stand_crew_in(tag, 2, None)
+}
+
+/// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
+fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew {
     let d = scratch(tag);
-    let (facts, _) = yard_world(&d);
-    let w = seed_entries(&d, &facts, 2, (52, -20), Some(&d.join("entries")));
+    let (facts, slots) = yard_world(&d);
+    let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
@@ -5914,6 +5931,29 @@ fn stand_crew(tag: &str) -> StandCrew {
     });
     let fa = creator_edit(upright(&w, &rules, Some((stand, 1)), 0, 0));
     creator_edit(upright(&w, &rules, Some((stand, 2)), 0, 0));
+    let bay = bay_at.map(|(x, z)| {
+        let kind = rules
+            .kinds
+            .keys()
+            .find(|k| k.starts_with("mars:rack_bay@"))
+            .unwrap();
+        creator_edit(Op::Place {
+            name: 1,
+            kind: Name::new(kind).unwrap(),
+            parent: Ref::Node(g),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(x * M, 0, z * M),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: g,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        })
+    });
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let (front, back) = frame_ends(where_is(&w, fa).2);
@@ -5946,6 +5986,8 @@ fn stand_crew(tag: &str) -> StandCrew {
         crew,
         fb,
         bb,
+        bay,
+        slots,
         hands,
         _s: s,
         w,
@@ -8516,6 +8558,26 @@ fn still(w: &Seeded, soul: Id) {
     }
 }
 
+/// Where crew `crew`'s node is once it has settled after its carriers' walks: read twice 0.3 s apart and exactly the
+/// same (each walk's receipt comes when its carrier arrives, and the world still brings the crew to rest between them
+/// for a few ticks after). Exact, so a move it waits out is never mistaken for none; at most 30 s.
+fn crew_settled(w: &Seeded, crew: Id) -> (Option<Id>, Option<u64>, Vec3) {
+    let t0 = Instant::now();
+    let mut last = where_is(w, crew);
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let here = where_is(w, crew);
+        if here == last {
+            return here;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "the crew {crew:?} never settled: {last:?} then {here:?}"
+        );
+        last = here;
+    }
+}
+
 /// Where Souls `a` and `b` stand now, when they carry a part between them: a crew's node on the open ground with a
 /// part riding it, within 0.5 m of their middle. None for a pair that carries nothing (its front's walk leads nobody).
 fn crew_now(w: &Seeded, a: Id, b: Id) -> Option<(Vec3, Vec3)> {
@@ -9087,7 +9149,7 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
         },
     );
     walk_two(&s, s4, s5, frame_ends(wait_a), "team 2 up to upright_a").await;
-    let was = where_is(&w, crew_mb);
+    let was = crew_settled(&w, crew_mb);
     let got = s4.act("part:put", crew_mb, into_slot(bm, ua)).await;
     refused(
         &got,
@@ -9113,7 +9175,7 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
         s3.act("eden:walk", g, to_point(column)),
     );
     assert_eq!(got.kind, 1, "Soul 3 to upright_b: {got:?}");
-    let was = where_is(&w, crew_mb);
+    let was = crew_settled(&w, crew_mb);
     let got = s4.act("part:put", crew_mb, into_slot(bm, ub)).await;
     refused(
         &got,
@@ -10011,15 +10073,6 @@ fn a_gesture_added_by_the_upgrade_starts_with(
     souls
         .set_read_timeout(Some(Duration::from_secs(120)))
         .unwrap();
-    // The definitions follow the world's history; nothing before them changed, and the whole log replays (served_copy
-    // applies every part from empty, under the header the world keeps).
-    let after = log_records(&w);
-    assert!(after.len() > before.len(), "the definitions are logged");
-    assert_eq!(
-        after[..before.len()],
-        before[..],
-        "the log before the upgrade is unchanged, record for record"
-    );
     let body_b = body_of(&w, b);
     let offered = intent_on(
         &mut souls,
@@ -10036,6 +10089,17 @@ fn a_gesture_added_by_the_upgrade_starts_with(
     );
     println!("offer: {offered:?}");
     assert_eq!(offered.kind, 1, "offered: {offered:?}");
+    // The definitions follow the world's history; nothing before them changed, and the whole log replays (served_copy
+    // applies every part from empty, under the header the world keeps). "kinds defined" is said as the first tick is
+    // built, before its record is on the disk; an answer leaves only once its tick and every earlier one are there
+    // (`answers::answer_loop`), so the log is read after the offer's receipt.
+    let after = log_records(&w);
+    assert!(after.len() > before.len(), "the definitions are logged");
+    assert_eq!(
+        after[..before.len()],
+        before[..],
+        "the log before the upgrade is unchanged, record for record"
+    );
     let gesture = created_by(&w, &offered.entries, &format!("{activity}@"));
     let accepted = intent_on(
         &mut souls,

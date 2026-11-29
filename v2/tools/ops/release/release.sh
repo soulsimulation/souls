@@ -426,9 +426,10 @@ console.log(`changed: ${changed.join(" ")}`);'
 # sends: a view token for a grant no Soul holds (minted with the install's view key, two minutes), then `put` one
 # message for it. `accepted` is the directory's id for it: the gateway has its mailbox and the directory took its key.
 # Nothing reads the message (no client signs in for that grant, no page holds it) and it expires unread. Exits 1
-# unless every gateway accepted.
+# unless every gateway accepted. MAILBOX_PROBE <etc> [<world> ...]: the worlds named after <etc> were stopped on purpose
+# (worldd disabled): their gateways are not asked, as the move leaves them stopped.
 MAILBOX_PROBE='const fs = require("fs"), crypto = require("crypto"), path = require("path");
-const etc = process.argv[1], GRANT = `soul-${"f".repeat(32)}-0`;
+const etc = process.argv[1], off = new Set(process.argv.slice(2)), GRANT = `soul-${"f".repeat(32)}-0`;
 const files = fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort();
 const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/), i = w.indexOf(f); return i < 0 ? null : w[i + 1]; };
 const cborText = (s) => { const b = Buffer.from(s); const h = b.length < 24 ? [0x60 + b.length] : b.length < 256 ? [0x78, b.length] : [0x79, b.length >> 8, b.length & 255]; return Buffer.concat([Buffer.from(h), b]); };
@@ -436,8 +437,8 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
   const expires = Math.floor(Date.now() / 1000) + 120, body = `view.${expires}.${GRANT}`;
   const token = `${body}.${crypto.createHmac("sha256", Buffer.from(fs.readFileSync(viewKey, "utf8").trim(), "hex")).update(body).digest("hex")}`;
   const ws = new WebSocket(`ws://${listen}/v2/ws`); ws.binaryType = "arraybuffer";
-  let step = 0;
-  const end = (what) => { clearTimeout(t); try { ws.close(); } catch {} done(what); };
+  let step = 0, over = false;
+  const end = (what) => { if (over) return; over = true; clearTimeout(t); try { ws.close(); } catch {} done(what); };
   const t = setTimeout(() => end("no-answer"), 10_000);
   ws.onopen = () => ws.send(Buffer.from([0xa2, 0x01, 0x02, 0x02, 0x40]));
   ws.onerror = () => end("not-reachable");
@@ -458,6 +459,7 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
   if (!files.length) console.log("mailbox: no gateway here to check");
   for (const f of files) {
     const world = f.slice(8, -4), v = fs.readFileSync(path.join(etc, f), "utf8").match(/^\s*(?:export\s+)?GATEWAYD_ARGS=(.*)$/m)?.[1] ?? "";
+    if (off.has(world)) { console.log(`mailbox: ${world}: not asked, stopped on purpose (worldd@${world} is disabled)`); continue; }
     const listen = flag(v, "--listen"), viewKey = flag(v, "--view-key");
     const got = !listen ? "refused no-listen" : !viewKey ? "refused no-view-key" : await probe(world, listen, viewKey);
     if (!got.startsWith("accepted")) bad++;
@@ -477,7 +479,16 @@ mailbox() {
       fi
       node -e "$MAILBOX_CFG" "$ETC" apply "$u" "$g"
       ;;
-    check) node -e "$MAILBOX_PROBE" "$ETC" ;;
+    check)
+      local f w off=()
+      for f in "$ETC"/gateway-*.env; do
+        [ -e "$f" ] || continue
+        w=${f##*/gateway-}
+        w=${w%.env}
+        ! stopped "$w" || off+=("$w")
+      done
+      node -e "$MAILBOX_PROBE" "$ETC" ${off[@]+"${off[@]}"}
+      ;;
     *) die "mailbox plan|apply|check" ;;
   esac
 }

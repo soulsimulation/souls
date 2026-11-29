@@ -7,6 +7,8 @@
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>]
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
+# SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
+# survey's page stays open): it prints `restarted worldd`, or `restart-failed <why>` and ends as a program that ends.
 #
 #   --port  the page's port (default 7400); the directory, the gateway and the origin take the next three.
 #   --dir   everything the run writes (default <repo>/.local/v2-dev): the world's folder, the accounts, the logs
@@ -155,6 +157,7 @@ until_ready directoryd grep -q '^listening' logs/directoryd.log
 # one (the same relative words in every run's command line let one run's cleanup stop every local world).
 rm -f w.sock
 start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock"
+WORLDD=$((${#PIDS[@]} - 1))
 until_ready worldd test -S w.sock -a -f world/views/world.json
 start gatewayd "$BIN/gatewayd" --listen "$GATEWAY" --world "$DIR/w.sock" --tokens world/tokens --build "1220$(printf '%064d' 0)" \
   --entries world/entries --view-key view.key --creator "$CREATOR" --directory "$DIRECTORY" --mailbox "$DIRECTORY" --mailbox-key mailbox.key \
@@ -188,6 +191,23 @@ start caddy env XDG_CONFIG_HOME="$DIR/caddy" XDG_DATA_HOME="$DIR/caddy" "$CADDY"
 until_ready caddy node -e 'fetch(process.argv[1]).then(async (r) => process.exit(r.ok && (await r.json()).world === "dev" ? 0 : 1), () => process.exit(1))' \
   "$BASE/w/dev/v1/bootstrap"
 
+# SIGUSR1: worldd stopped, then started again on its folder and socket, its log kept (the header's restart).
+restart_world() {
+  kill "${PIDS[$WORLDD]}" 2> /dev/null || true
+  wait "${PIDS[$WORLDD]}" 2> /dev/null || true
+  echo "run.sh: worldd stopped for a restart at $(date -u +%FT%TZ)" >> logs/worldd.log
+  rm -f w.sock
+  "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" >> logs/worldd.log 2>&1 &
+  PIDS[$WORLDD]=$!
+  for _ in $(seq 600); do
+    test -S w.sock && echo "restarted worldd" && return 0
+    kill -0 "${PIDS[$WORLDD]}" 2> /dev/null || break
+    sleep 0.1
+  done
+  echo "restart-failed worldd: $(tail -n 3 logs/worldd.log | tr '\n' ' ')"
+  die "worldd did not restart: $(tail -n 3 logs/worldd.log)"
+}
+trap restart_world USR1
 echo "ready $BASE"
 echo "world $BASE/w/dev/   signed in as Ada: $BASE/w/dev/?as=Ada   logs: $DIR/logs"
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a

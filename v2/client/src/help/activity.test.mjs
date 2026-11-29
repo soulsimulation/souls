@@ -51,9 +51,11 @@ test('help rack bay: the bay\'s card and each slot with what fits it; help build
     assert.deepEqual(h.howto[0], {
       kind: 'mars:rack_bay',
       what: 'A rack bay: two frames 2.9 m apart, four beams between, each seated by a crew.',
+      how: [JSON.parse(readFileSync(join(repo, 'content/kinds/construction/rack_bay.json'), 'utf8')).text.howto_build],
       slots: ['upright_a: takes rack upright', 'upright_b: takes rack upright', 'beam_high_l: takes rack beam', 'beam_high_r: takes rack beam', 'beam_low_l: takes rack beam', 'beam_low_r: takes rack beam'],
       find: 'find rack bay',
     });
+    assert.match(h.howto[0].how[0], /^Six build it: two carry each frame/, '#5377: the bay says how it is built');
     assert.deepEqual(help(home, null, 'rack_bay').howto[0].kind, 'mars:rack_bay');
     assert.ok(help(home, null, 'build').steps, 'a topic word keeps its topic');
     assert.ok(help(home, null, 'carry').commands);
