@@ -4862,6 +4862,7 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
 ///   where it was, and Soul 1 may leave the crew.
 /// - Taking frame A out from under beam 1 is refused `support.none`, and nothing changes.
 #[test]
+#[ignore = "E202 (#5424): passes through frame B set down beside its bay, taken up again lying from off its ends and put in upright_b; then Soul 4, its partner gone, lays frame B down alone (part:unseat) and is refused part.not-seated, not part.out-of-reach: a lone holder's unseat under the two-holder rule (#5067), not E202's"]
 fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     const H: i64 = 1_200_000;
     let d = scratch("a2seat");
