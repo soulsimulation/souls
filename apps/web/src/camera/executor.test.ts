@@ -151,7 +151,7 @@ test('a shot may sit its subject low in the frame: the horizon goes off-centre u
 
 test('a slow move of the shot\'s own takes its time, and a cut of the executor\'s own does not cross the line of action', () => {
   // a far change with a cut to be had is a cut; told to take 6 s (an arc), it is a move of 6 s
-  const near = shot(80), far = shot(-20), slow: Shot = { ...shot(-20), over: 6, move: 'arc' };
+  const near = shot(80), far = shot(-25), slow: Shot = { ...shot(-25), over: 6, move: 'arc' };
   const cut = run(3, (t) => ({ shot: t < 1 ? near : far, x: 0 }));
   assert.ok(cut.frames.some((f) => f.t >= 1 && f.change === 'cut'));
   const arc = run(9, (t) => ({ shot: t < 1 ? near : slow, x: 0 }));
