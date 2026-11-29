@@ -1274,8 +1274,8 @@ function soulsAround(rows, metres) {
     .map((r) => ({ id: r.id, name: r.name, m: metres(r) })).filter((b) => Number.isFinite(b.m)).sort((a, b) => a.m - b.m);
 }
 
-/** "Who needs help?" (`look`'s `work`): the crew offers to this Soul still open and the crews near it, as lines
- *  (`../carry/carry.mjs` `workLines`); a crew holding nothing is named by the load nearest its first member. */
+/** #5375: `look`'s `to_join` (`../together/join.mjs`): each open activity near this Soul and each wanted step, a line
+ *  each ending in its command. */
 function toJoinOf(rows, metres) {
   if (!metres) return [];
   const mine = mineIn(rows), kinds = heldKinds(), served = activitiesServed(home, seat.world), poses = posesOf(copy);
@@ -1290,6 +1290,8 @@ function toJoinOf(rows, metres) {
   return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed }), { nameOf: (id) => nameIn(rows, id, mine) });
 }
 
+/** "Who needs help?" (`look`'s `work`): the crew offers to this Soul still open and the crews near it, as lines
+ *  (`../carry/carry.mjs` `workLines`); a crew holding nothing is named by the load nearest its first member. */
 function groupWork(rows, metres) {
   if (!metres) return [];
   const mine = mineIn(rows), kinds = heldKinds(), entryOf = (id) => kinds[rows.get(id)?.entry ?? rows.get(id)?.kind];
