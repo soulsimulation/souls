@@ -5933,8 +5933,8 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     still(&w, w.souls[1]);
 
     // Both carriers each tick from `from` in the log: (front, back), as the log's body rows have them.
-    let rows = |from: usize| {
-        let (mut f, mut b) = (body_at(&w, fb), body_at(&w, bb));
+    // `from` and the two where they stood then.
+    let rows = |(from, mut f, mut b): (usize, Vec3, Vec3)| {
         let mut out = Vec::new();
         for p in &logged(&w)[from..] {
             if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
@@ -5953,7 +5953,7 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     let (f0, b0) = (body_at(&w, fb), body_at(&w, bb));
     let span = apart_mm(f0, b0) * 1000;
     let led = |hand: &mut Hand, to: Vec3| {
-        let mark = logged(&w).len();
+        let mark = (logged(&w).len(), body_at(&w, fb), body_at(&w, bb));
         let t0 = Instant::now();
         hand.send("eden:walk", g, heading_walk(to, v3(to.x - span, 0, to.z)));
         let end = socket_end(&mut hand.s);
@@ -11178,90 +11178,4 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
             .contains("turned 90000 millidegrees from the bay's frames"),
         "names the slot's turn: {got:?}"
     );
-}
-
-/// E311 scratch (#5441): the parts of a served world's log (`E311_LOG`) around its first `souls:carriers-apart`: every
-/// body row, motion sample and event, `E311_BEFORE` parts before it (default 80) and 10 after.
-#[test]
-#[ignore]
-fn e311_dump_log() {
-    use replica::effects::{Body, Change};
-    let path = std::env::var("E311_LOG").expect("E311_LOG");
-    let before: usize = std::env::var("E311_BEFORE")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(80);
-    let parts: Vec<_> = sim::log::recover(&std::fs::read(path).unwrap())
-        .unwrap()
-        .records
-        .into_iter()
-        .filter(|r| !sim::recorder::is_input(r))
-        .filter_map(|r| replica::effects::Part::read(&r).ok())
-        .collect();
-    let hit = parts
-        .iter()
-        .position(|p| {
-            p.effects
-                .iter()
-                .flat_map(|e| e.events.iter().flatten())
-                .any(|ev| {
-                    ev.fields.values().any(
-                        |v| matches!(v, Value::Text(t) if t.as_str() == "souls:carriers-apart"),
-                    )
-                })
-        })
-        .expect("a carriers-apart");
-    for p in &parts[hit.saturating_sub(before)..(hit + 10).min(parts.len())] {
-        let at = p
-            .effects
-            .first()
-            .map(|e| (e.envelope.sequence, e.envelope.at));
-        println!("PART {at:?}");
-        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
-            for (b, pose, st) in rows.iter().filter_map(worldd::bodies::read_row) {
-                println!(
-                    "  BODY {} x={} z={} y={} stance={st:?}",
-                    b.counter(),
-                    pose.position.x,
-                    pose.position.z,
-                    pose.position.y
-                );
-            }
-        }
-        for e in &p.effects {
-            if let Body::Changes(cs) = &e.body {
-                for c in cs {
-                    if let Change::Motion(h) = &c.change {
-                        let q = h.pose.position;
-                        println!(
-                            "  MOTION {} x={} z={} y={}",
-                            h.node.counter(),
-                            q.x,
-                            q.z,
-                            q.y
-                        );
-                    } else {
-                        println!(
-                            "  CHANGE {}",
-                            format!("{:?}", c.change)
-                                .chars()
-                                .take(300)
-                                .collect::<String>()
-                        );
-                    }
-                }
-            }
-            for ev in e.events.iter().flatten() {
-                println!(
-                    "  EVENT seq={} {} {}",
-                    e.envelope.sequence,
-                    ev.name.as_str(),
-                    format!("{:?}", ev.fields)
-                        .chars()
-                        .take(600)
-                        .collect::<String>()
-                );
-            }
-        }
-    }
 }
