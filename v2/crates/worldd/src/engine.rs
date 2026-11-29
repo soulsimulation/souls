@@ -433,7 +433,7 @@ pub struct Led {
     pub turn: Option<([i64; 2], [i64; 2])>,
     /// How far its carrier furthest off its place was as this walk began, µm (#5441, [`Engine::held_up`]).
     pub from: i64,
-    /// The walk's goal on its ground, when it names one (#5571, [`Engine::into_seated`]).
+    /// The walk's goal on its ground, when it names one (#5571, [`Engine::walking_into_seated`]).
     pub goal: Option<Vec3>,
 }
 
@@ -5765,7 +5765,7 @@ impl Engine {
     /// meet now, or come nearer one it already meets (so a carrier that starts beside or on one may walk off or along
     /// it, never further into it). The walk is stopped while the body is still clear: its carrier, the part and the
     /// thing that holds it.
-    fn into_seated(
+    fn walking_into_seated(
         &self,
         c: &Controller,
         activity: Id,
@@ -5841,7 +5841,7 @@ impl Engine {
 
     /// The led carries held up (#5441): its leader's walk going (`moving`, a body's move now), a carrier more than
     /// [`HELD_UP`] off its place and [`HELD_SLACK`] further off than as that walk began (it presses on something, or has
-    /// fallen behind), or (#5571) a carrier about to walk into a part seated on its ground ([`Engine::into_seated`]).
+    /// fallen behind), or (#5571) a carrier about to walk into a part seated on its ground ([`Engine::walking_into_seated`]).
     /// Each: the carry, its leader's walk, and the words of the walk's refusal (`souls:crew-held-up`). Nothing is set
     /// down: the crew keeps holding its load, its carriers free to walk it another way or leave.
     pub fn held_up(
@@ -5862,7 +5862,7 @@ impl Engine {
             let walking = moving(led.front) == Some(led.walk);
             // #5571: a carrier about to walk into a seated part stops the walk (and the crew's orders, a turn finishing
             // after it included) before it does.
-            let into = self.into_seated(c, *a, led, carry, walking);
+            let into = self.walking_into_seated(c, *a, led, carry, walking);
             let off = match into {
                 Some(_) => None,
                 None if !walking => continue,
@@ -5971,7 +5971,7 @@ pub const HELD_SLACK: i64 = 100_000;
 /// How far ahead a led carry's carriers are looked for a seated part they are about to walk into (#5571): 0.1 s of
 /// their walk, two ticks at 20 a second, so a walk at any pace a crew walks is stopped while every body is clear.
 pub const SEATED_AHEAD: Micros = 100_000;
-/// The pace a crew's carrier is looked ahead at from rest (#5571, [`Engine::into_seated`]), µm a second: a walk's.
+/// The pace a crew's carrier is looked ahead at from rest (#5571, [`Engine::walking_into_seated`]), µm a second: a walk's.
 pub const CREW_PACE: i64 = 1_400_000;
 
 /// The length of `v` on the plan, µm.
