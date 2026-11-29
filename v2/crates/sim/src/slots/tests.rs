@@ -618,15 +618,16 @@ fn c19_three_bodies_share_a_thing_each_in_its_own_slot() {
                 })
                 .expect("a place");
         }
-        // Bodies at x -100 and 100 mm (the world's), then 600 and -600 mm, 300 mm in front: minted in that order.
-        for x in [600_000, -600_000] {
+        // The world's two bodies (x -100 mm, 300 mm in front; x 300 mm, 200 mm behind), then one at slot 2's stand
+        // point and one 1.2 m east, out of every sitter's way (P4e R1): minted in that order.
+        for (x, z) in [(-600_000, 300_000), (1_200_000, 300_000)] {
             let id = w.mint.mint().expect("id");
             let frame = Frame {
                 node: fixture(1),
                 slot: None,
             };
             let placed = w.floors[&fixture(1)]
-                .place(id, frame, Vec3::new(x, 0, 300_000), Quat::IDENTITY)
+                .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
                 .expect("placed");
             w.c.add(family(), placed).expect("added");
             w.bodies.push(id);
@@ -679,7 +680,7 @@ fn c19_three_bodies_share_a_thing_each_in_its_own_slot() {
                 )
                 .expect("a move's timer");
         }
-        // -100 mm takes the middle; 100 mm the nearest free, slot 3 (500 mm off); 600 mm the last, slot 2.
+        // -100 mm takes the middle; (300, -200) mm the nearest free, slot 3 (583 mm off); -600 mm the last, slot 2.
         for (&body, slot) in b.iter().zip([1, 3, 2]) {
             let p = w.c.body(body).expect("a body").pose;
             assert_eq!(p.support, Support::Slot);
@@ -1367,8 +1368,9 @@ fn e11d_a_seat_against_another_hull_does_not_climb_through_it() {
 }
 
 /// E11d review: a climb out never lands on a body. The seat faces the water (its stand point 300 mm behind it) and
-/// the floor starts 300 mm in front, where body 1 stands (100 mm aside of the seat's line). The nearest floor points
-/// are within [`crate::controller::LANDING_ROOM`] of it, so the body climbs out to the nearest one clear of it.
+/// the floor starts 300 mm in front, where another body stands once body 0 is seated (100 mm aside of the seat's
+/// line; it comes after the sit, which it would be in the way of, P4e R1). The nearest floor points are within
+/// [`crate::controller::LANDING_ROOM`] of it, so the body climbs out to the nearest one clear of it.
 #[test]
 fn e11d_a_climb_out_never_lands_on_another_body() {
     let mut w = world(Place {
@@ -1376,7 +1378,7 @@ fn e11d_a_climb_out_never_lands_on_another_body() {
         ..chair()
     });
     w.water = vec![LAKE];
-    let (b, other) = (w.bodies[0], w.bodies[1]);
+    let b = w.bodies[0];
     let req = Request {
         body: b,
         thing: w.chair,
@@ -1398,6 +1400,15 @@ fn e11d_a_climb_out_never_lands_on_another_body() {
     run_near(&mut w, i64::MAX);
     w.floors
         .insert(fixture(1), floor_only(-5_000, 300, 5_000, 5_000));
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, Vec3::new(100_000, 0, 300_000), Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
     let o = w.c.body(other).unwrap().pose.position;
     assert_eq!((o.x, o.z), (100_000, 300_000), "body 1 on the floor's edge");
     let (contact, handed) = rise_to_contact(&mut w, b, 2_000_000);
@@ -1542,8 +1553,9 @@ fn e16_a_slot_of_two_holds_two_bodies_each_at_its_own_place() {
         node: fixture(1),
         slot: None,
     };
+    // The third beside the slot, out of the others' ways to their places (P4e R1).
     let placed = w.floors[&fixture(1)]
-        .place(id, frame, Vec3::new(0, 0, 250_000), Quat::IDENTITY)
+        .place(id, frame, Vec3::new(-280_000, 0, -250_000), Quat::IDENTITY)
         .expect("placed");
     w.c.add(family(), placed).expect("added");
     w.bodies.push(id);
@@ -1594,6 +1606,8 @@ fn e16_a_slot_of_two_holds_two_bodies_each_at_its_own_place() {
         "only b0's place"
     );
     assert_eq!(at(&w, b[1]), other, "b1 never moved");
+    // b0, standing at the stand point, is in the way of any sit into the slot's point (P4e R1): it leaves.
+    assert!(w.c.remove(b[0]), "b0 leaves");
     let out = w.sit(&[2], &sit);
     out[0].1.as_ref().expect("the freed place");
     w.run(i64::MAX);
@@ -1973,4 +1987,44 @@ fn n14_a_big_wheel_is_boarded_at_whichever_gondola_waits_at_the_platform() {
     assert!(out[0].1.is_ok(), "{:?}", out[0].1);
     let (_, slot, _) = w.slots.spot_of(body).expect("held");
     assert!(waiting.contains(&slot), "took gondola {slot}");
+}
+
+/// P4e R2: a rise never lands on a standing body. Body 0 seated, another body comes to stand on the chair's stand
+/// point; the rise passes over the stand point and every point out from it within its bound (each within
+/// LANDING_ROOM of that body) and climbs out: one `climb-out` for body 0, landing at least LANDING_ROOM from the
+/// other. Before: handed onto the stand point, on the other.
+#[test]
+fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &sit)[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, stand, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let (contact, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    let [cl] = w.slots.climbs()[..] else {
+        panic!("one climb out")
+    };
+    assert_eq!(cl.body, b);
+    let o = w.c.body(other).unwrap().pose.position;
+    let apart =
+        |p: Vec3| (i128::from(p.x - o.x).pow(2) + i128::from(p.z - o.z).pow(2)).isqrt() as i64;
+    assert!(
+        apart(cl.to) >= crate::controller::LANDING_ROOM,
+        "lands clear of the other: {} µm",
+        apart(cl.to)
+    );
+    step_until_landed(&mut w, b, contact + 1);
+    let p = w.c.body(b).unwrap().pose.position;
+    assert!(apart(p) >= crate::controller::LANDING_ROOM, "landed clear");
 }

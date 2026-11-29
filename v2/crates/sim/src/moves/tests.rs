@@ -552,7 +552,8 @@ fn hands_of(name: &str, side: Option<Side>, held: Option<&str>) -> Vec<String> {
             name: Name::new("test:hold").unwrap(),
             claims: vec![Want::Named(Name::new(h).unwrap())],
             blocks: vec![],
-            cancelled_by: vec![],
+            // a hand another move holds, which a point's own claim on the hands takes over as it starts
+            cancelled_by: vec![Class::Manipulator],
         };
         w.c.claim(w.body, &other).expect("another skill holds it");
     }
