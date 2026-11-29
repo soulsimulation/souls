@@ -146,8 +146,6 @@ export async function build({ step, all }, bodies, ids, { creator, ground, mark 
     }
     await all(['ed', 'carry', 'leave', bc], ['fy', 'carry', 'leave', bc]);
   };
-  // Each Soul to its own spot south-west of the row.
-  await walks(...SIX.map((s, k) => [s, [-7.5, -6 + 1.5 * k]]));
   await mark('souls-at-the-site');
   // The middle frame, lying into bay 1, by Ada and Bo; then frame 1 by Cy and Di; bay 1's beams; both crews let go.
   const letMiddle = await raise('frame_2', -1, 'ada', 'bo');
@@ -242,16 +240,20 @@ async function main() {
     out.placed = { ok: !!placed.ok, code: placed.code ?? null, detail: placed.detail ?? null }; save();
     log(`creator: the plan and its parts -> ${placed.ok ? 'ok' : `REFUSED ${placed.code} ${placed.detail}`}`);
     if (!placed.ok) throw new Error('the creator\'s batch was refused');
-    for (const l of SIX) {
+    // The six arrive one at a time, as strangers do, each walking off to its own spot south-west of the row before the
+    // next arrives (born together, the first and third were refused every walk, spot-none-free).
+    out.born = {};
+    for (const [k, l] of SIX.entries()) {
       seats[l] = await pairSeat({ world: world.world, dir: join(dir, 'seats'), label: l, name: l[0].toUpperCase() + l.slice(1) });
       bodies[l] = (await seats[l].join()).body;
+      out.born[l] = JSON.stringify((await god('describe', bodies[l])).node ?? null).slice(0, 400);
+      const w = await seats[l].cli('walk', xz([-7.5, -6 + 1.5 * k]), '--wait');
+      out.arrivals = [...(out.arrivals ?? []), { who: l, ok: !!w.ok, code: w.code ?? null }];
+      log(`${l}: body ${bodies[l]} walked to its spot -> ${w.ok ? 'ok' : `REFUSED ${w.code}`}`); save();
     }
     const ids = {};
     for (const t of ['deck row', ...[...named('mars:deck_beam'), ...named('mars:two_by_four'), 'stair'].map(title)]) ids[t] = await idOf(seats.ada, t);
     out.ids = ids; out.bodies = bodies;
-    // where each Soul was born, as its own look says (a walk from an unstandable birth is refused spot-none-free)
-    out.born = {};
-    for (const l of SIX) { const a = await seats[l].cli('look'); out.born[l] = JSON.stringify(a.me ?? a.you ?? a.body ?? a.room ?? a).slice(0, 600); }
     save();
     let mark = async (name) => { out.marks.push({ name, at: Date.now() }); save(); };
     if (argv.includes('--film')) {
