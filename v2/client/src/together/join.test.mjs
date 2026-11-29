@@ -118,6 +118,9 @@ test('T5.2, T5.5: join walks to the place, joins and starts it in one call, then
   // T5.4: refused, nothing is joined and the answer says the activity is as it was.
   const no = recorder((r) => (r.step === 'plan' ? plan : r.op === 'carry' ? { ok: true } : { ok: false, code: 'together.too-far', detail: 'far' }));
   assert.deepEqual(await joinSteps(no.ask, { activity: crew, place: 'back' }, no.end), { ok: false, code: 'together.too-far', detail: 'far', joined: false, note: `not joined: carry (${crew}) is as it was` });
+  // A walk the crowd stopped short still joins, from where it ended; the world checks the distance.
+  const short = recorder((r) => (r.step === 'plan' ? plan : r.op === 'carry' ? { ok: false, phase: 'refused', code: 'walk.stopped-short' } : r.step === 'start' ? { ok: true, start: false } : { ok: true }));
+  assert.equal((await joinSteps(short.ask, { activity: crew }, short.end)).walked, 'walk.stopped-short: joined from where the walk ended');
   const stuck = recorder((r) => (r.step === 'plan' ? plan : { ok: false, phase: 'refused', code: 'move.blocked' }));
   assert.match((await joinSteps(stuck.ask, { activity: crew }, stuck.end)).note, /could not walk to the back place: not joined/);
 });

@@ -257,14 +257,17 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
  */
 export async function joinSteps(ask, req, end) {
   const asked = { op: 'join', step: 'plan', activity: req.activity, ...(req.place !== undefined ? { place: req.place } : {}) };
-  let plan = await ask(asked);
+  let plan = await ask(asked), short = null;
   for (let tries = 0; ; tries++) {
     if (plan?.ok !== true) return plan;
     const as = `${plan.word} (${plan.activity})`;
     if (plan.walk) {
       const w = await end(plan.walk.carry ? { op: 'carry', do: 'grip', thing: plan.walk.carry.thing, end: plan.walk.carry.end }
         : { op: 'act', acts: [`walk:${(plan.walk.point[0] / 1e6).toFixed(2)},${(plan.walk.point[1] / 1e6).toFixed(2)}`] });
-      if (w?.ok !== true) return { ...w, ok: false, joined: false, note: `could not walk to the ${plan.place} place: not joined, and ${as} is as it was` };
+      // A walk that ended short of its place (a crowd, `walk.stopped-short`) still joins: the world checks the
+      // distance itself (`together.too-far`). Any other refusal (refused before it moved) joins nothing.
+      if (w?.ok !== true && !/^walk\.stopped-short$|^move\.held-off/.test(String(w?.code ?? ''))) return { ...w, ok: false, joined: false, note: `could not walk to the ${plan.place} place: not joined, and ${as} is as it was` };
+      if (w?.ok !== true) short = w.code;
     }
     const j = await end({ op: 'join', step: 'take', activity: plan.activity, role: plan.role });
     if (j?.ok === true) break;
@@ -277,6 +280,7 @@ export async function joinSteps(ask, req, end) {
   return {
     ok: true, joined: plan.activity, word: plan.word, place: plan.place,
     ...(started ? { started: true } : s?.ok === false ? { not_started: s.code ?? 'refused' } : {}),
+    ...(short ? { walked: `${short}: joined from where the walk ended` } : {}),
     next: HOLD_WAIT,
   };
 }
