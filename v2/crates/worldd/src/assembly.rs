@@ -397,7 +397,7 @@ pub fn ways_turning(
             });
         } else if let Err(r) = stands {
             // #5528: one a few centimetres out of reach where the track ends (its walk ended that far off its mark)
-            // steps toward its hold, there, until it is [`ADMIT_MARGIN`] inside its reach, over ground it can walk.
+            // steps toward its hold, there, until it is [`STEP_MARGIN`] inside its reach, over ground it can walk.
             if let Some(p) = step_in(c, (to, turn))
                 && walkable(c.body, c.feet, p)
             {
@@ -426,8 +426,11 @@ pub fn ways_turning(
 /// The farthest a carrier steps toward its hold where a set-in ends, µm (#5528): a crew walk ends within 0.3 m of its
 /// goal; one farther off is refused as before.
 const STEP_IN: i64 = 300_000;
+/// How far inside its reach a carrier stepping toward its hold stops, µm (#5528): its step is no longer than it
+/// needs; the world carries it there exactly.
+const STEP_MARGIN: i64 = 10_000;
 
-/// Where carrier `c`, out of reach of its hold with the crew's node at `node`, stands [`ADMIT_MARGIN`] inside its reach
+/// Where carrier `c`, out of reach of its hold with the crew's node at `node`, stands [`STEP_MARGIN`] inside its reach
 /// on the straight way from its feet toward the hold on the plan (#5528); none when that is more than [`STEP_IN`] away
 /// or the hold is above its standing reach.
 fn step_in(c: &Carrier, node: (Vec3, Quat)) -> Option<Vec3> {
@@ -438,7 +441,7 @@ fn step_in(c: &Carrier, node: (Vec3, Quat)) -> Option<Vec3> {
     }
     let (dx, dz) = (c.feet.x - at.x, c.feet.z - at.z);
     let off = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt()).ok()?;
-    let want = GRIP_REACH - ADMIT_MARGIN;
+    let want = GRIP_REACH - STEP_MARGIN;
     if off <= want || off - want > STEP_IN {
         return None;
     }
@@ -2277,7 +2280,7 @@ mod tests {
 
     /// #5067 item 3: a carrier whose grip a track would take beyond its reach, on the plan or above it, is named.
     /// #5528 (six_beam under load): an end that would stand 7 mm out of reach where the set-in ends, with no ground
-    /// beside the part, steps toward its hold until it is 50 mm inside its reach; with no ground that way either, it is
+    /// beside the part, steps toward its hold until it is 10 mm inside its reach; with no ground that way either, it is
     /// refused by name as before.
     #[test]
     fn an_end_a_little_out_of_reach_at_the_tracks_end_steps_toward_its_hold() {
@@ -2290,7 +2293,7 @@ mod tests {
         };
         let (from, to) = (Vec3::new(600_000, 0, 0), Vec3::new(707_000, 0, 0));
         let turns = (Quat::IDENTITY, Quat::IDENTITY);
-        // Beside the part is x = 107 mm; toward the hold, 57 mm.
+        // Beside the part is x = 107 mm; toward the hold, 17 mm.
         let toward = |_: Id, _: Vec3, b: Vec3| b.x < 100_000;
         let walks = ways_turning(&[c], [id(5), id(6)], from, to, turns, &toward).expect("admitted");
         assert_eq!(
@@ -2298,7 +2301,7 @@ mod tests {
             vec![Walk {
                 body: id(5),
                 from: Vec3::ZERO,
-                to: Vec3::new(57_000, 0, 0),
+                to: Vec3::new(17_000, 0, 0),
                 speed: 0
             }]
         );
