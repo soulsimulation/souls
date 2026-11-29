@@ -12,7 +12,7 @@ function png(w, h) {
   const raw = Buffer.alloc((w * 3 + 1) * h, 128); for (let y = 0; y < h; y++) raw[y * (w * 3 + 1)] = 0;
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
-import { launchArgs, browsersPath, parseVmStat, parseMeminfo, imageTool, jpegArgs, playwrightCandidates, resolvePlaywright, toJpeg, imageWidth } from './platform.mjs';
+import { launchArgs, linuxCard, browsersPath, parseVmStat, parseMeminfo, imageTool, jpegArgs, playwrightCandidates, resolvePlaywright, toJpeg, imageWidth } from './platform.mjs';
 import { quota, quotaAllows } from './quota.mjs';
 import { marsWebDir } from '../arena/provision.mjs';
 
@@ -20,10 +20,21 @@ test('launch args: darwin keeps the scenario gpu, linux is SwiftShader headless 
   assert.equal(launchArgs({ platform: 'darwin' }).gpu, 'metal');
   assert.ok(launchArgs({ platform: 'darwin', gpu: 'metal' }).args.includes('--use-angle=metal'));
   assert.equal(launchArgs({ platform: 'darwin', gpu: 'swiftshader' }).gpu, 'swiftshader');
-  const l = launchArgs({ platform: 'linux', gpu: 'metal' });
+  const l = launchArgs({ platform: 'linux', gpu: 'metal', card: () => false });
   assert.equal(l.gpu, 'swiftshader');
   for (const a of ['--no-sandbox', '--disable-dev-shm-usage', '--use-angle=swiftshader']) assert.ok(l.args.includes(a), a);
   assert.ok(!l.args.includes('--use-angle=metal'));
+});
+
+test('launch args: linux draws on a graphics card when one is found, unless the scenario asks for SwiftShader', () => {
+  const c = launchArgs({ platform: 'linux', gpu: 'metal', card: () => true });
+  assert.equal(c.gpu, 'gl-egl');
+  for (const a of ['--no-sandbox', '--use-gl=angle', '--use-angle=gl-egl', '--enable-gpu']) assert.ok(c.args.includes(a), a);
+  assert.ok(!c.args.some((a) => a.includes('swiftshader')));
+  assert.equal(launchArgs({ platform: 'linux', gpu: 'swiftshader', card: () => true }).gpu, 'swiftshader');
+  assert.equal(launchArgs({ platform: 'darwin', card: () => true }).gpu, 'metal');
+  assert.equal(linuxCard((p) => p === '/dev/nvidiactl'), false);
+  assert.equal(linuxCard((p) => p === '/dev/nvidiactl' || p === '/dev/nvidia0'), true);
 });
 
 test('browsers path: set value kept; macOS cache only when it exists; /opt/pw-browsers on linux', () => {
