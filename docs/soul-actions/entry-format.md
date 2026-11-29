@@ -186,13 +186,14 @@ said as a track of its own: `souls:carry-track` `souls:fit` with its start and e
 times at the commit (`souls:set-in` is no longer said for a put). The set-in moves the crew's node a motion sample a tick
 to the pose that seats the part exactly, its turn blended, at 0.4 m/s and at least 0.6 s; an unseat's way out goes at the
 same pace. A carrier who leaves while the crew goes on holding takes only its own hold away. A load that stands as it
-is held (a frame taken standing) is lifted 0.15 m, not carried at the 1.05 m of a load held by its middle, and is held by
+is held (a frame taken standing) is lifted 0.15 m, not carried by its grips at 1.05 m, and is held by
 its front and its back at its edge on the line they stand on (a rack frame's posts, a timber bent's), its hands 0.9 m
 and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 1200, 0]` mm in its own frame, 1.05 m and
 1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
 `hold_crew` 2), each holder holds its own post from the frame's outer side (away from its bay's other upright, else its
 back), both hands on the post's outward face: `[±571.5, 1050, ±38]` and `[±571.5, 1350, ±38]` mm; the world walks each
-round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried 1.05 m above its carriers' feet; an end carrier stands 0.35 m beyond its end grip
+round its post to stand 0.35 m off that face, out of the space between the frames, facing it. A load is carried with its end grips 1.05 m above its carriers' feet, where a standing body holds a load (E210): its middle that much less how far those grips are above it as it is held (a generator or a pallet, gripped at its skid, 1.54 m and 1.525 m; a beam, a sheet, a 2x4 or a frame laid flat 1.05 m), never with its lowest side under 50 mm; a load whose top would then be above 2.1 m (a stair flight, gripped at its foot) is carried with its middle at 1.05 m. A part taken where its origin is (a beam taken by `part take`, its origin its
+underside) is carried that much higher, as before. An end carrier stands 0.35 m beyond its end grip
 for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
 load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
