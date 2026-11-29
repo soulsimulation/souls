@@ -46,7 +46,8 @@
 //!   ([`Load::resting`]). B9's board, whose length is its x, is held as before.
 //! - **A carry that breaks off sets its load down where it is (0.135 C3).** A partner's leave, carriers drifted more
 //!   than [`STRETCH`] from their span at the lift (one stopped, or its connection is gone, while the other walked
-//!   on), and a restart (a carry is not stored, so the load found riding is set down at the first tick) each set
+//!   on), and a restart that finds the load riding off its carriers' hands (a carry is not stored; worldd's engine
+//!   takes up again one its crew still holds at their places, #5581) each set
 //!   the load down at its last sample, at rest on the ground, on a set-down's track ([`Carry::release`]: a lift's
 //!   broken off goes back along its track to where the load lay); the world says why
 //!   (`souls:carry-set-down`, worldd's engine).
@@ -83,7 +84,7 @@
 //!
 //! Not here, proposed as tasks: carriers that swing about their grips (a corner between 1.2 m corridors); stairs;
 //! turning with three carriers or more; a sweep that counts the sides' bodies; a blocked
-//! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); moving
+//! set-down; the gathering walk to the ends (the carriers start at their places); moving
 //! the group's node to the floor's frame as one transfer when it crosses the door (E23 rule 9: it stays a child of the
 //! open ground, whose frame holds the building).
 

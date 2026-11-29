@@ -63,7 +63,7 @@ fn wait_word(dir: &Path, activity: Id, phase: &str, after: i64, secs: u64) -> Wo
 }
 
 /// Every motion sample of `node` in the log: when, and its pose.
-fn samples(dir: &Path, node: Id) -> Vec<(i64, Pose)> {
+pub(super) fn samples(dir: &Path, node: Id) -> Vec<(i64, Pose)> {
     effects(dir)
         .iter()
         .filter_map(|e| match &e.body {

@@ -62,6 +62,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod kept;
 mod raise;
 mod turning;
 
@@ -1178,7 +1179,8 @@ impl Engine {
             self.activities.structure = sim::structure::Structure::from_entries(e);
         }
         self.steered = crate::carrier::restore(live, slots)?;
-        // 0.135 C3: a carry is not stored, so a load still riding its carry is set down at the first tick.
+        // 0.135 C3: a carry is not stored: a load still riding its carry is taken up again at the first tick, its crew
+        // holding it as they were (#5581, `kept`), else set down there.
         for a in self.activities.ids() {
             let Some(h) = live.handle(a) else { continue };
             for &k in live.children(h).into_iter().flatten() {
@@ -2602,7 +2604,8 @@ impl Engine {
                 eprintln!("worldd: {} did not leave its touch: {r}", show(body));
             }
         }
-        // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
+        // 0.135 C3: loads found riding at a restart are set down where their carry last had them, unless their crew
+        // still holds them as they were (#5581).
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
@@ -2638,6 +2641,18 @@ impl Engine {
                 ))
             }) {
                 carry.load = l.held_at(at, held).unwrap_or(Load { turn: held, ..*l });
+            }
+            // #5581: held at carrying height by its whole crew at their places, it is the carry it was.
+            match self.kept(tr, c, &mut carry, here, now) {
+                Ok(()) => {
+                    self.carries.insert(activity, carry);
+                    continue;
+                }
+                Err(why) => eprintln!(
+                    "worldd: {}'s carry of {} is set down at the restart: {why}",
+                    show(activity),
+                    show(load)
+                ),
             }
             // #5067: from where the node is, down a set-down's track to rest on its carriers' floor (a lift cut off
             // by the restart left the node between the floor and carrying height).

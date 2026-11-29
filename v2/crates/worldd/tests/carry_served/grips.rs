@@ -1,7 +1,7 @@
 //! #5067 items 1 and 3 on a served world, by Souls' own intents through a real gateway: who holds which grip is kept on
 //! the carry's node and said to its audience (`souls:carry-grips`), by the carry's own rule; a side carrier who leaves
-//! takes only its own hold away; a restart mid-carry finds the holds in the log and lets go of them; and a crew's part is
-//! never moved on a seating's track out of a carrier's reach of its grip (`part.grip-out-of-reach`).
+//! takes only its own hold away; a restart mid-carry finds the holds in the log and the crew still holding (#5581); and
+//! a crew's part is never moved on a seating's track out of a carrier's reach of its grip (`part.grip-out-of-reach`).
 //!
 //! N2's test world with, on its square, a timber rail (the shade's) and a timber bundle (the loading spot's) lying along
 //! z, and the yard's rack beams.
@@ -218,8 +218,8 @@ pub(super) async fn word_that(
 /// it down. Each carrier holds one grip by the carry's rule (the front the grip at the load's front end, the back the
 /// one at its back, the sides the grips between in join order, from the back), each grip held once, both hands within
 /// the load's length; the holds stay the same through the walk and its turn, and when a side carrier leaves only its
-/// own hold goes. The set-down lets go of the same holds. Then two lift the beam again and the world restarts mid-carry:
-/// after the restart the log still holds them, and they are let go with the set-down the restart makes.
+/// own hold goes. The set-down lets go of the same holds. Then two lift the beam again and the world restarts mid-carry
+/// (#5581): after the restart the crew still holds it at its places, walks it on and sets it down, the same holds.
 #[tokio::test(flavor = "multi_thread")]
 async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_restart() {
     let d = scratch("cgrips");
@@ -367,7 +367,7 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         }
     }
 
-    // A restart mid-carry: two lift the yard's third beam and walk; the world stops and starts again.
+    // A restart mid-carry: two lift the yard's third beam and walk; the world stops and starts again (#5581).
     let beam = im.nodes["yard-beam-3"];
     let at = Vec3::new(beam_at().x - testworld::BEAM_PITCH * 1000, 0, beam_at().z);
     let l = Load::of(&construction("rack_beam.json")).unwrap();
@@ -392,28 +392,85 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         Some(lifted.clone()),
         "the log holds the holds as the world stopped"
     );
+    let broken = broke(&dir).len();
+    let (t0, last) = super::hoist::samples(&dir, carry)
+        .last()
+        .copied()
+        .expect("the carry's last sample");
+    let was = stood(&dir);
     let socket2 = d.join("s2");
     let served = serve_again(&dir, &socket2);
     served.line("listening ", 180);
-    let down = word_that(&dir, carry, "after the restart", |h| {
-        h.phase == grips::RELEASED
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    said(&served);
+    // The crew still holds the beam at its places: nothing let go, nothing broke off, no body moved, and the node
+    // goes on from where it was.
+    assert!(
+        !words(&dir, carry)
+            .iter()
+            .any(|h| h.phase == grips::RELEASED && h.since > lifted.since),
+        "nothing let go at the restart: {:?}",
+        broke(&dir)
+    );
+    assert_eq!(broke(&dir).len(), broken, "no carry broke off: {:?}", broke(&dir));
+    assert_eq!(field(&dir, carry), Some(lifted.clone()), "the same holds");
+    let now = stood(&dir);
+    for b in &bodies[..2] {
+        let (p, q) = (was[b], now[b]);
+        let off = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+        assert!(off <= 1_000, "{b:?} stands where it stood: {off} µm");
+    }
+    let after: Vec<_> = super::hoist::samples(&dir, carry)
+        .into_iter()
+        .filter(|(t, _)| *t > t0)
+        .collect();
+    let first = after.first().expect("the carry steps on after the restart").1;
+    let off = (i128::from(first.position.x - last.position.x).pow(2)
+        + i128::from(first.position.y - last.position.y).pow(2)
+        + i128::from(first.position.z - last.position.z).pow(2))
+    .isqrt();
+    println!(
+        "after the restart: {} samples, the first {off} µm from the last before",
+        after.len()
+    );
+    assert!(off <= 10_000, "the node goes on from where it was: {off} µm");
+    // Its next steps are the crew's: the front walks it 4 m on, and it is set down. New connections send past every
+    // sequence their Souls sent before (#5496: an old sequence gets its old answer).
+    let (url, tokens) = gateway(&socket2, &ids).await;
+    let mut crew = Vec::new();
+    for k in 0..2 {
+        let mut s = Soul::connect(&url, ids[k], lineage, &tokens[k]).await;
+        s.sequence = 1 << 40;
+        s.crew = Some(carry);
+        crew.push(s);
+    }
+    let from = stood(&dir)[&bodies[0]];
+    crew[0]
+        .act(
+            "eden:walk",
+            ground,
+            point(Vec3::new(from.x + 4 * M, 0, from.z)),
+        )
+        .await
+        .expect("the front walks the crew on after the restart");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let on = super::hoist::samples(&dir, carry).last().unwrap().1;
+    println!(
+        "walked on: the node {} mm east of where the restart found it",
+        (on.position.x - last.position.x) / 1000
+    );
+    assert!(on.position.x - last.position.x >= 3 * M, "carried on east");
+    assert_eq!(broke(&dir).len(), broken, "still carried: {:?}", broke(&dir));
+    crew[0]
+        .act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("set down after the restart");
+    let down = word_that(&dir, carry, "set down after the restart", |h| {
+        h.phase == grips::RELEASED && h.since > lifted.since
     })
     .await;
-    println!(
-        "after the restart: {:?} let go at {} µs",
-        by_body(&down),
-        down.since
-    );
-    assert_eq!(
-        down.holds, lifted.holds,
-        "the same holds let go at the restart"
-    );
-    assert!(down.since > lifted.since);
-    assert_eq!(
-        broke(&dir).last().map(String::as_str),
-        Some("souls:world-restarted")
-    );
-    assert_eq!(field(&dir, carry), Some(down));
+    assert_eq!(down.holds, lifted.holds, "the same holds let go");
+    assert_eq!(broke(&dir).len(), broken, "set down by the crew, not broken off");
     drop(served);
 }
 
