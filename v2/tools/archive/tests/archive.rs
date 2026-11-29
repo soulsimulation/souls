@@ -571,6 +571,11 @@ fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
         assert!(store.put(&key, b"changed", When::Absent).is_err());
         assert_eq!(store.get(&key).unwrap().unwrap().bytes, bytes);
     }
+    assert_eq!(
+        m20_store_sum(&store),
+        "eb5d948a717977871ec00985ece534d6a4e2de2a28b220b285a02736a5669be7",
+        "M20: the bytes the whole-world bundler wrote"
+    );
 }
 
 fn w3c_effect(
@@ -919,6 +924,11 @@ fn w3c_carried_public_state_return_settle_arrive_duplicate_and_private_frontier_
     );
     let bundles = stored_bundles(&store, PREFIX, &f).unwrap();
     assert_eq!(bundles, rebuild_bundles(&f).unwrap());
+    assert_eq!(
+        m20_store_sum(&store),
+        "64955404f9a724378cebb0e510b385132966790ec8a6ea283013436d39b1d8db",
+        "M20: the bytes the whole-world bundler wrote"
+    );
     for (at, state) in truth {
         let got = archive::seek(&store, PREFIX, &h, at).unwrap();
         // Existing public history displays live nodes; carry/opaque context remains in its reader between rows.
@@ -1116,6 +1126,11 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
         Archiver::open_based_with_redactions(&store, PREFIX, &base, text.redactions()).unwrap();
     drop(reopened);
     assert_eq!(stored_bundles(&store, PREFIX, &fetched).unwrap(), fresh);
+    assert_eq!(
+        m20_store_sum(&store),
+        "346addcdf39c2d564f7d170fa83b8c564a0d2d8c4c310acb879442b2ae008579",
+        "M20: the bytes the whole-world bundler wrote"
+    );
     for bundle in old {
         let key = format!(
             "{PREFIX}bundles/{:08}/{:020}-{}",
@@ -1459,4 +1474,340 @@ fn b15_an_idle_fresh_world_publishes_its_open_window() {
     let closed = index(&store);
     assert_eq!(closed.len(), 1, "one row per start after it closes");
     assert_eq!(closed[0].0, first[0].0);
+}
+
+/// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler
+/// writes the same bytes after it stopped copying the whole world per record and per effect.
+fn m20_store_sum(store: &Memory) -> String {
+    let mut all = Vec::new();
+    for key in store.keys() {
+        let bytes = store.get(&key).unwrap().unwrap().bytes;
+        all.extend(key.as_bytes());
+        all.extend((bytes.len() as u64).to_le_bytes());
+        all.extend(bytes);
+    }
+    to_hex(&replica::ids::sha256(&all))
+}
+
+/// One record of several effects, applied to the fork's tree and appended to its log.
+fn m20_part(
+    fork: &mut sim::checkpoint::fork::Forked,
+    effects: Vec<(
+        i64,
+        replica::ids::Id,
+        replica::world_model::Audience,
+        replica::effects::Body,
+    )>,
+) -> Vec<u8> {
+    use replica::effects::{Actor, Cause, Effect, Envelope, Part};
+    use replica::encode::{Value, encode};
+    let first = fork.tree.next();
+    let effects = effects
+        .into_iter()
+        .enumerate()
+        .map(|(i, (at, node, audience, body))| {
+            Effect {
+                envelope: Envelope {
+                    sequence: first + i as u64,
+                    at,
+                    node,
+                    audience,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                },
+                body,
+                events: None,
+                rest: Default::default(),
+            }
+            .to_value()
+        })
+        .collect();
+    let bytes = encode(&Value::Map(
+        [
+            (1, Value::Bytes(fork.header.hash().to_bytes())),
+            (2, Value::Array(effects)),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    fork.tree
+        .apply(&fork.header, &Part::read(&bytes).unwrap())
+        .unwrap();
+    w3c_append(fork, &bytes);
+    bytes
+}
+
+/// M20 (#5554): a recorded fork history of public and private changes, sampled and thinned motion, records of
+/// several effects, open windows published mid-minute and a reopen that derives the public history again; its
+/// bundles and indices are pinned byte for byte to what the whole-world bundler wrote.
+#[test]
+fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::encode::Value;
+    use replica::ids::{Id, Scope};
+    use replica::pose::{HandOff, Owner, Vec3};
+    use replica::world_model::Audience;
+    let (_scratch, mut fork, base) = w3c_fork("m20");
+    let h = fork.header.clone();
+    let private = Id::new(Scope([0x6a; 16]), 1).unwrap();
+    let room = fork
+        .tree
+        .to_state()
+        .nodes
+        .iter()
+        .find(|(id, n)| **id != h.zone && n.kind.as_str().starts_with("souls:room@"))
+        .map(|(id, _)| *id)
+        .unwrap();
+    let kind = |plain: &str| {
+        h.kinds
+            .iter()
+            .find(|k| k.as_str().starts_with(plain))
+            .unwrap()
+            .clone()
+    };
+    let cup = fork.minter.mint().unwrap();
+    let hidden = fork.minter.mint().unwrap();
+    let create = |node, kind, audience| ChangeRec {
+        change: Change::Create {
+            node,
+            kind,
+            pose: script::world::pose(room, None, 0),
+            audience,
+            fields: Default::default(),
+        },
+        rest: Default::default(),
+    };
+    let set = |node, field, to| {
+        Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node,
+                field,
+                to,
+                by: None,
+            },
+            rest: Default::default(),
+        }])
+    };
+    let motion = |at, x| {
+        Body::Changes(vec![ChangeRec {
+            change: Change::Motion(HandOff {
+                node: cup,
+                at,
+                from: Owner::Mover,
+                to: Owner::Mover,
+                pose: script::world::pose(room, None, x),
+                linear: Vec3::new(17, 0, 0),
+                angular: Vec3::ZERO,
+            }),
+            rest: Default::default(),
+        }])
+    };
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    let mut n = 0u64;
+    let mut push = |a: &mut Archiver<&Memory>, raw: Vec<u8>| {
+        a.push(n, raw).unwrap();
+        n += 1;
+    };
+    push(&mut a, fork.head.clone());
+    let made = m20_part(
+        &mut fork,
+        vec![
+            (
+                60_000_000,
+                room,
+                Audience::Everyone,
+                Body::Changes(vec![create(cup, kind("souls:cup@"), Audience::Everyone)]),
+            ),
+            (
+                60_000_000,
+                room,
+                Audience::Of(private),
+                Body::Changes(vec![create(
+                    hidden,
+                    kind("souls:body@"),
+                    Audience::Of(private),
+                )]),
+            ),
+        ],
+    );
+    push(&mut a, made);
+    for i in 0..240u64 {
+        let at = 60_500_000 + i as i64 * 1_500_000;
+        let x = (i % 9) as i64;
+        let effects = match i % 4 {
+            0 => vec![
+                (at, cup, Audience::Everyone, motion(at, x)),
+                (
+                    at,
+                    h.zone,
+                    Audience::Everyone,
+                    set(h.zone, 77, Value::Uint(i)),
+                ),
+            ],
+            1 => vec![(
+                at,
+                hidden,
+                Audience::Of(private),
+                set(hidden, 99, Value::Uint(i)),
+            )],
+            2 => vec![
+                (at, cup, Audience::Everyone, motion(at, x)),
+                (
+                    at + 100_000,
+                    cup,
+                    Audience::Everyone,
+                    motion(at + 100_000, x + 1),
+                ),
+            ],
+            _ => vec![
+                (at, cup, Audience::Everyone, motion(at, x)),
+                (
+                    at,
+                    hidden,
+                    Audience::Of(private),
+                    set(hidden, 99, Value::Uint(i)),
+                ),
+                (at, cup, Audience::Everyone, set(cup, 78, Value::Uint(i))),
+            ],
+        };
+        let raw = m20_part(&mut fork, effects);
+        push(&mut a, raw);
+        if i % 37 == 36 {
+            a.publish_open().unwrap();
+        }
+        if i == 120 {
+            a.flush().unwrap();
+            a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+        }
+    }
+    a.flush().unwrap();
+    drop(a);
+    let f = fetch(&store, PREFIX).unwrap();
+    assert_eq!(
+        state_hash(&mut restore(&f).unwrap()).unwrap(),
+        state_hash(&mut fork.tree).unwrap()
+    );
+    let stored = stored_bundles(&store, PREFIX, &f).unwrap();
+    assert!(stored.len() >= 6, "a bundle a minute: {}", stored.len());
+    assert_eq!(stored, rebuild_bundles(&f).unwrap());
+    let mut again = Vec::new();
+    for b in rebuild_bundles(&f).unwrap() {
+        again.extend(b.bytes());
+    }
+    assert_eq!(
+        (m20_store_sum(&store), to_hex(&replica::ids::sha256(&again))),
+        (
+            "6c315cf3e476aa9764010da10bb745d3b4e6f9dbbb8c27b9e603d3af103f3969".to_owned(),
+            "60ece502a22c46faa18d0b32ba154768bb9fbedfec74410032964b0c717098c9".to_owned()
+        ),
+        "the store and the bundles made again, as the whole-world bundler wrote them"
+    );
+}
+
+/// M20 (#5554), on a recorded fork (`ARCHIVE_WORLD`, a forked world's folder, as `worldd fork` and `serve` leave
+/// it): its log since the fork archived from its original base as `serve` does, into a store in memory. Prints the
+/// SHA-256 of every object written and of the bundles made again, to compare one build's with another's.
+/// `ARCHIVE_WORLD=<world> cargo test --release -p archive --test archive -- --ignored --nocapture m20_recorded`
+#[test]
+#[ignore = "needs a recorded fork's folder"]
+fn m20_recorded_fork_archived_and_made_again() {
+    let Ok(dir) = std::env::var("ARCHIVE_WORLD") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    let header = std::fs::read(dir.join("header")).unwrap();
+    let ckpt = std::fs::read(dir.join("checkpoints/ckpt-00000000000000000000")).unwrap();
+    let base = archive::Base::read(&header, &ckpt).unwrap();
+    let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap()).unwrap();
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    for (i, raw) in log.records.iter().enumerate() {
+        a.push(log.first + i as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    drop(a);
+    drop(Archiver::open_based(&store, PREFIX, &base).unwrap());
+    let f = fetch(&store, PREFIX).unwrap();
+    let effects: usize = log
+        .records
+        .iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(r).unwrap().effects.len())
+        .sum();
+    let stored = stored_bundles(&store, PREFIX, &f).unwrap();
+    let again = rebuild_bundles(&f).unwrap();
+    assert_eq!(stored, again);
+    let mut all = Vec::new();
+    for b in &again {
+        all.extend(b.bytes());
+    }
+    println!(
+        "m20: {} records, {effects} effects, {} bundles ({} bytes); store sha256 {}, bundles sha256 {}",
+        log.records.len(),
+        again.len(),
+        all.len(),
+        m20_store_sum(&store),
+        to_hex(&replica::ids::sha256(&all))
+    );
+}
+
+/// M20 (#5554): a start sends again the records since the log's last cut. Reopened, a based archive takes each one
+/// spread over several closed objects (read back from the store, not kept in memory) and refuses one that differs.
+#[test]
+fn m20_records_sent_again_over_several_objects_are_checked_against_the_store() {
+    let (_scratch, mut fork, base) = w3c_fork("m20-again");
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    a.packer.set_target(1);
+    let mut sent = vec![fork.head.clone()];
+    for i in 0..12u64 {
+        let raw = w3c_set(
+            &fork.header,
+            &mut fork.tree,
+            60_000_000 + i as i64 * 1_000_000,
+            i,
+        );
+        w3c_append(&mut fork, &raw);
+        sent.push(raw);
+    }
+    for (n, raw) in sent.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    drop(a);
+    let objects = store
+        .keys()
+        .iter()
+        .filter(|k| k.contains("archive/obj/"))
+        .count();
+    assert!(objects >= 3, "several closed objects: {objects}");
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    for (n, raw) in sent.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    assert_eq!(
+        a.push(3, sent[4].clone()).unwrap_err().name,
+        "archive-source-mismatch"
+    );
+    assert_eq!(
+        a.push(1, sent[1].clone()).map_err(|e| e.name),
+        Ok(()),
+        "an earlier object, read back after a later one"
+    );
+    let next = w3c_set(&fork.header, &mut fork.tree, 80_000_000, 99);
+    w3c_append(&mut fork, &next);
+    a.push(sent.len() as u64, next.clone()).unwrap();
+    a.push(3, sent[3].clone()).unwrap();
+    a.flush().unwrap();
+    assert_eq!(
+        a.push(sent.len() as u64, next).map_err(|e| e.name),
+        Ok(()),
+        "a record sent again after its object closed"
+    );
+    let f = fetch(&store, PREFIX).unwrap();
+    assert_eq!(
+        state_hash(&mut restore(&f).unwrap()).unwrap(),
+        state_hash(&mut fork.tree).unwrap()
+    );
 }
