@@ -119,7 +119,13 @@ fn readies(dir: &Path, crew: Id) -> Vec<(Value, String)> {
                 Some(Value::Text(t)) => t.as_str().to_owned(),
                 other => format!("{other:?}"),
             };
-            (ev.fields.get(&2).cloned().unwrap_or(Value::Array(Vec::new())), step)
+            (
+                ev.fields
+                    .get(&2)
+                    .cloned()
+                    .unwrap_or(Value::Array(Vec::new())),
+                step,
+            )
         })
         .collect()
 }
@@ -284,8 +290,14 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
     );
     // A goal naming another load than the one it holds is refused by name.
     let other = im.nodes["yard-beam-3"];
-    let got = a.act("carry:goal", crew, goal("beam_low_l", Some(other))).await;
-    assert_eq!(got, Err("goal.load-not-the-crews".to_owned()), "another load than its own");
+    let got = a
+        .act("carry:goal", crew, goal("beam_low_l", Some(other)))
+        .await;
+    assert_eq!(
+        got,
+        Err("goal.load-not-the-crews".to_owned()),
+        "another load than its own"
+    );
     tokio::time::sleep(Duration::from_secs(2)).await;
     a.act("carry:set-down", crew, BTreeMap::new())
         .await
@@ -298,7 +310,11 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(last_set(&dir, crew, F_LOAD), empty, "no load beside no goal");
+    assert_eq!(
+        last_set(&dir, crew, F_LOAD),
+        empty,
+        "no load beside no goal"
+    );
     assert_eq!(
         readies(&dir, crew).len(),
         1,
