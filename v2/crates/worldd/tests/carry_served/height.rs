@@ -19,7 +19,7 @@ fn stair_at() -> Vec3 {
     Vec3::new(3 * M, 0, -24 * M)
 }
 fn frame_at() -> Vec3 {
-    Vec3::new(1 * M, 0, -29 * M)
+    Vec3::new(M, 0, -29 * M)
 }
 fn generator_at() -> Vec3 {
     Vec3::new(10 * M, 0, -26 * M)
