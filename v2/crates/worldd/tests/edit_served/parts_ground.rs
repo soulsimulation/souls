@@ -23,8 +23,10 @@ use super::*;
 use replica::apply::Replica;
 use replica::effects::{Body, Change, Part as LogPart, TransferRec};
 use replica::tree::Tree;
+use replica::world_model::plain;
 use sim::ground::scene::{Scene, slot_points};
 use sim::walk::town::{Fresh, Town};
+use std::fmt::Write as _;
 use worldd::assembly::{Ready, Step};
 use worldd::buildsafe::{MapBasis, PreparedMaps};
 
@@ -328,6 +330,11 @@ enum End {
     Slot,
     /// No end: the crew carries it 8 m east straight over where it stood, as far as it gets.
     Over,
+    /// The client's own `carry to` 8 m east over where it stood, sent by the crew's first or second, and each refusal's
+    /// named next followed by the point it names first (0) or second (1).
+    Next(usize, usize),
+    /// One crew carries it 12 m east twice, along two lines 8 m apart: where nothing stood, then over where it stood.
+    Same,
     /// The same 8 m east, from 8 m south of where it stood: a control, over ground nothing stood on.
     Elsewhere,
 }
@@ -425,7 +432,11 @@ fn kind_is(w: &Seeded, id: Id, plain: &str) -> bool {
 /// One scenario: the part placed at home, its crew takes it and carries it 8 m north (along z), then `end`. Every reading in each
 /// state is printed, then what was wrong fails the test.
 fn at_each_change(case: &Case, end: End) {
-    let tag = format!("{}{}", case.tag, &format!("{end:?}")[..2]);
+    let tag = format!(
+        "{}{}",
+        case.tag,
+        format!("{end:?}").replace(['(', ')', ',', ' '], "")
+    );
     let d = scratch(&tag);
     let (facts, _) = yard_world(&d);
     std::fs::write(d.join("entries/crate.json"), CRATE).unwrap();
@@ -571,6 +582,21 @@ fn at_each_change(case: &Case, end: End) {
     still(&w, w.souls[1]);
     if end == End::Over {
         over(&w, &mut hands, crew, &mut shadow, home, case.half);
+        return;
+    }
+    if let End::Next(sender, point) = end {
+        follow(
+            (&w, &mut shadow),
+            &mut hands,
+            (crew, part),
+            home,
+            (sender, point),
+        );
+        return;
+    }
+    if end == End::Same {
+        let walk = (&w, &socket, crew, case);
+        same_crew(walk, &mut hands, &mut shadow, &mut soul, part, home);
         return;
     }
     let [f, b] = ends(to);
@@ -791,57 +817,412 @@ fn at_each_change(case: &Case, end: End) {
     );
 }
 
-/// The crew's front leads it 8 m east from `from`. First, which points (10 mm apart) of the back's straight way there
-/// hold a body, in the copied walkers' ground and in the ground built whole. Then the walk must end done. Its refusal's
-/// next is only printed: it is the client's `carry to`, which this test doesn't have.
-fn over(w: &Seeded, hands: &mut [Hand], crew: Id, shadow: &mut Shadow, from: Vec3, half: i64) {
-    let feet = body_at(w, body_of(w, w.souls[1]));
+/// What `name` says of both carriers: where each was last logged once the log is still, how far their middle is from
+/// the crew's node (the world's own reading, from the engine's places of both: more than a few mm apart, and a logged
+/// place isn't the engine's), and where the copied walkers' ground and the ground built whole hold nobody along each
+/// one's straight way `far` µm east (points 10 mm apart).
+fn carriers(w: &Seeded, shadow: &mut Shadow, crew: Id, name: &str, far: i64) -> [Vec3; 2] {
+    let node = crew_settled(w, crew).2;
+    std::thread::sleep(Duration::from_secs(1));
+    let at = [0, 1].map(|k| body_at(w, body_of(w, w.souls[k])));
+    let middle = v3((at[0].x + at[1].x) / 2, 0, (at[0].z + at[1].z) / 2);
+    println!(
+        "  {name}: logged: front {:?}, back {:?}; the crew's node {node:?}, {} mm from their middle",
+        at[0],
+        at[1],
+        apart_mm(node, middle)
+    );
     let (copy, rules) = served_copy(w);
     let mut whole = committed_town(&copy, rules, w.ground);
-    for (name, town) in [
-        ("the copied walkers' ground", &mut shadow.town),
-        ("the ground built whole", &mut whole),
-    ] {
-        let off: Vec<i64> = (0..=800)
-            .map(|k| feet.x + k * 10_000)
-            .filter(|x| !holds(town, w.ground, v3(*x, 0, feet.z)))
-            .map(|x| x / 1000)
-            .collect();
-        // Each run of points as its first and last, x in mm.
-        let mut runs: Vec<[i64; 2]> = Vec::new();
-        for x in off {
-            match runs.last_mut() {
-                Some(r) if x - r[1] <= 10 => r[1] = x,
-                _ => runs.push([x, x]),
+    for (which, feet) in [("front", at[0]), ("back", at[1])] {
+        for (ground, town) in [
+            ("the copied walkers' ground", &mut shadow.town),
+            ("the ground built whole", &mut whole),
+        ] {
+            let mut runs: Vec<[i64; 2]> = Vec::new();
+            for x in (0..=far / 10_000).map(|k| feet.x + k * 10_000) {
+                if holds(town, w.ground, v3(x, 0, feet.z)) {
+                    continue;
+                }
+                match runs.last_mut() {
+                    Some(r) if x / 1000 - r[1] <= 11 => r[1] = x / 1000,
+                    _ => runs.push([x / 1000, x / 1000]),
+                }
             }
+            println!(
+                "    {name}: the {which}'s way east from x {} at z {} mm: {ground} holds nobody at x {runs:?}",
+                feet.x / 1000,
+                feet.z / 1000
+            );
         }
-        println!(
-            "  the back's way, x from {} mm east 8 m at z {} mm: {name} holds nobody at x {runs:?}",
-            feet.x / 1000,
-            feet.z / 1000
-        );
     }
-    let to = v3(from.x + 8 * M, 0, from.z);
+    at
+}
+
+/// The crew's front leads it `far` µm east from `from`, kept turned as it is: its answer.
+fn lead_east(w: &Seeded, hands: &mut [Hand], from: Vec3, far: i64, half: i64) -> Got {
+    let to = v3(from.x + far, 0, from.z);
     let walk = heading_walk(v3(to.x + half, 0, to.z), v3(to.x - half, 0, to.z));
     hands[0].send("eden:walk", w.ground, walk);
     let got = socket_end(&mut hands[0].s);
     println!(
-        "  carried 8 m east from ({}, {}) mm: {} {} {}; the crew's node: {:?}; the back was logged at {:?} then",
+        "  carried {} m east from ({}, {}) mm: {} {} {}",
+        far / M,
         from.x / 1000,
         from.z / 1000,
         got.kind,
         got.reason,
-        got.detail,
-        crew_settled(w, crew).2,
-        body_at(w, body_of(w, w.souls[1]))
+        got.detail
     );
+    got
+}
+
+/// The crew's front leads it 8 m east from `from`: what each ground says of both ways, before and where it stops. The
+/// walk must end done.
+fn over(w: &Seeded, hands: &mut [Hand], crew: Id, shadow: &mut Shadow, from: Vec3, half: i64) {
+    carriers(w, shadow, crew, "before", 8 * M);
+    let got = lead_east(w, hands, from, 8 * M, half);
+    carriers(w, shadow, crew, "where it stopped", 2 * M);
     assert_eq!(got.kind, 1, "carried 8 m east: {got:?}");
+}
+
+/// One crew carries the part the same 12 m east twice, from 4 m west of the place's line: 8 m north of where it stood
+/// (nothing stood there), then over where it stood. Between them Soul 3 reads the running world's ground where it stood
+/// (both its boxes), with the crew away, and each reading is compared with the copied ground.
+fn same_crew(
+    (w, socket, crew, case): (&Seeded, &Path, Id, &Case),
+    hands: &mut [Hand],
+    shadow: &mut Shadow,
+    soul: &mut Prober,
+    part: Id,
+    home: Vec3,
+) {
+    let line = [v3(home.x, 0, home.z - 8 * M), home];
+    let west = |p: Vec3| v3(p.x - 4 * M, 0, p.z);
+    let go = |hands: &mut [Hand], to: Vec3, what: &str| {
+        let walk = heading_walk(v3(to.x + case.half, 0, to.z), v3(to.x - case.half, 0, to.z));
+        hands[0].send("eden:walk", w.ground, walk);
+        let got = socket_end(&mut hands[0].s);
+        println!("  {what}: {} {} {}", got.kind, got.reason, got.detail);
+        assert_eq!(got.kind, 1, "{what}: {got:?}");
+        crew_settled(w, crew);
+    };
+    go(hands, line[0], "8 m north of where it stood");
+    shadow.advance(w, part, crew, Way::None);
+    let (mut wrong, mut differs) = (Vec::new(), Vec::new());
+    let posts: Vec<Place> = vec![
+        ("its east post", v3(home.x + case.post[0] * 1000, 0, home.z)),
+        ("its west post", v3(home.x - case.post[0] * 1000, 0, home.z)),
+    ];
+    read_places(
+        (w, socket),
+        "after the take, the crew away",
+        &posts,
+        Some(shadow),
+        Some(soul),
+        (&mut wrong, &mut differs),
+    );
+    soul.read(w, socket, v3(home.x, 0, home.z + 6 * M));
+    println!("  the copied ground and the running world differ: {differs:#?}");
+    let mut got = Vec::new();
+    for (p, what) in line
+        .into_iter()
+        .zip(["where nothing stood", "over where it stood"])
+    {
+        if what == "over where it stood" {
+            go(hands, west(line[0]), "back to the first line's start");
+        }
+        go(hands, west(p), &format!("to the start of the line {what}"));
+        carriers(w, shadow, crew, &format!("before, {what}"), 12 * M);
+        let g = lead_east(w, hands, west(p), 12 * M, case.half);
+        carriers(w, shadow, crew, &format!("after, {what}"), 2 * M);
+        got.push((what, g.kind, g.reason));
+    }
+    assert!(differs.is_empty(), "{differs:#?}");
+    assert!(got.iter().all(|g| g.1 == 1), "{got:?}");
+}
+
+/// The carry's client walks (copied from #5612's probe, `put_next.rs` at dfbd6312d, with its made-up kind left out): its
+/// own `carryIntents`, from a snapshot. Not the full command line or its daemon.
+fn full(id: Id) -> String {
+    format!("{:032x}-{}", 1, id.counter())
+}
+
+fn kinds_json() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
+    let mut out = Vec::new();
+    for f in std::fs::read_dir(root).unwrap() {
+        let p = f.unwrap().path();
+        if p.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let t = std::fs::read_to_string(&p).unwrap();
+        if let Ok(j) = json::parse(&t)
+            && let Some(k) = j.get("kind").and_then(json::Value::str)
+        {
+            out.push(format!("\"{k}\":{t}"));
+        }
+    }
+    format!("{{{}}}", out.join(","))
+}
+
+/// The client's walks for `carry to <crew> <stand> <k>` sent by `me`: each parameter 1 and heading 3; whether more follow.
+#[allow(clippy::too_many_arguments)]
+fn client_walks(
+    w: &Seeded,
+    crew: Id,
+    (front, back): (Id, Id),
+    me: Id,
+    held: Id,
+    req: &str,
+    clear: bool,
+) -> (Vec<BTreeMap<u64, Value>>, bool) {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let g = t.handle(w.ground).unwrap();
+    let mut rows = String::new();
+    let mut ids: Vec<(Id, Id, Option<u64>)> = Vec::new();
+    for h in t.children(g).unwrap() {
+        let n = t.node(*h).unwrap();
+        ids.push((n.id(), w.ground, None));
+        for c in t.children(*h).unwrap_or(&[]) {
+            let m = t.node(*c).unwrap();
+            ids.push((m.id(), n.id(), m.slot()));
+        }
+    }
+    for (id, parent, slot) in ids {
+        let h = t.handle(id).unwrap();
+        if [front, back].contains(&id) {
+            continue;
+        }
+        let Ok(x) = sim::ground::scene::xform_to(t, h, g) else {
+            continue;
+        };
+        let ax = x.rot.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
+        let half = -(ax.z as f64).atan2(ax.x as f64) / 2.0;
+        let _ = write!(
+            rows,
+            "{}{{\"id\":\"{}\",\"parent\":\"{}\",\"slot\":{},\"kind\":\"{}\",\"pos\":[{},{},{}],\"rot\":[{},0,{},0]}}",
+            if rows.is_empty() { "" } else { "," },
+            full(id),
+            full(parent),
+            slot.map_or("null".into(), |s| s.to_string()),
+            plain(t.node(h).unwrap().kind().as_str()),
+            x.pos.x,
+            x.pos.y,
+            x.pos.z,
+            half.cos() * f64::from(1 << 30),
+            half.sin() * f64::from(1 << 30),
+        );
+    }
+    for b in [front, back] {
+        let p = body_at(w, b);
+        let _ = write!(
+            rows,
+            ",{{\"id\":\"{}\",\"parent\":\"{}\",\"slot\":null,\"kind\":\"humanoid\",\"pos\":[{},{},{}],\"rot\":[{},0,0,0]}}",
+            full(b),
+            full(w.ground),
+            p.x,
+            p.y,
+            p.z,
+            1 << 30
+        );
+    }
+    let snap = format!(
+        "{{\"ground\":\"{}\",\"me\":\"{}\",\"crew\":\"{}\",\"req\":{req},\"held\":\"{}\",\"ends\":[\"{}\",\"{}\"],\"clear\":{clear},\"rows\":[{rows}],\"kinds\":{}}}",
+        full(w.ground),
+        full(me),
+        full(crew),
+        full(held),
+        full(front),
+        full(back),
+        kinds_json()
+    );
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut child = Command::new("node")
+        .arg(base.join("tests/edit_served/parts_ground_client.mjs"))
+        .arg(base.join("../../client/src/carry/carry.mjs"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(snap.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    println!("  client {req}: {}", text.trim());
+    let j = json::parse(text.trim()).unwrap();
+    let n = |v: &json::Value| match v {
+        json::Value::Int(i) => i64::try_from(*i).unwrap(),
+        v => v.to_json().parse::<f64>().unwrap() as i64,
+    };
+    let arr = |v: &json::Value| match v {
+        json::Value::Arr(a) => Value::Array(a.iter().map(|x| int(n(x))).collect()),
+        _ => panic!("{v:?}"),
+    };
+    let walks = match j.get("walks") {
+        Some(json::Value::Arr(a)) => a
+            .iter()
+            .map(|p| {
+                if let Some(json::Value::Str(_)) = p.get("1") {
+                    return BTreeMap::from([
+                        (1, w.ground.to_value()),
+                        (3, arr(p.get("3").unwrap())),
+                    ]);
+                }
+                let mut m = BTreeMap::from([(1, arr(p.get("1").unwrap()))]);
+                if let Some(h) = p.get("3") {
+                    m.insert(3, arr(h));
+                }
+                m
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    (walks, text.contains("\"then\":true"))
+}
+
+/// `carry to <crew> <where_>` sent by Soul `k`, as the client sends it (its first walk, then the rest): the last answer.
+fn carry_to((w, crew, part): (&Seeded, Id, Id), hands: &mut [Hand], k: usize, where_: &str) -> Got {
+    let ids = [0, 1].map(|n| body_of(w, w.souls[n]));
+    let req = format!(
+        r#"{{"kind":"carry","do":"to","crew":"{}","where":"{where_}"}}"#,
+        full(crew)
+    );
+    let mut clear = true;
+    loop {
+        let (walks, then) = client_walks(w, crew, (ids[0], ids[1]), ids[k], part, &req, clear);
+        assert!(!walks.is_empty(), "the client sends a walk for `{req}`");
+        let mut last = None;
+        for p in walks {
+            let got = hands[k].act("eden:walk", w.ground, p);
+            println!(
+                "  Soul {}: carry to {where_}: {} {} {}",
+                k + 1,
+                got.kind,
+                got.reason,
+                got.detail
+            );
+            let done = got.kind == 1;
+            last = Some(got);
+            if !done {
+                break;
+            }
+        }
+        let got = last.unwrap();
+        if got.kind != 1 || !then || !clear {
+            return got;
+        }
+        clear = false;
+    }
+}
+
+/// The client's own `carry to` 8 m east over where the part stood. While it is refused with a next, the next is
+/// followed as it says, for up to three rounds: `carry to` the point it names first or second, then on (the first
+/// `carry to` again). It must get there; every answer and both carriers are printed.
+fn follow(
+    (w, shadow): (&Seeded, &mut Shadow),
+    hands: &mut [Hand],
+    (crew, part): (Id, Id),
+    home: Vec3,
+    (sender, point): (usize, usize),
+) {
+    let metres = |p: Vec3| format!("{:.3},{:.3}", p.x as f64 / 1e6, p.z as f64 / 1e6);
+    let goal = metres(v3(home.x + 8 * M, 0, home.z));
+    let mut stops = vec![carriers(w, shadow, crew, "before", 8 * M)];
+    let mut got = carry_to((w, crew, part), hands, sender, &goal);
+    stops.push(carriers(w, shadow, crew, "after the first carry to", 2 * M));
+    let mut rounds = 0;
+    while got.kind != 1 && rounds < 3 {
+        let Some((_, next)) = got.detail.split_once("next: carry to ") else {
+            println!("  no `next: carry to` to follow in: {}", got.detail);
+            break;
+        };
+        rounds += 1;
+        // `<crew> x,z[ or x,z], then on`
+        let points: Vec<&str> = (next.split(", then on").next().unwrap())
+            .split(" or ")
+            .filter_map(|p| p.split_whitespace().last())
+            .collect();
+        let to = points[point.min(points.len() - 1)].to_owned();
+        println!("  round {rounds}: the points named {points:?}; followed: {to}");
+        let step = carry_to((w, crew, part), hands, sender, &to);
+        stops.push(carriers(
+            w,
+            shadow,
+            crew,
+            &format!("round {rounds}, after the step"),
+            2 * M,
+        ));
+        if step.kind != 1 {
+            got = step;
+            continue;
+        }
+        got = carry_to((w, crew, part), hands, sender, &goal);
+        stops.push(carriers(
+            w,
+            shadow,
+            crew,
+            &format!("round {rounds}, after going on"),
+            2 * M,
+        ));
+    }
+    for (k, a) in stops.iter().enumerate() {
+        let same: Vec<usize> = (0..k)
+            .filter(|j| (0..2).all(|c| apart_mm(a[c], stops[*j][c]) <= 20))
+            .collect();
+        println!("  stop {k}: both within 20 mm of where they were at stops {same:?}");
+    }
+    println!(
+        "  in the end: {} {} {} after {rounds} rounds; the part is in {:?}",
+        got.kind,
+        got.reason,
+        got.detail,
+        where_is(w, part)
+    );
+    assert_eq!(
+        got.kind,
+        1,
+        "Soul {}, point {point}: not there after {rounds} rounds: {got:?}",
+        sender + 1
+    );
 }
 
 /// Shows: whether a crew can carry a frame over where it stood. One start at b3d32386b was held up there.
 #[test]
 fn a_crew_carries_a_frame_over_where_it_stood() {
     at_each_change(&FRAME, End::Over);
+}
+
+/// The same crew, line and distance, where nothing stood and then over where it stood.
+#[test]
+fn one_crew_carries_a_frame_where_nothing_stood_then_over_where_it_stood() {
+    at_each_change(&FRAME, End::Same);
+}
+
+/// Shows: whether each refusal's next gets a crew over where its frame stood, as each carrier and by each point named.
+#[test]
+fn the_front_following_the_first_point_named_gets_over_where_its_frame_stood() {
+    at_each_change(&FRAME, End::Next(0, 0));
+}
+
+#[test]
+fn the_front_following_the_second_point_named_gets_over_where_its_frame_stood() {
+    at_each_change(&FRAME, End::Next(0, 1));
+}
+
+#[test]
+fn the_back_following_the_first_point_named_gets_over_where_its_frame_stood() {
+    at_each_change(&FRAME, End::Next(1, 0));
+}
+
+#[test]
+fn the_back_following_the_second_point_named_gets_over_where_its_frame_stood() {
+    at_each_change(&FRAME, End::Next(1, 1));
 }
 
 /// The same carry where nothing stood: a control.
