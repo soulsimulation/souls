@@ -415,6 +415,17 @@ const FLIGHT: Case = Case {
     holder: "mars:deck_bay",
 };
 
+/// Where Soul 3's feet must be at rest, by the checked reader, before it is sent out of a set-down post. Two kinds of
+/// start, reported apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Feet {
+    /// Inside a box the world's tree has: sent 20 mm past the post's middle, along its own way.
+    InBox,
+    /// In the post's cut, outside the box: in no box, at a point the whole build holds nobody at. Sent 100 mm short of
+    /// the post's middle, along its own way, so a walk up to 40 mm short ends 100 to 140 mm from it.
+    InCut,
+}
+
 /// A way out for a crew held up over where its part stood.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Out {
@@ -444,10 +455,14 @@ enum End {
     Next(usize, usize),
     /// Carried 8 m, the world restarted (from a checkpoint, or else its log) so that it sets the part down, and Soul 3
     /// sent into its post; then, after another restart if asked, Soul 3 sent 1 m out ([`inside`]).
-    Inside { checkpoint: bool, again: bool },
+    Inside {
+        checkpoint: bool,
+        again: bool,
+        at: Feet,
+    },
     /// Carried 8 m and set down by the crew, which leaves and goes; no restart. Then Soul 3 is sent into its post and 1 m
     /// out, or (`lasts`) both places are read at [`TIMES`].
-    Live { lasts: bool },
+    Live { lasts: bool, at: Feet },
     /// One 8 m carry east over where it stood, by the same walk: from where the take leaves the two, either side of it
     /// (`one_side` false, no carry first), or both west of it. The number only makes each start its own.
     From { one_side: bool, n: u8 },
@@ -1007,7 +1022,7 @@ fn at_each_change(case: &Case, end: End) {
         );
         return;
     }
-    if let End::Live { lasts } = end {
+    if let End::Live { lasts, at: feet } = end {
         let got = hands[0].act("carry:set-down", crew, BTreeMap::new());
         let answered = Instant::now();
         assert_eq!(got.kind, 1, "set down: {got:?}");
@@ -1028,7 +1043,7 @@ fn at_each_change(case: &Case, end: End) {
         shadow.advance(&w, part, crew, Way::None);
         let at = post_at(&w, part, case.post);
         if !lasts {
-            let body = into_post((&w, &socket), &mut soul, at);
+            let body = into_post((&w, &socket), &mut soul, at, feet);
             let out = walk_out(&w, &socket, body, &mut soul);
             println!(
                 "  souls:restarted on Soul 3's body: {:?}",
@@ -1061,9 +1076,14 @@ fn at_each_change(case: &Case, end: End) {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         return;
     }
-    if let End::Inside { checkpoint, again } = end {
+    if let End::Inside {
+        checkpoint,
+        again,
+        at: feet,
+    } = end
+    {
         drop(hands);
-        inside((&w, &d), part, case.post, checkpoint, again);
+        inside((&w, &d), part, case.post, (checkpoint, again), feet);
         return;
     }
     if end == End::Down {
@@ -1874,31 +1894,58 @@ fn restarted_events(w: &Seeded, body: Id) -> Vec<String> {
         .collect()
 }
 
-/// Soul 3 sent into the post at `at`: its body, which must be at rest inside a box the world's tree has, or the test
-/// says nothing.
-fn into_post((w, socket): (&Seeded, &Path), soul: &mut Prober, at: Vec3) -> Id {
+/// How far `p` is from the nearest box the world's tree has that a body meets, mm, 0 inside it; none within 2 m.
+fn off_a_box(w: &Seeded, p: Vec3) -> Option<i64> {
+    let (copy, _) = served_copy(w);
+    let scene = Scene::of(copy.tree(), w.ground).expect("the open ground's scene");
+    let boxes: Vec<_> = (scene.solids.iter())
+        .filter(|s| s.y1 > BODY_LOW * 1000 && s.y0 < BODY_HIGH * 1000)
+        .collect();
+    (0..=2_000).find(|mm| boxes.iter().any(|s| within(&s.ring, [p.x, p.z], mm * 1000)))
+}
+
+/// Whether Soul 3's feet at `p` are where `feet` says, with what each is read from. The whole build isn't the engine.
+fn is_there(w: &Seeded, p: Vec3, feet: Feet) -> (bool, String) {
+    let (copy, rules) = served_copy(w);
+    let built = holds(&mut committed_town(&copy, rules, w.ground), w.ground, p);
+    let (boxed, off) = (in_a_box(w, p), off_a_box(w, p));
+    let met = off.is_some_and(|mm| mm < HUMAN_RADIUS);
+    let there = match feet {
+        Feet::InBox => boxed,
+        Feet::InCut => !boxed && !built,
+    };
+    let said = format!(
+        "feet in a box of the tree: {boxed}; {off:?} mm from the nearest box (its {HUMAN_RADIUS} mm body overlaps it: {met}); the whole build holds a body there: {built}"
+    );
+    (there, said)
+}
+
+/// Soul 3 sent to the post at `at`, to be where `feet` says: its body, which must be at rest there, or the test says
+/// nothing. All of what was read is printed first, so a start that isn't there is still read.
+fn into_post((w, socket): (&Seeded, &Path), soul: &mut Prober, at: Vec3, feet: Feet) -> Id {
     let body = body_of(w, w.souls[2]);
     // A walk may end up to 40 mm short of its point, and a post is 76 mm square: sent to its middle, Soul 3 can stop just
-    // outside its box (it did once, in ground13). So it is sent 20 mm past the middle, along its way, to stop within
-    // about 20 mm of it. It must still be at rest inside the box.
+    // outside its box (it did once, in ground13). So both aims are set along its way, past or short of the middle.
     let from = at_rest(w, socket, &[body])[0];
     let (dx, dz) = ((at.x - from.x) as f64, (at.z - from.z) as f64);
     let far = dx.hypot(dz).max(1.0);
+    let past = match feet {
+        Feet::InBox => 20_000.0,
+        Feet::InCut => -100_000.0,
+    };
     let aim = v3(
-        at.x + (dx / far * 20_000.0) as i64,
+        at.x + (dx / far * past) as i64,
         0,
-        at.z + (dz / far * 20_000.0) as i64,
+        at.z + (dz / far * past) as i64,
     );
     let reached = soul.read(w, socket, aim);
     let stood = at_rest(w, socket, &[body])[0];
+    let (there, said) = is_there(w, stood, feet);
     println!(
-        "  Soul 3 sent to {aim:?}, 20 mm past the post's middle {at:?}: holds a body {reached:?}; at rest at {stood:?}; inside a box of the tree: {}",
-        in_a_box(w, stood)
+        "  START {feet:?}: Soul 3 sent to {aim:?} ({past} um past the post's middle {at:?}): holds a body {reached:?}; at rest at {stood:?}, {} mm from the middle; {said}; it counts: {there}",
+        apart_mm(stood, at)
     );
-    assert!(
-        in_a_box(w, stood),
-        "NO RESULT: Soul 3 isn't inside the post"
-    );
+    assert!(there, "NO RESULT: Soul 3 isn't where {feet:?} says: {said}");
     body
 }
 
@@ -1993,7 +2040,13 @@ fn in_a_box(w: &Seeded, p: Vec3) -> bool {
 /// world's tree has, or the test says nothing. Then it is sent 1 m out of it (north, away from the crew), straight away
 /// or after another restart with it still inside. What the world itself wrote on its body is printed at each step, so
 /// that its being moved is never read as its walking out. It must get there by its own walk.
-fn inside((w, d): (&Seeded, &Path), part: Id, post: [i64; 2], checkpoint: bool, again: bool) {
+fn inside(
+    (w, d): (&Seeded, &Path),
+    part: Id,
+    post: [i64; 2],
+    (checkpoint, again): (bool, bool),
+    feet: Feet,
+) {
     let from = if checkpoint {
         "a checkpoint"
     } else {
@@ -2023,7 +2076,7 @@ fn inside((w, d): (&Seeded, &Path), part: Id, post: [i64; 2], checkpoint: bool, 
     }
     let at = post_at(&c, part, post);
     let mut soul = Prober { sequence: 5_000 };
-    let body = into_post((&c, &socket), &mut soul, at);
+    let body = into_post((&c, &socket), &mut soul, at, feet);
     let first = walk_out(&c, &socket, body, &mut soul);
     println!(
         "  before any other restart, it gets out: {first:?}; souls:restarted on it: {:?}",
@@ -2036,12 +2089,13 @@ fn inside((w, d): (&Seeded, &Path), part: Id, post: [i64; 2], checkpoint: bool, 
     }
     // Back inside, if it got out: the second restart finds it there.
     if first.is_ok() {
-        into_post((&c, &socket), &mut soul, at);
+        into_post((&c, &socket), &mut soul, at, feet);
     }
     let stood = at_rest(&c, &socket, &[body])[0];
+    let (there, said) = is_there(&c, stood, feet);
     assert!(
-        in_a_box(&c, stood),
-        "NO RESULT: it isn't inside before the second restart"
+        there,
+        "NO RESULT: it isn't where {feet:?} says before the second restart: {said}"
     );
     let before = all_parts(&c).len();
     let (c2, _served2, s2) = restart(&c, "j");
@@ -2132,6 +2186,7 @@ fn a_soul_inside_a_post_set_down_at_a_log_restart_walks_out() {
         End::Inside {
             checkpoint: false,
             again: false,
+            at: Feet::InBox,
         },
     );
 }
@@ -2143,6 +2198,7 @@ fn a_soul_inside_a_post_set_down_at_a_checkpoint_restart_walks_out() {
         End::Inside {
             checkpoint: true,
             again: false,
+            at: Feet::InBox,
         },
     );
 }
@@ -2150,13 +2206,86 @@ fn a_soul_inside_a_post_set_down_at_a_checkpoint_restart_walks_out() {
 /// The same in the running world, with no restart at all: the state another Soul could be in.
 #[test]
 fn a_soul_inside_a_post_set_down_live_walks_out() {
-    at_each_change(&FRAME, End::Live { lasts: false });
+    at_each_change(
+        &FRAME,
+        End::Live {
+            lasts: false,
+            at: Feet::InBox,
+        },
+    );
+}
+
+/// "In the post's cut, feet outside the box": the same five states, each its own start, reported apart from the ones
+/// above.
+#[test]
+fn a_soul_in_a_posts_cut_feet_outside_the_box_walks_out_live() {
+    at_each_change(
+        &FRAME,
+        End::Live {
+            lasts: false,
+            at: Feet::InCut,
+        },
+    );
+}
+
+#[test]
+fn a_soul_in_a_posts_cut_feet_outside_the_box_walks_out_at_a_log_restart() {
+    at_each_change(
+        &FRAME,
+        End::Inside {
+            checkpoint: false,
+            again: false,
+            at: Feet::InCut,
+        },
+    );
+}
+
+#[test]
+fn a_soul_in_a_posts_cut_feet_outside_the_box_walks_after_another_at_a_log_restart() {
+    at_each_change(
+        &FRAME,
+        End::Inside {
+            checkpoint: false,
+            again: true,
+            at: Feet::InCut,
+        },
+    );
+}
+
+#[test]
+fn a_soul_in_a_posts_cut_feet_outside_the_box_walks_out_at_a_checkpoint_restart() {
+    at_each_change(
+        &FRAME,
+        End::Inside {
+            checkpoint: true,
+            again: false,
+            at: Feet::InCut,
+        },
+    );
+}
+
+#[test]
+fn a_soul_in_a_posts_cut_feet_outside_the_box_walks_after_another_at_a_checkpoint_restart() {
+    at_each_change(
+        &FRAME,
+        End::Inside {
+            checkpoint: true,
+            again: true,
+            at: Feet::InCut,
+        },
+    );
 }
 
 /// Shows: how both places read at [`TIMES`] after a live set-down, with no edit and no restart. No longer than that.
 #[test]
 fn a_set_down_frames_ground_is_right_within_five_minutes() {
-    at_each_change(&FRAME, End::Live { lasts: true });
+    at_each_change(
+        &FRAME,
+        End::Live {
+            lasts: true,
+            at: Feet::InBox,
+        },
+    );
 }
 
 /// Shows: what another restart does to that Soul, and whether it can then walk.
@@ -2167,6 +2296,7 @@ fn a_soul_inside_a_post_set_down_at_a_log_restart_walks_after_another() {
         End::Inside {
             checkpoint: false,
             again: true,
+            at: Feet::InBox,
         },
     );
 }
@@ -2178,6 +2308,7 @@ fn a_soul_inside_a_post_set_down_at_a_checkpoint_restart_walks_after_another() {
         End::Inside {
             checkpoint: true,
             again: true,
+            at: Feet::InBox,
         },
     );
 }
