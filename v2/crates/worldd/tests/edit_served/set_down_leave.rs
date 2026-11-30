@@ -680,26 +680,46 @@ fn at_hand(tag: &str, kind: Kind) -> StandCrew {
     })
 }
 
-/// A start after its set-down and both leaves, and where its carriers then stand.
+/// A start after its set-down (and both leaves, once [`left`]), and where its carriers then stand.
 struct Left {
     c: StandCrew,
     dests: Vec<Dest>,
     middle: Vec3,
     at: Vec<Vec3>,
-    /// How many records the log had once both had left.
+    /// How many records the log then had.
     after: usize,
 }
 
-/// The crew's front sends the client's `carry set-down`, then each carrier the client's `carry leave`; nobody walks.
-/// `Err` when the start does not count; a leave that leaves its carrier a member ends the test.
-fn down_and_left(mut c: StandCrew, kind: Kind, what: &str) -> Result<Left, String> {
+/// A frame's middle on the plan: its origin is at its foot, so one that lies is half its height from it.
+fn frame_middle(w: &Seeded, frame: Id) -> Vec3 {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let x = xform_to(t, t.handle(frame).unwrap(), t.handle(w.ground).unwrap()).unwrap();
+    let up = x.rot.rotate(Vec3::new(0, 1_219_000, 0)).unwrap();
+    say!("the frame's origin {:?}, its up {up:?}", x.pos);
+    v3(x.pos.x + up.x, 0, x.pos.z + up.z)
+}
+
+/// The kinds of link that join `body` to `crew` in the world's tree.
+fn linked(w: &Seeded, body: Id, crew: Id) -> Vec<String> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    t.links_at(body)
+        .iter()
+        .filter(|e| t.link(e.link).is_some_and(|l| l.1.contains(&crew)))
+        .map(|e| t.ty(e).as_str().to_owned())
+        .collect()
+}
+
+/// The crew's front sends the client's `carry set-down`; nobody leaves or walks. `Err` when the start does not count.
+fn set_down(mut c: StandCrew, kind: Kind, what: &str) -> Result<Left, String> {
     let both = [c.fb, c.bb];
     let crew = c.crew;
-    let [set_down, leave] = client_acts(crew, c.g);
-    let mut from = records(&c.w).len();
-    let got = c.hands[0].act(&set_down, crew, BTreeMap::new());
+    let [verb, _] = client_acts(crew, c.g);
+    let from = records(&c.w).len();
+    let got = c.hands[0].act(&verb, crew, BTreeMap::new());
     say!(
-        "{what}: the front sends the client's carry set-down ({set_down}): {} {:?} {:?}",
+        "{what}: the front sends the client's carry set-down ({verb}): {} {:?} {:?}",
         got.kind,
         got.reason,
         got.detail
@@ -707,49 +727,13 @@ fn down_and_left(mut c: StandCrew, kind: Kind, what: &str) -> Result<Left, Strin
     if got.kind != 1 || where_is(&c.w, c.fa).0 != Some(c.g) {
         return Err(format!("the part is not set down: {got:?}"));
     }
-    let middle = where_is(&c.w, c.fa).2;
+    let middle = frame_middle(&c.w, c.fa);
     if plan(middle, kind.centre()) > 100_000 {
         return Err(format!("the frame's middle is at {middle:?}"));
     }
-    state(
-        &c.w,
-        c.fa,
-        &both,
-        from,
-        &format!("{what}: after the set-down"),
-    );
-    for n in 0..2 {
-        from = records(&c.w).len();
-        let got = c.hands[n].act(&leave, crew, BTreeMap::new());
-        say!(
-            "{what}: carrier {n} sends the client's carry leave ({leave}): {} {:?} {:?}",
-            got.kind,
-            got.reason,
-            got.detail
-        );
-        state(
-            &c.w,
-            c.fa,
-            &both,
-            from,
-            &format!("{what}: after carrier {n}'s leave"),
-        );
-    }
-    {
-        let (copy, _) = served_copy(&c.w);
-        let t = copy.tree();
-        for (n, b) in both.iter().enumerate() {
-            let on: Vec<String> = t
-                .links_at(*b)
-                .iter()
-                .filter(|e| t.link(e.link).is_some_and(|l| l.1.contains(&crew)))
-                .map(|e| t.ty(e).as_str().to_owned())
-                .collect();
-            say!("{what}: carrier {n}'s links with the crew once both have left: {on:?}");
-            assert!(on.is_empty(), "STOP: carrier {n} is still linked: {on:?}");
-        }
-    }
-    let at = rest(&c.w, &both).ok_or("not at rest after the leaves")?;
+    let what = format!("{what}: after the set-down");
+    state(&c.w, c.fa, &both, from, &what);
+    let at = rest(&c.w, &both).ok_or("not at rest after the set-down")?;
     let dests = valid(&c.w, kind)?;
     let after = records(&c.w).len();
     say!("{what}: the frame's middle {middle:?}, the carriers at {at:?}, {after} records");
@@ -762,13 +746,77 @@ fn down_and_left(mut c: StandCrew, kind: Kind, what: &str) -> Result<Left, Strin
     })
 }
 
-/// A start of `kind` in its own fresh world, `world` of [`TRIES`].
+/// The front, then the back, sends the client's `carry leave`; nobody walks. Both must be linked to the crew before the
+/// first leave (so the check can fail) and neither after both. A refused leave is said in full; while its carrier is
+/// still linked, a next or a try that names the leave is followed, at most [`ROUNDS`] times. Anything else ends the test.
+fn leave_both(w: &Seeded, hands: &mut [Hand], part: Id, crew: Id, both: &[Id; 2], what: &str) {
+    let [_, verb] = client_acts(crew, w.ground);
+    let before = both.map(|b| linked(w, b, crew));
+    say!("{what}: before any leave, each carrier's links with the crew: {before:?}");
+    assert!(
+        before.iter().all(|l| !l.is_empty()),
+        "STOP: a carrier is not linked before any leave: {before:?}"
+    );
+    for n in 0..2 {
+        for round in 0..=ROUNDS {
+            let from = records(w).len();
+            let got = hands[n].act(&verb, crew, BTreeMap::new());
+            let on = both.map(|b| linked(w, b, crew));
+            say!(
+                "{what}: carrier {n} sends the client's carry leave ({verb}), round {round}: {} {:?} {:?}; each carrier's links with the crew then: {on:?}",
+                got.kind,
+                got.reason,
+                got.detail
+            );
+            state(
+                w,
+                part,
+                both,
+                from,
+                &format!("{what}: after carrier {n}'s leave"),
+            );
+            if on[n].is_empty() {
+                break;
+            }
+            let next = ["next: ", "try: "]
+                .iter()
+                .find_map(|k| Some(got.detail.split_once(k)?.1));
+            let named =
+                next.is_some_and(|t| t.contains("activity:leave") || t.contains("carry leave"));
+            assert!(
+                got.kind != 1 && named && round < ROUNDS,
+                "STOP: UNDECIDED, {what}: carrier {n} is still linked after its leave: {on:?}, {} {:?} {:?}",
+                got.kind,
+                got.reason,
+                got.detail
+            );
+        }
+    }
+    let on = both.map(|b| linked(w, b, crew));
+    assert!(
+        on.iter().all(Vec::is_empty),
+        "STOP: a carrier is still linked: {on:?}"
+    );
+}
+
+/// Both carriers of `l` leave, live.
+fn left(mut l: Left, what: &str) -> Result<Left, String> {
+    let both = [l.c.fb, l.c.bb];
+    let (part, crew) = (l.c.fa, l.c.crew);
+    leave_both(&l.c.w, &mut l.c.hands, part, crew, &both, what);
+    l.at = rest(&l.c.w, &both).ok_or("not at rest after the leaves")?;
+    l.after = records(&l.c.w).len();
+    say!("{what}: both have left, at {:?}, {} records", l.at, l.after);
+    Ok(l)
+}
+
+/// A start of `kind` in its own fresh world, `world` of [`TRIES`], its part set down and nobody gone.
 fn begin(tag: &str, kind: Kind, world: usize, what: &str) -> Result<Left, String> {
     let (mut c, span) = holding(tag, kind, world)?;
     valid(&c.w, kind)?;
     let n = blocked_put(&mut c, kind, span)?;
     say!("{what}: BLOCKED by the engine's refusal of carrier {n}, span {span} µm");
-    down_and_left(c, kind, what)
+    set_down(c, kind, what)
 }
 
 /// Says a carrier's result, and stops the test when it is stuck or not decided.
@@ -787,7 +835,8 @@ fn live_start(tag: &str, kind: Kind) {
         let mut counted = false;
         for world in 0..TRIES {
             let what = format!("{kind:?} live, carrier {n}, world {world}");
-            match begin(&format!("{tag}{n}{world}"), kind, world, &what) {
+            let start = begin(&format!("{tag}{n}{world}"), kind, world, &what);
+            match start.and_then(|l| left(l, &what)) {
                 Err(why) => say!("{what}: DOES NOT COUNT: {why}"),
                 Ok(Left {
                     mut c,
@@ -882,8 +931,9 @@ fn grow(w: &Seeded, h: &mut Hand, least: usize) -> Result<(), String> {
 fn restarted(tag: &str, kind: Kind, twice: bool) {
     for world in 0..TRIES {
         let what = format!("{kind:?} restarts, world {world}");
-        let left = match begin(&format!("{tag}{world}"), kind, world, &what) {
-            Ok(left) => left,
+        let start = begin(&format!("{tag}{world}"), kind, world, &what);
+        let start = match start.and_then(|l| left(l, &what)) {
+            Ok(start) => start,
             Err(why) => {
                 say!("{what}: DOES NOT COUNT: {why}");
                 continue;
@@ -895,7 +945,7 @@ fn restarted(tag: &str, kind: Kind, twice: bool) {
             middle,
             at,
             after,
-        } = left;
+        } = start;
         if let Err(why) = grow(&c.w, &mut c.hands[3], after) {
             say!("{what}: DOES NOT COUNT: {why}");
             continue;
@@ -979,17 +1029,67 @@ fn restarted(tag: &str, kind: Kind, twice: bool) {
     panic!("DOES NOT COUNT: {kind:?} restarts: none of {TRIES} worlds");
 }
 
+/// Two walls: one world, stopped after the set-down with both carriers still in the crew, and started from its log
+/// alone in a fresh copy for each carrier. There both leave, and that carrier walks out.
+fn restarted_before_the_leaves(tag: &str) {
+    for world in 0..TRIES {
+        let what = format!("Walls log restart before the leaves, world {world}");
+        let Left {
+            c,
+            dests,
+            middle,
+            at,
+            after,
+        } = match begin(&format!("{tag}{world}"), Walls, world, &what) {
+            Ok(start) => start,
+            Err(why) => {
+                say!("{what}: DOES NOT COUNT: {why}");
+                continue;
+            }
+        };
+        let both = [c.fb, c.bb];
+        let StandCrew {
+            w,
+            _s,
+            hands,
+            fa,
+            crew,
+            ..
+        } = c;
+        let on = both.map(|b| linked(&w, b, crew));
+        say!("{what}: before the stop, each carrier's links with the crew: {on:?}");
+        let sequences: Vec<u64> = hands.iter().map(|h| h.sequence).collect();
+        drop(hands);
+        drop(_s);
+        let stopped = records(&w).len();
+        say!("{what}: COUNTS; stopped at record {stopped}, the part down by record {after}");
+        for n in 0..2 {
+            let what = format!("{what}, carrier {n}");
+            let name = format!("early{n}");
+            let (w2, _s2) = again(&w, &name, true, (stopped, after), (&both, &at), &what);
+            state(&w2, fa, &both, stopped, &format!("{what}: after it"));
+            let mut hands = connected(&w2, &sequences);
+            leave_both(&w2, &mut hands, fa, crew, &both, &what);
+            let ids = (fa, both[n]);
+            let out = walk_out(&w2, &mut hands[n], ids, middle, &dests, &what);
+            judge(out, &what);
+        }
+        return;
+    }
+    panic!("DOES NOT COUNT: Walls log restart before the leaves: none of {TRIES} worlds");
+}
+
 /// The test can fail: a carrier inside a closed ring, after its set-down and leave, comes out as stuck by the same code.
 #[test]
 fn leave_0_a_closed_ring_comes_out_as_stuck() {
     let c = at_hand("s5618pen", Pen);
-    let left = down_and_left(c, Pen, "Pen live").expect("the ring's start");
+    let start = set_down(c, Pen, "Pen live").and_then(|l| left(l, "Pen live"));
     let Left {
         mut c,
         dests,
         middle,
         ..
-    } = left;
+    } = start.expect("the ring's start");
     let ids = (c.fa, c.fb);
     let out = walk_out(&c.w, &mut c.hands[0], ids, middle, &dests, "Pen live");
     say!("RESULT Pen live, carrier 0: {out:?}");
@@ -1005,13 +1105,13 @@ fn leave_0_a_free_crew_does_not_come_out_as_stuck() {
     for n in 0..2 {
         let what = format!("Free live, carrier {n}");
         let c = at_hand(&format!("s5618free{n}"), Free);
-        let left = down_and_left(c, Free, &what).expect("the free crew's start");
+        let start = set_down(c, Free, &what).and_then(|l| left(l, &what));
         let Left {
             mut c,
             dests,
             middle,
             ..
-        } = left;
+        } = start.expect("the free crew's start");
         let ids = (c.fa, [c.fb, c.bb][n]);
         let out = walk_out(&c.w, &mut c.hands[n], ids, middle, &dests, &what);
         judge(out, &what);
@@ -1035,6 +1135,11 @@ fn leave_1_two_walls_live() {
 #[test]
 fn leave_1_two_walls_restarted() {
     restarted("s5618dr", Walls, true);
+}
+
+#[test]
+fn leave_1_two_walls_restarted_before_the_leaves() {
+    restarted_before_the_leaves("s5618de");
 }
 
 #[test]
