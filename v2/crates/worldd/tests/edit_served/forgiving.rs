@@ -9,7 +9,7 @@ use sim::activity::carry::{Fixed, Load, outline_at};
 use sim::ground::HUMAN_RADIUS;
 use sim::ground::scene::{Xz, slot_points, within, xform_to};
 
-/// The switch: read only at a world's first start ever.
+/// The switch: a process start setting, off by default, with nothing about it kept in the world.
 pub const SWITCH: &str = "WORLDD_TRIAL_PASSES";
 /// The line the crews cross the parts on, and the first part's holder on it, µm.
 pub const Z: i64 = -25 * M;
@@ -436,7 +436,7 @@ pub fn read(w: &Seeded) -> Read {
         let log = std::fs::read(w.dir.join("log")).unwrap();
         match read_log(&log) {
             Ok(r) => {
-                for name in ["souls:pass", "souls:passed", "souls:passes-on"] {
+                for name in ["souls:pass", "souls:passed"] {
                     let mut raw = vec![0x60 + u8::try_from(name.len()).unwrap()];
                     raw.extend_from_slice(name.as_bytes());
                     let n = log.windows(raw.len()).filter(|w| **w == raw[..]).count();
@@ -578,7 +578,7 @@ impl Crew {
         assert!(moves.is_empty(), "the world moved a body: {moves:?}");
     }
 
-    /// The one walk let through in `span`, part `n`, and its end `why`, each on its crew with its Soul: their records
+    /// The one walk let through in `span`, part `n`, and its end `why`, each on the world's root with its Soul: their records
     /// and ticks.
     pub fn one_pass(
         &self,
@@ -597,7 +597,7 @@ impl Crew {
             "one pass and its end: {on:?} {off:?}"
         );
         for e in [on[0], off[0]] {
-            assert_eq!(e.3, self.crew, "on its crew");
+            assert_eq!(e.3, self.w.zone, "on the world's root");
             assert_eq!(e.4.get(&1), Some(&self.crew.to_value()), "its crew");
             assert_eq!(e.4.get(&2), Some(&self.seated[n].0.to_value()), "its part");
             assert_eq!(e.4.get(&3), Some(&self.w.souls[0].to_value()), "its sender");
@@ -758,14 +758,8 @@ fn refused_twice(tag: &str, on: bool, seat: Seat) {
         assert!(c.held_for(&second, 0), "refused the same: {:?}", second.got);
         assert_eq!(c.rows_in(&r, 0, second.span), 0, "nobody in it");
         assert_eq!(r.named("souls:pass", 0).len(), 0);
-        assert_eq!(
-            r.named("souls:passes-on", 0).len(),
-            0,
-            "nothing turns it on"
-        );
         return;
     }
-    assert_eq!(r.named("souls:passes-on", 0).len(), 1, "turned on once");
     assert_eq!(second.got.kind, 1, "let through it: {:?}", second.got);
     let ticks = c.one_pass(&r, 0, second.span, "done");
     let (most, n) = c.slow(&r, ticks);
