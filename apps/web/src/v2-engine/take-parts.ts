@@ -69,8 +69,8 @@ export function sampleAt(s: readonly Sample[], at: number): Sample | null {
 }
 
 export class CarriedParts {
-  readonly recorded=new RecordedCarry();
-  isLoadKind(kind:string){return this.partKinds.has(plain(kind));}
+  readonly recorded=new RecordedCarry(k=>this.isLoadKind(k));
+  isLoadKind(kind:string){const at=kind.indexOf('@');return this.partKinds.has(at<0?kind:kind.slice(0,at));}
   /** A part kind's height (its entry's `geometry.bounds_mm` y), µm; null when its entry does not say. */
   heightUm(kind:string):number|null{const e=this.partKinds.get(plain(kind)),b=e&&(read(e)?.geometry as {bounds_mm?:unknown}|undefined)?.bounds_mm;return Array.isArray(b)&&typeof b[1]==='number'&&b[1]>0?b[1]*1000:null;}
   private readonly nodes = new Map<string, PartNode>();
@@ -107,8 +107,10 @@ export class CarriedParts {
 
   receive(m: Msg): void {
     if(m.t==='snapshot'){this.nodes.clear();this.unheld.clear();this.prior.clear();}
+    let reindex=false;
     const definitions=m.t==='part'&&'p'in m?m.p.nodes:m.t==='snapshot'&&'s'in m?m.s.nodes:[];
-    for(const n of definitions)if(n.defines&&n.entry){const kind=plain(n.defines),slots=slotPoints(n.entry);if(slots)this.points.set(kind,slots);if(isPart(n.entry))this.partKinds.set(kind,n.entry);}
+    for(const n of definitions)if(n.defines&&n.entry){const kind=plain(n.defines),slots=slotPoints(n.entry);if(slots)this.points.set(kind,slots);if(isPart(n.entry)){if(!this.partKinds.has(kind))reindex=true;this.partKinds.set(kind,n.entry);}}
+    if(reindex)this.recorded.reindex();
     const raw=m as unknown as {t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec};
     if(raw.t==='part'||raw.t==='snapshot'){
       const p=raw.t==='part'?raw.p:raw.s;
