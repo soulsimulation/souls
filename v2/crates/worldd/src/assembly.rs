@@ -3718,6 +3718,8 @@ mod tests {
         /// the plan (µm, 1 m long) and the node's turn.
         line: [i64; 2],
         turn: Quat,
+        /// How high the front's and the back's ground is, µm (a slope's).
+        rise: [i64; 2],
     }
 
     /// Half the frame's width: where each carrier holds its edge, µm from its middle.
@@ -4018,6 +4020,7 @@ mod tests {
                 open: true,
                 line,
                 turn,
+                rise: [0, 0],
             }
         }
 
@@ -4052,7 +4055,10 @@ mod tests {
             let carriers: Vec<Carrier> = (0..2)
                 .map(|k| Carrier {
                     body: self.bodies[k],
-                    feet: self.on_line(end[k] * feet[k]),
+                    feet: Vec3 {
+                        y: self.rise[k],
+                        ..self.on_line(end[k] * feet[k])
+                    },
                     reach: 2_060_000,
                     grip: back
                         .rotate(Vec3::new(end[k] * EDGE, 900_000, 0))
@@ -4370,6 +4376,36 @@ mod tests {
         let mut w = PutWorld::new();
         w.open = false;
         refused_as_before(&mut w, "a box in the way");
+    }
+
+    /// #5612: two carriers at different heights (a slope), the back's ground 2 m above the front's, and a body standing
+    /// beside the back on its own level, where it would step: the put is refused before anyone moves, as it is with
+    /// both on one level. A body at the front's level under there, 2 m below the back, is in nobody's way.
+    #[test]
+    fn a_step_keeps_its_room_from_a_body_at_its_own_height() {
+        let (span, feet) = (1_870_000, [906_000, 906_000]);
+        // 0.3 m beyond the back's first clear point, on its line.
+        let beside = |y: i64| Vec3::new(5_000_000 - 955_000 - 300_000, y, 0);
+        let put = |rise: [i64; 2], at: Vec3| {
+            let mut w = PutWorld::with(at);
+            w.rise = rise;
+            let before = w.tree.to_state();
+            let got = w.put(span, feet);
+            if got.is_err() {
+                assert_eq!(w.tree.to_state(), before, "nothing written");
+                assert!(!w.asm.busy(w.crew), "nobody set moving");
+            }
+            got
+        };
+        let refused = |rise: [i64; 2], y: i64, why: &str| match put(rise, beside(y)) {
+            Err(r) => assert_eq!(r.name, "site.occupied", "{why}"),
+            Ok(walks) => panic!("{why}: the put goes in, stepping onto the body: {walks:?}"),
+        };
+        let high = 2_000_000;
+        put([0, high], Vec3::new(20_000_000, 0, 20_000_000)).expect("nobody near: it goes in");
+        refused([0, 0], 0, "one level");
+        refused([0, high], high, "beside the back, on its own level");
+        put([0, high], beside(0)).expect("2 m below the back, on the front's level");
     }
 
     /// #5612: two carriers walking at once keep two radii apart at every moment, not only where they end; ones that

@@ -828,6 +828,7 @@ fn step_out_never_onto_another_soul() {
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
     say!("the same put, the way clear: {got:?}");
+    place_as_the_engine_has_it(&c, &got, &places);
     assert_eq!(got.kind, 1, "the same put: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
 }
