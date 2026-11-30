@@ -1916,20 +1916,21 @@ fn forgiving_8_a_load_on_a_way_that_is_not_straight() {
     let mut start = Start::new(
         "8a",
         true,
-        // Its north end is 128 mm beyond the load's, in the front's way, at the load's height.
+        // Its north end is in the front's way, at the load's height, and clear of the load's straight way.
         vec![Seat {
             north: false,
-            ..seat("yard:rail", [60, 60, 2400], (X, -27_700_000), 1_020)
+            ..seat("yard:rail", [60, 60, 2400], (X, -27_750_000), 1_020)
         }],
     );
-    (start.load, start.east) = ((51_500_000, Z), false);
+    (start.load, start.east) = ((53_400_000, Z), false);
     start.beyond = v3(58_600_000, 0, Z - END);
     let block = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner": "thing",
-      "geometry": {"bounds_mm": [200, 800, 1900], "solids_mm": [[0, 0, 100, 950, 0, 0, 800]]},
+      "geometry": {"bounds_mm": [200, 800, 3100], "solids_mm": [[0, 0, 100, 1550, 0, 0, 800]]},
       "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
     start.entries = vec![("yard_block.json", block.to_owned())];
     start.more = &|batch, w, rules| {
-        let at = (X + 700_000, -25_950_000);
+        // Between the two carriers' ways: the front's only short way round it bends south, past the rail's end.
+        let at = (X + 700_000, -25_350_000);
         let turn = Quat::IDENTITY;
         batch(vec![thing(1, rules, "yard:block", w.ground, None, at, turn)]);
     };
@@ -1956,7 +1957,9 @@ fn forgiving_8_a_load_on_a_way_that_is_not_straight() {
 /// How a crew is stopped partway.
 #[derive(Clone, Copy, PartialEq)]
 enum Stop {
+    /// The back's agent, or the front's, whose walk goes on alone.
     Quiet,
+    LeaderQuiet,
     Leave,
     Restart,
 }
@@ -1977,7 +1980,8 @@ fn stopped_by(tag: &str, on: bool, how: Stop) -> Vec<String> {
         gateway.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
         gateway.write_all(&bytes).unwrap();
     };
-    if how == Stop::Quiet {
+    let quiet = matches!(how, Stop::Quiet | Stop::LeaderQuiet);
+    if quiet {
         let all: Vec<_> = c.w.souls.iter().map(|s| (grant(s), true)).collect();
         tell(&mut gateway, &all, true);
     }
@@ -1989,7 +1993,7 @@ fn stopped_by(tag: &str, on: bool, how: Stop) -> Vec<String> {
     let t0 = Instant::now();
     if on {
         // Until its front is in the outline: at its edge for one that takes a second to stop, else deeper.
-        let near = if how == Stop::Quiet { R - 20_000 } else { 120_000 };
+        let near = if quiet { R - 20_000 } else { 120_000 };
         while gap(&box_of, read(&c.w).before(c.f, usize::MAX)) > near {
             assert!(t0.elapsed() < Duration::from_secs(20), "SETUP: the front never came to it");
             std::thread::sleep(Duration::from_millis(20));
@@ -2002,7 +2006,8 @@ fn stopped_by(tag: &str, on: bool, how: Stop) -> Vec<String> {
     let stopped = read(&c.w).records;
     let was = read(&c.w).before(c.f, stopped);
     match how {
-        Stop::Quiet => tell(&mut gateway, &[(grant(&c.w.souls[0]), false)], false),
+        Stop::Quiet => tell(&mut gateway, &[(grant(&c.w.souls[1]), false)], false),
+        Stop::LeaderQuiet => tell(&mut gateway, &[(grant(&c.w.souls[0]), false)], false),
         Stop::Leave => {
             let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
             assert_eq!(got.kind, 1, "SETUP: the back leaves: {got:?}");
@@ -2031,7 +2036,19 @@ fn stopped_by(tag: &str, on: bool, how: Stop) -> Vec<String> {
     let inside = at.iter().any(|p| gap(&box_of, *p) < R);
     println!("{tag}: front was at {was:?}; at rest {at:?}, in the outline: {inside}");
     assert_eq!(r.named("souls:pass", from).len(), usize::from(on), "{tag}: let through");
-    assert_eq!(inside, on, "NOT TESTED: whether one stopped in the outline");
+    if on && how != Stop::Restart {
+        // Every carrier at its pace until the walk ended, whatever became of the crew.
+        let at = |name: &str| {
+            let said = r.named(name, from);
+            assert_eq!(said.len(), 1, "{tag}: one {name}");
+            (said[0].0, said[0].1)
+        };
+        let (pass, passed) = (at("souls:pass"), at("souls:passed"));
+        let why = r.named("souls:passed", from)[0].4.get(&5).cloned();
+        println!("{tag}: slow: {:?} to its end, {why:?}", c.slow(&r, [pass, passed]));
+    }
+    let stays = on && how != Stop::LeaderQuiet;
+    assert_eq!(inside, stays, "NOT TESTED: whether one stopped in the outline");
     let moved: Vec<_> = r
         .events
         .iter()
@@ -2067,6 +2084,12 @@ fn forgiving_9_its_agent_goes_quiet_partway() {
     stopped("9q", Stop::Quiet);
 }
 
+/// The front's agent goes quiet: its crew is over, and its walk goes on alone to its goal, at the pace to its end.
+#[test]
+fn forgiving_9_its_leaders_agent_goes_quiet_partway() {
+    stopped("9f", Stop::LeaderQuiet);
+}
+
 #[test]
 fn forgiving_9_one_leaves_partway() {
     stopped("9l", Stop::Leave);
@@ -2096,7 +2119,8 @@ fn forgiving_a_the_same_inputs_twice_give_the_same_rows() {
 }
 
 /// A deck bay as low as its frames' lower seats, its parts joined as the real one's are: two frames, two beams 0.5 m up
-/// between them, three 2x4s on the beams, and a sheet on those, its floor 0.71 m up.
+/// between them, three 2x4s on the beams, and a sheet on those, its floor 0.71 m up. A frame stands when it is braced at
+/// two heights: two more beams, 1.8 m up, above a body.
 const LOW_DECK: &str = r#"{"format": "souls-entry/1", "kind": "yard:low_deck", "owner": "thing",
   "slots": {
     "upright_a": {"admits": "thing", "kinds": ["mars:rack_upright_12ft"], "most": 1, "at_mm": [0, 0, -1448]},
@@ -2114,7 +2138,13 @@ const LOW_DECK: &str = r#"{"format": "souls-entry/1", "kind": "yard:low_deck", "
     "j3": {"admits": "thing", "kinds": ["mars:two_by_four"], "most": 1, "at_mm": [0, 602, -2],
       "joins": [{"to": "beam_l"}, {"to": "beam_r"}]},
     "s1": {"admits": "thing", "kinds": ["mars:plywood_sheet"], "most": 1, "at_mm": [0, 691, -612],
-      "joins": [{"to": "j1"}, {"to": "j2"}, {"to": "j3"}]}},
+      "joins": [{"to": "j1"}, {"to": "j2"}, {"to": "j3"}]},
+    "brace_l": {"admits": "thing", "kinds": ["mars:deck_beam"], "most": 1, "at_mm": [-572, 1800, 0],
+      "joins": [{"to": "upright_a", "own": "end_l", "its": "seat_front_l_1"},
+                {"to": "upright_b", "own": "end_r", "its": "seat_back_l_1"}]},
+    "brace_r": {"admits": "thing", "kinds": ["mars:deck_beam"], "most": 1, "at_mm": [572, 1800, 0],
+      "joins": [{"to": "upright_a", "own": "end_l", "its": "seat_front_r_1"},
+                {"to": "upright_b", "own": "end_r", "its": "seat_back_r_1"}]}},
   "geometry": {"bounds_mm": [4328, 3658, 2972]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
@@ -2189,6 +2219,8 @@ fn over_a_floor(tag: &str, switch: bool) -> (Vec<String>, [(Id, Vec3); 2], usize
             "mars:two_by_four",
             "mars:two_by_four",
             "mars:plywood_sheet",
+            "mars:deck_beam",
+            "mars:deck_beam",
         ];
         let ops = (1u64..).zip(parts);
         let ops = ops.map(|(n, kind)| thing(n, rules, kind, deck, Some(n), (0, 0), straight));
