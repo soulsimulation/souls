@@ -990,7 +990,13 @@ fn put_up_to_three_times(
 
 /// A crew whose carriers took the frame from exactly `half` µm from its middle puts it at a point, carrier `k` sending.
 fn point_put(tag: &str, half: i64, k: usize) {
-    let (mut c, span) = short_crew(tag, 2, half, &|_| {}, &mut |_, _| None);
+    let (c, span) = short_crew(tag, 2, half, &|_| {}, &mut |_, _| None);
+    put_at_the_point(c, span, k);
+}
+
+/// A crew whose span needs a step puts its part at a point, carrier `k` sending: it goes in, each one who moved is
+/// clear of it, and both walk off.
+fn put_at_the_point(mut c: StandCrew, span: i64, k: usize) {
     let goes = Goes::point(c.g);
     let (feet, places) = carried_to(&mut c, span, &goes);
     let held = grips(&c);
@@ -1026,6 +1032,40 @@ fn step_out_the_shortest_span_seen_goes_in() {
 #[test]
 fn step_out_a_span_a_few_millimetres_short_goes_in() {
     point_put("p5612d", 950_000, 0);
+    no_window_left_open();
+}
+
+/// The carpentry kinds, added to a world's entries. A kind is a part only where another kind's link names it (the
+/// bent's is its rail's), so the whole family goes in.
+fn carpentry(entries: &Path) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
+    for f in std::fs::read_dir(from).unwrap() {
+        let p = f.unwrap().path();
+        if p.extension().is_some_and(|x| x == "json") {
+            std::fs::copy(&p, entries.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+}
+
+/// A part that is not a rack's: the shade's timber bent, whose posts are 1.8 m apart over their outsides, where a
+/// frame's are 1.22 m. Its crew takes it from 1.225 m from its middle, inside the ground it cuts, and puts it at a
+/// point by the same checks as a frame's crew.
+#[test]
+fn step_out_a_timber_bents_crew_steps_clear_of_it() {
+    let (c, span) = short_crew("p5612n", 2, 1_225_000, &carpentry, &mut |edit, y| {
+        let (x, z) = (52 * M, -32 * M);
+        let bent = edit(vec![on_ground(y.w, y.rules, "mars:timber_bent", (x, z))])[&1];
+        let beside = |d: i64| v3(x + d, 0, z);
+        Some((bent, beside(1_350_000), beside(-1_350_000)))
+    });
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let kind = t.node(t.handle(c.fa).unwrap()).unwrap().kind().clone();
+    assert!(
+        kind.as_str().starts_with("mars:timber_bent@"),
+        "the crew holds the bent: {kind:?}"
+    );
+    put_at_the_point(c, span, 0);
     no_window_left_open();
 }
 
