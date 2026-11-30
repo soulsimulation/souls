@@ -44,7 +44,8 @@ export const LOOP_HELP = [
   'build <assembly id> [--for <minutes>]   your client keeps helping with that assembly, one part at a time, with no turn of yours: it joins a crew that wants hands, or opens one (30 minutes unless you say; run it in the background if your commands are cut short)',
   'it answers once, when it ends, with why: built, no job to take, the time, stuck, paused, stopped. If it starts to hold a part that must stay held, it says so at once on a line of its own',
   'you stay in charge: your own commands always work. One that only reads holds it back 10 s; any other, or a message for you, pauses it, and build <assembly id> goes on. build stop (or Ctrl-C) ends it',
-  'it never unseats or lowers a part. It leaves a crew only when that puts nothing down, sets its own part down only when that exact command is printed for it, and otherwise keeps holding and gives you the command that frees you',
+  'it never unseats or lowers a part. It leaves a crew only with too few hands to lift its part, or when look says a held part stands without you; else it keeps holding and gives you the command. It never sets a part down',
+  'a known limit: the world does not check which version of the crew a leave was decided on. One sent as a lift starts stops it, and a part taken from a slot or a stand then goes straight down, under whoever is there (worldd engine.rs carrier_leaves and carry.back; sim carry/mod.rs release)',
 ];
 
 /** The request `build`'s words make, or a refusal by name. */
@@ -173,7 +174,7 @@ export async function buildLoop({ assembly, minutes, soul, ask: raw, perform, re
   };
   const ask = async (r) => {
     // A step inside another command (a put's own retry sets down) never lets a part go either.
-    if (r.op === 'carry' && (['unseat', 'lower'].includes(r.do) || (r.do === 'set-down' && running !== `carry set-down ${r.crew}`))) return { ok: false, code: 'build.keeps-holding', detail: '`build` never sends this inside another command' };
+    if (r.op === 'carry' && ['unseat', 'lower', 'set-down'].includes(r.do)) return { ok: false, code: 'build.keeps-holding', detail: '`build` never sends this' };
     while (acts(r) && now() < control.quietUntil) { stopIf(); await sleep(Math.min(250, control.quietUntil - now())); }
     await watch();
     if (PASSIVE.has(r.op)) return quick(r);
@@ -187,7 +188,7 @@ export async function buildLoop({ assembly, minutes, soul, ask: raw, perform, re
     if (lastSent !== undefined && newest && newest.sequence > lastSent && newest.verbs?.[0] !== 'life:join') pause(`an act it did not send (${newest.verbs?.join(', ')}) was sent for this Soul`);
     if (!(await reachable())) throw new Ended('unreachable', 'your commands could no longer reach it, so it stopped itself');
     // About to let go: its crew is read once more, after every wait above, and must be as it was when that was decided.
-    if (/^(carry|together) (leave|set-down) /.test(running ?? '')) {
+    if (/^(carry|together) leave /.test(running ?? '')) {
       const mine = (await quick({ op: 'carry', do: 'list' })).crews?.find((c) => c.id === state.crew?.id);
       if (asOf(mine) !== asOf(state.crew)) throw new Changed();
     }
@@ -227,6 +228,7 @@ export async function buildLoop({ assembly, minutes, soul, ask: raw, perform, re
     return state;
   };
   const lineOf = (id) => state.lines.find((l) => /; being brought by /.test(l) && l.includes(`(${id})`)) ?? null;
+  const handsOf = (id) => Number(/, (\d+)(?: or \d+)* hands?\b/.exec(lineOf(id) ?? '')?.[1] ?? NaN);
   const placeOf = (id) => lineOf(id)?.split(':')[0] ?? null;
   const emptyOnGround = async (c) => {
     if (!c || c.holds?.length || !c.on) return false;
@@ -274,12 +276,19 @@ export async function buildLoop({ assembly, minutes, soul, ask: raw, perform, re
   /** What the client prints now for this Soul: its own commands, word for word. */
   const published = (look) => [...(look.to_join ?? []), ...(look.in ?? [])].map(commandIn).filter(Boolean);
   const stuck = (why, a, cmd) => new Ended('stuck', why, a ? { refused: { command: cmd, code: codeOf(a), ...(a.detail ? { detail: String(a.detail).slice(0, 300) } : {}), ...(followUp(a) ? { next: followUp(a).command } : {}) } } : {});
+  /** Whether the crew is on the open ground, holds nothing, and has too few hands for anyone to lift its part. A leave as
+   *  a part goes up ends that lift. The engine (at 296c5c66a) refuses a leave only while a part is being taken, seated
+   *  or turned, never by the version it was decided on (worldd engine.rs 1932-1940). It then puts the part down: one
+   *  that lay on the ground goes back where it lay, but one from a slot or a stand goes straight down from where it is
+   *  (engine.rs 5867-5869, sim carry/mod.rs 1579-1611), and only what is fixed is looked for under it, never a body
+   *  (carry/mod.rs 2022-2044). Nothing read there asks whether a part that stands is held or braced. So with hands
+   *  enough to lift, the loop never leaves: its agent is given the command. */
+  const canLeave = async (crew) => crew.with.length < handsOf(crew.id) && emptyOnGround(crew);
   /**
    * The job cannot go on. The Soul leaves it only if this loop opened or joined the crew, the crew is as it was when
-   * that was decided, the client prints the exact command now, and it drops nothing: a leave of a crew that holds
-   * nothing on the open ground. `ask` reads that crew once more just before it is sent. A front's or back's leave with a load up puts it down where it is, under whoever is
-   * there, and stops its partner (worldd `carrier_leaves`), so that is never sent; `carry set-down` goes only if
-   * printed for this crew. Anything else keeps holding, ends, and leaves the command to the agent.
+   * that was decided, the client prints the exact command now, and nobody could be lifting its part (`canLeave`). `ask`
+   * reads that crew once more just before the leave is sent. Anything else keeps holding, ends, and leaves the command
+   * to the agent: `carry set-down` always, as it puts the part down where it is, for the whole crew.
    */
   const giveUp = async (why, a, cmd) => {
     const was = crewAs;
@@ -287,8 +296,8 @@ export async function buildLoop({ assembly, minutes, soul, ask: raw, perform, re
     const crew = state.crew;
     if (!crew) { if (job.key) resting.set(job.key, now() + S.restMs); return failed(); }
     if (crewAs !== was) return nap(S.readMs); // it changed meanwhile (a partner took the part): look again first
-    const up = Boolean(crew.holds?.length), wanted = up ? [`carry set-down ${crew.id}`] : await emptyOnGround(crew) ? [`carry leave ${crew.id}`, `together leave ${crew.id}`] : [];
-    const out = own.has(crew.id) ? published(await ask({ op: 'look' })).find((c) => wanted.includes(c) && !refused.has(c)) : undefined;
+    const wanted = own.has(crew.id) && (await canLeave(crew)) ? [`carry leave ${crew.id}`, `together leave ${crew.id}`] : [];
+    const out = wanted.length ? published(await ask({ op: 'look' })).find((c) => wanted.includes(c) && !refused.has(c)) : undefined;
     if (!out) throw stuck(why, a, cmd);
     for (const k of [job.key, `join ${crew.id}`]) if (k) resting.set(k, now() + S.restMs);
     const left = await once(out);
@@ -326,7 +335,7 @@ export async function buildLoop({ assembly, minutes, soul, ask: raw, perform, re
   const findJob = async () => {
     const open = (cmd) => !refused.has(cmd) && !((resting.get(cmd) ?? 0) > now());
     const joins = state.crews.filter((c) => c.with?.length && !c.holds?.length && lineOf(c.id))
-      .map((c) => ({ cmd: `join ${c.id}`, short: Number(/, (\d+)(?: or \d+)* hands?\b/.exec(lineOf(c.id) ?? '')?.[1] ?? Infinity) - c.with.length, tie: ownNumber(`${soul} ${c.id}`) }))
+      .map((c) => ({ cmd: `join ${c.id}`, short: (handsOf(c.id) || Infinity) - c.with.length, tie: ownNumber(`${soul} ${c.id}`) }))
       .filter((x) => x.short > 0 && open(x.cmd)).sort((x, y) => (x.short - y.short || 0) || x.tie - y.tie);
     const opens = state.canFill.map(commandIn).filter((c) => c && open(c)).map((cmd) => ({ cmd, w: wordsOf(cmd) }))
       .filter(({ w }) => w[0] === 'carry' && w[1] === 'open' && w[3] === '--to' && w[4] === assembly && w.length === 6 && !othersOn(w[2]));
@@ -353,6 +362,7 @@ export async function buildLoop({ assembly, minutes, soul, ask: raw, perform, re
     const letGo = up ? undefined : cmds.find((c) => c === `carry leave ${crew.id}` || c === `together leave ${crew.id}`);
     if (letGo) {
       if (refused.has(letGo)) throw stuck('the world refused to let you go yet', null, letGo);
+      if (crew.load && (await emptyOnGround(crew)) && !(await canLeave(crew))) throw stuck('your crew has hands enough to lift its part, so leaving it is yours to decide', null, letGo);
       // One at a time, the last to join first: where one may go and the rest must stay, two never go at once.
       leaveAt ??= now();
       const after = crew.with.length - 1 - crew.with.findIndex((m) => m.body === me);
@@ -426,7 +436,7 @@ export async function buildLoop({ assembly, minutes, soul, ask: raw, perform, re
     ...(crew && end.ended !== 'busy' ? {
       crew: crew.id, still: up ? `you still hold ${crew.holds[0].name ?? crew.holds[0].id}, with your crew` : 'you are still in this crew',
       free: up ? `carry set-down ${crew.id}` : `carry leave ${crew.id}`,
-      free_says: up ? 'it puts the part down where it is, for the whole crew: look first that nobody is under it' : 'the world refuses it while the part needs you to hold it',
+      free_says: up ? 'it puts the part down where it is, for the whole crew: look first that nobody is under it' : 'the world refuses it while the part needs you to hold it. If your crew is lifting it at that moment, it stops the lift and can put the part down where it is: ask your crew first',
     } : crew ? { crew: crew.id } : {}),
     ...end.more, ...(end.ended === 'paused' ? { resume: `build ${assembly}` } : {}),
     ...(kept.missed.length ? { missed: kept.missed } : {}), ...(kept.reflexes.length ? { reflexes: kept.reflexes } : {}),

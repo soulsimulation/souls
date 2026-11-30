@@ -301,32 +301,26 @@ function failing(rule, more = {}) {
   return { w, me, ada, bo };
 }
 
-checked('a refusal that keeps repeating: its next is followed once, the same command is sent twice at most, and the Soul leaves and helps elsewhere', async (mod) => {
+checked('a refusal that keeps repeating: its next is followed once, the same command is sent twice at most, and a full crew is not left', async (mod) => {
   const { w, me } = failing((words, r, w1) => (r.do === 'put' && r.slot === 'top' ? { ok: false, code: 'part.grip-out-of-reach', try: `carry grip ${w1.parts[0].id} back` } : undefined));
   const e = await go(w, mod, me, 10);
   const said = acts(w), put = said.filter((x) => /^part put .* top$/.test(x));
   for (const cmd of new Set(put)) assert.ok(put.filter((x) => x === cmd).length <= 2, `${cmd} is sent twice at most: ${JSON.stringify(said)}`);
   assert.equal(new Set(put).size, 1, 'that crew got its one go');
   assert.equal(count(said, /^carry grip/), 1, 'its next is followed once');
-  const left = said.findIndex((x) => /^carry leave/.test(x)), then = said.findIndex((x, k) => k > left && /^carry open/.test(x));
-  assert.ok(left > 0 && then > left, `it leaves, then opens another: ${JSON.stringify(said)}`);
-  assert.notEqual(said[then], said[0], 'a different job');
-  assert.ok(w.log[then].at - w.log[left].at >= S.backoffMs, 'after a wait');
-  const again = w.log.filter((x) => x.words === said[0]);
-  if (again[1]) assert.ok(again[1].at - w.log[left].at >= S.restMs, 'the failed job waits before it is tried again');
-  assert.equal(e.ended, 'time');
+  assert.equal(count(said, /leave/), 0, 'its crew has hands enough to lift its part');
+  assert.deepEqual([e.ended, e.free, e.refused.code], ['stuck', `carry leave ${e.crew}`, 'part.grip-out-of-reach']);
+  assert.match(e.free_says, /ask your crew first/);
 }, [
   ['|| followed.has(key) ||', '||'],
-  ["for (const k of [job.key, `join ${crew.id}`]) if (k) resting.set(k, now() + S.restMs);", ''],
 ]);
 
-checked('a next that does not work: it is tried once, and the Soul leaves', async (mod) => {
+checked('a next that does not work: it is tried once, and the agent is told', async (mod) => {
   const { w, me } = failing((words, r, w1) => (r.do === 'put' ? { ok: false, code: 'part.far', next: `walk there: \`carry grip ${w1.parts[0].id} back\`` } : r.do === 'grip' ? { ok: false, code: 'walk.blocked', next: `\`carry grip ${w1.parts[0].id} front\`` } : undefined));
-  await go(w, mod, me, 3);
-  const said = acts(w);
+  const e = await go(w, mod, me, 3), said = acts(w);
   assert.equal(count(said, /^part put/), 1);
   assert.equal(count(said, /^carry grip/), 1, 'a refused next is not followed by its own');
-  assert.ok(count(said, /^carry leave/) >= 1);
+  assert.deepEqual([count(said, /leave/), e.ended, e.refused.code], [0, 'stuck', 'walk.blocked']);
 }, [['if (needed || !next ||', 'if (!next ||']]);
 
 checked('each failure is followed by a longer wait', async (mod) => {
@@ -390,7 +384,16 @@ checked('an empty crew nobody joins is left after this Soul\'s own wait, never b
   assert.match(String(leave?.words), /^carry leave/);
   assert.ok(leave.at - open.at >= S.crewMs * (1 - S.spread), 'it waits first');
   assert.ok(leave.at - open.at <= S.crewMs * (1 + S.spread) + 10_000, 'and not for ever');
-}, [['now() - crewAt >= patience * crew.with.length', 'now() - crewAt >= 0'], ['patience * crew.with.length', 'patience * 100']]);
+  // with another job: it goes to that one, after a wait, and waits before it tries the failed one again
+  const w2 = world(TWO);
+  await go(w2, mod, w2.seat('s_me'), 12);
+  const [first, left, other] = w2.log, again = w2.log.filter((x) => x.words === first.words)[1];
+  assert.match(left.words, /^carry leave/);
+  assert.match(other.words, /^carry open/);
+  assert.notEqual(other.words, first.words, 'a different job');
+  assert.ok(other.at - left.at >= S.backoffMs, 'after a wait');
+  assert.ok(!again || again.at - left.at >= S.restMs, 'and the failed one waits');
+}, [["for (const k of [job.key, `join ${crew.id}`]) if (k) resting.set(k, now() + S.restMs);", ''], ['now() - crewAt >= patience * crew.with.length', 'now() - crewAt >= 0'], ['patience * crew.with.length', 'patience * 100']]);
 
 checked('a leave the world refuses is sent once: it keeps its place, ends, and says so', async (mod) => {
   const w = world({ ...ONE, rule: (s, words, r) => (r.do === 'leave' ? { ok: false, code: 'crew.setting-in' } : undefined) }), me = w.seat('s_me');
@@ -414,7 +417,7 @@ checked('a crew this run did not open or join is not left, though the client pri
   assert.equal(count(acts(w), /leave/), 0);
   assert.deepEqual([e.ended, e.ok], ['stuck', true]);
   assert.match(e.free, /^carry leave/);
-}, [['const out = own.has(crew.id) ? published', 'const out = true ? published']]);
+}, [['const wanted = own.has(crew.id) && (await canLeave(crew))', 'const wanted = (await canLeave(crew))']]);
 
 checked('a partner still busy: with the part up, no leave is sent, whoever leads; the Soul holds and says so', async (mod) => {
   for (const leads of [true, false]) {
@@ -431,7 +434,7 @@ checked('a partner still busy: with the part up, no leave is sent, whoever leads
     assert.equal(e.free, `carry set-down ${e.crew}`);
     assert.match(e.still, /still hold lid 1/);
   }
-}, [["const up = Boolean(crew.holds?.length), wanted = up ? [`carry set-down ${crew.id}`] :", "const up = Boolean(crew.holds?.length), wanted = up ? [`carry leave ${crew.id}`] :"]]);
+}, [['const canLeave = async (crew) => crew.with.length < handsOf(crew.id) && emptyOnGround(crew);', 'const canLeave = async () => true;']]);
 
 checked('the part going up at the moment it would leave: it looks again and does not leave', async (mod) => {
   const w = world(ONE), me = w.seat('s_me'), x = w.crew({ load: w.parts[0].id, place: 'top', with: [id(60)] });
@@ -462,33 +465,39 @@ checked('a part lifted while the leave waits for the agent\'s read: the crew is 
   assert.ok(w.crewOf(me.body)?.held, `the part is still held: ${e.why}`);
 }, [['if (asOf(mine) !== asOf(state.crew)) throw new Changed();', '']]);
 
-checked('a set-down, an unseat or a lower inside another command is not sent', async (mod) => {
+checked('a set-down, an unseat or a lower is never sent, inside another command or printed for its crew', async (mod) => {
   for (const inside of ['set-down', 'unseat', 'lower']) {
-    const { w, me } = failing((words, r, w1) => { if (r.do !== 'put') return undefined; w1.take(r.crew); return { ok: false, code: 'part.grip-out-of-reach' }; });
+    const { w, me } = failing((words, r, w1) => { if (r.do !== 'put') return undefined; w1.take(r.crew); w1.crews.get(r.crew).says = [`your crew may put it down here: \`carry ${inside} ${r.crew}\``]; return { ok: false, code: 'part.grip-out-of-reach' }; });
     let answered = null;
     await go(w, mod, me, 3, { perform: async (asked, ask) => {
       const a = await does(me)(asked, ask);
       if (asked.req.do === 'put') { me.words = `hidden ${inside}`; answered = await ask({ op: 'carry', do: inside, crew: asked.req.crew }); }
       return a;
     } });
-    assert.equal(count(acts(w), /hidden/), 0, inside);
+    assert.equal(count(acts(w), /hidden|set-down|unseat|lower/), 0, inside);
     assert.equal(answered?.code, 'build.keeps-holding');
   }
-}, [["if (r.op === 'carry' && (['unseat', 'lower'].includes(r.do) ||", "if (r.op === 'carry' && ("], ['r.do === \'set-down\' && running !==', 'false && running !==']]);
+}, [["['unseat', 'lower', 'set-down'].includes(r.do)", "['set-down'].includes(r.do)"], ["['unseat', 'lower', 'set-down'].includes(r.do)", "['unseat', 'lower'].includes(r.do)"]]);
 
-checked('carry set-down is sent only when it is printed for this Soul\'s own crew, once, after the tries are used up', async (mod) => {
-  for (const printed of [false, true]) {
-    const { w, me } = failing((words, r, w1) => {
-      if (r.do !== 'put') return undefined;
-      w1.take(r.crew);
-      if (printed) w1.crews.get(r.crew).says = [`your crew may put it down here: \`carry set-down ${r.crew}\``];
-      return { ok: false, code: 'site.occupied', next: `\`carry set-down ${r.crew}\`` };
-    });
-    const e = await go(w, mod, me, 3);
-    assert.equal(count(acts(w), /^carry set-down/), printed ? 1 : 0, JSON.stringify([e, acts(w)]));
-    if (!printed) assert.equal(e.ended, 'stuck');
+checked('a crew with hands enough to lift its part is never left, by the one who leads it or one who joined, printed or not', async (mod) => {
+  for (const how of ['leads', 'joined', 'printed']) {
+    const w = world(ONE), me = w.seat('s_me'), x = { load: w.parts[0].id, place: 'top' };
+    if (how === 'joined') w.crew({ ...x, with: [id(60)] });
+    else w.rule = (s, words, r) => {
+      if (r.do === 'put') return { ok: false, code: 'site.occupied' };
+      if (r.do !== 'open') return undefined;
+      const c = w.crew({ ...x, with: [s.body, id(60)] });
+      if (how === 'printed') c.says = [`the place is filled: let go: \`carry leave ${c.id}\``];
+      return { crew: c.id };
+    };
+    const e = await go(w, mod, me, 20);
+    assert.equal(count(acts(w), /leave/), 0, `${how}: ${JSON.stringify(acts(w))}`);
+    assert.deepEqual([e.ended, e.free], ['stuck', `carry leave ${e.crew}`], how);
   }
-}, [["wanted = up ? [`carry set-down ${crew.id}`]", "wanted = up ? []"], ['|| refused.has(next) || followed.has(key) || job.follows >= S.followMost || !(await may(next)))', '|| refused.has(next) || followed.has(key))']]);
+}, [
+  ['const canLeave = async (crew) => crew.with.length < handsOf(crew.id) && emptyOnGround(crew);', 'const canLeave = async (crew) => emptyOnGround(crew);'],
+  ['if (crew.load && (await emptyOnGround(crew)) && !(await canLeave(crew))) throw', 'if (false) throw'],
+]);
 
 checked('a held standing part is held for as long as it must be; the agent is told once, at once', async (mod) => {
   const w = world({ places: { a1: { takes: 'post', hands: 2, hold: 2, braced: ['c1'] }, c1: { takes: 'rail', hands: 2, after: ['a1'] } }, parts: ['post'] });
