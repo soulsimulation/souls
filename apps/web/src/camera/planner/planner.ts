@@ -38,7 +38,7 @@ export type View = {
   /** Toward the sun, a unit vector, by day (C15: the sun is kept out of the lens); null or unset when not known. */
   sun?: Vec3 | null;
 };
-export type Reason = 'start' | 'ahead' | 'better' | 'wait' | 'ease' | 'replan' | 'cut' | 'stuck' | 'enter' | 'exit';
+export type Reason = 'start' | 'ahead' | 'better' | 'wait' | 'ease' | 'replan' | 'cut' | 'stuck' | 'enter' | 'exit' | 'recover';
 export type Pose = {
   eye: Vec3; look: Vec3; fov: number;
   /** True on the frame the camera was set down somewhere new. */
@@ -63,6 +63,9 @@ export const TUNING = {
   /** A standing camera is in its subject's way when the forecast brings the subject, or its company moving with
    *  it, this near the camera (metres). */
   inWay: 2.2,
+  /** Recovery (C17): the subject lost for this long with no rung of the ladder taken; seconds between two recovery
+   *  cuts; and how far behind the subject the last resort travels, metres. */
+  lost: 2, recoverGap: 8, recoverTrail: 3.5,
   /** A cut view is waited out when the forecast clears it within this (§4.7). */
   wait: 1.5,
   /** Blind for this long, whatever was tried meanwhile, is answered by a cut (C12). */
@@ -140,6 +143,7 @@ export class FollowPlanner {
    *  whether the camera is still on its way down from a high wide. */
   private types: string[] = [];
   private lastClose = -Infinity; private lastVista = -Infinity; private fromWide = false;
+  private lastRecover = -Infinity; private resort = false;
   private readonly seed: number; private side = 0;
   private arrivingSince: number | null = null; private roamSince: number | null = null; private coveredSince: number | null = null;
 
@@ -155,7 +159,7 @@ export class FollowPlanner {
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
-    this.types = []; this.lastClose = this.lastVista = -Infinity; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = null;
+    this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = null;
   }
 
   /** What a decision knows beyond the subject (shots.ts `Scene`). `opening`: the camera is being set down afresh. */
@@ -296,9 +300,9 @@ export class FollowPlanner {
     if (this.subject) this.types = [typeOf(this.subject, shot), ...this.types].slice(0, 2);
     if (shot.kind === 'close') this.lastClose = t;
     if (shot.drop) this.lastVista = t;
-    this.shot = shot; this.reason = reason; this.since = t; this.failAt = Infinity; this.next = null; this.following = null;
+    this.shot = shot; this.reason = reason; this.since = t; this.failAt = Infinity; this.next = null; this.following = null; this.resort = false;
     this.betterSince = null; this.threatened = null; this.waiting = false; this.unconfirmed = 0; this.pending = null;
-    if (reason === 'cut' || reason === 'exit') this.pendingCut = true;
+    if (reason === 'cut' || reason === 'exit' || reason === 'recover') this.pendingCut = true;
     this.count(reason);
   }
 
@@ -399,7 +403,10 @@ export class FollowPlanner {
     }
     // the drawn scene's word on the running shot, where the camera is now
     let cutNow = !cur.ok;
-    if (!cutNow && this.probe) {
+    // (C17: the last resort of a recovery was taken with nothing confirmed, so it is not given up for that: it runs on
+    // the map's word until the drawn scene shows the subject again)
+    if (this.resort && this.real(s, eye)) this.resort = false;
+    if (!cutNow && this.probe && !this.resort) {
       if (this.real(s, eye)) this.unconfirmed = 0;
       else if (++this.unconfirmed >= 2) { cutNow = true; this.doubt(t, eye); }
     }
@@ -445,6 +452,20 @@ export class FollowPlanner {
       const any = this.confirmed(t, s, list, (c) => level(c.shot) && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor));
       if (any) return this.take(t, any.shot, 'replan');
       if (this.rig.cuts.urgent(t)) { const cut = cutTo((c) => level(c.shot)); if (cut) return this.take(t, cut.shot, 'cut'); }
+      // C17, recovery: Follow does not stand while its Soul leaves. Every rung above keeps the camera at its height
+      // over the subject's ground or lower, so once the subject has climbed above a camera that lost it (a dune, a
+      // ramp) no shot is "level" and nothing above can answer: on the reel the camera stood for 18 s while its Soul
+      // walked 22 m off. Lost for `lost` seconds with nothing taken, the camera is set down by a cut in the best shot
+      // the drawn scene confirms, at that shot's own height (set down, never climbed to), whatever the count of
+      // cuts a minute, `recoverGap` seconds after the last such cut at the earliest. Where nothing is confirmed, it
+      // is set down behind the subject on the ground it has just walked, travelling with it, if the map has that
+      // place free and in sight. The log's reason is `recover`.
+      if (t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
+        const cut = cutTo(() => true);
+        const trail: Shot = { kind: 'trail', az: Math.PI, frame: s.front, dist: T.recoverTrail, height: BAND.low + 0.1, fov: shot.fov, anchor: null };
+        const to = cut?.shot ?? (s.moving && judge(this.space, s, trail, null, t, [], true, ctx).ok ? trail : null);
+        if (to) { this.lastRecover = t; this.take(t, to, 'recover'); this.resort = !cut; return; }
+      }
       // nothing stands (a Soul gone indoors, before C11's vantages): a travelling camera stops where it is and
       // watches from there, never riding on through a wall
       if (!shot.anchor) { this.take(t, { kind: 'hold', az: wrap(bearing - s.front), frame: s.front, dist: Math.max(2.4, Math.hypot(eye[0] - s.centre[0], eye[2] - s.centre[2])), height, fov: shot.fov, anchor: [eye[0], eye[1], eye[2]] }, 'stuck'); this.threatened = t; }

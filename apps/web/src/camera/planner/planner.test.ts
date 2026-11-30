@@ -198,6 +198,7 @@ test('the ladder under a cut view takes no higher camera', () => {
   assert.ok(frames.some((f) => f.reason === 'wait'), 'it waited first');
   const c = planner.stats.changes;
   assert.ok((c.ease ?? 0) + (c.replan ?? 0) + (c.cut ?? 0) >= 1, JSON.stringify(c));
+  assert.equal(c.recover, undefined, 'a rung of the ladder answered: no recovery cut');
 });
 
 test('a still subject is held: the camera comes to rest', () => {
@@ -309,6 +310,57 @@ test('a camera on a slow arc to where it will stand gets out of the way of a Sou
     if (t > 4.5) for (const q of [p, [p[0] + dir[0] * 1.8, 0, p[2] + dir[2] * 1.8]]) nearest = Math.min(nearest, Math.hypot(eye[0] - q[0], eye[2] - q[2]));
   }
   assert.ok(nearest > 2, `nearest the Soul or its partner came to the camera: ${nearest.toFixed(2)} m`);
+});
+
+// C17: recovery. A slope the Soul climbs: the ground rises 0.7 m a metre from x = 4, and a line of sight that dips
+// under it is cut. The Soul stands, then walks up it; a camera left at the bottom loses it under the brow.
+const slope = (x: number) => Math.max(0, 0.7 * (x - 4));
+function hill(): Space {
+  const flat = mapOf();
+  return {
+    clearance: (x, y, z, most) => (y < slope(x) ? 0 : flat.clearance(x, y, z, most)), roomAt: () => 0, groundAt: (x) => slope(x),
+    sight(ax, ay, az, bx, by, bz) { for (let i = 1; i < 16; i++) { const u = i / 16; if (ay + (by - ay) * u < slope(ax + (bx - ax) * u) - 0.05) return BLOCKED; } return flat.sight(ax, ay, az, bx, by, bz); },
+  };
+}
+const climb1: Walk = (t) => { const x = Math.max(0, t - 6) * 1.4; return [x, slope(x), 0]; };
+/** Runs the climb. For its first 14 s the drawn scene shows the Soul from nowhere (`gate.open` false: it passes
+ *  behind something the map does not hold), so no hand-over is confirmed and the camera is left standing at the foot;
+ *  by then the Soul is 19 m off and 10 m above it, and the slope hides it. Gives the longest time the slope hides the Soul from the
+ *  camera, and the farthest the Soul gets. */
+function lostOnTheHill(planner: FollowPlanner, space: Space, gate: { open: boolean }, shut = 20, seconds = 30) {
+  let view: View = { eye: [-4, 1.5, 3], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, lost = 0, longest = 0, far = 0;
+  const dt = 1 / 60, frames: Frame[] = [];
+  for (let i = 0; i < seconds * 60; i++) {
+    const t = i * dt, p = climb1(t);
+    gate.open = !(t >= 6 && t < shut);
+    const pose = planner.update(t, dt, input(climb1, t), view);
+    view = { ...view, eye: pose.eye, look: pose.look }; frames.push({ ...pose, t, p });
+    if (t < 6) continue;
+    const hid = space.sight(pose.eye[0], pose.eye[1], pose.eye[2], p[0], p[1] + 1.5, p[2]) === BLOCKED;
+    lost = hid ? lost + dt : 0; longest = Math.max(longest, lost); far = Math.max(far, Math.hypot(pose.eye[0] - p[0], pose.eye[2] - p[2]));
+  }
+  return { longest, far, frames };
+}
+
+test('recovery: a camera that has lost a Soul climbing above it is set down by a cut where it sees it, within 2 s or so', () => {
+  const space = hill(), gate = { open: true }, planner = new FollowPlanner(space, () => gate.open), r = lostOnTheHill(planner, space, gate);
+  assert.ok(r.longest < 3.2, `the Soul was out of sight for ${r.longest.toFixed(1)} s in a row`);
+  assert.ok(r.far < 14, `the Soul got ${r.far.toFixed(1)} m away`);
+  assert.ok((planner.stats.changes.recover ?? 0) >= 1, JSON.stringify(planner.stats.changes));
+  assert.ok(r.frames.some((f) => f.reason === 'recover' && f.cut), 'the recovery is a cut, not a climb');
+  assert.ok(climb(r.frames) < 1, `no climb: ${climb(r.frames)}`);
+});
+
+test('recovery: it does not wait for the cuts-a-minute limit, and with nothing confirmed it travels behind the Soul on the ground it walked', () => {
+  // two cuts already made this minute: the ladder's own cuts are refused, the recovery is not
+  const space = hill(), gate = { open: true }, spent = new FollowPlanner(space, () => gate.open);
+  const rig = (spent as unknown as { rig: { cuts: { record(t: number): void } } }).rig; rig.cuts.record(1); rig.cuts.record(5.9);
+  const a = lostOnTheHill(spent, space, gate);
+  assert.ok(a.far < 14 && (spent.stats.changes.recover ?? 0) >= 1, `the Soul got ${a.far.toFixed(1)} m away, ${JSON.stringify(spent.stats.changes)}`);
+  // the drawn scene confirms nothing at all: the last resort, a camera travelling behind the Soul
+  const never = { open: true }, blind = new FollowPlanner(space, () => never.open), b = lostOnTheHill(blind, space, never, 1e9);
+  assert.ok((blind.stats.changes.recover ?? 0) >= 1 && b.far < 14, `${JSON.stringify(blind.stats.changes)}, ${b.far.toFixed(1)} m`);
+  assert.ok(b.frames.filter((f) => f.t > 16).every((f) => space.clearance(f.eye[0], f.eye[1], f.eye[2], 1) > 0.2), 'never in the ground');
 });
 
 const still: Walk = () => [0, 0, 0];
