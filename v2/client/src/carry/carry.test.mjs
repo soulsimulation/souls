@@ -584,7 +584,7 @@ test('#5521: an entry the engine cannot hold level has the same outcome and reas
     assert.equal(level?.places, undefined, `${name}: no place`);
     seen[outcome] = (seen[outcome] ?? 0) + 1;
   }
-  assert.deepEqual(seen, { 'by-its-sides': 2, refused: 14, 'not-a-load': 4 });
+  assert.deepEqual(seen, { 'by-its-sides': 2, refused: 15, 'not-a-load': 3 });
 });
 
 // #5501: a crew's carry starts clear. Any load, any thing: a board carried by two along its length, a post beside the
