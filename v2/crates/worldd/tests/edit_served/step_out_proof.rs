@@ -306,7 +306,8 @@ fn put_on(
 struct Make<'a> {
     tag: &'a str,
     souls: u64,
-    bent: bool,
+    /// What is carried, instead of frame A off a stand: its kind, which stands on the ground, and its posts.
+    load: Option<(&'a str, &'static [(i64, i64, i64)])>,
     /// How far from the part's middle its front and its back stand to take it, on its line, µm (whole millimetres).
     half: i64,
     /// Where each side carrier stands to take it, from the part's middle, µm.
@@ -322,7 +323,7 @@ impl Default for Make<'_> {
         Make {
             tag: "",
             souls: 2,
-            bent: false,
+            load: None,
             half: 935_000,
             sides: &[],
             entries: &[],
@@ -347,7 +348,7 @@ impl Crew {
         let d = scratch(m.tag);
         let (facts, _) = yard_world(&d);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-        if m.bent {
+        if m.load.is_some_and(|(kind, _)| kind == "mars:timber_bent") {
             let to = d.join("entries/timber_bent.json");
             std::fs::copy(root.join("carpentry/timber_bent.json"), to).unwrap();
         }
@@ -383,9 +384,9 @@ impl Crew {
         // The part stands in the yard 6 m south of where the crew sets it down, so the ground cut round it there is
         // nowhere near what follows (#5583).
         let first = (YARD.0, YARD.1 - 6 * M);
-        let (part, posts) = if m.bent {
-            let op = put_on(&w, &rules, 1, "mars:timber_bent", first, 0);
-            (place(vec![op])[&1], BENT_POSTS)
+        let (part, posts) = if let Some((kind, posts)) = m.load {
+            let op = put_on(&w, &rules, 1, kind, first, 0);
+            (place(vec![op])[&1], posts)
         } else {
             let op = put_on(&w, &rules, 1, "mars:frame_stand", first, 0);
             let stand = place(vec![op])[&1];
@@ -397,7 +398,11 @@ impl Crew {
         let g = w.ground;
         let carriers = 2 + m.sides.len();
         let mid = where_is(&w, part).2;
-        let reach = if m.bent { 1_350_000 } else { 1_000_000 };
+        let reach = if posts == BENT_POSTS {
+            1_350_000
+        } else {
+            1_000_000
+        };
         go(
             &mut hands,
             g,
@@ -1115,13 +1120,31 @@ fn step_proof_two_steps_of_different_lengths() {
     assert!(faults.is_empty(), "{faults:?}");
 }
 
+/// A standing panel, a kind of this test's own: the library frame's entry with a third grip. A frame has two grips, so
+/// a crew of three is refused its take (`carry-crew-too-large`).
+fn panel() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let text = std::fs::read_to_string(root.join("construction/rack_upright.json")).unwrap();
+    let mut e = json::parse(&text).unwrap();
+    *field(&mut e, "kind") = json::Value::s("yard:panel");
+    let json::Value::Obj(points) = field(&mut e, "points") else {
+        panic!("the frame's points")
+    };
+    let grip = r#"{"role": "grip", "at_mm": [0, 1219, 0]}"#;
+    points.push(("grip_mid".into(), json::parse(grip).unwrap()));
+    e.to_json()
+}
+
 /// A crew of three, only its side carrier inside the cut: the front and the back stand 1 m out, the side by a post.
 #[test]
 fn step_proof_a_side_carrier() {
     let side = (400_000, 345_000);
+    let panel = panel();
     let (mut c, _) = Crew::make(&Make {
         tag: "p12side",
         souls: 4,
+        load: Some(("yard:panel", FRAME_POSTS)),
+        entries: &[("yard_panel.json", &panel)],
         half: 1_000_000,
         sides: &[side],
         ..Make::default()
@@ -1154,7 +1177,7 @@ fn step_proof_a_timber_bent() {
     let (mut c, _) = Crew::make(&Make {
         tag: "p12bent",
         souls: 3,
-        bent: true,
+        load: Some(("mars:timber_bent", BENT_POSTS)),
         half: 1_225_000,
         ..Make::default()
     });
@@ -1550,7 +1573,22 @@ fn restarted_in(tag: &str, kind: Kind, after: usize) {
         c.w.dir = to.clone();
         let socket = root.join("s");
         let s = serve_dir(&to, &socket, &[]);
-        let up = s.line("listening ", 120);
+        // The world's own words from its start: which checkpoint it started from, and how much of the log after it.
+        let (mut up, end) = (Vec::new(), Instant::now() + Duration::from_secs(120));
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let l = s
+                .lines
+                .recv_timeout(left)
+                .expect("the copy starts within 120 s");
+            let listening = l.starts_with("listening ");
+            if listening || l.contains("restart: checkpoint") {
+                up.push(l);
+            }
+            if listening {
+                break;
+            }
+        }
         c.s = Some(s);
         std::thread::sleep(Duration::from_secs(2));
         c.hands =
@@ -1570,9 +1608,8 @@ fn restarted_in(tag: &str, kind: Kind, after: usize) {
             copy.tree().handle(crew).is_some()
         };
         say!(
-            "RESTART {kind:?} from the {mode} ({up}; checkpoints in the copy up to {:?}): the part is in {} slot \
+            "RESTART {kind:?} from the {mode} ({up:?}; checkpoints copied {used:?}): the part is in {} slot \
              {slot:?} at {part_at:?}, {} µm from where it was going; its crew is still there: {crew_is}",
-            used.last(),
             parent.map_or("nothing".into(), show),
             plan(part_at, goes.at)
         );
@@ -1597,6 +1634,18 @@ fn restarted_in(tag: &str, kind: Kind, after: usize) {
             faults.push(format!("{kind:?} from the {mode}: {f}"));
         }
         c.s = None;
+        let left = checkpoints(&to);
+        say!(
+            "CHECKPOINTS {kind:?} from the {mode}: copied {used:?}, after the copy ran {left:?}; it wrote {:?} and \
+             deleted {:?}; the killed world's own folder still has {:?}",
+            left.iter()
+                .filter(|n| !used.contains(n))
+                .collect::<Vec<_>>(),
+            used.iter()
+                .filter(|n| !left.contains(n))
+                .collect::<Vec<_>>(),
+            checkpoints(&dir)
+        );
     }
     assert!(faults.is_empty(), "{faults:?}");
 }
