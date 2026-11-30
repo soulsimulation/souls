@@ -62,15 +62,6 @@ export const TUNING = {
   // (C17: 1.5 was past the second of its subject's future the page knows; what the forecast guesses after that, on
   // a straight line, changed a walker's shot at every bend)
   ahead: 1,
-  /** …to a successor that stands for at least this much of the forecast; one that only outlasts the running shot by
-   *  a second is taken when the running shot fails within `aheadLate`. (C17: 5 and 0.5 were tried, so that no
-   *  short-lived successor was taken: on a street with turns the camera then waited behind its subject, about 3 s
-   *  more a take in replay, for no fewer zigzags.) A shot younger than `aheadAge` still waits to `aheadSoon`. */
-  aheadLasts: 2.5, aheadLate: 1.5, aheadSoon: 0.5,
-  /** A shot younger than this is handed on from only when it fails within `aheadSoon` (C17: while its subject turns,
-   *  the forecast past the second the page knows swings across the street, and a shot that stood for the whole of
-   *  it when taken was down to a second and a half 0.3 s later: four hand-overs in 1.3 s on the reel). */
-  aheadAge: 2,
   /** A camera that stands is handed on from this far ahead, whatever its age: what ends its shot is its subject
    *  walking out of its range or up to it, which the forecast has right (C17: a carry crew walked into a camera
    *  that stood in its way and was handed on from a second before). */
@@ -143,7 +134,6 @@ export class FollowPlanner {
   private decideAt = -Infinity; private since = 0; private failAt = Infinity;
   private threatened: number | null = null; private waiting = false; private blindSince: number | null = null;
   private betterSince: number | null = null;
-  private heirBehind = false;
   private behindSince: number | null = null;
   private unconfirmed = 0;
   private distrust: Distrust[] = [];
@@ -219,7 +209,7 @@ export class FollowPlanner {
     this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
     else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
-    else if (this.next && t >= this.failAt - (this.shot.anchor ? TUNING.aheadHold : t - this.since < TUNING.aheadAge ? TUNING.aheadSoon : TUNING.ahead) && this.following && this.following.lasts >= TUNING.aheadLasts && !this.heirBehind) this.take(t, this.next, 'ahead');
+    else if (this.next && t >= this.failAt - (this.shot.anchor ? TUNING.aheadHold : TUNING.ahead) && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
     if (!this.pending && t >= this.decideAt) { this.decideAt = t + TUNING.decide; const ctx = this.scene(t, s, view); this.pending = { s, view, from: [this.rig.eye[0], this.rig.eye[1], this.rig.eye[2]], shots: candidates(s, lens.fov, lens.aspect, ctx), at: 0, out: [], ctx }; }
@@ -405,8 +395,6 @@ export class FollowPlanner {
       else if (++this.unconfirmed >= 2) { cutNow = true; this.doubt(t, eye); }
     }
     const bearing = Math.atan2(eye[2] - s.centre[2], eye[0] - s.centre[0]), height = eye[1] - s.centre[1];
-    // how far off its subject's front a shot stands
-    const off = (c: Shot) => Math.abs(wrap(Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0]) - s.front));
     const turnTo = (c: Shot) => Math.abs(wrap(Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0]) - bearing));
     // the successor: the best shot the camera can reach by a smooth move (else the best there is), kept fresh here
     // (the 48 best are looked at: a shot further down the list is not worth a move)
@@ -415,11 +403,12 @@ export class FollowPlanner {
     const reach = list.slice(0, 48).filter((c) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend)));
     const heir = reach[0] ?? list[0] ?? null;
     this.next = heir?.shot ?? null; this.following = heir?.v ?? null;
-    this.heirBehind = !!heir && s.kind !== 'ride' && !ctx.arriving && !s.roam && off(heir.shot) > T.back;
 
     // a cut sets the camera down anywhere, so it is chosen by the shot itself, never by how near it is to the view in
     // hand (C12: a cut in Eden's streets went to a hold 15 m off, beside the old view, and lost the Soul for 8 s)
-    const best = cutNow || cur.lasts <= T.ahead || this.behindSince !== null || shot.high ? [...list].sort((a, b) => b.v.quality - a.v.quality) : list;
+    // (C17: a camera that stands has its own horizon for a hand-over, `aheadHold`; every test of "about to fail" uses the same one)
+    const horizon = shot.anchor ? T.aheadHold : T.ahead;
+    const best = cutNow || cur.lasts <= horizon || this.behindSince !== null || shot.high ? [...list].sort((a, b) => b.v.quality - a.v.quality) : list;
     // C15, the 180° rule: a cut keeps to the camera's side of the line of action. A cut that answers a view that is
     // cut or about to be takes the other side only when nothing stands on this one.
     const here = sideOf(s.line, bearing), stays = (c: Shot) => here * sideOf(s.line, Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0])) >= 0;
@@ -463,21 +452,13 @@ export class FollowPlanner {
     // a high wide has its time and then the camera comes down to the best shot there is, by a slow move of its own
     // where the way is clear (the executor cuts where it is not)
     if (shot.high) {
-      if (age < T.wideHold && cur.lasts > T.ahead) return;
+      if (age < T.wideHold && cur.lasts > horizon) return;
       const to = this.confirmed(t, s, best, (c) => !c.shot.high);
       if (to) return this.take(t, { ...to.shot, over: T.descend, move: 'push' }, 'better');
     }
     // before the running shot fails: hand over to the successor, now
-    if (cur.lasts <= (shot.anchor ? T.aheadHold : T.ahead)) {
-      if (!shot.anchor && age < T.aheadAge && cur.lasts > T.aheadSoon) return;
-      const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts >= T.aheadLasts) ?? (cur.lasts <= T.aheadLate ? this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1) : null);
-      // (C17: where the only move leads behind the subject, as when it has turned a corner away from a camera that
-      // led it, a cut to its front is the better hand-over when one is to be had: on the reel the camera slid round
-      // to its back in three small moves, trailed it for 6 s and came round again)
-      if (smooth && this.mayCut(t) && !this.entering(s) && s.kind !== 'ride' && !ctx.arriving && !s.roam && off(smooth.shot) > T.back) {
-        const cut = cutTo((c) => c.v.lasts >= T.aheadLasts && off(c.shot) <= 90 * DEG && turnTo(c.shot) >= T.cutAngle);
-        if (cut) return this.take(t, cut.shot, 'cut');
-      }
+    if (cur.lasts <= horizon) {
+      const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1);
       if (smooth) return this.take(t, smooth.shot, 'ahead');
       // (C12: not when the Soul is about to go into a room: the cut inside is coming, and this one fell 1.2 s before it)
       if (this.mayCut(t) && !this.entering(s)) {
@@ -491,6 +472,7 @@ export class FollowPlanner {
     // A view from behind is for a moment (§4.4: trail, sparingly): once the camera has been behind its subject for
     // `behind` seconds, any shot that shows more of the face is better enough, and where no move leads to one (a
     // corridor: the way round is through the walls) a cut does.
+    const off = (c: Shot) => Math.abs(wrap(Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0]) - s.front));
     // (C15, in front or behind: a view from behind is right while the Soul walks up to a destination the world named)
     // (behind is where the running shot stands, so a move that is coming round to the front is not tired of on its way)
     // (nor is a subject that goes nowhere: its front turns about, and no side of it stays its back)
