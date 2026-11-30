@@ -213,7 +213,8 @@ test('a held bowl rests on an open palm, rigid in the hand, and is sipped at the
           assert.ok(home<1e-6,label+' back in the carry pose 0.3 s after the cut: '+home);
         }finally{cut.dispose();plain.dispose();}
 
-        // 5: a sip from the open palm fades the idle look-around with its own weight; nothing else about idling changes
+        // 5: a sip from the open palm fades the idle look-around with its own weight and lets it back over GESTURE_FADE;
+        // nothing else about idling changes
         if(seated)return;
         const from=8_900_000,ends=[from+800_000,from+2_000_000,from+2_600_000],late={...consume,start:from,ends},glance=300;
         const drawn=(p:TakePeople,t:number)=>{p.show(t,9000+t);const h=p.bodyObject(id)!;h.updateMatrixWorld(true);return h;};
@@ -222,19 +223,19 @@ test('a held bowl rests on an open palm, rigid in the hand, and is sipped at the
         try{
           const apart=(p:TakePeople,t:number)=>turnOf(p,t).angleTo(turnOf(bare,t))*DEG;
           const most=apart(whole,(from+1_000_000)/1e6);assert.ok(most>10,label+' the sip fades the look-around: '+most.toFixed(2)+' deg');
-          const edges:[string,TakePeople,number][]=[['start',whole,from],['at the mouth',whole,ends[0]],['leaving it',whole,ends[1]],['end',whole,ends[2]],['cut',stopped,stopAt],['after the cut',stopped,stopAt+300_000]];
+          const edges:[string,TakePeople,number][]=[['start',whole,from],['at the mouth',whole,ends[0]],['leaving it',whole,ends[1]],['end',whole,ends[2]],['cut',stopped,stopAt],['after the cut',stopped,stopAt+300_000],['back',whole,ends[1]+1_400_000],['back after the cut',stopped,stopAt+1_400_000]];
           for(const [what,p,at] of edges){
             const points=(t:number)=>skin(drawn(p,t)),step=maxStep(points(at/1e6-5e-8),points(at/1e6+5e-8));
             assert.ok(step<2e-5,label+' look-around '+what+': no step, '+(step*1e6).toFixed(3)+' um');
           }
           // eased: one 60 Hz picture after it begins, and one before it is back, the head has hardly left the plain idle's
-          for(const [what,p,t] of [['begins',whole,from/1e6+1/60],['ends',whole,ends[2]/1e6-1/60],['returns after a cut',stopped,(stopAt+300_000)/1e6-1/60]] as const){
+          for(const [what,p,t] of [['begins',whole,from/1e6+1/60],['ends',whole,ends[1]/1e6+1.4-1/60],['returns after a cut',stopped,stopAt/1e6+1.4-1/60]] as const){
             const off=apart(p,t);assert.ok(off<most*.02,label+' look-around '+what+' gently: '+off.toFixed(3)+' of '+most.toFixed(1)+' deg');}
-          let fastest=0;for(const p of [whole,stopped])for(let t=from/1e6-.1,last:THREE.Quaternion|null=null;t<ends[2]/1e6+.1;t+=1/60){const q=turnOf(p,t).clone();if(last)fastest=Math.max(fastest,q.angleTo(last)*DEG);last=q;}
+          let fastest=0;for(const p of [whole,stopped])for(let t=from/1e6-.1,last:THREE.Quaternion|null=null;t<ends[1]/1e6+1.5;t+=1/60){const q=turnOf(p,t).clone();if(last)fastest=Math.max(fastest,q.angleTo(last)*DEG);last=q;}
           console.log('look',label,'faded by',most.toFixed(1),'deg; fastest head turn in one 60 Hz picture',fastest.toFixed(2),'deg');
           // exactly back: fresh takes on both sides, so neither carries another moment's history
           const cutShort={...late,ended:{at:stopAt,how:'interrupted'}};
-          for(const [moves,t] of [[[late],from/1e6-.1],[[late],ends[2]/1e6+1e-6],[[cutShort],(stopAt+300_000)/1e6+1e-6]] as const){
+          for(const [moves,t] of [[[late],from/1e6-.1],[[late],ends[1]/1e6+1.4+1e-6],[[cutShort],stopAt/1e6+1.4+1e-6]] as const){
             const fresh=create(body({...sipping,consumes:moves}),glance),plain=create(body(sipping),glance);
             try{const now=drawn(fresh,t),base=drawn(plain,t);
               now.traverse(o=>{if((o as THREE.Bone).isBone)assert.deepEqual(o.matrixWorld.elements,base.getObjectByName(o.name)!.matrixWorld.elements,label+' '+o.name+' as without a sip at '+t);});

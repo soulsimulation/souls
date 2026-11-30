@@ -9,7 +9,7 @@
 
 import { heldAt, heldEntriesAt, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { LOOPS, RISE_GLIDE, SEATED_GESTURES, consumeAt, glideOf, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
+import { LOOPS, RISE_GLIDE, SEATED_GESTURES, consumeAt, consumeFacts, glideOf, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
 import { markOf, type Talk } from './take-speech.ts';
 
 /** Seconds a tick, as the old engine's takes. */
@@ -512,7 +512,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextSeat !== (seatH ?? null)) { changes.push([k, b.entity, 'seatHeight', nextSeat]); seatH = nextSeat; }
       if (k < ticks && nextProp !== prop && (nextProp !== null || prop !== undefined)) { changes.push([k, b.entity, 'prop', nextProp]); prop = nextProp; }
       const nextConsume = consumeAt(b.consumes, t);
-      if (k < ticks && nextConsume !== consume) { changes.push([k, b.entity, 'consumeMove', nextConsume]); consume = nextConsume; }
+      if (k < ticks && nextConsume !== consume) { changes.push([k, b.entity, 'consumeMove', nextConsume && consumeFacts(nextConsume, b.consumes ?? [], (at) => heldEntriesAt(b.heldEntries, at))]); consume = nextConsume; }
       const nextHeldSet = heldEntriesAt(b.heldEntries, t);
       if (k < ticks && nextHeldSet !== heldSet) { changes.push([k, b.entity, 'heldEntries', nextHeldSet]); heldSet = nextHeldSet; }
       // A gesture plays where the body stands; seated or lying it keeps its posture (the old poses are standing ones).

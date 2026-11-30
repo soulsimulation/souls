@@ -272,3 +272,11 @@ export function sipWeight(move: { start: number; ends: readonly number[]; ended?
   return at(now);
 }
 
+/** How much of the idle look-around a recorded sip holds back at world time `now` (µs): the sip's own weight until it
+ * starts down or is cut, then, from the weight it has there, back over `back` µs (longer than the sip's own return, so a
+ * hand the look-around raises does not snap up). */
+export function lookHeldBack(move: { start: number; ends: readonly number[]; ended?: { at: number } }, now: number, back: number): number {
+  if (move.ends[2] === undefined) return 0;
+  const leave = Math.min(move.ends[1], move.ended?.at ?? Infinity);
+  return now <= leave ? sipWeight(move, now) : sipWeight(move, leave) * (1 - smooth((now - leave) / back));
+}

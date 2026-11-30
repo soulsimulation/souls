@@ -1,6 +1,6 @@
 import {HELD_ARM_EASE,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { heldProjections, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
-import { applyOpenHand, handGoal, headAxesOf, mouthOf, openHandOf, restOnPalm, setHand, shareForearmTwist, sipWeight, wristRestOf, type OpenHand } from './held-hold.ts';
+import { applyOpenHand, handGoal, headAxesOf, lookHeldBack, mouthOf, openHandOf, restOnPalm, setHand, shareForearmTwist, sipWeight, wristRestOf, type OpenHand } from './held-hold.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -71,7 +71,7 @@ import type { DepictionBeat } from './station-depiction.ts';
 import { sleepGoal, sleepHands, sleepHeadPitch, sleepRestWeight, sleepHeadRestLift } from './sleep.ts';
 import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
 import { ACTIVITY_OVERLAYS, CARRY_HAND, GESTURE_RETURN, GROUND_SEAT, RETURNS, LYING, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, formPresses, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
-import type { HeldSet, ConsumeMove } from './held-entry.ts';
+import type { HeldEntry, HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
@@ -254,7 +254,7 @@ type View = {
   /** Native public observation, retained separately from the legacy visual/contact owner. */
   heldEntries?: HeldSet;
   nativeHands?: NativeHands;
-  /** Native consume observations only; pose code does not read this field. */
+  /** Native consume observations; a sip is drawn only from one with the recorded facts (E309). */
   consumeMove?: ConsumeMove;
   /** Take time (s) the body began to carry its prop in one hand (the carry pose eases in from it). */
   carrySince?: number;
@@ -356,7 +356,7 @@ export type SampledHuman = {
   /** Native held metadata; absent on legacy takes, entries:[] only after observing no held things. */
   heldEntries?: HeldSet;
   nativeHands?: NativeHands;
-  /** Native consume observations only; pose code does not read this field. */
+  /** Native consume observations; a sip is drawn only from one with the recorded facts (E309). */
   consumeMove?: ConsumeMove;
   /** Public recorded Soul association, never inferred from a display name/id. */
   publicSoulKey?:string;
@@ -651,6 +651,8 @@ export class HumanViews {
 
   private heldPictureFactory?: HeldPictureFactory;
   private readonly heldPictures = new Map<string, Map<string, {key:string; picture:HeldPicture; hand:'left'|'right'; rest?:THREE.Matrix4}>>();
+  /** E309: whether a sipped thing rests on the palm, by its recorded entry and contact (its kind's facts, not a view's). */
+  private readonly palmThings = new Map<string, boolean>();
   setHeldPictureFactory(factory: HeldPictureFactory | undefined) { this.clearHeldPictures(); this.heldPictureFactory = factory; }
   private clearHeldPictures(id?: string) { for (const [actor, pictures] of this.heldPictures) if (id === undefined || id === actor) { for (const p of pictures.values()) p.picture.dispose(); this.heldPictures.delete(actor); } }
 
@@ -1351,17 +1353,9 @@ export class HumanViews {
     const waveRestOnset=v.waveRestAge===undefined?1:smooth(v.waveRestAge/IDLE_VARIETY_ONSET);
     const restOnset = waveActive ? waveRestOnset : singFade > 0 ? v.singOnset! : normalRestOnset;
     if (v.activity === 'idle') v.singOnset = restOnset; else if (v.activity !== 'sing') v.singOnset = undefined;
-    // E309 (#5439): the held pictures are made before the idle layers are weighed, so the first frame of a seek knows them.
-    const hands = lerpHands(a.hands, b.hands, alpha);
-    const hasHands = !!(hands.left || hands.right);
-    const part = v.grip ? this.parts.get(v.grip) : undefined;
-    const gripping = !hasHands && !!((reach || part) && v.grip && v.arms.length);
-    const heldArmBlocked=!!(hasHands || gripping || v.grip || v.on || v.itemPose || v.handActuator || v.transfer || v.watering || v.cup || v.letGo || v.lastHandActuator || v.instrument || v.handHold || v.rps || v.partner || v.formPress?.length || proneW || lib.sleep || fp || v.sleepPose);
-    const canonicalHeld = this.prepareHeld(v,heldArmBlocked);
-    const canonicalArmFree = !act?.hands && !clipBody && !waveClip && !interactClip;
-    // Nobody looks around with a bowl at the mouth: a sip from a thing resting on the palm fades the look-around clip by the
-    // sip's own weight, out and back (the ordinary idle takes its share). The clip keeps its clock; no other gesture changes.
-    const lookShare = (clip?: string) => clip === LOOK_AROUND && canonicalHeld && canonicalArmFree ? 1 - this.sipping(v) : 1;
+    // Nobody looks around with a bowl at the mouth: a recorded sip from a thing resting on the palm holds the look-around
+    // clip back (the ordinary idle takes its share). The clip keeps its clock; no other gesture changes.
+    const lookShare = (clip?: string) => clip === LOOK_AROUND && v.consumeMove ? 1 - this.lookHeld(v) : 1;
     const neutralW = extra.idleNeutral && idleFree ? (1 - w) * neutralWeight(h.name, gT) * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
     const variant = idleFree ? idleVariant(h.name, gT) : null, variantA = variant ? libAction(v.rig, variant.clip) : null;
     const variantW = variantA ? (1 - w - neutralW) * variant!.w * lookShare(variant!.clip) * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
@@ -1435,6 +1429,10 @@ export class HumanViews {
     const sitW = a.sitW + (b.sitW - a.sitW) * alpha, warmW = a.warmW + (b.warmW - a.warmW) * alpha;
     const pz: Posture = { drop: lerp(a.pose.drop, b.pose.drop, alpha), bend: lerp(a.pose.bend, b.pose.bend, alpha), rise: lerp(a.pose.rise, b.pose.rise, alpha), kneel: lerp(a.pose.kneel, b.pose.kneel, alpha) };
     const posed = pz.drop > 1e-4 || pz.bend > 1e-4 || pz.rise > 1e-4 || pz.kneel > 1e-4;
+    const hands = lerpHands(a.hands, b.hands, alpha);
+    const hasHands = !!(hands.left || hands.right);
+    const part = v.grip ? this.parts.get(v.grip) : undefined;
+    const gripping = !hasHands && !!((reach || part) && v.grip && v.arms.length);
     const gait = sitW > 0 ? null : this.gaitOf(h.position,v);
     // A grounded cosmetic layer yields to every existing support/locomotion/grip pose.
     const expression = !lib.cur && w < .05 && sitW === 0 && warmW === 0 && !v.grip && !v.on && !gait && !fp && proneW === 0 && pz.kneel === 0 && pz.bend < .1
@@ -1444,6 +1442,8 @@ export class HumanViews {
     const waterOrigins=!lib.water&&!hasHands&&!gripping&&!v.grip&&!v.on&&!gait&&!fp&&proneW===0&&sitW===0&&warmW===0&&!posed&&v.waterTransition&&v.waterTransition.weight<1?v.waterTransition.origins:[];
     const waterFrom=waterOrigins.some(x=>x.pose!==null);
     // a carried item (engine human.prop) shows in the hand whenever it is set; an activity's own prop while it runs
+    const heldArmBlocked=!!(hasHands || gripping || v.grip || v.on || v.itemPose || v.handActuator || v.transfer || v.watering || v.cup || v.letGo || v.lastHandActuator || v.instrument || v.handHold || v.rps || v.partner || v.formPress?.length || proneW || lib.sleep || fp || v.sleepPose);
+    const canonicalHeld = this.prepareHeld(v,heldArmBlocked);
     // An observed empty native hand set cannot be replaced by a generic activity-default plate/book/tool.
     // Explicit instrument owners are independent; legacy worlds without a held observation keep their defaults.
     const propActivity=act || clipBody || lib.cur ? v.activity : '';
@@ -1452,6 +1452,7 @@ export class HumanViews {
     // a thing the body carries (the engine's prop) with no activity posing the hands is in one hand at the carry point,
     // standing or walking (below); a book is carried closed and read open
     const held = !!propKind && propKind === v.propWanted;
+    const canonicalArmFree = !act?.hands && !clipBody && !waveClip && !interactClip;
     v.heldArmOwner = !heldArmBlocked && canonicalArmFree && (canonicalHeld || !!v.heldArmOrigin);
     const carried = (held || canonicalHeld) && canonicalArmFree && (sitW === 0 || canonicalHeld) && !fp && !gait;
     if (!carried) v.carrySince = undefined; else if (v.carrySince === undefined || v.carrySince > tSec) v.carrySince = tSec;
@@ -2024,25 +2025,47 @@ export class HumanViews {
     return hands.get(arm) ?? null;
   }
 
-  /** The weight of a recorded sip from this thing, resting on this hand's palm, at a contact point it has; else 0. */
+  /** The recorded sips from this thing by this hand, resting on its palm: their weight together, and where on the thing
+   * the mouth meets it (between the points of sips that overlap, by their weights, so nothing steps as one takes over). */
   private sipOf(v: View, current: {picture:HeldPicture; hand:'left'|'right'}, id: string) {
-    const move = v.consumeMove, contact = move?.contact ? current.picture.points?.[move.contact] : undefined;
-    const sip = move && contact && current.picture.restsOnPalm && current.picture.solid && v.shoreTime !== undefined && move.target === id && move.body === v.nativeHands?.body
-      && move.limbs?.includes(current.hand === 'left' ? 'souls:hand-left' : 'souls:hand-right') ? sipWeight(move, v.shoreTime * 1e6) : 0;
-    return {sip, contact};
+    let rest = 1, sum = 0; const contact = V();
+    if (v.shoreTime !== undefined && current.picture.restsOnPalm) for (const move of sipsOf(v)) {
+      const point = move.contact ? current.picture.points?.[move.contact] : undefined;
+      if (!point || !move.thing || move.target !== id || move.body !== v.nativeHands?.body || !move.limbs?.includes(handResource(current.hand))) continue;
+      const weight = sipWeight(move, v.shoreTime * 1e6);
+      rest *= 1 - weight; sum += weight; contact.addScaledVector(_point.set(...point), weight);
+    }
+    return {sip: 1 - rest, contact: sum > 0 ? contact.divideScalar(sum) : null};
   }
-  /** The weight of the sip this body takes now from a thing resting on its palm. */
-  private sipping(v: View) {
-    let most = 0;
-    for (const [id, current] of this.heldPictures.get(v.rig.holder.name) ?? []) most = Math.max(most, this.sipOf(v,current,id).sip);
-    return most;
+  /** How much of the look-around the recorded sips hold back. Only from the recorded moves, the entry each target had
+   * when its move started and the clock, so it is the same on a seek and after the thing has left the hand. */
+  private lookHeld(v: View) {
+    let rest = 1;
+    if (v.shoreTime !== undefined) for (const move of sipsOf(v)) {
+      const weight = move.thing && move.contact && move.body === v.nativeHands?.body ? lookHeldBack(move, v.shoreTime * 1e6, GESTURE_FADE * 1e6) : 0;
+      if (weight <= 0) continue;
+      const hand = heldProjections({observedAt:0,entries:[move.thing!]},v.nativeHands)[0]?.hand;
+      if (hand && move.limbs?.includes(handResource(hand)) && this.sippedOnPalm(move.thing!,move.contact!)) rest *= 1 - weight;
+    }
+    return 1 - rest;
+  }
+  /** Whether a recorded thing rests on the palm and has this contact point, from its kind alone. */
+  private sippedOnPalm(thing: HeldEntry, contact: string) {
+    const key = JSON.stringify([thing,contact]); let known = this.palmThings.get(key);
+    if (known === undefined) {
+      const probe = this.heldPictureFactory?.(thing,'probe'); if (!probe) return false; // not known yet: asked again
+      known = !!probe.restsOnPalm && !!probe.points?.[contact]; probe.dispose();
+      if (this.palmThings.size >= 32) this.palmThings.clear();
+      this.palmThings.set(key,known);
+    }
+    return known;
   }
 
   /** E309 A4/A5: the holding arm puts its open palm up under the thing at the carry target; a recorded consume of
    * this thing by this hand with a contact point the thing has brings that point to the mouth, the thing turned to the
    * head and tilted SIP.tilt, near rim down. The elbow comes in low under the hand, so the forearm lifts the thing and
-   * the wrist stays natural, and the forearm takes its share of the wrist's turn. The head is not moved. Blended from the attained pose by
-   * `weight`. */
+   * the wrist stays natural, and the forearm takes its share of the wrist's turn. The head is not moved. Blended from
+   * the attained pose by `weight`. */
   private restingHold(v: View, arm: Arm, current: {picture:HeldPicture; hand:'left'|'right'}, id: string, rest: THREE.Matrix4,
     carry: THREE.Vector3, out: number, weight: number, h: THREE.Object3D) {
     const {sip, contact} = this.sipOf(v,current,id);
@@ -2067,12 +2090,12 @@ export class HumanViews {
     if (mouth && hF) pole.lerp(V().copy(_right).multiplyScalar(out*Math.sin(SIP.elbow)).addScaledVector(UP,-Math.cos(SIP.elbow)),1-(1-sip)**3); // the elbow comes in ahead of the hand, so the wrist never swings wide on the way
     const bones = [arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb], attained = bones.map(b => b.quaternion.clone());
     applyOpenHand(arm,this.openHandOf(v,arm)!);
-    const point = contact ? new THREE.Vector3(...contact) : null, target = V();
+    const target = V();
     for (let k = 0; k < 6; k++) {
       setHand(arm,goal); target.copy(carry);
-      if (mouth && hF && point) {
+      if (mouth && hF && contact) {
         // the palm position that puts the contact point 0.5 mm in front of the mouth along the head's forward
-        const bite = point.clone().applyMatrix4(rest).applyMatrix4(arm.hand.matrixWorld), from = palm(arm,V());
+        const bite = contact.clone().applyMatrix4(rest).applyMatrix4(arm.hand.matrixWorld), from = palm(arm,V());
         target.lerp(mouth.clone().addScaledVector(hF,.0005).sub(bite).add(from),sip);
       }
       armTo(arm,target,1,.98,h,pole);
@@ -2106,6 +2129,8 @@ export class HumanViews {
             const probe=this.heldPictureFactory?.(projection.entry,'probe');if(!probe)return;probe.dispose();
           }
           const sample={...source.sample,id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,heldArmKnown:true,
+            // the world time of the boundary, so a sip under way there is in the pose the arm leaves from
+            ...(source.sample.consumeMove?.thing&&source.sample.shoreTime===undefined?{shoreTime:source.at}:{}),
             heldArmOrigin:origin&&prior?{at:prior.at,age:prior.age,hands:[...new Set(sources.slice(i+1).flatMap(s=>s.hands))],sample:prior.sample,drawn:origin,context:c.context}:undefined};
           if(sample.bodyModel)evaluator.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
           evaluator.setFrame([sample],displayBoundary-(c.at-source.at));evaluator.render(1);
@@ -2519,7 +2544,10 @@ function lerpHands(a: Hands, b: Hands, t: number): Hands {
   return { left: one(a.left, b.left), right: one(a.right, b.right) };
 }
 
-const V = () => new THREE.Vector3();
+const V = () => new THREE.Vector3(), _point = new THREE.Vector3();
+/** The recorded consume moves a body's pose reads: the last begun, and the earlier ones still returning when it began. */
+const sipsOf = (v: View) => v.consumeMove ? [v.consumeMove, ...(v.consumeMove.earlier ?? [])] : [];
+const handResource = (hand: 'left' | 'right') => hand === 'left' ? 'souls:hand-left' : 'souls:hand-right';
 /** Soul Actions entry 38: the poster in a Soul's hands, from the recorded hand-actuator timeline (posterLocal) and the drawn
  *  palms. Putting up: a roll held between the palms is raised to the slot, its top edge pressed to the wall, and the sheet
  *  unrolls downward under the sliding palms; tape goes on the bottom corners, then the top. Taking down: the tape comes off,
