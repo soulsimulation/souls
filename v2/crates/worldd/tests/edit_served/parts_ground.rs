@@ -404,6 +404,9 @@ enum End {
     /// The client's own `carry to` 8 m east over where it stood, sent by the crew's first or second, and each refusal's
     /// named next followed by the point it names first (0) or second (1).
     Next(usize, usize),
+    /// Carried 8 m, the world restarted (from a checkpoint, or else its log) so that it sets the part down, and Soul 3
+    /// sent into its post; then, after another restart if asked, Soul 3 sent 1 m out ([`inside`]).
+    Inside { checkpoint: bool, again: bool },
     /// Every walk of the crew's the client's own: each from about 2.5 m off by `carry grip`, then `carry to` 8 m east.
     Client,
     /// Held up as in [`End::Next`], then one way out that the refusal may not name ([`way_out`]), from its own start.
@@ -515,7 +518,10 @@ fn at_each_change(case: &Case, end: End) {
     let tag = format!(
         "{}{}",
         case.tag,
-        format!("{end:?}").replace(['(', ')', ',', ' '], "")
+        format!("{end:?}")
+            .replace(['(', ')', ',', ' ', '{', '}', ':'], "")
+            .replace("checkpoint", "c")
+            .replace("again", "a")
     );
     let d = scratch(&tag);
     let (facts, _) = yard_world(&d);
@@ -813,6 +819,11 @@ fn at_each_change(case: &Case, end: End) {
         Some(&mut soul),
         (&mut wrong, &mut differs),
     );
+    if let End::Inside { checkpoint, again } = end {
+        drop(hands);
+        inside((&w, &d), part, case.post, checkpoint, again);
+        return;
+    }
     if end == End::Down {
         restarts(
             &w,
@@ -1448,6 +1459,181 @@ fn follow(
         1,
         "Soul {}, point {point}: not there after {rounds} rounds: {got:?}",
         sender + 1
+    );
+}
+
+/// Everything the world itself (no Soul, no intent) has written on `body` in the parts after the first `from` with
+/// effects: when (µs), and each event's name and fields, its moves and changes by how many. Read from every log entry.
+fn by_the_world(w: &Seeded, body: Id, from: usize) -> Vec<String> {
+    use replica::effects::Cause;
+    (all_parts(w).into_iter().skip(from))
+        .flat_map(|p| p.effects)
+        .filter(|e| e.envelope.node == body && e.envelope.cause == Cause::World)
+        .map(|e| {
+            let events: Vec<String> = (e.events.iter().flatten())
+                .map(|ev| format!("{} {:?}", ev.name.as_str(), ev.fields))
+                .collect();
+            format!("at {}: events {events:?}", e.envelope.at)
+        })
+        .collect()
+}
+
+/// Whether `p` is inside a box of the open ground in the served world's tree, over a step and under a body's height.
+fn in_a_box(w: &Seeded, p: Vec3) -> bool {
+    let (copy, _) = served_copy(w);
+    let scene = Scene::of(copy.tree(), w.ground).expect("the open ground's scene");
+    scene.solids.iter().any(|s| {
+        s.y1 > BODY_LOW * 1000 && s.y0 < BODY_HIGH * 1000 && within(&s.ring, [p.x, p.z], 0)
+    })
+}
+
+/// [`End::Inside`]: every restart is of a copy of the world's folder. Soul 3 must first be at rest inside a box the
+/// world's tree has, or the test says nothing. Then it is sent 1 m out of it (north, away from the crew), straight away
+/// or after another restart with it still inside. What the world itself wrote on its body is printed at each step, so
+/// that its being moved is never read as its walking out. It must get there by its own walk.
+fn inside((w, d): (&Seeded, &Path), part: Id, post: [i64; 2], checkpoint: bool, again: bool) {
+    let from = if checkpoint {
+        "a checkpoint"
+    } else {
+        "its log"
+    };
+    let restart = |w: &Seeded, name: &str| {
+        let c = copied(w, d, name, checkpoint);
+        let socket = d.join(format!("{name}s"));
+        let (served, said) = start(&c, &socket, checkpoint);
+        println!("  {name}: restarted from {from}: {said}");
+        let want = if checkpoint {
+            "restart: checkpoint Some("
+        } else {
+            "restart: checkpoint None"
+        };
+        assert!(said.starts_with(want), "{name}: {said}");
+        (c, served, socket)
+    };
+    let (c, served, socket) = restart(w, "i");
+    let t0 = Instant::now();
+    while kind_is(&c, where_is(&c, part).0.unwrap(), "mars:carry_activity") {
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "NO RESULT: the world doesn't set it down"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let body = body_of(&c, c.souls[2]);
+    let at = post_at(&c, part, post);
+    let mut soul = Prober { sequence: 5_000 };
+    let reached = soul.read(&c, &socket, at);
+    let stood = at_rest(&c, &socket, &[body])[0];
+    println!(
+        "  Soul 3 sent to its post {at:?}: holds a body {reached:?}; at rest at {stood:?}; inside a box of the tree: {}",
+        in_a_box(&c, stood)
+    );
+    assert!(
+        in_a_box(&c, stood),
+        "NO RESULT: Soul 3 isn't inside the post"
+    );
+    let (mut world, mut socket) = (c, socket);
+    let mut keep = vec![served];
+    if again {
+        let before = all_parts(&world).len();
+        let (c2, served, s2) = restart(&world, "j");
+        std::thread::sleep(Duration::from_secs(3));
+        for l in served.lines.try_iter().filter(|l| l.contains("restart")) {
+            println!("  worldd said: {l}");
+        }
+        keep.push(served);
+        (world, socket) = (c2, s2);
+        println!(
+            "  by the world on Soul 3's body since: {:?}",
+            by_the_world(&world, body, before)
+        );
+        let now = at_rest(&world, &socket, &[body])[0];
+        println!(
+            "  restarted again: Soul 3 {} mm from where it was, at {now:?}; inside a box of the tree: {}; a box at its old place in the tree: {}; near it: {:?}",
+            apart_mm(stood, now),
+            in_a_box(&world, now),
+            in_a_box(&world, stood),
+            {
+                let (copy, _) = served_copy(&world);
+                solids_near(copy.tree(), world.ground, stood)
+            }
+        );
+    }
+    let start_at = at_rest(&world, &socket, &[body])[0];
+    let mark = all_parts(&world).len();
+    let out = v3(start_at.x, 0, start_at.z - M);
+    let mut hand = Hand::new(&socket, &world, world.souls[2]);
+    hand.sequence = soul.sequence + 1_000;
+    hand.walk_to(world.ground, out);
+    let got = socket_end(&mut hand.s);
+    let end = at_rest(&world, &socket, &[body])[0];
+    println!(
+        "  Soul 3 sent 1 m out, from {start_at:?} to {out:?}: {} {} {}; at rest at {end:?}, {} mm from it, inside a box of the tree: {}",
+        got.kind,
+        got.reason,
+        got.detail,
+        apart_mm(end, out),
+        in_a_box(&world, end)
+    );
+    println!(
+        "  its way out, by every row (mm): {:?}",
+        way(&world, body, mark)
+            .iter()
+            .map(|p| [p.x / 1000, p.z / 1000])
+            .collect::<Vec<_>>()
+    );
+    let moved = by_the_world(&world, body, mark);
+    println!("  by the world on Soul 3's body during its walk out: {moved:?}");
+    drop(keep);
+    assert!(
+        got.kind == 1 && apart_mm(end, out) <= 50 && !in_a_box(&world, end),
+        "Soul 3 doesn't get out: {got:?}, at {end:?}"
+    );
+}
+
+/// Shows: whether a Soul inside a post the world set down at a restart can walk out on its own.
+#[test]
+fn a_soul_inside_a_post_set_down_at_a_log_restart_walks_out() {
+    at_each_change(
+        &FRAME,
+        End::Inside {
+            checkpoint: false,
+            again: false,
+        },
+    );
+}
+
+#[test]
+fn a_soul_inside_a_post_set_down_at_a_checkpoint_restart_walks_out() {
+    at_each_change(
+        &FRAME,
+        End::Inside {
+            checkpoint: true,
+            again: false,
+        },
+    );
+}
+
+/// Shows: what another restart does to that Soul, and whether it can then walk.
+#[test]
+fn a_soul_inside_a_post_set_down_at_a_log_restart_walks_after_another() {
+    at_each_change(
+        &FRAME,
+        End::Inside {
+            checkpoint: false,
+            again: true,
+        },
+    );
+}
+
+#[test]
+fn a_soul_inside_a_post_set_down_at_a_checkpoint_restart_walks_after_another() {
+    at_each_change(
+        &FRAME,
+        End::Inside {
+            checkpoint: true,
+            again: true,
+        },
     );
 }
 
