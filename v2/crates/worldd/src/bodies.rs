@@ -2502,6 +2502,22 @@ impl Bodies {
         moved
     }
 
+    /// Holds `bodies` to at most `most` µm a second from their next step on, a walk and a standing order (a crew's
+    /// follow) alike, until [`Bodies::unpace`] (#5642). False, changing nothing, when one could not be.
+    pub fn pace(&mut self, bodies: &[Id], most: i64) -> bool {
+        if self.orders.pace(bodies, Some(most)) && self.runner.pace(bodies, most) {
+            return true;
+        }
+        self.unpace(bodies);
+        false
+    }
+
+    /// Lets `bodies` walk at their own speeds again ([`Bodies::pace`]).
+    pub fn unpace(&mut self, bodies: &[Id]) {
+        self.orders.pace(bodies, None);
+        self.runner.unpace(bodies);
+    }
+
     /// The move `body` is making of its own (a walk, or a walk to its place), by its intent, if any.
     pub fn moving(&self, body: Id) -> Option<Id> {
         self.live.get(&body).map(|(id, _)| *id)

@@ -169,6 +169,10 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
                 b.orders.taken(&w, slot);
             }
         }
+        // #5642: one begun since its body was held to a pace keeps it from its first step.
+        for (body, most) in b.runner.paces() {
+            b.orders.pace(&[body], Some(most));
+        }
         b.orders.step(&mut b.runner.controller, &w, now)
     });
     for t in takes {

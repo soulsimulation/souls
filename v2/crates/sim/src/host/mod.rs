@@ -1208,6 +1208,11 @@ impl Runner {
         true
     }
 
+    /// Every body held to a pace ([`Runner::pace`]), and the most it walks at, µm a second.
+    pub fn paces(&self) -> Vec<(Id, i64)> {
+        self.paced.iter().map(|(b, most)| (*b, *most)).collect()
+    }
+
     /// The most `body` walks at while it is held to a pace ([`Runner::pace`]), µm a second.
     pub fn paced(&self, body: Id) -> Option<i64> {
         self.paced.get(&body).copied()

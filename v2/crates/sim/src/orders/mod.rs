@@ -423,6 +423,16 @@ impl Orders {
         }
     }
 
+    /// Holds the order of each of `bodies` that has one to at most `most` µm a second from its next step, or lets it
+    /// go at its own speed again (none) (#5642). False when one keeps no pace.
+    pub fn pace(&mut self, bodies: &[Id], most: Option<i64>) -> bool {
+        let mut kept = true;
+        for r in self.runs.iter_mut().filter(|r| bodies.contains(&r.body)) {
+            kept &= r.skill.pace(most);
+        }
+        kept
+    }
+
     /// The open order on `body`, if any.
     pub fn open(&self, body: Id) -> Option<&Order> {
         self.open.get(&body).map(|o| &o.order)

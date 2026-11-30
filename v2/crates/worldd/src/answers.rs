@@ -4892,7 +4892,7 @@ impl Clock {
         let root = self.replica.header().zone;
         let mut entries = Vec::new();
         for p in passes {
-            if b.runner.pace(&p.carriers, engine::PASS_PACE) {
+            if b.pace(&p.carriers, engine::PASS_PACE) {
                 entries.push(p.entry(root, now, None));
                 e.pass(p);
             }
@@ -4909,7 +4909,7 @@ impl Clock {
             return;
         };
         if let Some(b) = self.bodies.as_mut() {
-            b.runner.unpace(&p.carriers);
+            b.unpace(&p.carriers);
         }
         let root = self.replica.header().zone;
         self.write_own(
