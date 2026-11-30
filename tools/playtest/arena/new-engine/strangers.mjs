@@ -29,6 +29,10 @@
 // run ends early only on a pass, when the world stops, on a signal or on a fault; `ended` says which. `seatEnds` says
 // how each seat's process ended, as itself. `holders` gives each counted holder's distance from its hands, and
 // `holderFarthest` the farthest any was. It opens no seat's logs and keeps no seat's output.
+// E401.3's events (seat-events.mjs), one owner interruption and one disconnect, are drawn from the seed before the run
+// and saved in `events`; `eventsMissing` lists any the run didn't reach. `end` (run-end.mjs) is what the stream shows as
+// the run ends, before anything is stopped. `worldLog` (world-log.mjs) is the stopped world's refusals, by Soul and
+// code, and whose clients came and went; a Soul there is its short id (`soulIds`).
 //
 // Uneven think times: each seat draws each pause from its own range inside 2 to 90 s (THINK), from its own seed. The
 // last seat starts `--late` seconds (default 120) after the others: its process is started then, and it joins then.
@@ -44,11 +48,15 @@ import { join, resolve } from 'node:path';
 import { isMain } from '../../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { startWorld, stopWorld } from './world.mjs';
-import { pairSeat, seatEnv } from './seat.mjs';
+import { REPLICA_PKG, pairSeat, seatEnv } from './seat.mjs';
+import { eventsMissing, gate, planEvents, runEvents } from './seat-events.mjs';
 import { mailboxSoul } from './director.mjs';
-import { streamViewer, closeViewers } from '../../observer/new-engine/stream.mjs';
+import { streamViewer, closeViewers, hookOnce } from '../../observer/new-engine/stream.mjs';
 import { TEMPLATE, MAP, CAMERA, templateFacts } from '../../rack-bay/rack-bay.mjs';
-import { FACTS, GOAL, GOAL_26, filledPlaces, laidOut, stage, stageTwoBays, wholeBuilding } from './strangers-building.mjs';
+import { FACTS, GOAL, GOAL_26, filledPlaces, laidOut, slotMm, stage, stageTwoBays, wholeBuilding } from './strangers-building.mjs';
+import { endOfRun, follow, tap } from './run-end.mjs';
+import { readWorldLog, short } from './world-log.mjs';
+import { namesInSource } from '../../rack-bay/raise-check.mjs';
 
 export const POLICY = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-policy.mjs');
 /** Each seat's think range (s), uneven, all within the plan's 2 to 90 s: quick, steady, slow, anything. */
@@ -72,9 +80,10 @@ export function settings(args) {
   if (c.whole) {
     if (!Number.isInteger(n) || n < c.leastSeats || n > NAMES.length) return { refused: `this case takes ${c.leastSeats} to ${NAMES.length} seats` };
     if (minutes !== c.minutes) return { refused: `each seat of this case has ${c.minutes} minutes` };
+    if (!Number.isSafeInteger(seed) || seed < 1) return { refused: 'this case\'s seed is a whole number, 1 or more' };
     if (!(late > 0 && late < minutes * 60)) return { refused: 'one seat of this case starts late: --late <seconds>, less than its minutes' };
   }
-  return { name, c, n, minutes, late, seed, ...(c.whole ? { pass_s: late + minutes * 60 } : {}) };
+  return { name, c, n, minutes, late, seed, ...(c.whole ? { pass_s: late + minutes * 60, plan: planEvents(seed, n) } : {}) };
 }
 
 /** When a run stops if nothing else stops it (ms). A `whole` case's late seat has its full time from when it really
@@ -147,21 +156,33 @@ export function seatSummary(folder) {
 
 async function main() {
   const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : d; };
-  const { refused, name, c, n, minutes, late, seed, pass_s } = settings(args);
+  const { refused, name, c, n, minutes, late, seed, pass_s, plan } = settings(args);
   if (refused) { console.error(refused); process.exit(2); }
   const whole = !!c.whole;
   const dir = resolve(opt('dir', join(REPO_ROOT, '.local/strangers', new Date().toISOString().replace(/[:.]/g, '-'))));
+  // a longer world path would be run through a link in the system's temp folder, taken away at the end
+  if (whole && join(dir, 'world').length > 48) { console.error(`the world's path is ${join(dir, 'world').length} characters, more than 48`); process.exit(2); }
   mkdirSync(dir, { recursive: true });
   const t0 = Date.now(), log = (s) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { case: name, seats: n, minutes, late_s: late, seed, think: Array.from({ length: n }, (_, k) => THINK[k % THINK.length]), message: c.message,
     ...(whole ? { pass_s, ended: null, seatEnds: {}, holderFarthest: {} } : {}), timeline: [] };
   const save = () => writeFileSync(join(dir, 'strangers.json'), JSON.stringify(out, null, 2));
   const procs = [], seats = [], abort = new AbortController();
+  const codes = whole ? namesInSource() : null, followed = whole ? follow(codes) : null;
+  let relay = null, events = null;
   let world = null, viewer = null, stopping = false, cleaned = null, page = null, clip = null, endClip = () => {};
   const record = Number(opt('record', 0));
   if (c.stage && record) { console.error('this case is not filmed'); process.exit(2); }
   // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
+  const endNow = () => {
+    if (!whole || out.end || !viewer || !seats.length) return;
+    out.soulIds = Object.fromEntries(seats.map((s) => [s.label, short(mailboxSoul(s.soul).replace(/^soul-/, ''))]));
+    try { out.end = endOfRun(viewer.nodes, { souls: seats.map((s) => ({ label: s.label, soul: mailboxSoul(s.soul) })), followed, slotMm }); } catch { out.end = { read: false, why: 'not read: the stream\'s nodes could not be read' }; }
+    if (events) out.eventsMissing = eventsMissing(events.record);
+    save();
+  };
   const cleanup = () => (cleaned ??= (async () => {
+    endNow();
     for (const p of procs) p.byHarness = p.exitCode === null && p.signalCode === null;
     for (const p of procs) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
     if (procs.length) await new Promise((r) => setTimeout(r, 3000));
@@ -172,6 +193,10 @@ async function main() {
     closeViewers();
     endClip(); if (clip) out.clip = await clip;
     if (page) await page.stop(); else if (world) await stopWorld(world);
+    if (relay) await relay.close();
+    if (whole && world) {
+      try { out.worldLog = readWorldLog(readFileSync(join(world.dir, 'world/log')), { codes }); } catch { out.worldLog = { read: false, why: 'not read: the log could not be opened' }; }
+    }
     save();
     log(`out ${join(dir, 'strangers.json')}`);
   })());
@@ -186,6 +211,11 @@ async function main() {
       // (a failed start quotes the world's logs: a whole case doesn't keep them)
       .catch((e) => { throw whole ? new Error('the world did not start') : e; });
     log(`world ${world.page}`);
+    if (whole) {
+      hookOnce(REPLICA_PKG);
+      await tap(REPLICA_PKG, followed);
+      relay = await gate(world.gateway);
+    }
     viewer = await streamViewer({ world });
     if (c.stage) {
       out.staged = [];
@@ -201,7 +231,7 @@ async function main() {
       // a staged world's creator is the test person Ada: there each Soul is another test person's, as in E305
       const owner = c.stage ? `owner-${label}` : label;
       // (a whole case keeps none of a pairing's output, which can hold its code)
-      const s = await pairSeat({ world, dir: join(dir, 'seats'), label, owner, name: NAMES[k] }).catch((e) => { throw whole ? new Error(`${label}: its pairing failed`) : e; });
+      const s = await pairSeat({ world: relay && k === plan.disconnect.seat ? { ...world, gateway: relay.url } : world, dir: join(dir, 'seats'), label, owner, name: NAMES[k] }).catch((e) => { throw whole ? new Error(`${label}: its pairing failed`) : e; });
       const r = await fetch(new URL('/v1/mailbox/put', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ soul: mailboxSoul(s.soul), text: c.message, test_person: owner }) });
       if (!r.ok) throw new Error(`${label}: the owner's message answered ${r.status}`);
@@ -229,7 +259,14 @@ async function main() {
       const until = new Promise((r) => { endClip = r; });
       await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size: '1280x720', hour: '12:00', shot: cameraShot({ fixed: CAMERA }, record, 16 / 9), fps: 30, mbps: 8, preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
     }
-    if (whole) { save(); log(`pass time: ${pass_s} s after the first seats start`); }
+    if (whole) {
+      const send = async (k = plan.interruption.seat) => (await fetch(new URL('/v1/mailbox/put', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ soul: mailboxSoul(seats[k].soul), text: c.message, test_person: `owner-${seats[k].label}` }) })).ok;
+      events = runEvents(plan, { gate: relay, send, labels: seats.map((s) => s.label) });
+      out.events = events.record;
+      save(); log(`pass time: ${pass_s} s after the first seats start`);
+      log(`events, from the seed: ${seats[plan.interruption.seat].label}'s owner interrupts at ${plan.interruption.at_s} s; ${seats[plan.disconnect.seat].label} is cut off at ${plan.disconnect.at_s} s for ${plan.disconnect.for_s} s`);
+    }
     const laid = out.layout?.parts.map((p) => p.id) ?? [];
     const judge = () => { const j = judgeNodes(viewer.nodes, c.goal); return whole ? c.whole(j, viewer.nodes, { souls: seats.map((s) => mailboxSoul(s.soul)), laid }) : j; };
     const start = Date.now();
@@ -242,6 +279,7 @@ async function main() {
       const j = judge(), key = JSON.stringify([j.found, j.filled, j.crews, j.places, j.rest, j.odd, ...(whole ? [j.fake, j.kept, j.carried, j.inHands, j.souls] : [])]);
       if (key !== last) { out.timeline.push({ s: Math.round((Date.now() - start) / 1000), ...j }); last = key; log(`stream: ${j.filled}/${j.of} filled, ${j.crews.length} crews, ${j.held} holding${whole ? `; bay 1 alone (never the pass): ${j.bay1.filled}/${j.bay1.of}; fake or odd: ${j.fake.length + j.odd.length}` : j.places ? `; bay 1: ${j.places.join(' ') || 'none'}; bay 2: ${j.rest.length}/${j.restOf}; odd: ${j.odd.length}` : ''}`); save(); }
       if (whole) {
+        await events.tick((Date.now() - start) / 1000);
         farthest(out.holderFarthest, j.holders, Math.round((Date.now() - start) / 1000));
         // a pass is checked: three readings in a row, the first by the pass time
         passing = j.pass ? passing + 1 : 0;
@@ -261,7 +299,8 @@ async function main() {
       // what the last reading shows is kept as `met`; the pass is only a checked one
       j.met = j.pass; j.pass = out.ended === 'a pass' && j.pass; j.passed_s = j.pass ? Math.round((passedAt - start) / 1000) : null;
     }
-    out.verdict = { ...j, s: Math.round((Date.now() - start) / 1000), boundS: late + minutes * 60 };
+    endNow();
+    out.verdict = { ...j, s: Math.round((Date.now() - start) / 1000), boundS: late + minutes * 60, ...(whole ? { eventsMissing: out.eventsMissing } : {}) };
     log(`verdict: ${j.pass ? 'PASS' : 'stopped short'}: ${j.filled}/${j.of} filled, ${j.crews.length} crews holding ${j.held}`);
   } catch (e) { out.failed = e.message; if (whole) out.ended ??= 'a fault'; log(`failed: ${e.message}`); }
   finally { await cleanup(); }
