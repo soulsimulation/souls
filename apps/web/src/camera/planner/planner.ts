@@ -60,6 +60,11 @@ export const TUNING = {
   slice: 40,
   /** A shot forecast to fail within this many seconds hands over now. */
   ahead: 1.5,
+  /** …to a successor that stands for at least this much of the forecast (C17: one that outlasted the running shot by
+   *  a second was taken, failed a second later and was handed on from in its turn, each blend begun inside the last:
+   *  on a street corner the camera went 60° round its subject at 9 m/s). One that lasts less is taken only when the
+   *  running shot fails within `aheadLate`. */
+  aheadLasts: 4, aheadLate: 0.5,
   /** A cut view is waited out when the forecast clears it within this (§4.7). */
   wait: 1.5,
   /** Blind for this long, whatever was tried meanwhile, is answered by a cut (C12). */
@@ -90,8 +95,8 @@ export const TUNING = {
   /** Slow moves (`Shot.over`), seconds: a push in or out, an arc at a beat or on a long hold, the way down from a
    *  high wide. A high wide is held for `wideHold`. */
   push: 5, arc: 7, round: 3.5, descend: 6, wideHold: 4,
-  /** A blend round a walker is tested for a clear way over this long (the executor's blends take 1.5 to 3 s). */
-  blend: 2.5,
+  /** A blend round a walker is tested for a clear way over this long (the executor's blends take 1.5 to 4 s). */
+  blend: 3,
   /** Behind the subject: more than `back` off its front, for `behind` seconds. */
   back: 120 * DEG, behind: 4,
   /** Ease: within this bearing and share of the distance, at the same height. Re-plan: within this bearing. */
@@ -200,7 +205,7 @@ export class FollowPlanner {
     this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
     else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
-    else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
+    else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts >= TUNING.aheadLasts) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
     if (!this.pending && t >= this.decideAt) { this.decideAt = t + TUNING.decide; const ctx = this.scene(t, s, view); this.pending = { s, view, from: [this.rig.eye[0], this.rig.eye[1], this.rig.eye[2]], shots: candidates(s, lens.fov, lens.aspect, ctx), at: 0, out: [], ctx }; }
@@ -447,7 +452,7 @@ export class FollowPlanner {
     }
     // before the running shot fails: hand over to the successor, now
     if (cur.lasts <= T.ahead) {
-      const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1);
+      const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts >= T.aheadLasts) ?? (cur.lasts <= T.aheadLate ? this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1) : null);
       if (smooth) return this.take(t, smooth.shot, 'ahead');
       // (C12: not when the Soul is about to go into a room: the cut inside is coming, and this one fell 1.2 s before it)
       if (this.mayCut(t) && !this.entering(s)) {

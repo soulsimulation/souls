@@ -150,15 +150,15 @@ test('a shot may sit its subject low in the frame: the horizon goes off-centre u
 });
 
 test('a slow move of the shot\'s own takes its time, and a cut of the executor\'s own does not cross the line of action', () => {
-  // a far change with a cut to be had is a cut; told to take 6 s (an arc), it is a move of 6 s
-  const near = shot(80), far = shot(-25), slow: Shot = { ...shot(-25), over: 6, move: 'arc' };
+  // a far change with a cut to be had is a cut; told to take 7 s (an arc), it is a move of 7 s
+  const near = shot(80), far = shot(-25), slow: Shot = { ...shot(-25), over: 7, move: 'arc' };
   const cut = run(3, (t) => ({ shot: t < 1 ? near : far, x: 0 }));
   assert.ok(cut.frames.some((f) => f.t >= 1 && f.change === 'cut'));
-  const arc = run(9, (t) => ({ shot: t < 1 ? near : slow, x: 0 }));
+  const arc = run(10, (t) => ({ shot: t < 1 ? near : slow, x: 0 }));
   assert.ok(!arc.frames.some((f) => f.t >= 1 && f.change === 'cut'));
   const at = (t: number) => arc.frames[Math.round(t * 60)].eye, end = arc.frames.at(-1)!.eye;
   assert.ok(Math.hypot(at(3.5)[0] - end[0], at(3.5)[2] - end[2]) > 1.5, 'still on its way after 2.5 s');
-  assert.ok(Math.hypot(at(7.5)[0] - end[0], at(7.5)[2] - end[2]) < 0.05, 'there after 6 s');
+  assert.ok(Math.hypot(at(8.5)[0] - end[0], at(8.5)[2] - end[2]) < 0.05, 'there after 7 s');
   assert.ok(jolt(arc.frames) < 0.35);
   // with a line of action along x (the subject's own), the same far change crosses it: the executor does not cut
   const rig = new Rig(); rig.line = 0;
