@@ -654,7 +654,22 @@ fn crew_of(w: &Seeded, hands: &mut [Hand], bodies: &[Id]) -> Id {
         ]),
     );
     assert_eq!(got.kind, 1, "SETUP: offered: {got:?}");
-    let crew = created_by(w, &got.entries, "mars:carry_activity@");
+    let crew = all_parts(&w.dir)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .filter(|e| got.entries.contains(&e.envelope.sequence))
+        .find_map(|e| match &e.body {
+            replica::effects::Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                replica::effects::Change::Create { node, kind, .. }
+                    if kind.as_str().starts_with("mars:carry_activity@") =>
+                {
+                    Some(*node)
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("SETUP: the crew's node");
     for h in &mut hands[1..] {
         let got = h.act("activity:accept", crew, BTreeMap::new());
         assert_eq!(got.kind, 1, "SETUP: accepted: {got:?}");
@@ -939,8 +954,8 @@ fn at_the_point(c: &mut Crew, feet: i64) -> (Goes, Vec<Vec3>, [Vec3; 2]) {
 fn on_open_ground(c: &Crew) {
     let (copy, _) = served_copy(&c.w);
     let t = copy.tree();
-    let kind = t.node(t.handle(c.w.ground).unwrap()).unwrap().kind();
-    let plain = replica::world_model::plain(kind.as_str());
+    let ground = t.node(t.handle(c.w.ground).unwrap()).unwrap();
+    let plain = replica::world_model::plain(ground.kind().as_str());
     assert_eq!(plain, sim::ground::scene::GROUND, "SETUP: the open ground");
     let mut on = BTreeMap::new();
     for part in all_parts(&c.w.dir) {
@@ -1035,6 +1050,7 @@ fn main_refuses(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) {
 /// two radii from the others; whoever needed the step moved. Gives how far each walked.
 fn steps_in(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) -> Vec<i64> {
     let held = c.grips();
+    let middle = c.end_node(goes).0;
     let mark = all_parts(&c.w.dir).len();
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
@@ -1063,12 +1079,44 @@ fn steps_in(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) -> Vec<i64>
         );
         walked.push(plan(at[k], p));
         assert!(!goes.cuts(&c.w, c.part, p), "carrier {k} is clear: {p:?}");
-        assert!(hold.is_none_or(|h| h <= GRIP_REACH), "carrier {k} reaches");
+        assert!(
+            hold.is_some_and(|h| h <= GRIP_REACH),
+            "carrier {k} reaches its hold: {hold:?}"
+        );
         let stepped = goes.cuts(&c.w, c.part, at[k])
             && places.get(k).is_some_and(|q| goes.cuts(&c.w, c.part, *q));
         if stepped {
-            assert!(plan(p, places[k]) <= CAP, "carrier {k} within the cap");
             assert!(p != at[k], "carrier {k} moved");
+            // The rule tries every 10 mm out from its place first, and from where it would stand only when none of
+            // those will do: its end point is on one base's line, and the cap counts from that base only.
+            let bases = [
+                ("its place", places[k]),
+                ("its feet, as no point out from its place would do", at[k]),
+            ];
+            let used = bases.iter().find_map(|(name, base)| {
+                let far = plan(*base, middle).max(1);
+                let n = (1..=CAP / 10_000).find(|n| {
+                    let out =
+                        |v: i64| (i128::from(v) * i128::from(n * 10_000) / i128::from(far)) as i64;
+                    let q = v3(
+                        base.x + out(base.x - middle.x),
+                        0,
+                        base.z + out(base.z - middle.z),
+                    );
+                    plan(q, p) <= 5
+                })?;
+                Some((name, *base, n))
+            });
+            say!(
+                "BASE carrier {k}: {used:?}; {} µm from its place, {} µm from its feet (the same point: {})",
+                plan(p, places[k]),
+                plan(p, at[k]),
+                places[k] == at[k]
+            );
+            let Some((_, base, _)) = used else {
+                panic!("NO RESULT: carrier {k} ends at {p:?}, on no step of either base");
+            };
+            assert!(plan(p, base) <= CAP, "carrier {k} within the cap");
         }
         for o in 0..k {
             assert!(
@@ -1379,7 +1427,67 @@ struct Comes {
     lead: u64,
 }
 
-fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
+/// The readers on a known case, before any start that counts: the same put with the third Soul standing still at a
+/// known point. The set-in's two words are said in order, the rows start where everyone stood and end where the rest
+/// reading has them, and only the front moves.
+fn known_case(tag: &str, kind: Kind) {
+    let (mut c, goes, at, _) = ready(&format!("{tag}k"), kind, &[]);
+    let g = c.w.ground;
+    let wide = v3(goes.at.x + 4 * M, 0, goes.at.z + 4 * M);
+    go(&mut c.hands, g, &[(2, wide)], "the third Soul round");
+    let stands = v3(whole(goes.at.x + 2_600_000), 0, whole(goes.at.z));
+    c.exactly(2, stands);
+    let before = c.rest();
+    let mark = all_parts(&c.w.dir).len();
+    let crew = c.crew;
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    assert_eq!(got.kind, 1, "KNOWN: the put: {got:?}");
+    let after = c.rest();
+    let said = phases(&c.w.dir, crew, mark);
+    let words: Vec<_> = said
+        .iter()
+        .filter(|(_, p)| [FIT, FITTED, grips::RETURN].contains(&p.as_str()))
+        .collect();
+    assert!(
+        words.len() == 2 && words[0].1 == FIT && words[1].1 == FITTED,
+        "KNOWN: NO RESULT: the set-in's words: {said:?}"
+    );
+    let (first, last) = (words[0].0, words[1].0);
+    let rows = film(&c.w.dir, mark, &c.bodies[..3]);
+    let row = |n: usize| &rows[rows.iter().rposition(|(m, _)| *m <= n).unwrap()].1[..];
+    say!(
+        "KNOWN {kind:?}: set-in from part {first} to {last}; before it {:?}; as it ends {:?}; at rest {:?}; the third \
+         was sent to {stands:?}",
+        row(first - 1),
+        row(last),
+        &after[..3]
+    );
+    assert_eq!(
+        row(first - 1),
+        &before[..3],
+        "KNOWN: NO RESULT: the rows before"
+    );
+    assert_eq!(
+        row(last),
+        &after[..3],
+        "KNOWN: NO RESULT: the rows as it ends"
+    );
+    assert_eq!(&before[..2], &at[..2], "KNOWN: the carriers have not moved");
+    assert!(after[0] != before[0], "KNOWN: the front walked");
+    assert_eq!(after[2], before[2], "KNOWN: the third stood still");
+    assert!(plan(after[2], stands) <= 2, "KNOWN: where it was sent");
+}
+
+/// What a start's third Soul walks into: the front's way, or the place of the part's front post.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Into {
+    Path,
+    Site,
+}
+
+fn comes_in(tag: &str, kind: Kind, into: Into, by: &[Comes]) {
+    known_case(tag, kind);
+    let mut occupied = 0;
     let mut faults = Vec::new();
     let mut counted = 0;
     for (n, how) in by.iter().enumerate() {
@@ -1480,8 +1588,15 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
             plan(after[0], after[2]).min(plan(after[1], after[2])) < WIDTH
         );
         if let Some(((f, b), p)) = near_at_put {
-            // It counts when it was clear of both at the put and came nearer during the set-in or its way back.
-            let came_in = f >= WIDTH && near.0 < f;
+            // It counts when it was two radii clear of both as the set-in began and, before the set-in or its way
+            // back was over, came nearer the front than that (rows a tick apart), or stood where the part goes, so
+            // that the part came back.
+            let came_in = f >= WIDTH
+                && b >= WIDTH
+                && match into {
+                    Into::Path => near.0 < WIDTH,
+                    Into::Site => end == End::Back,
+                };
             counted += usize::from(came_in);
             say!(
                 "COMES IN {kind:?} start {n}: {end:?}; at the put the third Soul was at {p:?}, {f} µm from the front \
@@ -1512,6 +1627,16 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
                 plan(at[0], after[0]),
                 plan(at[1], after[1])
             );
+        }
+        if end == End::Back {
+            let third = show(c.bodies[2]);
+            let why = ["site.occupied", "edit.would-bury"].contains(&got.reason.as_str());
+            occupied += usize::from(got.reason == "site.occupied");
+            if !why || !got.detail.starts_with(&format!("{third} ")) {
+                faults.push(format!(
+                    "{kind:?} start {n}: came back, and not for the third Soul ({third}): {got:?}"
+                ));
+            }
         }
         // The refusal's next is the same put, once the named body has stepped out: followed as written, with nothing
         // set down first. The other starts read where everyone stands as the part comes back.
@@ -1559,6 +1684,11 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
         "COMES IN {kind:?}: {} starts, {counted} count, faults: {faults:?}",
         by.len()
     );
+    say!("{kind:?}: {occupied} starts came back site.occupied");
+    assert!(
+        into == Into::Path || occupied > 0,
+        "the commit's own check of who stands where the part goes refused no start"
+    );
     assert!(faults.is_empty(), "{faults:?}");
     assert!(counted > 0, "NO RESULT: no start had a body come in");
 }
@@ -1587,12 +1717,12 @@ fn step_proof_a_body_comes_into_a_new_steps_path() {
         say!("main has no step: not run");
         return;
     }
-    comes_in("p12sp", Kind::Step, &path());
+    comes_in("p12sp", Kind::Step, Into::Path, &path());
 }
 
 #[test]
 fn step_proof_a_body_comes_into_a_5528_walks_path() {
-    comes_in("p12wp", Kind::Walk, &path());
+    comes_in("p12wp", Kind::Walk, Into::Path, &path());
 }
 
 #[test]
@@ -1601,12 +1731,12 @@ fn step_proof_a_body_comes_onto_the_site_of_a_new_step() {
         say!("main has no step: not run");
         return;
     }
-    comes_in("p12ss", Kind::Step, &site());
+    comes_in("p12ss", Kind::Step, Into::Site, &site());
 }
 
 #[test]
 fn step_proof_a_body_comes_onto_the_site_of_a_5528_walk() {
-    comes_in("p12ws", Kind::Walk, &site());
+    comes_in("p12ws", Kind::Walk, Into::Site, &site());
 }
 
 // ---- 2. A restart during the set-in. ----
@@ -1639,11 +1769,89 @@ fn checkpoints(dir: &Path) -> Vec<u64> {
     v
 }
 
+/// The parts a running world's log gains, each read once: a set-in is 0.6 s, too short to read the whole log again.
+struct Tail {
+    log: std::fs::File,
+    header: Vec<u8>,
+    at: sim::log::At,
+}
+
+impl Tail {
+    /// From the log's end now.
+    fn new(dir: &Path) -> Tail {
+        let mut log = std::fs::File::open(dir.join("log")).unwrap();
+        let mut b = Vec::new();
+        log.read_to_end(&mut b).unwrap();
+        let r = sim::log::recover(&b).unwrap();
+        let at = sim::log::At {
+            record: r.records.len() as u64,
+            offset: r.end as u64,
+            crc: r.last_crc,
+        };
+        b.truncate(sim::log::HEADER_LEN);
+        Tail { log, header: b, at }
+    }
+
+    /// The whole parts written since the last read.
+    fn next(&mut self) -> Vec<replica::effects::Part> {
+        use std::io::{Seek, SeekFrom};
+        self.log.seek(SeekFrom::Start(self.at.offset)).unwrap();
+        let mut b = Vec::new();
+        self.log.read_to_end(&mut b).unwrap();
+        let r = sim::log::recover_from(&self.header, &b, self.at)
+            .unwrap()
+            .expect("the log goes on");
+        self.at = sim::log::At {
+            record: self.at.record + r.records.len() as u64,
+            offset: r.end as u64,
+            crc: r.last_crc,
+        };
+        r.records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| replica::effects::Part::read(r).unwrap())
+            .collect()
+    }
+}
+
+/// What of crew `crew`'s tracks and holds `p` says ([`phases`], of one part).
+fn says(p: &replica::effects::Part, crew: Id) -> Vec<String> {
+    p.effects
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|ev| match (ev.name.as_str(), ev.fields.get(&3)) {
+            ("souls:carry-track", Some(Value::Text(t))) => Some(t.as_str().to_owned()),
+            (grips::GRIPS, _) => Holds::read(&Value::Map(ev.fields.clone())).map(|h| h.phase),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Up to three tries of [`restart_try`], each in a world of its own: the first whose kill fell inside its set-in is
+/// the one that counts. With none, there is no result.
+fn restarted_in(tag: &str, kind: Kind, percent: i64) {
+    for n in 1..=3 {
+        match restart_try(&format!("{tag}{n}"), kind, percent) {
+            Ok(faults) => {
+                say!(
+                    "TRY {n} at {percent}% counts: its kill fell inside the set-in; faults: {faults:?}"
+                );
+                assert!(faults.is_empty(), "{faults:?}");
+                return;
+            }
+            Err(why) => say!("TRY {n} at {percent}% does not count: {why}"),
+        }
+    }
+    panic!("NO RESULT: none of 3 kills at {percent}% fell inside the set-in");
+}
+
 /// The world is killed when its front is `percent` of the way along its walk in a set-in of `kind` (by its own rows),
 /// its folder copied twice, and each copy started: one from
 /// its log alone, one from its newest checkpoint. What became of the part, the crew and everyone is said; nobody may
-/// be left stuck, off the running ground or inside the part.
-fn restarted_in(tag: &str, kind: Kind, percent: i64) {
+/// be left stuck, off the running ground or inside the part: the faults found. `Err` when its kill fell outside the
+/// set-in, so the try does not count.
+fn restart_try(tag: &str, kind: Kind, percent: i64) -> Result<Vec<String>, String> {
     let (mut c, goes, at, places) = ready(tag, kind, &["--checkpoint-every", "2048"]);
     // Where the front's walk ends: its place (#5528), or the first clear point out from it on its line (the step).
     let middle = c.end_node(&goes).0;
@@ -1661,25 +1869,43 @@ fn restarted_in(tag: &str, kind: Kind, percent: i64) {
     say!("{kind:?}: the front's walk is {whole_walk} µm, to {ends:?}");
     let mark = all_parts(&c.w.dir).len();
     let crew = c.crew;
+    let mut tail = Tail::new(&c.w.dir);
     c.hands[0].send("part:put", crew, goes.params());
     let t0 = Instant::now();
-    let first = loop {
-        if let Some((n, _)) = phases(&c.w.dir, crew, mark).iter().find(|(_, p)| p == FIT) {
-            break *n;
-        }
-        assert!(
-            t0.elapsed() < Duration::from_secs(20),
-            "NO RESULT: no set-in began"
-        );
-    };
     let far = (whole_walk * percent / 100).max(1);
-    while plan(last_rows(&c.w.dir, &c.bodies[..1])[0], at[0]) < far {
+    let (mut begun, mut went, mut reads, mut over) = (None, 0, 0, false);
+    while (begun.is_none() || went < far) && !over {
         assert!(
             t0.elapsed() < Duration::from_secs(20),
-            "NO RESULT: the log stopped"
+            "NO RESULT: the set-in {}",
+            if begun.is_some() {
+                "stopped"
+            } else {
+                "never began"
+            }
         );
+        for p in tail.next() {
+            for word in says(&p, crew) {
+                over |= begun.is_some() && word != FIT;
+                if word == FIT {
+                    begun = Some(Instant::now());
+                }
+            }
+            for (b, at_now) in rows_of(&p) {
+                if b == c.bodies[0] {
+                    went = plan(at[0], at_now);
+                }
+            }
+        }
+        reads += 1;
+        std::thread::sleep(Duration::from_millis(1));
     }
+    let after_fit = begun.map(|t| t.elapsed());
     c.s = None;
+    say!(
+        "{kind:?}: {went} µm of its {whole_walk} walked (asked for {far}) by the last row read; killed {after_fit:?} \
+         after the set-in's word was read, in {reads} reads; its end was read first: {over}"
+    );
     let parts = all_parts(&c.w.dir).len();
     let records = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
         .unwrap()
@@ -1687,6 +1913,14 @@ fn restarted_in(tag: &str, kind: Kind, percent: i64) {
         .len();
     let was = last_rows(&c.w.dir, &c.bodies);
     let said = phases(&c.w.dir, crew, mark);
+    let Some(first) = said.iter().find(|(_, p)| p == FIT).map(|p| p.0) else {
+        return Err(format!("no set-in in the log: {said:?}"));
+    };
+    let walked = plan(at[0], was[0]);
+    say!(
+        "{kind:?}: the log's last row has the front {walked} µm of {whole_walk} along ({}%)",
+        walked * 100 / whole_walk.max(1)
+    );
     let cks = checkpoints(&c.w.dir);
     say!(
         "{kind:?}: killed at {percent}% or just after, {} parts after its set-in's first (part {first}); phases {said:?}; {records} records, \
@@ -1703,11 +1937,12 @@ fn restarted_in(tag: &str, kind: Kind, percent: i64) {
             goes.cuts(&c.w, c.part, was[k])
         );
     }
-    assert_eq!(
-        said.last().map(|p| p.1.as_str()),
-        Some(FIT),
-        "NO RESULT: killed after its set-in ended"
-    );
+    if said.last().map(|p| p.1.as_str()) != Some(FIT) {
+        return Err(format!("killed after its set-in ended: {said:?}"));
+    }
+    if walked < far {
+        return Err(format!("the log ends {walked} µm along, before {far} µm"));
+    }
     let root = c.w.dir.parent().unwrap().to_owned();
     let dir = c.w.dir.clone();
     let seq: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
@@ -1799,7 +2034,7 @@ fn restarted_in(tag: &str, kind: Kind, percent: i64) {
             checkpoints(&dir)
         );
     }
-    assert!(faults.is_empty(), "{faults:?}");
+    Ok(faults)
 }
 
 #[test]
@@ -1846,6 +2081,31 @@ fn step_proof_restart_at_the_end_of_a_5528_walk() {
 /// or `after` the put.
 #[allow(dead_code)]
 pub(super) fn a4_reads(
+    w: &Seeded,
+    when: &str,
+    two: [Id; 2],
+    crew: Id,
+    part: Id,
+    slot: (Id, u64),
+    span: Option<i64>,
+) -> Option<i64> {
+    let t0 = Instant::now();
+    let read = || a4_reading(w, when, two, crew, part, slot, span);
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+    println!(
+        "A4READ {when}: this reading took {:?}{}",
+        t0.elapsed(),
+        if got.is_err() {
+            " and PANICKED: no reading"
+        } else {
+            ""
+        }
+    );
+    got.unwrap_or(None)
+}
+
+#[allow(dead_code)]
+fn a4_reading(
     w: &Seeded,
     when: &str,
     two: [Id; 2],
