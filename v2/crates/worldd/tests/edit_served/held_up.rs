@@ -1942,3 +1942,270 @@ async fn a4_ground_where_it_stopped() {
         read_ground((&copy, &socket), &what, &points, &mut again);
     }
 }
+
+/// #5632, part 1: the back asleep and its agent silent, both holding the frame, the front awake: what the front can do
+/// alone. **Nothing is sent for the back until each start's last step.** No move by the world counts as getting out.
+impl Crew {
+    /// What the world last said of carrier `n`'s wind-down, and whether its last row in the log lies.
+    fn sleep(&self, n: usize) -> (String, bool) {
+        let b = self.bodies[n];
+        let (mut word, mut lies) = ("nothing said yet".to_owned(), false);
+        for p in all_parts(&self.w) {
+            for e in p.effects.iter().filter(|e| e.envelope.node == b) {
+                for ev in e.events.iter().flatten() {
+                    let name = ev.name.as_str();
+                    if ["souls:awake", "souls:idle", "souls:zombie", "souls:asleep"].contains(&name)
+                    {
+                        word = name.to_owned();
+                    }
+                }
+            }
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (id, _, s) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if id == b {
+                        lies = s == Some(sim::controller::Stance::Lie);
+                    }
+                }
+            }
+        }
+        (word, lies)
+    }
+
+    /// Where things stand: both carriers at rest, each one's sleep by the log, the part's holder and place, and every
+    /// link at each Soul, each body, the crew and the part. Whether the back is asleep by the log.
+    fn state(&self, what: &str) -> bool {
+        self.stop(what);
+        for n in 0..2 {
+            let (word, lies) = self.sleep(n);
+            say!(
+                "  STATE {what}: the {} is {word}; its last row lies: {lies}",
+                WHO[n]
+            );
+        }
+        say!(
+            "  STATE {what}: the part's parent, slot and place: {:?}",
+            where_is(&self.w, self.part)
+        );
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let all = [
+            ("the front's Soul", self.hands[0].soul),
+            ("the back's Soul", self.hands[1].soul),
+            ("the front's body", self.bodies[0]),
+            ("the back's body", self.bodies[1]),
+            ("the crew", self.crew),
+            ("the part", self.part),
+        ];
+        for (name, id) in all {
+            let links: Vec<String> = (t.links_at(id).iter())
+                .map(|e| {
+                    let ends = t.link(e.link).map(|l| l.1.map(show));
+                    format!("{} {ends:?}", t.ty(e).as_str())
+                })
+                .collect();
+            say!(
+                "  STATE {what}: {name} {} (in the tree: {}): links {links:?}",
+                show(id),
+                t.handle(id).is_some()
+            );
+        }
+        if let Some(n) = t.handle(self.crew).and_then(|h| t.node(h)) {
+            let fields: Vec<String> = (n.fields().iter())
+                .map(|(k, v)| format!("{k}: {}", said(v)))
+                .collect();
+            say!(
+                "  STATE {what}: the crew's fields {{{}}}",
+                fields.join(", ")
+            );
+        }
+        self.sleep(1).0 == "souls:asleep"
+    }
+
+    /// One act of carrier `n`, with the back's sleep by the log before and after it, every event about either carrier
+    /// or the crew (who did it, the world included), and both ways. Before it, a back that isn't asleep is no result
+    /// when `silent`.
+    fn step(
+        &mut self,
+        n: usize,
+        silent: bool,
+        (verb, target, p): (&str, Id, BTreeMap<u64, Value>),
+        what: &str,
+    ) -> Got {
+        let asleep = self.state(&format!("before {what}"));
+        assert!(
+            asleep || !silent,
+            "NO RESULT: the back isn't asleep before {what}"
+        );
+        let mark = all_parts(&self.w).len();
+        let got = self.hands[n].act(verb, target, p);
+        say!(
+            "STEP {what}, by the {}: {} {} {}",
+            WHO[n],
+            got.kind,
+            got.reason,
+            got.detail
+        );
+        let after = self.state(&format!("after {what}"));
+        say!("STEP {what}: the back asleep before: {asleep}, after: {after}");
+        self.events(mark, what);
+        self.ways(mark, what);
+        got
+    }
+
+    /// The front's own walk of 5 m (no crew named): east, then, only if that isn't done, north. Where it must end is
+    /// set from where it is before the first. A refusal's named next is followed as it says, once for each next, then
+    /// the walk is asked once more and this stops. Whether the front walked there by its own act.
+    fn walk_away(&mut self) -> bool {
+        let at = at_rest(&self.w, &self.socket, &self.bodies)[0];
+        let (g, crew) = (self.g, self.crew);
+        for (name, to) in [
+            ("5 m east", v3(at.x + 5 * M, 0, at.z)),
+            ("5 m north", v3(at.x, 0, at.z - 5 * M)),
+        ] {
+            self.hands[0].crew = None;
+            let what = format!("the front's walk {name}");
+            let mut got = self.step(0, true, ("eden:walk", g, to_point_at(to)), &what);
+            if got.kind != 1 {
+                let words = got.detail.clone();
+                let leave = words.contains("activity:leave") || words.contains("carry leave");
+                let down = words.contains("carry:set-down") || words.contains("carry set-down");
+                say!(
+                    "  NEXT of {what}: {} {words}; leave: {leave}, set-down: {down}",
+                    got.reason
+                );
+                if down {
+                    self.step(
+                        0,
+                        true,
+                        ("carry:set-down", crew, BTreeMap::new()),
+                        "the next named, set-down",
+                    );
+                }
+                if leave {
+                    self.step(
+                        0,
+                        true,
+                        ("activity:leave", crew, BTreeMap::new()),
+                        "the next named, leave",
+                    );
+                }
+                if leave || down {
+                    self.hands[0].crew = None;
+                    let again = format!("{what}, after the next");
+                    got = self.step(0, true, ("eden:walk", g, to_point_at(to)), &again);
+                }
+            }
+            let there = at_rest(&self.w, &self.socket, &self.bodies)[0];
+            say!(
+                "WALK AWAY {name}: {} {} {}; it ended {} mm from {to:?} and {} mm from where it began",
+                got.kind,
+                got.reason,
+                got.detail,
+                apart_mm(there, to),
+                apart_mm(there, at)
+            );
+            if got.kind == 1 && apart_mm(there, to) <= 100 {
+                return true;
+            }
+            if got.kind != 1 {
+                return false;
+            }
+        }
+        false
+    }
+}
+
+/// #5632, part 1's state, then the front's `verb` (a set-down or a leave), each refusal's next followed as it says,
+/// once, then the front's walk away. Last, the back's agent acts for the first time: a walk 1 m west, told apart.
+fn alone(tag: &str, verb: &str) {
+    let (mut c, got, _, _) = sleeper_held(tag, 1_500_000, true);
+    assert!(
+        c.state("held up"),
+        "NO RESULT: the back isn't asleep when the crew is held up"
+    );
+    let next = got.detail.split_once("next: carry to ").expect("a next").1;
+    let to = (next.split(" or ").next().unwrap())
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .trim_end_matches(',')
+        .to_owned();
+    let step = c.carry_to(0, &to);
+    say!(
+        "THE FRONT'S NAMED NEXT ({to}): {} {} {}",
+        step.kind,
+        step.reason,
+        step.detail
+    );
+    assert_ne!(step.kind, 1, "NO RESULT: the front's named next was done");
+    let crew = c.crew;
+    let act = c.step(0, true, (verb, crew, BTreeMap::new()), verb);
+    if act.kind != 1 {
+        let words = act.detail.clone();
+        let leave = words.contains("activity:leave") || words.contains("carry leave");
+        let down = words.contains("carry:set-down") || words.contains("carry set-down");
+        say!(
+            "  NEXT of {verb}: {} {words}; leave: {leave}, set-down: {down}",
+            act.reason
+        );
+        for (yes, next) in [(down, "carry:set-down"), (leave, "activity:leave")] {
+            if yes && next != verb {
+                c.step(
+                    0,
+                    true,
+                    (next, crew, BTreeMap::new()),
+                    &format!("the next named, {next}"),
+                );
+            }
+        }
+    }
+    let walked = c.walk_away();
+    let asleep = c.state("after the front's walk away");
+    say!(
+        "VERDICT {verb}: the front by itself: {}; {verb} was answered {} {}; the part is in {:?}; the back still asleep: {asleep}",
+        if walked {
+            "WALKED AWAY"
+        } else {
+            "DIDN'T WALK AWAY"
+        },
+        act.kind,
+        act.reason,
+        where_is(&c.w, c.part).0.map(show)
+    );
+    // From here its agent isn't silent: a separate result.
+    let g = c.g;
+    let from = at_rest(&c.w, &c.socket, &c.bodies)[1];
+    let west = v3(from.x - M, 0, from.z);
+    c.hands[1].crew = None;
+    let got = c.step(
+        1,
+        false,
+        ("eden:walk", g, to_point_at(west)),
+        "the back's first act, a walk 1 m west",
+    );
+    let there = at_rest(&c.w, &c.socket, &c.bodies)[1];
+    say!(
+        "VERDICT {verb}, the back once its agent acts: {} {} {}; it ended {} mm from {west:?}, {} mm from where it was",
+        got.kind,
+        got.reason,
+        got.detail,
+        apart_mm(there, west),
+        apart_mm(there, from)
+    );
+    assert!(
+        walked,
+        "NOT FREE: with the back asleep and silent, the front didn't walk away after {verb}"
+    );
+}
+
+#[test]
+#[ignore = "#5632: a diagnosis, run by name"]
+fn p1_start_a_the_front_sets_it_down() {
+    alone("hza", "carry:set-down");
+}
+
+#[test]
+#[ignore = "#5632: a diagnosis, run by name"]
+fn p1_start_b_the_front_leaves() {
+    alone("hzb", "activity:leave");
+}
