@@ -154,15 +154,27 @@ const ANCHOR: [i64; 2] = [40 * M, -46 * M];
 const CONTROLS: [Place; 2] = [
     (
         "control in the square it was in",
-        Vec3::new(52 * M, 0, -40 * M),
+        Vec3 {
+            x: 52 * M,
+            y: 0,
+            z: -40 * M,
+        },
     ),
     (
         "control in the square it goes to",
-        Vec3::new(52 * M, 0, -31 * M),
+        Vec3 {
+            x: 52 * M,
+            y: 0,
+            z: -31 * M,
+        },
     ),
 ];
 /// Where Soul 3 waits, off every line.
-const WAITS: Vec3 = Vec3::new(52 * M, 0, -45 * M);
+const WAITS: Vec3 = Vec3 {
+    x: 52 * M,
+    y: 0,
+    z: -45 * M,
+};
 
 /// The log's last rows of a walk come after its answer (run: up to two rows later, in the crate's test), so a place is
 /// read from it only this long after.
@@ -696,7 +708,7 @@ fn at_each_change(case: &Case, end: End) {
         return;
     }
     if end == End::Same {
-        let walk = (&w, &socket, crew, case);
+        let walk = (&w, socket.as_path(), crew, case);
         same_crew(walk, &mut hands, &mut shadow, &mut soul, part, home);
         return;
     }
