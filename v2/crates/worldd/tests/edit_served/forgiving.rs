@@ -2309,3 +2309,6 @@ fn forgiving_6_a_floor_held_up_by_the_part_passed_stays_as_it_is() {
     assert_eq!(on.1[0].1, off.1[0].1, "NO RESULT: two different starts");
     assert_eq!(off.1[0], off.1[1], "the Soul is where it was, with the switch off");
 }
+
+#[path = "forgiving_bay.rs"]
+mod forgiving_bay;
