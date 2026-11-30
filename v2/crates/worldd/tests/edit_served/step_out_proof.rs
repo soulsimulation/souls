@@ -631,12 +631,15 @@ impl Crew {
         (v3(goes.at.x - o.x, 0, goes.at.z - o.z), q)
     }
 
-    /// The front's and the back's places where the part goes.
+    /// The front's and the back's places where the part goes; no result when the part is held tilted ([`two_places`]).
     fn places(&self, goes: &Goes) -> [Vec3; 2] {
         let (p, q) = self.end_node(goes);
-        [self.span / 2, -(self.span / 2)].map(|d| {
-            let o = q.rotate(Vec3::new(d, 0, 0)).unwrap();
-            v3(p.x + o.x, 0, p.z + o.z)
+        two_places(p, q, self.span).unwrap_or_else(|| {
+            panic!(
+                "NO RESULT: the places of the two, {} µm apart at the take, are not that far apart on the plan: the \
+                 part is held tilted ({q:?})",
+                self.span
+            )
         })
     }
 
@@ -650,6 +653,62 @@ impl Crew {
             .map(|h| (h.body, h.middle()))
             .collect()
     }
+}
+
+/// How far off its length a place's offset may come out on the plan, µm: past it, the part is held tilted.
+const TILT: i64 = 5;
+
+/// A place's offset (x, z) from the crew's node, turned by `q`, on the plan: none when it is not as long there as it
+/// was, as with a part held tilted, whose offset has gone partly into its height.
+fn flat(q: Quat, (x, z): (i64, i64)) -> Option<Vec3> {
+    let o = q.rotate(Vec3::new(x, 0, z)).ok()?;
+    let long = |x: i64, z: i64| plan(v3(x, 0, z), v3(0, 0, 0));
+    ((long(o.x, o.z) - long(x, z)).abs() <= TILT).then(|| v3(o.x, 0, o.z))
+}
+
+/// The front's and the back's places by the crew's node at `p`, turned `q`, `span` apart at their take: none when they
+/// are not that far apart on the plan. A part tilted about the line between the two is not seen here, and moves neither
+/// place; a side carrier's own offset is asked the same ([`flat`]).
+fn two_places(p: Vec3, q: Quat, span: i64) -> Option<[Vec3; 2]> {
+    let (a, b) = (flat(q, (span / 2, 0))?, flat(q, (-(span / 2), 0))?);
+    let two = [a, b].map(|o| v3(p.x + o.x, 0, p.z + o.z));
+    ((plan(two[0], two[1]) - span).abs() <= TILT).then_some(two)
+}
+
+/// The place helper's known answer: a part turned on the ground has its places the span apart; one held lying, or a
+/// degree off upright, has no result.
+#[test]
+fn step_known_tilted_part_has_no_places() {
+    let node = v3(59_000_000, 0, -26_000_000);
+    let span = 1_870_000;
+    for yaw in [0, 30_000, 90_000, 271_000] {
+        let q = Quat::from_yaw_mdeg(yaw).unwrap();
+        let two = two_places(node, q, span).expect("upright");
+        assert!(
+            (plan(two[0], two[1]) - span).abs() <= TILT,
+            "{yaw}: {two:?}"
+        );
+        assert!(flat(q, (400_000, 345_000)).is_some(), "upright: {yaw}");
+    }
+    for mdeg in [1_000, 10_000, 90_000] {
+        // The same turn about z (its front goes up or down) and about x (the line between the two).
+        let [w, _, turn, _] = Quat::from_yaw_mdeg(mdeg).unwrap().parts();
+        let about_z = Quat::new(w, 0, 0, turn).unwrap();
+        assert_eq!(two_places(node, about_z, span), None, "{mdeg} about z");
+        let about_x = Quat::new(w, turn, 0, 0).unwrap();
+        assert!(
+            two_places(node, about_x, span).is_some(),
+            "{mdeg} about their line moves neither place"
+        );
+        assert_eq!(
+            flat(about_x, (400_000, 345_000)),
+            None,
+            "{mdeg} about x: a side's"
+        );
+    }
+    say!(
+        "KNOWN TILT: upright has places; tilted has none, and a side's offset has none about either line"
+    );
 }
 
 /// A carry crew the first of `hands` offers the others, who each accept (`bodies`: each Soul's).
@@ -770,30 +829,119 @@ fn off_posts(w: &Seeded, part: Id, posts: &[(i64, i64, i64)], p: Vec3) -> Option
         .min()
 }
 
-/// Each event of the world's own that moved one of `bodies`, or was a restart's word of one, from part `from` of
-/// `dir`'s log on, all its fields: the ladder's rungs and `souls:restarted`.
+/// What the world's own entries say of `bodies`: the moves (each event whose moved body is one of them, with the entry's
+/// node, time and every field), and what is recorded but is no move (make-way and a shoulder turn, whoever they name).
+/// A step aside's moved body is its field 3, not its field 1 (the walker it made way for), and its entry is on that
+/// body: one that is not is refused, whoever it names (`worldd::unstick::entry`). The others' moved body is field 1.
+fn world_moves<'a>(
+    effects: impl Iterator<Item = &'a replica::effects::Effect>,
+    bodies: &[Id],
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let (mut moves, mut noted) = (Vec::new(), Vec::new());
+    for e in effects {
+        for ev in e.events.iter().flatten() {
+            let id = |k: u64| {
+                let v = ev.fields.get(&k);
+                v.and_then(|v| replica::effects::read_id(v).ok())
+            };
+            let said = format!(
+                "{} on {} at {} µs: {:?}",
+                ev.name.as_str(),
+                show(e.envelope.node),
+                e.envelope.at,
+                ev.fields
+            );
+            let moved = match ev.name.as_str() {
+                "souls:step-aside" => {
+                    let moved = id(3);
+                    if moved != Some(e.envelope.node) {
+                        return Err(format!(
+                            "a step aside whose field 3 is not its node: {said}"
+                        ));
+                    }
+                    moved
+                }
+                "souls:walk-out" | "souls:walked-out" | worldd::unstick::RESTARTED => id(1),
+                "souls:make-way" | "souls:shoulder-turn" => {
+                    noted.push(said);
+                    continue;
+                }
+                _ => continue,
+            };
+            let moved = moved.ok_or_else(|| format!("a move that names no body: {said}"))?;
+            if bodies.contains(&moved) {
+                moves.push(format!("{} moved: {said}", show(moved)));
+            }
+        }
+    }
+    Ok((moves, noted))
+}
+
+/// Each move by the world ([`world_moves`]) of one of `bodies` from part `from` of `dir`'s log on. What is recorded and
+/// is no move is said.
 fn moved_by_world(dir: &Path, from: usize, bodies: &[Id]) -> Vec<String> {
-    let names = [
-        "souls:walk-out",
-        "souls:walked-out",
-        "souls:step-aside",
-        "souls:make-way",
-        "souls:shoulder-turn",
-        worldd::unstick::RESTARTED,
-    ];
     let parts = all_parts(dir);
-    parts[from.min(parts.len())..]
+    let effects = parts[from.min(parts.len())..]
         .iter()
-        .flat_map(|p| p.effects.iter())
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| names.contains(&ev.name.as_str()))
-        .filter(|ev| {
-            bodies
-                .iter()
-                .any(|b| ev.fields.get(&1) == Some(&b.to_value()))
+        .flat_map(|p| p.effects.iter());
+    let (moves, noted) = world_moves(effects, bodies).unwrap_or_else(|e| panic!("NO RESULT: {e}"));
+    if !noted.is_empty() {
+        say!("recorded, not moves: {noted:?}");
+    }
+    moves
+}
+
+/// The reader's known answer, on entries the engine's own functions make, and one made wrong by hand.
+#[test]
+fn step_known_reader_of_the_worlds_moves() {
+    use sim::unstick::{Record, Rung};
+    let [walker, body, ground] = [0x11, 0x12, 0x13].map(|n| creator(n).0);
+    let (a, b) = (v3(1, 0, 2), v3(3, 0, 4));
+    let rung = |who: Id, rung: Rung| {
+        worldd::unstick::entry(&Record {
+            at: 7,
+            who,
+            order: who,
+            rung,
         })
-        .map(|ev| format!("{} {:?}", ev.name.as_str(), ev.fields))
-        .collect()
+    };
+    let read = |e: &replica::effects::Effect, of: Id| {
+        world_moves([e].into_iter(), &[of]).map(|(m, n)| (m.len(), n.len()))
+    };
+    let aside = worldd::unstick::stepped_aside(7, walker, body, ground, a, b);
+    // The body moved, whose walker is not in the list; and the walker, who did not move.
+    assert_eq!(read(&aside, body), Ok((1, 0)), "its moved body is field 3");
+    assert_eq!(read(&aside, walker), Ok((0, 0)), "its walker did not move");
+    let mut wrong = aside.clone();
+    wrong.envelope.node = walker;
+    for of in [walker, body, ground] {
+        assert!(read(&wrong, of).is_err(), "its node is not its field 3");
+    }
+    let mut wrong = aside.clone();
+    wrong.events.as_mut().unwrap()[0].fields.remove(&3);
+    assert!(read(&wrong, body).is_err(), "it names no moved body");
+    for (e, noted) in [
+        (rung(walker, Rung::MakeWay { to: body }), 1),
+        (rung(walker, Rung::Shoulder), 1),
+        (rung(walker, Rung::Reroute), 0),
+    ] {
+        assert_eq!(read(&e, walker), Ok((0, noted)), "no move: {e:?}");
+        assert_eq!(read(&e, body), Ok((0, noted)), "no move: {e:?}");
+    }
+    let out = Rung::WalkOut {
+        node: ground,
+        from: a,
+        to: b,
+    };
+    for e in [
+        rung(body, out),
+        rung(body, Rung::WalkedOut { at: b }),
+        worldd::unstick::restarted(7, body, "resume-placed", ground, a, b),
+    ] {
+        assert_eq!(read(&e, body), Ok((1, 0)), "a move of field 1: {e:?}");
+        assert_eq!(read(&e, walker), Ok((0, 0)), "of nobody else: {e:?}");
+    }
+    say!("KNOWN READER: every made-up entry was read as it should be");
 }
 
 /// A set-in's own words (`souls:carry-track`): its track begins; its part is seated.
@@ -1308,7 +1456,7 @@ fn step_proof_a_side_carrier() {
     let (goes, at, places) = at_the_point(&mut c, 1_003_000);
     // A side's place is where it stood at the take, by the crew's node.
     let (p, q) = c.end_node(&goes);
-    let o = q.rotate(Vec3::new(side.0, 0, side.1)).unwrap();
+    let o = flat(q, side).expect("NO RESULT: the part is held tilted");
     let its = v3(p.x + o.x, 0, p.z + o.z);
     let (step, _) = needs(&c, &goes, &at, &places);
     assert!(!step, "SETUP: the front and the back need no step");
@@ -1912,6 +2060,8 @@ fn matched_known(tag: &str, kind: Kind) {
     let after = c.rest();
     let said = phases(&c.w.dir, crew, mark);
     no_next(&mut c, &goes, &got);
+    let moved = moved_by_world(&c.w.dir, mark, &c.bodies);
+    say!("KNOWN MATCH {product} {kind:?}: the world's own moves {moved:?}");
     let ends = said.iter().find(|(_, p)| p == FITTED).map(|p| p.0);
     let row = ends.and_then(|e| {
         let rows = film(&c.w.dir, mark, &c.bodies[..1]);
@@ -1926,6 +2076,7 @@ fn matched_known(tag: &str, kind: Kind) {
         after[2]
     );
     assert_eq!(got.kind, 1, "NO RESULT: the known put: {got:?}");
+    assert!(moved.is_empty(), "STOP: the world moved someone: {moved:?}");
     assert!(
         agree(by(before[0], &goes), MATCH_FEET)
             && agree(rest, MATCH_END)
@@ -1975,6 +2126,11 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
                 .find(|(m, p)| Some(*m) > first && (p == FITTED || p == grips::RETURN))
                 .map(|p| p.0);
             say!("PHASES {id}: {said:?}");
+            let moved = moved_by_world(&c.w.dir, mark, &c.bodies);
+            say!("MOVED {id}: {moved:?}");
+            if !moved.is_empty() {
+                missing.push(format!("{id}: the world moved someone: {moved:?}"));
+            }
             let rest_of = |a: usize, b: usize| plan(after[a], after[b]);
             say!(
                 "REST {id}: front {:?} back {:?} third {:?} (by the put point); third-front {} third-back {} \
@@ -2064,7 +2220,10 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
             let ended = front_at_end.map(|p| by(p, &goes));
             let same = ended.is_some_and(|e| agree(e, MATCH_END));
             say!(
-                "END {id}: the front ended its set-in at {ended:?} (wanted {MATCH_END:?}); agrees to 1 µm: {same}"
+                "END {id}: the front ended its set-in at {ended:?} (wanted {MATCH_END:?}); agrees to 1 µm: {same}; no move by \
+                 the world: {}; counts: {}",
+                moved.is_empty(),
+                same && moved.is_empty()
             );
             if !same {
                 missing.push(format!(
@@ -2115,9 +2274,12 @@ fn step_known_printed_place() {
     let before = c.rest();
     assert_eq!(&before[..2], &at[..2], "SETUP: the carriers have not moved");
     let places = c.places(&goes);
+    let mark = all_parts(&c.w.dir).len();
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
     let after = c.rest();
+    let moved = moved_by_world(&c.w.dir, mark, &c.bodies);
+    assert!(moved.is_empty(), "STOP: the world moved someone: {moved:?}");
     say!(
         "PRINTED on main: {got:?}; the front {} is at {:?}, its place worked out here {:?}",
         show(c.bodies[0]),
@@ -2154,7 +2316,9 @@ fn recorded(tag: &str, kind: Kind) {
     no_next(&mut c, &goes, &got);
     let first = said.iter().find(|(_, p)| p == FIT).map(|p| p.0);
     let over = said.iter().find(|(_, p)| p == FITTED).map(|p| p.0);
-    say!("RECORD {product} {kind:?}: {got:?}; phases {said:?}");
+    let moved = moved_by_world(&c.w.dir, mark, &c.bodies);
+    say!("RECORD {product} {kind:?}: {got:?}; phases {said:?}; the world's own moves {moved:?}");
+    assert!(moved.is_empty(), "STOP: the world moved someone: {moved:?}");
     let (Some(first), Some(over)) = (first, over) else {
         panic!("NO RESULT: no set-in that began and was seated: {said:?}");
     };
@@ -2730,7 +2894,8 @@ fn a4_reading(
         let q = x.rot.then(seat).ok()?.then(conj(held.orientation)).ok()?;
         let o = q.rotate(held.position).ok()?;
         let of = |d: i64| {
-            let p = q.rotate(Vec3::new(d, 0, 0)).ok()?;
+            // None of a part held tilted: no reading.
+            let p = flat(q, (d, 0))?;
             Some(v3(goes.at.x - o.x + p.x, 0, goes.at.z - o.z + p.z))
         };
         Some([of(span / 2)?, of(-(span / 2))?])
