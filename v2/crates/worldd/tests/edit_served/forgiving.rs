@@ -45,6 +45,8 @@ pub struct Seat {
     pub bounds: [i64; 3],
     pub at: (i64, i64),
     pub up: i64,
+    /// How it is turned in its slot.
+    pub turn: Quat,
 }
 
 pub fn rail(x: i64, up: i64) -> Seat {
@@ -53,6 +55,7 @@ pub fn rail(x: i64, up: i64) -> Seat {
         bounds: [60, 60, 2400],
         at: (x, Z),
         up,
+        turn: Quat::IDENTITY,
     }
 }
 
@@ -62,6 +65,7 @@ pub fn beam(x: i64, up: i64) -> Seat {
         bounds: [51, 102, 2743],
         at: (x, Z),
         up,
+        turn: Quat::IDENTITY,
     }
 }
 
@@ -124,7 +128,7 @@ pub fn thing(
     parent: Id,
     slot: Option<u64>,
     (x, z): (i64, i64),
-    yaw: i64,
+    turn: Quat,
 ) -> Op {
     let kind = rules
         .kinds
@@ -138,7 +142,7 @@ pub fn thing(
         at: Spot {
             slot,
             position: Vec3::new(x, 0, z),
-            orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
+            orientation: turn,
             support: match slot {
                 Some(_) => Support::Slot,
                 None => Support::Surface {
@@ -198,7 +202,7 @@ impl Start<'_> {
         let mut seated = Vec::new();
         for (n, seat) in self.seats.iter().enumerate() {
             let kind = format!("yard:holder{n}");
-            let holds = batch(vec![thing(1, &rules, &kind, g, None, seat.at, 0)])[&1];
+            let holds = batch(vec![thing(1, &rules, &kind, g, None, seat.at, Quat::IDENTITY)])[&1];
             let slot = {
                 let (copy, _) = served_copy(&w);
                 let t = copy.tree();
@@ -211,7 +215,7 @@ impl Start<'_> {
                 holds,
                 Some(slot),
                 (0, 0),
-                0,
+                seat.turn,
             )])[&1];
             let (q, h) = part_box(&w, part, seat.bounds);
             println!(
@@ -223,7 +227,7 @@ impl Start<'_> {
             seated.push((part, holds, q, h));
         }
         (self.more)(&mut batch, &w, &rules);
-        let yaw = if self.east { 90_000 } else { 0 };
+        let turn = Quat::from_yaw_mdeg(if self.east { 90_000 } else { 0 }).unwrap();
         let load = batch(vec![thing(
             1,
             &rules,
@@ -231,7 +235,7 @@ impl Start<'_> {
             g,
             None,
             self.load,
-            yaw,
+            turn,
         )])[&1];
         let (x, z) = self.load;
         let (front, back) = match self.east {
@@ -667,9 +671,11 @@ fn forgiving_0_the_reader_reads_what_the_engine_writes() {
         orientation: Quat::IDENTITY,
         support: Support::None,
     };
+    use replica::ids::{Hash, Purpose};
+    let header = Hash::of(Purpose::Fixture, b"a header").to_bytes().to_vec();
     let part = |effects: Vec<Value>, rows: Vec<Value>, tick: Option<u64>| {
         let mut m = BTreeMap::from([
-            (1, Value::Bytes(vec![0; 32])),
+            (1, Value::Bytes(header.clone())),
             (2, Value::Array(effects)),
             (answers::BODIES, Value::Array(rows)),
         ]);
@@ -799,4 +805,285 @@ fn forgiving_1_a_rack_beam_in_a_holder_on() {
 #[test]
 fn forgiving_1_a_rack_beam_in_a_holder_off() {
     refused_twice("1bb", false, beam(X, 700));
+}
+
+/// A part's own entry: its kind, its bounds (mm) with a grip 1 m either way along z, and what else its geometry says.
+fn part_entry(kind: &str, [w, h, d]: [i64; 3], more: &str) -> String {
+    format!(
+        r#"{{"format": "souls-entry/1", "kind": "{kind}", "owner": "thing",
+  "state": {{"hold_crew": {{"n": 28, "type": "int", "unit": "count", "default": 2, "audience": {{"rule": "everyone"}}}}}},
+  "points": {{"grip_l": {{"role": "grip", "at_mm": [0, {g}, -1000]}}, "grip_r": {{"role": "grip", "at_mm": [0, {g}, 1000]}}}},
+  "geometry": {{"bounds_mm": [{w}, {h}, {d}]{more}}},
+  "motion": {{"how": "two_hands"}}, "loose": {{"ever": true}}, "text": {{"card": "card"}}, "card": {{"text": "card"}}}}"#,
+        g = h / 2
+    )
+}
+
+/// A crew refused once for its first seated part, as today.
+fn refused_once(start: &Start<'_>) -> Crew {
+    let mut c = start.crew();
+    let first = c.go(beyond());
+    assert!(c.held_for(&first, 0), "SETUP: held up for it first: {:?}", first.got);
+    c
+}
+
+/// `went` was refused as today for seated part 0, nobody went into it, nothing was let through, the load is held.
+fn refused_as_today(c: &Crew, went: &Went, what: &str) {
+    let r = read(&c.w);
+    assert!(c.held_for(went, 0), "{what}: refused as today: {:?}", went.got);
+    assert_eq!(r.named("souls:pass", 0).len(), 0, "{what}: nothing let through");
+    assert_eq!(c.rows_in(&r, 0, (0, r.records)), 0, "{what}: nobody in it");
+    c.still_held(&r, 0);
+    c.no_world_move();
+}
+
+/// The last resort: an agent whose crew was refused walks it round, each leg clear of the part, and nobody goes
+/// through anything.
+#[test]
+fn forgiving_2_a_clear_way_round_is_walked_and_nothing_is_passed() {
+    let mut c = refused_once(&Start::new("2a", true, vec![rail(X, 700)]));
+    let north = Z + 4_500_000;
+    for to in [
+        v3(52_000_000, 0, Z),
+        v3(52_000_000, 0, north),
+        v3(58_600_000, 0, north),
+        beyond(),
+    ] {
+        let went = c.go(to);
+        assert_eq!(went.got.kind, 1, "a leg round, to {to:?}: {:?}", went.got);
+        let off = apart_mm(went.at[0], to);
+        assert!(off <= 100, "its front ends at {:?}, {off} mm off {to:?}", went.at[0]);
+    }
+    let r = read(&c.w);
+    assert_eq!(r.named("souls:pass", 0).len(), 0, "nothing let through");
+    assert_eq!(c.rows_in(&r, 0, (0, r.records)), 0, "nobody in the part");
+    c.still_held(&r, 0);
+    c.no_world_move();
+}
+
+/// Two parts across the way: let through the one it was refused for, and refused, as today, for the second.
+#[test]
+fn forgiving_2_a_second_part_on_the_way_is_still_refused() {
+    let mut c = refused_once(&Start::new(
+        "2b",
+        true,
+        vec![rail(X, 700), rail(X + 1_500_000, 700)],
+    ));
+    let second = c.go(beyond());
+    let r = read(&c.w);
+    let ticks = c.one_pass(&r, 0, second.span, "souls:crew-held-up");
+    println!("slow: {:?}", c.slow(&r, ticks));
+    assert!(c.held_for(&second, 1), "refused for the second: {:?}", second.got);
+    assert!(c.rows_in(&r, 0, second.span) > 0, "through the first");
+    assert_eq!(c.rows_in(&r, 1, (0, r.records)), 0, "nobody in the second");
+    c.still_held(&r, 0);
+    c.load_is_clear(&r, second.span);
+    c.no_world_move();
+}
+
+/// Let through as it walks up to the part at a walk's pace: every carrier is at the cap from its very next step,
+/// before anyone is in the part. (The cap starting a tick late fails this.)
+#[test]
+fn forgiving_2_the_cap_starts_before_anyone_moves_again() {
+    let mut c = refused_once(&Start::new("2c", true, vec![rail(X, 700)]));
+    let back = c.go(v3(51_500_000, 0, Z));
+    assert_eq!(back.got.kind, 1, "SETUP: back from it: {:?}", back.got);
+    let second = c.go(beyond());
+    let r = read(&c.w);
+    assert_eq!(second.got.kind, 1, "let through it: {:?}", second.got);
+    let ticks = c.one_pass(&r, 0, second.span, "done");
+    let before = r.path(&[c.f], (second.span.0, ticks[0].0 + 1));
+    let fast = before
+        .windows(2)
+        .map(|w| plan_um(w[0].1[0], w[1].1[0]))
+        .max()
+        .unwrap_or(0);
+    assert!(fast > 60_000, "SETUP: at a walk's pace before it: {fast} µm a tick");
+    let met = c.rows_in(&r, 0, (second.span.0, ticks[0].0 + 1));
+    assert_eq!(met, 0, "nobody in it as it is let through");
+    println!("{fast} µm a tick before; then {:?}", c.slow(&r, ticks));
+    c.still_held(&r, 0);
+    c.load_is_clear(&r, second.span);
+    c.no_world_move();
+}
+
+fn plan_um(a: Vec3, b: Vec3) -> i64 {
+    (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
+}
+
+/// A walk its Soul's client sends by reflex, not its agent, is refused as today.
+#[test]
+fn forgiving_2_a_reflex_walk_is_refused_as_today() {
+    let mut c = refused_once(&Start::new("2d", true, vec![rail(X, 700)]));
+    let mut p = c.onward(beyond());
+    p.insert(4, c.crew.to_value());
+    let from = read(&c.w).records;
+    let h = &mut c.hands[0];
+    h.sequence += 1;
+    let i = Intent {
+        actor: Actor::Soul(h.soul),
+        verb: Name::new("eden:walk").unwrap(),
+        target: Some(Target::Node(c.g)),
+        parameters: p,
+        sequence: h.sequence,
+        basis: basis(h.lineage, 0),
+        expiry: answers::now() + 120_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: true,
+    };
+    let bytes = encode(&i.to_value()).unwrap();
+    let len = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+    h.s.write_all(&len).unwrap();
+    h.s.write_all(&bytes).unwrap();
+    let got = socket_end(&mut h.s);
+    let at = c.at_rest();
+    let span = (from, read(&c.w).records);
+    println!("reflex: {got:?}");
+    refused_as_today(&c, &Went { got, span, at }, "a reflex walk");
+}
+
+/// A walk to a thing, with no point on the carry's ground, is refused as today: where it ends is not known.
+#[test]
+fn forgiving_2_a_walk_with_no_goal_on_the_ground_is_refused_as_today() {
+    let mut c = refused_once(&Start::new("2e", true, vec![rail(X, 700)]));
+    let to = {
+        let (copy, _) = served_copy(&c.w);
+        let t = copy.tree();
+        let g = t.handle(c.g).unwrap();
+        let mut under = t.children(g).unwrap().iter().filter_map(|h| t.node(*h));
+        let bay = under.find(|n| n.kind().as_str().starts_with("mars:rack_bay@"));
+        bay.expect("SETUP: the site's bay").id()
+    };
+    let went = c.sent(to, BTreeMap::new());
+    refused_as_today(&c, &went, "a walk with no goal on the ground");
+}
+
+/// What the world itself does to a crew that could be let through, and a Soul beside it, lets nobody through: a third
+/// Soul walks at the front where it stands, held by it. Prints which of the world's own moves came up: one that did
+/// not is not tested by this.
+#[test]
+fn forgiving_2_the_worlds_own_moves_are_never_let_through() {
+    let mut start = Start::new("2f", true, vec![rail(X, 700)]);
+    start.souls = 3;
+    let mut c = refused_once(&start);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let [f, _] = c.at_rest();
+    let (from, g) = (read(&c.w).records, c.g);
+    for to in [
+        v3(f.x, 0, f.z - 1_500_000),
+        v3(f.x, 0, f.z + 1_500_000),
+        v3(f.x, 0, f.z),
+        v3(f.x, 0, f.z - 1_500_000),
+    ] {
+        c.hands[2].walk_to(g, to);
+        println!("the third to {to:?}: {:?}", socket_end(&mut c.hands[2].s));
+    }
+    rest(&c.w, &[c.f, c.b, third]);
+    let r = read(&c.w);
+    let said: Vec<String> = said_of_all(&c.w, &entries_now(&c.w))
+        .iter()
+        .map(super::step_out::Said::text)
+        .collect();
+    println!("COVERED by the world's own words since the start: {said:?}");
+    assert_eq!(r.named("souls:pass", 0).len(), 0, "nothing let through");
+    assert_eq!(c.rows_in(&r, 0, (from, r.records)), 0, "no carrier in it");
+    c.still_held(&r, 0);
+}
+
+/// (a): a walk whose end leaves a carrier's place within a body's radius of the part is refused as today.
+#[test]
+fn forgiving_3_a_an_end_place_beside_the_part_is_refused() {
+    let mut c = refused_once(&Start::new("3a", true, vec![rail(X, 700)]));
+    // The back's place, a span behind the front's goal, 0.2 m past the part's middle.
+    let [f, b] = c.at_rest();
+    let to = v3(X + 200_000 + plan_um(f, b), 0, Z);
+    let went = c.go(to);
+    refused_as_today(&c, &went, "an end place beside it");
+}
+
+/// (b): a part with a floor of its own is refused as today, though it is as low as one that is not.
+#[test]
+fn forgiving_3_b_a_part_with_its_own_floor_is_refused() {
+    let plank = Seat {
+        kind: "yard:plank",
+        bounds: [200, 60, 2400],
+        at: (X, Z),
+        up: 700,
+        turn: Quat::IDENTITY,
+    };
+    let mut start = Start::new("3b", true, vec![plank]);
+    let floor = r#", "floors": [{"top_mm": 60, "size_mm": [200, 2400]}]"#;
+    start.entries = vec![("yard_plank.json", part_entry("yard:plank", plank.bounds, floor))];
+    let mut c = refused_once(&start);
+    let went = c.go(beyond());
+    refused_as_today(&c, &went, "a part with its own floor");
+}
+
+/// (c): a part the load's straight way would meet is refused as today.
+#[test]
+fn forgiving_3_c_a_part_the_load_would_meet_is_refused() {
+    let mut c = refused_once(&Start::new("3c", true, vec![rail(X, 1_020)]));
+    let went = c.go(beyond());
+    refused_as_today(&c, &went, "the load would meet it");
+}
+
+/// A part of kind `kind` and `bounds`, whose geometry says `more`, turned `turn` in its slot, is refused as today.
+fn height_refused(tag: &str, kind: &'static str, bounds: [i64; 3], more: &str, turn: Quat) {
+    let seat = Seat {
+        kind,
+        bounds,
+        at: (X, Z),
+        up: 600,
+        turn,
+    };
+    let mut start = Start::new(tag, true, vec![seat]);
+    start.entries = vec![("yard_other.json", part_entry(kind, bounds, more))];
+    let mut c = refused_once(&start);
+    let went = c.go(beyond());
+    refused_as_today(&c, &went, tag);
+}
+
+const NO_BOXES: &str = r#", "solids_mm": []"#;
+
+/// A part 300 mm high with no walk boxes, as its entry's own list of them is empty.
+#[test]
+fn forgiving_3_h_a_taller_part_with_no_walk_boxes_is_refused() {
+    height_refused("3ha", "yard:tall", [60, 300, 2400], NO_BOXES, Quat::IDENTITY);
+}
+
+/// A part as low as a rail, but with no walk boxes as its entry says, not for its height. (Dropping (ii) fails this.)
+#[test]
+fn forgiving_3_h_a_low_part_whose_entry_opts_out_is_refused() {
+    height_refused("3hb", "yard:low", [60, 60, 2400], NO_BOXES, Quat::IDENTITY);
+}
+
+/// A part 60 mm high where it lies, seated on its edge: 300 mm high as it is seated. (Dropping (i) fails this.)
+#[test]
+fn forgiving_3_h_a_low_part_seated_on_its_edge_is_refused() {
+    const HALF: i64 = 759_250_125;
+    let on_edge = Quat::new(HALF, 0, 0, HALF).unwrap();
+    height_refused("3hc", "yard:slat", [300, 60, 2400], "", on_edge);
+}
+
+/// The real low parts are let through: a deck's beam, a 2x4 and a shade's rail (the rack's beam is step 1's).
+#[test]
+fn forgiving_3_h_the_real_low_parts_are_let_through() {
+    let across = Quat::from_yaw_mdeg(90_000).unwrap();
+    for (tag, kind, bounds, turn) in [
+        ("3hd", "mars:deck_beam", [51, 102, 2743], Quat::IDENTITY),
+        ("3he", "mars:two_by_four", [1829, 89, 38], across),
+        ("3hf", "mars:timber_rail", [100, 100, 3100], Quat::IDENTITY),
+    ] {
+        let seat = Seat {
+            kind,
+            bounds,
+            at: (X, Z),
+            up: 700,
+            turn,
+        };
+        refused_twice(tag, true, seat);
+    }
 }
