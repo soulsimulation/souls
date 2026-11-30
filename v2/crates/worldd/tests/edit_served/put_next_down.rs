@@ -164,26 +164,107 @@ fn serve_dir(dir: &Path, socket: &Path, more: &[&str]) -> Served {
     Served { child, lines }
 }
 
-/// Asks with a put that names no place (refused before anything moves, its carry there or not) until the engine's own
-/// record has crew `c`'s carry again and both carriers are at rest, for at most 30 s: after how many, and whether.
-async fn wait_back(a: &mut GwSoul, c: Id, (fb, bb): (Id, Id)) -> (u64, bool) {
-    let t0 = Instant::now();
-    loop {
-        let from = probe_lines().len();
-        let got = a.act("part:put", c, BTreeMap::new()).await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let lines = probe_lines();
-        let line = lines[from..].iter().rfind(|l| l.starts_with("ENGINE crew")).cloned();
-        let there = line.as_ref().is_some_and(|l| l.contains("its carry is there true"));
+/// The part's holder and slot, and the crew's children and links, as the served copy has them.
+fn crew_state(w: &Seeded, c: Id, part: Id) -> String {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let kids: Vec<Id> = t
+        .handle(c)
+        .and_then(|h| t.children(h))
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|h| t.node(*h))
+        .map(|n| n.id())
+        .collect();
+    let (holder, slot, _) = where_is(w, part);
+    format!("part in {holder:?} slot {slot:?}; crew holds {kids:?}, {} links", t.links_at(c).len())
+}
+
+/// The log's effects from part `from` on: how many are `soul`'s, and those on `nodes` by anyone, each said.
+fn effects_since(dir: &Path, from: usize, soul: Id, nodes: &[Id]) -> (usize, Vec<String>) {
+    let parts: Vec<replica::effects::Part> = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(&r).unwrap())
+        .collect();
+    let (mut mine, mut on) = (0, Vec::new());
+    for e in parts[from.min(parts.len())..].iter().flat_map(|p| p.effects.iter()) {
+        if e.envelope.actor == Actor::Soul(soul) {
+            mine += 1;
+        }
+        if nodes.contains(&e.envelope.node) {
+            let names: Vec<&str> = e.events.iter().flatten().map(|v| v.name.as_str()).collect();
+            on.push(format!("{} by {:?}: {names:?}", show(e.envelope.node), e.envelope.actor));
+        }
+    }
+    (mine, on)
+}
+
+/// One poll: a put that names no place, refused before anything moves. Its answer, how long it took (ms), and whether
+/// the engine's own record had the crew's carry.
+async fn poll(a: &mut GwSoul, c: Id) -> (String, u128, bool) {
+    let (from, t) = (probe_lines().len(), Instant::now());
+    let got = a.act("part:put", c, BTreeMap::new()).await;
+    let ms = t.elapsed().as_millis();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let there = probe_lines()[from..]
+        .iter()
+        .rfind(|l| l.starts_with("ENGINE crew"))
+        .is_some_and(|l| l.contains("its carry is there true"));
+    (format!("{} {} {}", got.kind, got.reason, got.detail), ms, there)
+}
+
+/// Polls until the engine's record has crew `c`'s carry again and both carriers are at rest, for at most 30 s; then
+/// proves the polls changed nothing. After how many seconds, whether it is back, and whether the start counts.
+async fn wait_back(w: &Seeded, a: &mut GwSoul, c: Id, part: Id, (fb, bb): (Id, Id)) -> (u64, bool, bool) {
+    let (t0, p0, soul) = (Instant::now(), parts_in(&w.dir).1, a.soul);
+    let (s0, f0) = (crew_state(w, c, part), (now_at(fb).0, now_at(bb).0));
+    let mut polls = Vec::new();
+    let (secs, back) = loop {
+        let p = poll(a, c).await;
+        let there = p.2;
+        polls.push(p);
         let was = (now_at(fb).0, now_at(bb).0);
         tokio::time::sleep(Duration::from_millis(1200)).await;
         let rest = (now_at(fb).0, now_at(bb).0) == was;
         let secs = t0.elapsed().as_secs();
         if (there && rest) || secs >= 30 {
-            println!("  back with its crew after {secs} s: {there}, both at rest: {rest}; asked with no place: {} {} {}; {line:?}", got.kind, got.reason, got.detail);
-            return (secs, there && rest);
+            break (secs, there && rest);
         }
+    };
+    println!("  POLLS: {} sent in {secs} s; back with its crew and both at rest: {back}", polls.len());
+    for (k, p) in polls.iter().enumerate() {
+        println!("    poll {k}: carry there {}, {} ms, answer {}", p.2, p.1, p.0);
     }
+    let (mine, on) = effects_since(&w.dir, p0, soul, &[part, c, fb, bb]);
+    let (s1, f1) = (crew_state(w, c, part), (now_at(fb).0, now_at(bb).0));
+    println!("    entries in the log by the polling Soul meanwhile: {mine}; on the part, crew and carriers by anyone: {on:?}");
+    println!("    state before: {s0}; after: {s1}; feet before {f0:?}, after {f1:?}");
+    // Quiet: three more polls, nothing else happening.
+    let (pq, sq, fq) = (parts_in(&w.dir).1, crew_state(w, c, part), (now_at(fb).0, now_at(bb).0));
+    let mut quiet = Vec::new();
+    for _ in 0..3 {
+        quiet.push(poll(a, c).await);
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (mine_q, on_q) = effects_since(&w.dir, pq, soul, &[part, c, fb, bb]);
+    let (s2, f2) = (crew_state(w, c, part), (now_at(fb).0, now_at(bb).0));
+    println!("    QUIET: 3 more polls {quiet:?}; entries by the polling Soul {mine_q}; on the part, crew and carriers {on_q:?}; state and feet the same: {}", s2 == sq && f2 == fq);
+    // Refused every time, at once, and the answer changed only with the carry.
+    let all = || polls.iter().chain(&quiet);
+    let one = |there: bool| {
+        let mut v: Vec<&String> = all().filter(|p| p.2 == there).map(|p| &p.0).collect();
+        v.dedup();
+        v.len() <= 1
+    };
+    let steps = all().map(|p| p.2).collect::<Vec<_>>().windows(2).filter(|x| x[0] != x[1]).count();
+    let refused = all().all(|p| p.0.starts_with("2 ") && p.1 < 2_000);
+    let counts = refused && one(true) && one(false) && steps <= 1 && mine == 0 && mine_q == 0 && on_q.is_empty()
+        && s0 == s1 && s2 == sq && f2 == fq;
+    println!("    every poll refused within 2 s: {refused}; one answer while away: {}, one while back: {}; changes of state seen: {steps}; THE POLLS CHANGED NOTHING, so this start counts: {counts}", one(false), one(true));
+    (secs, back, counts)
 }
 
 /// `soul` walks 1 m straight away from `mid` along x, as anyone's walk: its answer, and how far it went by the engine.
@@ -202,8 +283,11 @@ async fn walk_1m(soul: &mut GwSoul, ground: Id, body: Id, mid: Vec3, who: &str) 
 async fn down(tag: &str, t: &str) -> String {
     let f: Vec<&str> = t.split(',').collect();
     // `np<mode>`: no put before the set-down (a start of its own, never counted with the others).
-    let (place, back, mode) = (f[0], f[3] == "b", f[4].strip_prefix("np").unwrap_or(f[4]));
-    let no_put = f[4].starts_with("np");
+    // `q-<mode>`: no polls after the refused put, a fixed 12 s instead (the polls' control).
+    let no_poll = f[4].starts_with("q-");
+    let m = f[4].strip_prefix("q-").unwrap_or(f[4]);
+    let (place, back, mode) = (f[0], f[3] == "b", m.strip_prefix("np").unwrap_or(m));
+    let no_put = m.starts_with("np");
     let [te, tw] = [1, 2].map(|k| f[k].parse::<i64>().unwrap() * 1000);
     let d = super::put_next::fresh(tag);
     let (facts, _) = three_bays_world(&d);
@@ -307,8 +391,14 @@ async fn down(tag: &str, t: &str) -> String {
         got.reason.clone()
     };
     // A put refused at its commit brings the part back first (older builds): waited for by the engine's own record.
-    if !no_put {
-        let (secs, ok) = wait_back(&mut a, c, (fb, bb)).await;
+    if no_poll {
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        println!("  no polls in this start: waited 12 s");
+    } else if !no_put {
+        let (secs, ok, counts) = wait_back(&w, &mut a, c, part, (fb, bb)).await;
+        if !counts {
+            return format!("span {span}: {refused}; the polls are not shown to have changed nothing (back: {ok}, {secs} s), so THIS START DOES NOT COUNT");
+        }
         if !ok {
             return format!("span {span}: {refused}; THE PART WAS NOT BACK WITH ITS CREW, both at rest, in {secs} s");
         }
@@ -323,7 +413,15 @@ async fn down(tag: &str, t: &str) -> String {
             let got = a.act("part:put", c, put_again.clone()).await;
             println!("  the same put again, try {n}: {} {} {}", got.kind, got.reason, got.detail);
             said.push(format!("{} {}", got.kind, got.reason));
-            if got.kind == 1 || !wait_back(&mut a, c, (fb, bb)).await.1 {
+            if got.kind == 1 {
+                break;
+            }
+            let (_, ok, counts) = wait_back(&w, &mut a, c, part, (fb, bb)).await;
+            if !counts {
+                return format!("span {span}: {refused}; put again: {}; the polls after try {n} are not shown to have changed nothing, so THIS START DOES NOT COUNT", said.join(", "));
+            }
+            if !ok {
+                said.push("the part was not back in 30 s".into());
                 break;
             }
         }
