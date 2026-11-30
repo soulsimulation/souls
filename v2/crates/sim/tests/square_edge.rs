@@ -12,11 +12,13 @@ use import_eden::Import;
 use replica::ids::{Id, Scope};
 use replica::kinds::sizes::Build;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Vec3};
+use sim::controller::Track;
+use sim::gaits::Ground;
 use sim::ground::{HUMAN_RADIUS, OpenGround, SQUARE};
 use sim::host::Runner;
 use sim::life::{Birth, Life, Ring};
 use sim::mover::Surface;
-use sim::routes::Map;
+use sim::routes::{ALL, HANDS, Map, Mask, SWIM, WADE, may_stand};
 use sim::spots::Target;
 use sim::unstick::{CLEAR, aside};
 use sim::walk::town::Town;
@@ -116,9 +118,7 @@ fn flush(
 }
 
 /// The offsets tried from a line, µm: on it, then 1 µm, either side of half a millimetre, and 1 mm.
-const OFFS: [i64; 11] = [
-    -1_000, -501, -500, -499, -1, 0, 1, 499, 500, 501, 1_000,
-];
+const OFFS: [i64; 11] = [-1_000, -501, -500, -499, -1, 0, 1, 499, 500, 501, 1_000];
 
 /// At each of `points` (µm) moved by each offset along `out` (each of x and z: 0, or 1 to move it): what the mover and
 /// the map say. A fault is a point the mover holds that the map does not find, or one more than a millimetre's rounding
@@ -141,10 +141,14 @@ fn faults(what: &str, im: &Import, points: &[([i64; 2], [i64; 2])]) -> Vec<Strin
                 if near.is_some() { 'n' } else { '-' }
             );
             if holds && (spot.is_none() || near.is_none()) {
-                out.push(format!("{what}: {q:?} µm: the mover holds it, the map does not"));
+                out.push(format!(
+                    "{what}: {q:?} µm: the mover holds it, the map does not"
+                ));
             }
             if !holds && o.abs() > 500 && spot.is_some() {
-                out.push(format!("{what}: {q:?} µm: off the ground, the map stands it"));
+                out.push(format!(
+                    "{what}: {q:?} µm: off the ground, the map stands it"
+                ));
             }
             for s in spot.iter().chain(&near) {
                 if map.off_piece(s.piece, [s.at[0], s.at[2]]) != 0 {
@@ -167,8 +171,16 @@ fn a_body_on_the_grounds_outer_edge_is_found_there() {
     let (e, m) = (2 * LINE, 5_000_000);
     let mut out = faults("outer +", &im, &[([e, m], X), ([m, e], Z), ([e, e], XZ)]);
     // Along the +x edge, at an inner line and on the other corner.
-    out.extend(faults("outer +, at a line", &im, &[([e, 0], X), ([e, -e], X), ([-e, e], Z)]));
-    out.extend(faults("outer -", &im, &[([-e, m], X), ([m, -e], Z), ([-e, -e], XZ)]));
+    out.extend(faults(
+        "outer +, at a line",
+        &im,
+        &[([e, 0], X), ([e, -e], X), ([-e, e], Z)],
+    ));
+    out.extend(faults(
+        "outer -",
+        &im,
+        &[([-e, m], X), ([m, -e], Z), ([-e, -e], XZ)],
+    ));
     assert!(out.is_empty(), "{out:#?}");
 }
 
@@ -280,7 +292,11 @@ fn a_body_at_an_inner_corner_is_found_there() {
     for sq in [(1, 0), (0, 1), (1, 1)] {
         assert!(!in_square(&im, sq, at), "no ground at the corner in {sq:?}");
     }
-    let out = faults("inner corner", &im, &[([LINE, LINE], XZ), ([LINE, LINE], X), ([LINE, LINE], Z)]);
+    let out = faults(
+        "inner corner",
+        &im,
+        &[([LINE, LINE], XZ), ([LINE, LINE], X), ([LINE, LINE], Z)],
+    );
     assert!(out.is_empty(), "{out:#?}");
 }
 
@@ -303,8 +319,8 @@ fn the_square_a_point_is_found_in_is_fixed_whatever_order_squares_were_cut_in() 
     let open = OpenGround::of(&im.tree, g, HUMAN_RADIUS).expect("the open ground");
     let expect = [
         (at, (0, 1)),
-        ([SQUARE, SQUARE + 2_000], (0, 1)),
-        ([SQUARE + 2_000, SQUARE], (1, 0)),
+        ([SQUARE, SQUARE + 12_000], (1, 1)),
+        ([SQUARE + 12_000, SQUARE], (1, 1)),
         ([SQUARE, 5_000], (1, 0)),
         ([5_000, SQUARE], (0, 1)),
         ([0, 0], (0, 0)),
@@ -362,6 +378,194 @@ fn a_point_on_a_line_with_no_ground_on_either_side_is_refused() {
     }
 }
 
+/// `bytes` in base 64, as the facts give a tile's.
+fn b64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for k in 0..4 {
+            if k <= c.len() {
+                s.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                s.push('=');
+            }
+        }
+    }
+    s
+}
+
+/// 4 by 4 squares of terrain from -32 m to 32 m, flat at 0 but under its ponds (each `[x0, z0, x1, z1]` m, its level
+/// -0.2 m): a wading one is at most 0.3 m deep, a swimming one deeper.
+fn ponds(list: &[([i32; 4], Ground)]) -> Import {
+    let height = |x: i32, z: i32| {
+        list.iter()
+            .find(|([x0, z0, x1, z1], _)| x > *x0 && x < *x1 && z > *z0 && z < *z1)
+            .map_or(0, |(_, g)| if *g == Ground::Water { -12_000 } else { -600 })
+    };
+    let mut tiles = Vec::new();
+    for tz in -2..2 {
+        for tx in -2..2 {
+            let mut heights = Vec::new();
+            for j in 0..=16 {
+                for i in 0..=16 {
+                    heights.extend_from_slice(&height(tx * 16 + i, tz * 16 + j).to_le_bytes());
+                }
+            }
+            tiles.push(format!(
+                r#"{{"tx": {tx}, "tz": {tz}, "heights": "{}", "classes": "{}"}}"#,
+                b64(&heights),
+                b64(&[0u8; 256])
+            ));
+        }
+    }
+    let mut places = vec![
+        r#"{"id": "park", "of": "area", "kind": "park", "name": "park",
+            "polygon": [[-32000, -32000], [31999, -32000], [31999, 31999], [-32000, 31999]]}"#
+            .to_owned(),
+    ];
+    for (k, ([x0, z0, x1, z1], _)) in list.iter().enumerate() {
+        let [a, b, c, d] = [x0, z0, x1, z1].map(|v| v * 1000);
+        places.push(format!(
+            r#"{{"id": "pond{k}.water", "of": "water", "kind": "pond", "name": "pond", "level": -200,
+            "polygon": [[{a}, {b}], [{c}, {b}], [{c}, {d}], [{a}, {d}]]}}"#
+        ));
+    }
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [{}],
+        "bake": {{}}, "byRef": {{}}, "ground": {{"tileM": 16, "tiles": [{}]}}}}"#,
+        places.join(", "),
+        tiles.join(", ")
+    );
+    import_eden::load(&text).expect("the ponds load")
+}
+
+/// On a line, a body is found in the first square whose ground there it may stand on: what it cannot use past the line
+/// (water, wading ground) never hides what it can before it, and what it can use past the line is still found first.
+#[test]
+fn a_body_is_found_on_the_ground_it_may_stand_on_whatever_lies_past_the_line() {
+    let kinds = [Ground::Dry, Ground::Wading, Ground::Water];
+    let masks: [(&str, Mask); 4] = [
+        ("walks", HANDS),
+        ("wades", HANDS | WADE),
+        ("swims", HANDS | SWIM),
+        ("wades and swims", ALL),
+    ];
+    let mut out = Vec::new();
+    for before in kinds {
+        for past in kinds {
+            // A line in x, a line in z, and a corner with `before` in the last square looked in and `past` in the
+            // three others.
+            let shapes: [(&str, [i64; 2], [i32; 4], Vec<[i32; 4]>, (i32, i32), (i32, i32)); 3] = [
+                (
+                    "x",
+                    [16_000, 5_500],
+                    [10, 2, 16, 9],
+                    vec![[16, 2, 22, 9]],
+                    (0, 0),
+                    (1, 0),
+                ),
+                (
+                    "z",
+                    [5_500, 16_000],
+                    [2, 10, 9, 16],
+                    vec![[2, 16, 9, 22]],
+                    (0, 0),
+                    (0, 1),
+                ),
+                (
+                    "corner",
+                    [16_000, 16_000],
+                    [10, 10, 16, 16],
+                    vec![[16, 10, 22, 16], [10, 16, 16, 22], [16, 16, 22, 22]],
+                    (0, 0),
+                    (1, 1),
+                ),
+            ];
+            for (what, p, first, rest, sq0, sq1) in shapes {
+                let mut list = Vec::new();
+                if before != Ground::Dry {
+                    list.push((first, before));
+                }
+                if past != Ground::Dry {
+                    list.extend(rest.iter().map(|r| (*r, past)));
+                }
+                let im = ponds(&list);
+                let g = im.nodes["ground"];
+                let map = Map::build(&im.tree, g, &|_| 1).expect("the map");
+                let at = Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+                for (body, has) in masks {
+                    let want = if may_stand(past, has) {
+                        Some((sq1, past))
+                    } else if may_stand(before, has) {
+                        Some((sq0, before))
+                    } else {
+                        None
+                    };
+                    let got = map.spot_for(g, at, has).map(|s| {
+                        let sq = map.patch_of(s.piece).square.expect("a square");
+                        (sq, map.piece(s.piece).ground)
+                    });
+                    if got != want {
+                        out.push(format!(
+                            "{what}: {before:?} before, {past:?} past, a body that {body}: {got:?}, not {want:?}"
+                        ));
+                    }
+                }
+                // `spot_near` finds dry ground only, as before: here, the dry ground that holds the point, if any.
+                let near = map.spot_near(g, at, AT_EDGE).map(|s| map.piece(s.piece).ground);
+                let dry = (before == Ground::Dry || past == Ground::Dry).then_some(Ground::Dry);
+                if near != dry {
+                    out.push(format!(
+                        "{what}: {before:?} before, {past:?} past: near {near:?}, not {dry:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(out.is_empty(), "{out:#?}");
+}
+
+/// A point on a line whose ground before it ends `k` mm short of it, and with none past it, is near that ground within
+/// the tolerance, measured from the point (to its millimetre), and is never on it.
+#[test]
+fn how_near_is_measured_from_the_point_across_a_line_too() {
+    let make = |s: i64| world(&[block(SQUARE, 2_000, 6_000, s)], None, None);
+    let at = [SQUARE, 5_000];
+    let (flush, _) = flush(make, at, (0, 0), (1, 0));
+    for k in [1, 5, 19, 20, 21, 40] {
+        // The block, from `k` mm before the line.
+        let (map, surface, g) = ground(&make(flush - k));
+        let p = Vec3::new(LINE, 0, 5_000_000);
+        assert!(!surface.holds([p.x, p.z]));
+        assert!(map.spot(g, p).is_none(), "{k} mm: on it");
+        let near = map.spot_near(g, p, AT_EDGE).map(|s| s.at);
+        println!("ground ends {k} mm before the line: near {near:?}");
+        assert_eq!(near, (k <= AT_EDGE).then_some([SQUARE - k, 0, 5_000]));
+    }
+}
+
+/// A floor is one patch, never cut in squares: the same points of it, on multiples of 16 m too, are found in its own
+/// pieces and nowhere else.
+#[test]
+fn a_floor_is_looked_for_in_its_own_patch_only() {
+    let im = world(&[], Some([-4_000, -4_000, 20_000, 20_000]), None);
+    let (map, _, g) = ground(&im);
+    let floor = im.nodes["e_house/floor-0"];
+    for p in [[0, 0], [SQUARE, SQUARE], [SQUARE, 5_000], [5_000, 0], [0, 7_000]] {
+        let at = Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+        for found in [map.spot(floor, at), map.spot_near(floor, at, AT_EDGE)] {
+            let found = found.unwrap_or_else(|| panic!("{p:?} on the floor"));
+            let patch = map.patch_of(found.piece);
+            assert_eq!((patch.node, patch.square), (floor, None), "{p:?}");
+        }
+        assert!(map.spot(g, at).is_none(), "{p:?}: not the open ground under it");
+        assert!(map.spot_near(g, at, AT_EDGE).is_none(), "{p:?}");
+    }
+}
+
 /// Walks `who`, standing at `from`, to `to`: where it ended, or how it was refused.
 fn walk(t: &mut Town, n: u64, from: Vec3, to: Vec3) -> Result<Vec3, String> {
     let g = t.ground;
@@ -387,9 +591,17 @@ fn walks_start_and_end_on_the_edge_line() {
     let (mut t, _) = town_of(world(&[], None, None), b"square-edge");
     let (e, m, mid) = (2 * LINE, 5_000_000, Vec3::new(20_000_000, 0, 20_000_000));
     let mut out = Vec::new();
-    for (n, p) in [[e, m], [m, e], [e, e], [e - 1, m], [e - 500, m], [m, e - 500], [e - 500, e - 500]]
-        .into_iter()
-        .enumerate()
+    for (n, p) in [
+        [e, m],
+        [m, e],
+        [e, e],
+        [e - 1, m],
+        [e - 500, m],
+        [m, e - 500],
+        [e - 500, e - 500],
+    ]
+    .into_iter()
+    .enumerate()
     {
         let p = Vec3::new(p[0], 0, p[1]);
         let n = n as u64 * 2 + 1;
@@ -444,7 +656,12 @@ fn a_birth_on_the_edge_line_can_walk_off_it() {
     let on: Vec<(usize, Vec3)> = born
         .iter()
         .enumerate()
-        .map(|(k, b)| (k + 1, runner.controller.body(b.body).expect("born").pose.position))
+        .map(|(k, b)| {
+            (
+                k + 1,
+                runner.controller.body(b.body).expect("born").pose.position,
+            )
+        })
         .filter(|(_, p)| p.x >= e - 500)
         .collect();
     println!("{} born; on the edge line: {on:?}", born.len());
@@ -465,13 +682,39 @@ fn a_step_aside_to_the_edge_line_can_walk_back() {
     let g = t.ground;
     let e = 2 * LINE;
     // A walker's line along the edge, `CLEAR` inside it; a still body a hair outside that line, so it steps outward.
-    let line = (Vec3::new(e - CLEAR, 0, 0), Vec3::new(e - CLEAR, 0, 3_000_000));
+    let line = (
+        Vec3::new(e - CLEAR, 0, 0),
+        Vec3::new(e - CLEAR, 0, 3_000_000),
+    );
     let still = Vec3::new(e - CLEAR + 1_000, 0, 1_000_000);
     let to = aside(&t, g, still, line, &[]);
     println!("stepped aside to {to:?}, the edge at {e}");
     let to = to.expect("a step aside");
     assert_eq!(to.x, e, "onto the line");
-    let back = walk(&mut t, 1, to, still);
+    // The world carries it there, as worldd's `make_way` does.
+    let who = id(50);
+    let mut r = Runner::new(50_000);
+    let body = stand(&t, who, g, still);
+    r.add_body(common::humanoid(), body).expect("added");
+    let track = Track {
+        link: None,
+        line: vec![to],
+        speed: 1_400_000,
+        to: g,
+        arrive: None,
+        hold: false,
+    };
+    r.controller.carry(who, track).expect("carried");
+    for _ in 0..100 {
+        r.tick(&mut t).expect("a tick");
+        if !r.controller.carried(who) {
+            break;
+        }
+    }
+    let ended = r.controller.body(who).expect("the body").pose.position;
+    println!("carried there: {ended:?}");
+    assert_eq!(ended, to, "it stands on the line");
+    let back = walk(&mut t, 1, ended, still);
     println!("and back: {back:?}");
     assert!(back.is_ok(), "{back:?}");
 }
@@ -501,4 +744,91 @@ fn the_mover_stops_a_body_moved_outward_on_the_line() {
         map.spot_near(g, b.pose.position, AT_EDGE).is_some(),
         "and the map finds it there"
     );
+}
+
+/// 40 walkers sent at once to a point 0.3 m from the edge push each other about it: wherever each ends, it can walk
+/// away again.
+#[test]
+fn walkers_crowded_against_the_edge_can_all_walk_away() {
+    let (mut t, _) = town_of(world(&[], None, None), b"square-edge-crowd");
+    let g = t.ground;
+    let e = 2 * LINE;
+    let mut r = Runner::new(50_000);
+    let (mut on, mut furthest) = (std::collections::BTreeSet::new(), 0);
+    for (round, to) in [
+        Vec3::new(e - 300_000, 0, 0),
+        Vec3::new(e - 14_000_000, 0, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for n in 0..40u64 {
+            let who = id(100 + n);
+            let b = r.controller.body(who).copied().unwrap_or_else(|| {
+                let (x, z) = ((n % 8) as i64, (n / 8) as i64);
+                let at = Vec3::new(e - 10_000_000 + x * 800_000, 0, (z - 2) * 800_000);
+                stand(&t, who, g, at)
+            });
+            let order = id(10_000 + 100 * round as u64 + n);
+            common::send(&mut r, b, 1_400_000, Target::new(g, to), order).expect("sent");
+        }
+        for _ in 0..1_200 {
+            r.tick(&mut t).expect("a tick");
+            for n in 0..40 {
+                let x = r.controller.body(id(100 + n)).expect("a body").pose.position.x;
+                furthest = furthest.max(x);
+                if x >= e - 500 {
+                    on.insert(n);
+                }
+            }
+        }
+        let stuck: Vec<_> = (0..40)
+            .filter_map(|n| {
+                let how = r.ended.get(&id(100 + n)).map(|(_, p)| format!("{p:?}"));
+                (how.as_deref() != Some("Done")).then_some((n, how))
+            })
+            .collect();
+        println!("round {round}: not done {stuck:?}");
+        if round == 1 {
+            assert!(stuck.is_empty(), "every walker leaves: {stuck:?}");
+        }
+    }
+    println!("furthest {furthest} of {e}; on the line at some tick: {on:?}");
+}
+
+/// After the fix `sealed` is answered for a point on the line too: not sealed when a walk reaches it, sealed when it
+/// is shut in (a birth never stands there).
+#[test]
+fn a_point_on_a_line_is_sealed_only_when_shut_in() {
+    use sim::mover::Floors;
+    let entry = Vec3::new(-20_000_000, 0, -20_000_000);
+    let (mut t, _) = town_of(world(&[], None, None), b"square-edge-open");
+    t.set_entry(entry);
+    for p in [[2 * LINE, 0], [2 * LINE, 2 * LINE], [2 * LINE - 500, 5_000_000]] {
+        let p = Vec3::new(p[0], 0, p[1]);
+        assert!(t.view().stand_reached(t.ground, p, (t.ground, entry)).is_some(), "{p:?}");
+        assert!(!t.sealed(t.ground, p, Build::STANDARD), "{p:?}: reached");
+    }
+    // Ground before the line x = 16 m shut in by blocks on its other three sides, and a block past the line.
+    let make = |s: i64| {
+        world(
+            &[
+                [10_000, 1_000, 11_000, 9_000],
+                [10_000, 1_000, 18_000, 2_000],
+                [10_000, 8_000, 18_000, 9_000],
+                [SQUARE + s, 1_000, 20_000, 9_000],
+            ],
+            None,
+            None,
+        )
+    };
+    let (s, im) = flush(make, [SQUARE, 5_000], (0, 0), (1, 0));
+    println!("shut in: the block past the line starts {s} mm past it");
+    let (mut t, _) = town_of(im, b"square-edge-shut");
+    t.set_entry(entry);
+    for p in [[LINE, 5_000_000], [LINE - 500, 5_000_000], [LINE - 1_000_000, 5_000_000]] {
+        let p = Vec3::new(p[0], 0, p[1]);
+        assert!(t.surfaces[&t.ground].holds([p.x, p.z]), "{p:?}: ground");
+        assert!(t.sealed(t.ground, p, Build::STANDARD), "{p:?}: shut in");
+    }
 }
