@@ -16,7 +16,7 @@ use replica::world_model::{Audience, show};
 use sim::checkpoint::{Blobs, Checkpoints, restore};
 use sim::host::Runner;
 use sim::links::{Doors, Kind};
-use sim::spots::{Ask, CLEAR, Entry, Ground, NEAR_PITCH, Spots, Target, to_segment};
+use sim::spots::{Ask, CLEAR, Entry, Ground, Spots, Target, to_segment};
 use sim::walk::town::{Town, level_part};
 use std::collections::BTreeMap;
 
@@ -1169,39 +1169,30 @@ fn at_mm(x: i64, z: i64) -> Vec3 {
     Vec3::new(x * 1_000, 0, z * 1_000)
 }
 
-/// Where a lone body from `from` ends when it is sent to `to`.
-enum Ends {
-    At(Vec3),
-    /// Within [`NEAR_PITCH`] of the point.
-    Beside,
-}
-
 #[test]
 fn a_lone_body_ends_at_a_clear_point_and_beside_one_that_is_not_from_every_side() {
-    use Ends::{At, Beside};
     let clear = at_mm(5_000, -4_000);
     let south = at_mm(5_000, -7_000);
     // 50 mm inside the pond, and its middle.
     let (bank, middle) = (at_mm(5_000, -5_050), at_mm(5_000, -5_500));
+    // Places snap to whole mm: this one is 100.3 mm from `bank`, within [`sim::spots::NEAR_PITCH`] of its least gap (50 mm).
+    let beside = at_mm(4_913, -5_000);
     let rows = [
-        (clear, at_mm(7_000, -7_000), At(clear)),
-        (clear, at_mm(9_000, -10_000), At(clear)),
-        (south, at_mm(8_000, -3_000), At(south)),
-        (bank, at_mm(5_000, -8_000), At(at_mm(4_913, -5_000))),
-        (bank, at_mm(6_000, -6_500), Beside),
-        (bank, at_mm(5_000, -3_000), At(at_mm(5_000, -4_950))),
-        (middle, at_mm(5_000, -8_000), At(at_mm(5_000, -6_200))),
-        (clear, at_mm(3_000, -8_000), At(clear)),
+        (clear, at_mm(7_000, -7_000), clear),
+        (clear, at_mm(9_000, -10_000), clear),
+        (south, at_mm(8_000, -3_000), south),
+        (bank, at_mm(5_000, -8_000), beside),
+        (bank, at_mm(6_000, -6_500), beside),
+        (bank, at_mm(5_000, -3_000), at_mm(5_000, -4_950)),
+        (middle, at_mm(5_000, -8_000), at_mm(5_000, -6_200)),
+        (clear, at_mm(3_000, -8_000), clear),
     ];
     let mut wrong = 0;
     for (k, (to, from, ends)) in rows.iter().enumerate() {
         let (mut t, _) = town_with_a_long_pond(0);
         let ground = t.ground;
         let got = bind(&mut t, 1, ground, *from, Target::new(ground, *to)).expect("a place");
-        let right = match ends {
-            At(p) => got == *p,
-            Beside => flat(got, *to) <= NEAR_PITCH,
-        };
+        let right = got == *ends;
         println!(
             "#5592 row {}: from {from:?} {}{}",
             k + 1,
@@ -1285,6 +1276,55 @@ fn a_clear_point_in_anothers_room_and_one_whose_nearest_places_are_all_held_give
     for p in [a, b] {
         assert!(flat(p, held) >= 640_000, "out of its room: {p:?}");
     }
+}
+
+/// Four bodies in the building's south room, sent in one tick to `to` on its floor: the places granted, in id order.
+fn four_from_the_south_room(to: Vec3, from: [Vec3; 4]) -> Vec<Vec3> {
+    let (mut t, nodes) = town();
+    let f0 = nodes["building/floor-0"];
+    let mut c = Runner::new(TICK);
+    for (k, p) in from.into_iter().enumerate() {
+        let who = k as u64 + 1;
+        let b = stand(&t, id(who), f0, p);
+        send(&mut c, b, SPEED, Target::new(f0, to), id(5_000 + who)).expect("sent");
+    }
+    c.tick(&mut t).unwrap();
+    println!("#5592 four to {to:?}: {:?}", c.granted);
+    c.granted.values().copied().collect()
+}
+
+/// Bodies sent together to a point in a wall stay in their own room, though the next room has free places nearer it.
+#[test]
+fn four_bodies_sent_to_a_point_in_a_wall_stay_in_their_own_room() {
+    let places = four_from_the_south_room(
+        at_mm(3_080, -1_500),
+        [
+            at_mm(500, -1_500),
+            at_mm(500, -2_500),
+            at_mm(500, -600),
+            at_mm(-500, -1_500),
+        ],
+    );
+    let room = [-1_900_000, 2_900_000, -5_900_000, -100_000];
+    assert_eq!(places.len(), 4, "each has a place: {places:?}");
+    assert!(places.iter().all(|p| inside(*p, room)), "{places:?}");
+}
+
+/// Bodies sent together to a point in a doorway stay on their own side of it.
+#[test]
+fn four_bodies_sent_to_a_doorway_stay_on_their_own_side_of_it() {
+    let door = at_mm(-2_000, -3_000);
+    let places = four_from_the_south_room(
+        door,
+        [
+            at_mm(500, -3_000),
+            at_mm(500, -4_000),
+            at_mm(500, -2_000),
+            at_mm(1_500, -3_000),
+        ],
+    );
+    assert_eq!(places.len(), 4, "each has a place: {places:?}");
+    assert!(places.iter().all(|p| p.x > door.x), "{places:?}");
 }
 
 /// The town's ground, counting the walks measured on it.
