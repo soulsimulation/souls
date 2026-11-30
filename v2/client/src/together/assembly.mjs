@@ -111,8 +111,13 @@ export function holderLines(rows, crew, { slotOf, kinds, mine, metres = () => un
   if (!braced || !place) return null;
   const count = countLine({ bay: site, m: metres(site.id), ...countsOf(slotsCard(rows, site, entry, slotOf, (k) => kinds[k])) });
   const others = (crew.members ?? []).filter((x) => !mine.includes(x.body) && !mine.includes(x.soul)).map((x) => nameIn(rows, x.body, mine));
-  const cmd = site.braced.has(n) ? `carry leave ${crew.id}` : `look ${site.id}`;
-  return [count, `you hold ${place} of ${site.name ?? 'the assembly'} (${site.id})${others.length ? ` with ${others.join(', ')}` : ''}: ${braced}: \`${cmd}\``];
+  // #5658: how many it takes to hold it standing (its entry's `hold_crew`) and how many do: with more than it takes,
+  // one may let go before it is braced (the world refuses the leave that would leave it with too few).
+  const need = kinds[part.entry ?? part.kind]?.state?.hold_crew?.default, have = (crew.members ?? []).length;
+  const spare = !site.braced.has(n) && Number.isInteger(need) && have > need;
+  const held = site.braced.has(n) || !Number.isInteger(need) ? braced : `${braced}: it takes ${need} to hold it and ${have} ${have === 1 ? 'does' : 'do'}${spare ? ', so one of you may let go' : ', so stay with it until it is braced'}`;
+  const cmd = site.braced.has(n) || spare ? `carry leave ${crew.id}` : `look ${site.id}`;
+  return [count, `you hold ${place} of ${site.name ?? 'the assembly'} (${site.id})${others.length ? ` with ${others.join(', ')}` : ''}: ${held}: \`${cmd}\``];
 }
 
 /**

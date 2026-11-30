@@ -19,7 +19,7 @@
    "n": 28,
    "type": "int",
    "unit": "count",
-   "default": 2,
+   "default": 1,
    "audience": {
     "rule": "everyone"
    }

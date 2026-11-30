@@ -88,9 +88,15 @@ test('E303.1, E303.2, E303.3: early in the build, a count line and the places ne
   const held = holderLines(rows, rows.get(id(500)), { slotOf, kinds, mine, metres });
   assert.deepEqual(held, [
     `deck row (${row}, 8 m): 2 of 26 places filled, 1 being brought, 4 more can be filled now: \`look ${row}\``,
-    `you hold frame_2 of deck row (${row}) with Bo: not braced: it stands only while held: \`look ${row}\``,
+    // #5658: the 12 ft frame takes one to hold it standing, and two hold it: one may let go
+    `you hold frame_2 of deck row (${row}) with Bo: not braced: it stands only while held: it takes 1 to hold it and 2 do, so one of you may let go: \`carry leave ${id(500)}\``,
   ]);
   plain(held);
+  // the last one at it stays: its command reads the assembly, never a leave
+  const alone = new Map(rows);
+  alone.set(id(500), { ...rows.get(id(500)), members: rows.get(id(500)).members.slice(0, 1) });
+  assert.equal(holderLines(alone, alone.get(id(500)), { slotOf, kinds, mine, metres })[1],
+    `you hold frame_2 of deck row (${row}): not braced: it stands only while held: it takes 1 to hold it and 1 does, so stay with it until it is braced: \`look ${row}\``);
   // Where the world does not state F_BRACED, nothing is said of it.
   const unstated = made({ filled: ['frame_1', 'frame_2'], held: ['frame_2', [front, back]] });
   assert.equal(holderLines(unstated.rows, unstated.rows.get(id(500)), { slotOf: unstated.slotOf, kinds, mine }), null);
