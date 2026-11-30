@@ -3604,6 +3604,24 @@ mod tests {
         assert_eq!(beam.take([[-1_711_500, 1_000_000], aside]), Ok(()));
     }
 
+    /// #5580: an end's move is offered only when it is enough wherever its walk ends within 50 mm of its place. A 12 ft
+    /// frame, its back 70 mm and its front 30 mm beyond their places: the back's walk ending 50 mm too far out leaves
+    /// 699 mm, admitted, so it is named. The front at its place would be admitted too, at 694 mm, but not from 50 mm
+    /// too far out, 719 mm, so its move is not offered.
+    #[test]
+    fn an_ends_move_is_offered_only_when_its_walk_may_end_off_its_place() {
+        let frame = Lies::construction("rack_upright_12ft.json");
+        let [b, f] = frame.load.places();
+        let at = |back: i64, front: i64| [[b - back, 0], [f + front, 0]];
+        let r = frame.take(at(70_000, 30_000)).expect_err("100 mm too far apart");
+        assert!(r.detail.starts_with("the back stands 709 mm from "), "{}", r.detail);
+        assert_eq!(stands(&r.detail), [[b, 0]], "{}", r.detail);
+        assert_eq!(frame.take(at(50_000, 30_000)), Ok(()), "the back's walk");
+        assert_eq!(frame.take(at(70_000, 0)), Ok(()), "the front at its place");
+        let r = frame.take(at(70_000, 50_000)).expect_err("the front's walk");
+        assert!(r.detail.contains(" stands 719 mm from "), "{}", r.detail);
+    }
+
     /// #5580: every load in `content/kinds`, each end off its place by each of 8 offsets (along, + outward, and aside):
     /// no place a refusal names for a low load is nearer its end than 0.34 m (its words round down to a millimetre);
     /// the subject moved exactly to its place, the take is admitted or names another; within two moves it is admitted.
