@@ -2812,9 +2812,6 @@ impl ClassGround for ClassGrounds<'_> {
     fn may_reach(&self, size: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> bool {
         self.0.get(&size).is_none_or(|g| g.may_reach(an, a, bn, b))
     }
-    fn stretch(&self, size: Size, node: Id, p: Vec3) -> Option<u32> {
-        self.0.get(&size)?.stretch(node, p)
-    }
     fn overflow_at(&self, size: Size, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.0
             .get(&size)
@@ -2930,11 +2927,6 @@ impl Ground for Grounds<'_> {
             (Some(from), Some(to)) => m.may_reach(from.piece, to.piece),
             _ => true,
         }
-    }
-
-    fn stretch(&self, node: Id, p: Vec3) -> Option<u32> {
-        let m = self.map.get();
-        Some(m.stretch(m.spot_near(node, p, AT_EDGE)?.piece))
     }
 
     /// A crowded target overflows onto the open ground round its point, never into a room: on the open ground as it

@@ -12,11 +12,12 @@ use replica::encode::{Value, encode};
 use replica::host::Progress;
 use replica::ids::{Id, Scope, Version};
 use replica::pose::{Frame, Pose, Quat, Vec3};
+use replica::tree::Tree;
 use replica::world_model::{Audience, show};
 use sim::checkpoint::{Blobs, Checkpoints, restore};
 use sim::host::Runner;
 use sim::links::{Doors, Kind};
-use sim::spots::{Ask, CLEAR, Entry, Ground, NEAR_PITCH, Spots, Target, to_segment};
+use sim::spots::{Ask, CLEAR, Entry, Ground, Spots, Target, to_segment};
 use sim::walk::town::{Town, level_part};
 use std::collections::BTreeMap;
 
@@ -1151,7 +1152,7 @@ fn a_point_past_a_squares_edge_is_granted_itself_not_a_place_short_of_it() {
     );
 }
 
-// #5592: a walk to a point ends at the point, or beside it, whichever side it comes from.
+// #5592: a walk to a clear point that is free ends at it, whichever side it comes from.
 
 /// The test world's open square with a pond 4 m by 1 m across it (x 3 m to 7 m, z -6 m to -5 m) and `things` boxes.
 fn town_with_a_long_pond(things: usize) -> (Town, BTreeMap<String, Id>) {
@@ -1169,39 +1170,25 @@ fn at_mm(x: i64, z: i64) -> Vec3 {
     Vec3::new(x * 1_000, 0, z * 1_000)
 }
 
+/// Rows 1, 2, 3 and 8 of #5592's design.
 #[test]
-fn a_lone_body_ends_at_a_clear_point_and_beside_one_that_is_not_from_every_side() {
-    let clear = at_mm(5_000, -4_000);
-    let south = at_mm(5_000, -7_000);
-    // 50 mm inside the pond, and its middle.
-    let (bank, middle) = (at_mm(5_000, -5_050), at_mm(5_000, -5_500));
-    // Places snap to whole mm: this one is 100.3 mm from `bank`, within [`NEAR_PITCH`] of its least gap (50 mm).
-    let beside = at_mm(4_913, -5_000);
+fn a_lone_body_sent_to_a_clear_point_ends_at_it_from_every_side() {
+    let (north, south) = (at_mm(5_000, -4_000), at_mm(5_000, -7_000));
     let rows = [
-        (clear, at_mm(7_000, -7_000), clear),
-        (clear, at_mm(9_000, -10_000), clear),
-        (south, at_mm(8_000, -3_000), south),
-        (bank, at_mm(5_000, -8_000), beside),
-        (bank, at_mm(6_000, -6_500), beside),
-        (bank, at_mm(5_000, -3_000), at_mm(5_000, -4_950)),
-        (middle, at_mm(5_000, -8_000), at_mm(5_000, -6_200)),
-        (clear, at_mm(3_000, -8_000), clear),
+        (1, at_mm(7_000, -7_000), north),
+        (2, at_mm(9_000, -10_000), north),
+        (3, at_mm(8_000, -3_000), south),
+        (8, at_mm(3_000, -8_000), north),
     ];
     let mut wrong = 0;
-    for (k, (to, from, ends)) in rows.iter().enumerate() {
+    for (row, from, to) in rows {
         let (mut t, _) = town_with_a_long_pond(0);
-        let ground = t.ground;
-        let got = bind(&mut t, 1, ground, *from, Target::new(ground, *to)).expect("a place");
-        let right = got == *ends;
-        println!(
-            "#5592 row {}: from {from:?} {}{}",
-            k + 1,
-            shown(*to, Ok(got)),
-            if right { "" } else { " WRONG" }
-        );
-        wrong += usize::from(!right);
+        let target = Target::new(t.ground, to);
+        let got = bind(&mut t, 1, target.node, from, target).expect("a place");
+        println!("#5592 row {row}: from {from:?} {}", shown(to, Ok(got)));
+        wrong += usize::from(got != to);
         // In the same tables again, the same place.
-        let again = bind(&mut t, 2, ground, *from, Target::new(ground, *to)).expect("a place");
+        let again = bind(&mut t, 2, target.node, from, target).expect("a place");
         assert_eq!(again, got, "the same place each time");
     }
     assert_eq!(wrong, 0, "rows ended somewhere else");
@@ -1255,205 +1242,26 @@ fn a_clear_point_that_is_held_is_not_given_again_and_the_next_body_stands_beside
 }
 
 #[test]
-fn a_clear_point_in_anothers_room_and_one_whose_nearest_places_are_all_held_give_a_place_out_of_it()
-{
+fn a_clear_point_kept_for_anothers_room_is_not_given() {
     let (mut t, _) = town_with_a_long_pond(0);
-    let bank = at_mm(5_000, -5_050);
     let mut c = Runner::new(TICK);
-    send_from(&mut c, &t, 1, at_mm(5_000, -3_000), bank);
+    // Sent into the pond, 50 mm from its north bank: a fine place beside it, which keeps a body's room.
+    send_from(&mut c, &t, 1, at_mm(5_000, -3_000), at_mm(5_000, -5_050));
     c.tick(&mut t).unwrap();
     let held = c.granted[&id(1)];
     assert_eq!(held, at_mm(5_000, -4_950));
-    // A clear point 0.45 m from that body: kept for its room.
+    // A clear point 0.45 m from that body.
     let near = at_mm(5_000, -4_500);
     send_from(&mut c, &t, 2, at_mm(5_000, -2_000), near);
-    // The same point: its nearest places are all within that body's room.
-    send_from(&mut c, &t, 3, at_mm(8_000, -2_000), bank);
     c.tick(&mut t).unwrap();
-    let (a, b) = (c.granted[&id(2)], c.granted[&id(3)]);
-    println!("#5592 kept for room: {}", shown(near, Ok(a)));
-    println!("#5592 nearest held: {}", shown(bank, Ok(b)));
-    for p in [a, b] {
-        assert!(flat(p, held) >= 640_000, "out of its room: {p:?}");
-    }
+    let got = c.granted[&id(2)];
+    println!("#5592 kept for room: {}", shown(near, Ok(got)));
+    assert_eq!(got, at_mm(5_000, -3_800), "as before #5592");
+    assert!(flat(got, held) >= 640_000, "out of its room: {got:?}");
 }
 
-/// Bodies on floor 0 of the building, one at each of `from`, sent in one tick to `to` on it: the places granted, in
-/// id order, the same on a second run.
-fn together(to: Vec3, from: &[Vec3]) -> Vec<Vec3> {
-    let run = || -> Vec<Vec3> {
-        let (mut t, nodes) = town();
-        let f0 = nodes["building/floor-0"];
-        let mut c = Runner::new(TICK);
-        for (k, p) in from.iter().enumerate() {
-            let who = k as u64 + 1;
-            let b = stand(&t, id(who), f0, *p);
-            send(&mut c, b, SPEED, Target::new(f0, to), id(5_000 + who)).expect("sent");
-        }
-        c.tick(&mut t).unwrap();
-        c.granted.values().copied().collect()
-    };
-    let places = run();
-    assert_eq!(places, run(), "each run the same");
-    assert_eq!(places.len(), from.len(), "each has a place");
-    for (k, p) in places.iter().enumerate() {
-        let n = places.len();
-        println!("#5592 {n} sent, body {}: {}", k + 1, shown(to, Ok(*p)));
-    }
-    places
-}
-
-/// Bodies sent together to a point in a wall stay in their own room, though the next room has free places nearer it:
-/// before #5592, at (2474, -1850), (2474, -1150), (1868, -800) and (1680, -1500) mm.
-#[test]
-fn bodies_sent_to_a_point_in_a_wall_stay_in_their_own_room() {
-    let from = [
-        at_mm(500, -1_500),
-        at_mm(500, -2_500),
-        at_mm(500, -600),
-        at_mm(-500, -1_500),
-    ];
-    let room = [-1_900_000, 2_900_000, -5_900_000, -100_000];
-    for n in 1..=4 {
-        let places = together(at_mm(3_080, -1_500), &from[..n]);
-        assert!(places.iter().all(|p| inside(*p, room)), "{n}: {places:?}");
-        for (k, at) in [(2, at_mm(1_868, -800)), (3, at_mm(1_680, -1_500))] {
-            assert!(places.get(k).is_none_or(|p| *p == at), "{n}: {places:?}");
-        }
-    }
-}
-
-/// Bodies sent together to a point in a doorway stay on their own side of it: before #5592, at (-800, -3025),
-/// (-1075, -3765), (-1108, -2197) and (-1553, -4327) mm.
-#[test]
-fn bodies_sent_to_a_doorway_stay_on_their_own_side_of_it() {
-    let door = at_mm(-2_000, -3_000);
-    let from = [
-        at_mm(500, -3_000),
-        at_mm(500, -4_000),
-        at_mm(500, -2_000),
-        at_mm(1_500, -3_000),
-    ];
-    for n in 1..=4 {
-        let places = together(door, &from[..n]);
-        assert!(places.iter().all(|p| p.x > door.x), "{n}: {places:?}");
-        assert!(
-            places.get(3).is_none_or(|p| *p == at_mm(-1_553, -4_327)),
-            "{n}: {places:?}"
-        );
-    }
-}
-
-/// Bodies on the open ground round the pond, one at each of `from`, sent in one tick to `to`: the places granted, in
-/// id order, the same on a second run.
-fn round_the_pond(to: Vec3, from: &[Vec3]) -> Vec<Vec3> {
-    let run = || -> Vec<Vec3> {
-        let (mut t, _) = town_with_a_long_pond(0);
-        let mut c = Runner::new(TICK);
-        for (k, p) in from.iter().enumerate() {
-            send_from(&mut c, &t, k as u64 + 1, *p, to);
-        }
-        c.tick(&mut t).unwrap();
-        c.granted.values().copied().collect()
-    };
-    let places = run();
-    assert_eq!(places, run(), "each run the same");
-    assert_eq!(places.len(), from.len(), "each has a place");
-    for (k, p) in places.iter().enumerate() {
-        println!("#5592 pond, body {}: {}", k + 1, shown(to, Ok(*p)));
-    }
-    places
-}
-
-#[test]
-fn of_two_bodies_south_of_a_point_by_the_north_bank_only_the_first_goes_round() {
-    let bank = at_mm(5_000, -5_050);
-    let places = round_the_pond(bank, &[at_mm(5_000, -8_000), at_mm(5_500, -8_000)]);
-    assert_eq!(places, [at_mm(4_913, -5_000), at_mm(5_000, -6_450)]);
-}
-
-#[test]
-fn of_two_bodies_either_side_of_the_pond_the_first_by_id_gets_the_nearest_ground_and_both_are_north()
- {
-    let bank = at_mm(5_000, -5_050);
-    let places = round_the_pond(bank, &[at_mm(5_000, -8_000), at_mm(5_000, -3_000)]);
-    let [a, b] = places[..] else {
-        unreachable!("two places")
-    };
-    let edge = -5_000_000;
-    assert!((edge..=edge + NEAR_PITCH).contains(&a.z), "{a:?}");
-    assert!(b.z >= edge && flat(a, b) >= 640_000, "{a:?} {b:?}");
-}
-
-#[test]
-fn bodies_sent_to_the_middle_of_a_pond_stay_on_their_own_bank() {
-    let (mut t, _) = town_with_a_long_pond(0);
-    let middle = at_mm(5_000, -5_500);
-    let mut c = Runner::new(TICK);
-    send_from(&mut c, &t, 1, at_mm(5_000, -8_000), middle);
-    c.tick(&mut t).unwrap();
-    send_from(&mut c, &t, 2, at_mm(5_500, -8_000), middle);
-    c.tick(&mut t).unwrap();
-    let (a, b) = (c.granted[&id(1)], c.granted[&id(2)]);
-    println!("#5592 mid-pond: {a:?}, then {b:?}");
-    assert_eq!(a, at_mm(5_000, -6_200));
-    assert!(b.z <= -6_000_000, "its own bank: {b:?}");
-}
-
-#[test]
-fn a_nearest_place_kept_for_anothers_room_leaves_the_next_body_on_its_own_side() {
-    let (mut t, _) = town_with_a_long_pond(0);
-    let held = at_mm(5_000, -4_950);
-    let mut c = Runner::new(TICK);
-    // Another target on the same ground: a clear point, held.
-    send_from(&mut c, &t, 1, at_mm(5_000, -3_000), held);
-    c.tick(&mut t).unwrap();
-    assert_eq!(c.granted[&id(1)], held);
-    let bank = at_mm(5_000, -5_050);
-    send_from(&mut c, &t, 2, at_mm(5_000, -8_000), bank);
-    c.tick(&mut t).unwrap();
-    println!("#5592 kept nearest: {}", shown(bank, Ok(c.granted[&id(2)])));
-    assert_eq!(c.granted[&id(2)], at_mm(5_000, -6_450));
-}
-
-/// What a point that is not clear costs, in walks found and walks that found no way, for each of four bodies in turn.
-#[test]
-fn a_point_that_is_not_clear_measures_few_walks() {
-    let (mut t, _) = town_with_a_long_pond(0);
-    let ground = t.ground;
-    let target = Target::new(ground, at_mm(5_000, -5_050));
-    for from in [at_mm(5_000, -8_000), at_mm(5_000, -3_000)] {
-        let counts = t.with_ground(|_, g| {
-            let mut g = Walks(g, 0, 0);
-            let mut spots = Spots::new();
-            let mut asks = Vec::new();
-            (1..=4u64)
-                .map(|n| {
-                    asks.push(Ask {
-                        who: id(n),
-                        order: id(100 + n),
-                        node: ground,
-                        from: Vec3::new(from.x + 300_000 * (n as i64 - 1), 0, from.z),
-                        target,
-                        carried: false,
-                    });
-                    (g.1, g.2) = (0, 0);
-                    spots.write(&mut g, &asks, n as i64).expect("written");
-                    (g.1, g.2, spots.of(id(n), &target))
-                })
-                .collect::<Vec<_>>()
-        });
-        println!("#5592 not clear, from {from:?}, (found, no way, place): {counts:?}");
-        assert!(
-            counts
-                .iter()
-                .all(|c| c.1 == 0 && matches!(c.2, Some(Ok(_))))
-        );
-    }
-}
-
-/// The town's ground, counting the walks measured on it: those found, and those that found no way.
-struct Walks<'a>(&'a mut dyn Ground, usize, usize);
+/// The town's ground, counting the walks measured on it.
+struct Walks<'a>(&'a mut dyn Ground, usize);
 
 impl Ground for Walks<'_> {
     fn stand(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
@@ -1504,10 +1312,10 @@ fn a_lone_asker_to_a_clear_point_measures_one_walk() {
             carried: false,
         };
         let (place, walks) = t.with_ground(|_, g| {
-            let mut g = Walks(g, 0, 0);
+            let mut g = Walks(g, 0);
             let mut spots = Spots::new();
             spots.write(&mut g, &[ask], 0).expect("written");
-            (spots.of(id(1), &target), g.1 + g.2)
+            (spots.of(id(1), &target), g.1)
         });
         println!("#5592 walks measured from {from:?} to {to:?}: {walks}, granted {place:?}");
         assert_eq!((place, walks), (Some(Ok(to)), 1));
@@ -1570,23 +1378,34 @@ fn install(t: &mut Town, log: &mut Vec<Part>, p: Part) {
     log.push(p);
 }
 
-/// Where lone bodies from the north and the south of the pond are placed when sent to a point 50 mm inside it, and
-/// from the north to a clear point on its north bank.
-fn banks(t: &mut Town) -> [Vec3; 3] {
-    let g = t.ground;
-    let (bank, clear) = (at_mm(5_000, -5_050), at_mm(5_000, -4_000));
-    let mut to = |who, from, to| bind(t, who, g, from, Target::new(g, to)).expect("a place");
-    [
-        to(1, at_mm(5_000, 0), bank),
-        to(2, at_mm(5_000, -8_000), bank),
-        to(3, at_mm(5_000, 0), clear),
-    ]
+/// The places given round the clear point north of the pond: to a lone body from each side of it, then to four sent
+/// together.
+fn round_the_point(t: &mut Town) -> Vec<Vec3> {
+    let (g, to) = (t.ground, at_mm(5_000, -4_000));
+    let from = [
+        (7_000, -7_000),
+        (9_000, -10_000),
+        (5_000, 0),
+        (3_000, -8_000),
+    ];
+    let from = from.map(|(x, z)| at_mm(x, z));
+    let mut places = Vec::new();
+    for (k, f) in from.into_iter().enumerate() {
+        places.push(bind(t, 1 + k as u64, g, f, Target::new(g, to)).expect("a place"));
+    }
+    let mut c = Runner::new(TICK);
+    for (k, f) in from.into_iter().enumerate() {
+        send_from(&mut c, t, 11 + k as u64, f, to);
+    }
+    c.tick(t).unwrap();
+    places.extend(c.granted.values());
+    assert_eq!(places.len(), 8, "each has a place");
+    places
 }
 
-/// A change of the ground that splits a stretch of it, or joins two, is in the next grant: walls put up round the
-/// ground beside a point in the pond make it a pocket of its own, then are taken away. A clear point in the pocket is
-/// one no walk reaches (#4072). A world rebuilt from its log, and one restored from a checkpoint, gives the same
-/// places as the one that ran.
+/// The grant after a change of the ground uses the ground as it is: walls put up round a clear point make it a pocket
+/// no walk reaches (#4072), then are taken away. A world rebuilt from its log, and one restored from a checkpoint,
+/// gives lone bodies and a crowd the same places as the one that ran, after each change.
 #[test]
 fn the_grant_after_a_change_uses_the_ground_as_it_is_and_a_restart_gives_the_same() {
     let (mut t, nodes) = town_with_a_long_pond(3);
@@ -1615,7 +1434,6 @@ fn the_grant_after_a_change_uses_the_ground_as_it_is_and_a_restart_gives_the_sam
         orientation: Quat::IDENTITY,
         support: place.support,
     };
-    // Off the ground until it is walls: its box over the pond.
     let p = part(
         &t,
         thing,
@@ -1626,73 +1444,62 @@ fn the_grant_after_a_change_uses_the_ground_as_it_is_and_a_restart_gives_the_sam
         },
     );
     install(&mut t, &mut log, p);
-    let p = set_boxes(&t, thing, &[[1_500, 500, 100, 100]]);
-    install(&mut t, &mut log, p);
-    let open = banks(&mut t);
-    // Walls west, east and north of the bank beside the point (x 4.1 m to 5.9 m, z -5 m to -3.2 m), into the pond.
-    let walls = [
+    // Its box over the pond; then walls west, east and north of the point, into the pond; then its box again.
+    let away: &[[u64; 4]] = &[[1_500, 500, 100, 100]];
+    let walls: &[[u64; 4]] = &[
         [500, 1_850, 100, 1_150],
         [2_500, 1_850, 100, 1_150],
         [1_500, 2_900, 1_100, 100],
     ];
-    let p = set_boxes(&t, thing, &walls);
-    install(&mut t, &mut log, p);
-    let split = banks(&mut t);
-    let restarted = |log: &[Part]| {
+    let to = at_mm(5_000, -4_000);
+    let mut seen = Vec::new();
+    for boxes in [away, walls, away] {
+        let p = set_boxes(&t, thing, boxes);
+        install(&mut t, &mut log, p);
+        let ran = round_the_point(&mut t);
+        let header = t.doors.header.clone();
+        let started = |tree: Tree| {
+            let next = tree.next();
+            let doors = Doors::new(header.clone(), t.doors.rules.clone(), next);
+            Town::new(tree, ground, doors).expect("the town")
+        };
         let mut tree = base.frozen();
-        let header = &t.doors.header;
-        for p in log {
-            tree.apply(header, p).expect("applied");
+        for p in &log {
+            tree.apply(&header, p).expect("applied");
         }
-        let next = tree.next();
-        Town::new(
-            tree,
-            ground,
-            Doors::new(header.clone(), t.doors.rules.clone(), next),
-        )
-        .expect("the town")
+        let mut rebuilt = started(tree);
+        assert_eq!(round_the_point(&mut rebuilt), ran, "rebuilt from its log");
+        // Through a checkpoint on the disk.
+        let dir =
+            std::env::temp_dir().join(format!("souls-5592-{}-{}", std::process::id(), log.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let version = Version {
+            lineage: Scope(header.lineage.0),
+            zone: header.zone,
+            epoch: 1,
+            sequence: rebuilt.tree.next(),
+        };
+        let mut c = Checkpoints::open(&dir, 1, Blobs::default()).expect("opened");
+        c.take(&mut rebuilt.tree, version, log.len() as u64, b"")
+            .expect("taken");
+        c.wait().expect("written");
+        let mut restored = started(restore(&dir).expect("read").expect("a checkpoint").tree);
+        assert_eq!(round_the_point(&mut restored), ran, "from a checkpoint");
+        std::fs::remove_dir_all(&dir).expect("removed");
+        seen.push(ran);
+    }
+    println!("#5592 round the point: {seen:?}");
+    let [open, walled, again] = &seen[..] else {
+        unreachable!("three states")
     };
-    assert_eq!(banks(&mut restarted(&log)), split, "rebuilt from its log");
-    // Through a checkpoint on the disk.
-    let dir = std::env::temp_dir().join(format!("souls-5592-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let mut at = restarted(&log);
-    let version = Version {
-        lineage: Scope(at.doors.header.lineage.0),
-        zone: at.doors.header.zone,
-        epoch: 1,
-        sequence: at.tree.next(),
-    };
-    let mut c = Checkpoints::open(&dir, 1, Blobs::default()).expect("opened");
-    c.take(&mut at.tree, version, log.len() as u64, b"")
-        .expect("taken");
-    c.wait().expect("written");
-    let tree = restore(&dir).expect("read").expect("a checkpoint").tree;
-    let next = tree.next();
-    let doors = Doors::new(at.doors.header.clone(), at.doors.rules.clone(), next);
-    let mut restored = Town::new(tree, ground, doors).expect("the town");
-    assert_eq!(banks(&mut restored), split, "restored from a checkpoint");
-    std::fs::remove_dir_all(&dir).expect("removed");
-    let p = set_boxes(&t, thing, &[[1_500, 500, 100, 100]]);
-    install(&mut t, &mut log, p);
-    let joined = banks(&mut t);
-    println!("#5592 open {open:?}\n  split {split:?}\n  joined {joined:?}");
-    assert_eq!(joined, open, "the walls taken away, as before them");
-    let bank = at_mm(5_000, -5_050);
-    // Beside the point, and at it, as the rows above.
-    let beside = [at_mm(5_000, -4_950), at_mm(4_913, -5_000)];
-    assert_eq!(open, [beside[0], beside[1], at_mm(5_000, -4_000)]);
+    assert_eq!(open, again, "the walls taken away, as before them");
+    // Each lone body, and the first of the crowd by id.
+    assert!(open[..5].iter().all(|p| *p == to), "at the point: {open:?}");
+    assert!(open[5..].iter().all(|p| *p != to), "one holder: {open:?}");
     let pocket = [4_100_000, 5_900_000, -5_000_000, -3_200_000];
     assert!(
-        split.iter().all(|p| !inside(*p, pocket)),
-        "never in the pocket"
-    );
-    // The nearest ground outside the pocket is the south bank, whichever side the body is on.
-    assert!(
-        split[..2]
-            .iter()
-            .all(|p| flat(*p, bank) <= 1_500_000 && p.z <= -6_000_000),
-        "the nearest ground a walk reaches: {split:?}"
+        walled.iter().all(|p| !inside(*p, pocket)),
+        "never in the pocket: {walled:?}"
     );
 }
 
