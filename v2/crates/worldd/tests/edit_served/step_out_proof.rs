@@ -410,7 +410,7 @@ impl Crew {
         } else {
             1_000_000
         };
-        if m.yard != YARD {
+        if plan(v3(m.yard.0, 0, m.yard.1), v3(YARD.0, 0, YARD.1)) > M {
             // From the west the straight way to its east edge runs into it: round its north side first.
             let north = |d: i64| v3(mid.x + d, 0, mid.z + 3 * M);
             go(
@@ -1998,14 +1998,16 @@ fn agree(a: (i64, i64), b: (i64, i64)) -> bool {
 /// from where its put really ends ([`matched_known`], and after every start). `None` when its frame is at another
 /// angle: it is said, and is not a start.
 fn match_world(tag: &str, kind: Kind, serve: &[&str]) -> Option<(Crew, Goes, Vec<Vec3>)> {
-    let half = match kind {
-        Kind::Step => 935_000,
-        Kind::Walk => 955_000,
+    // The walk's yard is 20 mm west, so that both arms' last crew walk is as long (3.005 m).
+    let (half, yard) = match kind {
+        Kind::Step => (935_000, YARD),
+        Kind::Walk => (955_000, (55_980_000, YARD.1)),
     };
     let (mut c, _) = Crew::make(&Make {
         tag,
         souls: 4,
         half,
+        yard,
         serve,
         ..Make::default()
     });
