@@ -586,7 +586,14 @@ pub struct Around<'a> {
     /// #5658: whether a carrier's step that comes nearer another body than its room is refused: asked only when one
     /// does. False only with passing on, where the step is taken slowly all the same and counted as let through.
     pub body_room: &'a dyn Fn() -> bool,
+    /// #5658: whether a body may stand at a point of the crew's ground as the walkers' floor is now (no cut forgiven).
+    pub stands: &'a dyn Fn(Id, Vec3) -> bool,
 }
+
+/// #5658: how far short of the part's place the carriers of a put from further off ([`PUT_FAR`]) stop walking beside
+/// it, µm, tried in this order: the first at which each of them ends on floor it can stand on, outside the cut the
+/// part will make and within reach of its hold at the part's place. The part goes on to its place in their hands.
+const FAR_SHORT: [i64; 4] = [450_000, 300_000, 150_000, 600_000];
 
 /// How far apart the points of a walk to a new point are asked of the ground, µm (#5612): what the ground leaves out
 /// between two of them would be a sliver this wide.
@@ -2476,6 +2483,44 @@ impl Assembly {
             .collect();
         let straight = match far_off {
             Some(r) => Err(r),
+            // #5658: from further off, its carriers walk beside it and stop short of its place ([`FAR_SHORT`]) where
+            // each can stand; where no such stop is, all the way beside it as a short set-in goes (the cut it makes
+            // is judged below, as ever).
+            None if beyond => {
+                let far = i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX).max(1);
+                let cut = |at: Vec3| {
+                    let to = Frame { node: to, slot };
+                    let r = sim::ground::HUMAN_RADIUS;
+                    sim::ground::scene::cut_at(tree, ground, part, to, place, seat_turn, r, at)
+                        .unwrap_or(true)
+                };
+                let mut found = None;
+                for short in FAR_SHORT {
+                    let on = |a: i64, b: i64| {
+                        b - i64::try_from(i128::from(b - a) * i128::from(short) / i128::from(far))
+                            .unwrap_or(0)
+                    };
+                    let stop = Vec3::new(on(from.0.x, end.0.x), end.0.y, on(from.0.z, end.0.z));
+                    let Ok(w) = ways_turning(&rest, ends, from.0, stop, (from.1, end.1), walkable)
+                    else {
+                        continue;
+                    };
+                    let stands = rest.iter().all(|c| {
+                        let at = w.iter().find(|w| w.body == c.body).map_or(c.feet, |w| w.to);
+                        out_of_reach(&[moved(c, at)], end).is_ok()
+                            && (around.stands)(c.body, at)
+                            && !cut(at)
+                    });
+                    if stands {
+                        found = Some(w);
+                        break;
+                    }
+                }
+                match found {
+                    Some(w) => Ok(w),
+                    None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
+                }
+            }
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
         };
         // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be
@@ -4207,6 +4252,7 @@ mod tests {
                         clear: &|_, _, _| self.open,
                         far: &|_, _, _| false,
                         body_room: &|| true,
+                        stands: &|_, _| true,
                     },
                 )
                 .map(|(_, walks)| walks)

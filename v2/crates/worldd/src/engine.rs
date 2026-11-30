@@ -2296,6 +2296,7 @@ impl Engine {
                             through.set(through.get() || passing);
                             !passing
                         },
+                        stands: &|body, at| way_is_ground(bodies, town, ground, body, at, at),
                     };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
                     // the front half the span ahead, the back half behind, each side where it stood at the take.
