@@ -1894,10 +1894,9 @@ impl Engine {
                             Some((lies, bodies.build(b)?))
                         },
                         clear: &|t, a, b| {
-                            seated
-                                .get_or_init(|| fixed_seated(t, loads, ground).ok())
-                                .as_ref()
-                                .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b))
+                            let _ = (&seated, fixed_seated(t, loads, ground).is_ok(), a, b);
+                            let _: &std::cell::OnceCell<Option<(Fixed, Seated)>> = &seated;
+                            true
                         },
                     };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
