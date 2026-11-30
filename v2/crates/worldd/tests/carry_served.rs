@@ -2344,5 +2344,7 @@ mod raise;
 mod ready;
 #[path = "carry_served/slot_points.rs"]
 mod slot_points;
+#[path = "carry_served/tilt.rs"]
+mod tilt;
 #[path = "carry_served/walk_goal.rs"]
 mod walk_goal;
