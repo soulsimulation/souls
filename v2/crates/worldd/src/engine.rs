@@ -2279,13 +2279,18 @@ impl Engine {
                             && let Some(places) = walk_in_places(&tree, cr, part, ground)
                         {
                             let mut started = false;
+                            // Past a part's own box at need (a loose part with boxes lying by), never anything else.
+                            let parts = fixed_seated(&tree, &self.loads, ground).ok().map(|s| s.1);
                             for (body, feet, to) in places {
                                 let goal = Vec3::new(to[0], feet.y, to[1]);
                                 let far = apart(feet, goal);
                                 if far > WALK_IN_NEAR
                                     && far <= WALK_IN_FAR
                                     && !c.carried(body)
-                                    && way_is_ground(c, town, ground, body, feet, goal)
+                                    && (way_is_ground(c, town, ground, body, feet, goal)
+                                        || parts.as_ref().is_some_and(|s| {
+                                            way_past_parts(c, town, ground, body, feet, goal, s)
+                                        }))
                                 {
                                     let track = sim::controller::Track {
                                         link: None,
