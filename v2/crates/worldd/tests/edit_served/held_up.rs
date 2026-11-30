@@ -10,7 +10,7 @@
 use super::*;
 use replica::tree::Tree;
 use replica::world_model::{plain, show};
-use sim::ground::scene::{Scene, within, xform_to};
+use sim::ground::scene::{Scene, Solid, solids_under, within, xform_to};
 use sim::walk::town::Town;
 use std::fmt::Write as _;
 
@@ -4073,12 +4073,37 @@ fn kept_state_dump() {
     }
 }
 
+/// The open ground `g` cut from `scene` as [`Town`] cuts it when a world starts (`Town::assemble_for` at v0.152.0): its
+/// surface, and the squares it was cut in.
+fn cut_from(scene: &Scene, g: Id) -> (sim::mover::Surface, Vec<(i32, i32)>) {
+    let radius = replica::kinds::sizes::Size::Standard.radius_mm();
+    let mut open = sim::ground::OpenGround::prepare(scene, radius).expect("the open ground");
+    if let Some(t) = &scene.terrain {
+        open = open.on(t.clone());
+    }
+    let pieces: Vec<_> = (open.cut_all(1).into_iter())
+        .flat_map(|(_, p)| p.pieces)
+        .collect();
+    let on = open.on_terrain(&pieces);
+    let squares = open.squares();
+    let surface = sim::mover::Surface::new(g, pieces);
+    let surface = match &scene.terrain {
+        Some(t) => surface.on_terrain(t.clone(), on),
+        None => surface,
+    };
+    (surface, squares)
+}
+
 /// Steps a copy of a body with the engine's own ground step ([`sim::mover::Surface::step`]), from `from` with the
 /// same velocity for `ticks` ticks: where it ends. None when it can't stand there.
-fn pushed(town: &mut Town, g: Id, from: Vec3, velocity: Vec3, ticks: i64) -> Option<Vec3> {
+fn pushed(
+    surface: &sim::mover::Surface,
+    g: Id,
+    from: Vec3,
+    velocity: Vec3,
+    ticks: i64,
+) -> Option<Vec3> {
     use replica::pose::{ControllerInput, Frame, Mode};
-    let view = town.view();
-    let surface = view.surfaces().get(&g)?;
     let frame = Frame {
         node: g,
         slot: None,
@@ -4097,84 +4122,211 @@ fn pushed(town: &mut Town, g: Id, from: Vec3, velocity: Vec3, ticks: i64) -> Opt
     Some(body.pose.position)
 }
 
-/// A follower's logged inputs ([`replay`]'s reading), from a **kept** world, on a ground built whole from that world
-/// just before the walk (`KEPT_AT`) and one built whole from `KEPT_BASE` (the west bay standing). **First, known
-/// answers on each ground, or it stops with NO RESULT:** steps over open ground move exactly as their inputs say, and a
-/// body pushed into the west face of a post that stands in both trees stops 341 mm from it (a body's radius, the
-/// ground's 60 mm and its 1 mm). It shows what the engine's own step does on these two grounds, built whole here. **It
-/// doesn't show which ground the live world had.** `KEPT_IDS`: the follower's body, then the standing frame.
+/// What a thing is in a kept tree: its kind, its parent, its place on the ground, and its boxes there.
+fn thing_in(tree: &Tree, g: Id, id: &str) -> (Id, String, Option<String>, Vec3, Quat, Vec<Solid>) {
+    let gh = tree.handle(g).unwrap();
+    let mut stack = vec![gh];
+    while let Some(h) = stack.pop() {
+        let n = tree.node(h).unwrap();
+        if show(n.id()) == id {
+            let x = xform_to(tree, h, gh).unwrap();
+            let boxes = solids_under(tree, h, gh).unwrap();
+            let (kind, parent) = (plain(n.kind().as_str()).to_owned(), n.parent().map(show));
+            return (n.id(), kind, parent, x.pos, x.rot, boxes);
+        }
+        stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+    }
+    panic!("NO RESULT: no {id} on the ground in this tree")
+}
+
+/// A follower's logged inputs on **two grounds that differ only in one bay's old boxes**, both cut by the engine's own
+/// code from one kept world's tree just before its walk: without those boxes, and with them added. They are read from
+/// the same world's log, while the bay stood. **Every check comes first, or it stops with NO RESULT** (#5625 has them,
+/// and how a result is read). It runs the engine's own ground step in memory. **It isn't the live ground, and it
+/// doesn't show which ground the live world had.** `KEPT_WORLD`: the kept folder. `KEPT_AT`: `first:last`, the entry
+/// just before the walk and its last one. `KEPT_OLD`: the last entry while the bay stood. `KEPT_IDS`: the follower's
+/// body, the bay, the bay whose frames stand in both trees, and those two frames. `KEPT_EDGE`: the edge's x, µm.
 #[test]
 #[ignore = "reads a kept world named by KEPT_WORLD"]
-fn kept_replay_on_two_grounds() {
+fn kept_replay_with_and_without_old_boxes() {
     let var = |n: &str| std::env::var(n).unwrap_or_else(|_| panic!("{n}"));
     let from = PathBuf::from(var("KEPT_WORLD"));
-    let base = PathBuf::from(var("KEPT_BASE"));
-    let at: u64 = var("KEPT_AT").parse().unwrap();
+    let at = var("KEPT_AT");
+    let (at, to) = at.split_once(':').expect("first:last");
+    let (at, to): (u64, u64) = (at.parse().unwrap(), to.parse().unwrap());
+    let stood: u64 = var("KEPT_OLD").parse().unwrap();
+    let edge: i64 = var("KEPT_EDGE").parse().unwrap();
     let ids = var("KEPT_IDS");
-    let (follower, post_of) = ids.split_once(',').unwrap();
+    let names: Vec<&str> = ids.split(',').collect();
+    let [follower, bay, standing, frames @ ..] = &names[..] else {
+        panic!("KEPT_IDS: {ids}");
+    };
+    assert_eq!(frames.len(), 2, "KEPT_IDS names two frames");
+
     let now = kept_world(&from, &scratch("hkn"), at);
-    let old = kept_world(&base, &scratch("hko"), u64::MAX);
-    let whole = kept_world(&from, &scratch("hkw"), u64::MAX);
-    let mut parts = all_parts(&whole);
-    let first = (parts.iter())
-        .position(|p| p.effects.iter().any(|e| e.envelope.sequence > at))
-        .expect("parts after KEPT_AT");
-    parts.drain(..first);
-    for (name, w) in [
-        (
-            "the ground built whole from the world just before the walk",
-            &now,
-        ),
-        (
-            "the ground built whole from the base, the west bay standing",
-            &old,
-        ),
-    ] {
-        let (copy, rules) = served_copy(w);
-        let t = copy.tree();
-        let gh = t.handle(w.ground).unwrap();
-        let mut find = BTreeMap::new();
-        let mut stack = vec![t.handle(w.root).unwrap()];
-        while let Some(h) = stack.pop() {
-            find.insert(show(t.node(h).unwrap().id()), h);
-            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
-        }
-        let boxes = sim::ground::scene::solids_under(t, find[post_of], gh).expect("its boxes");
-        // The box whose west face is furthest west: a post of the frame.
-        let post = (boxes.iter())
+    let then = kept_world(&from, &scratch("hko"), stood);
+    let whole = kept_world(&from, &scratch("hkw"), to);
+    let g = now.ground;
+    let ((now_copy, now_rules), (then_copy, _)) = (served_copy(&now), served_copy(&then));
+    let (now_tree, then_tree) = (now_copy.tree(), then_copy.tree());
+
+    // Check 1: the two trees.
+    let (bay_now, bay_then) = (thing_in(now_tree, g, bay), thing_in(then_tree, g, bay));
+    for (when, b) in [("just before the walk", &bay_now), ("while it stood", &bay_then)] {
+        say!(
+            "CHECK 1: {bay} {when}: kind {}, parent {:?}, at {:?} {:?}, {} boxes",
+            b.1,
+            b.2,
+            b.3,
+            b.4.parts(),
+            b.5.len()
+        );
+    }
+    let h = then_tree.handle(bay_then.0).unwrap();
+    for c in then_tree.children(h).unwrap_or(&[]) {
+        let id = show(then_tree.node(*c).unwrap().id());
+        let t = thing_in(then_tree, g, &id);
+        say!("CHECK 1: it held {id}: kind {}, at {:?}, boxes {:?}", t.1, t.3, t.5);
+    }
+    assert_eq!(
+        (bay_now.3, bay_now.4.parts()),
+        (bay_then.3, bay_then.4.parts()),
+        "NO RESULT: the bay's pose"
+    );
+    assert!(
+        bay_now.5.is_empty() && !bay_then.5.is_empty(),
+        "NO RESULT: the bay's boxes, now {:?}, then {:?}",
+        bay_now.5,
+        bay_then.5
+    );
+    let mut posts = Vec::new();
+    for f in frames {
+        let (a, b) = (thing_in(now_tree, g, f), thing_in(then_tree, g, f));
+        say!("CHECK 1: {f} just before the walk: {a:?}");
+        say!("CHECK 1: {f} while the bay stood: {b:?}");
+        assert!(
+            a.1.starts_with("mars:rack_upright") && a.2.as_deref() == Some(*standing),
+            "NO RESULT: {f} isn't a rack upright in {standing}"
+        );
+        assert_eq!(
+            format!("{a:?}"),
+            format!("{b:?}"),
+            "NO RESULT: {f} differs between the trees"
+        );
+        // Its west post: the box whose west face is furthest west, and as tall as the frame.
+        let post = (a.5.iter())
+            .filter(|s| s.y1 - s.y0 > 2_000_000)
             .min_by_key(|s| s.ring.iter().map(|p| p[0]).min())
-            .expect("a box");
+            .expect("NO RESULT: a post");
         let face = post.ring.iter().map(|p| p[0]).min().unwrap();
-        let zs: Vec<i64> = post.ring.iter().map(|p| p[1]).collect();
-        let z = (zs.iter().min().unwrap() + zs.iter().max().unwrap()) / 2;
-        let mut town = committed_town(&copy, rules, w.ground);
-        // Known answer 1: over open ground, each tick moves by its input, to the µm.
+        let zs = || post.ring.iter().map(|p| p[1]);
+        posts.push((*f, face, (zs().min().unwrap() + zs().max().unwrap()) / 2));
+    }
+
+    // Check 2: the two scenes. "With" is a copy of "without" with the old boxes added at the end of its list.
+    let without = Scene::of(now_tree, g).expect("the open ground's scene");
+    let added = bay_then.5;
+    let mut with = without.clone();
+    with.solids.extend(added.iter().cloned());
+    let same = without.solids.len();
+    assert_eq!(
+        format!("{:?}", without.solids),
+        format!("{:?}", &with.solids[..same]),
+        "NO RESULT: the other boxes"
+    );
+    assert_eq!(
+        format!("{added:?}"),
+        format!("{:?}", &with.solids[same..]),
+        "NO RESULT: the added boxes"
+    );
+    say!("CHECK 2: {same} boxes in both, {} added: {added:?}", added.len());
+
+    // Check 3: the cut.
+    let (no_boxes, squares) = cut_from(&without, g);
+    let (boxes, other) = cut_from(&with, g);
+    assert_eq!(squares, other, "NO RESULT: the squares differ");
+    let mut town = committed_town(&now_copy, now_rules, g);
+    let town_pieces = {
+        let view = town.view();
+        format!("{:?}", view.surfaces().get(&g).expect("its surface").pieces())
+    };
+    assert!(
+        town_pieces == format!("{:?}", no_boxes.pieces()),
+        "NO RESULT: cut here without the boxes, the open ground isn't the town's"
+    );
+    say!(
+        "CHECK 3: {} squares in both; {} pieces without the boxes, the same as the town's, and {} with them",
+        squares.len(),
+        no_boxes.pieces().len(),
+        boxes.pieces().len()
+    );
+
+    // Check 4: the added boxes are in one cut and not in the other.
+    for s in &added {
+        let mid = |k: usize| s.ring.iter().map(|p| p[k]).sum::<i64>() / 4;
+        let p = [mid(0), mid(1)];
+        let held = (no_boxes.holds(p), boxes.holds(p));
+        say!("CHECK 4: at {p:?}, an added box's middle: it holds a body without {}, with {}", held.0, held.1);
+        assert_eq!(held, (true, false), "NO RESULT: an added box's middle");
+    }
+
+    // Check 5: known answers on both grounds.
+    let grounds = [
+        ("WITHOUT the old boxes", &no_boxes),
+        ("WITH the old boxes", &boxes),
+    ];
+    for (name, surface) in grounds {
         let open = v3(58 * M, 0, -31 * M);
-        let v = v3(-1_400_000, 0, 300_000);
-        let got = pushed(&mut town, w.ground, open, v, 10);
+        let got = pushed(surface, g, open, v3(-1_400_000, 0, 300_000), 10);
         let want = v3(open.x - 700_000, 0, open.z + 150_000);
-        say!("KNOWN {name}: 10 steps over open ground from {open:?}: {got:?}, should be {want:?}");
+        say!("CHECK 5 {name}: 10 steps over open ground from {open:?}: {got:?}, should be {want:?}");
         assert!(
             got.is_some_and(|p| (p.x, p.z) == (want.x, want.z)),
             "NO RESULT: {name}: the open-ground steps"
         );
-        // Known answer 2: pushed east into that post's west face.
-        let start = v3(face - 1_000_000, 0, z);
-        let got = pushed(&mut town, w.ground, start, v3(1_400_000, 0, 0), 30);
-        say!(
-            "KNOWN {name}: pushed east from {start:?} into the post whose west face is at x {face}: {got:?}; it should stop at x {}",
-            face - 341_000
-        );
-        assert!(
-            got.is_some_and(|p| (p.x - (face - 341_000)).abs() <= 1_000),
-            "NO RESULT: {name}: the push into a standing post"
-        );
-        replay_rows(&parts, w.ground, follower, name, &mut town);
+        for (f, face, z) in &posts {
+            let start = v3(face - 1_000_000, 0, *z);
+            let got = pushed(surface, g, start, v3(1_400_000, 0, 0), 30);
+            let want = face - 341_000;
+            say!(
+                "CHECK 5 {name}: pushed east from {start:?} into {f}'s west post, its face at x {face}: {got:?}, should stop at x {want}"
+            );
+            assert!(
+                got.is_some_and(|p| (p.x - want).abs() <= 1_000),
+                "NO RESULT: {name}: the push into {f}'s post"
+            );
+        }
+    }
+    say!("VERDICT: every check passed");
+
+    // The walk's parts, from the first with an entry after `at` to the one that holds entry `to`, and no further.
+    let mut parts = all_parts(&whole);
+    let holds_entry = |p: &replica::effects::Part, yes: &dyn Fn(u64) -> bool| {
+        p.effects.iter().any(|e| yes(e.envelope.sequence))
+    };
+    let first = (parts.iter())
+        .position(|p| holds_entry(p, &|n| n > at))
+        .expect("parts after the walk's first entry");
+    let last = (parts.iter())
+        .position(|p| holds_entry(p, &|n| n == to))
+        .expect("the part with the walk's last entry");
+    parts.truncate(last + 1);
+    parts.drain(..first);
+    say!("the walk's parts: {first} to {last}");
+    for (name, surface) in grounds {
+        replay_rows(&parts, g, follower, name, surface, edge);
     }
 }
 
-/// [`replay`]'s reading of follower `body` in `parts`, on one ground.
-fn replay_rows(parts: &[replica::effects::Part], g: Id, body: &str, name: &str, town: &mut Town) {
+/// Follower `body`'s logged inputs in `parts`, stepped on `surface`, and how its x compares with the edge's.
+fn replay_rows(
+    parts: &[replica::effects::Part],
+    g: Id,
+    body: &str,
+    name: &str,
+    surface: &sim::mover::Surface,
+    edge: i64,
+) {
     use replica::pose::{ControllerInput, Frame, Mode};
     let mut rows: Vec<(i64, Vec3)> = Vec::new();
     let mut inputs: BTreeMap<i64, Vec3> = BTreeMap::new();
@@ -4205,8 +4357,6 @@ fn replay_rows(parts: &[replica::effects::Part], g: Id, body: &str, name: &str, 
         say!("REPLAY on {name}: NO RESULT: no rows of {body} after the moment");
         return;
     };
-    let view = town.view();
-    let surface = view.surfaces().get(&g).expect("the open ground's surface");
     let frame = Frame {
         node: g,
         slot: None,
@@ -4221,6 +4371,7 @@ fn replay_rows(parts: &[replica::effects::Part], g: Id, body: &str, name: &str, 
     let logged: BTreeMap<i64, Vec3> = rows.iter().copied().collect();
     let last = rows.last().unwrap().0;
     let (mut same, mut first, mut most, mut seen) = (0, None, 0, 0);
+    let (mut west, mut run, mut longest) = (from.x, 0, 0);
     for tick in t0 + 1..=last {
         let input = ControllerInput {
             velocity: inputs.get(&tick).copied().unwrap_or(Vec3::ZERO),
@@ -4234,6 +4385,9 @@ fn replay_rows(parts: &[replica::effects::Part], g: Id, body: &str, name: &str, 
         };
         seen += 1;
         let at = b.pose.position;
+        west = west.min(at.x);
+        run = if (at.x - edge).abs() <= 2 { run + 1 } else { 0 };
+        longest = longest.max(run);
         let off = (at.x - want.x).abs().max((at.z - want.z).abs());
         most = most.max(off);
         if off <= 2 {
@@ -4242,6 +4396,16 @@ fn replay_rows(parts: &[replica::effects::Part], g: Id, body: &str, name: &str, 
             first = Some((tick - t0, at, *want));
         }
     }
+    let verdict = if west < edge - 2 {
+        "PASSED"
+    } else if longest >= 2 {
+        "HELD"
+    } else {
+        "OTHER"
+    };
+    say!(
+        "VERDICT {name}: {verdict}: at most {longest} replayed rows in a row within 2 µm of x {edge}; its furthest west is x {west}"
+    );
     say!(
         "REPLAY of {body} on {name}: {} rows, {} inputs; {same} of {seen} later rows are the same to 2 µm, at most {most} µm off; the first that isn't (ticks on, replayed, logged): {first:?}; it ends at {:?}, the log at {:?}",
         rows.len(),
