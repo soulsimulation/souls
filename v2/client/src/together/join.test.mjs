@@ -295,7 +295,13 @@ test('#5658: part put asked of a crew that holds nothing yet takes its part firs
 test('#5658: a put refused with no way on named frees its part and its crew: set it down (then let go), or let go', async () => {
   const { nextOf } = await import('../cli/souls.mjs');
   const req = { op: 'carry', kind: 'part', do: 'put', crew, into: bay, slot: 'upright_a' };
-  const list = (holds) => async (r) => (r.do === 'list' ? { ok: true, crews: [{ id: crew, holds }] } : null);
+  const list = (holds, clear_below = true) => async (r) => (r.do === 'list' ? { ok: true, crews: [{ id: crew, holds, clear_below }] } : null);
+  // never a set-down named with a Soul where it would come down, or where that is not known
+  for (const under of [false, null]) {
+    const over = { ok: false, code: 'off-surface' };
+    await nextOf(list([{ id: frame }], under), req, over);
+    assert.equal(commandIn(over.next), 'wait');
+  }
   const held = { ok: false, code: 'off-surface' };
   await nextOf(list([{ id: frame }]), req, held);
   assert.equal(commandIn(held.next), `carry set-down ${crew}`);

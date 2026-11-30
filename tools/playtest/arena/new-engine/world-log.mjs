@@ -71,7 +71,7 @@ export const short = (id) => (id ? `${id.slice(0, 8)}:${id.split('-')[1]}` : nul
 
 /** #5658: the world's records of a move let through a part or a Soul, counted by these fixed names and nothing else:
  *  a crew's walk let through and its end, and a job's move (a put, a raise, a take) let through, by which. */
-export const PASSES = ['souls:pass', 'souls:passed', 'souls:through'];
+export const PASSES = ['souls:pass', 'souls:passed', 'souls:through', 'souls:landed-on'];
 const HOWS = ['put', 'raise', 'take'];
 /** Counts each of PASSES among a part's entries (`value`: whatever the part's entries decode to), into `into`; a
  *  `souls:through` is also counted by how (its event's field 2, when it is one of HOWS). No other text is read. */

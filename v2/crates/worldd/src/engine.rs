@@ -3530,6 +3530,39 @@ impl Engine {
                 match landed {
                     Ok(false) => {}
                     Ok(true) => {
+                        // #5658: a load that came to rest within a body's radius of a Soul's middle is said, never
+                        // hidden ([`LANDED_ON`]): who, and how near its outline on the plan.
+                        if let (Ok(Some((f, b))), Some(carry)) = (
+                            self.carries.get(&a).map_or(Ok(None), Carry::ends),
+                            self.carries.get(&a),
+                        ) {
+                            let d = [f[0] - b[0], f[1] - b[1]];
+                            let l = plan_len(d).max(1);
+                            let part = |v: i64, by: i64| {
+                                (i128::from(v) * i128::from(by) / i128::from(l)) as i64
+                            };
+                            let (hl, hw) = (carry.load.half_length, carry.load.half_width);
+                            let mid = [(f[0] + b[0]) / 2, (f[1] + b[1]) / 2];
+                            let (u, n) = ([part(d[0], hl), part(d[1], hl)], [part(-d[1], hw), part(d[0], hw)]);
+                            let q = [
+                                [mid[0] + u[0] + n[0], mid[1] + u[1] + n[1]],
+                                [mid[0] + u[0] - n[0], mid[1] + u[1] - n[1]],
+                                [mid[0] - u[0] - n[0], mid[1] - u[1] - n[1]],
+                                [mid[0] - u[0] + n[0], mid[1] - u[1] + n[1]],
+                            ];
+                            let near: Vec<(Id, i64)> = c
+                                .bodies()
+                                .filter_map(|m| {
+                                    let (g, at) = stands(c, m.id).ok()?;
+                                    let off = quad_distance(&q, [at.x, at.z]);
+                                    (g == carry.ground && off < sim::ground::HUMAN_RADIUS * 1000)
+                                        .then_some((m.id, off))
+                                })
+                                .collect();
+                            for (body, off) in near {
+                                self.out.push(landed_on_entry(carry.ground, now, a, board, body, off));
+                            }
+                        }
                         self.carries.remove(&a);
                         self.landed.insert(a);
                         self.unhold(a);
@@ -6926,6 +6959,38 @@ pub const HELD_SLACK: i64 = 100_000;
 pub const SEATED_AHEAD: Micros = 100_000;
 /// The pace a crew's carrier is looked ahead at from rest (#5571, [`Engine::walking_into_seated`]), µm a second: a walk's.
 pub const CREW_PACE: i64 = 1_400_000;
+
+/// #5658: the event of a load that came to rest within a body's radius of a Soul's middle.
+pub const LANDED_ON: &str = "souls:landed-on";
+
+/// The world's record of a load come to rest on or against a Soul (#5658), on `ground` at `at`: fields 1 the crew, 2
+/// the load, 3 the body, 4 how far the body's middle is from the load's outline on the plan, µm (0 under it).
+fn landed_on_entry(ground: Id, at: Micros, crew: Id, load: Id, body: Id, off: i64) -> Effect {
+    let fields = BTreeMap::from([
+        (1, crew.to_value()),
+        (2, load.to_value()),
+        (3, body.to_value()),
+        (4, Value::Uint(u64::try_from(off).unwrap_or(0))),
+    ]);
+    Effect {
+        envelope: replica::effects::Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: ground,
+        },
+        body: replica::effects::Body::Changes(Vec::new()),
+        events: Some(vec![replica::effects::Event {
+            name: Name::new(LANDED_ON).unwrap_or_else(|| unreachable!("a name")),
+            fields,
+            changes: Vec::new(),
+            rest: replica::effects::Rest::new(),
+        }]),
+        rest: replica::effects::Rest::new(),
+    }
+}
 
 /// #5658: the event of a job's move let through a part's own box ([`through_entry`]).
 pub const THROUGH: &str = "souls:through";

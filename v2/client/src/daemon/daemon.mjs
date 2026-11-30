@@ -2899,6 +2899,9 @@ async function joinActivity(req) {
   }
   return refused('join-usage', 'join <activity id> [<place> | any]');
 }
+/** #5658: how far from the line under a crew's part every other Soul's middle must be for a set-down to be named, µm:
+ *  a body's radius (0.28 m), half a part's width and room to spare. */
+const LANDING_CLEAR = 700_000;
 /** 0.135 C, A: carrying together and building with parts (`../carry/carry.mjs`), each command's intents sent once as
  *  `act`'s are, in order; the answers arrive as events. Positions are read from the copy. `list` names the crews. */
 async function carry(req) {
@@ -2930,7 +2933,22 @@ async function carry(req) {
   // Who is in each crew: its members as the world's node holds them in the copy (0.135), front and back first.
   const ends = (crew) => ['front', 'back'].map((end) => rows.get(crew)?.members?.find((m) => m.role.endsWith(`:${end}`))?.body);
   if (req.do === 'list') {
-    return closing({ ok: true, crews: crews.map((c) => ({ ...c, load: rows.get(c.id)?.load ?? state.opened?.[c.id] ?? null, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
+    // #5658: whether what a crew holds would come down clear of every other Soul if it were set down now: no body
+    // that is not its own within LANDING_CLEAR of the line between its front and its back (the part's length, with
+    // room for its width and a body's). Not known (null) where its ends are not placed.
+    const place = placer(rows, (id) => poses.get(id)?.slot ?? null, (r) => (r ? kinds[r.entry ?? r.kind] : null));
+    const clearBelow = (crew) => {
+      const [f, b] = ends(crew).map((id) => (id ? place(id) : null)), own = new Set((rows.get(crew)?.members ?? []).map((m) => m.body));
+      if (!f || !b) return null;
+      const [ax, az, bx, bz] = [f.pos[0], f.pos[2], b.pos[0], b.pos[2]], len2 = (bx - ax) ** 2 + (bz - az) ** 2;
+      return all.filter((r) => r.soul !== undefined && !own.has(r.id)).every((r) => {
+        const p = place(r.id);
+        if (!p) return true;
+        const t = len2 ? Math.max(0, Math.min(1, ((p.pos[0] - ax) * (bx - ax) + (p.pos[2] - az) * (bz - az)) / len2)) : 0;
+        return Math.hypot(p.pos[0] - (ax + t * (bx - ax)), p.pos[2] - (az + t * (bz - az))) >= LANDING_CLEAR;
+      });
+    };
+    return closing({ ok: true, crews: crews.map((c) => ({ ...c, clear_below: clearBelow(c.id), load: rows.get(c.id)?.load ?? state.opened?.[c.id] ?? null, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
   }
   // #5375: `carry open` while this Soul is in an activity already opens nothing.
   if (req.do === 'open' && busyIn(rows, mine)) { const r = busyRefusal(busyIn(rows, mine)); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }

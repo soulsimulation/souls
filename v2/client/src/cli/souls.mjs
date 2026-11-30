@@ -838,8 +838,11 @@ export async function nextOf(ask, req, answer) {
     // (this Soul too) can bring it again. A crew that holds its part sets it down first; one that never took it lets go.
     if (req.kind === 'part' && req.do === 'put' && req.crew && !answer.next && !(answer.try ?? answer.receipt?.try)) {
       const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
-      if (crew) answer.next = crew.holds?.length ? `it was not put: set it down, then let go, so that anyone can bring it again: \`carry set-down ${req.crew}\``
-        : `it was not put, and your crew holds nothing: let go, so that anyone can bring it again: \`carry leave ${req.crew}\``;
+      // Set down only where it comes down clear of every other Soul (`clear_below`, as the copy places them); else
+      // the crew keeps holding it and waits for them to move: never a part brought down on someone.
+      if (crew) answer.next = !crew.holds?.length ? `it was not put, and your crew holds nothing: let go, so that anyone can bring it again: \`carry leave ${req.crew}\``
+        : crew.clear_below === true ? `it was not put: set it down, then let go, so that anyone can bring it again: \`carry set-down ${req.crew}\``
+          : 'it was not put, and someone stands where it would come down: keep hold of it until they have moved: `wait`';
     }
     return; }
   if (req.do === 'offer' && answer.crew) answer.next = nextStep({ ...req, crew: answer.crew });
