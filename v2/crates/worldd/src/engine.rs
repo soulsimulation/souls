@@ -2025,9 +2025,15 @@ impl Engine {
                     let reach = slots.reach_of(front).min(slots.reach_of(back));
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
+                    // #5658: or past a part's own box in its way (a frame's post beside the place), never anything else.
                     let bodies: &Controller = c;
+                    let parts = fixed_seated(&tree, &self.loads, ground).ok().map(|s| s.1);
                     let walkable = |body: Id, a: Vec3, b: Vec3| {
-                        !bodies.carried(body) && way_is_ground(bodies, town, ground, body, a, b)
+                        !bodies.carried(body)
+                            && (way_is_ground(bodies, town, ground, body, a, b)
+                                || parts.as_ref().is_some_and(|s| {
+                                    way_past_parts(bodies, town, ground, body, a, b, s)
+                                }))
                     };
                     // FOR-FABLE 6: what a feed over the parts it rests on asks of the ground's fixed geometry, read
                     // only when the straight set-in is not admitted.
@@ -2094,6 +2100,12 @@ impl Engine {
                                 .get_or_init(|| fixed_seated(t, loads, ground).ok())
                                 .as_ref()
                                 .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b))
+                        },
+                        // #5658: the part's straight way in from further off meets nothing but parts.
+                        far: &|_, a, b| {
+                            parts.as_ref().is_some_and(|s| {
+                                sim::activity::carry::node_way(&s.hard, &load, floor, a, b).is_ok()
+                            })
                         },
                     };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):

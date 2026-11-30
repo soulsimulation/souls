@@ -134,6 +134,10 @@ pub const GRASP: i64 = 1_500_000;
 /// How far, along the ground, the crew's node may be from where the part goes when it is put: the set-in track is
 /// short and straight, not a way to move a part across the world.
 pub const PUT_REACH: i64 = 1_000_000;
+/// #5658: how far the crew's node may be from where the part goes for a put that is the crew's whole way in: from
+/// beyond [`PUT_REACH`] the set-in is the same straight track at a set-in's pace, its carriers walking beside the part
+/// with their hands on it, admitted only where [`Around::far`] says the part meets nothing on it but parts.
+pub const PUT_FAR: i64 = 12_000_000;
 /// How far on the plan a set-in must move its part before any carrier walks with it, µm: a tick's step. Under it the
 /// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails).
 pub const WALK_LEAST: i64 = 50_000;
@@ -576,6 +580,9 @@ pub struct Around<'a> {
     /// Whether a body may go straight from one point to the other, on the crew's ground, through no box at a body's
     /// height ([`walk_clear`] of the ground's fixed geometry with every part seated on it, in whatever holds it).
     pub clear: &'a dyn Fn(&Tree, Vec3, Vec3) -> bool,
+    /// #5658: whether the part may go straight from the crew's node at the first pose to the second, further than
+    /// [`PUT_REACH`]: it meets nothing fixed that is not a part's own box (never a wall, a building or another thing).
+    pub far: &'a dyn Fn(&Tree, (Vec3, Quat), (Vec3, Quat)) -> bool,
 }
 
 /// How far apart the points of a walk to a new point are asked of the ground, µm (#5612): what the ground leaves out
@@ -2358,8 +2365,10 @@ impl Assembly {
             (None, None) => return Err(refusal("part-needs-a-place", "parameter 2 or 3")),
         };
         let (dx, dz) = (i128::from(at.x - from.0.x), i128::from(at.z - from.0.z));
-        // Beyond a put's reach only a feed takes it (below).
-        let far_off = (dx * dx + dz * dz > i128::from(PUT_REACH).pow(2)).then(|| {
+        // Beyond a put's reach only a feed takes it (below), or (#5658) the crew's own straight walk in with it, from
+        // no further than [`PUT_FAR`], where nothing but parts is in the part's way (judged once its end is known).
+        let beyond = dx * dx + dz * dz > i128::from(PUT_REACH).pow(2);
+        let out_of_reach_from_here = || {
             refusal(
                 "part.out-of-reach",
                 format!(
@@ -2367,7 +2376,9 @@ impl Assembly {
                     (dx * dx + dz * dz).isqrt() / 1000
                 ),
             )
-        });
+        };
+        let mut far_off =
+            (dx * dx + dz * dz > i128::from(PUT_FAR).pow(2)).then(out_of_reach_from_here);
         // #5067: where the set-in's track ends, the crew's node posed so the part, in its slot as it is held, is
         // exactly where it is seated (at `at`, turned as `to` is): it is never moved or turned at the commit.
         let pose = |e| refusal("part-pose", format!("{e:?}"));
@@ -2413,6 +2424,9 @@ impl Assembly {
             let o = q.rotate(held.position).map_err(pose)?;
             (Vec3::new(at.x - o.x, at.y - o.y, at.z - o.z), q)
         };
+        if beyond && far_off.is_none() && !(around.far)(&*tree, from, end) {
+            far_off = Some(out_of_reach_from_here());
+        }
         // #5067: every carrier is within reach of its hold where the set-in starts, and to its end stands within reach
         // or walks beside the part. One who can do neither is refused by name, never named as holding.
         let ends = match acts.members(activity) {
@@ -4188,6 +4202,7 @@ mod tests {
                             (b == self.stranger).then_some((self.lies, build))
                         },
                         clear: &|_, _, _| self.open,
+                        far: &|_, _, _| false,
                     },
                 )
                 .map(|(_, walks)| walks)

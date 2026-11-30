@@ -162,7 +162,7 @@ import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
 import { clientUpdate } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
-import { joinSteps, openSteps } from '../together/join.mjs';
+import { bringSteps, joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
 export { pairAddress, worldOf } from '../pair/address.mjs';
 
@@ -953,7 +953,9 @@ if (isMain(import.meta.url)) {
       // #5375: `join` and `carry open` are several steps, each waited for to its end, in one call.
       const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r) });
       const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
-        : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended) : null;
+        : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended)
+        // #5658: a put asked of a crew that has not taken its part yet takes it first: one command for the whole job
+        : req.op === 'carry' && req.kind === 'part' && req.do === 'put' && req.slot !== undefined ? () => bringSteps((r) => ask(r, ms), req, ended) : null;
       let answer = steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req) }) : await ask(req, ms);
       // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
       if (asked.wait && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });

@@ -239,7 +239,24 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
   // its crew all the way; any other part is taken up and carried there.
   const part = rows.get(load), slot = goalSlot(rows, row, entryOf);
   if (slot && raisedUp({ pos: part.pos, rot: part.rot }, entryOf(part))) return `every hand is in: raise it into its place: \`part raise ${id} ${load} ${slot.bay} ${slot.name}\``;
+  // #5658: with a place named, the one command is the whole job: the client takes the part and the crew walks it in
+  if (slot) return `every hand is in: bring it to its place: \`part put ${id} ${slot.bay} ${slot.name}\``;
   return `every hand is in: take it: \`part take ${id} ${load}\``;
+}
+
+/**
+ * `part put <crew> <assembly> <place>`'s steps (#5658): asked of a crew that holds nothing yet and whose load is known
+ * (`carry list`: the load it was opened for), the part is taken first, waited for to its end, then put: one command
+ * for the whole job. The world judges each step as ever; a take refused is the answer, and nothing is put.
+ */
+export async function bringSteps(ask, req, end) {
+  const listed = await ask({ op: 'carry', do: 'list' });
+  const crew = (listed?.crews ?? []).find((c) => c.id === req.crew);
+  if (crew && !(crew.holds ?? []).length && crew.load) {
+    const t = await end({ op: 'carry', kind: 'part', do: 'take', crew: req.crew, part: crew.load });
+    if (t?.ok !== true) return { ...t, ok: false, note: 'the part was not taken, so nothing was put' };
+  }
+  return end(req);
 }
 
 /**

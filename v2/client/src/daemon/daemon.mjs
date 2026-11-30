@@ -1324,6 +1324,7 @@ function toJoinOf(rows, metres) {
       // #5658: a lying part that is raised (its entry names a foot) is raised into its place, not taken
       const into = bay ? { bay: bay.id, slot: Object.keys(kinds[bay.entry ?? bay.kind]?.slots ?? {})[g.slot - 1] } : state.goals?.[busy.id] && rows.get(state.goals[busy.id].bay) ? state.goals[busy.id] : null;
       if (into?.slot && raisedUp({ pos: load.pos, rot: load.rot }, kinds[load.entry ?? load.kind])) return [`your crew (${busy.id})${to ? ` for ${to}` : ''} has the ${busy.members.length} hands ${load.name ?? 'its load'} takes: raise it into its place: \`part raise ${busy.id} ${load.id} ${into.bay} ${into.slot}\``];
+      if (into?.slot) return [`your crew (${busy.id})${to ? ` for ${to}` : ''} has the ${busy.members.length} hands ${load.name ?? 'its load'} takes and holds nothing yet: bring it to its place: \`part put ${busy.id} ${into.bay} ${into.slot}\``];
       return [`your crew (${busy.id})${to ? ` for ${to}` : ''} has the ${busy.members.length} hands ${load.name ?? 'its load'} takes and holds nothing yet: take it: \`part take ${busy.id} ${load.id}\``];
     }
     // #5377: a crew that holds a part seated in a structure whose every slot is filled: it is built, and holds nothing up
@@ -2929,7 +2930,7 @@ async function carry(req) {
   // Who is in each crew: its members as the world's node holds them in the copy (0.135), front and back first.
   const ends = (crew) => ['front', 'back'].map((end) => rows.get(crew)?.members?.find((m) => m.role.endsWith(`:${end}`))?.body);
   if (req.do === 'list') {
-    return closing({ ok: true, crews: crews.map((c) => ({ ...c, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
+    return closing({ ok: true, crews: crews.map((c) => ({ ...c, load: rows.get(c.id)?.load ?? state.opened?.[c.id] ?? null, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
   }
   // #5375: `carry open` while this Soul is in an activity already opens nothing.
   if (req.do === 'open' && busyIn(rows, mine)) { const r = busyRefusal(busyIn(rows, mine)); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }
