@@ -1,6 +1,7 @@
-//! #5594: on a served world whose ground ends on a 16 m line, 8 m from where Souls arrive, births fill the nearer
-//! places and one is born exactly on the line. Before, every walk it was sent was refused `spot-none-free`: it could
-//! never leave. Now it walks away as any other does. `cargo test -p worldd --test edge_birth -- --nocapture` from `v2/`.
+//! #5594: on a served empty template (its ground ends on a 16 m line, at 128 m) with Souls arriving 8 m from that line,
+//! births fill the nearer places and one is born exactly on it. Before, its walk was refused `spot-none-free` and it
+//! stayed there. Now it walks away. The world's own make-way can also put a body on the line, and it walks away too.
+//! `cargo test -p worldd --test edge_birth -- --nocapture` from `v2/`.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -9,30 +10,25 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use replica::effects::Actor;
+use replica::bodies::{Class, Family, Resource};
+use replica::effects::{Actor, Header, schema_hash};
 use replica::encode::{Name, Value, decode, encode};
-use replica::ids::{Id, Scope, Version};
+use replica::host::Progress;
+use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Intent, Target};
-use replica::pose::Vec3;
+use replica::pose::{Frame, Quat, Vec3};
+use sim::links::Doors;
+use sim::spots::Target as Spot;
+use sim::walk::town::Town;
+use skills::route::Route;
 use worldd::answers::{self, JOIN};
+use worldd::bodies::{Bodies, WALK};
 
 /// The ground's +x edge, µm, and where Souls arrive, m.
 const EDGE: i64 = 128_000_000;
 const ENTRY: &str = "120,0";
 /// Births asked at most: the rings' places out to the line and some.
 const MOST: u64 = 110;
-
-/// Flat open ground from -16 m to 128 m in x and 32 m either way in z: a park's outline, 1 mm inside.
-fn facts() -> String {
-    format!(
-        r#"{{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [],
-        "places": [{{"id": "park", "of": "area", "kind": "park", "name": "park",
-          "polygon": [[-16000, -32000], [127999, -32000], [127999, 31999], [-16000, 31999]]}}],
-        "bake": {{}}, "byRef": {{}},
-        "ground": {{"tileM": 2, "tiles": [{{"tx": 0, "tz": 0, "heights": "{}", "classes": "AAAAAA=="}}]}}}}"#,
-        "A".repeat(48)
-    )
-}
 
 /// The world's end of the gateway's socket, as one Soul.
 struct Client(UnixStream, Id, u64, Scope);
@@ -122,22 +118,27 @@ fn places(dir: &Path) -> BTreeMap<Id, Vec3> {
     out
 }
 
+/// The empty template (E105), as it is committed.
+fn empty() -> import_eden::Import {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(format!("{root}/worlds/templates/empty/facts.json"))
+        .expect("the empty template's facts");
+    import_eden::load(&text).expect("the empty template loads")
+}
+
 #[test]
 fn a_soul_born_on_the_grounds_edge_line_walks_away() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let dir = std::env::temp_dir().join(format!("edge-birth-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("facts.json");
-    std::fs::write(&file, facts()).unwrap();
-    let im = import_eden::load(&facts()).expect("the facts load");
+    let file = format!("{root}/worlds/templates/empty/facts.json");
+    let im = empty();
     let (ground, lineage) = (im.nodes["ground"], im.nodes["world"].scope());
     let world = dir.join("world");
     let worldd = env!("CARGO_BIN_EXE_worldd");
     let seeded = Command::new(worldd)
-        .args(["seed", "--facts"])
-        .arg(&file)
-        .arg("--dir")
+        .args(["seed", "--facts", &file, "--dir"])
         .arg(&world)
         .args(["--entries", &format!("{root}/content/kinds")])
         .args(["--souls", "0", "--at", ENTRY])
@@ -195,4 +196,125 @@ fn a_soul_born_on_the_grounds_edge_line_walks_away() {
     assert_eq!(walked, Ok(()));
     let (dx, dz) = (end.x - 127_000_000, end.z - 12_000_000);
     assert!((dx * dx + dz * dz).isqrt() <= 400_000, "at {end:?}");
+}
+
+/// The empty template as a town.
+fn town() -> Town {
+    let im = empty();
+    let root = im.nodes["world"];
+    let v = Value::Map(BTreeMap::from([
+        (
+            1,
+            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/edge-birth/1").to_bytes()),
+        ),
+        (2, Value::Bytes(schema_hash().to_bytes())),
+        (3, Value::Bytes(root.scope().0.to_vec())),
+        (4, root.to_value()),
+        (5, Value::Uint(0)),
+        (6, Value::Array(Vec::new())),
+        (7, Value::Array(Vec::new())),
+    ]));
+    let header = Header::read(&encode(&v).unwrap()).unwrap();
+    let next = im.tree.to_state().next;
+    let ground = im.nodes["ground"];
+    Town::new(im.tree, ground, Doors::new(header, im.rules, next)).expect("the town")
+}
+
+fn humanoid() -> Family {
+    let leg = |n: &str| Resource {
+        name: Name::new(n).unwrap(),
+        class: Class::Locomotion,
+        slot: None,
+    };
+    Family {
+        name: Name::new("souls:humanoid").unwrap(),
+        resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+    }
+}
+
+/// Steps `b` from world time `now`, a tick at a time, until `done` says so (at most `most` ticks): the time then.
+fn step(b: &mut Bodies, mut now: i64, most: usize, done: &dyn Fn(&Bodies) -> bool) -> i64 {
+    for _ in 0..most {
+        if done(b) {
+            return now;
+        }
+        now += TICK;
+        b.step(now);
+        // The planner answers on its own thread.
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(done(b), "not done in {most} ticks");
+    now
+}
+
+const TICK: i64 = 50_000;
+
+/// The world's make-way (`Bodies::make_way`, called here as the ladder calls it) steps a still body in a walker's way
+/// aside onto the edge line; the body then walks off it.
+#[test]
+fn a_body_the_worlds_make_way_steps_onto_the_edge_line_walks_away() {
+    let town = town();
+    let g = town.ground;
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let id = |n| Id::new(Scope([0x7e; 16]), n).unwrap();
+    let (walker, still) = (id(1), id(2));
+    // The walker's line runs along the edge, the step aside's reach inside it.
+    let x = EDGE - sim::unstick::CLEAR;
+    let place = |who, at| {
+        town.surfaces[&g]
+            .place(who, frame, at, Quat::IDENTITY)
+            .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail))
+    };
+    let (w, s) = (
+        place(walker, Vec3::new(x, 0, 0)),
+        place(still, Vec3::new(x, 0, 1_100_000)),
+    );
+    let mut b = Bodies::new(town, TICK).expect("the bodies");
+    b.add_body(humanoid(), w).expect("the walker");
+    b.add_body(humanoid(), s).expect("the still body");
+    b.runner
+        .send(
+            walker,
+            Box::new(Route::sent(WALK, TICK)),
+            Spot::new(g, Vec3::new(x, 0, 6_000_000)),
+            id(10),
+        )
+        .expect("sent");
+    let now = step(&mut b, 0, 200, &|b| {
+        b.town.next_corner_toward(walker).is_some()
+    });
+    let moved = b.make_way(walker);
+    println!("make way: {moved:?}, the edge at {EDGE}");
+    let to = moved
+        .iter()
+        .find(|m| m.0 == still)
+        .expect("the still body is stepped aside")
+        .2;
+    let now = step(&mut b, now, 200, &|b| !b.runner.controller.carried(still));
+    let at = b.runner.controller.body(still).unwrap().pose.position;
+    println!("carried to {at:?}");
+    assert_eq!((at.x, at.z), (to.x, to.z));
+    assert!((EDGE - 500..=EDGE).contains(&at.x), "onto the line: {at:?}");
+
+    let away = Vec3::new(EDGE - 5_000_000, 0, -5_000_000);
+    b.runner
+        .send(
+            still,
+            Box::new(Route::sent(WALK, TICK)),
+            Spot::new(g, away),
+            id(11),
+        )
+        .expect("sent");
+    step(&mut b, now, 600, &|b| {
+        b.runner.ended.contains_key(&still)
+    });
+    let at = b.runner.controller.body(still).unwrap().pose.position;
+    let how = &b.runner.ended[&still].1;
+    println!("then walked: {how:?} at {at:?}");
+    assert!(matches!(how, Progress::Done), "{how:?}");
+    let (dx, dz) = (at.x - away.x, at.z - away.z);
+    assert!((dx * dx + dz * dz).isqrt() <= 400_000, "at {at:?}");
 }

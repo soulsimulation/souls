@@ -713,6 +713,31 @@ fn a_birth_on_the_edge_line_can_walk_off_it() {
     }
 }
 
+/// The empty template (E105) itself: its ground ends at 128 m, on a square's line. A body on either far edge or the
+/// corner, or within the half millimetre that rounds onto it, walks off and back.
+#[test]
+fn a_body_on_the_empty_templates_edge_line_walks_off_it_and_back() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(format!("{root}/worlds/templates/empty/facts.json"))
+        .expect("the empty template's facts");
+    let im = import_eden::load(&text).expect("the empty template loads");
+    let (mut t, _) = town_of(im, b"square-edge-empty");
+    let (e, m) = (8 * LINE, 120_000_000);
+    let inland = Vec3::new(m, 0, m);
+    for (n, p) in [[e, m], [m, e], [e, e], [e - 500, m], [m, e - 500]]
+        .into_iter()
+        .enumerate()
+    {
+        let p = Vec3::new(p[0], 0, p[1]);
+        let n = 2 * n as u64 + 1;
+        let off = walk(&mut t, n, p, inland).unwrap_or_else(|e| panic!("from {p:?}: {e}"));
+        let on = walk(&mut t, n + 1, inland, p).unwrap_or_else(|e| panic!("to {p:?}: {e}"));
+        println!("{p:?}: off to {off:?}, back to {on:?}");
+        assert!(common::dist(off, inland) <= 300_000, "{p:?}: {off:?}");
+        assert!(common::dist(on, p) <= 300_000, "{p:?}: {on:?}");
+    }
+}
+
 /// A step aside goes where the mover says is ground, so it may go to the line itself.
 #[test]
 fn a_step_aside_to_the_edge_line_can_walk_back() {
@@ -784,10 +809,12 @@ fn the_mover_stops_a_body_moved_outward_on_the_line() {
     );
 }
 
-/// 40 walkers sent at once to a point 0.3 m from the edge push each other about it: wherever each ends, it can walk
-/// away again.
+/// Not a check of the fix (it passes without it), and not a check that a crowd arrives: one walker of the first round
+/// does not, blocked by walkers that have stopped, with or without the fix. That is a task of its own; it is printed.
+/// What it checks is only that after 40 walkers crowd a point 0.3 m from the edge, every one of them, that one too, can
+/// walk away. It runs the bare runner, without the ladder a world frees a stalled walker by.
 #[test]
-fn walkers_crowded_against_the_edge_can_all_walk_away() {
+fn walkers_crowded_by_the_edge_can_walk_away_whether_or_not_each_arrived() {
     let (mut t, _) = town_of(world(&[], None, None), b"square-edge-crowd");
     let g = t.ground;
     let e = 2 * LINE;
@@ -832,7 +859,7 @@ fn walkers_crowded_against_the_edge_can_all_walk_away() {
                 (how.as_deref() != Some("Done")).then_some((n, how))
             })
             .collect();
-        println!("round {round}: not done {stuck:?}");
+        println!("round {round} (0: to the edge; 1: away): did not arrive {stuck:?}");
         if round == 1 {
             assert!(stuck.is_empty(), "every walker leaves: {stuck:?}");
         }
