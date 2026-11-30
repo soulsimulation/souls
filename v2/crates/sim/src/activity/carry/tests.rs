@@ -2369,8 +2369,8 @@ mod level {
     use replica::rules::json::{Value as Json, parse};
 
     use super::super::{
-        GRIP_REACH, HEIGHT, LOW_CLEAR, Load, TOP_CLEAR, between, grips, inverse, outline, overlap,
-        yaw_toward,
+        Carry, GRIP_REACH, HEIGHT, HOIST_TICK, LOW_CLEAR, Load, TOP_CLEAR, between, grips,
+        hoist_time, outline, overlap, yaw_toward,
     };
     use crate::ground::HUMAN_RADIUS;
 
@@ -2596,81 +2596,227 @@ mod level {
         });
     }
 
-    /// Lifted from where it stands as its entry states, blended up to its carriers' hands: on no sample does its held
-    /// box, as it is turned there, meet either end carrier's whole body at its place. The shape itself, not how far it
-    /// reaches: a convex box against an upright prism of a body's width and height, on every axis that could part
-    /// them.
+    /// Lifted from where it stands as its entry states: its held box never meets any carrier's round body at its
+    /// place, on any of the track's ticks or between them. Every load, every carrier and every tick is reported; a
+    /// load's hit, or a moment not proved clear, fails it.
     #[test]
-    fn level_lifted_from_standing_it_never_meets_its_end_carriers() {
+    fn level_lifted_from_standing_it_never_meets_a_carrier() {
         each(|_, load| {
-            let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
-            let x = from.1.rotate(Vec3::new(M, 0, 0)).unwrap();
-            let heading = yaw_toward([x.x, x.z]).unwrap();
-            let to = (Vec3::new(from.0.x, load.carried, from.0.z), heading);
-            let [b, f] = load.places();
-            for k in 0..=24 {
-                let (p, q) = between(from, to, (0, 24), k).unwrap();
-                for place in [b, f] {
-                    let d = heading.rotate(Vec3::new(place, 0, 0)).unwrap();
-                    let body = Vec3::new(from.0.x + d.x, 0, from.0.z + d.z);
-                    must(!meets_body(load, (p, q), body), || {
-                        format!("sample {k}: it meets the carrier at {place} µm along")
-                    })?;
-                }
-            }
-            Ok(())
+            let bad = lifted("held", load);
+            must(bad.is_empty(), || bad.join("; "))
         });
     }
 
-    /// Whether `load`, its node at `node`, meets an upright box about a body standing at `feet` (its radius each way,
-    /// 1.8 m tall): the separating axes of two boxes, exactly, each side's and each pair's.
-    fn meets_body(load: &Load, node: (Vec3, Quat), feet: Vec3) -> bool {
-        let o = node.1.then(load.turn).unwrap();
-        let (turn, half) = (o, load.half);
-        let unit = [Vec3::new(M, 0, 0), Vec3::new(0, M, 0), Vec3::new(0, 0, M)];
-        let a = unit.map(|v| turn.rotate(v).unwrap());
-        let tall = crate::ground::BODY_HIGH * 1000;
-        let sizes = [[half.x, half.y, half.z], [BODY, tall / 2, BODY]];
-        let d = Vec3::new(feet.x, tall / 2, feet.z).minus(node.0).unwrap();
-        let w = |v: Vec3| [v.x, v.y, v.z].map(i128::from);
-        let dot = |u: [i128; 3], v: [i128; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-        let cross = |u: [i128; 3], v: [i128; 3]| {
-            [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ]
-        };
-        let mut axes: Vec<[i128; 3]> = a.iter().chain(&unit).map(|v| w(*v)).collect();
-        for u in &a {
-            axes.extend(unit.iter().map(|v| cross(w(*u), w(*v))));
+    /// The round body's radius and height, µm.
+    const ROUND: f64 = BODY as f64;
+    const TALL: f64 = crate::ground::BODY_HIGH as f64 * 1000.0;
+    /// How many poses are checked in each of the track's ticks.
+    const FINE: i64 = 64;
+
+    /// The lift of `load` from standing on its entry's feet, checked against each carrier's round body at its place.
+    /// Two tracks: the lift's own (its ticks and time, no corner below its floor: [`Carry::floored`]) and the plain
+    /// blend in 24 steps, which a model outside the engine repeats. Prints each carrier's hits on the track's samples,
+    /// the worst overlap anywhere and whether the rest is proved clear; gives every hit and every moment not proved.
+    fn lifted(how: &str, load: &Load) -> Vec<String> {
+        let w = testworld::generate(1, 0).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let mut carry = Carry::new(
+            im.nodes["world"],
+            id(9),
+            im.nodes["ground"],
+            replica::world_model::Audience::Everyone,
+            super::header(im.nodes["world"]),
+            im.rules.clone(),
+        );
+        carry.load = *load;
+        let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
+        let x = from.1.rotate(Vec3::new(M, 0, 0)).unwrap();
+        let heading = yaw_toward([x.x, x.z]).unwrap();
+        let to = (Vec3::new(from.0.x, load.carried, from.0.z), heading);
+        let floor = carry.low(from).unwrap().min(carry.low(to).unwrap());
+        let ticks = hoist_time(to.0.y - from.0.y) / HOIST_TICK;
+        let [b, f] = load.places();
+        let mut bodies = vec![("front".to_owned(), [f, 0]), ("back".to_owned(), [b, 0])];
+        for (k, p) in load.side_places().into_iter().enumerate() {
+            bodies.push((format!("side-{}", k + 1), p));
         }
-        axes.iter().filter(|x| **x != [0; 3]).all(|x| {
-            let spread = |sides: &[Vec3; 3], size: [i64; 3]| -> i128 {
-                sides
-                    .iter()
-                    .zip(size)
-                    .map(|(s, h)| dot(*x, w(*s)).abs() * i128::from(h))
-                    .sum()
+        let mut bad = Vec::new();
+        for (track, n, floored) in [("lift", ticks, true), ("blend", 24, false)] {
+            let pose = |k: i64| {
+                let p = between(from, to, (0, n * FINE), k).unwrap();
+                if floored {
+                    carry.floored(floor, p).unwrap()
+                } else {
+                    p
+                }
             };
-            let far = dot(*x, w(d)).abs() * i128::from(M);
-            far < spread(&a, sizes[0]) + spread(&unit, sizes[1])
-        })
+            // How far any point of the box can move between two poses checked: its middle's way and its turn, about
+            // its farthest corner; twice that when a corner kept off the floor can raise it as it turns. Any moment
+            // between is nearer than that to the pose before it.
+            let h = load.held_half().unwrap();
+            let r = [h.x, h.y, h.z]
+                .iter()
+                .map(|v| (*v as f64).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            let part = |q: Quat| q.parts().map(|v| v as f64 / f64::from(1 << 30));
+            for (who, place) in &bodies {
+                let d = heading.rotate(Vec3::new(place[0], 0, place[1])).unwrap();
+                let feet = [(from.0.x + d.x) as f64, (from.0.z + d.z) as f64];
+                let (mut hits, mut worst, mut unproved) = (Vec::new(), (f64::INFINITY, 0), 0);
+                for k in 0..=n * FINE {
+                    let at = pose(k);
+                    let clear = |more| gap(load, at, feet, more);
+                    let gap = clear(0.0);
+                    if gap < worst.0 {
+                        worst = (gap, k);
+                    }
+                    if k % FINE == 0 && gap < 0.0 {
+                        hits.push(format!("{}:{:.2}", k / FINE, -gap / 1000.0));
+                    }
+                    if k < n * FINE {
+                        let (a, b) = (
+                            between(from, to, (0, n * FINE), k).unwrap(),
+                            between(from, to, (0, n * FINE), k + 1).unwrap(),
+                        );
+                        let way = (b.0.apart(a.0) as f64).sqrt();
+                        let (qa, qb) = (part(a.1), part(b.1));
+                        let chord = |s: f64| {
+                            qa.iter()
+                                .zip(qb)
+                                .map(|(u, v)| (u - s * v).powi(2))
+                                .sum::<f64>()
+                                .sqrt()
+                        };
+                        let turn = 4.0 * (chord(1.0).min(chord(-1.0)) / 2.0).asin();
+                        let more = (way + r * turn) * if floored { 2.0 } else { 1.0 } + 10.0;
+                        if clear(more) < 0.0 {
+                            unproved += 1;
+                        }
+                    }
+                }
+                println!(
+                    "ROUND hold={how} turn={:?} track={track} ticks={n} carrier={who} place={place:?} \
+                     hits(sample:mm)=[{}] nearest={:.2}mm at={:.3} unproved-between={unproved}",
+                    load.turn.parts(),
+                    hits.join(","),
+                    worst.0 / 1000.0,
+                    worst.1 as f64 / FINE as f64,
+                );
+                if worst.0 < 0.0 || unproved > 0 {
+                    bad.push(format!(
+                        "{track}, {who}: nearest {:.2} mm at {:.3}, on samples [{}], {unproved} not proved between",
+                        worst.0 / 1000.0,
+                        worst.1 as f64 / FINE as f64,
+                        hits.join(","),
+                    ));
+                }
+            }
+        }
+        bad
     }
 
-    /// The check itself: a flat board beside, just touching and just over a body, at its height and above its head.
+    /// How far `load`'s box, its node at `node`, is from a round body standing at `feet`, µm: below 0 by how much they
+    /// overlap. The body is its radius and height, each `more` larger. Exact for the two shapes: the box cut to the
+    /// body's height, its outline on the plan, and the body's middle's distance from that.
+    fn gap(load: &Load, node: (Vec3, Quat), feet: [f64; 2], more: f64) -> f64 {
+        let o = node.1.then(load.turn).unwrap();
+        let (turn, h) = (o, load.half);
+        let corner: Vec<[f64; 3]> = (0..8)
+            .map(|k| {
+                let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
+                let c = turn
+                    .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
+                    .unwrap();
+                [node.0.x + c.x, node.0.y + c.y, node.0.z + c.z].map(|v| v as f64)
+            })
+            .collect();
+        let (low, high) = (-more, TALL + more);
+        let mut plan: Vec<[f64; 2]> = corner
+            .iter()
+            .filter(|c| c[1] >= low && c[1] <= high)
+            .map(|c| [c[0], c[2]])
+            .collect();
+        for k in 0..8usize {
+            for e in [1, 2, 4] {
+                let (a, b) = (corner[k], corner[k ^ e]);
+                for y in [low, high] {
+                    if k & e == 0 && (a[1] - y) * (b[1] - y) < 0.0 {
+                        let t = (y - a[1]) / (b[1] - a[1]);
+                        plan.push([a[0] + t * (b[0] - a[0]), a[2] + t * (b[2] - a[2])]);
+                    }
+                }
+            }
+        }
+        if plan.is_empty() {
+            return f64::INFINITY;
+        }
+        // Its outline: the points' convex hull, then the middle's distance, less than none inside it.
+        plan.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        let turns = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        };
+        let side = |points: &mut dyn Iterator<Item = &[f64; 2]>| {
+            let mut out: Vec<[f64; 2]> = Vec::new();
+            for p in points {
+                while out.len() > 1 && turns(out[out.len() - 2], out[out.len() - 1], *p) <= 0.0 {
+                    out.pop();
+                }
+                out.push(*p);
+            }
+            out
+        };
+        let (mut hull, upper) = (side(&mut plan.iter()), side(&mut plan.iter().rev()));
+        hull.pop();
+        hull.extend(&upper[..upper.len() - 1]);
+        let (mut inside, mut near) = (hull.len() > 2, f64::INFINITY);
+        for k in 0..hull.len() {
+            let (a, b) = (hull[k], hull[(k + 1) % hull.len()]);
+            inside &= turns(a, b, feet) >= 0.0;
+            let e = [b[0] - a[0], b[1] - a[1]];
+            let l = e[0] * e[0] + e[1] * e[1];
+            let t = if l == 0.0 {
+                0.0
+            } else {
+                (((feet[0] - a[0]) * e[0] + (feet[1] - a[1]) * e[1]) / l).clamp(0.0, 1.0)
+            };
+            near = near.min((feet[0] - a[0] - t * e[0]).hypot(feet[1] - a[1] - t * e[1]));
+        }
+        if inside {
+            -near - ROUND - more
+        } else {
+            near - ROUND - more
+        }
+    }
+
+    /// The check itself: a board beside a body, touching it, a millimetre into it, past a corner only a square body
+    /// would meet, over its head, and standing inside it.
     #[test]
-    fn level_the_shape_check_tells_touching_from_meeting() {
+    fn level_the_round_check_tells_touching_from_meeting() {
         let board = Load::board();
-        let at = |x: i64, y: i64| (Vec3::new(x, y, 0), Quat::IDENTITY);
-        let gap = board.half.x + BODY;
-        let met = |x, y| meets_body(&board, at(x, y), Vec3::ZERO);
-        assert!(met(0, M) && met(gap - 1, M), "over it");
-        assert!(!met(gap, M) && !met(gap + 1, M), "touching and beside it");
+        let at = |x: i64, y: i64, z: i64| {
+            gap(
+                &board,
+                (Vec3::new(x, y, z), Quat::IDENTITY),
+                [0.0, 0.0],
+                0.0,
+            )
+        };
+        let end = board.half.x + BODY;
+        assert!(at(end, M, 0).abs() < 1.0, "touching: {}", at(end, M, 0));
         assert!(
-            !met(0, crate::ground::BODY_HIGH * 1000 + 1),
-            "over its head"
+            (at(end + 1_000, M, 0) - 1_000.0).abs() < 1.0,
+            "a millimetre off"
         );
+        assert!(
+            (at(end - 1_000, M, 0) + 1_000.0).abs() < 1.0,
+            "a millimetre in"
+        );
+        // Its corner 250 mm along and across from the middle of the body: inside a square body, 73.6 mm off a round one.
+        let corner = at(board.half.x + 250_000, M, board.half.z + 250_000);
+        assert!((corner - 73_553.0).abs() < 10.0, "past a corner: {corner}");
+        assert_eq!(at(0, 1_800_001, 0), f64::INFINITY, "over its head");
+        assert!(at(0, M, 0) < -ROUND, "through its middle: {}", at(0, M, 0));
     }
 
     /// The held box is its own fact: what reads a load's own bounds (a seated part's) reads what it did.
