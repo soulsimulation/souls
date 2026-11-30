@@ -54,7 +54,7 @@
 // crews its client said were ready (#5412: the world's `souls:activity-ready`), as its `wait` showed them.
 // Fake minds only; loopback; its own folder under .local/. Everything it started is stopped when it ends.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
@@ -80,6 +80,8 @@ export const CASES = {
   'rack-bay': { template: TEMPLATE, map: MAP, message: 'Please help build the rack bay.', goal: { kind: /(^|:)rack_bay(@|$)/, slots: 6 } },
   'rack-building': { facts: FACTS, stage, message: 'Please help build the rack building.', goal: GOAL },
   'rack-building-two-bays': { facts: FACTS, stage: stageTwoBays, message: 'Please help build the rack building.', goal: GOAL_26, whole: wholeBuilding, seats: 8, leastSeats: 6, minutes: 60 },
+  // #5658: the two-bay case with any number of minutes, for short runs between fixes. Never an acceptance run.
+  'TRY-two-bays': { facts: FACTS, stage: stageTwoBays, message: 'Please help build the rack building.', goal: GOAL_26, whole: wholeBuilding, seats: 8, leastSeats: 6, minutes: 10, anyMinutes: true },
   'SMOKE-two-bays': { facts: FACTS, stage: stageTwoBays, message: 'Please help build the rack building.', goal: GOAL_26, whole: wholeBuilding, seats: 8, leastSeats: 8, minutes: 6, late: 60, window: [90, 240], smoke: true },
 };
 /** What every file and line of a smoke run says. */
@@ -95,7 +97,7 @@ export function settings(args) {
   if (c.smoke && late !== c.late) return { refused: `this case's late seat starts ${c.late} s late` };
   if (c.whole) {
     if (!Number.isInteger(n) || n < c.leastSeats || n > NAMES.length) return { refused: `this case takes ${c.leastSeats} to ${NAMES.length} seats` };
-    if (minutes !== c.minutes) return { refused: `each seat of this case has ${c.minutes} minutes` };
+    if (c.anyMinutes ? !(minutes > 0) : minutes !== c.minutes) return { refused: `each seat of this case has ${c.minutes} minutes` };
     if (!Number.isSafeInteger(seed) || seed < 1) return { refused: 'this case\'s seed is a whole number, 1 or more' };
     if (!(late > 0 && late < minutes * 60)) return { refused: 'one seat of this case starts late: --late <seconds>, less than its minutes' };
   }
@@ -192,7 +194,8 @@ async function main() {
   const whole = !!c.whole, smoke = !!c.smoke, results = smoke ? 'SMOKE-NOT-A-RESULT.json' : 'strangers.json';
   const dir = resolve(opt('dir', join(REPO_ROOT, '.local/strangers', new Date().toISOString().replace(/[:.]/g, '-'))));
   // a longer world path would be run through a link in the system's temp folder, taken away at the end
-  if (whole && join(dir, 'world').length > 48) { console.error(`the world's path is ${join(dir, 'world').length} characters, more than 48`); process.exit(2); }
+  const film = args.includes('--film'), worldPath = film ? join(dir, 'world', 'world') : join(dir, 'world');
+  if (whole && worldPath.length > 48) { console.error(`the world's path is ${worldPath.length} characters, more than 48`); process.exit(2); }
   mkdirSync(dir, { recursive: true });
   const t0 = Date.now(), log = (s) => console.log(`${smoke ? `${SMOKE} | ` : ''}${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { ...(smoke ? { mark: SMOKE } : {}), case: name, seats: n, minutes, late_s: late, seed, think: Array.from({ length: n }, (_, k) => THINK[k % THINK.length]), message: c.message,
@@ -204,6 +207,8 @@ async function main() {
   let world = null, viewer = null, stopping = false, cleaned = null, page = null, clip = null, endClip = () => {};
   const record = Number(opt('record', 0));
   if (c.stage && record) { console.error('this case is not filmed'); process.exit(2); }
+  if (film && !whole) { console.error('--film is for the two-bay cases'); process.exit(2); }
+  let browser = null, filmContext = null, filming = false, stills = null;
   // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
   const endNow = (as = 'end') => {
     if (!whole || out[as] || !viewer || !seats.length) return;
@@ -224,6 +229,7 @@ async function main() {
     save();
     closeViewers();
     endClip(); if (clip) out.clip = await clip;
+    filming = false; await stills; await filmContext?.close().catch(() => {}); await browser?.close().catch(() => {});
     if (page) await page.stop(); else if (world) await stopWorld(world);
     if (relay) await relay.close();
     if (whole && world) {
@@ -242,7 +248,13 @@ async function main() {
   process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal); process.on('SIGHUP', onSignal);
   try {
     const facts = c.facts ? join(REPO_ROOT, c.facts) : templateFacts({ template: c.template, out: dir });
-    if (record) {
+    if (film) {
+      // #5658: the same world under the old page (first-build.mjs's way), so a viewer can film it
+      const { TEMPLATE } = await import('../../rack-bay/first-build.mjs');
+      copyFileSync(join(REPO_ROOT, TEMPLATE), join(dir, 'empty.json'));
+      page = await (await import('./old-page.mjs')).startOldPage({ template: join(dir, 'empty.json'), dir: join(dir, 'world'), facts, history: false, log: () => {} });
+      world = page.world;
+    } else if (record) {
       page = await (await import('./old-page.mjs')).startOldPage({ template: c.template, dir: join(dir, 'world'), facts, history: false, log });
       world = page.world;
     } else world = await startWorld({ facts, dir: join(dir, 'world'), signal: abort.signal })
@@ -306,6 +318,25 @@ async function main() {
       out.events = events.record;
       save(); log(smoke ? 'this run can\'t pass' : `pass time: ${pass_s} s after the first seats start`);
       log(`events, from the seed: ${seats[plan.interruption.seat].label}'s owner interrupts at ${plan.interruption.at_s} s; ${seats[plan.disconnect.seat].label} is cut off at ${plan.disconnect.at_s} s for ${plan.disconnect.for_s} s`);
+    }
+    if (film) {
+      // one viewer of the old page, first-build.mjs's wide camera, recorded uncut at real speed; a still every 10 s
+      const { CAMERAS } = await import('../../rack-bay/first-build.mjs'), { resolvePlaywright, browsersPath, launchArgs } = await import('../../lib/platform.mjs');
+      browsersPath();
+      const { chromium } = resolvePlaywright();
+      browser = await chromium.launch({ headless: true, args: launchArgs().args });
+      mkdirSync(join(dir, 'wide'), { recursive: true });
+      filmContext = await browser.newContext({ viewport: { width: 1280, height: 720 }, recordVideo: { dir: join(dir, 'wide'), size: { width: 1280, height: 720 } } });
+      const view = await filmContext.newPage(), url = new URL(page.page);
+      url.searchParams.set('hour', '12:00'); url.searchParams.set('eye', CAMERAS.wide[0]); url.searchParams.set('at', CAMERAS.wide[1]);
+      const filmStart = Date.now();
+      await view.goto(url.href);
+      await view.waitForFunction(() => !!window.__soulsEntity?.camera, null, { timeout: 180_000 });
+      await new Promise((r) => setTimeout(r, 8000));
+      out.filmSeatsStart_s = (Date.now() - filmStart) / 1000; save();
+      log(`film: the seats start ${out.filmSeatsStart_s.toFixed(1)} s into it`);
+      filming = true;
+      stills = (async () => { let i = 0; while (filming) { await view.screenshot({ path: join(dir, 'wide', `t${String(i++).padStart(3, '0')}-${((Date.now() - filmStart) / 1000).toFixed(0)}s.png`) }).catch(() => {}); await new Promise((r) => setTimeout(r, 10_000)); } })();
     }
     const laid = out.layout?.parts.map((p) => p.id) ?? [];
     const judge = () => { const j = judgeNodes(viewer.nodes, c.goal); const w = whole ? c.whole(j, viewer.nodes, { souls: seats.map((s) => mailboxSoul(s.soul)), laid }) : j; return smoke ? neverPass(w) : w; };
