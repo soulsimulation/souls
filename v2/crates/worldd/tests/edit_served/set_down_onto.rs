@@ -311,8 +311,13 @@ fn off_posts(w: &Seeded, part: Id, posts: &[(i64, i64, i64)], p: Vec3) -> Option
     let (copy, _) = served_copy(w);
     let t = copy.tree();
     let x = xform_to(t, t.handle(part)?, t.handle(w.ground)?).ok()?;
-    let back = conj(x.rot)
-        .rotate(Vec3::new(p.x - x.pos.x, 0, p.z - x.pos.z))
+    off_boxes((x.pos, x.rot), posts, p)
+}
+
+/// How far `p` is from the nearest of `posts` of a thing at `place` turned `turn`, on the plan, µm: 0 inside or on one.
+fn off_boxes((place, turn): (Vec3, Quat), posts: &[(i64, i64, i64)], p: Vec3) -> Option<i64> {
+    let back = conj(turn)
+        .rotate(Vec3::new(p.x - place.x, 0, p.z - place.z))
         .ok()?;
     posts
         .iter()
@@ -802,6 +807,14 @@ impl Crew {
     /// A world whose crew of two holds frame A, taken where it was set down in the yard, each carrier standing `half`
     /// from its middle.
     fn make(tag: &str, half: i64) -> Result<Crew, String> {
+        let c = Crew::taken(tag, half, false)?;
+        c.rest();
+        Ok(c)
+    }
+
+    /// [`Crew::make`] up to its second take, or, with `run1`, as e47f74221 made it: with its leg function ([`exactly_run1`])
+    /// and no rest after that take.
+    fn taken(tag: &str, half: i64, run1: bool) -> Result<Crew, String> {
         let d = scratch(tag);
         let (facts, _) = yard_world(&d);
         let w = seed_entries(&d, &facts, 4, (52, -20), Some(&d.join("entries")));
@@ -892,8 +905,22 @@ impl Crew {
             &[(0, on(mid, EAST, far)), (1, on(mid, EAST, -far))],
             "off its edges",
         );
-        c.exactly(0, v3(mid.x + half, 0, mid.z))?;
-        c.exactly(1, v3(mid.x - half, 0, mid.z))?;
+        for (k, x) in [(0, half), (1, -half)] {
+            let to = v3(mid.x + x, 0, mid.z);
+            if run1 {
+                let (dir, socket) = (c.w.dir.clone(), c.socket());
+                exactly_run1(
+                    (&dir, &socket, g),
+                    &mut c.hands[k],
+                    c.bodies[k],
+                    to,
+                    "a carrier's legs",
+                )
+                .map_err(|(e, _)| e)?;
+            } else {
+                c.exactly(k, to)?;
+            }
+        }
         let at = c.rest();
         c.span = plan(at[0], at[1]);
         let got = c.hands[0].act("part:take", crew, take);
@@ -902,7 +929,6 @@ impl Crew {
                 "SETUP: taken again, each {half} from its middle: {got:?}"
             ));
         }
-        c.rest();
         Ok(c)
     }
 
@@ -2446,6 +2472,820 @@ fn onto_0_unknown_move() {
         say!("KNOWN: moved {moved}, out {out}, undecided {undecided}: {got:?}");
     }
     say!("KNOWN: every case of a move with no known reason, and every result, is as it must be");
+}
+
+// ---- The live test of a Soul whose walk was refused beside a held frame (7279268564, as ruled in 7279295948). ----
+
+/// The leg function of e47f74221 (run 1's), whose readings are at the same moments, but that each answer is said after
+/// its reading and the refused leg's whole answer is kept.
+fn exactly_run1(
+    (dir, socket, g): (&Path, &Path, Id),
+    h: &mut Hand,
+    body: Id,
+    to: Vec3,
+    what: &str,
+) -> Result<(), (String, Option<Got>)> {
+    let to = v3(whole(to.x), 0, whole(to.z));
+    let at = || rest_on(dir, socket, &[body])[0];
+    let from = at();
+    let far = plan(from, to);
+    if far > 320_000 {
+        let near = |t: i64, f: i64| t + ((f - t) as i128 * 300_000 / far as i128) as i64;
+        h.walk_to(g, v3(near(to.x, from.x), 0, near(to.z, from.z)));
+        let got = socket_end(&mut h.s);
+        if got.kind != 1 {
+            return Err((format!("0.3 m off {to:?}: {got:?}"), Some(got)));
+        }
+    }
+    let from = at();
+    let legs = plan(from, to) / 65_000 + 1;
+    for n in 1..=legs {
+        let leg = |a: i64, b: i64| whole(a + (b - a) * n / legs);
+        h.walk_to(g, v3(leg(from.x, to.x), 0, leg(from.z, to.z)));
+        let got = socket_end(&mut h.s);
+        let now = at();
+        say!(
+            "{what}: {}: leg {n} of {legs} to {to:?}: {got:?}; it is at {now:?}",
+            show(body)
+        );
+        if got.kind != 1 {
+            let why = format!("leg {n} of {legs} to {to:?}: {got:?}; it is at {now:?}");
+            return Err((why, Some(got)));
+        }
+    }
+    let there = at();
+    match plan(there, to) <= 2 {
+        true => Ok(()),
+        false => Err((format!("sent to {to:?}, it is at {there:?}"), None)),
+    }
+}
+
+/// A place and turn in a node that has its own, in what that node is in.
+fn compose((at, turn): (Vec3, Quat), (place, own): (Vec3, Quat)) -> Option<(Vec3, Quat)> {
+    let o = turn.rotate(place).ok()?;
+    let at = v3(at.x + o.x, at.y + o.y, at.z + o.z);
+    Some((at, turn.then(own).ok()?))
+}
+
+/// Where the frame is on the ground, and its turn: held, by arithmetic (the crew node's place and the frame's in it, in
+/// the tree); else by the tree itself. `true` with a held one. `Err` when it is neither, or can't be read.
+fn frame_pose(w: &Seeded, (part, crew): (Id, Id)) -> Result<(bool, (Vec3, Quat)), String> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let node = |id: Id| t.handle(id).and_then(|h| t.node(h));
+    let n = node(part).ok_or("the frame is not in the tree")?;
+    if n.parent() != Some(crew) {
+        let ends = t.handle(part).zip(t.handle(w.ground));
+        let x = ends.and_then(|(p, g)| xform_to(t, p, g).ok());
+        let x = x.ok_or("the frame is not held, and has no place on the ground")?;
+        return Ok((false, (x.pos, x.rot)));
+    }
+    let c = node(crew).ok_or("the crew's node is not in the tree")?;
+    if c.parent() != Some(w.ground) {
+        return Err("the crew's node is not on the ground".to_owned());
+    }
+    let outer = c.place().map(|p| (p.position, p.orientation));
+    let inner = n.place().map(|p| (p.position, p.orientation));
+    let both = outer.zip(inner);
+    let at = both.and_then(|(c, n)| compose(c, n));
+    Ok((true, at.ok_or("the frame's place can't be worked out")?))
+}
+
+/// How far `p` is from the frame's nearest post: a held frame's by arithmetic, from a crew node that must be within 1 mm
+/// of the middle of the carriers' places at rest (`both`); else by the tree. With whether it is held.
+fn off_frame(w: &Seeded, ids: (Id, Id), both: &[Vec3], p: Vec3) -> Result<(bool, i64), String> {
+    let (held, pose) = frame_pose(w, ids)?;
+    if held {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        let node = t
+            .handle(ids.1)
+            .and_then(|h| t.node(h))
+            .and_then(|n| n.place());
+        let node = node.ok_or("the crew's node has no place")?.position;
+        let mid = v3((both[0].x + both[1].x) / 2, 0, (both[0].z + both[1].z) / 2);
+        if plan(node, mid) > 1_000 {
+            return Err(format!(
+                "the crew's node is {} µm from the carriers' middle, so the held posts are not worked out",
+                plan(node, mid)
+            ));
+        }
+    }
+    let off = off_boxes(pose, FRAME_POSTS, p).ok_or("the posts can't be worked out")?;
+    Ok((held, off))
+}
+
+/// What was read of a body after one of its walks: each condition holds, fails, or could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Facts {
+    /// At rest, by two agreeing reads.
+    rest: Option<bool>,
+    /// At least 280 mm from every box of the tree that a body meets.
+    boxes: Option<bool>,
+    /// At least 280 mm from each of the frame's posts (arithmetic when it is held).
+    posts: Option<bool>,
+    /// No other body's middle nearer than 300 mm.
+    apart: Option<bool>,
+    /// The mover holds where it stopped, by a real walk.
+    mover: Option<bool>,
+    /// The world moved someone, anyone, since its walk was sent.
+    moved: Option<bool>,
+    /// It was moved before that walk, by the world or with no known reason.
+    before: bool,
+}
+
+/// What its facts say of whether a body is out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveOut {
+    Yes,
+    No,
+    /// All holds, but the world moved someone since its walk was sent: it doesn't show that it could have left by itself.
+    AfterMove,
+    /// All holds, but it was moved before its walk.
+    MovedBefore,
+    Undecided,
+}
+
+fn live_out(f: Facts) -> LiveOut {
+    let all = [f.rest, f.boxes, f.posts, f.apart, f.mover];
+    if all.contains(&Some(false)) {
+        LiveOut::No
+    } else if all.contains(&None) || f.moved.is_none() {
+        LiveOut::Undecided
+    } else if f.moved == Some(true) {
+        LiveOut::AfterMove
+    } else if f.before {
+        LiveOut::MovedBefore
+    } else {
+        LiveOut::Yes
+    }
+}
+
+/// One world of the live test, from the moment its third Soul's walk was refused.
+struct Live {
+    c: Crew,
+    what: String,
+    /// Whether each of the first three Souls has been moved, by the world or with no known reason, by now.
+    before: [bool; 3],
+    /// The part after each one's last reading, and its place then.
+    last: [(usize, Vec3); 3],
+}
+
+impl Live {
+    fn rest(&self) -> Result<Vec<Vec3>, String> {
+        try_rest(&self.c.w.dir, &self.c.socket(), &self.c.bodies, 30)
+    }
+
+    /// Says everything that is read of the state: places, distances, the frame, links, moves since the world began and
+    /// the world's output. The frame's posts are arithmetic while it is held.
+    fn record(&mut self, when: &str) {
+        let what = format!("{}: {when}", self.what);
+        let at = match self.rest() {
+            Ok(at) => at,
+            Err(e) => {
+                say!("UNDECIDED: {what}: RECORD: not at rest: {e}");
+                return;
+            }
+        };
+        let c = &mut self.c;
+        let ids = (c.part, c.crew);
+        let (copy, _) = served_copy(&c.w);
+        let held = held_in(&copy, c.w.ground, ids, &c.bodies);
+        say!(
+            "{what}: RECORD: places (front, back, third, fourth) {at:?}; the frame's place and turn {:?}; {}",
+            frame_pose(&c.w, ids),
+            held.2
+        );
+        for (k, p) in at.iter().enumerate() {
+            let apart: Vec<i64> = (at.iter().enumerate())
+                .filter(|(o, _)| *o != k)
+                .map(|(_, q)| plan(*p, *q))
+                .collect();
+            say!(
+                "{what}: RECORD: Soul {k}: {:?} µm from the frame's nearest post (held, arithmetic: true), {:?} mm from the nearest box of the tree, {apart:?} µm from the others; its links with the crew {:?}",
+                off_frame(&c.w, ids, &at[..2], *p),
+                off_a_box(&c.w, *p),
+                linked(&c.w, c.bodies[k], c.crew)
+            );
+        }
+        let parts = all_parts(&c.w.dir);
+        let moves = moves_in(effects_of(&parts, 0));
+        say!(
+            "{what}: RECORD: every move by the world since the world began {moves:?}; not moves: {:?}; the world's output {:?}",
+            asked_in(effects_of(&parts, 0), &c.bodies),
+            c.run.heard(&c.bodies)
+        );
+    }
+
+    /// Whether Soul `k` was moved since its last reading, with no act or walk of its own in between: said, and kept.
+    fn since_last(&mut self, k: usize, now: Vec3) {
+        let (from, was) = self.last[k];
+        let parts = all_parts(&self.c.w.dir);
+        let body = self.c.bodies[k];
+        let acts = acts_of(&parts, from, body);
+        let shift = match moves_in(effects_of(&parts, from)) {
+            Ok(moves) => a_shift(body, (was, now), acts.is_empty(), &moves),
+            Err(e) => panic!("NO RESULT: {e}"),
+        };
+        if shift == Shift::NotJudged {
+            say!(
+                "{}: Soul {k} changed place after an act of its own ({acts:?}), so it isn't judged: {was:?} to {now:?}",
+                self.what
+            );
+        } else if shift != Shift::NotMoved {
+            say!(
+                "REPORT: {}: Soul {k} was moved between its tries: {shift:?}, {was:?} to {now:?}",
+                self.what
+            );
+            self.before[k] = true;
+        }
+    }
+
+    /// Soul `k`'s walk, with no crew named, to `to`: its whole answer and facts are said.
+    fn walk(&mut self, k: usize, to: Vec3, how: &str) -> (LiveOut, Got) {
+        let what = format!("{}: Soul {k}, {how}", self.what);
+        let from = self.rest();
+        if let (Ok(from), true) = (&from, k < 3) {
+            self.since_last(k, from[k]);
+        }
+        let mark = all_parts(&self.c.w.dir).len();
+        self.c.hands[k].crew = None;
+        self.c.hands[k].walk_to(self.c.w.ground, to);
+        let got = socket_end(&mut self.c.hands[k].s);
+        let mut f = Facts {
+            rest: None,
+            boxes: None,
+            posts: None,
+            apart: None,
+            mover: None,
+            moved: None,
+            before: k < 3 && self.before[k],
+        };
+        let at = self.rest();
+        let mut off = Err("not read".to_owned());
+        if let Ok(all) = &at {
+            let (c, p) = (&mut self.c, all[k]);
+            f.rest = Some(true);
+            f.boxes = Some(off_a_box(&c.w, p).is_none_or(|mm| mm >= HUMAN_RADIUS));
+            off = off_frame(&c.w, (c.part, c.crew), &all[..2], p);
+            f.posts = off.as_ref().ok().map(|o| o.1 >= RADIUS);
+            let near = (0..all.len()).any(|o| o != k && plan(all[o], p) < 300_000);
+            f.apart = Some(!near);
+            // The mover is asked only where nothing else says it is not out: to 0.9 m farther from the frame, and back.
+            let clear = [f.boxes, f.posts, f.apart] == [Some(true); 3];
+            if let (true, Ok((_, (mid, _)))) = (clear, frame_pose(&c.w, (c.part, c.crew))) {
+                let far = plan(p, mid).max(1);
+                let m =
+                    |a: i64, b: i64| whole(a + ((a - b) as i128 * 900_000 / far as i128) as i64);
+                let out = v3(m(p.x, mid.x), 0, m(p.z, mid.z));
+                let (dir, socket, g) = (c.w.dir.clone(), c.socket(), c.w.ground);
+                let read = stands_on(
+                    (&dir, &socket, g),
+                    &mut c.hands[k],
+                    c.bodies[k],
+                    (p, mid, out),
+                );
+                say!("{what}: the mover at {p:?}: {read:?}");
+                f.mover = read.ok();
+            }
+        }
+        let parts = all_parts(&self.c.w.dir);
+        let moves = moves_in(effects_of(&parts, mark));
+        f.moved = moves.as_ref().ok().map(|m| !m.is_empty());
+        if moves.as_ref().is_ok_and(|m| !m.is_empty()) {
+            say!("REPORT: MOVED BY THE WORLD: {what}, since its walk was sent: {moves:?}");
+        }
+        let out = live_out(f);
+        say!(
+            "{what}: from {from:?} to {to:?}: {got:?}; now {at:?}; the frame's nearest post (held, µm) {off:?}; {f:?}: {out:?}; moves since it was sent {moves:?}"
+        );
+        if k < 3
+            && let Ok(all) = self.rest()
+        {
+            self.last[k] = (all_parts(&self.c.w.dir).len(), all[k]);
+        }
+        (out, got)
+    }
+
+    /// Soul `k` walks to `to`; a refusal's next is followed once: the same walk again, a point beside it on its left then
+    /// on its right, then each point it names. A new next from one of those is not followed. Stops when a walk's facts
+    /// all hold. Gives each walk's answer, in order.
+    fn tries(&mut self, k: usize, to: Vec3, (x, z): (i64, i64), how: &str) -> Vec<LiveOut> {
+        let holds = |o: LiveOut| !matches!(o, LiveOut::No | LiveOut::Undecided);
+        let (out, got) = self.walk(k, to, how);
+        let mut all = vec![out];
+        if holds(out) || got.kind == 1 {
+            return all;
+        }
+        let mut nexts = Vec::new();
+        if let Some((_, next)) = got.detail.split_once("next: ") {
+            if next.contains("walk there again") {
+                nexts.push(("walk there again".to_owned(), to));
+            }
+            if next.contains("choose a point beside it") {
+                let k = |v: i64| v * ASIDE / M;
+                for (side, s) in [("left", 1), ("right", -1)] {
+                    let p = v3(whole(to.x + s * k(z)), 0, whole(to.z - s * k(x)));
+                    nexts.push((format!("a point beside it, {side}"), p));
+                }
+            }
+            for named in next.split("walk:").skip(1) {
+                let n: Vec<i64> = (named.split(|c: char| !"-.,0123456789".contains(c)).next())
+                    .unwrap_or("")
+                    .split(',')
+                    .filter_map(|v| v.trim_end_matches('.').parse::<f64>().ok())
+                    .map(|v| (v * 1e6).round() as i64)
+                    .collect();
+                if let [x, z] = n[..] {
+                    nexts.push(("a point it names".to_owned(), v3(x, 0, z)));
+                }
+            }
+        }
+        if nexts.is_empty() {
+            say!(
+                "{}: Soul {k}, {how}: REFUSED WITH NO NEXT THAT IS A WALK: {got:?}",
+                self.what
+            );
+        }
+        for (next, to) in nexts {
+            let (out, _) = self.walk(k, to, &format!("{how}, its next: {next}"));
+            all.push(out);
+            if holds(out) {
+                break;
+            }
+        }
+        all
+    }
+}
+
+/// A 1 m step the way from `from` to `to`, µm, whole millimetres.
+fn metre_from(from: Vec3, to: Vec3) -> (i64, i64) {
+    let far = plan(from, to).max(1);
+    let m = |a: i64, b: i64| whole(((b - a) as i128 * M as i128 / far as i128) as i64);
+    (m(from.x, to.x), m(from.z, to.z))
+}
+
+/// Set when any start's third Soul is not out by its own walk: no carrier acts in any world after it.
+static LIVE_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many worlds have finished their third Soul's part, however it ended.
+static LIVE_DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const LIVE_WORLDS: usize = 4;
+
+/// Counts a world's third Soul's part as finished when it is dropped, a panic too, which stops every carrier's act.
+struct LivePart;
+
+impl Drop for LivePart {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if std::thread::panicking() {
+            LIVE_STOP.store(true, SeqCst);
+        }
+        LIVE_DONE.fetch_add(1, SeqCst);
+    }
+}
+
+/// Run 1's own setup, until its third Soul's last leg is refused: the world in that state, or why it isn't in it. Every
+/// answer is said, and a start in any other state is not used.
+fn refused_state(tag: &str, kind: Kind, what: &str) -> Result<(Live, Vec3), String> {
+    let mut c = Crew::taken(tag, 935_000, true)?.to_goal()?;
+    let at = c.rest();
+    let mid = v3((at[0].x + at[1].x) / 2, 0, (at[0].z + at[1].z) / 2);
+    let (x, z) = kind.stand();
+    let stand = v3(whole(mid.x + x), 0, whole(mid.z + z));
+    let g = c.w.ground;
+    let way = v3(stand.x, 0, stand.z + 2 * M);
+    for to in [v3(mid.x + 4 * M, 0, mid.z + 4 * M), way] {
+        c.hands[2].walk_to(g, to);
+        let got = socket_end(&mut c.hands[2].s);
+        say!("{what}: the third Soul's way, to {to:?}: {got:?}");
+        if got.kind != 1 {
+            return Err(format!("the third Soul's way: {got:?}"));
+        }
+    }
+    let (dir, socket, body) = (c.w.dir.clone(), c.socket(), c.bodies[2]);
+    let ended = exactly_run1((&dir, &socket, g), &mut c.hands[2], body, stand, what);
+    let first = try_rest(&dir, &socket, &c.bodies, 30);
+    say!(
+        "{what}: the third Soul's legs to its spot {stand:?} ended: {ended:?}; everyone {first:?}"
+    );
+    let refused = match &ended {
+        Err((_, Some(got))) => {
+            got.kind == 2 && got.reason == "goal-unreachable" && got.detail.is_empty()
+        }
+        _ => false,
+    };
+    let second = try_rest(&dir, &socket, &c.bodies, 30);
+    let held = matches!(frame_pose(&c.w, (c.part, c.crew)), Ok((true, _)));
+    let same = first.is_ok() && first == second;
+    say!(
+        "{what}: START CHECK: refused goal-unreachable with no detail and no next {refused}; held by its parent {held}; nobody's place changed {same}"
+    );
+    let at = first.unwrap_or_default();
+    let moves = moves_in(effects_of(&all_parts(&dir), 0));
+    let own = |k: usize| {
+        moves
+            .as_ref()
+            .is_ok_and(|m| m.iter().any(|m| m.1 == c.bodies[k]))
+    };
+    let before = [own(0), own(1), own(2)];
+    let mark = all_parts(&dir).len();
+    let what = what.to_owned();
+    let mut live = Live {
+        before,
+        last: [0, 1, 2].map(|k| (mark, at.get(k).copied().unwrap_or(Vec3::ZERO))),
+        what,
+        c,
+    };
+    live.record("AFTER THE LAST LEG, before any try");
+    if let Err(e) = moves {
+        return Err(format!("a move by the world can't be read: {e}"));
+    }
+    match refused && held && same {
+        true => Ok((live, way)),
+        false => Err(format!(
+            "not the refused state: {ended:?}; held {held}, same places {same}"
+        )),
+    }
+}
+
+/// The third Soul, first of all, tries to walk away: each of [`WAYS`], then back the way it came (toward `way`), each
+/// with its named next followed once. It ends at the first walk whose facts all hold, whatever the world did.
+fn third_first(live: &mut Live, way: Vec3) -> LiveOut {
+    let mut undecided = false;
+    for n in 0..=WAYS.len() {
+        let Ok(at) = live.rest() else {
+            say!(
+                "UNDECIDED: {}: the third Soul is not at rest before a try",
+                live.what
+            );
+            return LiveOut::Undecided;
+        };
+        let (how, step) = match WAYS.get(n) {
+            Some((how, x, z)) => ((*how).to_owned(), (*x, *z)),
+            None => ("back the way it came".to_owned(), metre_from(at[2], way)),
+        };
+        let to = v3(whole(at[2].x + step.0), 0, whole(at[2].z + step.1));
+        for out in live.tries(2, to, step, &how) {
+            match out {
+                LiveOut::Yes | LiveOut::AfterMove | LiveOut::MovedBefore => return out,
+                LiveOut::Undecided => undecided = true,
+                LiveOut::No => {}
+            }
+        }
+    }
+    match undecided {
+        true => LiveOut::Undecided,
+        false => LiveOut::No,
+    }
+}
+
+/// Carrier `k` (0 the front, 1 the back) after the third Soul got out by its own walk: a walk that names no crew, its
+/// leave, then, only with nobody within 280 mm of the frame, a walk of it, of the third Soul and of the other carrier.
+fn carrier_after(live: &mut Live, k: usize) -> Vec<String> {
+    let mut report = Vec::new();
+    let who = ["the front", "the back"][k];
+    live.record(&format!("BEFORE {who}'s acts"));
+    let frame = |live: &Live| frame_pose(&live.c.w, (live.c.part, live.c.crew)).map(|f| f.1.0);
+    let away = |live: &Live, j: usize| -> Result<(i64, i64), String> {
+        let (at, mid) = (live.rest()?, frame(live)?);
+        Ok(metre_from(mid, at[j]))
+    };
+    let walk = |live: &mut Live, j: usize, how: &str, report: &mut Vec<String>| {
+        let step = match (j, away(live, j)) {
+            (2, _) => Ok((WAYS[0].1, WAYS[0].2)),
+            (_, step) => step,
+        };
+        let (Ok(step), Ok(at)) = (step, live.rest()) else {
+            report.push(format!(
+                "UNDECIDED: Soul {j}, {how}: its way or place can't be read"
+            ));
+            return;
+        };
+        let to = v3(whole(at[j].x + step.0), 0, whole(at[j].z + step.1));
+        let out = live.tries(j, to, step, how);
+        if !out.contains(&LiveOut::Yes) {
+            report.push(format!("Soul {j}, {how}: {out:?}"));
+        }
+        live.record(&format!("AFTER Soul {j}'s walk, {how}"));
+    };
+    // Its own walk, which names no crew, while the crew holds the frame: its answer is printed whole, and one try only.
+    let first = match (away(live, k), live.rest()) {
+        (Ok((x, z)), Ok(at)) => v3(whole(at[k].x + x), 0, whole(at[k].z + z)),
+        other => return vec![format!("UNDECIDED: {who}'s way can't be read: {other:?}")],
+    };
+    let (out, got) = live.walk(
+        k,
+        first,
+        &format!("{who}'s walk, with no crew named, before its leave"),
+    );
+    say!(
+        "{}: CARRIER: {who}'s walk before its leave: {got:?}: {out:?}",
+        live.what
+    );
+    live.record(&format!("AFTER {who}'s walk, before its leave"));
+    let crew = live.c.crew;
+    let got = live.c.hands[k].act("activity:leave", crew, BTreeMap::new());
+    say!("{}: CARRIER: {who}'s leave: {got:?}", live.what);
+    if got.kind != 1 {
+        report.push(format!("STOP-CLASS: {who} can't leave its crew: {got:?}"));
+        say!(
+            "STOP-CLASS: {}: {who} can't leave its crew: {got:?}",
+            live.what
+        );
+        return report;
+    }
+    // Set down or still held, once it no longer changes: 10 s at most.
+    let t0 = Instant::now();
+    while matches!(frame_pose(&live.c.w, (live.c.part, crew)), Ok((true, _)))
+        && t0.elapsed() < Duration::from_secs(10)
+    {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    live.record(&format!("AFTER {who}'s leave"));
+    let near = match live.rest() {
+        Ok(at) => {
+            let ids = (live.c.part, crew);
+            let mut near = Vec::new();
+            for (j, p) in at.iter().enumerate() {
+                let off = off_frame(&live.c.w, ids, &at[..2], *p);
+                let boxed = off_a_box(&live.c.w, *p);
+                if off.as_ref().map_or(true, |o| o.1 < RADIUS)
+                    || boxed.is_some_and(|mm| mm < HUMAN_RADIUS)
+                {
+                    near.push(format!(
+                        "Soul {j} at {p:?}: {off:?} µm from a post, {boxed:?} mm from a box"
+                    ));
+                }
+            }
+            near
+        }
+        Err(e) => vec![format!("not read: {e}")],
+    };
+    if !near.is_empty() {
+        say!(
+            "STOP-CLASS: {}: after {who}'s leave, the frame may be within 280 mm of someone: {near:?}",
+            live.what
+        );
+        report.push(format!("STOP-CLASS: after {who}'s leave: {near:?}"));
+        return report;
+    }
+    walk(live, k, "after its leave", &mut report);
+    walk(live, 2, "AFTER THE SET-DOWN", &mut report);
+    walk(
+        live,
+        1 - k,
+        "AFTER THE SET-DOWN, still a member",
+        &mut report,
+    );
+    report
+}
+
+/// The live test: two fresh worlds of each of run 1's two refused setups, at 935 mm. The third Soul goes first in each;
+/// no carrier acts until all four have finished that, and none at all if any one's third Soul is not out by its own walk.
+#[test]
+#[ignore = "the live test of 7279268564: its four known answers must have passed"]
+fn onto_4_live_refused() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut threads = Vec::new();
+    for (k, kind) in [Kind::InBox, Kind::Overlaps].into_iter().enumerate() {
+        for n in 0..LIVE_WORLDS / 2 {
+            let name = format!("live::{kind:?}{n}");
+            let run = move || -> (Kind, bool, Vec<String>) {
+                let what = format!("LIVE {kind:?} at 935 mm, world {n}");
+                let part = LivePart;
+                let (mut live, way) = match refused_state(&format!("o23r{k}{n}"), kind, &what) {
+                    Ok(state) => state,
+                    Err(e) => {
+                        say!("{what}: NOT REACHED: {e}");
+                        return (kind, false, Vec::new());
+                    }
+                };
+                say!("{what}: COUNTS: the refused state");
+                let out = third_first(&mut live, way);
+                say!("{what}: THE THIRD SOUL: {out:?}");
+                live.record("AFTER THE THIRD SOUL'S TRIES");
+                if out != LiveOut::Yes {
+                    LIVE_STOP.store(true, SeqCst);
+                    let said = format!(
+                        "STOP-CLASS: {what}: the third Soul is not out by its own walk: {out:?}"
+                    );
+                    say!("{said}; no carrier acts");
+                    return (kind, true, vec![said]);
+                }
+                drop(part);
+                let t0 = Instant::now();
+                while LIVE_DONE.load(SeqCst) < LIVE_WORLDS
+                    && t0.elapsed() < Duration::from_secs(600)
+                {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if LIVE_STOP.load(SeqCst) || LIVE_DONE.load(SeqCst) < LIVE_WORLDS {
+                    say!("{what}: CARRIER: NOT RUN: another start was a stop, or had not finished");
+                    return (kind, true, Vec::new());
+                }
+                let report = carrier_after(&mut live, n);
+                say!("{what}: CARRIER: to report {report:?}");
+                (kind, true, report)
+            };
+            threads.push(std::thread::Builder::new().name(name).spawn(run).unwrap());
+        }
+    }
+    let mut reached: BTreeMap<String, usize> = BTreeMap::new();
+    let mut report = Vec::new();
+    for t in threads {
+        match t.join() {
+            Ok((kind, counts, said)) => {
+                *reached.entry(format!("{kind:?}")).or_default() += usize::from(counts);
+                report.extend(said);
+            }
+            Err(_) => report.push("a world ended early: its panic is above".to_owned()),
+        }
+    }
+    for (kind, n) in &reached {
+        if *n == 0 {
+            say!("LIVE {kind}: NOT REACHED IN 2 STARTS");
+        }
+    }
+    say!("LIVE: starts in the refused state, by setup {reached:?}; to report {report:?}");
+    assert!(report.is_empty(), "{report:?}");
+}
+
+/// KNOWN ANSWERS for what makes a body out ([`live_out`], the function the live test calls), over every combination.
+#[test]
+fn onto_0_live_out() {
+    let good = Facts {
+        rest: Some(true),
+        boxes: Some(true),
+        posts: Some(true),
+        apart: Some(true),
+        mover: Some(true),
+        moved: Some(false),
+        before: false,
+    };
+    assert_eq!(live_out(good), LiveOut::Yes);
+    let each: [fn(&mut Facts, Option<bool>); 5] = [
+        |f, v| f.rest = v,
+        |f, v| f.boxes = v,
+        |f, v| f.posts = v,
+        |f, v| f.apart = v,
+        |f, v| f.mover = v,
+    ];
+    for set in each {
+        for (value, want) in [(Some(false), LiveOut::No), (None, LiveOut::Undecided)] {
+            let mut f = good;
+            set(&mut f, value);
+            assert_eq!(live_out(f), want, "{f:?}");
+        }
+    }
+    for (moved, before, want) in [
+        (Some(true), false, LiveOut::AfterMove),
+        (Some(true), true, LiveOut::AfterMove),
+        (Some(false), true, LiveOut::MovedBefore),
+        (None, false, LiveOut::Undecided),
+    ] {
+        let f = Facts {
+            moved,
+            before,
+            ..good
+        };
+        assert_eq!(live_out(f), want, "{f:?}");
+    }
+    // Over all 3^6 * 2 combinations: out only with every condition met, and not out whenever one fails.
+    let values = [Some(true), Some(false), None];
+    let (mut yes, mut all) = (0, 0);
+    for n in 0..values.len().pow(6) * 2 {
+        let v = |i: u32| values[n / values.len().pow(i) % values.len()];
+        let f = Facts {
+            rest: v(0),
+            boxes: v(1),
+            posts: v(2),
+            apart: v(3),
+            mover: v(4),
+            moved: v(5),
+            before: n >= values.len().pow(6),
+        };
+        let out = live_out(f);
+        let five = [f.rest, f.boxes, f.posts, f.apart, f.mover];
+        assert_eq!(out == LiveOut::Yes, f == good, "{f:?}: {out:?}");
+        assert_eq!(
+            out == LiveOut::No,
+            five.contains(&Some(false)),
+            "{f:?}: {out:?}"
+        );
+        (yes, all) = (yes + usize::from(out == LiveOut::Yes), all + 1);
+    }
+    assert_eq!((yes, all), (1, 1_458));
+    say!("KNOWN: out in {yes} of {all} combinations, the one with every condition met");
+}
+
+/// KNOWN ANSWERS for the held posts' arithmetic ([`compose`] and [`off_boxes`], which the live test calls): made-up
+/// poses, points beside a post, and run 1's set-down frame in its kept world against the replayed tree's own boxes.
+#[test]
+#[ignore = "reads a kept world: ONTO_KEPT names run 1's folder"]
+fn onto_0_held_posts() {
+    let add = |a: Vec3, b: Vec3| v3(a.x + b.x, a.y + b.y, a.z + b.z);
+    let close = |a: Vec3, b: Vec3| (a.x - b.x).abs() <= 2 && (a.z - b.z).abs() <= 2;
+    let corners: Vec<Vec3> = (FRAME_POSTS.iter())
+        .flat_map(|(cx, hx, hz)| {
+            [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(a, b)| v3(cx + a * hx, 0, b * hz))
+        })
+        .collect();
+    // The frame's own turns in its crew, as the six old Start A worlds' logs have them, and none.
+    let owns = [
+        Quat::IDENTITY,
+        Quat::new(1_073_691_813, 0, -10_363_242, 0).unwrap(),
+        Quat::new(1_073_741_802, 0, -215_514, 0).unwrap(),
+    ];
+    let mut count = 0;
+    for mdeg in [0, 30_000, -45_000, 90_000, 181_000, -81, 154, -1_106] {
+        let node = (
+            v3(59_004_839, 150_000, -25_999_614),
+            Quat::from_yaw_mdeg(mdeg).unwrap(),
+        );
+        for own in owns {
+            for place in [v3(0, 0, 0), v3(100_000, 0, -50_000)] {
+                let pose = compose(node, (place, own)).expect("a pose");
+                for c in &corners {
+                    let one = add(pose.0, pose.1.rotate(*c).unwrap());
+                    let inner = add(place, own.rotate(*c).unwrap());
+                    let two = add(node.0, node.1.rotate(inner).unwrap());
+                    assert!(
+                        close(one, two),
+                        "{mdeg}, {own:?}, {place:?}: {one:?} and {two:?}"
+                    );
+                    let off = off_boxes(pose, FRAME_POSTS, two).unwrap();
+                    assert!(off <= 3, "a corner is {off} µm off its own post");
+                    count += 1;
+                }
+                // Beside the east post, out along the frame's line: its middle, its edge, 279.9 and 280.1 mm off it.
+                for (x, want) in [
+                    (572_000, 0),
+                    (610_000, 0),
+                    (889_900, 279_900),
+                    (890_100, 280_100),
+                ] {
+                    let p = add(pose.0, pose.1.rotate(v3(x, 0, 0)).unwrap());
+                    let off = off_boxes(pose, FRAME_POSTS, p).unwrap();
+                    assert!((off - want).abs() <= 3, "{mdeg}: {x}: {off}, not {want}");
+                    assert_eq!(
+                        off >= RADIUS,
+                        want >= RADIUS,
+                        "{mdeg}: {x}: {off} µm is clear of 280 mm"
+                    );
+                    count += 1;
+                }
+            }
+        }
+    }
+    say!("KNOWN: {count} made-up corners and points are as the engine's own turns make them");
+    let run = std::env::var("ONTO_KEPT").expect("NO RESULT: ONTO_KEPT");
+    let t = Path::new(&run).join("t");
+    let all = std::fs::read_dir(&t).unwrap_or_else(|e| panic!("NO RESULT: {t:?}: {e}"));
+    let dirs: Vec<PathBuf> = (all.map(|d| d.expect("NO RESULT: an entry")))
+        .filter(|d| d.file_name().to_string_lossy().starts_with("o23k"))
+        .map(|d| d.path().join("w"))
+        .collect();
+    assert_eq!(
+        dirs.len(),
+        1,
+        "NO RESULT: the set-down worlds found: {dirs:?}"
+    );
+    let w = kept_world(&dirs[0]);
+    let (_, part) = gripped_load(&all_parts(&w.dir)).unwrap_or_else(|e| panic!("NO RESULT: {e}"));
+    let crews = created_of(&all_parts(&w.dir), "mars:carry_activity@");
+    let (held, pose) =
+        frame_pose(&w, (part, crews[0].0)).unwrap_or_else(|e| panic!("NO RESULT: {e}"));
+    assert!(!held, "KNOWN: that frame is set down");
+    let (copy, _) = served_copy(&w);
+    let scene = Scene::of(copy.tree(), w.ground).expect("the open ground's scene");
+    for post in corners.chunks(4) {
+        let mine: Vec<Vec3> = (post.iter())
+            .map(|c| add(pose.0, pose.1.rotate(*c).unwrap()))
+            .collect();
+        let found = scene.solids.iter().any(|s| {
+            mine.iter()
+                .all(|m| s.ring.iter().any(|r| close(*m, v3(r[0], 0, r[1]))))
+        });
+        say!(
+            "KNOWN: a post of the set-down frame, by arithmetic {mine:?}; the tree has that box: {found}"
+        );
+        assert!(found, "the tree has no box with those corners");
+        // Off that post, every 70 mm out to 0.35 m, the arithmetic and the tree's own boxes agree to 1 mm.
+        for n in 0..=5 {
+            let p = v3(
+                (mine[0].x + mine[2].x) / 2,
+                0,
+                (mine[0].z + mine[2].z) / 2 + n * 70_000,
+            );
+            let um = off_boxes(pose, FRAME_POSTS, p).unwrap();
+            let mm = off_a_box(&w, p).expect("a box within 2 m");
+            assert!(
+                (um - mm * 1000).abs() <= 1_000,
+                "{p:?}: {um} µm and {mm} mm"
+            );
+        }
+    }
+    say!("KNOWN: the held posts' arithmetic is as it must be");
 }
 
 /// Reads kept worlds' logs, and changes nothing: each run folder named in `ONTO_KEPT` (joined by `:`) holds its worlds
