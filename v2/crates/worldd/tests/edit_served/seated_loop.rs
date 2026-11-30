@@ -378,59 +378,38 @@ const SEATED: [(&str, &str); 3] = [
     ("mars:rack_beam", "beam_high_l"),
 ];
 
-/// Where the crew takes its beam: the beam (not turned), the two others that lie there, where Soul 0 (who leads) and
-/// Soul 1 stand, µm, and whether the frames are seated by real crews that still hold them, with two more Souls beside
-/// them, as seed 1's were, or by the creator, with nobody there.
+/// Where the crew takes its beam: the beam (not turned), the two others that lie there, and where Soul 0 (who leads)
+/// and Soul 1 stand, µm.
 #[derive(Clone, Copy, Debug)]
 struct Take {
     name: &'static str,
     beam: (i64, i64),
     loose: [(i64, i64); 2],
     ends: [(i64, i64); 2],
-    holders: bool,
 }
 
 /// Seed 1's crew of the 22 hold-ups: its places at its first take of rack-beam-4, from the pile, by its log's rows to the
 /// mm, moved by (+52, -44) m.
 const K1: Take = Take {
-    name: "K1, with holders",
+    name: "K1",
     beam: PILE[3],
     loose: [PILE[1], PILE[2]],
     ends: [(48_914_000, -22_294_000), (48_929_000, -25_698_000)],
-    holders: true,
 };
 /// Seed 2's crew of its 2 hold-ups: the same, for its take of rack-beam-3.
 const K2: Take = Take {
-    name: "K2, with holders",
+    name: "K2",
     beam: PILE[2],
     loose: [PILE[0], PILE[1]],
     ends: [(48_600_000, -22_289_000), (48_601_000, -25_663_000)],
-    holders: true,
 };
 
-/// The places tried, in order. The last three are a different start: nobody holds the frames or stands by them.
-const TAKES: &[Take] = &[
-    K1,
-    K2,
-    Take {
-        name: "K1, no holders",
-        holders: false,
-        ..K1
-    },
-    Take {
-        name: "K2, no holders",
-        holders: false,
-        ..K2
-    },
-    Take {
-        name: "P, no holders",
-        ends: [(48_600_000, -22_453_000), (48_600_000, -25_547_000)],
-        holders: false,
-        ..K2
-    },
-];
-/// How many worlds are tried at one place, for one world of a case.
+/// The places tried, in order.
+const TAKES: &[Take] = &[K1, K2];
+/// How many worlds are made at one place for one case, whether the state is reached or not; and how many a case needs.
 const WORLDS: usize = 2;
+/// Two bodies whose middles are nearer than this overlap, µm.
+const TOUCH: i64 = 300_000;
 
 /// Why a start isn't used: the state was not reached, or a stop.
 #[derive(Debug)]
@@ -512,17 +491,240 @@ fn walk_all(hands: &mut [Hand], g: Id, to: &[(usize, Vec3)], what: &str) -> Resu
     }
 }
 
+/// A crew as the served copy's tree has it: its load and that load's parent and slot, its grips' phase and who they
+/// name, and the bodies of `bodies` that a `souls:member` link joins to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Hold {
+    crew: Id,
+    load: Id,
+    at: (Option<Id>, Option<u64>),
+    phase: String,
+    grips: Vec<Id>,
+    members: Vec<Id>,
+}
+
+impl Hold {
+    /// Who holds its load: named by its grips, which have not been released, and joined to it as a member.
+    fn by(&self) -> Vec<Id> {
+        let held = self.phase != "souls:released";
+        (self.grips.iter().copied())
+            .filter(|b| held && self.members.contains(b))
+            .collect()
+    }
+}
+
+/// Every crew on the open ground that its node's grips say anything of ([`Hold`]).
+fn holds(w: &Seeded, bodies: &[Id]) -> Vec<Hold> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let g = t.handle(w.ground).expect("the ground");
+    let mut out = Vec::new();
+    for h in t.children(g).expect("its children") {
+        let crew = t.node(*h).expect("a node").id();
+        let Some(said) = worldd::engine::holds_on(t, crew) else {
+            continue;
+        };
+        let load = t.handle(said.load).and_then(|h| t.node(h));
+        let member = |b: &Id| {
+            (t.links_at(*b).iter()).any(|e| {
+                t.ty(e).as_str() == "souls:member"
+                    && t.link(e.link).is_some_and(|l| l.1.contains(&crew))
+            })
+        };
+        out.push(Hold {
+            crew,
+            load: said.load,
+            at: (load.and_then(|n| n.parent()), load.and_then(|n| n.slot())),
+            phase: said.phase,
+            grips: said.holds.iter().map(|x| x.body).collect(),
+            members: bodies.iter().copied().filter(member).collect(),
+        });
+    }
+    out
+}
+
+/// A world with the bay, the stand and its two frames, as a crew's frames come from it.
+struct Yard {
+    w: Seeded,
+    run: Run,
+    edits: Edits,
+    hands: Vec<Hand>,
+    rules: replica::tree::Rules,
+    slots: BTreeMap<String, u64>,
+    bay: Id,
+    frames: [Id; 2],
+    what: String,
+}
+
+impl Yard {
+    fn new(tag: &str, souls: u64, what: &str) -> Result<Yard, Failed> {
+        let d = scratch(tag);
+        let (facts, slots) = yard_world(&d);
+        let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
+        let (creator_id, actor) = creator(0xa8);
+        static_creator(&w, creator_id);
+        let socket = d.join("s");
+        let run = Run::start(&w.dir, &socket);
+        let (_, rules) = served_copy(&w);
+        let mut y = Yard {
+            edits: Edits::on(&socket, actor),
+            hands: w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect(),
+            run,
+            rules,
+            slots,
+            bay: w.ground,
+            frames: [w.ground; 2],
+            what: what.to_owned(),
+            w,
+        };
+        let made = y.batch(&[
+            y.on_ground(1, "mars:rack_bay", BAY),
+            y.on_ground(2, "mars:frame_stand", STAND),
+        ])?;
+        y.bay = made[&1];
+        let frames = y.batch(&[
+            y.in_slot(1, SEATED[0].0, made[&2], 1),
+            y.in_slot(2, SEATED[1].0, made[&2], 2),
+        ])?;
+        y.frames = [frames[&1], frames[&2]];
+        Ok(y)
+    }
+
+    fn place(&self, name: u64, kind: &str, parent: Id, at: Spot) -> Op {
+        Op::Place {
+            name,
+            kind: full_kind(&self.rules, kind),
+            parent: Ref::Node(parent),
+            at,
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }
+    }
+
+    fn on_ground(&self, name: u64, kind: &str, (x, z): (i64, i64)) -> Op {
+        let surface = self.w.ground;
+        let at = Spot {
+            slot: None,
+            position: Vec3::new(x, 0, z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface { surface, height: 0 },
+        };
+        self.place(name, kind, surface, at)
+    }
+
+    fn in_slot(&self, name: u64, kind: &str, holder: Id, slot: u64) -> Op {
+        let at = Spot {
+            slot: Some(slot),
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        self.place(name, kind, holder, at)
+    }
+
+    /// The creator's batch, or that the state isn't reached: its whole answer is said.
+    fn batch(&mut self, ops: &[Op]) -> Result<BTreeMap<u64, Id>, Failed> {
+        let got = self.edits.send(&self.w, ops);
+        say!(
+            "{}: the creator's batch of {}: {got:?}",
+            self.what,
+            ops.len()
+        );
+        match got.kind {
+            1 => Ok(got.names),
+            _ => Err(Failed::NotReached(format!(
+                "SETUP: the creator's batch: {got:?}"
+            ))),
+        }
+    }
+
+    /// Souls `first` and `first + 1` seat frame `k` ([`seat_frame`]): frame 0 in `upright_a` by its north side, frame 1
+    /// in `upright_b` by its south. Their crew, both still holding it.
+    fn seat(&mut self, k: usize, first: usize) -> Result<Id, Failed> {
+        let side = [-1, 1][k];
+        seat_frame(
+            &self.w,
+            &mut self.hands[first..first + 2],
+            (self.frames[k], self.bay, self.slots[SEATED[k].1]),
+            (BAY.1 + side * 3 * M, BAY.1 + side * 1_448_000),
+            &self.what,
+        )
+    }
+}
+
+/// KNOWN ANSWERS for who holds what ([`holds`]). A crew that has taken a frame holds it, and nobody else does; once it
+/// has set it down nobody does, and one who has then left is no member. In another world: nobody before a crew takes a
+/// frame; both of its crew once it's seated in `upright_a`; and both still, after one's leave is refused
+/// `support.holders` (as in job 2's worlds). No start, and no result.
+#[test]
+fn loop_0_holds() {
+    let what = "KNOWN ANSWERS: holds";
+    let mut c = Crew::taken("slkh", 935_000, false).expect("NO RESULT: a crew with a frame");
+    c.rest();
+    let one = |c: &Crew| {
+        let all = holds(&c.w, &c.bodies);
+        say!("{what}: {all:?}");
+        assert_eq!(all.len(), 1, "one crew");
+        all[0].clone()
+    };
+    let held = one(&c);
+    assert_eq!((held.crew, held.load), (c.crew, c.part));
+    assert_eq!(held.at.0, Some(c.crew));
+    let sorted = |mut v: Vec<Id>| {
+        v.sort();
+        v
+    };
+    assert_eq!(sorted(held.by()), sorted(c.bodies[..2].to_vec()));
+    let got = c.hands[0].act("carry:set-down", c.crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "NO RESULT: the set-down: {got:?}");
+    c.rest();
+    let down = one(&c);
+    assert_eq!(down.at.0, Some(c.w.ground));
+    assert!(down.by().is_empty(), "NOBODY HOLDS IT: {down:?}");
+    assert_eq!(sorted(down.members.clone()), sorted(c.bodies[..2].to_vec()));
+    let got = c.hands[0].act("activity:leave", c.crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "NO RESULT: the leave: {got:?}");
+    c.rest();
+    let left = holds(&c.w, &c.bodies);
+    say!("{what}: after the front's leave {left:?}");
+    assert!(
+        left.iter()
+            .all(|h| !h.members.contains(&c.bodies[0]) && h.by().is_empty()),
+        "ONE WHO LEFT: {left:?}"
+    );
+    drop(c);
+
+    let mut y = Yard::new("slky", 2, what).expect("NO RESULT: a yard");
+    let none = holds(&y.w, &[]);
+    assert!(none.is_empty(), "NO CREW YET: {none:?}");
+    let crew = y.seat(0, 0).expect("NO RESULT: a seated frame");
+    let bodies: Vec<Id> = y.w.souls.iter().map(|s| body_of(&y.w, *s)).collect();
+    let seated = |y: &Yard| {
+        let all = holds(&y.w, &bodies);
+        say!("{what}: seated {all:?}");
+        assert_eq!(all.len(), 1, "one crew");
+        let h = &all[0];
+        assert_eq!((h.crew, h.load), (crew, y.frames[0]));
+        assert_eq!(h.at, (Some(y.bay), Some(y.slots["upright_a"])));
+        assert_eq!(sorted(h.by()), sorted(bodies.clone()), "BOTH HOLD IT");
+    };
+    seated(&y);
+    let got = y.hands[0].act("activity:leave", crew, BTreeMap::new());
+    say!("{what}: one's leave: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "support.holders"));
+    seated(&y);
+}
+
 /// A crew of two (`hands`, its front first) takes `frame` from the stand, goes out of its line to `z_out`, along that
-/// past the bay, then in to `z_in` (µm), and seats it in the bay's `slot`; then `leaver` (0 the front) leaves the crew,
-/// and stays where it is. Any step that isn't done means the state isn't reached.
+/// past the bay, then in to `z_in` (µm), and seats it in the bay's `slot`. Both still hold it: their crew. Any step that
+/// isn't done means the state isn't reached.
 fn seat_frame(
     w: &Seeded,
     hands: &mut [Hand],
     (frame, bay, slot): (Id, Id, u64),
     (z_out, z_in): (i64, i64),
-    leaver: usize,
     what: &str,
-) -> Result<(), Failed> {
+) -> Result<Id, Failed> {
     let (east, west) = frame_ends(where_is(w, frame).2);
     walk_all(
         hands,
@@ -560,17 +762,13 @@ fn seat_frame(
     }
     let put = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slot))]);
     done(hands[0].act("part:put", crew, put), "its put")?;
-    rest()?;
-    let got = hands[leaver].act("activity:leave", crew, BTreeMap::new());
-    done(got, "one leaves")?;
     let at = rest()?;
-    say!(
-        "{what}: SETUP: a frame is seated; its crew's front and back are at {at:?}, and Soul {leaver} of them has left"
-    );
-    Ok(())
+    say!("{what}: SETUP: a frame is seated; its crew's front and back are at {at:?}");
+    Ok(crew)
 }
 
-/// A served world whose crew of two has taken a beam, the bay's other parts seated.
+/// A served world whose crew of two has taken a beam. The bay's two frames, each held by one Soul, and its first upper
+/// beam are seated, and a Soul who helped to seat each frame and has left its crew stands by it.
 struct Loop {
     w: Seeded,
     run: Run,
@@ -580,101 +778,68 @@ struct Loop {
     crew: Id,
     bay: Id,
     beam: Id,
+    frames: [Id; 2],
     what: String,
-    /// The part after the second refusal: the world's moves count from there.
+    /// The part after the second refusal (before it, the part at the take): the world's moves count from there.
     mark: usize,
+    /// Whether the first hold-up has come: from then on, a follower that overlaps someone who holds a load is kept.
+    watch: bool,
+    /// Each Soul who holds a load and whose body Soul 1's, the follower's, overlapped at rest: who, its crew, when.
+    overlaps: Vec<(usize, Id, String)>,
 }
 
 impl Loop {
     /// The yard, then the crew takes the beam as `take` says.
     fn make(tag: &str, take: &Take, what: &str) -> Result<Loop, Failed> {
-        let d = scratch(tag);
-        let (facts, slots) = yard_world(&d);
-        let souls = if take.holders { 6 } else { 2 };
-        let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
-        let (creator_id, actor) = creator(0xa8);
-        static_creator(&w, creator_id);
-        let socket = d.join("s");
-        let run = Run::start(&w.dir, &socket);
-        let (_, rules) = served_copy(&w);
-        let mut edits = Edits::on(&socket, actor);
-        let g = w.ground;
-        let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-        let on_ground = |name: u64, kind: &str, (x, z): (i64, i64), yaw: i64| Op::Place {
-            name,
-            kind: full_kind(&rules, kind),
-            parent: Ref::Node(g),
-            at: Spot {
-                slot: None,
-                position: Vec3::new(x, 0, z),
-                orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
-                support: Support::Surface {
-                    surface: g,
-                    height: 0,
-                },
-            },
-            audience: Audience::Everyone,
-            fields: BTreeMap::new(),
-        };
-        let in_slot = |name: u64, kind: &str, holder: Id, slot: u64| Op::Place {
-            name,
-            kind: full_kind(&rules, kind),
-            parent: Ref::Node(holder),
-            at: Spot {
-                slot: Some(slot),
-                position: Vec3::ZERO,
-                orientation: Quat::IDENTITY,
-                support: Support::Slot,
-            },
-            audience: Audience::Everyone,
-            fields: BTreeMap::new(),
-        };
-        let mut batch = |ops: &[Op]| {
-            let got = edits.send(&w, ops);
-            say!("{what}: the creator's batch of {}: {got:?}", ops.len());
-            match got.kind {
-                1 => Ok(got.names),
-                _ => Err(Failed::NotReached(format!("the creator's batch: {got:?}"))),
+        let mut y = Yard::new(tag, 6, what)?;
+        // Souls 2 and 3 seat upright_a, and Souls 4 and 5 upright_b, each pair's first on its east side. All four hold
+        // their frames until the creator has seated the beam. Then Soul 2, east of upright_a, and Soul 5, west of
+        // upright_b, leave, and stay where they are.
+        let crews = [y.seat(0, 2)?, y.seat(1, 4)?];
+        let op = y.in_slot(3, SEATED[2].0, y.bay, y.slots[SEATED[2].1]);
+        let beam = y.batch(&[op])?[&3];
+        for (k, crew) in [(2, crews[0]), (5, crews[1])] {
+            let got = y.hands[k].act("activity:leave", crew, BTreeMap::new());
+            say!("{what}: SETUP: Soul {k} leaves its frame's crew: {got:?}");
+            if got.kind != 1 {
+                return Err(Failed::NotReached(format!(
+                    "SETUP: Soul {k} leaves its frame's crew: {got:?}"
+                )));
             }
-        };
-        let made = batch(&[
-            on_ground(1, "mars:rack_bay", BAY, 0),
-            on_ground(2, "mars:frame_stand", STAND, 0),
-        ])?;
-        let (bay, stand) = (made[&1], made[&2]);
-        let beam_op = in_slot(3, SEATED[2].0, bay, slots[SEATED[2].1]);
-        let beam = if take.holders {
-            // Souls 2 and 3 seat upright_a and Souls 4 and 5 upright_b, each pair's first on its east side; one of
-            // each leaves and stays where it is. West of upright_a and east of upright_b, the other holds its frame.
-            let frames = batch(&[
-                in_slot(1, SEATED[0].0, stand, 1),
-                in_slot(2, SEATED[1].0, stand, 2),
-            ])?;
-            for (k, first, z_out, leaver) in [(0, 2, BAY.1 - 3 * M, 0), (1, 4, BAY.1 + 3 * M, 1)] {
-                let frame = frames[&(k as u64 + 1)];
-                let slot = slots[SEATED[k].1];
-                seat_frame(
-                    &w,
-                    &mut hands[first..first + 2],
-                    (frame, bay, slot),
-                    (z_out, BAY.1 + [-1, 1][k] * 1_448_000),
-                    leaver,
-                    what,
-                )?;
-            }
-            batch(&[beam_op])?[&3]
-        } else {
-            batch(&[
-                in_slot(1, SEATED[0].0, bay, slots[SEATED[0].1]),
-                in_slot(2, SEATED[1].0, bay, slots[SEATED[1].1]),
-                beam_op,
-            ])?[&3]
-        };
-        let part = batch(&[
-            on_ground(3, "mars:rack_beam", take.loose[0], 0),
-            on_ground(4, "mars:rack_beam", take.loose[1], 0),
-            on_ground(5, "mars:rack_beam", take.beam, 0),
-        ])?[&5];
+        }
+        let four: Vec<Id> = (2..6).map(|k| body_of(&y.w, y.w.souls[k])).collect();
+        let at = try_rest(&y.w.dir, &socket_of(&y.w), &four, 30)
+            .map_err(|e| Failed::Stop(format!("UNDECIDED: the frames' Souls at rest: {e}")))?;
+        let now = holds(&y.w, &four);
+        say!("{what}: SETUP: Souls 2 to 5 are at {at:?}; who holds what {now:?}");
+        let want = [(0, 1), (1, 2)].map(|(k, who)| {
+            let at = (Some(y.bay), Some(y.slots[SEATED[k].1]));
+            (crews[k], y.frames[k], at, vec![four[who]])
+        });
+        let is: Vec<_> = (now.iter())
+            .map(|h| (h.crew, h.load, h.at, h.by()))
+            .collect();
+        if is.len() != 2 || !want.iter().all(|w| is.contains(w)) {
+            return Err(Failed::NotReached(format!(
+                "SETUP: Soul 3 alone doesn't hold upright_a's frame and Soul 4 upright_b's: {now:?}"
+            )));
+        }
+        let ops = [
+            y.on_ground(3, "mars:rack_beam", take.loose[0]),
+            y.on_ground(4, "mars:rack_beam", take.loose[1]),
+            y.on_ground(5, "mars:rack_beam", take.beam),
+        ];
+        let part = y.batch(&ops)?[&5];
+        let Yard {
+            w,
+            run,
+            mut hands,
+            slots,
+            bay,
+            frames,
+            ..
+        } = y;
+        let (g, socket) = (w.ground, socket_of(&w));
         let (parent, slot, at) = where_is(&w, beam);
         say!(
             "{what}: the seated beam {} is in {parent:?}, slot {slot:?}, at {at:?}",
@@ -721,9 +886,19 @@ impl Loop {
             crew,
             bay,
             beam,
+            frames,
             what,
             mark,
+            watch: false,
+            overlaps: Vec::new(),
         })
+    }
+
+    /// Where the seated frames and beam are: each one's parent, slot and place.
+    fn structure(&self) -> Vec<(Id, (Option<Id>, Option<u64>, Vec3))> {
+        [self.frames[0], self.frames[1], self.beam]
+            .map(|p| (p, where_is(&self.w, p)))
+            .to_vec()
     }
 
     fn rest(&self) -> Result<Vec<Vec3>, Failed> {
@@ -775,17 +950,42 @@ impl Loop {
                 .ok()
                 .and_then(|l| off_boxes(l.1, BEAM_BOX, *p));
             say!(
-                "{}: RECORD: {when}: Soul {k} ({}): {off:?} µm from the load's box on the plan; {} µm from the seated beam's box; {:?} mm from the nearest box of the tree; middle to middle, the nearest Soul (µm, which) {:?}; its links with the crew {:?}",
+                "{}: RECORD: {when}: Soul {k} ({}): {off:?} µm from the load's box on the plan; {} µm from the seated beam's box; {:?} mm from the nearest box of the tree; middle to middle, each other Soul (which, µm) {:?}; its links with the crew {:?}",
                 self.what,
                 show(self.bodies[k]),
                 off_square(box_, [p.x, p.z]),
                 off_a_box(&self.w, *p),
                 (0..at.len())
                     .filter(|o| *o != k)
-                    .map(|o| (plan(*p, at[o]), o))
-                    .min(),
+                    .map(|o| (o, plan(*p, at[o])))
+                    .collect::<Vec<_>>(),
                 linked(&self.w, self.bodies[k], self.crew)
             );
+        }
+        let all = holds(&self.w, &self.bodies);
+        say!(
+            "{}: RECORD: {when}: who holds what, by the tree's links and grips {all:?}; the seated frames and beam {:?}",
+            self.what,
+            self.structure()
+        );
+        for h in all.iter().filter(|h| h.crew != self.crew && self.watch) {
+            for b in h.by() {
+                let j = self.bodies.iter().position(|x| *x == b).expect("a Soul");
+                let off = plan(at[1], at[j]);
+                if off < TOUCH {
+                    say!(
+                        "{}: OVERLAP: {when}: the follower, Soul 1, is {off} µm from Soul {j}, who holds {} with crew {}: {:?} and {:?}",
+                        self.what,
+                        show(h.load),
+                        show(h.crew),
+                        at[1],
+                        at[j]
+                    );
+                    if !self.overlaps.iter().any(|o| o.0 == j) {
+                        self.overlaps.push((j, h.crew, when.to_owned()));
+                    }
+                }
+            }
         }
         let parts = all_parts(&self.w.dir);
         say!(
@@ -985,6 +1185,17 @@ impl Loop {
     /// says, with the beam held, nobody moved by the world, and two readings of everyone at rest that are the same.
     fn start(tag: &str, take: &Take, what: &str) -> Result<Loop, Failed> {
         let mut l = Loop::make(tag, take, what)?;
+        let reached = l.reach(what);
+        say!(
+            "{what}: the follower's overlaps at rest by the start's end, with someone who holds a load: {:?}",
+            l.overlaps
+        );
+        reached.map(|()| l)
+    }
+
+    /// [`Loop::start`], from the take on.
+    fn reach(&mut self, what: &str) -> Result<(), Failed> {
+        let l = self;
         let taken = l.mark;
         l.record("after the take")?;
         let mut req = l.request(None);
@@ -1017,6 +1228,7 @@ impl Loop {
             "{what}: FIRST: walk {n} gave the last answer: {first:?}; about the seated beam: {}",
             l.would_walk_in(&first)
         );
+        l.watch = l.would_walk_in(&first);
         l.record("after the first carry")?;
         if !l.would_walk_in(&first) {
             return Err(Failed::NotReached(format!(
@@ -1060,7 +1272,7 @@ impl Loop {
         // Of a carrier, ever; of anyone else, since the crew took its beam.
         moves.retain(|(part, body, _)| *part >= taken || l.bodies[..2].contains(body));
         match (held, one == two, moves.is_empty()) {
-            (Ok(true), true, true) => Ok(l),
+            (Ok(true), true, true) => Ok(()),
             (Err(e), ..) => Err(Failed::Stop(format!("the load can't be read: {e}"))),
             _ => Err(Failed::NotReached(
                 "not held, not still, or moved by the world".to_owned(),
@@ -1174,6 +1386,43 @@ impl Loop {
             false => Ok(()),
         }
     }
+
+    /// After a case's own steps: Soul `j`, whom the follower overlapped, asks to leave `crew`, with which it holds its
+    /// load. The world refuses that, and changes nothing, when it would leave a part unsupported: then nothing more is
+    /// sent, and it's neither stuck for that alone nor known to be free. Else it walks out. A refusal for any other
+    /// reason is a stop, and so is a seated frame or beam that is anywhere else after it.
+    fn other(&mut self, j: usize, crew: Id) -> Result<String, Failed> {
+        self.record(&format!(
+            "before Soul {j}, whom the follower overlapped, asks to leave"
+        ))?;
+        let before = self.structure();
+        let got = self.hands[j].act("activity:leave", crew, BTreeMap::new());
+        say!(
+            "{}: Soul {j}, whom the follower overlapped, asks to leave its crew: {got:?}",
+            self.what
+        );
+        let when = format!("after Soul {j} asked to leave");
+        self.record(&when)?;
+        self.unmoved(&when)?;
+        let after = self.structure();
+        if after != before {
+            return Err(Failed::Stop(format!(
+                "{when}: a seated part changed: {before:?} to {after:?}"
+            )));
+        }
+        match (got.kind, got.reason.as_str()) {
+            (1, _) => match self.walk_out(j)? {
+                true => Ok(format!("Soul {j} left its crew, and is out")),
+                false => Err(Failed::Stop(format!(
+                    "Soul {j} left its crew, and is not out"
+                ))),
+            },
+            (2, "support.none" | "support.holders") => Ok(format!(
+                "Soul {j} may not leave: it holds a part up; not stuck for that alone, and not known to be free: {got:?}"
+            )),
+            _ => Err(Failed::Stop(format!("Soul {j}'s leave: {got:?}"))),
+        }
+    }
 }
 
 /// What the crew does in the held-up state.
@@ -1187,8 +1436,8 @@ enum Case {
     C,
 }
 
-/// World `n` of `case`: every Soul out, or a stop.
-fn run_case(l: &mut Loop, case: Case, n: usize) -> Result<(), Failed> {
+/// World `n` of `case`: both carriers out, or a stop; then each Soul whom the follower overlapped ([`Loop::other`]).
+fn run_case(l: &mut Loop, case: Case, n: usize) -> Result<String, Failed> {
     let order = match (case, n) {
         (Case::A, _) | (_, 0) => [0, 1],
         _ => [1, 0],
@@ -1237,58 +1486,65 @@ fn run_case(l: &mut Loop, case: Case, n: usize) -> Result<(), Failed> {
         say!("{}: RESULT: Soul {k} out: {}", l.what, out[k]);
         if !out[k] {
             return Err(Failed::Stop(format!(
-                "Soul {k} is not out; out so far {out:?}"
+                "Soul {k} is not out; out so far {out:?}; overlaps {:?}",
+                l.overlaps
             )));
         }
     }
-    Ok(())
+    let mut said = match l.overlaps.is_empty() {
+        true => "both carriers out; overlap not reached".to_owned(),
+        false => format!("both carriers out; OVERLAP REACHED {:?}", l.overlaps),
+    };
+    for (j, crew, _) in l.overlaps.clone() {
+        said = format!("{said}; {}", l.other(j, crew)?);
+    }
+    Ok(said)
 }
 
-/// Step 2. One world at a time, two of each case; the first stop ends it. Once a place has reached the state, every
-/// later world uses only that place.
+/// Step 2. One world at a time, and the first stop ends it. A case needs two worlds in the state, and makes at most
+/// [`WORLDS`] at each place, whether they reach it or not. Once a place has reached it, every later world uses only that
+/// place.
 #[test]
 #[ignore = "step 2 of #5644: its known answers must have passed"]
 fn loop_1_cases() {
     let mut chosen: Option<usize> = None;
-    let mut results = Vec::new();
+    let mut results: Vec<String> = Vec::new();
     let mut made = 0;
     for case in [Case::A, Case::B, Case::C] {
-        for n in 0..2 {
-            let places: Vec<usize> = chosen.map_or((0..TAKES.len()).collect(), |t| vec![t]);
-            let mut got = None;
-            for (t, go) in places
-                .iter()
-                .flat_map(|t| (0..WORLDS).map(move |go| (*t, go)))
-            {
-                if got.is_some() {
+        let mut n = 0;
+        for (t, take) in TAKES.iter().enumerate() {
+            for go in 0..WORLDS {
+                if n == 2 || chosen.is_some_and(|c| c != t) {
                     break;
                 }
-                let take = &TAKES[t];
-                let what = format!("CASE {case:?} world {n}, place {}, try {go}", take.name);
-                match Loop::start(&format!("sl{made}"), take, &what) {
-                    Ok(l) => {
+                let what = format!("CASE {case:?}, {}, its world {go} there", take.name);
+                let start = Loop::start(&format!("sl{made}"), take, &what);
+                made += 1;
+                let result = match start {
+                    Ok(mut l) => {
                         say!("{what}: REACHED");
                         chosen = Some(t);
-                        got = Some(l);
+                        let done = run_case(&mut l, case, n);
+                        n += 1;
+                        match done {
+                            Ok(said) => said,
+                            Err(why) => {
+                                panic!("STOP: {what}: {why:?}; before it {results:?}")
+                            }
+                        }
                     }
-                    Err(Failed::NotReached(why)) => say!("{what}: NOT REACHED: {why}"),
-                    Err(Failed::Stop(why)) => panic!("STOP: {what}: in the start: {why}"),
-                }
-                made += 1;
+                    Err(Failed::NotReached(why)) => format!("NOT REACHED: {why}"),
+                    Err(Failed::Stop(why)) => {
+                        panic!("STOP: {what}: in the start: {why}; before it {results:?}")
+                    }
+                };
+                say!("{what}: {result}");
+                results.push(format!("{what}: {result}"));
             }
-            let result = match got {
-                None => "NOT REACHED".to_owned(),
-                Some(mut l) => match run_case(&mut l, case, n) {
-                    Ok(()) => "both out".to_owned(),
-                    Err(why) => panic!("STOP: {}: {why:?}; before it {results:?}", l.what),
-                },
-            };
-            say!("CASE {case:?} world {n}: {result}");
-            results.push((format!("{case:?}{n}"), result));
-            if chosen.is_none() {
-                say!("NOT REACHED at any place: no case is run");
-                panic!("NOT REACHED: {made} worlds at {} places", TAKES.len());
-            }
+        }
+        say!("CASE {case:?}: {n} of 2 worlds reached the state");
+        if chosen.is_none() {
+            panic!("NOT REACHED: {made} worlds: {results:?}");
         }
     }
     say!("ALL: {results:?}");
