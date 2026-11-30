@@ -5,9 +5,26 @@
 set -euo pipefail
 step=$1
 kept=$2
+stop() { echo "STOP: $1"; exit 3; }
+date -u
+# Who is here, once this job has its slot: the lane names only.
+lanes=$(ps -eo args | grep "^bash bin/farm-exec " | awk '{print $3}' | sort -u)
+held=$(cat "$HOME"/souls-farm/locks/slot*/job)
+echo "lanes waiting or running:" $lanes
+echo "slots held: $(echo "$held" | awk '{print $1}' | tr '\n' ' ')"
+echo "$lanes" | grep -q "^5647-ed$" || stop "the list does not show this job itself"
+if echo "$lanes" | grep -q "^rel0153"; then stop "a release job is here"; fi
+[ "$(echo "$held" | wc -l)" -le 4 ] || stop "more than 4 jobs hold slots"
+# Nothing is installed or downloaded: the pinned Rust and its parts, read from its own files before any cargo command.
+channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+rust="$HOME/.rustup/toolchains/$channel-x86_64-unknown-linux-gnu"
+[ -x "$rust/bin/cargo" ] || stop "Rust $channel is not installed"
+for part in rustfmt clippy rust-std-wasm32-unknown-unknown; do
+  grep -q "^$part" "$rust/lib/rustlib/components" || stop "Rust $channel has no $part"
+done
+export RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true
 out="${FARM_DATA:?}/5647-ed-$step"
 mkdir "$out"
-date -u
 echo "commit $(git rev-parse HEAD); folder $out"
 before=$(sha256sum < "$kept")
 cp "$kept" "$out/log"
