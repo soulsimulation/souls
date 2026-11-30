@@ -304,7 +304,19 @@ fn short_crew(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> (StandCrew, i64) {
-    let mut c = stand_crew_by(tag, souls, None, entries, build);
+    short_crew_env(tag, souls, half, entries, build, &[])
+}
+
+/// [`short_crew`], the served world given `envs`.
+fn short_crew_env(
+    tag: &str,
+    souls: u64,
+    half: i64,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+    envs: &[(&str, &str)],
+) -> (StandCrew, i64) {
+    let mut c = stand_crew_env(tag, souls, None, entries, build, envs);
     let bodies = [c.fb, c.bb];
     let at = rest(&c.w, &bodies);
     let span = plan(at[0], at[1]);
@@ -825,6 +837,132 @@ fn step_out_past_a_soul_standing_two_metres_off() {
     let held = grips(&c);
     let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     assert_eq!(got.kind, 1, "put with a Soul 2 m off: {got:?}");
+    stepped_clear(&c, &goes, &places, &held);
+    assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
+}
+
+/// Every `souls:asleep` the world has said of `body` (its wind-down's own record, B16).
+fn asleep(w: &Seeded, body: Id) -> bool {
+    logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .filter(|e| e.envelope.node == body)
+        .flat_map(|e| e.events.iter().flatten())
+        .any(|ev| ev.name.as_str() == "souls:asleep")
+}
+
+/// Every row of body `body` in the log, in order: where it is, and whether it lies.
+fn rows_of(w: &Seeded, body: Id) -> Vec<(Vec3, bool)> {
+    let mut out = Vec::new();
+    for r in sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let p = replica::effects::Part::read(&r).unwrap();
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, stance) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == body {
+                    let lies = stance == Some(sim::controller::Stance::Lie);
+                    out.push((pose.position, lies));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether body `body`'s last row says it lies.
+fn lies(w: &Seeded, body: Id) -> bool {
+    rows_of(w, body).last().is_some_and(|r| r.1)
+}
+
+/// A third Soul goes to sleep on open ground by the world's own wind-down (its clocks shortened: 25 s after its last act
+/// it sets off for a place to sleep, and 3 s in, it lies down where it has got to), and a crew (span 1.87 m) is ready.
+/// The put's point is chosen from where the sleeper's node then is: the front's first clear point is `off` µm square
+/// to the crew's line from it. Its node does not move as it lies down. The put, and where the node is.
+fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
+    let envs = [("WORLDD_WIND_DOWN", "25,2,3600,3600,3")];
+    let (mut c, span) = short_crew_env(tag, 3, 935_000, &|_| {}, &mut |_, _| None, &envs);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let g = c.g;
+    c.hands[2].walk_to(g, v3(GOAL.0 + 955_000, 0, GOAL.1 + 2_600_000));
+    let got = socket_end(&mut c.hands[2].s);
+    assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
+    let t0 = Instant::now();
+    while !(asleep(&c.w, third) && lies(&c.w, third)) {
+        let waited = t0.elapsed();
+        assert!(waited < Duration::from_secs(90), "SETUP: it never slept");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let node = rest(&c.w, &[third])[0];
+    let rows = rows_of(&c.w, third);
+    let lay = rows.iter().position(|r| r.1).expect("a row lying");
+    let (before, at) = (rows[lay - 1].0, rows[lay].0);
+    say!("the sleeper stood at {before:?}, lay down at {at:?}, and is at {node:?}");
+    assert!(
+        rows[lay..].iter().all(|r| *r == (at, true)) && node == at,
+        "its node stays where it lay down: {:?}",
+        &rows[lay..]
+    );
+    assert!(plan(before, at) <= 100_000, "it lay down where it stood");
+    let whole = |v: i64| v.div_euclid(1000) * 1000;
+    let mut goes = Goes::point(g);
+    goes.at = v3(whole(node.x - 955_000), 0, whole(node.z - off));
+    say!("the put's point is {:?}", goes.at);
+    (c, span, goes, node)
+}
+
+/// A Soul asleep on the ground, its node 1.5 m beside the front's way out: nearer than its whole body may reach and a
+/// body's radius. Refused before anyone moves, and it sleeps on.
+#[test]
+fn step_out_never_onto_a_sleepers_head_or_feet() {
+    let (mut c, span, goes, node) = beside_a_sleeper("p5612s", 1_500_000);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let (feet, places) = carried_to(&mut c, span, &goes);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
+    let said = (got.kind, got.reason.as_str());
+    assert_eq!(said, (2, "site.occupied"), "near a sleeper: {got:?}");
+    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "still held");
+    assert_eq!(rest(&c.w, &[third])[0], node, "the sleeper stays");
+    assert!(lies(&c.w, third), "and sleeps on");
+}
+
+/// A Soul asleep 2.6 m beside it, its whole body clear: the put goes in, and it sleeps on.
+#[test]
+fn step_out_past_a_sleeper_just_clear() {
+    let (mut c, span, goes, node) = beside_a_sleeper("p5612t", 2_600_000);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let (feet, places) = carried_to(&mut c, span, &goes);
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
+    assert_eq!(got.kind, 1, "put beside a sleeper clear of it: {got:?}");
+    stepped_clear(&c, &goes, &places, &held);
+    assert_eq!(rest(&c.w, &[third])[0], node, "the sleeper stays");
+    assert!(lies(&c.w, third), "and sleeps on");
+}
+
+/// The control for the sleeper's refusal: a Soul standing, awake, 1.5 m beside the front's way out is in nobody's way,
+/// so the put goes in. Only its lying down makes the same place too near.
+#[test]
+fn step_out_past_a_soul_standing_where_the_sleeper_lies() {
+    let (mut c, span) = short_crew("p5612u", 3, 935_000, &|_| {}, &mut |_, _| None);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let g = c.g;
+    for z in [3_500_000, 1_500_000] {
+        c.hands[2].walk_to(g, v3(GOAL.0 + 955_000, 0, GOAL.1 + z));
+        let got = socket_end(&mut c.hands[2].s);
+        assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
+    }
+    let at = rest(&c.w, &[third])[0];
+    assert!(!lies(&c.w, third), "SETUP: it stands");
+    let goes = Goes::point(c.g);
+    let (feet, places) = carried_to(&mut c, span, &goes);
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
+    assert_eq!(got.kind, 1, "put beside a standing Soul: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
 }
