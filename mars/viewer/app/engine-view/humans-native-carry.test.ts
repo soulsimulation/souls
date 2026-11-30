@@ -63,3 +63,13 @@ test('a walker behind an overhead load keeps a hand on it through the whole stri
   for(const gap of gaps)worst=Math.max(worst,gap);}
  ctx.diagnostic(JSON.stringify({model,swap,worst,jump}));
  assert(worst<=.08,`${model}: a palm ${worst} m from the held part`);assert(jump<=.06,`${model}: a palm moved ${jump} m against the body in one tick`);v.clear();}}finally{setHumanGround(null);}});
+
+// #5659: the rerun's carries (30 Nov): each carrier's two hand points straight ahead, at 1.1 m. Both rigs squatted 12-23 cm.
+test('carriers of a load above their hips stand up to carry it',async()=>{setHumanGround(()=>0);try{for(const model of ['woman','casual']as const)for(const [what,near,far]of [['beam',.338,.538],['2x4',.406,.606]]as const)for(const speed of [0,.9]){
+ const t=await template(model),v=new HumanViews();v.setTemplates([t]);v.setBodyTemplates(new Map([[model,t]]));
+ for(let i=0;i<160;i++){const x=i*.05*speed,hands={left:[x+far,1.1,.001]as[number,number,number],right:[x+near,1.1,.001]as[number,number,number]};
+  v.setFrame([{id:'carrier',bodyModel:model,p:[x,0,0],yaw:0,walkDist:x,restAge:10,...(speed?{walk:1,speed,activity:'walk'}:{walk:0,activity:'idle'}),hands,carryWeight:1}],100+i*.05);v.render(1);
+  if(i<60)continue;const at=`${model}, ${what}, ${speed} m/s`,pose=(v.bones('carrier')['carrier']as unknown as{pose:{drop:number;bend:number}}).pose;
+  assert(pose.drop<=.02,`${at}: a ${pose.drop} m squat`);assert(pose.bend<=40*Math.PI/180,`${at}: a lean of ${pose.bend} rad`);
+  for(const side of ['left','right']as const){const p=new THREE.Vector3();assert(v.palmOf('carrier',side,p));assert(p.distanceTo(new THREE.Vector3(...hands[side]))<=.03,`${at}: the ${side} palm`);}}
+ v.clear();}}finally{setHumanGround(null);}});
