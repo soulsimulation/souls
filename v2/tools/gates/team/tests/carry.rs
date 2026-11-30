@@ -1369,7 +1369,12 @@ async fn rung_2_a_carry_that_breaks_off_sets_its_load_down() {
     );
     let stood = [start_of(&store, a.id), start_of(&store, b.id)];
     served = start_world(&store, &path, false);
+    let t = std::time::Instant::now();
     let ended = (a.answer().await, b.answer().await);
+    println!(
+        "restarted mid-carry: the walks ended {ended:?}, {} ms after",
+        t.elapsed().as_millis()
+    );
     tokio::time::sleep(Duration::from_millis(1_000)).await;
     // Before anyone leaves: nothing set down, the same two hold the same load by the same holds, at carrying height,
     // where it was.
@@ -1399,12 +1404,15 @@ async fn rung_2_a_carry_that_breaks_off_sets_its_load_down() {
     };
     let high = Load::of(&beam_entry()).unwrap().carried;
     println!(
-        "restarted mid-carry: the walks ended {ended:?}; the beam's node {} µm from where it was, {} µm up (carried \
-         at {high})",
+        "restarted mid-carry: the beam's node {} µm from where it was, {} µm up (carried at {high})",
         off(kept.at, was.at),
         kept.at.y
     );
-    assert!(off(kept.at, was.at) <= 10_000, "where it was: {:?}", kept.at);
+    assert!(
+        off(kept.at, was.at) <= 10_000,
+        "where it was: {:?}",
+        kept.at
+    );
     assert!((kept.at.y - high).abs() <= 1_000, "at carrying height");
     for (s, p) in [&a, &b].into_iter().zip(stood) {
         assert!(off(start_of(&store, s.id), p) <= 1_000, "stands as it did");
