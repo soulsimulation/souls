@@ -1,0 +1,1170 @@
+//! #5618, a set-down leaves its carriers where a restart moves them, on a served world by Souls' intents. The running
+//! ground is not cut round a part that was set down, and the ground a restart builds is, so "held by the live ground"
+//! is never used here. What counts is the world's own `souls:restarted`: it needs no position. A position is used only
+//! in a start whose readings passed the check in [`Checks`].
+use super::*;
+use replica::pose::Frame;
+use replica::world_model::show;
+use sim::ground::HUMAN_RADIUS;
+use sim::ground::scene::{Xz, cut_at, slot_points, stands_in_at, within, xform_to};
+
+/// Where the frame is set down to be taken again, µm.
+const YARD: (i64, i64) = (52_000_000, -28_000_000);
+/// Where it is set down for the test, with nothing near it, µm.
+const OPEN: (i64, i64) = (56_000_000, -28_000_000);
+/// Where the things that block a side are, µm.
+const BLOCKERS: (i64, i64) = (60_000_000, -28_000_000);
+/// Beyond a carrier's place, how much of its way out is left before the ground a blocker is cut from, µm.
+const ROOM: i64 = 40_000;
+/// The real `carry grip` takes tried, set before any run.
+const GRIPS: usize = 24;
+
+const TRESTLE: &str = r#"{"format": "souls-entry/1", "kind": "yard:trestle", "owner": "thing",
+  "slots": {"rail": {"admits": "thing", "kinds": ["yard:rail"], "most": 1, "at_mm": [0, 700, 0]}},
+  "geometry": {"under": "open", "bounds_mm": [120, 900, 2620],
+               "solids_mm": [[0, -1250, 60, 60, 0, 0, 900], [0, 1250, 60, 60, 0, 0, 900]]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+const RAIL: &str = r#"{"format": "souls-entry/1", "kind": "yard:rail", "owner": "thing",
+  "state": {"hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
+  "points": {"grip_l": {"role": "grip", "at_mm": [0, 30, -1000]}, "grip_r": {"role": "grip", "at_mm": [0, 30, 1000]}},
+  "geometry": {"bounds_mm": [60, 60, 2400]},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// A line that names its test: tests run side by side.
+macro_rules! say {
+    ($($t:tt)*) => {{
+        let name = std::thread::current();
+        let name = name.name().and_then(|n| n.rsplit("::").next()).unwrap_or("?");
+        println!("[{name}] {}", format!($($t)*));
+    }};
+}
+
+fn plan(a: Vec3, b: Vec3) -> i64 {
+    (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
+}
+
+/// Every record of `w`'s log, its inputs too: a checkpoint counts them all.
+fn records(w: &Seeded) -> Vec<Vec<u8>> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+}
+
+/// The parts written by records `from` on, those with no effects too: a tick whose only news is where a body is has
+/// none, and [`logged`] leaves it out.
+fn parts(w: &Seeded, from: usize) -> Vec<replica::effects::Part> {
+    records(w)
+        .iter()
+        .skip(from)
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(r).unwrap())
+        .collect()
+}
+
+type Fields = BTreeMap<u64, Value>;
+
+/// Each event of one of `names` whose field 1 is one of `bodies`, in records `from` on.
+fn events(w: &Seeded, from: usize, names: &[&str], bodies: &[Id]) -> Vec<(String, Id, Fields)> {
+    let mut out = Vec::new();
+    for p in parts(w, from) {
+        for ev in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if !names.contains(&ev.name.as_str()) {
+                continue;
+            }
+            for b in bodies {
+                if ev.fields.get(&1) == Some(&b.to_value()) {
+                    out.push((ev.name.as_str().to_owned(), *b, ev.fields.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn point(v: Option<&Value>) -> Vec3 {
+    let Some(Value::Array(a)) = v else {
+        panic!("a point: {v:?}")
+    };
+    let n = |v: &Value| match v {
+        Value::Uint(n) => i64::try_from(*n).unwrap(),
+        Value::Nint(n) => -i64::try_from(*n).unwrap() - 1,
+        _ => panic!("a coordinate: {v:?}"),
+    };
+    Vec3::new(n(&a[0]), n(&a[1]), n(&a[2]))
+}
+
+/// The last body row of `body` in every record of the log.
+fn last_row(w: &Seeded, body: Id) -> Vec3 {
+    let mut at = None;
+    for p in parts(w, 0) {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == body {
+                    at = Some(pose.position);
+                }
+            }
+        }
+    }
+    at.expect("a body row")
+}
+
+/// Each of `bodies` as the running world holds it now, by a whole sync of its tree over its own socket (#5592's way,
+/// #5612's reader), never from the log: where it is, and whether it moves. The socket is beside the world's folder.
+fn live(w: &Seeded, bodies: &[Id]) -> BTreeMap<Id, (Vec3, bool)> {
+    use replica::sync::{self, Copy, wire};
+    let mut s = connect_socket(&w.dir.parent().unwrap().join("s"));
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut ask = |m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        loop {
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).unwrap();
+            let mut out = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut out).unwrap();
+            if let Value::Map(m) = decode(&out).unwrap().value
+                && m.contains_key(&wire::ASK)
+            {
+                return m;
+            }
+        }
+    };
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut copy = Copy::default();
+    let mut d = copy.compare(&ids, hashes);
+    loop {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            copy.finish(d).expect("the sync finishes");
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(2)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("taken");
+    }
+    let mut out = BTreeMap::new();
+    for h in copy.reach().expect("reached") {
+        let node = copy.record(&h).and_then(|b| decode(b).ok());
+        let Some(Value::Map(m)) = node.map(|d| d.value) else {
+            continue;
+        };
+        let id = m.get(&1).and_then(|v| replica::effects::read_id(v).ok());
+        let Some(id) = id.filter(|i| bodies.contains(i)) else {
+            continue;
+        };
+        // A node's own place, and, once it has moved, its last motion sample, which is where it is now.
+        let own = m.get(&7).map(replica::pose::Pose::from_value);
+        if let Some(Ok(p)) = own {
+            out.insert(id, (p.position, false));
+        }
+        let moved = m.get(&8).map(replica::pose::HandOff::from_value);
+        if let Some(Ok(h)) = moved {
+            out.insert(id, (h.pose.position, h.linear != Vec3::ZERO));
+        }
+    }
+    out
+}
+
+/// Where `bodies` stand at rest: the running world's own sync ([`live`]) has none of them moving, each one's last body
+/// row of every record is the same place to the micrometre, and two such reads 0.6 s apart are the same. Never a
+/// moving body's row. None after 30 s.
+fn rest(w: &Seeded, bodies: &[Id]) -> Option<Vec<Vec3>> {
+    let t0 = Instant::now();
+    let mut last = None;
+    loop {
+        let seen = live(w, bodies);
+        let still: Option<Vec<Vec3>> = bodies
+            .iter()
+            .map(|b| seen.get(b).filter(|(_, moves)| !moves).map(|(p, _)| *p))
+            .collect();
+        let rows: Vec<Vec3> = bodies.iter().map(|b| last_row(w, *b)).collect();
+        let good = still.filter(|s| *s == rows);
+        if good.is_some() && good == last {
+            return good;
+        }
+        if t0.elapsed() > Duration::from_secs(30) {
+            say!("no reading at rest: the sync {seen:?}, the last rows {rows:?}");
+            return None;
+        }
+        last = good;
+        std::thread::sleep(Duration::from_millis(600));
+    }
+}
+
+/// What the start's readings were checked against, each a place the world states some other way. A start with one
+/// wrong uses no position.
+#[derive(Default)]
+struct Checks {
+    good: usize,
+    wrong: Vec<String>,
+}
+
+impl Checks {
+    fn see(&mut self, what: &str, off_um: i64) {
+        say!("reading check, {what}: {off_um} µm off");
+        if off_um.abs() <= 1_000 {
+            self.good += 1;
+        } else {
+            self.wrong.push(format!("{what}: {off_um} µm"));
+        }
+    }
+
+    /// After a walk of `body`'s own to `to`, answered done: how far the reading is from the target is what the world
+    /// says it is at its end (`souls:move-ended`, field 7, mm).
+    fn walk_end(&mut self, w: &Seeded, body: Id, to: Vec3, at: Vec3, what: &str) {
+        let said = events(w, 0, &["souls:move-ended"], &[body])
+            .pop()
+            .and_then(|(_, _, f)| match f.get(&7) {
+                Some(Value::Uint(mm)) => Some(*mm as i64 * 1000),
+                _ => None,
+            });
+        let old = body_at(w, body);
+        say!(
+            "{what}: the reading is {} µm from its target, the world says {said:?}; `body_at` (not used) differs from the reading by {} µm",
+            plan(to, at),
+            plan(old, at)
+        );
+        match said {
+            Some(mm) => self.see(what, plan(to, at) - mm),
+            None => self.wrong.push(format!("{what}: no field 7")),
+        }
+    }
+
+    /// While the crew holds its part at rest: its node is half way between its two ends.
+    fn crew_middle(&mut self, c: &StandCrew, at: &[Vec3], what: &str) {
+        let node = where_is(&c.w, c.crew).2;
+        let mid = v3((at[0].x + at[1].x) / 2, 0, (at[0].z + at[1].z) / 2);
+        self.see(what, plan(node, mid));
+    }
+}
+
+thread_local! {
+    /// What [`serve_env`] passes as `--checkpoint-every`, if anything: a short world's log is far under the default.
+    pub(super) static EVERY: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// What blocks the carriers' ways out, east of them (the front's side), and for `Walls` west of them as well.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Side {
+    Open,
+    Wall,
+    Walls,
+    Body,
+    Beam,
+    Rail,
+}
+
+/// How a start ends: the two carriers walk off in the running world, or it is stopped and started again from each kind
+/// of start, each in its own folder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    Live,
+    Restarts,
+}
+
+/// A thing in the way: its ring on the plan and its heights, µm.
+type Boxed = ([Xz; 4], [i64; 2]);
+
+/// The box of `part`, a kind of bounds `[w, h, d]` mm that stands on its origin.
+fn part_box(w: &Seeded, part: Id, [bw, bh, bd]: [i64; 3]) -> Boxed {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let x = xform_to(t, t.handle(part).unwrap(), t.handle(w.ground).unwrap()).unwrap();
+    let (hx, hz) = (bw * 500, bd * 500);
+    let c = |u: i64, v: i64| {
+        let p = x.point(Vec3::new(u, 0, v)).unwrap();
+        [p.x, p.z]
+    };
+    (
+        [c(-hx, -hz), c(hx, -hz), c(hx, hz), c(-hx, hz)],
+        [x.pos.y, x.pos.y + bh * 1000],
+    )
+}
+
+/// A creator's place of `kind` in `holder`'s slot, or on the ground at (x, z) µm, the batch's name `name`.
+fn place(name: u64, y: &Yard<'_>, kind: &str, at: Result<(Id, u64), (i64, i64)>) -> Op {
+    let kind = y
+        .rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with(&format!("{kind}@")))
+        .unwrap_or_else(|| panic!("the kind {kind}"))
+        .clone();
+    let (parent, slot, position, support) = match at {
+        Ok((holder, slot)) => (holder, Some(slot), Vec3::ZERO, Support::Slot),
+        Err((x, z)) => (
+            y.w.ground,
+            None,
+            Vec3::new(x, 0, z),
+            Support::Surface {
+                surface: y.w.ground,
+                height: 0,
+            },
+        ),
+    };
+    Op::Place {
+        name,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(parent),
+        at: Spot {
+            slot,
+            position,
+            orientation: Quat::IDENTITY,
+            support,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
+}
+
+/// How far apart `Side::Walls` puts its two faces: a crew about 1.70 m wide, its bodies' room and [`ROOM`] each side.
+const WALLS_APART: i64 = 1_703_000 + 2 * (341_000 + ROOM);
+
+/// The world, its crew of two holding frame A (and two more Souls), with `side`'s things placed by the creator before the
+/// crew is made, and their boxes.
+fn yard(tag: &str, side: Side) -> (StandCrew, Vec<Boxed>) {
+    let bay = (side == Side::Beam).then_some((BLOCKERS.0 / M, BLOCKERS.1 / M));
+    let entries = |d: &Path| {
+        if side == Side::Rail {
+            std::fs::write(d.join("yard_trestle.json"), TRESTLE).unwrap();
+            std::fs::write(d.join("yard_rail.json"), RAIL).unwrap();
+        }
+    };
+    let mut made: Vec<Id> = Vec::new();
+    let mut boxes: Vec<Boxed> = Vec::new();
+    let wall_box = |x: i64, z: i64| {
+        let (hx, hz) = (500_000, 100_000);
+        (
+            [
+                [x - hx, z - hz],
+                [x + hx, z - hz],
+                [x + hx, z + hz],
+                [x - hx, z + hz],
+            ],
+            [0, 2_500_000],
+        )
+    };
+    EVERY.set(Some("2048"));
+    let c = stand_crew_by(tag, 4, bay, &entries, &mut |edit, y| {
+        let (x, z) = BLOCKERS;
+        match side {
+            Side::Open | Side::Body => {}
+            Side::Wall | Side::Walls => {
+                let mut at = vec![x + 500_000];
+                if side == Side::Walls {
+                    at.push(x - WALLS_APART - 500_000);
+                }
+                for x in at {
+                    edit(vec![wall(y.w, x, z)]);
+                    boxes.push(wall_box(x, z));
+                }
+            }
+            Side::Beam => {
+                let bay = y.bay.unwrap();
+                let ops = [
+                    ("mars:rack_upright", "upright_a"),
+                    ("mars:rack_upright", "upright_b"),
+                    ("mars:rack_beam", "beam_low_l"),
+                    ("mars:rack_beam", "beam_low_r"),
+                    ("mars:rack_beam", "beam_high_l"),
+                    ("mars:rack_beam", "beam_high_r"),
+                ];
+                let ops = (1..)
+                    .zip(ops)
+                    .map(|(k, (kind, s))| place(k, &y, kind, Ok((bay, y.slots[s]))))
+                    .collect();
+                let names = edit(ops);
+                made.extend((3..=6).map(|k| names[&k]));
+            }
+            Side::Rail => {
+                let trestle = edit(vec![place(1, &y, "yard:trestle", Err((x, z)))])[&1];
+                let slot = {
+                    let (copy, _) = served_copy(y.w);
+                    let t = copy.tree();
+                    let (h, g) = (t.handle(trestle).unwrap(), t.handle(y.w.ground).unwrap());
+                    slot_points(t, h, g).unwrap()[0].0
+                };
+                made.push(edit(vec![place(1, &y, "yard:rail", Ok((trestle, slot)))])[&1]);
+            }
+        }
+        None
+    });
+    EVERY.set(None);
+    let bounds = if side == Side::Beam {
+        [51, 102, 2743]
+    } else {
+        [60, 60, 2400]
+    };
+    boxes.extend(made.iter().map(|p| part_box(&c.w, *p, bounds)));
+    (c, boxes)
+}
+
+/// Both carriers walk to `f` and `b` as anyone would; each answered done, at rest, its reading checked.
+fn pair_to(
+    c: &mut StandCrew,
+    to: [Vec3; 2],
+    k: &mut Checks,
+    what: &str,
+) -> Result<Vec<Vec3>, String> {
+    let g = c.g;
+    for (h, p) in c.hands.iter_mut().zip(to) {
+        // Not a crew's walk: it names no crew.
+        h.crew = None;
+        h.walk_to(g, p);
+    }
+    for (n, h) in c.hands.iter_mut().take(2).enumerate() {
+        let got = socket_end(&mut h.s);
+        if got.kind != 1 {
+            return Err(format!("{what}: carrier {n}: {got:?}"));
+        }
+    }
+    let at = rest(&c.w, &[c.fb, c.bb]).ok_or(format!("{what}: not at rest"))?;
+    for (n, (body, (to, at))) in [c.fb, c.bb].iter().zip(to.iter().zip(&at)).enumerate() {
+        k.walk_end(&c.w, *body, *to, *at, &format!("{what}, carrier {n}"));
+    }
+    Ok(at)
+}
+
+/// The crew, asked by its front, carries its part so that its middle is at (x, z).
+fn carry(c: &mut StandCrew, x: i64, z: i64, span: i64, what: &str) -> Result<(), String> {
+    c.hands[0].crew = Some(c.crew);
+    let (end, _) = c.led(v3(x + span / 2, 0, z), span);
+    match end.kind {
+        1 => Ok(()),
+        _ => Err(format!("{what}: {end:?}")),
+    }
+}
+
+/// Frame A carried off its stand and set down in the yard.
+fn to_yard(c: &mut StandCrew) -> Result<(), String> {
+    let both = [c.fb, c.bb];
+    let at = rest(&c.w, &both).ok_or("the crew is not at rest")?;
+    let span = plan(at[0], at[1]);
+    let x = (at[0].x + at[1].x) / 2;
+    carry(c, x, at[0].z - FRAME_OUT, span, "out of the stand")?;
+    carry(c, YARD.0, at[0].z - FRAME_OUT, span, "beside the yard")?;
+    carry(c, YARD.0, YARD.1, span, "to the yard")?;
+    let crew = c.crew;
+    let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
+    if got.kind != 1 {
+        return Err(format!("set down in the yard: {got:?}"));
+    }
+    Ok(())
+}
+
+/// The crew takes frame A again where it stands, with its carriers where they are; its readings and how far apart the
+/// two stand.
+fn take_again(c: &mut StandCrew, k: &mut Checks) -> Result<(Vec<Vec3>, i64), String> {
+    let both = [c.fb, c.bb];
+    let before = rest(&c.w, &both).ok_or("not at rest before the take")?;
+    let (crew, part) = (c.crew, c.fa);
+    let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, part.to_value())]));
+    if got.kind != 1 {
+        return Err(format!("taken again: {got:?}"));
+    }
+    let at = rest(&c.w, &both).ok_or("not at rest after the take")?;
+    say!(
+        "the take moved them {} and {} µm by the readings",
+        plan(before[0], at[0]),
+        plan(before[1], at[1])
+    );
+    k.crew_middle(
+        c,
+        &at,
+        "after the take, the crew's node and the two carriers' middle",
+    );
+    Ok((at.clone(), plan(at[0], at[1])))
+}
+
+/// A crew of a stated span: its carriers sent to `sent` µm each side of the frame's middle for the take (a walk may end
+/// up to 50 mm short), then the frame carried to `to`, which is asked with its span.
+fn stated(
+    c: &mut StandCrew,
+    k: &mut Checks,
+    sent: i64,
+    to: impl Fn(i64) -> (i64, i64),
+) -> Result<(), String> {
+    to_yard(c)?;
+    let mid = where_is(&c.w, c.fa).2;
+    let ends = |d: i64| [v3(mid.x + d, 0, mid.z), v3(mid.x - d, 0, mid.z)];
+    // Off first: a walk of 50 mm or less ends where it starts.
+    pair_to(c, ends(1_500_000), k, "off its edges")?;
+    pair_to(c, ends(sent), k, "to the stated span")?;
+    let (_, span) = take_again(c, k)?;
+    say!(
+        "stated span, not a client's own grip: sent to {sent} µm each side, {span} µm apart by the readings"
+    );
+    let (x, z) = to(span);
+    // Square to the frame first, then along its line's other side: the way in is from the north.
+    carry(c, x, z + 3 * M, span, "beside where it goes")?;
+    carry(c, x, z, span, "where it goes")
+}
+
+/// Which carriers are inside the ground a restart cuts round the part where it rests, and which are in its own boxes,
+/// by the engine's own code and the part's own pose.
+fn inside(c: &StandCrew, at: &[Vec3]) -> Vec<(bool, bool)> {
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let p = t.node(t.handle(c.fa).unwrap()).unwrap().place().unwrap();
+    let to = Frame {
+        node: c.g,
+        slot: None,
+    };
+    at.iter()
+        .map(|b| {
+            let args = (p.position, p.orientation);
+            let cut = cut_at(t, c.g, c.fa, to, args.0, args.1, HUMAN_RADIUS, *b).unwrap();
+            let in_it = stands_in_at(t, c.g, c.fa, to, args.0, args.1, HUMAN_RADIUS, *b).unwrap();
+            (cut, in_it)
+        })
+        .collect()
+}
+
+/// The world's own moves of a body, as its events name them.
+const MOVED: [&str; 6] = [
+    "souls:walk-out",
+    "souls:walked-out",
+    "souls:step-aside",
+    "souls:make-way",
+    "souls:shoulder-turn",
+    "souls:restarted",
+];
+
+/// Carrier `n` walks 1 m: away from `mid` first (along z first when a side is blocked), then each other way. Whether
+/// any of the four did; `None` when no way worked: nothing else could be called stuck by this.
+fn walks_1m(c: &mut StandCrew, n: usize, mid: Vec3, side: Side, what: &str) -> Option<i64> {
+    let body = [c.fb, c.bb][n];
+    let out = if n == 0 { M } else { -M };
+    let ways = match side {
+        Side::Open => [(out, 0), (0, M), (0, -M), (-out, 0)],
+        _ => [(0, M), (0, -M), (out, 0), (-out, 0)],
+    };
+    let g = c.g;
+    for (dx, dz) in ways {
+        let at = rest(&c.w, &[body])?[0];
+        let to = v3(at.x + dx, 0, at.z + dz);
+        c.hands[n].crew = None;
+        c.hands[n].walk_to(g, to);
+        let got = socket_end(&mut c.hands[n].s);
+        let after = rest(&c.w, &[body])?[0];
+        let went = plan(at, after);
+        say!(
+            "{what}: carrier {n} ({} µm from the middle) walks by ({dx}, {dz}): {} {} {}; {went} µm by the readings",
+            plan(at, mid),
+            got.kind,
+            got.reason,
+            got.detail
+        );
+        if got.kind == 1 && went >= 900_000 {
+            return Some(went);
+        }
+    }
+    None
+}
+
+/// A copy of the world folder `from` in a new folder, its checkpoints left out when `log_only`. Nothing is removed.
+fn copy_world(from: &Path, to: &Path, log_only: bool) {
+    std::fs::create_dir(to).expect("a new folder");
+    for f in std::fs::read_dir(from).unwrap().flatten() {
+        let kind = f.file_type().unwrap();
+        if kind.is_dir() && !(log_only && f.file_name() == "checkpoints") {
+            copy_world(&f.path(), &to.join(f.file_name()), log_only);
+        } else if kind.is_file() {
+            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+        }
+    }
+}
+
+fn newest_checkpoint(dir: &Path) -> Option<usize> {
+    std::fs::read_dir(dir.join("checkpoints"))
+        .ok()?
+        .flatten()
+        .filter_map(|f| f.file_name().to_str()?.strip_prefix("ckpt-")?.parse().ok())
+        .max()
+}
+
+/// A start's result: whether it counts, and if not why; what failed, if anything; and anyone who could not walk.
+#[derive(Default)]
+struct Result_ {
+    not_counted: Option<String>,
+    failed: Vec<String>,
+    stuck: Vec<String>,
+}
+
+/// From the crew holding its part where it goes: carrier `sender` sets it down, and what follows, live or after both
+/// restarts. `needs_inside`: the start counts only if a carrier stood inside the cut to come.
+fn down(
+    mut c: StandCrew,
+    k: &mut Checks,
+    sender: usize,
+    side: Side,
+    end: End,
+    boxes: &[Boxed],
+    needs_inside: bool,
+) -> Result_ {
+    let mut r = Result_::default();
+    let both = [c.fb, c.bb];
+    let none = |why: String| Result_ {
+        not_counted: Some(why),
+        ..Result_::default()
+    };
+    let Some(before) = rest(&c.w, &both) else {
+        return none("not at rest before the set-down".into());
+    };
+    k.crew_middle(
+        &c,
+        &before,
+        "before the set-down, the crew's node and its middle",
+    );
+    let from = records(&c.w).len();
+    let crew = c.crew;
+    let got = c.hands[sender].act("carry:set-down", crew, BTreeMap::new());
+    say!(
+        "carrier {sender} sends carry set-down: {} {} {}",
+        got.kind,
+        got.reason,
+        got.detail
+    );
+    if got.kind != 1 {
+        return none(format!("the set-down was refused: {got:?}"));
+    }
+    if where_is(&c.w, c.fa).0 != Some(c.g) {
+        return none("answered done, but the part is not on the ground".into());
+    }
+    let landed = records(&c.w).len();
+    let Some(at) = rest(&c.w, &both) else {
+        return none("not at rest after the set-down".into());
+    };
+    let mid = where_is(&c.w, c.fa).2;
+    for n in 0..2 {
+        say!(
+            "carrier {n}: {} µm from the middle before the set-down, {} after; moved {} µm by the readings",
+            plan(before[n], mid),
+            plan(at[n], mid),
+            plan(before[n], at[n])
+        );
+    }
+    let (was, now) = (inside(&c, &before), inside(&c, &at));
+    say!(
+        "inside the ground to be cut round the part, and its own boxes: before {was:?}, after {now:?}"
+    );
+    for (n, p) in at.iter().enumerate() {
+        for (b, [y0, y1]) in boxes {
+            let meets = *y1 > 220_000 && *y0 < 1_800_000;
+            if meets && within(b, [p.x, p.z], HUMAN_RADIUS * 1000 - 1) {
+                r.failed
+                    .push(format!("carrier {n} stands in the thing at {b:?}"));
+            }
+            say!(
+                "carrier {n} is in the thing at {b:?}, heights {y0} to {y1}: {}",
+                meets && within(b, [p.x, p.z], HUMAN_RADIUS * 1000 - 1)
+            );
+        }
+    }
+    for (name, body, f) in events(&c.w, from, &MOVED, &both) {
+        say!(
+            "the world moved {} in the running world: {name} {f:?}",
+            show(body)
+        );
+        r.failed
+            .push(format!("{name} on {} in the running world", show(body)));
+    }
+    if !k.wrong.is_empty() {
+        r.not_counted = Some(format!("its readings failed their check: {:?}", k.wrong));
+    } else if k.good == 0 {
+        r.not_counted = Some("none of its readings was checked".into());
+    } else if needs_inside && !was.iter().any(|w| w.0) {
+        r.not_counted = Some(format!("no carrier stood inside the cut: {was:?}"));
+    }
+    say!(
+        "{} reading checks agreed within 1 mm, {} did not; not counted: {:?}",
+        k.good,
+        k.wrong.len(),
+        r.not_counted
+    );
+    if end == End::Live {
+        for n in 0..2 {
+            if walks_1m(&mut c, n, mid, side, "live").is_none() {
+                r.stuck.push(format!("carrier {n}, live"));
+            }
+        }
+        for (name, body, f) in events(&c.w, landed, &MOVED, &both) {
+            say!(
+                "the world moved {} as they walked off: {name} {f:?}",
+                show(body)
+            );
+            r.failed
+                .push(format!("{name} on {} as they walked off", show(body)));
+        }
+        return r;
+    }
+    // A checkpoint from at or after the record of the set-down: the fourth Soul walks to and fro to grow the log.
+    let t0 = Instant::now();
+    let g = c.g;
+    let mut step = M;
+    while newest_checkpoint(&c.w.dir).is_none_or(|n| n < landed) {
+        if t0.elapsed() > Duration::from_secs(60) {
+            return none(format!(
+                "no checkpoint from record {landed} on: {:?}",
+                newest_checkpoint(&c.w.dir)
+            ));
+        }
+        c.hands[3].walk_to(g, v3(46 * M + step, 0, -14 * M));
+        let _ = socket_end(&mut c.hands[3].s);
+        step = -step;
+    }
+    let StandCrew {
+        w,
+        _s,
+        hands,
+        fa,
+        fb,
+        bb,
+        crew,
+        stand,
+        bay,
+        slots,
+        ..
+    } = c;
+    let sequences: Vec<u64> = hands.iter().map(|h| h.sequence).collect();
+    drop(hands);
+    // Killed, as a restart's hardest case.
+    drop(_s);
+    let stopped = records(&w).len();
+    if w.dir.join("log.cut").exists() {
+        return none("its log was cut: no start from the log alone".into());
+    }
+    say!(
+        "stopped at record {stopped}; the part rested by record {landed}; newest checkpoint {:?}",
+        newest_checkpoint(&w.dir)
+    );
+    for (start, log_only) in [("log", true), ("checkpoint", false)] {
+        let name = if log_only { "from-log" } else { "from-ckpt" };
+        let home = w.dir.parent().unwrap().join(name);
+        std::fs::create_dir(&home).expect("a new folder");
+        let dir = home.join("w");
+        copy_world(&w.dir, &dir, log_only);
+        let w2 = Seeded {
+            dir,
+            souls: w.souls.clone(),
+            root: w.root,
+            zone: w.zone,
+            ground: w.ground,
+            wall: w.wall.clone(),
+        };
+        let socket = home.join("s");
+        let s = serve_with(&w2, &socket, None);
+        let line = s.line("restart: ", 120);
+        s.line("listening ", 120);
+        say!("from the {start}: {line}");
+        let from_ckpt = line
+            .strip_prefix("restart: checkpoint Some(")
+            .and_then(|l| l.split(')').next()?.parse::<usize>().ok());
+        let as_meant = match (log_only, from_ckpt) {
+            (true, None) => line.starts_with("restart: checkpoint None"),
+            (false, Some(n)) => n >= landed,
+            _ => false,
+        };
+        if !as_meant {
+            r.not_counted = Some(format!("the start from the {start} was not one: {line}"));
+            return r;
+        }
+        std::thread::sleep(Duration::from_secs(3));
+        // First, what needs no position.
+        let moved = events(&w2, stopped, &["souls:restarted"], &both);
+        for (_, body, f) in &moved {
+            let (was, to) = (point(f.get(&4)), point(f.get(&5)));
+            let n = usize::from(*body == bb);
+            say!(
+                "from the {start}: souls:restarted on carrier {n} {:?}: {} µm, from {} to {} µm from the middle; the reading before the stop was {} µm from its `from`",
+                f.get(&2),
+                plan(was, to),
+                plan(was, mid),
+                plan(to, mid),
+                plan(was, at[n])
+            );
+            r.failed.push(format!(
+                "from the {start}: the restart moved carrier {n} by {} µm",
+                plan(was, to)
+            ));
+        }
+        if moved.is_empty() {
+            say!("from the {start}: no souls:restarted for either carrier");
+        }
+        let mut c2 = StandCrew {
+            hands: w2
+                .souls
+                .iter()
+                .zip(&sequences)
+                .map(|(soul, n)| {
+                    let mut h = Hand::new(&socket, &w2, *soul);
+                    h.sequence = *n;
+                    h
+                })
+                .collect(),
+            w: w2,
+            _s: s,
+            g,
+            stand,
+            fa,
+            crew,
+            fb,
+            bb,
+            bay,
+            slots: slots.clone(),
+        };
+        match rest(&c2.w, &both) {
+            Some(there) => {
+                for n in 0..2 {
+                    let off = plan(there[n], at[n]);
+                    say!(
+                        "from the {start}: carrier {n} stands {off} µm from where it stood before"
+                    );
+                    if off > 1_000 {
+                        r.failed.push(format!(
+                            "from the {start}: carrier {n} stands {off} µm away"
+                        ));
+                    }
+                }
+            }
+            None => r.failed.push(format!("from the {start}: not at rest")),
+        }
+        for n in 0..2 {
+            if walks_1m(&mut c2, n, mid, side, &format!("from the {start}")).is_none() {
+                r.stuck.push(format!("carrier {n}, from the {start}"));
+            }
+        }
+        for (name, body, f) in events(&c2.w, stopped, &MOVED[..5], &both) {
+            say!(
+                "from the {start}: the world moved {}: {name} {f:?}",
+                show(body)
+            );
+            r.failed
+                .push(format!("from the {start}: {name} on {}", show(body)));
+        }
+    }
+    r
+}
+
+/// Ends a test whose start's result is the thing asked: it must count, nothing may have failed, nobody may be stuck.
+fn must_pass(r: Result_) {
+    say!(
+        "RESULT: not counted {:?}; failed {:?}; stuck {:?}",
+        r.not_counted,
+        r.failed,
+        r.stuck
+    );
+    assert!(r.stuck.is_empty(), "STUCK: {:?}", r.stuck);
+    assert!(
+        r.not_counted.is_none(),
+        "DOES NOT COUNT: {:?}",
+        r.not_counted
+    );
+    assert!(r.failed.is_empty(), "{:?}", r.failed);
+}
+
+/// Ends a test that writes down what main does: it must count and nobody may be stuck. What a restart moved is said.
+fn record_only(r: Result_) {
+    say!(
+        "RECORD: not counted {:?}; moved or in a thing {:?}; stuck {:?}",
+        r.not_counted,
+        r.failed,
+        r.stuck
+    );
+    assert!(r.stuck.is_empty(), "STUCK: {:?}", r.stuck);
+    assert!(
+        r.not_counted.is_none(),
+        "DOES NOT COUNT: {:?}",
+        r.not_counted
+    );
+}
+
+/// A crew of a stated span sets its frame down at an open point, carrier `sender` sending, then both restarts.
+fn open(tag: &str, sent: i64, sender: usize) {
+    let (mut c, boxes) = yard(tag, Side::Open);
+    let mut k = Checks::default();
+    if let Err(e) = stated(&mut c, &mut k, sent, |_| OPEN) {
+        panic!("DOES NOT COUNT: setup: {e}");
+    }
+    must_pass(down(
+        c,
+        &mut k,
+        sender,
+        Side::Open,
+        End::Restarts,
+        &boxes,
+        true,
+    ));
+}
+
+/// The known case, before any other use of a reading: two walks of each carrier to stated points, checked with the
+/// world's own word of where they ended, and the take, checked with the crew's own node. Nothing else is asked.
+#[test]
+fn set_down_clear_a_reading_agrees_with_what_the_world_says() {
+    let (mut c, _) = yard("s5618k", Side::Open);
+    let mut k = Checks::default();
+    if let Err(e) = stated(&mut c, &mut k, 885_000, |_| OPEN) {
+        panic!("DOES NOT COUNT: setup: {e}");
+    }
+    let at = rest(&c.w, &[c.fb, c.bb]).expect("at rest");
+    k.crew_middle(
+        &c,
+        &at,
+        "where it goes, the crew's node and the two carriers' middle",
+    );
+    say!(
+        "KNOWN CASE: {} agreed within 1 mm; wrong {:?}",
+        k.good,
+        k.wrong
+    );
+    assert!(
+        k.wrong.is_empty() && k.good >= 6,
+        "{} good, wrong {:?}",
+        k.good,
+        k.wrong
+    );
+}
+
+/// The stuck starts' 1.87 m span, the front sending.
+#[test]
+fn set_down_clear_a_stated_short_span_sent_by_the_front() {
+    open("s5618f", 885_000, 0);
+}
+
+/// A span at the shortest seen of a real `carry grip` (1.8446 m), the back sending.
+#[test]
+fn set_down_clear_a_stated_shorter_span_sent_by_the_back() {
+    open("s5618b", 872_000, 1);
+}
+
+/// Where the client's own `carry grip` sends the front and the back for `part` where it stands.
+fn client_grips(w: &Seeded, part: Id) -> [Vec3; 2] {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entry = base.join("../../../content/kinds/construction/rack_upright.json");
+    let entry = std::fs::read_to_string(entry).unwrap();
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let p = t.node(t.handle(part).unwrap()).unwrap().place().unwrap();
+    assert_eq!(
+        p.orientation,
+        Quat::IDENTITY,
+        "SETUP: this script's rot is the frame's only unturned"
+    );
+    let id = |n: Id| format!("{:032x}-{}", 1, n.counter());
+    let snap = format!(
+        "{{\"ground\":\"{}\",\"thing\":\"{}\",\"kind\":\"mars:rack_upright\",\"entry\":{entry},\"pos\":[{},{},{}],\"rot\":[1073741824,0,0,0]}}",
+        id(w.ground),
+        id(part),
+        p.position.x,
+        p.position.y,
+        p.position.z
+    );
+    let mut child = Command::new("node")
+        .arg(base.join("tests/edit_served/set_down_grip.mjs"))
+        .arg(base.join("../../client/src/carry/carry.mjs"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(snap.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "SETUP: the client's carry grip");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let n: Vec<i64> = text
+        .split(|c: char| !c.is_ascii_digit() && c != '-')
+        .filter(|t| !t.is_empty())
+        .map(|t| t.parse().unwrap())
+        .collect();
+    assert_eq!(n.len(), 6, "SETUP: two points: {text}");
+    [v3(n[0], n[1], n[2]), v3(n[3], n[4], n[5])]
+}
+
+/// Real short spans: up to [`GRIPS`] takes, each carrier sent by the client's own `carry grip` from a start 2.5 m off
+/// on a side that changes, the frame set down and taken again where it is. The first take with a carrier inside the cut
+/// to come goes on to the set-down and both restarts; its carriers are never placed by the test.
+#[test]
+fn set_down_clear_a_real_carry_grip_span() {
+    let (mut c, boxes) = yard("s5618g", Side::Open);
+    let mut k = Checks::default();
+    if let Err(e) = to_yard(&mut c) {
+        panic!("DOES NOT COUNT: setup: {e}");
+    }
+    for n in 0..GRIPS {
+        let mid = where_is(&c.w, c.fa).2;
+        let turn = |k: usize| {
+            let t = std::f64::consts::TAU * k as f64 / 8.0 + 0.2;
+            v3(
+                mid.x + (2.5e6 * t.cos()) as i64,
+                0,
+                mid.z + (2.5e6 * t.sin()) as i64,
+            )
+        };
+        let grips = client_grips(&c.w, c.fa);
+        let took = pair_to(
+            &mut c,
+            [turn(n), turn(n + 3 + n / 8)],
+            &mut k,
+            "to its start",
+        )
+        .and_then(|_| pair_to(&mut c, grips, &mut k, "carry grip"))
+        .and_then(|_| take_again(&mut c, &mut k));
+        let (at, span) = match took {
+            Ok(t) => t,
+            Err(e) => {
+                say!("grip {n}: does not count: {e}");
+                if where_is(&c.w, c.fa).0 == Some(c.crew) {
+                    panic!("DOES NOT COUNT: grip {n}: {e}, and the frame is held");
+                }
+                continue;
+            }
+        };
+        // The part's middle as it is held is the crew's: where it will rest, unturned, is under it.
+        let node = where_is(&c.w, c.crew).2;
+        let to = Frame {
+            node: c.g,
+            slot: None,
+        };
+        let cut: Vec<bool> = {
+            let (copy, _) = served_copy(&c.w);
+            at.iter()
+                .map(|b| {
+                    let p = v3(node.x, 0, node.z);
+                    cut_at(
+                        copy.tree(),
+                        c.g,
+                        c.fa,
+                        to,
+                        p,
+                        Quat::IDENTITY,
+                        HUMAN_RADIUS,
+                        *b,
+                    )
+                    .unwrap()
+                })
+                .collect()
+        };
+        say!(
+            "grip {n}: a real carry grip span of {span} µm by the readings; inside the cut to come: {cut:?}"
+        );
+        if cut.contains(&true) {
+            say!("grip {n} of at most {GRIPS}: short, set down where it was taken");
+            must_pass(down(
+                c,
+                &mut k,
+                n % 2,
+                Side::Open,
+                End::Restarts,
+                &boxes,
+                true,
+            ));
+            return;
+        }
+        let crew = c.crew;
+        let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
+        assert_eq!(
+            got.kind, 1,
+            "DOES NOT COUNT: set down between takes: {got:?}"
+        );
+    }
+    panic!("DOES NOT COUNT: no short span in {GRIPS} real carry grip takes");
+}
+
+/// What main does when `side` is in the carriers' way out, a span of about 1.70 m, `end`.
+fn blocked(tag: &str, side: Side, end: End) {
+    let (mut c, boxes) = yard(tag, side);
+    let mut k = Checks::default();
+    let face = match side {
+        Side::Body => OPEN.0,
+        _ => boxes
+            .iter()
+            .flat_map(|(b, _)| b.iter().map(|p| p[0]))
+            .filter(|x| *x > BLOCKERS.0 - 1_500_000)
+            .min()
+            .unwrap(),
+    };
+    let to = move |span: i64| match side {
+        Side::Body => OPEN,
+        _ => (face - 341_000 - ROOM - span / 2, BLOCKERS.1),
+    };
+    if let Err(e) = stated(&mut c, &mut k, 845_000, to) {
+        panic!("DOES NOT COUNT: setup: {e}");
+    }
+    if side == Side::Body {
+        let g = c.g;
+        let front = rest(&c.w, &[c.fb]).expect("at rest")[0];
+        let third = body_of(&c.w, c.w.souls[2]);
+        let to = v3(front.x + 2 * HUMAN_RADIUS * 1000 + 20_000, 0, front.z);
+        c.hands[2].walk_to(g, to);
+        let got = socket_end(&mut c.hands[2].s);
+        let at = rest(&c.w, &[third]).expect("at rest")[0];
+        say!(
+            "the third Soul walks to beside the front: {got:?}; {} µm from the front",
+            plan(at, front)
+        );
+        if got.kind != 1 || plan(at, front) > 2 * HUMAN_RADIUS * 1000 + 70_000 {
+            panic!("DOES NOT COUNT: the third Soul is not beside the front");
+        }
+    }
+    // Which points of the front's line out, from its place to 100 mm beyond, a body could be at: the engine's ground
+    // of the world as it is now, and no box at body height (a part with no walk outline is in neither map).
+    let feet = rest(&c.w, &[c.fb, c.bb]).expect("at rest");
+    let (copy, rules) = served_copy(&c.w);
+    let town = committed_town(&copy, rules, c.g);
+    for (n, p) in feet.iter().enumerate() {
+        let sign = if n == 0 { 1 } else { -1 };
+        let free: Vec<i64> = (0..=10)
+            .map(|d| d * 10)
+            .filter(|mm| {
+                let x = p.x + sign * mm * 1000;
+                town.surfaces[&c.g].holds([x, p.z])
+                    && boxes.iter().all(|(b, [y0, y1])| {
+                        *y1 <= 220_000
+                            || *y0 >= 1_800_000
+                            || !within(b, [x, p.z], HUMAN_RADIUS * 1000 - 1)
+                    })
+            })
+            .collect();
+        say!(
+            "carrier {n}: mm further out that a body can stand at (no check of other bodies): {free:?}"
+        );
+    }
+    record_only(down(c, &mut k, 0, side, end, &boxes, true));
+}
+
+macro_rules! blocked_tests {
+    ($($name:ident, $tag:literal, $side:ident, $end:ident;)*) => {$(
+        #[test]
+        fn $name() {
+            blocked($tag, Side::$side, End::$end);
+        }
+    )*};
+}
+
+// A record of what main does, each in the running world and after both restarts; nobody may be stuck in any of them.
+blocked_tests! {
+    set_down_clear_blocked_by_a_wall_live, "s5618wl", Wall, Live;
+    set_down_clear_blocked_by_a_wall_restarted, "s5618wr", Wall, Restarts;
+    set_down_clear_blocked_both_sides_live, "s5618dl", Walls, Live;
+    set_down_clear_blocked_both_sides_restarted, "s5618dr", Walls, Restarts;
+    set_down_clear_blocked_by_a_body_live, "s5618pl", Body, Live;
+    set_down_clear_blocked_by_a_body_restarted, "s5618pr", Body, Restarts;
+    set_down_clear_blocked_by_a_beam_live, "s5618bl", Beam, Live;
+    set_down_clear_blocked_by_a_beam_restarted, "s5618br", Beam, Restarts;
+    set_down_clear_blocked_by_a_rail_live, "s5618rl", Rail, Live;
+    set_down_clear_blocked_by_a_rail_restarted, "s5618rr", Rail, Restarts;
+}

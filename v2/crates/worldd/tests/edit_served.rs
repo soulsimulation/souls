@@ -227,6 +227,9 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
         .arg(&w.dir)
         .arg("--socket")
         .arg(socket);
+    if let Some(every) = set_down_clear::EVERY.get() {
+        command.args(["--checkpoint-every", every]);
+    }
     if let Some(bucket) = bucket {
         command
             .arg("--store")
@@ -2392,6 +2395,8 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
+#[path = "edit_served/set_down_clear.rs"]
+mod set_down_clear;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
