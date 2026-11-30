@@ -15,6 +15,8 @@ type Q4 = [number, number, number, number];
 const QS = 2 ** 30, MDEG = Math.PI / 180000;
 /** A roof's height over its top room's ceiling (the stream publishes no roof; a gable rises about this much). */
 export const ROOF_RISE = 1.5;
+/** A doorway's opening where the stream gives it no height, metres. */
+export const DOOR_HEIGHT = 2;
 /** Kinds whose solids are soft cover (a canopy one sees through in parts), by plain name. */
 export const SOFT_KINDS = /(^|[:_-])(tree|woodland|forest|oak|pine|birch|willow|palm|bush|shrub|hedge|canopy|foliage|cypress|maple|fir|spruce)/;
 
@@ -114,9 +116,9 @@ export function itemsOf(nodes: ReadonlyMap<string, MapNode>, n: MapNode): Item[]
   if (n.doorways?.length && pose) {
     const yaw = yawOf(pose.q);
     for (const d of n.doorways) {
-      const [x, z, ymd, width] = d; // [x, z, yaw mdeg, width, height] mm
+      const [x, z, ymd, width, height] = d; // [x, z, yaw mdeg, width, height] mm
       const c = rotate(pose.q, [x / 1000, 0, z / 1000]);
-      out.push({ t: 'door', x: pose.p[0] + c[0], z: pose.p[2] + c[2], yaw: yaw + ymd * MDEG, width: width / 1000 });
+      out.push({ t: 'door', x: pose.p[0] + c[0], z: pose.p[2] + c[2], yaw: yaw + ymd * MDEG, width: width / 1000, y: pose.p[1], height: height > 0 ? height / 1000 : DOOR_HEIGHT });
     }
   }
   return out;
