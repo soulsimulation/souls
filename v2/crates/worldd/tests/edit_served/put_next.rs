@@ -234,7 +234,7 @@ async fn start(tag: &str, case: &Case) -> String {
     let d = fresh(tag);
     let (facts, _) = three_bays_world(&d);
     std::fs::write(d.join("entries/yard_cradle.json"), CRADLE).unwrap();
-    let w = seed_entries(&d, &facts, 2, (84, -27), Some(&d.join("entries")));
+    let w = seed_entries(&d, &facts, 3, (84, -27), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
@@ -280,6 +280,7 @@ async fn start(tag: &str, case: &Case) -> String {
     let (url, tokens) = gateway(&socket, &actors).await;
     let mut a = GwSoul::new(&url, &tokens[0], &w, w.souls[0]).await;
     let mut b = GwSoul::new(&url, &tokens[1], &w, w.souls[1]).await;
+    let mut third = GwSoul::new(&url, &tokens[2], &w, w.souls[2]).await;
     let s = Site { w: &w, g: w.ground, crew: pinned_activity(&w, "mars:carry_activity") };
     let home = where_is(&w, part).2;
     let slot = {
@@ -395,6 +396,17 @@ async fn start(tag: &str, case: &Case) -> String {
             cut(f), cut(kb), cut(place[0]), cut(place[1])
         );
     };
+    // `third<mm*10>`: a Soul of no crew stands that far off the side face of the part's east post, asked before the put.
+    if let Some(mm10) = case.exit.strip_prefix("third") {
+        let off = 38_000 + mm10.parse::<i64>().unwrap() * 100;
+        for at in [v3(slot.x, 0, slot.z - 1_000_000), v3(slot.x + 572_000, 0, slot.z - off)] {
+            let got = third.act("eden:walk", w.ground, to_point(at)).await;
+            println!("  the third Soul to {at:?}: {} {} {}", got.kind, got.reason, got.detail);
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let at = body_at(&w, body_of(&w, third.soul));
+        println!("  by the log, the third Soul {} um off the post's side face, x {} from the slot's middle", slot.z - 38_000 - at.z, at.x - slot.x);
+    }
     show_at("before the put");
     solids("before the put");
     ground_points(&w, part, goes, slot);
@@ -404,6 +416,12 @@ async fn start(tag: &str, case: &Case) -> String {
     if got.kind == 1 {
         // The ground as it is once the part is in, asked by a take the crew need not be given.
         still(&w, a.soul);
+        if case.exit.starts_with("third") {
+            let at = body_at(&w, body_of(&w, third.soul));
+            println!("  committed; by the log, the third Soul {} um off the post's side face", slot.z - 38_000 - at.z);
+            let got = third.act("eden:walk", w.ground, to_point(v3(slot.x, 0, slot.z - 1_100_000))).await;
+            println!("  the third Soul walks off after the commit: {} {} {}", got.kind, got.reason, got.detail);
+        }
         show_at("after the commit");
         ground_points(&w, part, goes, slot);
         let got = a.act("part:take", c, part_of(part)).await;
