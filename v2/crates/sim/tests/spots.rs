@@ -1293,7 +1293,8 @@ fn four_from_the_south_room(to: Vec3, from: [Vec3; 4]) -> Vec<Vec3> {
     c.granted.values().copied().collect()
 }
 
-/// Bodies sent together to a point in a wall stay in their own room, though the next room has free places nearer it.
+/// Bodies sent together to a point in a wall stay in their own room, though the next room has free places nearer it:
+/// before #5592, at (2474, -1850), (2474, -1150), (1868, -800) and (1680, -1500) mm.
 #[test]
 fn four_bodies_sent_to_a_point_in_a_wall_stay_in_their_own_room() {
     let places = four_from_the_south_room(
@@ -1310,7 +1311,8 @@ fn four_bodies_sent_to_a_point_in_a_wall_stay_in_their_own_room() {
     assert!(places.iter().all(|p| inside(*p, room)), "{places:?}");
 }
 
-/// Bodies sent together to a point in a doorway stay on their own side of it.
+/// Bodies sent together to a point in a doorway stay on their own side of it: before #5592, at (-800, -3025),
+/// (-1075, -3765), (-1108, -2197) and (-1553, -4327) mm.
 #[test]
 fn four_bodies_sent_to_a_doorway_stay_on_their_own_side_of_it() {
     let door = at_mm(-2_000, -3_000);
