@@ -1515,7 +1515,8 @@ impl Crew {
             assert!(gap(&q, p) >= R, "STOP: {what}: the load is {} µm from {p:?}", gap(&q, p));
         }
         let (quads, heights) = self.seated.iter().map(|s| (s.2, s.3)).unzip();
-        let met = Fixed::with_heights(quads, heights).hit_but(&q, h, &[]);
+        let fixed = Fixed::with_heights(quads, heights);
+        let met = fixed.hit_but(&q, h, &[]);
         assert!(met.is_none(), "STOP: {what}: the load is in a seated part: {met:?}");
     }
 
@@ -1571,7 +1572,7 @@ impl Crew {
     }
 }
 
-/// A way 2.3 s longer than the ladder's 15: a walk let through, kept moving, gets to its goal with no step of it.
+/// A way that takes longer than the ladder's 15 s: a walk let through, kept moving, gets to its goal with no step of it.
 /// (Measured against a walk's own pace, it would end short of it.)
 #[test]
 fn forgiving_5_a_long_pass_gets_there_with_no_step_of_the_ladder() {
@@ -2021,4 +2022,187 @@ fn forgiving_a_the_same_inputs_twice_give_the_same_rows() {
     let (one, two) = (run("aa"), run("ab"));
     assert_eq!(one.0, two.0, "NO RESULT: two different starts");
     assert_eq!(one.1, two.1, "every row");
+}
+
+/// A deck bay as low as its frames' lower seats, its parts joined as the real one's are: two frames, two beams 0.5 m up
+/// between them, three 2x4s on the beams, and a sheet on those, its floor 0.71 m up.
+const LOW_DECK: &str = r#"{"format": "souls-entry/1", "kind": "yard:low_deck", "owner": "thing",
+  "slots": {
+    "upright_a": {"admits": "thing", "kinds": ["mars:rack_upright_12ft"], "most": 1, "at_mm": [0, 0, -1448]},
+    "upright_b": {"admits": "thing", "kinds": ["mars:rack_upright_12ft"], "most": 1, "at_mm": [0, 0, 1448]},
+    "beam_l": {"admits": "thing", "kinds": ["mars:deck_beam"], "most": 1, "at_mm": [-572, 500, 0],
+      "joins": [{"to": "upright_a", "own": "end_l", "its": "seat_front_l_0"},
+                {"to": "upright_b", "own": "end_r", "its": "seat_back_l_0"}]},
+    "beam_r": {"admits": "thing", "kinds": ["mars:deck_beam"], "most": 1, "at_mm": [572, 500, 0],
+      "joins": [{"to": "upright_a", "own": "end_l", "its": "seat_front_r_0"},
+                {"to": "upright_b", "own": "end_r", "its": "seat_back_r_0"}]},
+    "j1": {"admits": "thing", "kinds": ["mars:two_by_four"], "most": 1, "at_mm": [0, 602, -1172],
+      "joins": [{"to": "beam_l"}, {"to": "beam_r"}]},
+    "j2": {"admits": "thing", "kinds": ["mars:two_by_four"], "most": 1, "at_mm": [0, 602, -572],
+      "joins": [{"to": "beam_l"}, {"to": "beam_r"}]},
+    "j3": {"admits": "thing", "kinds": ["mars:two_by_four"], "most": 1, "at_mm": [0, 602, -2],
+      "joins": [{"to": "beam_l"}, {"to": "beam_r"}]},
+    "s1": {"admits": "thing", "kinds": ["mars:plywood_sheet"], "most": 1, "at_mm": [0, 691, -612],
+      "joins": [{"to": "j1"}, {"to": "j2"}, {"to": "j3"}]}},
+  "geometry": {"bounds_mm": [4328, 3658, 2972]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// Steps up to a floor 0.71 m up, with a landing at their top.
+const STEPS: &str = r#"{"format": "souls-entry/1", "kind": "yard:steps", "owner": "thing",
+  "geometry": {"bounds_mm": [1600, 700, 900],
+    "solids_mm": [[0, -431, 800, 19, 0, 0, 680], [0, 431, 800, 19, 0, 0, 680]],
+    "stairs": [{"from_mm": [-800, 0], "to_mm": [800, 0], "bottom_mm": 0, "top_mm": 710, "width_mm": 900}],
+    "floors": [{"top_mm": 710, "size_mm": [500, 900], "at_mm": [1050, 0]}]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// Every entry that changes something from record `from` on and names one of `nodes`: on it, or in what it changes.
+fn touched(w: &Seeded, from: usize, nodes: &[Id]) -> Vec<String> {
+    let log = std::fs::read(w.dir.join("log")).unwrap();
+    let found = sim::log::recover(&log).unwrap();
+    assert!(found.torn.is_none(), "NO RESULT: a torn end");
+    let named: Vec<String> = nodes.iter().map(|n| format!("{n:?}")).collect();
+    let mut out = Vec::new();
+    for (n, r) in found.records.iter().enumerate().skip(from) {
+        if sim::recorder::is_input(r) {
+            continue;
+        }
+        for e in replica::effects::Part::read(r).unwrap().effects {
+            let body = format!("{:?}", e.body);
+            if nodes.contains(&e.envelope.node) || named.iter().any(|t| body.contains(t)) {
+                out.push(format!("record {n}: on {}: {body}", show(e.envelope.node)));
+            }
+        }
+    }
+    out
+}
+
+/// Where `body`'s last row has it, and on what node.
+fn on(w: &Seeded, body: Id) -> (Id, Vec3) {
+    let log = std::fs::read(w.dir.join("log")).unwrap();
+    let mut at = None;
+    for r in sim::log::recover(&log).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let p = replica::effects::Part::read(&r).unwrap();
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == body {
+                    at = Some((pose.frame.node, pose.position));
+                }
+            }
+        }
+    }
+    at.expect("NO RESULT: a row")
+}
+
+/// One run of the floor's start: a third Soul stands on the sheet while the crew goes at the beam that holds up what
+/// holds it up, twice. What the second walk changed of the structure, and where the third was before and after it.
+fn over_a_floor(tag: &str, switch: bool) -> (Vec<String>, [(Id, Vec3); 2], usize) {
+    let (x, z) = (X, -25_600_000);
+    let mut start = Start::new(tag, switch, Vec::new());
+    start.souls = 3;
+    start.entries = vec![
+        ("yard_low_deck.json", LOW_DECK.to_owned()),
+        ("yard_steps.json", STEPS.to_owned()),
+    ];
+    start.more = &|batch, w, rules| {
+        let straight = Quat::IDENTITY;
+        let deck = batch(vec![thing(1, rules, "yard:low_deck", w.ground, None, (x, z), straight)])[&1];
+        let parts = [
+            "mars:rack_upright_12ft",
+            "mars:rack_upright_12ft",
+            "mars:deck_beam",
+            "mars:deck_beam",
+            "mars:two_by_four",
+            "mars:two_by_four",
+            "mars:two_by_four",
+            "mars:plywood_sheet",
+        ];
+        let ops = (1u64..).zip(parts);
+        let ops = ops.map(|(n, kind)| thing(n, rules, kind, deck, Some(n), (0, 0), straight));
+        batch(ops.collect());
+        let round = Quat::from_yaw_mdeg(180_000).unwrap();
+        let at = (x + 1_714_000, z - 612_000);
+        batch(vec![thing(1, rules, "yard:steps", w.ground, None, at, round)]);
+    };
+    let mut c = start.crew();
+    // The structure: the deck, all that is under it, and the floor under its sheet.
+    let (structure, beam, floor) = {
+        let (copy, _) = served_copy(&c.w);
+        let t = copy.tree();
+        let kids = |h| t.children(h).unwrap().to_vec();
+        let deck = kids(t.handle(c.g).unwrap())
+            .into_iter()
+            .find(|h| t.node(*h).unwrap().kind().as_str().starts_with("yard:low_deck@"))
+            .expect("SETUP: the deck");
+        let (mut all, mut stack) = (Vec::new(), vec![deck]);
+        while let Some(h) = stack.pop() {
+            let id = t.node(h).unwrap().id();
+            all.push(id);
+            all.extend(t.links_at(id).iter().map(|e| e.link));
+            stack.extend(kids(h));
+        }
+        let in_slot = |n: u64| {
+            let of = kids(deck).into_iter();
+            let mut of = of.filter(|h| t.node(*h).unwrap().slot() == Some(n));
+            of.next().unwrap_or_else(|| panic!("SETUP: slot {n}"))
+        };
+        let floor = kids(in_slot(8))
+            .into_iter()
+            .find(|h| t.node(*h).unwrap().fields().contains_key(&sim::ground::scene::F_SURFACES))
+            .expect("SETUP: the sheet's floor");
+        let id = |h| t.node(h).unwrap().id();
+        (all, (id(in_slot(3)), id(deck)), id(floor))
+    };
+    let (q, h) = part_box(&c.w, beam.0, [51, 102, 2743]);
+    println!("[{tag}] the beam {} in {}: {q:?} {h:?}", show(beam.0), show(beam.1));
+    c.seated.push((beam.0, beam.1, q, h));
+    // The third Soul up the steps and onto the sheet.
+    let third = {
+        let (g, hand) = (c.g, &mut c.hands[2]);
+        hand.walk_to(g, v3(x + 3_300_000, 0, z - 612_000));
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "NOT TESTED: to the steps' foot: {got:?}");
+        let p = BTreeMap::from([(1, Value::Array(vec![int(0), int(19_000), int(0)]))]);
+        hand.send("eden:walk", floor, p);
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "NOT TESTED: up onto the sheet: {got:?}");
+        body_of(&c.w, c.w.souls[2])
+    };
+    rest(&c.w, &[third]);
+    let before = on(&c.w, third);
+    assert_eq!(before.0, floor, "NOT TESTED: the third is on {}", show(before.0));
+    let first = c.go(beyond());
+    assert!(c.held_for(&first, 0), "SETUP: held up for the beam: {:?}", first.got);
+    let second = c.go(beyond());
+    let r = read(&c.w);
+    let passes = r.named("souls:pass", second.span.0).len();
+    println!("[{tag}] {passes} let through: {:?}, rows in the beam {}", second.got, c.rows_in(&r, 0, second.span));
+    if switch {
+        let ticks = c.one_pass(&r, 0, second.span, "souls:crew-held-up");
+        println!("[{tag}] slow: {:?}", c.slow(&r, ticks));
+        assert!(c.rows_in(&r, 0, second.span) > 0, "through the beam's outline");
+    }
+    let moved = r.rows.iter().filter(|w| w.0 >= second.span.0 && w.2 == third).count();
+    assert_eq!(moved, 0, "the third has not moved, in any row");
+    no_world_move(&r, 0);
+    c.still_held(&r, 0);
+    rest(&c.w, &[third]);
+    (touched(&c.w, second.span.0, &structure), [before, on(&c.w, third)], passes)
+}
+
+/// A Soul stands on a floor while a crew passes the beam that holds up what holds it up: the Soul, the floor and every
+/// support, joint and holder of the structure are as with the switch off, with nothing moved. (A pass that changes one
+/// row of it fails this.)
+#[test]
+fn forgiving_6_a_floor_held_up_by_the_part_passed_stays_as_it_is() {
+    let (on, off) = (over_a_floor("6n", true), over_a_floor("6f", false));
+    println!("changed, on: {:?}; off: {:?}", on.0, off.0);
+    assert_eq!((on.2, off.2), (1, 0), "NOT TESTED: let through only with the switch on");
+    assert_eq!(on.0, [""; 0], "nothing of the structure is changed");
+    assert_eq!(off.0, [""; 0], "nor with the switch off");
+    assert_eq!(on.1[0], on.1[1], "the Soul is where it was");
+    assert_eq!(on.1[0].1, off.1[0].1, "NO RESULT: two different starts");
+    assert_eq!(off.1[0], off.1[1], "the Soul is where it was, with the switch off");
 }
