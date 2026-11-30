@@ -217,9 +217,18 @@ standing reach above its feet. No carrier is exempt, at any step:
   its place in the crew (the front half the span ahead of the load's middle, the back half behind, a side where it
   stood at the take), and within reach from that place, is walked from where it stands to its place as the part is
   set in. The crew's own carriers never count as standing where the part goes: one that would stand there (within
-  the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too,
-  and one whose place is there as well, or that cannot walk there, refuses the put `site.occupied`
-  by name with its place and `next: carry to …, then part put …`. Any other body there refuses it `site.occupied`,
+  the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too.
+  One whose place is there as well (a crew's span is kept from its take), or that cannot walk there, is stepped, as
+  the part is set in, to the first point clear of it, every 10 mm out from its place (else from where it would stand)
+  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612). Its whole walk
+  there is judged when the put is made: over ground it can stand on, at least two body radii from every other body on
+  that ground at whatever height (one lying, seated or riding counts with its whole length; a carrier that starts
+  nearer may only go away) and from the crew's other carriers at every moment, and through no box at a body's height.
+  A step is taken on the open ground only, and none is taken there while any body on it cannot be placed or read. The
+  put's answer does not say who was stepped. When one of them has no such point, the put is refused before anyone
+  moves, `site.occupied`, naming the first in the crew's order who has none, with its place, and
+  `next: carry to …, then part put …`: that next can repeat with nobody moving (a place more than 0.1 m inside, a
+  blocked way). Any other body there refuses it `site.occupied`,
   `next: part put … when it has stepped out`; one that cannot walk to its place refuses `part.grip-out-of-reach`, saying
   why, with the same `next`. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's
