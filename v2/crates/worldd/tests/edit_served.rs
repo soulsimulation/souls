@@ -2392,6 +2392,10 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
+#[path = "edit_served/put_next.rs"]
+mod put_next;
+#[path = "edit_served/put_next_cut.rs"]
+mod put_next_cut;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
