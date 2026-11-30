@@ -225,6 +225,29 @@ test('#5377: a take refused with the front past its reach walks the front to the
   assert.deepEqual(joiner.try, { act: `walk:${crew}` }, 'another carrier: the world\'s own try');
 });
 
+test('#5612: the same put refused naming the other carrier gets the same suggestion', async () => {
+  // worldd names the first carrier who cannot step clear; before #5612 it named the first one in the way. The words the
+  // client matches, and their order, are the same in both.
+  const { nextOf } = await import('../cli/souls.mjs');
+  const { readableDetail } = await import('../daemon/refusal.mjs');
+  const req = { kind: 'part', do: 'put', crew, into: bay, slot: 'upright_b' };
+  const short = (x) => `${x.slice(0, 2)}:${x.split('-')[1]}`;
+  const refused = async (who, at, place) => {
+    const said = `${short(who)} holds ${short(frame)} and would stand where it goes (at ${at} m; its place ${place} m); next: carry to ${short(crew)} ${short(bay)} 2, then part put ${short(crew)} ${short(bay)} 2`;
+    const detail = readableDetail(said, rowsOf().values());
+    const answer = { ok: false, code: 'site.occupied', try: { act: `walk:${crew}` }, detail };
+    await nextOf(async () => ({ ok: true }), req, answer);
+    delete answer.detail;
+    return { answer, detail };
+  };
+  const front = await refused(ada, '5.906,0.000', '5.935,0.000');
+  const back = await refused(bo, '4.094,0.000', '4.065,0.000');
+  assert.match(front.detail, /^Ada \(/);
+  assert.match(back.detail, /^Bo \(/);
+  assert.match(front.answer.next, new RegExp(`\`carry to ${crew} ${bay} upright_b\``));
+  assert.deepEqual(back.answer, front.answer);
+});
+
 test('#5377: a put refused for one of its own holders on the site says to walk the crew to its places, then put', async () => {
   const { nextOf } = await import('../cli/souls.mjs');
   const req = { kind: 'part', do: 'put', crew, into: bay, slot: 'upright_b' };

@@ -591,7 +591,16 @@ fn as_printed(v: i64) -> String {
 /// printed to: the engine's own word for its place, so a place that differs fails the test. Which carrier it names.
 fn place_as_the_engine_has_it(c: &StandCrew, got: &Got, places: &[Vec3; 2]) -> Option<usize> {
     let (_, said) = got.detail.split_once("its place ")?;
+    // Not the front is the back in a crew of two, and only in one.
+    let members = tree_members(&c.w, c.crew);
+    assert_eq!(members, Some(2), "a crew of two only");
     let k = usize::from(!got.detail.starts_with(&format!("{} ", show(c.fb))));
+    let named = show([c.fb, c.bb][k]);
+    assert!(
+        got.detail.starts_with(&format!("{named} ")),
+        "names one of the two: {}",
+        got.detail
+    );
     let p = places[k];
     let mine = format!("{},{} m", as_printed(p.x), as_printed(p.z));
     say!("PLACE carrier {k}: worked out {p:?}, printed as {mine}");

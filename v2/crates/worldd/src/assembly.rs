@@ -4520,6 +4520,71 @@ mod tests {
         }
     }
 
+    /// Both carriers cut off, 906 mm out, their places 935 mm out: either steps to 955 mm when nothing is in its way.
+    const BOTH: (i64, [i64; 2]) = (1_870_000, [906_000, 906_000]);
+
+    /// Where a body stands in the way of the front's step (0) or the back's (1), and of nobody else's.
+    fn in_the_way_of(k: usize) -> Vec3 {
+        Vec3::new(5_000_000 + [1, -1][k] * (955_000 + 300_000), 0, 0)
+    }
+
+    /// The put of [`BOTH`] in `w` is refused in exactly these words, naming carrier `k`, and nothing else happens.
+    fn refused_naming(mut w: PutWorld, k: usize) {
+        let (at, place) = [("5.906", "5.935"), ("4.094", "4.065")][k];
+        let (body, part, crew) = (show(w.bodies[k]), show(w.asm.held[&w.crew]), show(w.crew));
+        let said = format!(
+            "{body} holds {part} and would stand where it goes (at {at},0.000 m; its place {place},0.000 m); next: \
+             carry to {crew} 5.000,0.000, then part put {crew} 5.000,0.000"
+        );
+        let before = w.tree.to_state();
+        let r = w.put(BOTH.0, BOTH.1).expect_err("refused");
+        assert_eq!(
+            (r.name, r.detail.as_str()),
+            ("site.occupied", said.as_str())
+        );
+        assert_eq!(w.tree.to_state(), before, "nothing written");
+        assert!(!w.asm.busy(w.crew), "nobody set moving");
+    }
+
+    /// #5612: with both carriers cut off and only the front unable to step, the refusal names the front. Main's put,
+    /// which steps nobody, names the first one cut off: the front too.
+    #[test]
+    fn a_put_names_the_front_when_only_the_front_cannot_step() {
+        refused_naming(PutWorld::with(in_the_way_of(0)), 0);
+    }
+
+    /// #5612: with both cut off and only the back unable to step, the refusal names the back. This is not main's text:
+    /// main names the front. Both refuse, with the same next, which moves nobody in either (#5616).
+    #[test]
+    fn a_put_names_the_back_when_only_the_back_cannot_step() {
+        refused_naming(PutWorld::with(in_the_way_of(1)), 1);
+    }
+
+    /// #5612: with both cut off and neither able to step, the refusal names the front, as main's does.
+    #[test]
+    fn a_put_names_the_front_when_neither_can_step() {
+        let mut w = PutWorld::new();
+        w.open = false;
+        refused_naming(w, 0);
+    }
+
+    /// #5612: in each of the first two starts above, the one whose way is not blocked can step: cut off alone, the
+    /// other clear already, it does. With nobody in the way, both do.
+    #[test]
+    fn where_only_one_way_is_blocked_the_other_carrier_steps() {
+        for (blocked, feet, want) in [
+            (0, [960_000, 906_000], [960_000, 955_000]),
+            (1, [906_000, 960_000], [955_000, 960_000]),
+        ] {
+            let mut w = PutWorld::with(in_the_way_of(blocked));
+            let walks = w.put(BOTH.0, feet).expect("the other one steps");
+            assert_eq!(w.ends(feet, &walks), want, "carrier {blocked}'s way blocked");
+        }
+        let mut w = PutWorld::new();
+        let walks = w.put(BOTH.0, BOTH.1).expect("both step");
+        assert_eq!(w.ends(BOTH.1, &walks), [955_000, 955_000]);
+    }
+
     /// #5612: a step is tried on the open ground only. On any other ground (a building's floor, a deck) the stuck put
     /// keeps its answer, next and all, and nobody moves: a body just off that floor's edge would not be counted.
     #[test]
