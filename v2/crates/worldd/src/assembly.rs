@@ -768,8 +768,9 @@ impl Crew<'_> {
     ///   already that near its place, and both can be, too far apart.
     /// - **A side out of reach and no end's move enough:** that side, beside its grip,
     ///   [`sim::activity::carry::SIDE_REACH`] off the load's side it stands on, from the middle of the front and the
-    ///   back, where the load is held; from the load's own middle when that is nearer the side of the load as it lies
-    ///   than [`sim::activity::carry::END_CLEAR`].
+    ///   back, where the load is held. When that is nearer the side of the load as it lies than
+    ///   [`sim::activity::carry::END_CLEAR`], the ends have taken the crew's middle off it, so one of them is off its
+    ///   own place: the end farther from its own, the front when as far, is named there, not the side.
     /// - **Out of reach only above standing reach:** refused as [`out_of_reach`] says, with no place: walking does not
     ///   reach it.
     pub fn reach(
@@ -885,14 +886,12 @@ impl Crew<'_> {
             }
             [None, None] => None,
         };
+        let carrier = |end: usize| {
+            let body = [self.back.body, self.front.body][end];
+            at.iter().find(|(c, ..)| c.body == body).unwrap_or(first)
+        };
         let (who, to, or) = match named {
-            Some((end, to, or)) => {
-                let body = [self.back.body, self.front.body][end];
-                let Some(who) = at.iter().find(|(c, ..)| c.body == body) else {
-                    return Err(r);
-                };
-                (who, to, or)
-            }
+            Some((end, to, or)) => (carrier(end), to, or),
             None => {
                 // Its grip between the ends, by its own order (the kind's grips: its ends first and last).
                 let n = self.grips[1..]
@@ -907,13 +906,12 @@ impl Crew<'_> {
                     if plus { off } else { -off },
                 ];
                 let to = Load::stand_at(mid, a, place);
-                let near = axis.is_some() && across(to).abs() - load.half_width < END_CLEAR;
-                let to = if near {
-                    Load::stand_at(middle, a, place)
+                if axis.is_some() && across(to).abs() - load.half_width < END_CLEAR {
+                    let end = farther(own);
+                    (carrier(end), own[end], None)
                 } else {
-                    to
-                };
-                (first, to, None)
+                    (first, to, None)
+                }
             }
         };
         let (c, name, grip, off) = who;
@@ -3465,6 +3463,33 @@ mod tests {
             Lies::of(&replica::rules::json::parse(&e).expect("json")).expect("a load")
         }
 
+        /// Every load in `content/kinds`, with its file.
+        fn library() -> Vec<(std::path::PathBuf, Lies)> {
+            fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+                for f in std::fs::read_dir(d).expect("the library") {
+                    let p = f.expect("a file").path();
+                    if p.is_dir() {
+                        files(&p, out);
+                    } else if p.extension().is_some_and(|x| x == "json") {
+                        out.push(p);
+                    }
+                }
+            }
+            let mut all = Vec::new();
+            files(
+                &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
+                &mut all,
+            );
+            all.sort();
+            all.into_iter()
+                .filter_map(|p| {
+                    let e = std::fs::read_to_string(&p).expect("read");
+                    let lies = Lies::of(&replica::rules::json::parse(&e).ok()?)?;
+                    Some((p, lies))
+                })
+                .collect()
+        }
+
         /// The reach check of its take (`take`: as `Assembly::take_check` holds it, turned as it lies) or its lift (as
         /// the engine holds it) by the back and the front at `ends` and sides at `sides`.
         fn by(&self, take: bool, [b, f]: [[i64; 2]; 2], sides: &[[i64; 2]]) -> R<()> {
@@ -3498,6 +3523,12 @@ mod tests {
         /// Its whole lift check, as the engine runs it: the ends and the sides where the load lies
         /// ([`Load::check_lift`], [`Load::check_sides`]), then [`Crew::reach`].
         fn lift(&self, ends: [[i64; 2]; 2], sides: &[[i64; 2]]) -> R<()> {
+            self.lift_first(ends, sides)?;
+            self.by(false, ends, sides)
+        }
+
+        /// The first two of [`Lies::lift`]'s checks, where the load lies.
+        fn lift_first(&self, ends: [[i64; 2]; 2], sides: &[[i64; 2]]) -> R<()> {
             let ([b, f], crew, axis) = (ends, 2 + sides.len(), Some([1, 0]));
             let beside: Vec<_> = (3..)
                 .zip(sides)
@@ -3510,8 +3541,7 @@ mod tests {
                 .collect();
             let (l, names) = (&self.load, &self.grips[..]);
             l.check_lift(crew, f, b, [0, 0], axis, names)?;
-            l.check_sides(crew, f, b, [0, 0], axis, &beside, names)?;
-            self.by(false, ends, sides)
+            l.check_sides(crew, f, b, [0, 0], axis, &beside, names)
         }
 
         fn take(&self, ends: [[i64; 2]; 2]) -> R<()> {
@@ -3640,35 +3670,12 @@ mod tests {
     /// the subject moved exactly to its place, the take is admitted or names another; within two moves it is admitted.
     #[test]
     fn every_load_is_taken_within_two_named_moves_none_over_its_ends() {
-        fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for f in std::fs::read_dir(d).expect("the library") {
-                let p = f.expect("a file").path();
-                if p.is_dir() {
-                    files(&p, out);
-                } else if p.extension().is_some_and(|x| x == "json") {
-                    out.push(p);
-                }
-            }
-        }
-        let mut all = Vec::new();
-        files(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
-            &mut all,
-        );
-        all.sort();
         let offsets: Vec<[i64; 2]> = [-300_000, 0, 50_000, 300_000]
             .into_iter()
             .flat_map(|along| [0, 300_000].map(|aside| [along, aside]))
             .collect();
         let mut loads = 0;
-        for p in all {
-            let e = std::fs::read_to_string(&p).expect("read");
-            let Some(lies) = replica::rules::json::parse(&e)
-                .ok()
-                .and_then(|e| Lies::of(&e))
-            else {
-                continue;
-            };
+        for (p, lies) in Lies::library() {
             loads += 1;
             let l = &lies.load;
             let low = l.rest > 0 && 2 * l.rest <= sim::ground::BODY_LOW * 1000;
@@ -3815,6 +3822,215 @@ mod tests {
             }
         }
         assert_eq!(repeated, Vec::<&str>::new());
+    }
+
+    /// #5580: from each of the two tests' repeats above, the front is named at its place, and once its walk ends there,
+    /// or 50 mm off it any way, the crew is admitted, or the back is named at its own and its walk, ending as near, is
+    /// enough. Moved exactly, the front leaves the 6.1 m frame's and the beam's side 0.7 m from its hold, in reach, and
+    /// the generator's 0.725 m.
+    #[test]
+    fn a_crew_off_to_one_side_is_admitted_once_its_ends_have_walked() {
+        for (file, take, aside, sides, one) in [
+            ("rack_upright_6m.json", true, 500_000, 1, true),
+            ("generator.json", false, 450_000, 2, false),
+            ("rack_beam.json", false, 450_000, 1, true),
+        ] {
+            let lies = Lies::construction(file);
+            let ask = |ends, sides: &[[i64; 2]]| match take {
+                true => lies.by(true, ends, sides),
+                false => lies.lift(ends, sides),
+            };
+            let [back, front] = lies.load.places().map(|p| [p, 0]);
+            let off = lies.load.half_width + sim::activity::carry::SIDE_REACH;
+            let beside: Vec<[i64; 2]> = (0..sides)
+                .map(|n| {
+                    [
+                        lies.load.inner_own()[n],
+                        if n % 2 == 0 { -off } else { off },
+                    ]
+                })
+                .collect();
+            let ends = [[back[0], aside], [front[0], aside]];
+            let r = ask(ends, &beside).expect_err("a side out of reach");
+            let who = show(Id::new(replica::ids::Scope([1; 16]), 3).expect("an id"));
+            assert_eq!(
+                r.detail,
+                format!(
+                    "{}, within reach, but the side carrier {who} is not while it stands there; at most 700 mm; next: \
+                     stand at ({}, 0) mm",
+                    lies.starts(ends, 1),
+                    front[0] / 1000
+                )
+            );
+            let exact = ask([ends[0], front], &beside);
+            println!("{file}, once its front has moved exactly: {exact:?}");
+            assert_eq!(exact.is_ok(), one, "{file}: {exact:?}");
+            let ended = [
+                [0, 0],
+                [50_000, 0],
+                [-50_000, 0],
+                [0, 50_000],
+                [0, -50_000],
+            ];
+            let by = |[x, z]: [i64; 2], [dx, dz]: [i64; 2]| [x + dx, z + dz];
+            let mut twice = 0;
+            for f in ended {
+                let Err(r) = ask([ends[0], by(front, f)], &beside) else {
+                    continue;
+                };
+                twice += 1;
+                assert!(
+                    r.detail.starts_with("the back "),
+                    "{file}, {f:?}: {}",
+                    r.detail
+                );
+                assert_eq!(stands(&r.detail)[0], [back[0] / 1000 * 1000, 0]);
+                for b in ended {
+                    let got = ask([by(back, b), by(front, f)], &beside);
+                    assert_eq!(got, Ok(()), "{file}: the front {f:?}, the back {b:?} off");
+                }
+            }
+            println!("{file}: the back was named too for {twice} of 5 ends of the front's walk");
+        }
+    }
+
+    /// #5580: crews of three and four at every load with a grip between its ends, taking and lifting it, the ends and
+    /// the sides each moved along and aside, the ends to the same side and to opposite ones. Each member named moves
+    /// exactly: none is named where it already stands, whichever of a lift's checks names it, and at most two moves by
+    /// the ends and one by each side are enough. A lift [`Lies::lift_first`] refuses is counted apart: its words are
+    /// not this rule's.
+    #[test]
+    fn every_crew_with_sides_is_admitted_by_the_moves_it_is_named() {
+        let ends: Vec<[i64; 2]> = [-300_000, 0, 50_000, 300_000]
+            .into_iter()
+            .flat_map(|x| [-450_000, 0, 280_000, 450_000, 1_000_000].map(|z| [x, z]))
+            .collect();
+        let beside: Vec<[i64; 2]> = [-400_000, 0, 400_000]
+            .into_iter()
+            .flat_map(|x| [0, 500_000].map(|z| [x, z]))
+            .collect();
+        let mut loads = 0;
+        let mut broken = Vec::new();
+        for (p, lies) in Lies::library() {
+            let l = &lies.load;
+            let grips = l.inner_own();
+            if grips.is_empty() {
+                continue;
+            }
+            loads += 1;
+            let file = p.file_stem().unwrap_or_default().display().to_string();
+            let [back, front] = l.places();
+            let off = l.half_width + sim::activity::carry::SIDE_REACH;
+            // A side past the load's grips stands beside its last one: it holds nothing.
+            let side = |n: usize, [x, z]: [i64; 2]| {
+                let out = if n == 0 { off + z } else { -off - z };
+                [grips[n.min(grips.len() - 1)] + x, out]
+            };
+            for (take, crew) in [(true, 3), (true, 4), (false, 3), (false, 4)] {
+                // Admitted at once, refused by this rule first, by a lift's first checks first, for its crew's size.
+                let (mut ok, mut rule, mut before, mut size) = (0, 0, 0, 0);
+                let mut most = [0, 0];
+                let seconds = if crew == 4 { &beside[..] } else { &beside[..1] };
+                for b in &ends {
+                    for f in &ends {
+                        for s in &beside {
+                            for t in seconds {
+                                let start = [
+                                    [back - b[0], b[1]],
+                                    [front + f[0], f[1]],
+                                    side(0, *s),
+                                    side(1, *t),
+                                ];
+                                let mut at = start[..crew].to_vec();
+                                let mut moves = [0, 0];
+                                let mut moved = vec![0; crew];
+                                let mut said = Vec::new();
+                                loop {
+                                    let (e, sides) = ([at[0], at[1]], &at[2..]);
+                                    let first = match take {
+                                        true => Ok(()),
+                                        false => lies.lift_first(e, sides),
+                                    };
+                                    let early = first.is_err();
+                                    let Err(r) = first.and_then(|()| lies.by(take, e, sides)) else {
+                                        ok += i32::from(said.is_empty());
+                                        break;
+                                    };
+                                    if r.name.starts_with("carry-crew-") {
+                                        size += 1;
+                                        break;
+                                    }
+                                    if said.is_empty() {
+                                        before += i32::from(early);
+                                        rule += i32::from(!early);
+                                    }
+                                    let named = stands(&r.detail);
+                                    let id = |n: usize| {
+                                        let id = Id::new(replica::ids::Scope([1; 16]), n as u64 + 1);
+                                        format!("the side carrier {} stands", show(id.expect("an id")))
+                                    };
+                                    let who = if r.detail.starts_with("the back ") {
+                                        Some(0)
+                                    } else if r.detail.starts_with("the front ") {
+                                        Some(1)
+                                    } else {
+                                        (2..crew).find(|n| r.detail.starts_with(&id(*n)))
+                                    };
+                                    said.push(r.detail);
+                                    let (Some(who), Some(to)) = (who, named.first()) else {
+                                        broken.push(format!("{file}, {take}, {start:?}: no place, {said:?}"));
+                                        break;
+                                    };
+                                    moved[who] += 1;
+                                    moves[usize::from(who >= 2)] += 1;
+                                    let again = plan(at[who], *to) <= 1_500;
+                                    if again || moves[0] > 2 || who >= 2 && moved[who] > 1 {
+                                        broken.push(format!(
+                                            "{file}, take {take}, {crew}, from {start:?}, again {again}: {said:#?}"
+                                        ));
+                                        break;
+                                    }
+                                    at[who] = *to;
+                                }
+                                if moves[0] + moves[1] > most[0] + most[1] {
+                                    most = moves;
+                                }
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "{file}, {} by {crew}: {ok} admitted, {rule} refused by this rule, {before} by the lift's first \
+                     checks, {size} for the crew's size; most moves {most:?} (ends, sides); broken so far {}",
+                    if take { "taken" } else { "lifted" },
+                    broken.len()
+                );
+            }
+        }
+        assert_eq!(loads, 8, "the library's loads with a grip between the ends");
+        for b in broken.iter().take(12) {
+            println!("BROKEN {b}");
+        }
+        assert!(broken.is_empty(), "{} broken", broken.len());
+    }
+
+    /// #5580: the 2.4 m and the 12 ft frame have no grip between their ends: a side carrier has no hold of one, so it
+    /// is never named, however far off it stands.
+    #[test]
+    fn a_side_carrier_with_no_grip_is_never_named() {
+        for file in ["rack_upright.json", "rack_upright_12ft.json"] {
+            let frame = Lies::construction(file);
+            assert!(frame.load.inner_own().is_empty(), "{file}");
+            let [back, front] = frame.load.places();
+            for side in [[0, 1_060_000], [0, -3_000_000]] {
+                let at = |f: i64, z: i64| frame.by(true, [[back, z], [front + f, z]], &[side]);
+                assert_eq!(at(0, 0), Ok(()), "{file}");
+                assert_eq!(at(0, 500_000), Ok(()), "{file}");
+                let r = at(300_000, 0).expect_err("the front");
+                assert!(r.detail.starts_with("the front "), "{file}: {}", r.detail);
+                assert!(!r.detail.contains("the side"), "{file}: {}", r.detail);
+            }
+        }
     }
 
     /// #5580: three lift the generator, its front 0.4 m beyond its place and its side 0.4 m further back along it than
