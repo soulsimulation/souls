@@ -2369,8 +2369,8 @@ mod level {
     use replica::rules::json::{Value as Json, parse};
 
     use super::super::{
-        Carry, GRIP_REACH, HEIGHT, HOIST_TICK, LOW_CLEAR, Load, TOP_CLEAR, between, grips,
-        hoist_time, outline, overlap, yaw_toward,
+        Carry, GRIP_REACH, GRIPS_MOST, HEIGHT, HOIST_TICK, LEVEL_OFF, LOW_CLEAR, Level, Load,
+        TOP_CLEAR, between, grips, hoist_time, outline, overlap, yaw_toward,
     };
     use crate::ground::HUMAN_RADIUS;
 
@@ -2453,7 +2453,7 @@ mod level {
 
     /// The load of an entry as it is to be carried.
     fn load_of(e: &Json) -> Result<Load, String> {
-        Load::of(e)
+        Load::level_of(e)?.ok_or_else(|| "its grips lie along one of its sides".to_owned())
     }
 
     fn id(n: u64) -> replica::ids::Id {
@@ -2721,7 +2721,7 @@ mod level {
     /// body's height, its outline on the plan, and the body's middle's distance from that.
     fn gap(load: &Load, node: (Vec3, Quat), feet: [f64; 2], more: f64) -> f64 {
         let o = node.1.then(load.turn).unwrap();
-        let (turn, h) = (o, load.half);
+        let (turn, h) = (load.box_turn(o).unwrap(), load.box_half());
         let corner: Vec<[f64; 3]> = (0..8)
             .map(|k| {
                 let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
@@ -2834,5 +2834,116 @@ mod level {
                 },
             )
         });
+    }
+
+    /// A turn search's margin grows the box a load is held by on every side, and the search itself keeps it beside,
+    /// over and under the load, to 2 mm, as it does for every other load.
+    #[test]
+    fn level_a_searchs_margin_grows_the_held_box() {
+        each(|_, load| {
+            super::unchanged::margin(load)?;
+            let (was, now) = (
+                load.held_half().unwrap(),
+                load.grown(10_000).held_half().unwrap(),
+            );
+            let more = [now.x - was.x, now.y - was.y, now.z - was.z];
+            must(more.iter().all(|m| (m - 10_000).abs() <= 2), || {
+                format!("{more:?} µm more")
+            })
+        });
+    }
+
+    /// No load there was is held so: none states its size as held, and stating one does not change a load whose grips
+    /// lie along one of its sides. What a world carries ([`Load::of`]) does not read it yet.
+    #[test]
+    fn level_only_a_load_whose_grips_slope_is_held_so() {
+        for (name, e) in super::unchanged::loads() {
+            assert_eq!(Load::level_of(&e).expect("a load"), None, "{name}");
+        }
+        let flat = entry(
+            [2000, 100, 100],
+            &[[-900, 50, 0], [900, 50, 0]],
+            [2000, 50, 50, 100],
+        );
+        assert_eq!(Load::level_of(&flat).expect("a load"), None);
+        for (name, e) in cases() {
+            assert_eq!(Load::of(&e).expect("a load").level, None, "{name}");
+        }
+    }
+
+    /// An entry whose size as held cannot be right is no load, by its reason.
+    #[test]
+    fn level_a_size_that_cannot_be_held_is_refused() {
+        let grips = [[-1000, 0, 0], [1000, 800, 0]];
+        let why = |at: &[[i64; 3]], held| {
+            Load::level_of(&entry([2400, 900, 400], at, held)).expect_err("refused")
+        };
+        assert!(why(&grips, [2000, 50, 50, 400]).contains("at least as long"));
+        assert!(why(&grips, [2400, -1, 50, 400]).contains("[length, above, below, across]"));
+        // Between its ends along its length, but past one along its grip line.
+        let past = [[-1000, 0, 0], [990, 2050, 0], [1000, 1800, 0]];
+        let e = entry([2400, 2100, 400], &past, [3600, 50, 50, 400]);
+        let r = Load::level_of(&e).expect_err("refused");
+        assert!(r.contains("in order"), "{r}");
+    }
+
+    /// The least and the greatest slope an entry can state, up and down and to each side and turned about: 1 mm in the
+    /// 1 km a thing may span, and 1 km in 1 mm. Each is laid level, to [`LEVEL_OFF`], by a turn of its own: never by
+    /// the turn of a line with no slope.
+    #[test]
+    fn level_the_least_and_the_greatest_slope_are_laid_level() {
+        let far = GRIPS_MOST;
+        let mut lines = Vec::new();
+        for (a, b) in [(far, 1_000), (1_000, far), (far, far)] {
+            for s in [1, -1] {
+                for t in [1, -1] {
+                    lines.push(Vec3::new(s * a, t * b, 0));
+                    lines.push(Vec3::new(0, t * b, s * a));
+                    lines.push(Vec3::new(s * a, 0, t * b));
+                    lines.push(Vec3::new(s * a, t * b, 1_000));
+                    lines.push(Vec3::new(s * a, t * 1_000, b));
+                }
+            }
+        }
+        let (mut worst, mut failed) = (0, Vec::new());
+        for g in &lines {
+            let l = match Level::of(Vec3::ZERO, *g, [4 * far, 0, 0, 0]) {
+                Ok(Some(l)) => l,
+                r => {
+                    failed.push(format!("{g:?}: {r:?}"));
+                    continue;
+                }
+            };
+            let v = l.tilt.rotate(*g).unwrap();
+            worst = worst.max(v.y.abs()).max(v.z.abs());
+            if v.x <= 0 || v.y.abs().max(v.z.abs()) > LEVEL_OFF || l.tilt == Quat::IDENTITY {
+                failed.push(format!("{g:?}: laid {v:?} by {:?}", l.tilt));
+            }
+        }
+        println!(
+            "SLOPES {} lines, the worst {worst} µm off level at its far end",
+            lines.len()
+        );
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    /// A line longer along a side than a thing may be is refused by name, and what it says to do works.
+    #[test]
+    fn level_a_grip_line_out_of_range_is_refused_and_its_next_works() {
+        let held = [4 * GRIPS_MOST, 0, 0, 0];
+        let at = |x, y| Level::of(Vec3::ZERO, Vec3::new(x, y, 0), held);
+        for (x, y) in [(GRIPS_MOST + 1_000, 1_000), (1_000, -GRIPS_MOST - 1_000)] {
+            let r = at(x, y).expect_err("out of range");
+            assert!(
+                r.starts_with("load-grip-line: ") && r.contains("; next: "),
+                "{r}"
+            );
+        }
+        assert_eq!(
+            at(GRIPS_MOST + 1_000, 0),
+            Ok(None),
+            "along one of its sides"
+        );
+        assert!(at(GRIPS_MOST, 1_000).is_ok_and(|l| l.is_some()), "in range");
     }
 }
