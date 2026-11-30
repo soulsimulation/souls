@@ -6,9 +6,15 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{id, town_of};
+use replica::effects::{
+    Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest,
+};
+use replica::encode::{Value, encode};
 use replica::ids::Scope;
 use replica::kinds::sizes::Build;
 use replica::pose::Vec3;
+use replica::world_model::Audience;
+use sim::ground::scene::{F_TILE_SIZE, F_TILES};
 use sim::ground::{HUMAN_RADIUS, OpenGround, Scene};
 use sim::host::Runner;
 use sim::life::{Birth, Life, Ring};
@@ -107,6 +113,95 @@ fn the_empty_templates_squares_are_its_terrains() {
     assert_eq!((squares[0], squares[255]), ((-8, -8), (7, 7)));
 }
 
+/// The empty template on one terrain tile from the origin, `side` mm a side.
+fn on_tile(side: u64) -> import_eden::Import {
+    let mut im = empty();
+    let (t, _) = town_of(empty(), b"tile");
+    let ground = im.nodes["ground"];
+    let rows = match &im.tree.node(im.tree.handle(ground).unwrap()).unwrap().fields()[&F_TILES] {
+        Value::Array(rows) => rows.clone(),
+        other => panic!("the tiles: {other:?}"),
+    };
+    let first = rows.into_iter().find(|r| {
+        matches!(r, Value::Array(r) if r[0] == Value::Uint(0) && r[1] == Value::Uint(0))
+    });
+    let sets = [
+        (F_TILE_SIZE, Value::Uint(side)),
+        (F_TILES, Value::Array(vec![first.expect("the tile at 0, 0")])),
+    ];
+    let e = Effect {
+        envelope: Envelope {
+            sequence: t.doors.next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: ground,
+        },
+        body: EffectBody::Changes(
+            sets.into_iter()
+                .map(|(field, to)| ChangeRec {
+                    change: Change::Set {
+                        node: ground,
+                        field,
+                        to,
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                })
+                .collect(),
+        ),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(t.doors.header.hash().to_bytes())),
+        (2, Value::Array(vec![e.to_value()])),
+    ])))
+    .unwrap();
+    im.tree
+        .commit(&t.doors.header, &Part::read(&part).unwrap(), &im.rules)
+        .expect("the tile set");
+    im
+}
+
+/// A terrain edge on a square's edge, and 1 mm (the unit tiles are measured in, the least it can be off) short of it
+/// and past it: the square holding the last millimetre of terrain is the last one cut, and a body stands there.
+#[test]
+fn the_terrains_far_edge_keeps_its_last_millimetre_and_adds_no_row() {
+    for (side, last) in [(127_999, 7), (128_000, 7), (128_001, 8)] {
+        let im = on_tile(side);
+        let g = im.nodes["ground"];
+        let open = OpenGround::of(&im.tree, g, HUMAN_RADIUS).expect("its ground");
+        let squares = open.squares();
+        assert_eq!(
+            (squares.first(), squares.last()),
+            (Some(&(0, 0)), Some(&(last, last))),
+            "{side} mm"
+        );
+        let (mut t, _) = town_of(im, b"tile");
+        let edge = i64::try_from(side).unwrap() * 1_000;
+        let mid = Vec3::new(5_000_000, 0, 5_000_000);
+        let v = t.view();
+        for p in [
+            Vec3::new(edge - 1_000, 0, 5_000_000),
+            Vec3::new(5_000_000, 0, edge - 1_000),
+            Vec3::new(edge - 1_000, 0, edge - 1_000),
+        ] {
+            assert!(
+                v.stand_reached(g, p, (g, mid)).is_some(),
+                "{side} mm: stands at {p:?}"
+            );
+        }
+        let on = Vec3::new(edge, 0, 5_000_000);
+        println!(
+            "{side} mm: on the edge itself: stands {}, a walk leaves from there {}",
+            v.stand_reached(g, on, (g, mid)).is_some(),
+            v.stand_reached(g, mid, (g, on)).is_some()
+        );
+    }
+}
+
 /// Eden's open ground is cut as it was before its terrain's tiles counted (#5582): the same squares, and byte for byte
 /// the same pieces in each. From `v2/`, with Eden's generated facts file (`tools/import-eden/README.md`; `EDEN_FACTS`
 /// names another file): `cargo test --release -p sim --test first_birth -- --ignored --nocapture`.
@@ -162,12 +257,12 @@ fn why_no_place_is_free_and_what_to_do_next() {
             "no ground to walk on is under",
             "next: act life:leave",
         ),
-        (here, off, "can be reached on foot", "next: walk to"),
+        (here, off, "can be reached on foot", "next: look"),
         (
             here,
             here,
             "no place there is free",
-            "next: walk there again",
+            "next: look",
         ),
     ] {
         let why = v.why_none_free((g, from), (g, to));

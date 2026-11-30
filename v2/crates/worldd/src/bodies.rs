@@ -1566,11 +1566,16 @@ impl Bodies {
         let (pitch, far) = (sim::spots::PITCH, sim::spots::PITCH * sim::spots::RINGS);
         let nearest = match view.standable_near(&b, p, pitch, far) {
             Some(s) => format!(
-                "the nearest point to stand on: x={} z={} mm",
+                "the nearest point to stand on: x={} z={} mm; next: act walk:{},{}",
                 s.x / 1000,
-                s.z / 1000
+                s.z / 1000,
+                (s.x / 1000) as f64 / 1000.0,
+                (s.z / 1000) as f64 / 1000.0
             ),
-            None => format!("no point to stand on within {} m of it", far / 1_000_000),
+            None => format!(
+                "no point to stand on within {} m of it; next: look, then walk to something it lists",
+                far / 1_000_000
+            ),
         };
         Err(Refusal {
             name: "walk.no-ground-there",
@@ -1782,8 +1787,7 @@ impl Bodies {
         let (name, detail) = match name {
             "spot-none-near" => (
                 "spot-none-near",
-                "there is no ground to stand on within 15 m of it; next: walk to something else (look lists what is \
-                 near)",
+                "there is no ground to stand on within 15 m of it; next: look, then walk to something else it lists",
             ),
             "spot-none-free" => {
                 let (t, point) = *self.walked_to.get(&id)?;

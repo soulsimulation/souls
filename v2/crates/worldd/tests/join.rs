@@ -671,7 +671,8 @@ fn a5_a_join_no_place_can_hold_is_refused_by_name_and_a_second_is_too() {
     run.stop();
 }
 
-/// #5582: a walk refused every place to stand says what keeps it from one and what to do next.
+/// #5582: a walk refused every place to stand says what keeps it from one and what to do next. The next it gives a
+/// body off all ground, leave and join again, gives its Soul a body where Souls arrive.
 #[test]
 fn a_walk_with_nowhere_to_stand_says_why_and_what_next() {
     let (run, mut a, _) = serve("nowhere");
@@ -690,9 +691,15 @@ fn a_walk_with_nowhere_to_stand_says_why_and_what_next() {
     assert_eq!(r, Err("spot-none-near".to_owned()));
     let why = why.expect("the refusal's words");
     assert!(
-        why.contains("no ground to stand on") && why.contains("next: walk"),
+        why.contains("no ground to stand on") && why.contains("next: look"),
         "{why}"
     );
+    let first = run.body_of(ada()).expect("her body");
+    a.act(LEAVE, None, BTreeMap::new()).expect("Ada leaves");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins again");
+    let again = run.body_of(ada()).expect("a body again");
+    assert_ne!(first, again, "a new body");
     run.stop();
 }
 

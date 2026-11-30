@@ -4096,7 +4096,8 @@ impl Clock {
                      life:join again once the world's creator has named another place (souls-god arrival <place>)"
                 }
                 _ => {
-                    "no free place to stand within 16 m of where Souls arrive; next: act life:join again in a while"
+                    "no free place to stand within 16 m of where Souls arrive; next: act life:join again once a \
+                     body there has moved"
                 }
             };
             let said = Refusal {

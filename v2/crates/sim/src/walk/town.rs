@@ -3556,11 +3556,11 @@ impl<'a> View<'a> {
             })
         };
         if (0..=crate::spots::RINGS).any(reached) {
-            "no place there is free to this body: each is held, or no way to it was found; next: walk there again in a \
-             while, or walk to something else (look lists what is near)"
+            "no place there is free to this body: each is held, or no way to it was found; next: look, then walk to \
+             something else it lists"
         } else {
-            "no place to stand within 7 m of it can be reached on foot from where this body stands; next: walk to \
-             something else (look lists what is near)"
+            "no place to stand within 7 m of it can be reached on foot from where this body stands; next: look, then \
+             walk to something else it lists"
         }
     }
 
