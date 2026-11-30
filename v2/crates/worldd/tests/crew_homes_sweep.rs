@@ -303,7 +303,10 @@ impl Case {
         }
         let turn = yaw_toward([at[1][0] - at[0][0], at[1][1] - at[0][1]])?;
         let [w, x, y, z] = turn.parts();
-        let back = Quat::new(w, -x, -y, -z).expect("conj");
+        // A half turn is written with its other sign, as the engine's `conj` has it.
+        let back = Quat::new(w, -x, -y, -z)
+            .or_else(|_| Quat::new(-w, x, y, z))
+            .expect("conj");
         let inside = back.then(self.rot).expect("inside");
         let m = inside.rotate(load.middle).expect("its middle");
         let slot = match self.axis {
