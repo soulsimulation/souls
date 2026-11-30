@@ -691,13 +691,11 @@ pub(crate) struct StepRule<'a> {
     /// The crew's carriers, and which of them must reach their hold at every tick of the part's track.
     pub(crate) carriers: &'a [Carrier],
     pub(crate) holds: &'a dyn Fn(Id) -> bool,
-    /// The crew's node where its track starts and where it ends, and how long the track takes, µs.
+    /// The crew's node where its track starts and where it ends, and how long the track takes, µs: every walk sets off
+    /// as it starts, and ends [`WALK_EARLY`] before it does ([`pace`]).
     pub(crate) from: (Vec3, Quat),
     pub(crate) to: (Vec3, Quat),
     pub(crate) track: Micros,
-    /// How long the crew's walks are paced for, µs ([`pace`]): all set off as the track starts. The track's own time,
-    /// unless they must be over before it ends.
-    pub(crate) walk: Micros,
     pub(crate) tree: &'a Tree,
     pub(crate) ground: Id,
     pub(crate) now: Micros,
@@ -728,7 +726,7 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
         }
         let tick = sim::activity::carry::HOIST_TICK;
         for k in 0..=rule.track / tick {
-            let feet = walked_to(&stepping, rule.walk, k * tick);
+            let feet = walked_to(&stepping, rule.track, k * tick);
             let node = between(rule.from, rule.to, (0, rule.track), k * tick)?;
             if out_of_reach(&[moved(feet)], node).is_err() {
                 return Ok(false);
@@ -2694,7 +2692,6 @@ impl Assembly {
             from,
             to: end,
             track: span,
-            walk: span,
             tree: &*tree,
             ground,
             now,
