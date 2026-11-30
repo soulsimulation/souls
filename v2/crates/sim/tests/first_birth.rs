@@ -204,7 +204,6 @@ fn the_terrains_far_edge_keeps_its_last_millimetre_and_adds_no_row() {
         // The edge line itself, when it is a square's edge, is in no square (a point within half a millimetre of it is
         // read as on it): a body there could not walk off. No walk ends there: out to the last millimetre, along it, to
         // the corner, and each time back to the middle.
-        drop(v);
         let mut runner = Runner::new(50_000);
         let who = id(1);
         let mut body = Some(common::stand(&t, who, g, mid));
