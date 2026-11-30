@@ -29,6 +29,44 @@ fn kinds_json() -> String {
     format!("{{{}}}", out.join(","))
 }
 
+fn to_req(crew: Id, stand: Id, k: u64) -> String {
+    format!("{{\"kind\":\"carry\",\"do\":\"to\",\"crew\":\"{}\",\"where\":\"{}\",\"slot\":\"{k}\"}}", full(crew), full(stand))
+}
+
+fn grip_req(part: Id, end: &str) -> String {
+    format!("{{\"kind\":\"carry\",\"do\":\"grip\",\"thing\":\"{}\",\"end\":\"{end}\"}}", full(part))
+}
+
+/// What the engine's own print (added to the checkout for the run, never committed) has said since last asked.
+fn engine_said() {
+    static SEEN: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+    let Ok(p) = std::env::var("PUT_PROBE") else { return };
+    let Ok(t) = std::fs::read_to_string(p) else { return };
+    let mut seen = SEEN.lock().unwrap();
+    for l in t.lines().skip(*seen) {
+        println!("  {l}");
+    }
+    *seen = t.lines().count();
+}
+
+/// Both Souls to their ends of `part` by the client's own `carry grip`, the front's and the back's.
+async fn grip_both(w: &Seeded, a: &mut GwSoul, b: &mut GwSoul, part: Id, (fb, bb): (Id, Id), c: Option<Id>) -> bool {
+    let crew = c.unwrap_or(part);
+    (a.crew, b.crew) = (None, None);
+    let mut ok = true;
+    let (p, _) = client_walks(w, crew, (fb, bb), fb, part, &grip_req(part, "front"), true);
+    let (q, _) = client_walks(w, crew, (fb, bb), bb, part, &grip_req(part, "back"), true);
+    let (p, q) = (p[0].clone(), q[0].clone());
+    a.send("eden:walk", w.ground, p).await;
+    b.send("eden:walk", w.ground, q).await;
+    for got in [a.end().await, b.end().await] {
+        println!("  carry grip: {} {} {}", got.kind, got.reason, got.detail);
+        ok &= got.kind == 1;
+    }
+    (a.crew, b.crew) = (c, c);
+    ok
+}
+
 /// The client's walks for `carry to <crew> <stand> <k>` sent by `me`: each parameter 1 and heading 3; whether more follow.
 #[allow(clippy::too_many_arguments)]
 fn client_walks(
@@ -37,8 +75,7 @@ fn client_walks(
     (front, back): (Id, Id),
     me: Id,
     held: Id,
-    stand: Id,
-    k: u64,
+    req: &str,
     clear: bool,
 ) -> (Vec<BTreeMap<u64, Value>>, bool) {
     let (copy, _) = served_copy(w);
@@ -86,8 +123,8 @@ fn client_walks(
         );
     }
     let snap = format!(
-        "{{\"ground\":\"{}\",\"me\":\"{}\",\"crew\":\"{}\",\"stand\":\"{}\",\"slot\":{k},\"held\":\"{}\",\"ends\":[\"{}\",\"{}\"],\"clear\":{clear},\"rows\":[{rows}],\"kinds\":{}}}",
-        full(w.ground), full(me), full(crew), full(stand), full(held), full(front), full(back), kinds_json()
+        "{{\"ground\":\"{}\",\"me\":\"{}\",\"crew\":\"{}\",\"req\":{req},\"held\":\"{}\",\"ends\":[\"{}\",\"{}\"],\"clear\":{clear},\"rows\":[{rows}],\"kinds\":{}}}",
+        full(w.ground), full(me), full(crew), full(held), full(front), full(back), kinds_json()
     );
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut child = Command::new("node")
@@ -100,7 +137,7 @@ fn client_walks(
     child.stdin.take().unwrap().write_all(snap.as_bytes()).unwrap();
     let out = child.wait_with_output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
-    println!("  client carry to: {}", text.trim());
+    println!("  client {req}: {}", text.trim());
     let j = json::parse(text.trim()).unwrap();
     let n = |v: &json::Value| match v {
         json::Value::Int(i) => i64::try_from(*i).unwrap(),
@@ -132,12 +169,14 @@ struct Case {
     slot: u64,
     who: String,
     exit: String,
+    /// How the first walk into the slot goes: a4's (`a4`) or the client's own `carry to` by the front (`client`).
+    way: String,
 }
 
 async fn start(tag: &str, case: &Case) -> String {
     let d = scratch(tag);
     let (facts, _) = three_bays_world(&d);
-    let w = seed_entries(&d, &facts, 2, (84, -34), Some(&d.join("entries")));
+    let w = seed_entries(&d, &facts, 2, (84, -27), Some(&d.join("entries")));
     let socket = d.join("s");
     let served = serve_with(&w, &socket, None);
     served.line("listening ", 120);
@@ -175,35 +214,59 @@ async fn start(tag: &str, case: &Case) -> String {
         Some(hi)
     };
     println!("  slot {slot:?}; clear of the cut from {:?} west, {:?} east", edge(-1), edge(1));
-    let out = if home.z < YARD_MID_Z { -3 * M } else { 3 * M };
+    // Off the stand, on the side with ground (it ends 1.2 m south of the second stand).
+    let out = if home.z < -27 * M { 3 * M } else { -3 * M };
     walk_two(&s, &mut a, &mut b, frame_ends(home), "to its edges").await;
     let c = crew_of(&s, &mut a, &mut b, w.ground).await;
     let got = a.act("part:take", c, part_of(part)).await;
     assert_eq!(got.kind, 1, "first take: {got:?}");
-    let yard = v3(home.x, 0, home.z + out);
+    // West of the stand, where a4's crew comes from.
+    let yard = v3(home.x - 8 * M, 0, if home.z < YARD_MID_Z { -28 * M } else { -20 * M });
     walk_two(&s, &mut a, &mut b, frame_ends(yard), "out").await;
     let got = a.act("carry:set-down", c, BTreeMap::new()).await;
     assert_eq!(got.kind, 1, "set down: {got:?}");
     let at = where_is(&w, part).2;
     let [te, tw, fe, fw] = case.mm.map(|v| v * 1000);
     let off = |m: Vec3, e: i64, w: i64| -> Pair { (v3(m.x + e, 0, m.z), v3(m.x - w, 0, m.z)) };
-    walk_two(&s, &mut a, &mut b, off(at, te, tw), "to its edges again").await;
+    let (fb, bb) = (body_of(&w, a.soul), body_of(&w, b.soul));
+    if te == 0 {
+        assert!(grip_both(&w, &mut a, &mut b, part, (fb, bb), Some(c)).await, "carry grip");
+    } else {
+        walk_two(&s, &mut a, &mut b, off(at, te, tw), "to its edges again").await;
+    }
     still(&w, a.soul);
     still(&w, b.soul);
-    let (fb, bb) = (body_of(&w, a.soul), body_of(&w, b.soul));
     let (f, kb) = (body_at(&w, fb), body_at(&w, bb));
     let um = |p: Vec3, q: Vec3| (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64;
     let span = um(f, kb);
-    println!("  taken at: front {:?} back {:?} of the frame's middle {at:?}; span {span} um, half {}", (f.x - at.x, f.z - at.z), (kb.x - at.x, kb.z - at.z), span / 2);
+    println!("  by the log, taken at: front {:?} back {:?} of the frame's middle {at:?}; span {span} um, half {}", (f.x - at.x, f.z - at.z), (kb.x - at.x, kb.z - at.z), span / 2);
     let got = a.act("part:take", c, part_of(part)).await;
     assert_eq!(got.kind, 1, "second take: {got:?}");
-    walk_two(&s, &mut a, &mut b, off(slot, fe, fw), "to its slot").await;
+    engine_said();
+    if case.way == "client" {
+        let mut clear = true;
+        loop {
+            let (walks, then) = client_walks(&w, c, (fb, bb), fb, part, &to_req(c, stand, k), clear);
+            for p in walks {
+                let got = a.act("eden:walk", w.ground, p).await;
+                println!("  first carry to: {} {} {}", got.kind, got.reason, got.detail);
+                assert_eq!(got.kind, 1, "the first carry to");
+            }
+            if !then || !clear {
+                break;
+            }
+            clear = false;
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    } else {
+        walk_two(&s, &mut a, &mut b, off(slot, fe, fw), "to its slot").await;
+    }
     let show_at = |what: &str| {
         let (f, kb) = (body_at(&w, fb), body_at(&w, bb));
         let place = [span / 2, -span / 2].map(|o| v3(slot.x + o, 0, slot.z));
         let cut = |p: Vec3| put_next_cut::cut(&w, part, stand, k, p);
         println!(
-            "  {what}: front {:?} back {:?} um from the slot's middle, apart {}; crew node {:?}; stands in the cut: front {:?} back {:?}; place in the cut: front {:?} back {:?}",
+            "  by the log, {what}: front {:?} back {:?} um from the slot's middle, apart {}; crew node {:?}; stands in the cut: front {:?} back {:?}; place in the cut: front {:?} back {:?}",
             (f.x - slot.x, f.z - slot.z), (kb.x - slot.x, kb.z - slot.z), um(f, kb), where_is(&w, c).2,
             cut(f), cut(kb), cut(place[0]), cut(place[1])
         );
@@ -211,6 +274,7 @@ async fn start(tag: &str, case: &Case) -> String {
     show_at("before the put");
     let got = a.act("part:put", c, into_slot(stand, k)).await;
     println!("  put: {} {} {}", got.kind, got.reason, got.detail);
+    engine_said();
     if got.kind == 1 {
         return format!("half span {}: put at once", span / 2);
     }
@@ -226,7 +290,7 @@ async fn start(tag: &str, case: &Case) -> String {
         let me = if case.who == "b" { bb } else { fb };
         let mut clear = true;
         loop {
-            let (walks, then) = client_walks(&w, c, (fb, bb), me, part, stand, k, clear);
+            let (walks, then) = client_walks(&w, c, (fb, bb), me, part, &to_req(c, stand, k), clear);
             for p in walks {
                 let who = if case.who == "b" { &mut b } else { &mut a };
                 let got = who.act("eden:walk", w.ground, p).await;
@@ -242,6 +306,7 @@ async fn start(tag: &str, case: &Case) -> String {
         let who = if case.who == "b" { &mut b } else { &mut a };
         let got = who.act("part:put", c, into_slot(stand, k)).await;
         println!("  round {round} put: {} {} {}", got.kind, got.reason, got.detail);
+        engine_said();
         if got.kind == 1 {
             return format!("half span {}: {first}, CLEARED in round {round}", span / 2);
         }
@@ -268,6 +333,7 @@ async fn start(tag: &str, case: &Case) -> String {
             show_at("retaken");
             let got = a.act("part:put", c, into_slot(stand, k)).await;
             say("put-after-retake", &got);
+            engine_said();
         }
         _ => {
             let got = a.act("carry:set-down", c, BTreeMap::new()).await;
@@ -300,6 +366,7 @@ fn put_next_probe() {
             slot: f[5].parse().unwrap(),
             who: f[6].into(),
             exit: f[7].into(),
+            way: f.get(8).unwrap_or(&"a4").to_string(),
         };
         println!("START {n} {t}");
         let tag = format!("p5612{}x{n}", std::process::id() % 1000);
@@ -316,4 +383,63 @@ fn put_next_probe() {
         all.push(format!("{t} => {r}"));
     }
     println!("SUMMARY\n{}", all.join("\n"));
+}
+
+/// #5612, the spans `carry grip` gives: each frame taken where it stands in its stand, then set down in the yard and
+/// taken again, the two coming to it from another side each time; every walk the client's own.
+#[test]
+#[ignore = "probe"]
+fn put_next_grips() {
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
+        let d = scratch("p5612g");
+        let (facts, _) = three_bays_world(&d);
+        let w = seed_entries(&d, &facts, 2, (84, -27), Some(&d.join("entries")));
+        let socket = d.join("s");
+        let served = serve_with(&w, &socket, None);
+        served.line("listening ", 120);
+        let im = import_eden::load(&facts).unwrap();
+        let actors: Vec<Actor> = w.souls.iter().map(|s| Actor::Soul(*s)).collect();
+        let (url, tokens) = gateway(&socket, &actors).await;
+        let mut a = GwSoul::new(&url, &tokens[0], &w, w.souls[0]).await;
+        let mut b = GwSoul::new(&url, &tokens[1], &w, w.souls[1]).await;
+        let s = Site { w: &w, g: w.ground, crew: pinned_activity(&w, "mars:carry_activity") };
+        let part = im.nodes["yard-frame-e3"];
+        let round = std::env::var("PUT_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(16);
+        let mut c: Option<Id> = None;
+        for n in 0..round {
+            let at = where_is(&w, part).2;
+            let turn = |k: usize| {
+                let t = std::f64::consts::TAU * k as f64 / 8.0 + 0.2;
+                v3(at.x + (2.5e6 * t.cos()) as i64, 0, at.z + (2.5e6 * t.sin()) as i64)
+            };
+            // From `n` eighths round for the front; the back from another side.
+            let (p, q) = (turn(n), turn(n + 3 + n / 8));
+            println!("GRIP {n}: from {:?} and {:?} of the frame", (p.x - at.x, p.z - at.z), (q.x - at.x, q.z - at.z));
+            for (soul, to) in [(&mut a, p), (&mut b, q)] {
+                let got = soul.act("eden:walk", w.ground, to_point(to)).await;
+                println!("  to its start: {} {} {}", got.kind, got.reason, got.detail);
+            }
+            let ids = (body_of(&w, a.soul), body_of(&w, b.soul));
+            if !grip_both(&w, &mut a, &mut b, part, ids, c).await {
+                println!("GRIPPED {n} => a grip walk was refused");
+                continue;
+            }
+            let crew = match c {
+                Some(c) => c,
+                None => crew_of(&s, &mut a, &mut b, w.ground).await,
+            };
+            c = Some(crew);
+            let got = a.act("part:take", crew, part_of(part)).await;
+            println!("GRIPPED {n} => take {} {} {}", got.kind, got.reason, got.detail);
+            engine_said();
+            if got.kind != 1 {
+                continue;
+            }
+            if n == 0 {
+                walk_two(&s, &mut a, &mut b, frame_ends(v3(at.x - 8 * M, 0, -28 * M)), "out of the stand").await;
+            }
+            let got = a.act("carry:set-down", crew, BTreeMap::new()).await;
+            println!("  set down: {} {} {}", got.kind, got.reason, got.detail);
+        }
+    });
 }
