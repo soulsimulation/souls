@@ -3441,8 +3441,12 @@ impl Engine {
                 // #5581: back in its carriers' hands; its holds say so next, so a start between the two sets it down.
                 let lifted = sim::activity::carry::LIFTED;
                 if let Some(v) = Name::new(lifted).map(Value::Text)
-                    && let Err(r) =
-                        self.set_goal(tree, now, activity, vec![(sim::activity::carry::F_TRACK, v)])
+                    && let Err(r) = self.set_goal(
+                        tree,
+                        now,
+                        activity,
+                        vec![(sim::activity::carry::F_TRACK, v)],
+                    )
                 {
                     eprintln!("worldd: {} back in hand was not kept: {r}", show(activity));
                 }

@@ -50,7 +50,9 @@ fn copy(from: &Path, to: &Path) {
     for f in std::fs::read_dir(from).unwrap().flatten() {
         let name = f.file_name();
         let made = ["checkpoints", "stream-backup", ".stream-recovery-store"];
-        let made = made.iter().chain(&["history", "views", "health.json", "log"]);
+        let made = made
+            .iter()
+            .chain(&["history", "views", "health.json", "log"]);
         if made.into_iter().any(|m| name == **m) {
             continue;
         }
@@ -134,11 +136,15 @@ async fn cuts(
     let all = records(&log);
     // How many records end by world time `t`, and how many come before it.
     let by = |t: i64| {
-        let last = all.iter().rposition(|r| r.1.iter().any(|e| e.envelope.at <= t));
+        let last = all
+            .iter()
+            .rposition(|r| r.1.iter().any(|e| e.envelope.at <= t));
         last.expect("a record") + 1
     };
     let before = |t: i64| {
-        let first = all.iter().position(|r| r.1.iter().any(|e| e.envelope.at >= t));
+        let first = all
+            .iter()
+            .position(|r| r.1.iter().any(|e| e.envelope.at >= t));
         first.expect("a record")
     };
     let mut kept: Vec<u64> = std::fs::read_dir(&saved)
@@ -147,7 +153,11 @@ async fn cuts(
         .filter_map(|f| f.file_name().to_str()?.strip_prefix("ckpt-")?.parse().ok())
         .collect();
     kept.sort_unstable();
-    println!("{tag}: {} records, {} checkpoints saved", all.len(), kept.len());
+    println!(
+        "{tag}: {} records, {} checkpoints saved",
+        all.len(),
+        kept.len()
+    );
     let (mut past, mut wrong) = ([false; 2], Vec::new());
     for (name, n, keeps) in [
         ("just before its lift ends", before(up), false),
@@ -186,10 +196,16 @@ async fn cuts(
         };
         let whole = start("log", kept[0]);
         let quick = start("checkpoint", newest);
-        println!("{tag}, {name}: {:?}, {:?}", whole.0, whole.1.as_ref().map(|h| &h.phase));
+        println!(
+            "{tag}, {name}: {:?}, {:?}",
+            whole.0,
+            whole.1.as_ref().map(|h| &h.phase)
+        );
         // Every cut is judged before the test fails, so each wrong one is named.
         if whole != quick {
-            wrong.push(format!("{name}: from its log {whole:?}, from a checkpoint {quick:?}"));
+            wrong.push(format!(
+                "{name}: from its log {whole:?}, from a checkpoint {quick:?}"
+            ));
         }
         let (why, phase): (&[&str], _) = match keeps {
             true => (&[], grips::CARRY),
@@ -197,13 +213,22 @@ async fn cuts(
         };
         let found = whole.1.map(|h| h.phase);
         if whole.0 != why || found.as_deref() != Some(phase) {
-            wrong.push(format!("{name}: {:?}, {found:?}, not {why:?}, {phase}", whole.0));
+            wrong.push(format!(
+                "{name}: {:?}, {found:?}, not {why:?}, {phase}",
+                whole.0
+            ));
         }
     }
     assert!(wrong.is_empty(), "{tag}:\n{}", wrong.join("\n"));
     println!("{tag}: checkpoints past the lift's end, past its end's start: {past:?}");
-    assert!(past[0], "a held carry is started from a checkpoint past its lift's end");
-    assert!(past[1], "one ending is started from a checkpoint past its end's start");
+    assert!(
+        past[0],
+        "a held carry is started from a checkpoint past its lift's end"
+    );
+    assert!(
+        past[1],
+        "one ending is started from a checkpoint past its end's start"
+    );
 }
 
 fn beam_places() -> Vec<Vec3> {
@@ -220,7 +245,16 @@ async fn kept_a_standing_frame_is_kept_only_while_held_from_its_log_or_a_checkpo
     let places = vec![spot(at, edge, false), spot(at, -edge, false)];
     let end = ("carry:set-down", BTreeMap::new());
     let words = ("souls:set-down", "souls:released");
-    cuts("ckf", "loose-upright", places, "part:take", end, words.0, words.1).await;
+    cuts(
+        "ckf",
+        "loose-upright",
+        places,
+        "part:take",
+        end,
+        words.0,
+        words.1,
+    )
+    .await;
 }
 
 /// A beam lifted and set down: its holds say `souls:carry` from its lift's first tick.
@@ -228,7 +262,16 @@ async fn kept_a_standing_frame_is_kept_only_while_held_from_its_log_or_a_checkpo
 async fn kept_a_beam_is_kept_only_while_held_from_its_log_or_a_checkpoint() {
     let end = ("carry:set-down", BTreeMap::new());
     let words = ("souls:set-down", "souls:released");
-    cuts("ckb", "yard-beam-4", beam_places(), "carry:lift", end, words.0, words.1).await;
+    cuts(
+        "ckb",
+        "yard-beam-4",
+        beam_places(),
+        "carry:lift",
+        end,
+        words.0,
+        words.1,
+    )
+    .await;
 }
 
 /// A beam taken and put on the ground beside it: a part on its set-in's track is not kept.
@@ -238,5 +281,14 @@ async fn kept_a_beam_on_its_way_in_is_not_kept_from_its_log_or_a_checkpoint() {
     let to = Value::Array(vec![int(at.x + 300_000), int(0), int(at.z)]);
     let end = ("part:put", BTreeMap::from([(3, to)]));
     let words = ("souls:fit", "souls:fitted");
-    cuts("cki", "yard-beam-4", beam_places(), "part:take", end, words.0, words.1).await;
+    cuts(
+        "cki",
+        "yard-beam-4",
+        beam_places(),
+        "part:take",
+        end,
+        words.0,
+        words.1,
+    )
+    .await;
 }
