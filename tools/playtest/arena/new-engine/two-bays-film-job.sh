@@ -1,5 +1,5 @@
 # #5658: one filmed run of the strangers' two-bay build on the test farm, for looking at between fixes. Fake minds only.
-#   bash tools/playtest/arena/new-engine/two-bays-film-job.sh <run name, at most 6 characters> <case> <minutes> <seed> [passes: 1 or 0]
+#   bash tools/playtest/arena/new-engine/two-bays-film-job.sh <run name, at most 6 characters> <case> <minutes> <seed> [passes: 1 or 0] [a worldd unit test filter, run after the film]
 # It lists farm jobs by lane name only, and ends only itself if a release job or more than four jobs are there. In the
 # lane's checkout and target folder it runs the installs and builds the #5435 film used (pnpm install with no install
 # scripts, assets:pull for web and runtime, cargo release builds with the pinned 1.94.0 toolchain, wasm-bindgen-cli
@@ -71,5 +71,9 @@ for (const r of (w.refusals ?? []).slice(-60)) console.log(JSON.stringify(r));
 for (const t of (o.timeline ?? [])) console.log("t", t.s, "filled", t.filled, JSON.stringify(t.places), "crews", t.crews?.length, "held", t.held);
 for (const r of (o.end?.souls ?? [])) console.log("soul", JSON.stringify(r));
 ' "$D/r/strangers.json" || echo "summary exit $?"
+if [ -n "${6:-}" ]; then
+  echo "== $(date -u +%T) unit tests of worldd named $6 (no world)"
+  (cd v2 && cargo test --locked -p worldd --lib "$6") || echo "unit tests exit $?"
+fi
 echo "== $(date -u +%T) done (run exit $rc)"
 exit "$rc"
