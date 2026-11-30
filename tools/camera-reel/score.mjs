@@ -174,10 +174,6 @@ function derive(frames, pick, cuts) {
     const fx = d.f.lx - d.f.ex, fz = d.f.lz - d.f.ez, fl = Math.hypot(fx, fz);
     d.side = fl > 1e-6 ? (d.v[0] * -fz + d.v[2] * fx) / fl : 0;
     d.rise = d.v[1];
-    // C17: the same across the line of sight with the subject's own movement taken out, as `side` already is for a
-    // rider: a camera that travels with a walker does not move round it
-    const ra = sub(d.f.E, centre(d.s)), rb = sub(out[j].f.E, centre(out[j].s));
-    d.sideRound = fl > 1e-6 ? (((ra[0] - rb[0]) / span) * -fz + ((ra[2] - rb[2]) / span) * fx) / fl : 0;
     if (d.dist !== undefined && out[j].s) { const rj = len(sub(out[j].f.E, centre(out[j].s))); d.ddist = (d.dist - rj) / span; }
   }
   return out;
@@ -286,12 +282,6 @@ export function scoreLog(log, scene = null, window = null) {
   const zs = [...zigzags(lobes(ds, (d) => d.side, valid, 0.15, 0.10)), ...zigzags(lobes(ds, (d) => d.rise, valid, 0.10, 0.10))].sort((a, b) => a.start - b.start);
   out.measures.zigzags = { value: zs.length, perMinute: zs.length / minutes };
   out.ranges.zigzags = zs;
-  // …and with the subject's own movement taken out (C17): the camera's swings round its subject. A camera riding
-  // beside a walker moves across its own line of sight all the time, and each small bend of the walker's path is a
-  // counter-move by the rule above; this is the count of the camera's own.
-  const zr = [...zigzags(lobes(ds, (d) => d.sideRound, valid, 0.15, 0.10)), ...zigzags(lobes(ds, (d) => d.rise, valid, 0.10, 0.10))].sort((a, b) => a.start - b.start);
-  out.measures['zigzags-round'] = { value: zr.length, perMinute: zr.length / minutes };
-  out.ranges['zigzags-round'] = zr;
 
   // head outside
   out.measures['head-outside'] = share(V.filter((d) => !d.headIn).length, V.length);
@@ -422,7 +412,6 @@ const SHOWN = [
   ['overhead-group', 'Overhead time, group', (m) => `${pct(m.value)} (over 35° ${pct(m.over35)})`, (m) => m.value],
   ['forced-climbs', 'Forced climbs', (m) => `${m.value} (${num(m.perMinute)}/min)`, (m) => m.perMinute],
   ['zigzags', 'Zigzags', (m) => `${m.value} (${num(m.perMinute)}/min)`, (m) => m.perMinute],
-  ['zigzags-round', 'Zigzags, round the subject', (m) => `${m.value} (${num(m.perMinute)}/min)`, (m) => m.perMinute],
   ['head-outside', 'Head outside the frame', (m) => pct(m.value), (m) => m.value],
   ['head-outside-any', 'Head outside, any member', (m) => pct(m.value), (m) => m.value],
   ['good-angle', 'Good-angle time', (m) => pct(m.value) + (Number.isFinite(m.withoutCloseAllowance) && Math.abs(m.withoutCloseAllowance - m.value) > 5e-4 ? ` (${pct(m.withoutCloseAllowance)} without the close-shot allowance)` : ''), (m) => 1 - m.value],
@@ -450,7 +439,7 @@ function totals(cards) {
   }
   if (t['good-angle']) { const den = sum('good-angle', (m) => m.den ?? 0); t['good-angle'].withoutCloseAllowance = den ? sum('good-angle', (m) => (m.withoutCloseAllowance * m.den) || 0) / den : NaN; }
   if (t.overhead) { const v = cards.reduce((a, c) => a + c.valid, 0); t.overhead.high = v ? sum('overhead', (m, c) => (Number.isFinite(m.high) ? m.high * c.valid : 0)) / v : NaN; }
-  for (const k of ['forced-climbs', 'zigzags', 'zigzags-round']) t[k] = { value: sum(k, (m) => m.value), perMinute: sum(k, (m) => m.value) / minutes };
+  for (const k of ['forced-climbs', 'zigzags']) t[k] = { value: sum(k, (m) => m.value), perMinute: sum(k, (m) => m.value) / minutes };
   const cutN = sum('cuts', (m) => m.value), gaps = cards.map((c) => c.measures.cuts.shortestGap).filter(Number.isFinite);
   t.cuts = { value: cutN, perMinute: cutN / minutes, shortestGap: gaps.length ? Math.min(...gaps) : NaN, underLimit: sum('cuts', (m) => m.underLimit), jumpCuts: sum('cuts', (m) => m.jumpCuts), limit: '6/8' };
   const frames = cards.reduce((a, c) => a + c.frames, 0);
