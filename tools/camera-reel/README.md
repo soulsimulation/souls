@@ -92,6 +92,12 @@ Heights are measured from the subject, so stairs, hills and rides do not count a
 never "overhead" and has its own band and size. A climb counts as chosen only when the shot says so and the subject
 was in view before it began: a climb that follows a blocked view is forced whatever the shot is called.
 
+A close shot taken on purpose (the log's shot `close`, `room-close` or `room-near`) is not failed for size: head and
+shoulders is what it is for. The share without this allowance is printed beside good-angle time. "Visible" is the
+page's test against the drawn world, which holds no Souls, so a body standing between the camera and the followed
+Soul does not count there: "Another Soul in the line" is that share, worked out from the bodies' places in the log
+(it has no target, and good-angle time does not use it).
+
 `node tools/camera-reel/score.mjs <run or scene folder> ...` scores only the scene itself: the rows from the
 `align.startTick` of the `scene.json` beside each log, for the scene's length. A take's log also holds the seconds of
 setup before it (the page opening, Souls running to their marks), which scored whole added climbs and cuts that are

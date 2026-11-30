@@ -103,7 +103,8 @@ export const WIDE = { fill: 0.15, down: 21 * DEG, near: 9, far: 22, bearings: 8 
  *  (`sky` degrees at most) and a deep background (`deep` metres at least). */
 export const VISTA = { fill: 0.21, height: 1.5, drop: -0.42, sky: 6, deep: 40, bearings: 12 };
 /** A known destination (the reserved thing, a ride) is shown from behind once it is this near, and ahead within `cone`. */
-export const GOAL = { near: 8, cone: 35 * DEG };
+// (C17: 10 m, 8 before: the arc round a walker is slower now, and from 8 m the camera came behind as the Soul arrived)
+export const GOAL = { near: 10, cone: 35 * DEG };
 
 /** What the planner knows at a decision beyond the subject (C15): what scores the terms that are not the subject's own. */
 export type Scene = {
@@ -283,6 +284,9 @@ const TIMES = [0, 0.5, 1, 1.5, 2.5, 4], COUNTS = [3, 2, 2, 1.5, 1, 0.5], COUNT_S
 // (C15: 2.6 let a Soul walk off to a third of its size before a hold gave it up)
 const HOLD_RANGE = [0.45, 2.1], HOLD_DOWN = 8 * DEG, HOLD_UNDER = 0.9;
 
+/** The last of `TIMES` at which a sight line that is cut may begin to be taken for something passing (1.5 s): for
+ *  two samples running before it, for one at it. */
+const PASSING = 3;
 /** `lasts` of a shot that does not fail anywhere in the forecast. */
 export const NEVER = HORIZON + 1;
 
@@ -323,7 +327,7 @@ export const arriving = (s: Subject) => !!s.goal && s.moving && s.goalDist <= GO
 export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t = 0, distrust: readonly Distrust[] = [], whole = true, ctx: Scene = PLAIN): Verdict {
   const aim = aimHeight(s), head = Math.min(s.height, 2.6) * 0.9, pref = PREFS[s.kind], ride = s.kind === 'ride', into = s.rider?.down ?? 0;
   const close = shot.kind === 'close', wide = shot.kind === 'wide', range = close ? CLOSE.range : HOLD_RANGE, most = wide ? WIDE.down : into ? into + INTO : BAND.down;
-  let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false, later = 0;
+  let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false, later = 0, passing = -1;
   const room = space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]);
   for (let i = 0; i < TIMES.length; i++) {
     // (a subject that goes nowhere will not be where a straight line has it: past what is known of its future, a
@@ -366,7 +370,12 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
     if (i === 0) { now = v; okNow = good && v >= 0.5; }
     if (i === 0 && !okNow && !whole) return { ok: false, score: 0, quality: 0, now, lasts: 0, clears: Infinity, parts: { seen: 0, lasts: 0, free: 0, near: 0, pref: 0 } };
     else if (!okNow && v >= 0.5 && good && clears === Infinity) clears = at;
-    if ((!good || v < 0.5) && !failed) { failed = true; lasts = at; }
+    // (C17: a thing that only crosses the line for a moment is no failure of the shot. A sight line cut at one of the
+    // near samples (or two: the map draws a post half a metre wide) and clear again after is a post or a trunk going
+    // by: handed on from for that, a camera beside a walker stepped 15° round it at each lamp post and back at the
+    // next decision. `PASSING`.)
+    if (passing >= 0) { if (good && v >= 0.5) passing = -1; else if (!failed && (!good || i - passing >= (passing < PASSING ? 2 : 1))) { failed = true; lasts = TIMES[passing]; } }
+    if ((!good || v < 0.5) && !failed && passing < 0) { if (good && i > 0 && i <= PASSING && i + 1 < TIMES.length) passing = i; else { failed = true; lasts = at; } }
     seen += COUNTS[i] * v;
   }
   seen /= COUNT_SUM;
