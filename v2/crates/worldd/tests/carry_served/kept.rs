@@ -148,7 +148,7 @@ async fn cuts(
         .collect();
     kept.sort_unstable();
     println!("{tag}: {} records, {} checkpoints saved", all.len(), kept.len());
-    let mut past = [false; 2];
+    let (mut past, mut wrong) = ([false; 2], Vec::new());
     for (name, n, keeps) in [
         ("just before its lift ends", before(up), false),
         ("just after its lift ended", by(up), true),
@@ -187,16 +187,20 @@ async fn cuts(
         let whole = start("log", kept[0]);
         let quick = start("checkpoint", newest);
         println!("{tag}, {name}: {:?}, {:?}", whole.0, whole.1.as_ref().map(|h| &h.phase));
-        assert_eq!(whole, quick, "{name}: the log and the checkpoint decide the same");
-        let phase = whole.1.map(|h| h.phase);
-        if keeps {
-            assert_eq!(whole.0, Vec::<String>::new(), "{name}: kept");
-            assert_eq!(phase.as_deref(), Some(grips::CARRY), "{name}: held");
-        } else {
-            assert_eq!(whole.0, ["souls:world-restarted"], "{name}: set down");
-            assert_eq!(phase.as_deref(), Some(grips::RELEASED), "{name}: let go");
+        // Every cut is judged before the test fails, so each wrong one is named.
+        if whole != quick {
+            wrong.push(format!("{name}: from its log {whole:?}, from a checkpoint {quick:?}"));
+        }
+        let (why, phase): (&[&str], _) = match keeps {
+            true => (&[], grips::CARRY),
+            false => (&["souls:world-restarted"], grips::RELEASED),
+        };
+        let found = whole.1.map(|h| h.phase);
+        if whole.0 != why || found.as_deref() != Some(phase) {
+            wrong.push(format!("{name}: {:?}, {found:?}, not {why:?}, {phase}", whole.0));
         }
     }
+    assert!(wrong.is_empty(), "{tag}:\n{}", wrong.join("\n"));
     println!("{tag}: checkpoints past the lift's end, past its end's start: {past:?}");
     assert!(past[0], "a held carry is started from a checkpoint past its lift's end");
     assert!(past[1], "one ending is started from a checkpoint past its end's start");
