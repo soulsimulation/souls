@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { ROW, frameBatch, partsBatch, places, sheetsBatch } from '../../rack-bay/first-build.mjs';
 import { END_CLEAR, RAISE_SIDE, gripSpot, loadOf } from '../../../../v2/client/src/carry/carry.mjs';
-import { CASES, THINK, boundOf, farthest, judgeNodes, seatEnd, settings } from './strangers.mjs';
+import { CASES, THINK, boundOf, farthest, judgeNodes, passFaults, seatEnd, settings } from './strangers.mjs';
 import { BAY_1, FRAME_DIR, GOAL, GOAL_26, MOVED, MOVED_TWO_BAYS, PLACES, TITLE, layout, slotMm, wholeBuilding } from './strangers-building.mjs';
 
 const P = places(), ONE = 2 ** 30;
@@ -191,8 +191,10 @@ test('a counted holder far from its hands is reported, and the farthest each was
 test('settings: 8 seats, at least 6, 60 minutes each and one late; the pass time is said', () => {
   const of = (...a) => settings(['--case', 'rack-building-two-bays', ...a]);
   const s = of();
-  assert.deepEqual([s.n, s.minutes, s.late, s.seed, s.pass_s, s.c.message], [8, 60, 120, 1, 3720, 'Please help build the rack building.']);
-  assert.deepEqual([of('--seats', '6').n, of('--seats', '7', '--late', '300').pass_s], [6, 3900]);
+  assert.deepEqual([s.n, s.minutes, s.late, s.seed, s.pass_s, s.c.message], [8, 60, 120, 1, 3700, 'Please help build the rack building.']);
+  assert.deepEqual([of('--seats', '6').n, of('--seats', '7', '--late', '300').pass_s, of('--late', '30').pass_s], [6, 3700, 3630]);
+  // the first seats' clients end at 3600 s; the world takes an away Soul out of its crew 120 s later
+  assert.ok(s.pass_s < s.minutes * 60 + 120);
   for (const bad of [['--seats', '5'], ['--seats', '9'], ['--seats', '6.5'], ['--seats', 'x'], ['--minutes', '20'], ['--minutes', '61'], ['--late', '0'], ['--late', '3600'], ['--late', 'x']]) assert.ok(of(...bad).refused, bad.join(' '));
   assert.match(settings(['--case', 'none']).refused, /^no case none/);
   assert.equal(CASES['rack-building-two-bays'].message, CASES['rack-building'].message);
@@ -204,6 +206,15 @@ test('the late seat has its own full 60 minutes, from when it really starts', ()
   assert.ok(boundOf({ ...run, lateAt }) >= lateAt + 3_600_000 + 30_000);
   assert.ok(boundOf({ ...run, lateAt: null }) >= run.start + 3_720_000, 'before it starts, its time is already kept');
   assert.ok(boundOf({ ...run, whole: false, lateAt }) < lateAt + 3_600_000, 'the first case\'s end would cut it short');
+});
+
+test('a Soul the world took out of its crew, a seat that stopped early or moves that weren\'t read can never be a pass', () => {
+  const faults = (followed = {}, seatEnds = {}) => passFaults({ followed: { fault: null, gone: [], ...followed }, seatEnds });
+  assert.deepEqual(faults(), []);
+  assert.deepEqual(faults({}, { a: { why: 'its time ended' } }), []);
+  assert.match(faults({ gone: [{ body: 'b.1' }] })[0], /took a Soul out/);
+  assert.match(faults({ fault: 'a gap' })[0], /could not all be read/);
+  for (const why of ['stopped early: exit code 0', 'stopped after its time: exit code 1', 'did not start', 'ended by the harness']) assert.equal(faults({}, { a: { why: 'its time ended' }, b: { why } }).length, 1, why);
 });
 
 test('each end is reported as itself', () => {

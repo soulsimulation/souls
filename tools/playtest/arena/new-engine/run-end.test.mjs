@@ -28,6 +28,16 @@ test('a Soul in a crew or holding something is "way out not tested"; nobody is c
   }
 });
 
+test('a Soul whose client ended, or whom the world took out of its crew, is never counted as out', () => {
+  const ended = endOfRun(world(), { souls: SOULS, followed: played(), slotMm, ended: ['c'] }).souls;
+  assert.deepEqual(ended.slice(2).map((s) => [s.way.slice(0, 18), s.clientEnded, s.takenOutByTheWorld]), [['way out not tested', true, false], ['in no crew or othe', false, false]]);
+  const f = played(); f.gone.push({ at: 1, crew: 'c.1', body: 'b.3' });
+  assert.deepEqual(end(world(), f).souls.slice(2).map((s) => [s.way === 'way out not tested', s.takenOutByTheWorld]), [[false, false], [true, true]]);
+  const broken = moves('not an entry');
+  assert.equal(end(world(), broken).souls[2].takenOutByTheWorld, 'not read');
+  assert.equal(moves(m({ 2: 1, 6: id(8), 8: [m({ 1: 'souls:member-gone', 2: m({ 1: id(8) }) })] })).fault !== null, true, 'one that names nobody stops the reader');
+});
+
 test('every part still held is listed with its hold\'s real distance, or "not read"', () => {
   const one = (nodes) => end(nodes).held;
   assert.deepEqual(one(world()).map((h) => [h.part, h.counted, h.kept, h.holds.map((x) => x.mm)]), [['f.1', 2, 0, [350, 350]]]);
@@ -76,7 +86,7 @@ test('each named move says whether that Soul, never the walker, was holding a pa
   assert.deepEqual(over.moves.map((x) => x.holdingAPart), [true, false]);
   const made = moves(m({ 2: 1, 6: id(8), 7: [m({ 1: 1, 2: id(8), 3: 'mars:carry_activity@1', 6: m({ 4: [member(6)] }) })] }), grips(2, 'souls:held', [5, 6]), aside(3, 5), aside(4, 6));
   assert.deepEqual(made.moves.map((x) => x.holdingAPart), [false, true], 'only a member holds');
-  assert.deepEqual(moves(m({ 2: 1, 6: id(8), 8: [m({ 1: 'souls:member-gone', 2: m({ 1: id(8), 2: id(5) }) })] })).gone, [{ at: 1, node: k(8) }]);
+  assert.deepEqual(moves(m({ 2: 1, 6: id(8), 8: [m({ 1: 'souls:member-gone', 2: m({ 1: id(8), 2: id(5) }) })] })).gone, [{ at: 1, crew: k(8), body: k(5) }]);
 });
 
 test('a move that can\'t be trusted stops the reader, and everything is then "not read"', () => {
@@ -90,6 +100,15 @@ test('a move that can\'t be trusted stops the reader, and everything is then "no
   assert.equal(gap.moves.length, 0);
   assert.equal(worldMoves(moves('not an entry')).read, false);
   assert.match(worldMoves(follow(codes)).why, /no part of the stream was played/, 'nothing played isn\'t "no moves"');
+});
+
+test('a reading is of its own moment: what happens after it is never added to it', () => {
+  const f = follow(codes), gone = m({ 2: 3, 6: id(8), 8: [m({ 1: 'souls:member-gone', 2: m({ 1: id(8), 2: id(5) }) })] });
+  f.take(0, [aside(1, 5)]);
+  const before = end(world(), f);
+  f.take(1, [aside(2, 5), gone]);
+  const after = end(world(), f);
+  assert.deepEqual([before, after].map((e) => [e.worldMoves.moves.length, e.worldMoves.memberGone.length]), [[1, 0], [2, 1]]);
 });
 
 test('what it can\'t tell is always said, a quiet stream from a still world among it', () => {

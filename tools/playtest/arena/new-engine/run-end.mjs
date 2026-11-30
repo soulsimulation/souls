@@ -51,7 +51,7 @@ export function follow(codes) {
       const field = MOVED_BY_WORLD[ev.name], body = field && ev.fields[field];
       if (field && !body) throw new Error('a move names nobody');
       if (field) { const held = holding(body); self.moves.push({ at: ev.at, name: ev.name, moved: body, for: ev.fields[1] ?? null, from: ev.fields[4] ?? null, to: ev.fields[5] ?? null, holdingAPart: held.length > 0, holding: held }); }
-      if (ev.name === 'souls:member-gone') self.gone.push({ at: ev.at, node: ev.node });
+      if (ev.name === 'souls:member-gone') { if (!ev.fields[2]) throw new Error('a member gone names nobody'); self.gone.push({ at: ev.at, crew: ev.fields[1] ?? null, body: ev.fields[2] }); }
     }
   };
   /** One part's number and its entries, in order. The first thing that can't be read stops it for good. */
@@ -83,11 +83,15 @@ export async function tap(pkg, f) {
 
 /**
  * The end of a run. `souls`: [{label, soul}] (`soul-<id>`, as the stream says whose each body is); `followed`:
- * `follow`'s record. → {souls, held, kept, worldMoves, under300mm, cannotTell}
+ * `follow`'s record; `ended`: the labels of seats whose client has ended, which the world takes out of their crews
+ * 120 s later (`GONE_AFTER`): that is the test ending, never a way out.
+ * → {souls, held, worldMoves, under300mm, cannotTell}
  */
-export function endOfRun(nodes, { souls, followed, slotMm }) {
+export function endOfRun(nodes, { souls, followed, slotMm, ended = [] }) {
   const all = [...nodes.values()], holders = holdersOf(nodes, slotMm);
   const crews = all.filter((n) => Array.isArray(n.crewMembers));
+  // copies: the followed lists go on growing after a reading is taken
+  const moves = [...followed.moves], memberGone = [...followed.gone];
   const rows = souls.map(({ label, soul }) => {
     const bodies = all.filter((n) => /^souls:body/.test(n.kind) && n.soul === soul);
     if (bodies.length !== 1) return { label, way: `not read: ${bodies.length} bodies in the stream` };
@@ -95,8 +99,9 @@ export function endOfRun(nodes, { souls, followed, slotMm }) {
     const inCrews = crews.filter((c) => c.crewMembers.some((m) => m.body === id)).map((c) => c.id);
     const holds = [...holders.flatMap((h) => h.members.filter((m) => m.body === id).map((m) => ({ crew: h.crew, part: h.part, how: h.how, mm: m.mm, ...(m.why ? { why: m.why } : {}) }))),
       ...all.filter((n) => n.parent === id).map((n) => ({ part: n.id, how: 'in its hands', mm: null, why: 'not read: a thing in a Soul\'s own hands has no crew\'s grips' }))];
-    return { label, body: id, at: at ? at.pos.map(Math.round) : 'not read', ground: at?.ground ?? null, inCrews, holds,
-      way: inCrews.length || holds.length ? 'way out not tested' : 'in no crew or other activity and holding nothing here; no way out was tested' };
+    const takenOut = followed.gone.some((g) => g.body === id);
+    return { label, body: id, clientEnded: ended.includes(label), takenOutByTheWorld: followed.fault ? 'not read' : takenOut, at: at ? at.pos.map(Math.round) : 'not read', ground: at?.ground ?? null, inCrews, holds,
+      way: inCrews.length || holds.length || takenOut || ended.includes(label) ? 'way out not tested' : 'in no crew or other activity and holding nothing here; no way out was tested' };
   });
   // every part still held, with each hold; a share kept for a Soul that left has no body to measure
   const held = holders.map((h) => ({ part: h.part, crew: h.crew, how: h.how, counted: h.counted, kept: h.kept,
@@ -114,7 +119,7 @@ export function endOfRun(nodes, { souls, followed, slotMm }) {
   }));
   const unplaced = rows.filter((r) => !Array.isArray(r.at)).map((r) => r.label);
   return { souls: rows, held,
-    worldMoves: followed.fault ? { read: false, why: `not read: ${followed.fault}`, seenBefore: followed.moves, memberGoneBefore: followed.gone }
-      : !followed.numbers.length ? { read: false, why: 'not read: no part of the stream was played' } : { read: true, parts: [followed.numbers[0], followed.numbers.at(-1)], moves: followed.moves, memberGone: followed.gone },
+    worldMoves: followed.fault ? { read: false, why: `not read: ${followed.fault}`, seenBefore: moves, memberGoneBefore: memberGone }
+      : !followed.numbers.length ? { read: false, why: 'not read: no part of the stream was played' } : { read: true, parts: [followed.numbers[0], followed.numbers.at(-1)], moves, memberGone },
     under300mm: { pairs: near, ...(unplaced.length ? { notRead: unplaced } : {}) }, cannotTell: CANNOT_TELL };
 }

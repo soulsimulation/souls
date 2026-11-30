@@ -23,15 +23,19 @@
 // The two-bay case, `rack-building-two-bays` (E401.1 and E401.2; #5442, 7288509783), is the same world, message and
 // policy, judged whole. All 26 parts are laid before any seat starts (strangers-building.mjs MOVED_TWO_BAYS). 8 seats
 // by default, at least 6. Each has 60 minutes of its own, the late one from when it really starts. The pass time is
-// said before any seat starts: `--late` and 60 minutes after the first ones. A pass: all 26 places filled by the parts
-// laid, every Soul seen and free and nothing held, in three readings in a row, the first by the pass time. Bay 1 is its
+// said before any seat starts: 60 minutes and `--late`, at most 100 s of it, after the first ones. (The first seats'
+// clients end at 60 minutes. 120 s later the world takes such a Soul out of its crew, and that is never a pass.) A
+// pass: all 26 places filled by the parts laid, every Soul seen and free and nothing held, in three readings in a row,
+// the first by the pass time, with no Soul taken out of its crew by the world, no seat stopped early and every move
+// read (`passFaults`). Bay 1 is its
 // own line and never the pass. Three frames take six holders: with six seats nobody may be left to bring beams. The
 // run ends early only on a pass, when the world stops, on a signal or on a fault; `ended` says which. `seatEnds` says
 // how each seat's process ended, as itself. `holders` gives each counted holder's distance from its hands, and
 // `holderFarthest` the farthest any was. It opens no seat's logs and keeps no seat's output.
 // E401.3's events (seat-events.mjs), one owner interruption and one disconnect, are drawn from the seed before the run
 // and saved in `events`; `eventsMissing` lists any the run didn't reach. `end` (run-end.mjs) is what the stream shows as
-// the run ends, before anything is stopped. `worldLog` (world-log.mjs) is the stopped world's refusals, by Soul and
+// the run ends, before the harness stops anything; `endBeforeSeats` is the same just before the first seats' time is
+// up, while their clients are still there. `worldLog` (world-log.mjs) is the stopped world's refusals, by Soul and
 // code, and whose clients came and went; a Soul there is its short id (`soulIds`).
 //
 // Uneven think times: each seat draws each pause from its own range inside 2 to 90 s (THINK), from its own seed. The
@@ -83,7 +87,7 @@ export function settings(args) {
     if (!Number.isSafeInteger(seed) || seed < 1) return { refused: 'this case\'s seed is a whole number, 1 or more' };
     if (!(late > 0 && late < minutes * 60)) return { refused: 'one seat of this case starts late: --late <seconds>, less than its minutes' };
   }
-  return { name, c, n, minutes, late, seed, ...(c.whole ? { pass_s: late + minutes * 60, plan: planEvents(seed, n) } : {}) };
+  return { name, c, n, minutes, late, seed, ...(c.whole ? { pass_s: Math.min(late, 100) + minutes * 60, plan: planEvents(seed, n) } : {}) };
 }
 
 /** When a run stops if nothing else stops it (ms). A `whole` case's late seat has its full time from when it really
@@ -100,6 +104,13 @@ export function seatEnd({ code = null, signal = null, error = false, byHarness =
   const how = signal ? `signal ${signal}` : `exit code ${code}`;
   if (ranS < minutes * 60) return `stopped early: ${how}`;
   return !signal && code === 0 ? 'its time ended' : `stopped after its time: ${how}`;
+}
+
+/** Why what a reading shows can't count as a pass, whatever it shows: each as words, none when it can. */
+export function passFaults({ followed, seatEnds }) {
+  return [...(followed.fault ? ['the world\'s moves could not all be read'] : []),
+    ...(followed.gone.length ? ['the world took a Soul out of its crew because its client was away'] : []),
+    ...(Object.values(seatEnds).some((e) => e.why !== 'its time ended') ? ['a seat\'s process stopped early or failed'] : [])];
 }
 
 /** Keeps, for each counted holder of a standing part, the farthest it has been from its hands and when, and how many
@@ -174,10 +185,10 @@ async function main() {
   const record = Number(opt('record', 0));
   if (c.stage && record) { console.error('this case is not filmed'); process.exit(2); }
   // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
-  const endNow = () => {
-    if (!whole || out.end || !viewer || !seats.length) return;
+  const endNow = (as = 'end') => {
+    if (!whole || out[as] || !viewer || !seats.length) return;
     out.soulIds = Object.fromEntries(seats.map((s) => [s.label, short(mailboxSoul(s.soul).replace(/^soul-/, ''))]));
-    try { out.end = endOfRun(viewer.nodes, { souls: seats.map((s) => ({ label: s.label, soul: mailboxSoul(s.soul) })), followed, slotMm }); } catch { out.end = { read: false, why: 'not read: the stream\'s nodes could not be read' }; }
+    try { out[as] = endOfRun(viewer.nodes, { souls: seats.map((s) => ({ label: s.label, soul: mailboxSoul(s.soul) })), followed, slotMm, ended: Object.keys(out.seatEnds) }); } catch { out[as] = { read: false, why: 'not read: the stream\'s nodes could not be read' }; }
     if (events) out.eventsMissing = eventsMissing(events.record);
     save();
   };
@@ -282,7 +293,8 @@ async function main() {
         await events.tick((Date.now() - start) / 1000);
         farthest(out.holderFarthest, j.holders, Math.round((Date.now() - start) / 1000));
         // a pass is checked: three readings in a row, the first by the pass time
-        passing = j.pass ? passing + 1 : 0;
+        passing = j.pass && !passFaults({ followed, seatEnds: out.seatEnds }).length ? passing + 1 : 0;
+        if (Date.now() - start >= minutes * 60_000 - 5000) endNow('endBeforeSeats');
         if (passing === 1) passedAt = Date.now();
         if (passing === 3 && passedAt - start <= pass_s * 1000) { out.ended = 'a pass'; break; }
         if (world.child && (world.child.exitCode !== null || world.child.signalCode !== null)) { out.ended = 'the world stopped'; break; }
@@ -297,7 +309,7 @@ async function main() {
     if (whole) {
       out.ended ??= 'the time was up';
       // what the last reading shows is kept as `met`; the pass is only a checked one
-      j.met = j.pass; j.pass = out.ended === 'a pass' && j.pass; j.passed_s = j.pass ? Math.round((passedAt - start) / 1000) : null;
+      j.met = j.pass; j.notCounted = passFaults({ followed, seatEnds: out.seatEnds }); j.pass = out.ended === 'a pass' && j.pass && !j.notCounted.length; j.passed_s = j.pass ? Math.round((passedAt - start) / 1000) : null;
     }
     endNow();
     out.verdict = { ...j, s: Math.round((Date.now() - start) / 1000), boundS: late + minutes * 60, ...(whole ? { eventsMissing: out.eventsMissing } : {}) };
