@@ -46,7 +46,8 @@
 //!   ([`Load::resting`]). B9's board, whose length is its x, is held as before.
 //! - **A carry that breaks off sets its load down where it is (0.135 C3).** A partner's leave, carriers drifted more
 //!   than [`STRETCH`] from their span at the lift (one stopped, or its connection is gone, while the other walked
-//!   on), and a restart (a carry is not stored, so the load found riding is set down at the first tick) each set
+//!   on), and a restart that finds the load riding but not held at its carriers' places (a carry is not stored; worldd's engine
+//!   takes up again one its crew still holds at their places, #5581) each set
 //!   the load down at its last sample, at rest on the ground, on a set-down's track ([`Carry::release`]: a lift's
 //!   broken off goes back along its track to where the load lay); the world says why
 //!   (`souls:carry-set-down`, worldd's engine).
@@ -83,7 +84,7 @@
 //!
 //! Not here, proposed as tasks: carriers that swing about their grips (a corner between 1.2 m corridors); stairs;
 //! turning with three carriers or more; a sweep that counts the sides' bodies; a blocked
-//! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); moving
+//! set-down; the gathering walk to the ends (the carriers start at their places); moving
 //! the group's node to the floor's frame as one transfer when it crosses the door (E23 rule 9: it stays a child of the
 //! open ground, whose frame holds the building).
 
@@ -160,6 +161,12 @@ pub const F_GOAL: u64 = 148;
 /// judged against its load: the part it holds, else the load it was opened on, else this field. Only on the node, so
 /// it survives a restart with its goal. 149: 8 is a window's width (`crate::setdown::F_WIDTH`), 148 the goal.
 pub const F_LOAD: u64 = 149;
+/// Where a crew's lift, set-down or set-in is (#5581), a field of its activity node: the last of `souls:lift`,
+/// `souls:lifted`, `souls:set-down` and `souls:fit` its world said of it (`Activities::carry_track`, in that word's own
+/// entry), or `souls:lifted` again once a refused set-in is back. [`LIFTED`]: the load is in its carriers' hands. A restart takes up only such a carry again. 151: 150 is `structure::F_BRACED`.
+pub const F_TRACK: u64 = 151;
+/// The lift's track has ended: the load is in its carriers' hands.
+pub const LIFTED: &str = "souls:lifted";
 /// How far off its load's side a side carrier's place is, µm (0.135 C5; #5067): 0.11 m more than the room a body's
 /// ground keeps from a part at its height (`crate::ground`: its radius, 0.28 m, and 0.06 m), so a side carrier who
 /// walks a few centimetres off its place still stands on ground when the part is seated beside it (at [`REACH`],

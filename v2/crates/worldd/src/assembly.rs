@@ -2879,6 +2879,16 @@ impl Assembly {
         out
     }
 
+    /// Crew `activity` found carrying `part` at a restart (#5581): a part it holds again, as its take left it, so its
+    /// put is its own. A load that is not a part, or a crew that is none, holds nothing here.
+    pub fn held_again(&mut self, tree: &Tree, activity: Id, part: Id) {
+        let s = &self.seating.structure;
+        let is = |id: Id, f: &dyn Fn(&str) -> bool| kind_of(tree, id).is_ok_and(|k| f(k.as_str()));
+        if is(activity, &|k| s.is_crew(k)) && is(part, &|k| s.is_part(k)) {
+            self.held.insert(activity, part);
+        }
+    }
+
     /// The crew's activity ended: whatever it held stays where it is.
     pub fn ended(&mut self, activity: Id) {
         self.held.remove(&activity);

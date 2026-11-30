@@ -12,8 +12,8 @@ const TICK: i64 = 50_000;
 
 /// One `souls:carry-track` word: when it was said, its phase, its track's times and why.
 #[derive(Clone, Debug)]
-struct Word {
-    at: i64,
+pub(super) struct Word {
+    pub(super) at: i64,
     phase: String,
     t0: i64,
     t1: i64,
@@ -48,7 +48,7 @@ fn words(dir: &Path, activity: Id) -> Vec<Word> {
 }
 
 /// The word of `phase` said of `activity` after `after` (µs), within `secs` seconds.
-fn wait_word(dir: &Path, activity: Id, phase: &str, after: i64, secs: u64) -> Word {
+pub(super) fn wait_word(dir: &Path, activity: Id, phase: &str, after: i64, secs: u64) -> Word {
     let end = Instant::now() + Duration::from_secs(secs);
     loop {
         if let Some(w) = words(dir, activity)
@@ -62,8 +62,15 @@ fn wait_word(dir: &Path, activity: Id, phase: &str, after: i64, secs: u64) -> Wo
     }
 }
 
+/// Whether a `souls:carry-track` word of `phase` was said of `activity` after `after` (µs).
+pub(super) fn words_after(dir: &Path, activity: Id, phase: &str, after: i64) -> bool {
+    words(dir, activity)
+        .iter()
+        .any(|w| w.phase == phase && w.at > after)
+}
+
 /// Every motion sample of `node` in the log: when, and its pose.
-fn samples(dir: &Path, node: Id) -> Vec<(i64, Pose)> {
+pub(super) fn samples(dir: &Path, node: Id) -> Vec<(i64, Pose)> {
     effects(dir)
         .iter()
         .filter_map(|e| match &e.body {

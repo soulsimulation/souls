@@ -25,7 +25,7 @@ use gatewayd::receipts::Receipts;
 use gatewayd::token::{Grant, Token, Tokens};
 use gatewayd::{Gateway, Log, resume, socket, world_link};
 use import_eden::Import;
-use replica::activity::ActivityKind;
+use replica::activity::{ActivityKind, F_MEMBERS};
 use replica::apply::Replica;
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{
@@ -41,6 +41,7 @@ use replica::tree::Rules as TreeRules;
 use replica::views::{Key, Level, Redactions};
 use replica::world_model::{Audience, Kind};
 use sim::activity::carry::Load;
+use sim::activity::carry::grips::{self, Holds};
 use sim::ground::scene::F_SOLIDS;
 use sim::links::Doors;
 use sim::log::{Mem, recover};
@@ -1130,6 +1131,37 @@ fn lies(store: &Mem, load: Id) -> (Option<Id>, replica::tree::Place) {
     (n.parent(), n.place().unwrap())
 }
 
+/// A crew as the log has it: its members and its holds as its node keeps them, and its node's last place.
+struct Crew {
+    members: Option<Value>,
+    holds: Option<Holds>,
+    at: Vec3,
+}
+
+fn crew(store: &Mem, carry: Id) -> Crew {
+    let logged = Logged::read(store);
+    let (r, _, _) = logged.replay();
+    let t = r.tree();
+    let n = t.node(t.handle(carry).expect("the crew")).unwrap();
+    let mut at = n.place().expect("its place").position;
+    for e in logged.parts.iter().flat_map(|p| p.effects.iter()) {
+        if let Body::Changes(cs) = &e.body {
+            for c in cs {
+                if let Change::Motion(h) = &c.change
+                    && h.node == carry
+                {
+                    at = h.pose.position;
+                }
+            }
+        }
+    }
+    Crew {
+        members: n.fields().get(&F_MEMBERS).cloned(),
+        holds: n.fields().get(&grips::F_GRIPS).and_then(Holds::read),
+        at,
+    }
+}
+
 /// Each walks to its place at the beam where it lies now, at its ends: Soul 1 in front, at its + end.
 async fn to_the_beam(a: &mut Soul, b: &mut Soul, store: &Mem) {
     let (_, at) = lies(store, beam());
@@ -1194,12 +1226,14 @@ fn start_in(store: &Mem, body: Id, souls: u64) -> Vec3 {
 }
 
 /// Rung 2 (0.135 C3): a carry that breaks off. A decline and a lapsed offer move nothing, and the asker is told
-/// (`souls:offer-declined`, `souls:offer-lapsed`). A partner who leaves mid-carry and a world restarted mid-carry each
-/// leave the beam set down on the ground where the carry had it, and the world says why (`souls:carry-set-down`:
-/// `souls:partner-left`, `souls:world-restarted`); the front's walk, which leads the carry, ends with it. A partner
-/// whose connection is gone mid-carry sends nothing, so it is walked with the front (`v2/docs/moving-group.md` rule 3)
-/// and the carry goes on until it is back and leaves. Every leave after is accepted at once, so no Soul is held; every
-/// id is conserved, and the log replays to its state hash.
+/// (`souls:offer-declined`, `souls:offer-lapsed`). A partner who leaves mid-carry leaves the beam set down on the
+/// ground where the carry had it, and the world says why (`souls:carry-set-down`: `souls:partner-left`); the front's
+/// walk, which leads the carry, ends with it. A partner whose connection is gone mid-carry sends nothing, so it is
+/// walked with the front (`v2/docs/moving-group.md` rule 3) and the carry goes on until it is back and leaves. A world
+/// restarted mid-carry keeps it (#5581): the same two hold the beam where it was, walk it on, and one's leave sets it
+/// down. One restarted mid-lift, mid-set-down or mid-set-in still sets its load down (`souls:world-restarted`): worldd's
+/// `carry_served` tests (`kept`, `grips`, `hoist`). Every leave after is accepted at once, so no Soul is held; every id
+/// is conserved, and the log replays to its state hash.
 #[tokio::test(flavor = "multi_thread")]
 async fn rung_2_a_carry_that_breaks_off_sets_its_load_down() {
     let store = Mem::with(Vec::new());
@@ -1313,7 +1347,7 @@ async fn rung_2_a_carry_that_breaks_off_sets_its_load_down() {
     );
     cases.push("partner gone");
 
-    // A world restarted mid-carry: the load is set down where the carry had it at the first tick after.
+    // A world restarted mid-carry (#5581): the crew still holds its load, as it was, and walks it on.
     to_the_beam(&mut a, &mut b, &store).await;
     let carry = offer(&mut a, 2, &store).await;
     b.act("activity:accept", Some(carry), none())
@@ -1324,27 +1358,104 @@ async fn rung_2_a_carry_that_breaks_off_sets_its_load_down() {
         .expect("lifted");
     walk_on(&mut a, &store, 6 * M).await;
     walk_on(&mut b, &store, 6 * M).await;
+    let from = crew(&store, carry).at;
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     served.stop();
+    let (was, rode) = (crew(&store, carry), lies(&store, beam()));
+    assert!(
+        was.at.x > from.x + M,
+        "stopped on its walk: {from:?} to {:?}",
+        was.at
+    );
+    let stood = [start_of(&store, a.id), start_of(&store, b.id)];
     served = start_world(&store, &path, false);
-    let _ = a.answer().await;
-    let _ = b.answer().await;
-    held = held.max(leave(&mut a, carry, "the front leaves").await);
+    let t = std::time::Instant::now();
+    let ended = (a.answer().await, b.answer().await);
+    println!(
+        "restarted mid-carry: the walks ended {ended:?}, {} ms after",
+        t.elapsed().as_millis()
+    );
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    // Before anyone leaves: nothing set down, the same two hold the same load by the same holds, at carrying height,
+    // where it was.
+    let two = vec!["souls:partner-left", "souls:partner-left"];
+    assert_eq!(Logged::read(&store).set_downs(), two, "nothing set down");
+    let kept = crew(&store, carry);
+    let holds = kept.holds.clone().expect("the crew's holds");
+    let mut by: Vec<Id> = holds.holds.iter().map(|h| h.body).collect();
+    by.sort();
+    assert_eq!(by, vec![a.id, b.id], "the same two hold it");
+    assert_eq!((holds.load, holds.phase.as_str()), (beam(), grips::CARRY));
+    assert_eq!(kept.holds, was.holds, "the same holds");
+    assert_eq!(kept.members, was.members, "the same members");
+    assert!(kept.members.is_some(), "the crew names its members");
+    let now = lies(&store, beam());
+    assert_eq!(now.0, Some(carry), "the beam rides its crew");
+    assert_eq!(
+        (now.1.position, now.1.orientation),
+        (rode.1.position, rode.1.orientation),
+        "held as it was"
+    );
+    let off = |p: Vec3, q: Vec3| {
+        (p.x - q.x)
+            .abs()
+            .max((p.y - q.y).abs())
+            .max((p.z - q.z).abs())
+    };
+    let high = Load::of(&beam_entry()).unwrap().carried;
+    println!(
+        "restarted mid-carry: the beam's node {} µm from where it was, {} µm up (carried at {high})",
+        off(kept.at, was.at),
+        kept.at.y
+    );
+    assert!(
+        off(kept.at, was.at) <= 10_000,
+        "where it was: {:?}",
+        kept.at
+    );
+    assert!((kept.at.y - high).abs() <= 1_000, "at carrying height");
+    for (s, p) in [&a, &b].into_iter().zip(stood) {
+        assert!(off(start_of(&store, s.id), p) <= 1_000, "stands as it did");
+    }
+    // Its next step is the crew's: the front walks it on, with no new lift.
+    walk_on(&mut a, &store, 3 * M).await;
+    a.answer().await.expect("the crew walks on");
+    let on = crew(&store, carry);
+    assert!(
+        on.at.x - kept.at.x > 2 * M && (on.at.y - high).abs() <= 1_000,
+        "walked on, at carrying height: {:?} to {:?}",
+        kept.at,
+        on.at
+    );
+    for (s, p) in [&a, &b].into_iter().zip(stood) {
+        assert!(start_of(&store, s.id).x - p.x > 2 * M, "each walks with it");
+    }
+    assert_eq!(on.holds, was.holds, "the same holds after the walk");
+    assert_eq!(lies(&store, beam()).0, Some(carry), "still carried");
+    assert_eq!(Logged::read(&store).set_downs(), two, "still not set down");
+    // One leaves: it is set down on the ground there, as a partner's leave sets it down.
     held = held.max(leave(&mut b, carry, "the back leaves").await);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while lies(&store, beam()).0 != Some(ground()) {
+        assert!(std::time::Instant::now() < end, "set down on the ground");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(
         Logged::read(&store).set_downs(),
         vec![
             "souls:partner-left",
             "souls:partner-left",
-            "souls:world-restarted"
+            "souls:partner-left"
         ]
     );
-    assert_eq!(
-        lies(&store, beam()).0,
-        Some(ground()),
-        "set down on the ground"
+    let down = lies(&store, beam()).1.position;
+    assert!(
+        (down.x - on.at.x).abs() < M / 2 && down.y < high / 2,
+        "set down where it was carried to: {down:?}, carried at {:?}",
+        on.at
     );
-    cases.push("world restarted");
+    held = held.max(leave(&mut a, carry, "the front leaves").await);
+    cases.push("world restarted, carried on, partner left");
 
     tokio::time::sleep(Duration::from_millis(300)).await;
     served.stop();

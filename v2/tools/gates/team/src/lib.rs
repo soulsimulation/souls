@@ -7,9 +7,10 @@
 //! - **Rung 1 (C2):** each load is carried as its kind's entry states (a rack beam, then a rack upright, shorter and
 //!   wider). A passage too narrow for the load, a crew too small and a grip out of reach are each refused by name
 //!   before the lift, and nothing moves.
-//! - **Rung 2 (C3):** a carry that breaks off. A decline and a lapsed offer move nothing. A partner who leaves, a
-//!   partner whose connection is gone, and a world restarted, each mid-carry, leave the load set down on the ground
-//!   where the carry had it, the world saying why (`souls:carry-set-down`); every leave after is answered at once.
+//! - **Rung 2 (C3):** a carry that breaks off. A decline and a lapsed offer move nothing. A partner who leaves
+//!   mid-carry leaves the load set down on the ground where the carry had it, the world saying why
+//!   (`souls:carry-set-down`). A partner whose connection is gone, or a world restarted mid-carry (#5581), does not
+//!   break it off: the crew carries on until one leaves. Every leave after is answered at once.
 //! - **Rung 3 (C5):** carriers at every grip. Five Souls in one carry shaped as `mars:carry` is served (a front, a
 //!   back and up to four sides) lift a plank with five grips that takes four, each checked at its grip, and carry it
 //!   25 m by their own walks. A sixth is refused `carry-crew-too-large` and a join mid-carry `carry-lifted`; a side's

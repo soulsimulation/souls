@@ -114,13 +114,12 @@ const SCENES = {
       beams: ['ed', 'fi', [['rack-beam-1', ['4.978,20'], 'beam_low_l'], ['rack-beam-2', ['4,16', '8,16', '7.022,20'], 'beam_low_r']]],
       six: { load: 'rack-beam-3', front: 'ada', back: 'bo', sides: [['cy', 'right', 1], ['di', 'left', 2], ['ed', 'right', 3], ['fi', 'left', 4]], mouth: '4.978,20', slot: 'beam_high_l' } } },
   // A two-person carry interrupted (N5; CARRY_SCENE=interrupt): two lift the loose rack beam 4 and walk it south; the
-  // world server is restarted on the same data mid-carry with the page open (E206, `restartStep`); the
-  // back carrier sends a walk of its own away (`carry to <crew> x,z` from a carrier who is not the front), the carriers
-  // come apart, the world breaks the carry off and sets the beam down (carriers-apart); both come back to its ends,
-  // lift it again and carry it on, and set it down.
+  // world server is restarted on the same data mid-carry with the page open (E206, `restartStep`); the crew still
+  // holds it (#5581): its front walks it on, with no new grips or lift, and it is set down; both come back to its ends,
+  // lift it again and set it down.
   interrupt: { who: ['ada', 'bo'], kind: 'mars:rack_beam', entry: 'content/kinds/construction/rack_beam.json',
     view: 'post=0&hour=12:00&eye=-1,5,33&at=-1,.6,24',
-    interrupt: { load: 'rack-beam-4', front: 'ada', back: 'bo', first: ['-3.1,25', 2500], away: '2,30', then: [['1,25', 7000]] } },
+    interrupt: { load: 'rack-beam-4', front: 'ada', back: 'bo', first: ['-3.1,25', 2500], then: [['1,25', 7000]] } },
   // A standing frame carried at its carrying height (N5; CARRY_SCENE=standing): two take the stand's first frame off it
   // standing, walk it west then east and set it down; the world holds a standing part 0.15 m up, hands at 1.05 and
   // 1.35 m (#5268), and it stays held standing where it is set down.
@@ -818,8 +817,8 @@ export async function restartStep({ page, signal, restartWorld, shot, souls }) {
   await shot('world-restarted');
   return { ...entry, ticks: { before: before?.tick ?? null, back: back?.tick ?? null, drawn: drawn?.tick ?? null } };
 }
-/** A two-person carry interrupted (N5): lifted, walked, the world restarted mid-carry (E206), broken off by one carrier
- *  walking away, set down by the world, lifted again and carried on. The break's answer and the load's state are measured. */
+/** A two-person carry interrupted (N5): lifted, walked, the world restarted mid-carry (E206), carried on as it was
+ *  (#5581) and set down, then lifted again and set down. */
 async function interruptSurvey({ state, page, paths, signal, check, arm, root, restartWorld }) {
   const I = SCENE.interrupt, wait = ms => delay(ms, signal), shot = async step => { await page.screenshot({ path: join(paths.dir, step + '.png') }); (state.steps ??= []).push({ step, at: new Date().toISOString() }); };
   check('candidate-arm', arm === 'candidate'); const manifest = await verifyAssets(state, check);
@@ -834,17 +833,16 @@ async function interruptSurvey({ state, page, paths, signal, check, arm, root, r
     await retried(state, I.front, 'carry', 'lift', state.crew, load.id); await wait(2500); await shot('lifted');
     await retried(state, I.front, 'carry', 'to', state.crew, I.first[0]); await wait(I.first[1]); await shot('walking');
     out.restart = await restartStep({ page, signal, restartWorld, shot, souls: SCENE.who.length });
-    const away = await asked(state, I.back, 'carry', 'to', state.crew, I.away); await wait(5000); await shot('carriers-apart');
-    out.away = { ok: away.ok === true, carry: away.carry ?? null, next: away.next ?? null };
+    for (const [i, [to, ms]] of I.then.entries()) { await retried(state, I.front, 'carry', 'to', state.crew, to); await wait(ms); await shot(`carried-on-${i + 1}`); }
+    await retried(state, I.front, 'carry', 'set-down', state.crew); await wait(3000); await shot('set-down-first');
     await Promise.all([gripAt(state, I.front, load.id, 'front'), gripAt(state, I.back, load.id, 'back')]); await shot('back-at-its-ends');
     await retried(state, I.front, 'carry', 'lift', state.crew, load.id); await wait(2500); await shot('lifted-again');
-    for (const [i, [to, ms]] of I.then.entries()) { await retried(state, I.front, 'carry', 'to', state.crew, to); await wait(ms); await shot(`carried-on-${i + 1}`); }
     await retried(state, I.front, 'carry', 'set-down', state.crew); await wait(3000); await shot('set-down');
     for (const w of [I.front, I.back]) await asked(state, w, 'carry', 'leave', state.crew);
     check('no-page-errors', state.pageErrors.length === 0, state.pageErrors.join('\n'));
   } finally {
     const observer = await page.evaluate(() => { const o = window.__carryContactObserver; return o ? { counts: o.counts, failures: o.failures.length, failedWitnesses: o.failedWitnesses.length } : null; }).catch(() => null);
-    save(state, 'survey-measurement.json', { note: 'A carry broken off by its carriers coming apart, then lifted again: the break\'s answer, and the oracle as a measurement.', ...out, observer, watch: state.watch ?? null });
+    save(state, 'survey-measurement.json', { note: 'A carry kept through a world restart, carried on and set down, then lifted again: the oracle as a measurement.', ...out, observer, watch: state.watch ?? null });
     save(state, 'carry-phases.json', { survey: true, steps: state.steps ?? [], phases: state.phases ?? [] });
   }
 }

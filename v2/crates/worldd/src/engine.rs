@@ -25,11 +25,11 @@
 //!   ([`Engine::out`]), so the intent's receipt names them. An act is answered at once: a receipt, or its refusal by
 //!   name (a take or a seating once its commit is written, below; a lift that names where its front goes once its way
 //!   comes back, [`WayAsk`]). A carry in progress is sampled each tick between
-//!   its carriers ([`Engine::tick`]). A carry that breaks off (a carrier's leave, carriers drifted apart, a restart)
-//!   sets its load down where it is and says why (0.135 C3).
+//!   its carriers ([`Engine::tick`]). A carry that breaks off (a carrier's leave, carriers drifted apart) sets its
+//!   load down where it is and says why (0.135 C3).
 //! - **A restart keeps its activities** (E26, #3329): once the bodies are back, [`Engine::restore`] reads them from
-//!   their nodes and membership links, so a member speaks in one and leaves it as before. Open offers and carries in
-//!   progress are not restored.
+//!   their nodes and membership links, so a member speaks in one and leaves it as before. Open offers are not
+//!   restored. A carry its crew still holds is taken up again at the first tick, any other is set down (#5581, `kept`).
 //! - **A member whose Soul's client is away two minutes leaves** (#5378, [`Engine::gone`], told by `crate::away`):
 //!   as its own leave would, a membership change only; a part that would fall stays held, the world naming who is
 //!   missing. An activity whose last member goes ends.
@@ -62,6 +62,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod kept;
 mod raise;
 mod turning;
 
@@ -367,7 +368,8 @@ pub struct Engine {
     /// The entries the joined-part rule was read from, to read it again for the activities after a restart: the
     /// world's one shared library (M13, #5512).
     joining: Option<Arc<Json>>,
-    /// Loads found riding a carry at a restart, set down at the first tick (0.135 C3): (activity, load).
+    /// Loads found riding a carry at a restart: (activity, load). At the first tick each is taken up again as the carry
+    /// it was (#5581, `kept`), or else set down (0.135 C3).
     riding: Vec<(Id, Id)>,
     /// How often each retiring holder's set-down has been checked again (0.135 A2): its maps go stale as its body goes.
     retried: BTreeMap<Id, u8>,
@@ -1273,7 +1275,8 @@ impl Engine {
             self.activities.structure = sim::structure::Structure::from_entries(e);
         }
         self.steered = crate::carrier::restore(live, slots)?;
-        // 0.135 C3: a carry is not stored, so a load still riding its carry is set down at the first tick.
+        // 0.135 C3: a carry is not stored: a load still riding its carry is taken up again at the first tick, its crew
+        // holding it as they were (#5581, `kept`), else set down there.
         for a in self.activities.ids() {
             let Some(h) = live.handle(a) else { continue };
             for &k in live.children(h).into_iter().flatten() {
@@ -2700,7 +2703,8 @@ impl Engine {
                 eprintln!("worldd: {} did not leave its touch: {r}", show(body));
             }
         }
-        // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
+        // 0.135 C3: loads found riding at a restart are set down where their carry last had them, unless their crew
+        // still holds them as they were (#5581).
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
@@ -2736,6 +2740,18 @@ impl Engine {
                 ))
             }) {
                 carry.load = l.held_at(at, held).unwrap_or(Load { turn: held, ..*l });
+            }
+            // #5581: held at carrying height by its whole crew at their places, it is the carry it was.
+            match self.kept(tr, c, slots, &mut carry, here, now) {
+                Ok(()) => {
+                    self.carries.insert(activity, carry);
+                    continue;
+                }
+                Err(why) => eprintln!(
+                    "worldd: {}'s carry of {} is set down at the restart: {why}",
+                    show(activity),
+                    show(load)
+                ),
             }
             // #5067: from where the node is, down a set-down's track to rest on its carriers' floor (a lift cut off
             // by the restart left the node between the floor and carrying height).
@@ -3422,6 +3438,18 @@ impl Engine {
                 middle.is_some_and(|m| apart(Vec3::new(m[0], 0, m[1]), s.start.0) <= BACK_SLACK);
             if near {
                 self.carries.insert(activity, carry);
+                // #5581: back in its carriers' hands; its holds say so next, so a start between the two sets it down.
+                let lifted = sim::activity::carry::LIFTED;
+                if let Some(v) = Name::new(lifted).map(Value::Text)
+                    && let Err(r) = self.set_goal(
+                        tree,
+                        now,
+                        activity,
+                        vec![(sim::activity::carry::F_TRACK, v)],
+                    )
+                {
+                    eprintln!("worldd: {} back in hand was not kept: {r}", show(activity));
+                }
                 let word = (now, Actor::Soul(s.by.1), Cause::Intent(s.by.0));
                 if let Err(r) = regrip(
                     &mut self.activities,

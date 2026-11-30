@@ -1,7 +1,7 @@
 //! #5067 items 1 and 3 on a served world, by Souls' own intents through a real gateway: who holds which grip is kept on
 //! the carry's node and said to its audience (`souls:carry-grips`), by the carry's own rule; a side carrier who leaves
-//! takes only its own hold away; a restart mid-carry finds the holds in the log and lets go of them; and a crew's part is
-//! never moved on a seating's track out of a carrier's reach of its grip (`part.grip-out-of-reach`).
+//! takes only its own hold away; a restart mid-carry finds the holds in the log and the crew still holding (#5581); and
+//! a crew's part is never moved on a seating's track out of a carrier's reach of its grip (`part.grip-out-of-reach`).
 //!
 //! N2's test world with, on its square, a timber rail (the shade's) and a timber bundle (the loading spot's) lying along
 //! z, and the yard's rack beams.
@@ -10,7 +10,7 @@ use super::*;
 use sim::activity::carry::grips::{self, Holds};
 
 /// The timber rail's and the bundle's middles: on N2's square, lying along z.
-fn rail_at() -> Vec3 {
+pub(super) fn rail_at() -> Vec3 {
     Vec3::new(0, 0, -10 * M)
 }
 fn bundle_at() -> Vec3 {
@@ -19,7 +19,7 @@ fn bundle_at() -> Vec3 {
 
 /// [`world`] with the shade's and the loading spot's kinds, a timber rail at [`rail_at`] and a timber bundle at
 /// [`bundle_at`].
-fn grips_world(d: &Path) -> String {
+pub(super) fn grips_world(d: &Path) -> String {
     let facts = world(d);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
     for f in std::fs::read_dir(&root).unwrap() {
@@ -101,7 +101,7 @@ fn words(dir: &Path, activity: Id) -> Vec<Holds> {
 }
 
 /// `activity`'s holds as its node's field last had them in the log (the state a page reads), or none.
-fn field(dir: &Path, activity: Id) -> Option<Holds> {
+pub(super) fn field(dir: &Path, activity: Id) -> Option<Holds> {
     effects(dir)
         .iter()
         .filter_map(|e| match &e.body {
@@ -129,7 +129,7 @@ pub(super) fn by_body(h: &Holds) -> BTreeMap<String, String> {
 
 /// Where a crew of `n` stands at a load whose middle is `at`, lying along z, its front north: the front and the back
 /// at its ends, its sides at their places ([`Load::side_places`]), in join order.
-fn places_north(at: Vec3, load: &Load, n: usize) -> Vec<Vec3> {
+pub(super) fn places_north(at: Vec3, load: &Load, n: usize) -> Vec<Vec3> {
     let [back, front] = load.places();
     let mut p = vec![spot(at, front, true), spot(at, back, true)];
     for side in load.side_places().iter().take(n - 2) {
@@ -218,8 +218,8 @@ pub(super) async fn word_that(
 /// it down. Each carrier holds one grip by the carry's rule (the front the grip at the load's front end, the back the
 /// one at its back, the sides the grips between in join order, from the back), each grip held once, both hands within
 /// the load's length; the holds stay the same through the walk and its turn, and when a side carrier leaves only its
-/// own hold goes. The set-down lets go of the same holds. Then two lift the beam again and the world restarts mid-carry:
-/// after the restart the log still holds them, and they are let go with the set-down the restart makes.
+/// own hold goes. The set-down lets go of the same holds. Then two lift the beam again and the world restarts mid-carry
+/// (#5581): after the restart the crew still holds it at its places, walks it on and sets it down, the same holds.
 #[tokio::test(flavor = "multi_thread")]
 async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_restart() {
     let d = scratch("cgrips");
@@ -367,7 +367,7 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         }
     }
 
-    // A restart mid-carry: two lift the yard's third beam and walk; the world stops and starts again.
+    // A restart mid-carry: two lift the yard's third beam and walk; the world stops and starts again (#5581).
     let beam = im.nodes["yard-beam-3"];
     let at = Vec3::new(beam_at().x - testworld::BEAM_PITCH * 1000, 0, beam_at().z);
     let l = Load::of(&construction("rack_beam.json")).unwrap();
@@ -392,39 +392,141 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         Some(lifted.clone()),
         "the log holds the holds as the world stopped"
     );
+    let broken = broke(&dir).len();
+    let (t0, last) = super::hoist::samples(&dir, carry)
+        .last()
+        .copied()
+        .expect("the carry's last sample");
+    let gone = last.position.x - at.x;
+    assert!(
+        gone > M && gone < 7 * M,
+        "stopped part way on its walk: {gone} µm of 8 m"
+    );
+    let was = stood(&dir);
     let socket2 = d.join("s2");
     let served = serve_again(&dir, &socket2);
     served.line("listening ", 180);
-    let down = word_that(&dir, carry, "after the restart", |h| {
-        h.phase == grips::RELEASED
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    said(&served);
+    // The crew still holds the beam at its places: nothing let go, nothing broke off, no body moved, and the node
+    // goes on from where it was.
+    assert!(
+        !words(&dir, carry)
+            .iter()
+            .any(|h| h.phase == grips::RELEASED && h.since > lifted.since),
+        "nothing let go at the restart: {:?}",
+        broke(&dir)
+    );
+    assert_eq!(
+        broke(&dir).len(),
+        broken,
+        "no carry broke off: {:?}",
+        broke(&dir)
+    );
+    assert_eq!(field(&dir, carry), Some(lifted.clone()), "the same holds");
+    let now = stood(&dir);
+    for b in &bodies[..2] {
+        let (p, q) = (was[b], now[b]);
+        let off = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+        assert!(off <= 1_000, "{b:?} stands where it stood: {off} µm");
+    }
+    let after: Vec<_> = super::hoist::samples(&dir, carry)
+        .into_iter()
+        .filter(|(t, _)| *t > t0)
+        .collect();
+    let first = after
+        .first()
+        .expect("the carry steps on after the restart")
+        .1;
+    let off = (i128::from(first.position.x - last.position.x).pow(2)
+        + i128::from(first.position.y - last.position.y).pow(2)
+        + i128::from(first.position.z - last.position.z).pow(2))
+    .isqrt();
+    println!(
+        "after the restart: {} samples, the first {off} µm from the last before",
+        after.len()
+    );
+    assert!(
+        off <= 10_000,
+        "the node goes on from where it was: {off} µm"
+    );
+    // Its next steps are the crew's: the front walks it 4 m on, and it is set down. New connections send past every
+    // sequence their Souls sent before (#5496: an old sequence gets its old answer).
+    let (url, tokens) = gateway(&socket2, &ids).await;
+    let mut crew = Vec::new();
+    for k in 0..2 {
+        let mut s = Soul::connect(&url, ids[k], lineage, &tokens[k]).await;
+        s.sequence = 1 << 40;
+        s.crew = Some(carry);
+        crew.push(s);
+    }
+    let from = stood(&dir)[&bodies[0]];
+    crew[0]
+        .act(
+            "eden:walk",
+            ground,
+            point(Vec3::new(from.x + 4 * M, 0, from.z)),
+        )
+        .await
+        .expect("the front walks the crew on after the restart");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let on = super::hoist::samples(&dir, carry).last().unwrap().1;
+    println!(
+        "walked on: the node {} mm east of where the restart found it",
+        (on.position.x - last.position.x) / 1000
+    );
+    assert!(on.position.x - last.position.x >= 3 * M, "carried on east");
+    assert_eq!(
+        broke(&dir).len(),
+        broken,
+        "still carried: {:?}",
+        broke(&dir)
+    );
+    crew[0]
+        .act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("set down after the restart");
+    let down = word_that(&dir, carry, "set down after the restart", |h| {
+        h.phase == grips::RELEASED && h.since > lifted.since
     })
     .await;
-    println!(
-        "after the restart: {:?} let go at {} µs",
-        by_body(&down),
-        down.since
-    );
+    assert_eq!(down.holds, lifted.holds, "the same holds let go");
     assert_eq!(
-        down.holds, lifted.holds,
-        "the same holds let go at the restart"
+        broke(&dir).len(),
+        broken,
+        "set down by the crew, not broken off"
     );
-    assert!(down.since > lifted.since);
-    assert_eq!(
-        broke(&dir).last().map(String::as_str),
-        Some("souls:world-restarted")
-    );
-    assert_eq!(field(&dir, carry), Some(down));
+    // #5496: the crew formed before the restart takes the beam again, at fresh sequences: written, not only answered.
+    crew[0]
+        .act("part:take", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("the crew takes the beam after the restart");
+    let taken = word_that(&dir, carry, "taken after the restart", |h| {
+        h.phase == grips::CARRY && h.since > down.since
+    })
+    .await;
+    assert_eq!(field(&dir, carry), Some(taken), "the take is written");
+    crew[0]
+        .act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("set down again");
     drop(served);
 }
 
 /// `worldd serve` again on the world in `dir`, on `socket`.
 pub(super) fn serve_again(dir: &Path, socket: &Path) -> Served {
+    serve_with(dir, socket, &[])
+}
+
+/// [`serve_again`] with `more` arguments.
+pub(super) fn serve_with(dir: &Path, socket: &Path, more: &[&str]) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
         .arg("--socket")
         .arg(socket)
         .args(["--machine", "test-machine"])
+        .args(more)
         .env_remove("WORLDD_STORE")
         .env_remove("DIRECTORY_STORE_URL")
         .env_remove("SOULS_BACKUP_URL")
@@ -654,7 +756,7 @@ async fn grips_a_frame_set_down_by_carriers_apart_is_lifted_again_from_its_appro
         .act("carry:set-down", carry, BTreeMap::new())
         .await
         .expect("set down");
-    word_that(&dir, carry, "set down", |h| h.phase == grips::RELEASED).await;
+    let released = word_that(&dir, carry, "set down", |h| h.phase == grips::RELEASED).await;
     said(&served);
     let laid = moves_of(&dir, frame).last().cloned().expect("set down");
     let to = approach(&laid);
@@ -680,7 +782,42 @@ async fn grips_a_frame_set_down_by_carriers_apart_is_lifted_again_from_its_appro
     said(&served);
     println!("lifted again by the same crew: {lift:?}");
     assert_eq!(lift.map(|_| ()), Ok(()), "admitted from its approach");
+    // #5581: a set-down cut off by a restart is never taken up again as a carry, though the node is still where its
+    // carriers have the frame: it goes down, by name, and its holds are let go.
+    use super::hoist::{samples, wait_word};
+    let up = wait_word(&dir, carry, "souls:lifted", released.since, 20);
+    let top = samples(&dir, carry).last().expect("lifted").1.position.y;
+    souls[0]
+        .send("carry:set-down", carry, BTreeMap::new())
+        .await;
+    wait_word(&dir, carry, "souls:set-down", up.at, 20);
     drop(served);
+    let (stopped, part) = samples(&dir, carry).last().copied().expect("a sample");
+    assert!(
+        !super::hoist::words_after(&dir, carry, "souls:released", up.at),
+        "stopped on its way down"
+    );
+    let drop_by = top - part.position.y;
+    println!("stopped {drop_by} µm into its set-down");
+    assert!(
+        (0..=150_000).contains(&drop_by),
+        "its node still where its carriers have the frame: {drop_by} µm"
+    );
+    let again = serve_again(&dir, &d.join("s2"));
+    again.line("listening ", 180);
+    wait_word(&dir, carry, "souls:released", stopped + 1, 30);
+    said(&again);
+    assert_eq!(
+        broke(&dir).last().map(String::as_str),
+        Some("souls:world-restarted"),
+        "set down by the restart"
+    );
+    assert_eq!(
+        field(&dir, carry).map(|h| h.phase),
+        Some(grips::RELEASED.to_owned()),
+        "let go"
+    );
+    drop(again);
 }
 
 /// #5067 (no exemption at the put), with #5373's bound while loaded: a crew of two takes a rack beam; its back asks

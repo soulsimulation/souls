@@ -5607,8 +5607,8 @@ impl Clock {
                 b.orders
                     .opened()
                     .filter(|o| {
-                        // A carry does not outlast a restart either (its load is set down at the first tick), so
-                        // an order keeping a place at a crew's front goes the same way.
+                        // A crew's walk does not outlast a restart either, though its carry may (#5581), so an
+                        // order keeping a place at its front goes the same way; its next walk gives new ones.
                         matches!(
                             o.what,
                             sim::orders::What::Follow {
