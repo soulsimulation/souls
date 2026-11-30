@@ -83,6 +83,30 @@ fn world(boxes: &[[i64; 4]], floor: Option<[i64; 4]>, pond: Option<[i64; 4]>) ->
     import_eden::load(&text).expect("the world loads")
 }
 
+/// [`world`] with a block from `s` mm past the line x = 16 m (z 2 m to 8 m) and a box 1 m by 1 m at `at` (mm) turned by
+/// `yaw` thousandths of a degree.
+fn with_turned(s: i64, at: [i64; 2], yaw: i64) -> Import {
+    let b = block(SQUARE, 2_000, 6_000, s);
+    let (hx, hz) = ((b[2] - b[0]) / 2, (b[3] - b[1]) / 2);
+    let park = "[[-32000, -32000], [31999, -32000], [31999, 31999], [-32000, 31999]]";
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+        "kinds": [{{"ref": "t@1", "hash": "aa", "name": "core:t", "form": "point"}}],
+        "things": [{{"id": "e_0", "def": "t@1", "ref": "t@1", "parent": null, "pose": [0, 0, 0, 0],
+          "world": [0, 0, 0, 0], "scale_ppm": 1000000, "solids": [[{}, {}, {hx}, {hz}, 0, 0, 2000],
+          [{}, {}, 500, 500, {yaw}, 0, 2000]]}}], "doors": [],
+        "places": [{{"id": "park", "of": "area", "kind": "park", "name": "park", "polygon": {park}}}],
+        "bake": {{}}, "byRef": {{"t@1": 1}},
+        "ground": {{"tileM": 2, "tiles": [{{"tx": 0, "tz": 0, "heights": "{}", "classes": "AAAAAA=="}}]}}}}"#,
+        b[0] + hx,
+        b[1] + hz,
+        at[0],
+        at[1],
+        "A".repeat(48)
+    );
+    import_eden::load(&text).expect("the turned box loads")
+}
+
 /// The open ground of `im`: its map, the surface the mover walks, and its node.
 fn ground(im: &Import) -> (Map, Surface, Id) {
     let g = im.nodes["ground"];
@@ -554,7 +578,69 @@ fn ground_before_a_line_is_near_only_within_the_grids_rounding() {
         let near = map.spot_near(g, p, AT_EDGE).map(|s| s.at);
         println!("ground ends {k} mm before the line: near {near:?}");
         assert_eq!(near, (k <= 2).then_some([SQUARE - k, 0, 5_000]));
+        // Whatever reach is asked for: past 2 mm, the ground before the line is never the answer.
+        for tol in [2, AT_EDGE, 1_200, 6_000, 20_000] {
+            let s = map.spot_near(g, p, tol);
+            let before = s.is_some_and(|s| map.patch_of(s.piece).square == Some((0, 0)));
+            assert_eq!(before, k <= 2, "{k} mm off, a reach of {tol} mm: {s:?}");
+        }
     }
+}
+
+/// Every point the mover holds that rounds onto a line is found within the millimetre the map's rounding can take it
+/// off its ground, however the ground before the line slants to it: a block past the line, and boxes turned by many
+/// angles whose sides cut the ground before it slantwise up to the line. Each place an edge of that ground meets the
+/// line is tried every 100 µm for 1.5 mm each way.
+#[test]
+fn a_held_point_by_a_slanted_edge_on_a_line_is_found_within_a_millimetre() {
+    let make = |s: i64| world(&[block(SQUARE, 2_000, 6_000, s)], None, None);
+    let (flush, _) = flush(make, [SQUARE, 5_000], (0, 0), (1, 0));
+    let (mut corners, mut held, mut off_spot, mut most) = (0, 0, 0, 0);
+    for turn in (1..90).step_by(4) {
+        for dx in [0, 137, 411] {
+            let im = with_turned(flush, [15_300 - dx, 5_000], turn * 1_000);
+            let (map, surface, g) = ground(&im);
+            let open = OpenGround::of(&im.tree, g, HUMAN_RADIUS).expect("the ground");
+            let on_line: std::collections::BTreeSet<i64> = open
+                .cut_square(0, 0)
+                .pieces
+                .iter()
+                .flat_map(|p| p.outline.iter().flatten())
+                .filter(|v| i64::from(v[0]) == SQUARE && (2_500..7_500).contains(&v[2]))
+                .map(|v| i64::from(v[2]))
+                .collect();
+            for z in on_line {
+                corners += 1;
+                for i in -15..=0 {
+                    for j in -15..=15 {
+                        let q = [LINE + i * 100, z * 1_000 + j * 100];
+                        if q[0] < LINE - 500 || !surface.holds(q) {
+                            continue;
+                        }
+                        held += 1;
+                        let at = Vec3::new(q[0], 0, q[1]);
+                        let near = map
+                            .spot_near(g, at, AT_EDGE)
+                            .unwrap_or_else(|| panic!("turned {turn}°: {q:?} µm is not found"));
+                        off_spot += usize::from(map.spot(g, at).is_none());
+                        let p = q.map(|v| (v + 500) / 1_000);
+                        let d2 = (near.at[0] - p[0]).pow(2) + (near.at[2] - p[1]).pow(2);
+                        most = most.max(d2);
+                        assert_eq!(map.off_piece(near.piece, [near.at[0], near.at[2]]), 0);
+                        for tol in [2, 1_200, 20_000] {
+                            assert_eq!(map.spot_near(g, at, tol), Some(near), "{q:?}, {tol} mm");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "{corners} corners on the line, {held} held points that round onto it; {off_spot} on no piece once rounded; \
+         the furthest found {most} mm² off"
+    );
+    assert!(off_spot > 0, "some need the tolerance");
+    assert!(most <= 1, "{most} mm²");
 }
 
 /// A wall a metre thick that a line runs through, its middle past the line: a point on the line inside it lies nearer
@@ -810,7 +896,7 @@ fn the_mover_stops_a_body_moved_outward_on_the_line() {
 }
 
 /// Not a check of the fix (it passes without it), and not a check that a crowd arrives: one walker of the first round
-/// does not, blocked by walkers that have stopped, with or without the fix. That is a task of its own; it is printed.
+/// does not, blocked by walkers that have stopped, with or without the fix: #5605, which the output names too.
 /// What it checks is only that after 40 walkers crowd a point 0.3 m from the edge, every one of them, that one too, can
 /// walk away. It runs the bare runner, without the ladder a world frees a stalled walker by.
 #[test]
@@ -859,7 +945,7 @@ fn walkers_crowded_by_the_edge_can_walk_away_whether_or_not_each_arrived() {
                 (how.as_deref() != Some("Done")).then_some((n, how))
             })
             .collect();
-        println!("round {round} (0: to the edge; 1: away): did not arrive {stuck:?}");
+        println!("round {round} (0: to the edge; 1: away): did not arrive (#5605): {stuck:?}");
         if round == 1 {
             assert!(stuck.is_empty(), "every walker leaves: {stuck:?}");
         }

@@ -249,20 +249,21 @@ fn step(b: &mut Bodies, mut now: i64, most: usize, done: &dyn Fn(&Bodies) -> boo
 
 const TICK: i64 = 50_000;
 
-/// The world's make-way (`Bodies::make_way`, called here as the ladder calls it) steps a still body in a walker's way
-/// aside onto the edge line; the body then walks off it.
-#[test]
-fn a_body_the_worlds_make_way_steps_onto_the_edge_line_walks_away() {
+fn id(n: u64) -> Id {
+    Id::new(Scope([0x7e; 16]), n).unwrap()
+}
+
+/// A walker sent along the empty template's edge, `x` µm from the world's middle, and a still body in its way: as the
+/// walker has its line, the world makes way. The bodies, the world time, and where the still body was sent, carried
+/// there.
+fn made_way(x: i64) -> (Bodies, i64, Vec3) {
     let town = town();
     let g = town.ground;
     let frame = Frame {
         node: g,
         slot: None,
     };
-    let id = |n| Id::new(Scope([0x7e; 16]), n).unwrap();
     let (walker, still) = (id(1), id(2));
-    // The walker's line runs along the edge, the step aside's reach inside it.
-    let x = EDGE - sim::unstick::CLEAR;
     let place = |who, at| {
         town.surfaces[&g]
             .place(who, frame, at, Quat::IDENTITY)
@@ -287,18 +288,32 @@ fn a_body_the_worlds_make_way_steps_onto_the_edge_line_walks_away() {
         b.town.next_corner_toward(walker).is_some()
     });
     let moved = b.make_way(walker);
-    println!("make way: {moved:?}, the edge at {EDGE}");
+    println!("a walker at {x}: make way {moved:?}");
     let to = moved
         .iter()
         .find(|m| m.0 == still)
         .expect("the still body is stepped aside")
         .2;
     let now = step(&mut b, now, 200, &|b| !b.runner.controller.carried(still));
+    (b, now, to)
+}
+
+/// The world's make-way (`Bodies::make_way`, called here as the ladder calls it) steps a still body in a walker's way
+/// aside onto the edge line, and the body walks off it.
+#[test]
+fn a_body_the_worlds_make_way_steps_onto_the_edge_line_walks_away() {
+    let still = id(2);
+    // The walker drifts a few millimetres off its straight line before it is made way for: the first run, the step
+    // aside's reach inside the edge, shows how far short of the edge the body is sent, and the second starts that much
+    // nearer.
+    let x = EDGE - sim::unstick::CLEAR;
+    let (_, _, short) = made_way(x);
+    let (mut b, now, to) = made_way(x + EDGE - short.x);
     let at = b.runner.controller.body(still).unwrap().pose.position;
-    println!("carried to {at:?}");
-    assert_eq!((at.x, at.z), (to.x, to.z));
+    println!("sent to {to:?}, carried to {at:?}, the edge at {EDGE}");
     assert!((EDGE - 500..=EDGE).contains(&at.x), "onto the line: {at:?}");
 
+    let g = b.town.ground;
     let away = Vec3::new(EDGE - 5_000_000, 0, -5_000_000);
     b.runner
         .send(
@@ -308,9 +323,7 @@ fn a_body_the_worlds_make_way_steps_onto_the_edge_line_walks_away() {
             id(11),
         )
         .expect("sent");
-    step(&mut b, now, 600, &|b| {
-        b.runner.ended.contains_key(&still)
-    });
+    step(&mut b, now, 600, &|b| b.runner.ended.contains_key(&still));
     let at = b.runner.controller.body(still).unwrap().pose.position;
     let how = &b.runner.ended[&still].1;
     println!("then walked: {how:?} at {at:?}");

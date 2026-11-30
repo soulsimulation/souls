@@ -113,7 +113,12 @@ pub fn may_stand(ground: Ground, has: Mask) -> bool {
 /// How far two edges may lie apart and still be one shore, mm (the grid's rounding).
 const SHORE_OFF: i64 = 2;
 /// How far a point on a line between squares may lie off the ground before the line and still be found there by
-/// [`Map::spot_near`], mm: the grid's rounding of the point and of the ground's edge (#5594).
+/// [`Map::spot_near`], mm, whatever reach its caller asks for (#5594). It is only the rounding between the mover and
+/// the map, which hold the same pieces, with the same whole-millimetre corners, so a piece's edge adds no error of its
+/// own. A body the mover holds on a piece is at most half a millimetre from its rounded point on each axis (0.71 mm in
+/// all). [`gap_in`] then takes the nearest point of the edge down to whole millimetres, less than one on each axis
+/// (1.42 mm in all). Together less than 2.13 mm, between two points of whole millimetres, so 2 mm at most (the next
+/// distance they can be apart is 2.23 mm). For the points such a body rounds to, it is in fact at most 1 mm.
 const LINE_OFF: i64 = 2;
 /// The shortest stretch of edge two pieces share that is a portal or a shore, mm.
 const SHORE_MIN: i64 = 10;
