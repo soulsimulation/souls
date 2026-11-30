@@ -17,6 +17,8 @@ const BLOCKERS: (i64, i64) = (60_000_000, -28_000_000);
 /// Beyond a carrier's place, how much of its way out is left before what blocks it, µm. A crew 1.77 m wide needs about
 /// 67 mm, so this is too little, and that is under [`CAP`], so the cap alone is not what stops it.
 const ROOM: i64 = 40_000;
+/// The same with a thing on one side only, µm.
+const ROOM_ONE: i64 = 10_000;
 /// The farthest a carrier would be stepped (#5612's cap for a put), µm.
 const CAP: i64 = 100_000;
 /// The real `carry grip` takes tried, set before any run.
@@ -497,8 +499,9 @@ fn stated(
     c: &mut StandCrew,
     k: &mut Checks,
     sent: i64,
+    west: bool,
     to: impl Fn(i64) -> (i64, i64),
-) -> Result<(), String> {
+) -> Result<i64, String> {
     to_yard(c)?;
     let mid = where_is(&c.w, c.fa).2;
     let ends = |d: i64| [v3(mid.x + d, 0, mid.z), v3(mid.x - d, 0, mid.z)];
@@ -510,9 +513,12 @@ fn stated(
         "stated span, not a client's own grip: sent to {sent} µm each side, {span} µm apart by the readings"
     );
     let (x, z) = to(span);
-    // Square to the frame first, then along its line's other side: the way in is from the north.
-    carry(c, x, z + 3 * M, span, "beside where it goes")?;
-    carry(c, x, z, span, "where it goes")
+    // The way in: from the west along the frame's line, so the load never crosses an assembly's own frames or legs,
+    // or else from the north, square to the frame, between things on both its sides.
+    let (bx, bz) = if west { (x - 3 * M, z) } else { (x, z + 3 * M) };
+    carry(c, bx, bz, span, "beside where it goes")?;
+    carry(c, x, z, span, "where it goes")?;
+    Ok(span)
 }
 
 /// Which carriers are inside the ground a restart cuts round the part where it rests, and which are in its own boxes,
@@ -824,6 +830,26 @@ fn down(
         for (_, body, f) in &moved {
             let (was, to) = (point(f.get(&4)), point(f.get(&5)));
             let n = usize::from(*body == bb);
+            let (copy, _) = served_copy(&w2);
+            let t = copy.tree();
+            let part = t.node(t.handle(fa).unwrap()).unwrap().place().unwrap();
+            let on = Frame {
+                node: g,
+                slot: None,
+            };
+            let cut = cut_at(
+                t,
+                g,
+                fa,
+                on,
+                part.position,
+                part.orientation,
+                HUMAN_RADIUS,
+                was,
+            );
+            say!(
+                "from the {start}: carrier {n}'s `from`, as the world wrote it, is inside the cut by the engine's check: {cut:?}"
+            );
             say!(
                 "from the {start}: souls:restarted on carrier {n} {:?}: {} µm, from {} to {} µm from the middle; the reading before the stop was {} µm from its `from`",
                 f.get(&2),
@@ -932,7 +958,7 @@ fn record_only(r: Result_) {
 fn open(tag: &str, sent: i64, sender: usize) {
     let (mut c, boxes) = yard(tag, Side::Open);
     let mut k = Checks::default();
-    if let Err(e) = stated(&mut c, &mut k, sent, |_| OPEN) {
+    if let Err(e) = stated(&mut c, &mut k, sent, false, |_| OPEN) {
         panic!("DOES NOT COUNT: setup: {e}");
     }
     must_pass(down(
@@ -952,7 +978,7 @@ fn open(tag: &str, sent: i64, sender: usize) {
 fn set_down_clear_a_reading_agrees_with_what_the_world_says() {
     let (mut c, _) = yard("s5618k", Side::Open);
     let mut k = Checks::default();
-    if let Err(e) = stated(&mut c, &mut k, 885_000, |_| OPEN) {
+    if let Err(e) = stated(&mut c, &mut k, 885_000, false, |_| OPEN) {
         panic!("DOES NOT COUNT: setup: {e}");
     }
     let at = rest(&c.w, &[c.fb, c.bb]).expect("at rest");
@@ -1119,6 +1145,9 @@ fn set_down_clear_a_real_carry_grip_span() {
 fn blocked(tag: &str, side: Side, end: End) {
     let (mut c, boxes) = yard(tag, side);
     let mut k = Checks::default();
+    // A thing on one side only: less room, as a take may end wider than it was sent.
+    let one = matches!(side, Side::Wall | Side::Beam | Side::Rail);
+    let room = if one { ROOM_ONE } else { ROOM };
     let face = match side {
         Side::Body => OPEN.0,
         _ => boxes
@@ -1131,10 +1160,10 @@ fn blocked(tag: &str, side: Side, end: End) {
     let to = move |span: i64| match side {
         Side::Body => OPEN,
         // A wall is cut round; a body goes as near as its own radius to a beam or a rail, which no walk map holds.
-        Side::Beam | Side::Rail => (face - HUMAN_RADIUS * 1000 - ROOM - span / 2, BLOCKERS.1),
-        _ => (face - 341_000 - ROOM - span / 2, BLOCKERS.1),
+        Side::Beam | Side::Rail => (face - HUMAN_RADIUS * 1000 - room - span / 2, BLOCKERS.1),
+        _ => (face - 341_000 - room - span / 2, BLOCKERS.1),
     };
-    if let Err(e) = stated(&mut c, &mut k, 885_000, to) {
+    if let Err(e) = stated(&mut c, &mut k, 885_000, one, to) {
         panic!("DOES NOT COUNT: setup: {e}");
     }
     let mut third_at = None;
@@ -1313,7 +1342,7 @@ fn post_blocks(w: &Seeded, sequences: &[u64], part: Id, both: &[Id; 2]) -> Resul
 fn set_down_clear_a_part_still_held_at_a_restart() {
     let (mut c, _) = yard("s5618h", Side::Open);
     let mut k = Checks::default();
-    if let Err(e) = stated(&mut c, &mut k, 922_000, |_| OPEN) {
+    if let Err(e) = stated(&mut c, &mut k, 885_000, false, |_| OPEN) {
         panic!("DOES NOT COUNT: setup: {e}");
     }
     let both = [c.fb, c.bb];
@@ -1354,6 +1383,32 @@ fn set_down_clear_a_part_still_held_at_a_restart() {
     }
     assert_eq!(where_is(&w1, fa).0, Some(g), "the world set the frame down");
     let at = rest(&w1, &both).expect("at rest after the first start");
+    let cut: Vec<bool> = {
+        let (copy, _) = served_copy(&w1);
+        let t = copy.tree();
+        let part = t.node(t.handle(fa).unwrap()).unwrap().place().unwrap();
+        let on = Frame {
+            node: g,
+            slot: None,
+        };
+        before
+            .iter()
+            .map(|b| {
+                cut_at(
+                    t,
+                    g,
+                    fa,
+                    on,
+                    part.position,
+                    part.orientation,
+                    HUMAN_RADIUS,
+                    *b,
+                )
+                .unwrap()
+            })
+            .collect()
+    };
+    say!("each carrier inside the cut round where the first start set the part down: {cut:?}");
     for n in 0..2 {
         say!(
             "after the first start: carrier {n} is {} µm from where it stood",
@@ -1381,6 +1436,10 @@ fn set_down_clear_a_part_still_held_at_a_restart() {
     say!(
         "RESULT: carriers moved by the first start {first}, by the second {second}; the post blocks in the running world after the first: {blocks:?}; when it does not, the first start's result is no proof"
     );
+    assert!(
+        cut.contains(&true),
+        "DOES NOT COUNT: no carrier stood inside the cut: {cut:?}"
+    );
     assert_eq!(
         first, 0,
         "the first start moved a carrier: its ground was cut round a held part, or for another reason"
@@ -1398,7 +1457,7 @@ fn set_down_clear_a_part_still_held_at_a_restart() {
 fn set_down_clear_a_span_past_the_cap_is_a_listed_limit() {
     let (mut c, boxes) = yard("s5618u", Side::Far);
     let mut k = Checks::default();
-    if let Err(e) = stated(&mut c, &mut k, 840_000, |_| OPEN) {
+    if let Err(e) = stated(&mut c, &mut k, 840_000, false, |_| OPEN) {
         panic!("DOES NOT COUNT: setup: {e}");
     }
     let every: Vec<i64> = (0..=10).map(|d| d * 10).collect();
