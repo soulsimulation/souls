@@ -143,8 +143,8 @@ export class FollowPlanner {
   private lens = 45;
 
   /** `seed`: any number; the same seed breaks ties the same way (the owner's note on in front or behind: seeded, so a
-   *  scene filmed twice is filmed alike). */
-  constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null, seed = 0) { this.space = space; this.probe = probe; this.interior = interior; this.seed = seed | 0; }
+   *  scene filmed twice is filmed alike). The interior is handed the probe: the drawn scene's word on a vantage (C16). */
+  constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null, seed = 0) { this.space = space; this.probe = probe; this.interior = interior; this.seed = seed | 0; if (interior && probe) interior.plans.look = probe; }
 
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
@@ -229,20 +229,26 @@ export class FollowPlanner {
     const I = this.interior;
     if (!I) return null;
     if (s.jumped) { I.reset(); this.room = null; }
-    const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t));
+    const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t), this.rig.cuts.urgent(t));
     if (!want && !this.room) return null;
     // C12: going in or out waits for the limiter while the camera still sees the Soul from where it is (through the
-    // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says
-    const e = this.rig.eye, wait = !this.rig.cuts.available(t) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1;
+    // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says.
+    // (C16: nor through another storey's floor, which the map does not hold.)
+    // C16: a settled Soul's close view keeps only the limiter's spacing; a small room's view taken as the Soul went in is
+    // cut to at once, like going in (from the room before, door leaves the map does not hold hid a Soul in a kitchen for 16 s)
+    const e = this.rig.eye, small = I.atOnce;
+    const wait = !small && !(I.spacedOnly ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1 && !I.plans.floorBetween(e, s.centre[0], s.centre[1] + 1.5, s.centre[2]) && (!want || want === this.room || this.real(s, e));
     if (want && want !== this.room && wait) { if (!this.room) return null; }
     else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
       this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0;
       this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true; I.took(t);
-    } else if (!want && !wait && t >= this.decideAt && this.space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]) === 0 && !this.entering(s, true)) {
+    } else if (!want && !wait && t >= this.decideAt && (I.handed || this.space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]) === 0 && !this.entering(s, true))) {
       // (C15: only once the Soul is out of every room, and not on its way into the next: a doorway between two rooms
       // is in neither. The nearer framings of this task fit inside a living room and stand in a doorway, and an
       // ordinary shot taken there lost the Soul in the next room; rooms are the vantages' own, C16.)
+      // (The one room left with the Soul in it: a hall whose vantage has lost it and which C16 hands to the ordinary
+      // shots; without that the camera stood at the lost vantage for as long as the Soul was in the hall.)
       this.decideAt = t + TUNING.decide;
       const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye));
       if (best) { this.room = null; I.left(); this.take(t, best.shot, 'exit'); return null; }
@@ -250,10 +256,10 @@ export class FollowPlanner {
     const shot = this.room!, cut = this.pendingCut; this.pendingCut = false;
     const lead = s.centre, feet: Vec3 = [lead[0], lead[1], lead[2]], head: Vec3 = [lead[0], lead[1] + 0.93 * Math.min(s.height, 1.75), lead[2]];
     // the lens follows the Soul's distance, slowly (never on the frame of a cut: the vantage's own lens is set there)
-    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), goal = lensFor(far);
+    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), goal = lensFor(far, I.fill, I.wide);
     if (cut) this.lens = shot.fov; else this.lens += Math.max(-INTERIOR.zoom * dt, Math.min(INTERIOR.zoom * dt, goal - this.lens));
     const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: this.lens }, head, feet);
-    return { eye, look, fov: this.lens, cut, shot: 'room', reason: this.reason, high: false };
+    return { eye, look, fov: this.lens, cut, shot: I.kind && I.kind !== 'corner' && I.kind !== 'door' ? `room-${I.kind}` : 'room', reason: this.reason, high: false };
   }
 
   private scored(t: number, s: Subject, view: View, from: Vec3, opening = false): { shot: Shot; v: Verdict }[] {
@@ -290,11 +296,12 @@ export class FollowPlanner {
     this.count(reason);
   }
 
-  /** Whether the forecast has the subject in a room within a second and a half (with rooms to go into: C11); `soon`:
-   *  within three seconds. */
+  /** Whether the forecast has the subject in a room within two and a half seconds (with rooms to go into: C11; C16:
+   *  a second and a half let a cut fall 1.6 s before the one inside a tower, whose stair delays that one); `soon`:
+   *  within three seconds (C15: no decision of the planner's own, and a calm rig, that near a room). */
   private entering(s: Subject, soon = false): boolean {
     if (!this.interior) return false;
-    for (const i of soon ? [2, 4, 6, 8, 10, 12] : [2, 4, 6]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) !== 0) return true;
+    for (const i of soon ? [2, 4, 6, 8, 10, 12] : [2, 4, 6, 8, 10]) if (this.space.roomAt(s.path[i * 3], s.path[i * 3 + 1] + 1, s.path[i * 3 + 2]) !== 0) return true;
     return false;
   }
 
