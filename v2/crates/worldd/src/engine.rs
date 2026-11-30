@@ -1885,21 +1885,6 @@ impl Engine {
                         bears: &bears,
                         walk: &walk,
                     };
-                    // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
-                    // when one is tried: how another body is, and the fixed geometry with every part seated on it.
-                    let seated = std::cell::OnceCell::new();
-                    let around = crate::assembly::Around {
-                        body: &|b| {
-                            let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
-                            Some((lies, bodies.build(b)?))
-                        },
-                        clear: &|t, a, b| {
-                            seated
-                                .get_or_init(|| fixed_seated(t, loads, ground).ok())
-                                .as_ref()
-                                .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b))
-                        },
-                    };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
                     // the front half the span ahead, the back half behind, each side where it stood at the take.
                     let places: Vec<(Id, Vec3)> = members
@@ -1931,7 +1916,6 @@ impl Engine {
                         &places,
                         &walkable,
                         Some(&feed),
-                        &around,
                     )?;
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
