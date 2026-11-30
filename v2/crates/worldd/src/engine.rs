@@ -25,11 +25,11 @@
 //!   ([`Engine::out`]), so the intent's receipt names them. An act is answered at once: a receipt, or its refusal by
 //!   name (a take or a seating once its commit is written, below; a lift that names where its front goes once its way
 //!   comes back, [`WayAsk`]). A carry in progress is sampled each tick between
-//!   its carriers ([`Engine::tick`]). A carry that breaks off (a carrier's leave, carriers drifted apart, a restart)
-//!   sets its load down where it is and says why (0.135 C3).
+//!   its carriers ([`Engine::tick`]). A carry that breaks off (a carrier's leave, carriers drifted apart) sets its
+//!   load down where it is and says why (0.135 C3).
 //! - **A restart keeps its activities** (E26, #3329): once the bodies are back, [`Engine::restore`] reads them from
-//!   their nodes and membership links, so a member speaks in one and leaves it as before. Open offers and carries in
-//!   progress are not restored.
+//!   their nodes and membership links, so a member speaks in one and leaves it as before. Open offers are not
+//!   restored. A carry its crew still holds is taken up again at the first tick, any other is set down (#5581, `kept`).
 //! - **A member whose Soul's client is away two minutes leaves** (#5378, [`Engine::gone`], told by `crate::away`):
 //!   as its own leave would, a membership change only; a part that would fall stays held, the world naming who is
 //!   missing. An activity whose last member goes ends.
