@@ -604,6 +604,130 @@ fn loop_0_differences() {
     }
 }
 
+/// The first landed world (job 9's case (a) at K2), after its set-down: where Souls 0 to 5 were, and its beam's middle
+/// and turn (µm, millidegrees). The points of every try are from these places.
+const LANDED: [(i64, i64); 6] = [
+    (57_080_240, -22_061_752),
+    (57_016_094, -25_432_244),
+    (58_959_500, -25_448_000),
+    (57_040_500, -25_448_000),
+    (58_959_500, -22_552_000),
+    (57_040_500, -22_552_000),
+];
+const LANDED_BEAM: ((i64, i64), i64) = ((57_048_167, -23_746_998), 1_107);
+/// How far the beam may be turned from the first's, millidegrees: each carrier one tick's walk from its place, the
+/// opposite ways, over the 3.371 m between them.
+const TURN_OFF: i64 = 2_400;
+
+/// What makes a landing another case than the first landed world's, by limits set before any run: a carrier or the
+/// beam's middle more than [`TICK_OFF`] from where it was, a holder more than [`HOLDER_OFF`], a turn more than
+/// [`TURN_OFF`] from its, a beam within 280 mm of anyone but Soul 5 alone (`under`), a follower that doesn't overlap
+/// Soul 3, or a refusal that named another carrier than the follower.
+fn other_landing(
+    at: &[Vec3],
+    (middle, turn): (Vec3, i64),
+    under: &[usize],
+    follower_named: bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (k, (x, z)) in LANDED.into_iter().enumerate() {
+        let (off, most) = (
+            plan(at[k], v3(x, 0, z)),
+            if k < 2 { TICK_OFF } else { HOLDER_OFF },
+        );
+        if off > most {
+            out.push(format!("Soul {k} is {off} µm from its place"));
+        }
+    }
+    let ((x, z), was) = LANDED_BEAM;
+    let off = plan(middle, v3(x, 0, z));
+    if off > TICK_OFF {
+        out.push(format!("the beam is {off} µm from its place"));
+    }
+    if (turn - was).abs() > TURN_OFF {
+        out.push(format!("the beam is turned {turn} millidegrees, not {was}"));
+    }
+    if under != [5] {
+        out.push(format!(
+            "the beam landed within 280 mm of Souls {under:?}, not 5 alone"
+        ));
+    }
+    let near = plan(at[1], at[3]);
+    if near >= TOUCH {
+        out.push(format!(
+            "the follower is {near} µm from Soul 3, so they don't overlap"
+        ));
+    }
+    if !follower_named {
+        out.push("a refusal did not name the follower".to_owned());
+    }
+    out
+}
+
+/// A turn about +y, millidegrees.
+fn turned(q: Quat) -> i64 {
+    let [w, _, y, _] = q.parts();
+    (2.0 * f64::from(y as i32).atan2(f64::from(w as i32)).to_degrees() * 1000.0).round() as i64
+}
+
+/// KNOWN ANSWERS for [`other_landing`] and [`turned`], no world: none for the first world's own landing (and its own
+/// turn is read as 1.107 degrees), and for each change alone, that one.
+#[test]
+fn loop_0_other_landing() {
+    let first = Quat::new(1_073_691_722, 0, 10_372_611, 0).expect("the first beam's turn");
+    assert_eq!(turned(first), LANDED_BEAM.1);
+    assert_eq!(turned(Quat::from_yaw_mdeg(-2_000).unwrap()), -2_000);
+    let at: Vec<Vec3> = LANDED.into_iter().map(|(x, z)| v3(x, 0, z)).collect();
+    let ((x, z), turn) = LANDED_BEAM;
+    let beam = (v3(x, 0, z), turn);
+    assert_eq!(other_landing(&at, beam, &[5], true), Vec::<String>::new());
+    for (k, most) in [
+        (0, 70_000),
+        (1, 70_000),
+        (2, 20_000),
+        (3, 20_000),
+        (4, 20_000),
+        (5, 20_000),
+    ] {
+        let mut moved = at.clone();
+        // Away from the Soul it overlaps or is overlapped by, which is another check.
+        moved[k].x += if k == 3 { most } else { -most };
+        assert!(
+            other_landing(&moved, beam, &[5], true).is_empty(),
+            "Soul {k} at its limit"
+        );
+        moved[k].x += if k == 3 { 1 } else { -1 };
+        let got = other_landing(&moved, beam, &[5], true);
+        assert!(
+            got.len() == 1 && got[0].starts_with(&format!("Soul {k} ")),
+            "{got:?}"
+        );
+    }
+    let far = other_landing(&at, (v3(x + 70_001, 0, z), turn), &[5], true);
+    assert!(
+        far.len() == 1 && far[0].contains("beam is 70001"),
+        "{far:?}"
+    );
+    let turned = other_landing(&at, (beam.0, turn + 2_401), &[5], true);
+    assert!(
+        turned.len() == 1 && turned[0].contains("turned 3508"),
+        "{turned:?}"
+    );
+    for under in [&[][..], &[3], &[3, 5]] {
+        let got = other_landing(&at, beam, under, true);
+        assert!(got.len() == 1 && got[0].contains("not 5 alone"), "{got:?}");
+    }
+    let mut apart = at.clone();
+    apart[1].z += 400_000;
+    let got = other_landing(&apart, beam, &[5], true);
+    assert!(
+        got.len() == 2 && got[1].contains("don't overlap"),
+        "{got:?}"
+    );
+    let named = other_landing(&at, beam, &[5], false);
+    assert_eq!(named, ["a refusal did not name the follower"]);
+}
+
 /// Two bodies whose middles are nearer than this overlap, µm.
 const TOUCH: i64 = 300_000;
 
@@ -1023,6 +1147,21 @@ struct Loop {
     watch: bool,
     /// Each Soul who holds a load and whose body Soul 1's, the follower's, overlapped at rest: who, its crew, when.
     overlaps: Vec<(usize, Id, String)>,
+    /// Whether both refusals named the follower.
+    named: bool,
+    /// Everyone whose middle the load landed within 280 mm of, nearest first, and how far (µm).
+    under: Vec<(usize, i64)>,
+}
+
+/// What came of a Soul's own ways ([`Loop::alone`]), with every try and what needs others.
+#[derive(Clone, Debug)]
+enum Alone {
+    Out(String),
+    /// Its walk didn't get it out and its leave was refused, because it holds a part up: neither stuck for that alone,
+    /// nor known to be free.
+    HoldsUp(String),
+    /// Every way tried failed: never "stuck for good".
+    NotOut(String),
 }
 
 impl Loop {
@@ -1068,6 +1207,8 @@ impl Loop {
             mark: 0,
             watch: false,
             overlaps: Vec::new(),
+            named: false,
+            under: Vec::new(),
         };
         l.record("SETUP: before the first beam's take")?;
         l.take("the first beam")?;
@@ -1580,6 +1721,7 @@ impl Loop {
         let named = [&first, &second]
             .iter()
             .all(|g| g.detail.starts_with(&follower));
+        l.named = named;
         let not = differences(&l.rows, &two, named);
         let name = match not.is_empty() {
             true => "MATCHES THE KEPT RUN'S ROWS ON EVERY CHECK (a fresh world, not the kept one)",
@@ -1681,8 +1823,9 @@ impl Loop {
         Ok(false)
     }
 
-    /// After a set-down or a leave: once the load no longer changes (10 s at most), everything is said. A load on the
-    /// ground within 280 mm of anyone's middle is a stop, and so is one whose place can't be read. Whether it is held.
+    /// After a set-down or a leave: once the load no longer changes (10 s at most), everything is said. Everyone whose
+    /// middle a load on the ground is within 280 mm of is kept ([`Loop::under`]), to be tested. One whose place can't be
+    /// read is a stop. Whether it is held.
     fn landed(&mut self, when: &str) -> Result<bool, Failed> {
         let t0 = Instant::now();
         while matches!(frame_pose(&self.w, (self.part, self.crew)), Ok((true, _)))
@@ -1695,13 +1838,20 @@ impl Loop {
         let (held, pose) = (self.load(&at))
             .map_err(|e| Failed::Stop(format!("{when}: the load can't be read: {e}")))?;
         for (k, p) in at.iter().enumerate().filter(|_| !held) {
-            let off = off_boxes(pose, BEAM_BOX, *p);
-            if off.is_none_or(|um| um < RADIUS) {
+            let Some(off) = off_boxes(pose, BEAM_BOX, *p) else {
                 return Err(Failed::Stop(format!(
-                    "{when}: the load is {off:?} µm from Soul {k}'s middle: load {pose:?}, places {at:?}"
+                    "{when}: how far the load is from Soul {k} can't be read: {pose:?}"
                 )));
+            };
+            if off < RADIUS && !self.under.iter().any(|u| u.0 == k) {
+                say!(
+                    "{}: LANDED ON SOMEONE: {when}: the load is {off} µm from Soul {k}'s middle: load {pose:?}, places {at:?}",
+                    self.what
+                );
+                self.under.push((k, off));
             }
         }
+        self.under.sort_by_key(|u| u.1);
         Ok(held)
     }
 
@@ -1718,64 +1868,180 @@ impl Loop {
         }
     }
 
-    /// After a case's own steps: holder `j` first walks 1 m out by itself, away from the bay, with no crew named. If
-    /// that's refused with its leave as the next, it asks to leave `crew`, with which it holds its frame. The world
-    /// refuses that, and changes nothing, when it would leave a part unsupported: then nothing more is sent, and it's
-    /// neither stuck for that alone nor known to be free (its two named nexts are not tried). Any other way, it walks
-    /// out, or that's a stop. A seated frame or beam that is anywhere else after one of these is a stop too.
-    fn holder(&mut self, j: usize, crew: Id) -> Result<String, Failed> {
-        let at = self.record(&format!("before holder {j}'s own walk"))?[j];
-        let before = self.structure();
-        let same = |l: &Loop, when: &str| match l.structure() {
-            after if after == before => Ok(()),
-            after => Err(Failed::Stop(format!(
-                "{when}: a seated part changed: {before:?} to {after:?}"
-            ))),
-        };
-        let out = if at.x < BAY.0 { -M } else { M };
-        let to = v3(whole(at.x + out), 0, whole(at.z));
-        let (got_out, walk) =
-            self.walk(j, to, "away from the bay, as a holder, before any leave")?;
-        same(&*self, &format!("after holder {j}'s own walk"))?;
-        if got_out == LiveOut::Yes {
-            return Ok(format!("holder {j} is out by its own walk, with no leave"));
-        }
-        if walk.kind == 1 || !walk.detail.contains("activity:leave") {
+    /// Says each upright's holders as the structure rule counts them (its crew's member links and its kept shares), who
+    /// holds it by its links and grips, and its joints. It's a stop if a seated frame or beam is anywhere else than in
+    /// `before`, or an upright has no holder at all.
+    fn kept_up(
+        &self,
+        before: &[(Id, (Option<Id>, Option<u64>, Vec3))],
+        when: &str,
+    ) -> Result<(), Failed> {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let crews = crews_in(t, &self.bodies);
+        let mut none = Vec::new();
+        for frame in self.frames {
+            let on: Vec<&CrewAt> = crews.iter().filter(|c| c.parent == Some(frame)).collect();
+            let count: u64 = on.iter().map(|c| c.counts()).sum();
+            let who: Vec<Vec<String>> = (on.iter().filter_map(|c| c.hold.as_ref()))
+                .map(|h| h.by().into_iter().map(show).collect())
+                .collect();
+            let joints = (t.links_at(frame).iter())
+                .filter(|e| t.ty(e).as_str() == "mars:joint")
+                .count();
             say!(
-                "{}: holder {j}'s own walk didn't name its leave: {walk:?}",
-                self.what
+                "{}: SUPPORT: {when}: {}: {count} holders counted, of 2 needed (member links and kept shares {:?}); held by {who:?}; {joints} joints",
+                self.what,
+                show(frame),
+                on.iter().map(|c| (c.links, c.kept)).collect::<Vec<_>>()
             );
-            let walked = self.walk_out(j)?;
-            same(&*self, &format!("after holder {j}'s walks"))?;
-            return match walked {
-                true => Ok(format!("holder {j} is out by its own walks, with no leave")),
-                false => Err(Failed::Stop(format!(
-                    "holder {j} is not out by its own walks"
-                ))),
+            if count == 0 {
+                none.push(show(frame));
+            }
+        }
+        let after = self.structure();
+        if after != before || !none.is_empty() {
+            return Err(Failed::Stop(format!(
+                "REPORT FIRST: {when}: a seated part lost its holders or moved: none counted for {none:?}; {before:?} to {after:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Soul `j`'s own walks with no crew named: 1 m west, north, south and east (for a Soul east of the bay, east, north,
+    /// south and west) of where it stood in the first landed world, or of its own place if that's more than one tick's
+    /// walk away. Each refusal's named next is followed once. It ends at the first that gets it out, or at one refused
+    /// `in-a-crew`, which no other direction would change. Whether it's out.
+    fn own_walks(&mut self, j: usize, said: &mut Vec<String>) -> Result<bool, Failed> {
+        let start = v3(LANDED[j].0, 0, LANDED[j].1);
+        let here = self.rest()?[j];
+        let side = if here.x < BAY.0 { -1 } else { 1 };
+        let ways = [
+            ("away from the bay", side * M, 0),
+            ("north", 0, -M),
+            ("south", 0, M),
+            ("toward the bay", -side * M, 0),
+        ];
+        for (way, x, z) in ways {
+            let now = self.rest()?[j];
+            let from = if plan(now, start) <= TICK_OFF {
+                start
+            } else {
+                now
             };
+            let to = v3(whole(from.x + x), 0, whole(from.z + z));
+            let (out, got) = self.walk(j, to, way)?;
+            said.push(format!(
+                "walk {way} to ({}, {}): {} {:?}, {out:?}",
+                to.x, to.z, got.kind, got.reason
+            ));
+            if out == LiveOut::Yes {
+                return Ok(true);
+            }
+            if got.reason == "in-a-crew" {
+                said.push("no other direction: the crew refuses any walk".to_owned());
+                return Ok(false);
+            }
+            if got.kind == 1 {
+                continue;
+            }
+            for (next, to) in nexts_of(&got, to, (x, z)) {
+                let (out, got) = self.walk(j, to, &format!("{way}, its next: {next}"))?;
+                said.push(format!(
+                    "its next ({next}) to ({}, {}): {} {:?}, {out:?}",
+                    to.x, to.z, got.kind, got.reason
+                ));
+                if out == LiveOut::Yes {
+                    return Ok(true);
+                }
+            }
         }
-        let got = self.hands[j].act("activity:leave", crew, BTreeMap::new());
+        Ok(false)
+    }
+
+    /// Soul `j`'s own ways out, alone and in order: its own walks ([`Loop::own_walks`]); then, if it's still a member of
+    /// its crew, its leave, once; then its own walks again. After a leave that's refused, no more is sent: its refusal's
+    /// nexts all need others, and are only kept. Who holds what, the joints and the support are said before and after
+    /// everything, and a seated part that loses its holders or moves is a stop ([`Loop::kept_up`]).
+    fn alone(&mut self, j: usize, after: &str) -> Result<Alone, Failed> {
+        let crew = (self.holders.iter().find(|h| h.0 == j)).map_or(self.crew, |h| h.1);
+        say!("{}: SOUL {j} ALONE, tested {after}", self.what);
+        self.record(&format!("before Soul {j}'s own ways"))?;
+        let before = self.structure();
+        self.kept_up(&before, &format!("before Soul {j}'s own ways"))?;
+        let mut said = vec![format!("tested {after}")];
+        let out = self.own_walks(j, &mut said)?;
+        self.kept_up(&before, &format!("after Soul {j}'s own walks"))?;
+        let mut how: fn(String) -> Alone = Alone::Out;
+        if !out {
+            how = Alone::NotOut;
+            if linked(&self.w, self.bodies[j], crew).contains(&"souls:member".to_owned()) {
+                let got = self.hands[j].act("activity:leave", crew, BTreeMap::new());
+                say!("{}: Soul {j}'s own leave: {got:?}", self.what);
+                let when = format!("after Soul {j}'s own leave");
+                self.landed(&when)?;
+                self.kept_up(&before, &when)?;
+                said.push(format!(
+                    "its own leave: {} {:?}: {:?}",
+                    got.kind, got.reason, got.detail
+                ));
+                if got.kind == 1 {
+                    if self.own_walks(j, &mut said)? {
+                        how = Alone::Out;
+                    }
+                    self.kept_up(&before, &format!("after Soul {j}'s walks after its leave"))?;
+                } else {
+                    said.push(
+                        "its leave's nexts need others, so they weren't tried alone".to_owned(),
+                    );
+                    if got.reason.starts_with("support.") {
+                        how = Alone::HoldsUp;
+                    }
+                }
+            }
+        }
+        let result = how(said.join("; "));
+        say!("{}: SOUL {j} RESULT: {result:?}", self.what);
+        Ok(result)
+    }
+
+    /// The crew's own set-down, and which limits its landing is outside of ([`other_landing`]): the first landed world's
+    /// case, or a different one.
+    fn land(&mut self) -> Result<Vec<String>, Failed> {
+        let got = self.hands[0].act("carry:set-down", self.crew, BTreeMap::new());
+        say!("{}: the crew's set-down: {got:?}", self.what);
+        let held = self.landed("after the crew's set-down")?;
+        if got.kind != 1 || held {
+            return Err(Failed::Stop(format!(
+                "the set-down: {got:?}, still held {held}"
+            )));
+        }
+        let at = self.rest()?;
+        let pose = (self.load(&at))
+            .map_err(|e| Failed::Stop(format!("the landing: {e}")))?
+            .1;
+        let under: Vec<usize> = self.under.iter().map(|u| u.0).collect();
+        let other = other_landing(&at, (pose.0, turned(pose.1)), &under, self.named);
+        let name = match other.is_empty() {
+            true => "THE SAME CASE as the first landed world, by the limits",
+            false => "A DIFFERENT CASE from the first landed world",
+        };
         say!(
-            "{}: holder {j} asks to leave its crew, its walk's named next: {got:?}",
-            self.what
+            "{}: LANDING: {name}: {other:?}; landed on (Soul, µm) {:?}; overlaps {:?}",
+            self.what,
+            self.under,
+            self.overlaps
         );
-        let when = format!("after holder {j} asked to leave");
-        self.record(&when)?;
-        self.unmoved(&when)?;
-        same(&*self, &when)?;
-        match (got.kind, got.reason.as_str()) {
-            (1, _) => match self.walk_out(j)? {
-                true => Ok(format!("holder {j} left its crew, and is out")),
-                false => Err(Failed::Stop(format!(
-                    "holder {j} left its crew, and is not out"
-                ))),
-            },
-            (2, "support.none" | "support.holders") => Ok(format!(
-                "holder {j} may not walk or leave: its walk was refused {:?} and its leave {:?}; it holds a part up, so it's not stuck for that alone, and not known to be free; its named nexts weren't tried: {:?}",
-                walk.reason, got.reason, got.detail
-            )),
-            _ => Err(Failed::Stop(format!("holder {j}'s leave: {got:?}"))),
-        }
+        self.what = format!(
+            "{} [{}]",
+            self.what,
+            if other.is_empty() {
+                "same landing"
+            } else {
+                "different landing"
+            }
+        );
+        Ok(other)
     }
 }
 
@@ -1790,8 +2056,8 @@ enum Case {
     C,
 }
 
-/// World `n` of `case`: both carriers out, or a stop; then each holder ([`Loop::holder`]), whether or not the
-/// follower overlapped it.
+/// World `n` of `case`: both carriers out, or a stop; then every holder's own ways ([`Loop::alone`]): first those the
+/// load landed on or the follower overlapped, then the others. One who is not out in the ways tried is a stop.
 fn run_case(l: &mut Loop, case: Case, n: usize) -> Result<String, Failed> {
     let order = match (case, n) {
         (Case::A, _) | (_, 0) => [0, 1],
@@ -1850,10 +2116,137 @@ fn run_case(l: &mut Loop, case: Case, n: usize) -> Result<String, Failed> {
         true => "both carriers out; overlap not reached".to_owned(),
         false => format!("both carriers out; OVERLAP REACHED {:?}", l.overlaps),
     };
-    for (j, crew) in l.holders.clone() {
-        said = format!("{said}; {}", l.holder(j, crew)?);
+    let mut first: Vec<usize> = l.under.iter().map(|u| u.0).collect();
+    first.extend(l.overlaps.iter().map(|o| o.0));
+    first.extend(l.holders.iter().map(|h| h.0));
+    let mut tested: Vec<usize> = Vec::new();
+    for j in first {
+        if j < 2 || tested.contains(&j) {
+            continue;
+        }
+        let after =
+            format!("after the case's own steps and Souls {tested:?}'s (not independent of them)");
+        tested.push(j);
+        match l.alone(j, &after)? {
+            Alone::NotOut(tries) => {
+                return Err(Failed::Stop(format!(
+                    "Soul {j} is NOT OUT IN THE WAYS TRIED: {tries}; before it {said}"
+                )));
+            }
+            other => said = format!("{said}; Soul {j}: {other:?}"),
+        }
     }
     Ok(said)
+}
+
+/// World A: after the crew's set-down, everyone it landed on tries their own ways first ([`Loop::alone`]). Only if they
+/// are all out, so do the follower and its holder (Souls 1 and 3), and then the rest; each is said to come after the ones
+/// before it. Nothing more is done once one isn't out, or holds a part up.
+fn world_a(l: &mut Loop) -> Result<String, Failed> {
+    l.land()?;
+    let mut order: Vec<usize> = l.under.iter().map(|u| u.0).collect();
+    order.extend([1, 3, 0, 5, 2, 4]);
+    let mut said = format!("landed on {:?}", l.under);
+    let mut tested: Vec<usize> = Vec::new();
+    for j in order {
+        if tested.contains(&j) {
+            continue;
+        }
+        let after = match tested.is_empty() {
+            true => "first, after only the set-down".to_owned(),
+            false => format!("after Souls {tested:?} (not independent of them)"),
+        };
+        tested.push(j);
+        let got = l.alone(j, &after)?;
+        said = format!("{said}; Soul {j}: {got:?}");
+        if !matches!(got, Alone::Out(_)) {
+            return Ok(format!(
+                "{said}; no one else was tested in this world after that"
+            ));
+        }
+    }
+    Ok(said)
+}
+
+/// World B: after the same set-down, the beam's carriers take it back up, by the client's own next after a set-down
+/// (`carry lift`), or if that's refused by `part take`, each once; then everyone it had landed on (or, if nobody, each
+/// holder whom the follower overlaps) tries their own ways: out, if they are, with others' help and never alone. If
+/// neither takes it up, no one is tested.
+fn world_b(l: &mut Loop) -> Result<String, Failed> {
+    l.land()?;
+    let mut under: Vec<usize> = l.under.iter().map(|u| u.0).collect();
+    if under.is_empty() {
+        under = l.overlaps.iter().map(|o| o.0).collect();
+    }
+    let mut up = false;
+    for verb in ["carry:lift", "part:take"] {
+        let got = l.hands[0].act(verb, l.crew, BTreeMap::from([(1, l.part.to_value())]));
+        say!(
+            "{}: the carriers take the beam back up by {verb}: {got:?}",
+            l.what
+        );
+        l.record(&format!("after {verb}"))?;
+        l.unmoved(&format!("after {verb}"))?;
+        if got.kind == 1 {
+            up = true;
+            break;
+        }
+    }
+    let mut said = format!(
+        "landed on {:?}; tested {under:?}; the beam taken back up: {up}",
+        l.under
+    );
+    if !up {
+        return Ok(format!("{said}; no one was tested"));
+    }
+    for j in under {
+        let got = l.alone(
+            j,
+            "after the beam's carriers took it back up, so never alone",
+        )?;
+        said = format!("{said}; with others' help, Soul {j}: {got:?}");
+    }
+    Ok(said)
+}
+
+/// The four last worlds, all at K2: A and B ([`world_a`], [`world_b`]), then the posted cases (b) and (c), as
+/// `LOOP_WORLDS` names them in order (`A`, `B`, `b` and `c`), each made once. A start that isn't reached, or a refused
+/// setup step, ends only that world; any other stop ends the job.
+#[test]
+#[ignore = "the worlds after a landing: LOOP_WORLDS names them, and its known answers must have passed"]
+fn loop_2_landing() {
+    let worlds = std::env::var("LOOP_WORLDS").expect("NO RESULT: LOOP_WORLDS");
+    let mut results: Vec<String> = Vec::new();
+    for (n, world) in worlds.split(',').enumerate() {
+        assert!(
+            ["A", "B", "b", "c"].contains(&world),
+            "NO RESULT: world {world:?}"
+        );
+        let what = format!("WORLD {world}, K2");
+        let result = match Loop::start(&format!("sn{n}"), &K2, &what) {
+            Ok(mut l) => {
+                say!("{}: REACHED", l.what);
+                let done = match world {
+                    "A" => world_a(&mut l),
+                    "B" => world_b(&mut l),
+                    "b" => run_case(&mut l, Case::B, 1),
+                    _ => run_case(&mut l, Case::C, 1),
+                };
+                match done {
+                    Ok(said) => format!("{}: {said}", l.what),
+                    Err(why) => panic!("STOP: {}: {why:?}; before it {results:?}", l.what),
+                }
+            }
+            Err(Failed::NotReached(why)) => format!("{what}: NOT REACHED: {why}"),
+            Err(Failed::Stop(why)) if why.starts_with("A SETUP STEP WAS REFUSED") => {
+                format!("{what}: NOT REACHED: {why}")
+            }
+            Err(why) => panic!("STOP: {what}: in the start: {why:?}; before it {results:?}"),
+        };
+        say!("RESULT: {result}");
+        results.push(result);
+    }
+    say!("ALL: {results:?}");
 }
 
 /// Step 2. One world at a time, and the first stop ends it (a refused setup step is one). Each case makes one world at
