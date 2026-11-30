@@ -1,6 +1,6 @@
 //! #5650: in a served world, a Soul between the sides of a loose stair flight that lies across a ground square's edge
 //! walks to a goal on the flight's other side, where #5647's was refused. Its own walk takes it there, also when the
-//! world is stopped and started again part way.
+//! world is stopped part way, started again, and the walk is sent again.
 //!
 //! Where a body is comes from the running world (a whole sync, [`live`]) and every row of its log, at rest: never from
 //! `logged` or `body_at`, which leave out records with no effects (#5620). Every world move is read from the log's
@@ -108,8 +108,13 @@ fn read_log(w: &Seeded, body: Id) -> (Vec<Effect>, Vec<Pose>) {
         );
         std::thread::sleep(Duration::from_millis(50));
     };
+    read_records(found.records, body)
+}
+
+/// [`read_log`] of a log's `records`.
+fn read_records(records: Vec<Vec<u8>>, body: Id) -> (Vec<Effect>, Vec<Pose>) {
     let (mut entries, mut rows) = (Vec::<Effect>::new(), Vec::new());
-    for r in found.records {
+    for r in records {
         if sim::recorder::is_input(&r) {
             continue;
         }
@@ -121,7 +126,9 @@ fn read_log(w: &Seeded, body: Id) -> (Vec<Effect>, Vec<Pose>) {
         entries.extend(part.effects);
     }
     let number = |e: &Effect| e.envelope.sequence;
-    let gap = entries.windows(2).find(|w| number(&w[1]) != number(&w[0]) + 1);
+    let gap = entries
+        .windows(2)
+        .find(|w| number(&w[1]) != number(&w[0]) + 1);
     assert!(gap.is_none(), "NO RESULT: the entries do not follow on");
     (entries, rows)
 }
@@ -184,7 +191,7 @@ fn edge_walk_its_reader_of_world_moves_has_known_answers() {
     let w = world(&d);
     let (entries, _) = read_log(&w, w.souls[0]);
     let mut e = entries.last().expect("a seeded entry").clone();
-    let (on, other) = (e.envelope.node, w.zone);
+    let (on, other) = (e.envelope.node, w.souls[0]);
     assert_ne!(on, other);
     let event = |name: &str, who: Id| Event {
         name: Name::new(name).unwrap(),
@@ -311,7 +318,7 @@ fn between(tag: &str) -> Between {
 impl Between {
     /// Reads how the walk to the goal ended, at rest, prints all of it, and fails unless it is out, at the goal, by
     /// its own walk.
-    fn out(&self, what: &str, answer: Option<&Got>, after: u64) {
+    fn out(&self, what: &str, answer: &Got, after: u64) {
         let at = rest(&self.w, self.body);
         let (entries, rows) = read_log(&self.w, self.body);
         let ended = ends(&entries, self.body, after);
@@ -333,7 +340,7 @@ impl Between {
             "{what}: NOT OUT, {gone} µm from its start: {answer:?}, {ended:?}"
         );
         assert!(
-            answer.is_none_or(|g| g.kind == 1) && ended.len() == 1 && ended[0].word == "done",
+            answer.kind == 1 && ended.len() == 1 && ended[0].word == "done",
             "{what}: {answer:?}, {ended:?}"
         );
         assert!(off <= REACHED, "{what}: {off} µm from its goal");
@@ -351,13 +358,14 @@ fn edge_walk_from_inside_a_loose_flight_ends_at_its_goal() {
     let ground = c.w.ground;
     c.hand.walk_to(ground, goal());
     let got = socket_end(&mut c.hand.s);
-    c.out("to the goal", Some(&got), after);
+    c.out("to the goal", &got, after);
 }
 
-/// The world is killed part way through that walk and started again: the walk it kept ends at its goal. Nothing is
-/// sent after the start, and a move the restart made fails the test as any other does.
+/// The world is killed part way through that walk and started again from its log. A walk in progress at a kill is not
+/// resumed (`worldd::answers`), so the Soul's walk is sent again, as its client sends it, from where the log last had
+/// its body: it ends at its goal. A move the restart made fails the test as any other does.
 #[test]
-fn edge_walk_goes_on_to_its_goal_after_a_restart_part_way() {
+fn edge_walk_sent_again_after_a_restart_part_way_ends_at_its_goal() {
     let mut c = between("e5650b");
     let after = last_entry(&read_log(&c.w, c.body).0);
     let ground = c.w.ground;
@@ -374,7 +382,9 @@ fn edge_walk_goes_on_to_its_goal_after_a_restart_part_way() {
     };
     // Dropping it kills the one process this test started.
     drop(c.s.take());
-    let (entries, rows) = read_log(&c.w, c.body);
+    // The kill may leave a record half written, which the next start drops: only whole ones are read.
+    let found = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap()).expect("the log");
+    let (entries, rows) = read_records(found.records, c.body);
     println!(
         "killed after it was seen at {at:?}; its last kept row {:?}, its ends by then {:?}",
         rows.last().map(|p| p.position),
@@ -388,13 +398,19 @@ fn edge_walk_goes_on_to_its_goal_after_a_restart_part_way() {
     let s = serve_with(&c.w, &socket, None);
     s.line("listening ", 180);
     c.s = Some(s);
-    let t0 = Instant::now();
-    while ends(&read_log(&c.w, c.body).0, c.body, after).is_empty() {
-        assert!(
-            t0.elapsed() < Duration::from_secs(60),
-            "its walk has not ended"
-        );
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    c.out("after the restart", None, after);
+    let back = rest(&c.w, c.body);
+    let after = last_entry(&read_log(&c.w, c.body).0);
+    println!("at rest after the restart at {:?}", back.position);
+    assert_eq!(
+        rows.last().map(|p| p.position),
+        Some(back.position),
+        "NOT TESTED: the restart did not put it where the log last had it"
+    );
+    // Above the number of the walk before the restart (the world keeps the last one).
+    let mut hand = Hand::new(&socket, &c.w, c.w.souls[0]);
+    hand.sequence = c.hand.sequence;
+    c.hand = hand;
+    c.hand.walk_to(ground, goal());
+    let got = socket_end(&mut c.hand.s);
+    c.out("sent again after the restart", &got, after);
 }

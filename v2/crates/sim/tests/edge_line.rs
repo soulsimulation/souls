@@ -226,10 +226,12 @@ fn flight() -> Town {
 }
 
 /// The refused Soul's place between the flight's sides, 90 mm from x = 0, and the goal it was refused.
-const REFUSED: (Vec3, Vec3) = (
-    Vec3::new(32_390, 0, 6_474_955),
-    Vec3::new(-2_200_000, 0, 2_500_000),
-);
+fn refused() -> (Vec3, Vec3) {
+    (
+        Vec3::new(32_390, 0, 6_474_955),
+        Vec3::new(-2_200_000, 0, 2_500_000),
+    )
+}
 
 /// A slanted fence 7 m long across z = 0, and a crate beside it: between them, the ground of one square meets the
 /// next in a gap 1.4 m wide about (8, 0). The fence runs 6 m on one side of z = 0 and 1 m on the other.
@@ -252,7 +254,7 @@ const ALONG_FENCE: [i64; 2] = [866, 500];
 
 #[test]
 fn a_walk_from_inside_a_loose_flight_across_an_edge_reaches_its_goal() {
-    let (start, goal) = REFUSED;
+    let (start, goal) = refused();
     reaches("the flight", &mut flight(), start, goal, ALONG_FLIGHT);
 }
 
@@ -296,7 +298,7 @@ fn clear(t: &Town, a: [i64; 2], b: [i64; 2]) -> bool {
 /// A line's stretches past the square's edge are ones a body can walk, and a whole line ends at its goal.
 #[test]
 fn a_line_past_an_edge_goes_only_where_a_body_can_walk() {
-    let (start, goal) = REFUSED;
+    let (start, goal) = refused();
     let cases = [
         ("the flight", flight(), start, goal, true),
         (
@@ -396,7 +398,7 @@ fn a_goal_in_a_closed_pen_by_an_edge_is_refused() {
 /// reaches the goal.
 #[test]
 fn the_same_walk_gives_the_same_steps_and_a_restart_part_way_reaches_the_goal() {
-    let (start, goal) = REFUSED;
+    let (start, goal) = refused();
     let one = reaches("run 1", &mut flight(), start, goal, ALONG_FLIGHT);
     let two = reaches("run 2", &mut flight(), start, goal, ALONG_FLIGHT);
     assert_eq!(one.rows, two.rows, "the same steps");
@@ -455,8 +457,8 @@ fn scene(n: u64) -> (Vec<String>, [[Vec3; 2]; 4]) {
             thing(k, pose, &[[0, 0, half[0], half[1]]])
         })
         .collect();
-    let walks = [(); 4]
-        .map(|()| [(); 2].map(|()| v(d.within(-6_000, 6_000), d.within(-6_000, 6_000))));
+    let walks =
+        [(); 4].map(|()| [(); 2].map(|()| v(d.within(-6_000, 6_000), d.within(-6_000, 6_000))));
     (things, walks)
 }
 
