@@ -400,7 +400,7 @@ fn b64(bytes: &[u8]) -> String {
 /// 4 by 4 squares of terrain from -32 m to 32 m, flat at 0 but under its ponds (each `[x0, z0, x1, z1]` m, its level
 /// -0.2 m): a wading one is at most 0.3 m deep, a swimming one deeper.
 fn ponds(list: &[([i32; 4], Ground)]) -> Import {
-    let height = |x: i32, z: i32| {
+    let height = |x: i32, z: i32| -> i32 {
         list.iter()
             .find(|([x0, z0, x1, z1], _)| x > *x0 && x < *x1 && z > *z0 && z < *z1)
             .map_or(0, |(_, g)| if *g == Ground::Water { -12_000 } else { -600 })
@@ -458,7 +458,14 @@ fn a_body_is_found_on_the_ground_it_may_stand_on_whatever_lies_past_the_line() {
         for past in kinds {
             // A line in x, a line in z, and a corner with `before` in the last square looked in and `past` in the
             // three others.
-            let shapes: [(&str, [i64; 2], [i32; 4], Vec<[i32; 4]>, (i32, i32), (i32, i32)); 3] = [
+            let shapes: [(
+                &str,
+                [i64; 2],
+                [i32; 4],
+                Vec<[i32; 4]>,
+                (i32, i32),
+                (i32, i32),
+            ); 3] = [
                 (
                     "x",
                     [16_000, 5_500],
@@ -515,7 +522,9 @@ fn a_body_is_found_on_the_ground_it_may_stand_on_whatever_lies_past_the_line() {
                     }
                 }
                 // `spot_near` finds dry ground only, as before: here, the dry ground that holds the point, if any.
-                let near = map.spot_near(g, at, AT_EDGE).map(|s| map.piece(s.piece).ground);
+                let near = map
+                    .spot_near(g, at, AT_EDGE)
+                    .map(|s| map.piece(s.piece).ground);
                 let dry = (before == Ground::Dry || past == Ground::Dry).then_some(Ground::Dry);
                 if near != dry {
                     out.push(format!(
@@ -554,14 +563,23 @@ fn a_floor_is_looked_for_in_its_own_patch_only() {
     let im = world(&[], Some([-4_000, -4_000, 20_000, 20_000]), None);
     let (map, _, g) = ground(&im);
     let floor = im.nodes["e_house/floor-0"];
-    for p in [[0, 0], [SQUARE, SQUARE], [SQUARE, 5_000], [5_000, 0], [0, 7_000]] {
+    for p in [
+        [0, 0],
+        [SQUARE, SQUARE],
+        [SQUARE, 5_000],
+        [5_000, 0],
+        [0, 7_000],
+    ] {
         let at = Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         for found in [map.spot(floor, at), map.spot_near(floor, at, AT_EDGE)] {
             let found = found.unwrap_or_else(|| panic!("{p:?} on the floor"));
             let patch = map.patch_of(found.piece);
             assert_eq!((patch.node, patch.square), (floor, None), "{p:?}");
         }
-        assert!(map.spot(g, at).is_none(), "{p:?}: not the open ground under it");
+        assert!(
+            map.spot(g, at).is_none(),
+            "{p:?}: not the open ground under it"
+        );
         assert!(map.spot_near(g, at, AT_EDGE).is_none(), "{p:?}");
     }
 }
@@ -775,7 +793,13 @@ fn walkers_crowded_against_the_edge_can_all_walk_away() {
         for _ in 0..1_200 {
             r.tick(&mut t).expect("a tick");
             for n in 0..40 {
-                let x = r.controller.body(id(100 + n)).expect("a body").pose.position.x;
+                let x = r
+                    .controller
+                    .body(id(100 + n))
+                    .expect("a body")
+                    .pose
+                    .position
+                    .x;
                 furthest = furthest.max(x);
                 if x >= e - 500 {
                     on.insert(n);
@@ -804,10 +828,20 @@ fn a_point_on_a_line_is_sealed_only_when_shut_in() {
     let entry = Vec3::new(-20_000_000, 0, -20_000_000);
     let (mut t, _) = town_of(world(&[], None, None), b"square-edge-open");
     t.set_entry(entry);
-    for p in [[2 * LINE, 0], [2 * LINE, 2 * LINE], [2 * LINE - 500, 5_000_000]] {
+    let g = t.ground;
+    for p in [
+        [2 * LINE, 0],
+        [2 * LINE, 2 * LINE],
+        [2 * LINE - 500, 5_000_000],
+    ] {
         let p = Vec3::new(p[0], 0, p[1]);
-        assert!(t.view().stand_reached(t.ground, p, (t.ground, entry)).is_some(), "{p:?}");
-        assert!(!t.sealed(t.ground, p, Build::STANDARD), "{p:?}: reached");
+        assert!(
+            t.view()
+                .stand_reached(g, p, (g, entry))
+                .is_some(),
+            "{p:?}"
+        );
+        assert!(!t.sealed(g, p, Build::STANDARD), "{p:?}: reached");
     }
     // Ground before the line x = 16 m shut in by blocks on its other three sides, and a block past the line.
     let make = |s: i64| {
@@ -826,7 +860,11 @@ fn a_point_on_a_line_is_sealed_only_when_shut_in() {
     println!("shut in: the block past the line starts {s} mm past it");
     let (mut t, _) = town_of(im, b"square-edge-shut");
     t.set_entry(entry);
-    for p in [[LINE, 5_000_000], [LINE - 500, 5_000_000], [LINE - 1_000_000, 5_000_000]] {
+    for p in [
+        [LINE, 5_000_000],
+        [LINE - 500, 5_000_000],
+        [LINE - 1_000_000, 5_000_000],
+    ] {
         let p = Vec3::new(p[0], 0, p[1]);
         assert!(t.surfaces[&t.ground].holds([p.x, p.z]), "{p:?}: ground");
         assert!(t.sealed(t.ground, p, Build::STANDARD), "{p:?}: shut in");
