@@ -1295,12 +1295,24 @@ fn taken_and_put_back(
     let span = plan(feet[0], feet[1]);
     assert_eq!(span, 1_870_000, "SETUP: the span at the take");
     let places = places_at(&c, span, &goes);
+    let mut needs = true;
     for (f, p) in feet.iter().zip(&places) {
         let (a, b) = (goes.cuts(&c.w, fa, *f), goes.cuts(&c.w, fa, *p));
-        say!("{on}: feet {f:?} in the cut: {a}; its place {p:?} in the cut: {b}");
-        assert!(a && b, "SETUP: feet and place are in the cut");
+        say!("{on}: feet {f:?} in the cut: {a}; its place as worked out here {p:?}, in the cut: {b}");
+        needs &= a && b;
     }
     let held = grips(&c);
+    // A place not where it should be is a setup that does not count, but the put is sent before that is asked: where
+    // the engine refuses it, it prints its own place, which says whose working out is at fault.
+    if !needs {
+        let got = c.hands[0].act("part:put", crew, goes.params());
+        say!("{on}: the put, its setup not as it should be: {got:?}");
+        let worked = places.map(|p| format!("{},{}", as_printed(p.x), as_printed(p.z)));
+        say!("{on}: the places worked out here, as the engine prints one: {worked:?}");
+        std::thread::sleep(Duration::from_secs(3));
+        say!("{on}: 3 s on, the frame is {:?}, the two are at {:?}", held_as(&c, fa), rest(&c.w, &[fb, bb]));
+        panic!("SETUP: each carrier's feet and place are in the cut");
+    }
     let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     (c, goes, feet, places, held, got)
 }
