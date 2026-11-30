@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { ROW, frameBatch, partsBatch, places, sheetsBatch } from '../../rack-bay/first-build.mjs';
 import { END_CLEAR, RAISE_SIDE, gripSpot, loadOf } from '../../../../v2/client/src/carry/carry.mjs';
-import { CASES, THINK, boundOf, farthest, judgeNodes, passFaults, seatEnd, settings } from './strangers.mjs';
+import { CASES, SMOKE, THINK, boundOf, farthest, faultWords, judgeNodes, neverPass, passFaults, seatEnd, settings } from './strangers.mjs';
 import { BAY_1, FRAME_DIR, GOAL, GOAL_26, MOVED, MOVED_TWO_BAYS, PLACES, TITLE, layout, slotMm, wholeBuilding } from './strangers-building.mjs';
 
 const P = places(), ONE = 2 ** 30;
@@ -215,6 +215,39 @@ test('a Soul the world took out of its crew, a seat that stopped early or moves 
   assert.match(faults({ gone: [{ body: 'b.1' }] })[0], /took a Soul out/);
   assert.match(faults({ fault: 'a gap' })[0], /could not all be read/);
   for (const why of ['stopped early: exit code 0', 'stopped after its time: exit code 1', 'did not start', 'ended by the harness']) assert.equal(faults({}, { a: { why: 'its time ended' }, b: { why } }).length, 1, why);
+});
+
+test('no pass while a seat is cut off, nor ever after a harness fault in the disconnect', () => {
+  const none = { followed: { fault: null, gone: [] }, seatEnds: {} }, events = (fault, away) => ({ fault: () => fault, away: () => away });
+  assert.deepEqual(passFaults({ ...none, events: events(null, false) }), []);
+  assert.deepEqual(passFaults({ ...none, events: events(null, true) }), ['a seat is cut off']);
+  assert.deepEqual(passFaults({ ...none, events: events('harness fault: x', false) }), ['harness fault: x']);
+});
+
+test('a smoke run can never pass, whatever it shows; its length and events are its own, and the real case\'s are not changed', () => {
+  const s = settings(['--case', 'SMOKE-two-bays', '--seed', '1']), real = settings(['--case', 'rack-building-two-bays', '--seed', '1']);
+  assert.deepEqual([s.n, s.minutes, s.late, s.pass_s, s.c.smoke, real.c.smoke], [8, 6, 60, null, true, undefined]);
+  assert.deepEqual([s.c.stage, s.c.message, s.c.goal, s.c.whole], [real.c.stage, real.c.message, real.c.goal, real.c.whole]);
+  for (const bad of [['--seats', '7'], ['--minutes', '7'], ['--minutes', '60'], ['--late', '120'], ['--seed', '0']]) assert.ok(settings(['--case', 'SMOKE-two-bays', ...bad]).refused, bad.join(' '));
+  for (let seed = 1; seed <= 200; seed++) {
+    const { plan: { interruption: i, disconnect: d } } = settings(['--case', 'SMOKE-two-bays', '--seed', String(seed)]);
+    assert.ok([i.at_s, d.at_s].every((t) => t >= 90 && t <= 240) && d.for_s >= 30 && d.for_s <= 80 && d.at_s + d.for_s + 10 < 360 && d.at_s > s.late + 20, `seed ${seed}`);
+  }
+  assert.equal(SMOKE, 'SMOKE: NOT A RESULT');
+  assert.deepEqual(passFaults({ followed: { fault: null, gone: [] }, seatEnds: {}, smoke: true }), [SMOKE]);
+  const full = judged(stream(ALL));
+  assert.equal(full.pass, true);
+  assert.deepEqual([neverPass(full).pass, neverPass(full).met, neverPass(full).filled], [false, true, 26]);
+});
+
+test('a whole run\'s fault keeps only this harness\'s own words, never an address, an answer or a log', () => {
+  const e = (message) => faultWords(new Error(message));
+  assert.equal(e('the world did not start'), 'the world did not start');
+  assert.equal(e('bo: its pairing failed'), 'bo: its pairing failed');
+  assert.equal(e('the stream does not show the layout: http://127.0.0.1:1/?code=QK7'), 'the stream does not show the layout');
+  assert.equal(e('the creator\'s edit (QK7-29PX) was refused'), 'the creator\'s edit');
+  for (const bad of ['fetch failed ws://127.0.0.1:1 token_f0f0', 'QK7-29PX', '']) assert.match(e(bad), /^an error, its words not kept \(line not known\)$/);
+  assert.match(faultWords(null), /^an error/);
 });
 
 test('each end is reported as itself', () => {

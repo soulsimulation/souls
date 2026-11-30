@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { WAIT_MOST } from '../../../../v2/client/src/daemon/reconnect.mjs';
 import { CASES, settings } from './strangers.mjs';
-import { AWAY, WINDOW, eventsMissing, gate, planEvents, runEvents } from './seat-events.mjs';
+import { AWAY, MOST, WINDOW, eventsMissing, gapFault, gapsOf, gate, planEvents, runEvents } from './seat-events.mjs';
 
 const SRC = readFileSync(new URL('./seat-events.mjs', import.meta.url), 'utf8');
 const code = SRC.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
@@ -47,36 +47,70 @@ test('the events stop, signal and restart nothing, and send no command, step or 
 });
 
 test('each event happens once, at its own time, whatever the run is doing, and is reported', async () => {
-  const plan = { interruption: { seat: 3, at_s: 400 }, disconnect: { seat: 1, at_s: 700, for_s: 40 } }, did = [];
+  const plan = { interruption: { seat: 3, at_s: 400 }, disconnect: { seat: 1, at_s: 700, for_s: 40 } }, did = [], timers = [];
+  let clock = 0;
   const g = { cutCount: 0, refused: 0, backAt: null, cut() { did.push('cut'); this.cutCount = 2; }, open() { did.push('open'); } };
-  const { record, tick } = runEvents(plan, { gate: g, send: async () => { did.push('sent'); return true; }, labels: ['a', 'b', 'c', 'd'] });
+  const { record, tick: at, fault, away } = runEvents(plan, { gate: g, send: async () => { did.push('sent'); return true; }, labels: ['a', 'b', 'c', 'd'], later: (f, ms) => timers.push([f, ms]), now: () => clock });
+  const tick = (s) => { clock = s * 1000; return at(s); };
   assert.deepEqual(eventsMissing(record), ['the interruption wasn\'t reached', 'the disconnect wasn\'t reached']);
-  for (const s of [0, 399.9, 400.5, 402, 699, 701, 703]) await tick(s, s * 1000);
+  assert.deepEqual([away(), fault()], [false, null]);
+  for (const s of [0, 399.9, 400.5, 402, 699, 701, 703]) await tick(s);
   assert.deepEqual(did, ['sent', 'cut']);
+  assert.deepEqual([away(), fault(), timers.map((t) => t[1])], [true, null, [40_000]]);
   assert.deepEqual(eventsMissing(record), ['the run ended while that seat was away']);
   g.refused = 9;
-  for (const s of [740.9, 741.2, 743]) await tick(s, s * 1000);
+  await tick(740.9);
+  assert.deepEqual(did, ['sent', 'cut'], 'the gate\'s own timer opens it, not the run\'s turn');
+  clock = 741_000; timers[0][0]();
+  for (const s of [741.2, 743]) await tick(s);
   assert.deepEqual(did, ['sent', 'cut', 'open']);
   assert.deepEqual(eventsMissing(record), ['that seat\'s client wasn\'t seen to come back']);
   g.backAt = 744_000;
-  for (const s of [745, 3000]) await tick(s, s * 1000);
-  assert.deepEqual(did, ['sent', 'cut', 'open'], 'never again');
-  assert.deepEqual([record.interruption.seat, record.interruption.planned_s, record.interruption.sent_s, record.interruption.taken], ['d', 400, 401, true]);
+  assert.equal(away(), false);
+  for (const s of [745, 3000]) await tick(s);
+  assert.deepEqual([did, timers.length, fault()], [['sent', 'cut', 'open'], 1, null], 'never again, and no fault long after it is back');
+  assert.deepEqual([record.interruption.seat, record.interruption.planned_s, record.interruption.sent_s, record.interruption.taken], ['d', 400, 400.5, true]);
   const d = record.disconnect;
-  assert.deepEqual([d.seat, d.planned_s, d.planned_for_s, d.cut_s, d.connectionsClosed, d.opened_s, d.refusedWhileShut, d.back_s], ['b', 700, 40, 701, 2, 741, 9, 744]);
+  assert.deepEqual([d.seat, d.planned_s, d.planned_for_s, d.cut_s, d.connectionsClosed, d.opened_s, d.refusedWhileShut, d.back_s, d.shut_for_s, d.gap_s], ['b', 700, 40, 701, 2, 741, 9, 744, 40, 43]);
   assert.deepEqual(eventsMissing(record), []);
   assert.match(d.how, /no process or world is stopped or restarted/);
-  assert.match(record.interruption.effect, /^not read/);
+  assert.match(record.interruption.effect, /^not read.*no proof that an agent can handle an interruption$/);
+  assert.match(record.whose, /this harness's own design.*not T7's/);
 });
 
 test('an event that fails is reported, not hidden: a message refused or failed, and nothing there to cut', async () => {
   for (const send of [async () => false, async () => { throw new Error('token_f0f0'); }]) {
     const g = { cutCount: 0, refused: 0, backAt: 1, cut() {}, open() {} };
-    const { record, tick } = runEvents({ interruption: { seat: 0, at_s: 1 }, disconnect: { seat: 1, at_s: 1, for_s: 1 } }, { gate: g, send, labels: ['a', 'b'] });
-    await tick(2, 2000); await tick(4, 4000);
+    const { record, tick } = runEvents({ interruption: { seat: 0, at_s: 1 }, disconnect: { seat: 1, at_s: 1, for_s: 1 } }, { gate: g, send, labels: ['a', 'b'], later: (f) => f() });
+    await tick(2); await tick(4);
     assert.deepEqual(eventsMissing(record), ['the interruption\'s message wasn\'t taken', 'the disconnect had no connection to close']);
     assert.ok(!JSON.stringify(record).includes('token'));
   }
+});
+
+test('a cut or a return of 120 s or more is a harness fault, by the relay and by the world; one just under is not', async () => {
+  assert.equal(MOST, Number(/GONE_AFTER: Micros = ([\d_]+)/.exec(readFileSync(join(REPO_ROOT, 'v2/crates/replica/src/activity.rs'), 'utf8'))[1].replaceAll('_', '')) / 1e6);
+  const run = async ({ open, back, at }) => {
+    let clock = 10_000, timer = null;
+    const g = { cutCount: 1, refused: 0, backAt: null, cut() {}, open() {} };
+    const e = runEvents({ interruption: { seat: 0, at_s: 9e9 }, disconnect: { seat: 1, at_s: 10, for_s: 30 } }, { gate: g, send: async () => true, labels: ['a', 'b'], later: (f) => { timer = f; }, now: () => clock });
+    await e.tick(10);
+    if (open) { clock = 10_000 + open; timer(); }
+    if (back) g.backAt = 10_000 + back;
+    clock = 10_000 + at;
+    return [e.away(), /^harness fault/.test(e.fault() ?? '')];
+  };
+  assert.deepEqual(await run({ at: 119_999 }), [true, false]);
+  assert.deepEqual(await run({ at: 120_000 }), [true, true], 'a gate that never opened');
+  assert.deepEqual(await run({ open: 30_000, at: 120_000 }), [true, true], 'a client that never came back');
+  assert.deepEqual(await run({ open: 30_000, back: 119_999, at: 900_000 }), [false, false]);
+  assert.deepEqual(await run({ open: 30_000, back: 120_000, at: 900_000 }), [false, true]);
+  const gaps = gapsOf([['x', 1, true], ['y', 2, true], ['x', 100, false], ['x', 171.25, true], ['x', 400, false], ['y', 401, false]].map(([soul, s, here]) => ({ soul, s, here })));
+  assert.deepEqual(gaps, [{ soul: 'x', away_s: 100, here_s: 171.25, gap_s: 71.25 }], 'the last time away, at the run\'s end, is no gap');
+  assert.deepEqual([gapFault(gaps, 'x'), gapFault([], 'x')], [null, null]);
+  assert.match(gapFault(gaps, 'y'), /^harness fault: another seat's client/);
+  assert.equal(gapFault([{ soul: 'x', gap_s: 119.99 }], 'x'), null);
+  assert.match(gapFault([{ soul: 'x', gap_s: 120 }], 'x'), /^harness fault: the world had a client away/);
 });
 
 test('the relay: it passes both ways, cuts every connection, takes none while shut, and then the same client comes back', async () => {

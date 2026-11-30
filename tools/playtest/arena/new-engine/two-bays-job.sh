@@ -1,3 +1,6 @@
+# THE INTERRUPTION AND THE DISCONNECT ARE THIS HARNESS'S OWN DESIGN, NOT T7'S. EVERY POST AND RESULT MUST SAY SO, AND THE
+# RESENT MESSAGE IS NO PROOF THAT AN AGENT CAN HANDLE AN INTERRUPTION.
+#
 # The strangers' two-bay runs (E401, #5442) as one job on the test farm: seeds 1 and 2, one run each, and NO reruns.
 # NOT RUN YET. It waits for #5651's outcome, the way-out tests (#5652) and the coordinator's go-ahead.
 #
@@ -22,7 +25,8 @@ CLIENT_COMMIT=""
 #   target folder: `corepack pnpm install --frozen-lockfile --ignore-scripts` (package registry and package store),
 #   cargo release builds of worldd, gatewayd, directoryd, testworld and assets-check, wasm-bindgen-cli 0.2.130 --locked
 #   (crate registry), and the replica wasm package. It runs the no-world tests (one uses loopback connections inside its
-#   own process), and skips the one that deletes a temp folder. It hashes the built programs, the wasm package and the
+#   own process), and skips the one that deletes a temp folder. Each run twice uses pgrep and ps to find its own eight
+#   seats' client processes by their home folders, and keeps only their ids and start times. It hashes the built programs, the wasm package and the
 #   page before the first world and after each seed, and compares them. Each seed runs strangers.mjs once. That starts
 #   run.sh (worldd, gatewayd, directoryd, origin, caddy and node) and one seat's relay on loopback ports, and reads the
 #   public stream, the creator file, world.kinds and the engine's and client's source for code names. It pairs the
@@ -41,11 +45,11 @@ CLIENT_COMMIT=""
 # STOP RULES. Each ends the job. Nothing is run again and no other seed starts. Tell the coordinator first:
 #   2 a setting, the argument or a folder is missing or wrong; 3 the checkout, engine, client or toolchain isn't the one
 #   named; 5 something built changed during the runs; 6 a process still names the job's folder; 7 a release job is
-#   there; 8 more than four jobs; 9 a run printed a fault, or ended by itself without results; and 10 to 18 and 20, each a
+#   there; 8 more than four jobs; 9 a run printed a fault, or ended by itself without results; and 10 to 20, each a
 #   run's own (strangers-outcome.mjs STOPS): a fault (10), the world stopped (11), a signal (12), a seat's process (13),
 #   something not read (14), a holder moved by the world (15), a Soul taken out of its crew while its client should have
-#   been there (16), the two events not both whole (17), a counted holder past 700 mm or never read (18), and results
-#   that can't be read (20). Any other exit is a build's or a test's own failure. A seed whose time was up, with
+#   been there (16), the two events not both whole (17), a counted holder past 700 mm or never read (18), a harness fault
+#   in the disconnect (19), and results that can't be read (20). Any other exit is a build's or a test's own failure. A seed whose time was up, with
 #   everything read, doesn't stop the next seed. Nor does a pass. "Way out not tested" is said of a Soul, never "stuck"
 #   or "free". It needs its own test in another world (#5652), and this job never tries one.
 #

@@ -12,7 +12,7 @@ const read = () => ({ read: true, parts: [0, 9], moves: [], memberGone: [] });
 const run = () => ({ case: 'rack-building-two-bays', seats: 8, ended: 'the time was up', verdict: { pass: false, filled: 9 }, eventsMissing: [],
   seatEnds: Object.fromEntries(SEATS.map((s) => [s, { ran_s: 3600, why: 'its time ended' }])), holderFarthest: { 'c.1 b.1': { part: 'f.1', mm: 350, s: 3, notRead: 1 } },
   endBeforeSeats: { worldMoves: read() }, end: { souls: SEATS.map((label) => ({ label, way: 'way out not tested' })), held: [{}], under300mm: { pairs: [] }, worldMoves: read() },
-  worldLog: { read: true, leftBytes: 0, refusals: [{}, {}] } });
+  gaps: [], worldLog: { read: true, leftBytes: 0, refusals: [{}, {}] } });
 const passed = () => ({ ...run(), ended: 'a pass', verdict: { pass: true, filled: 26 }, endBeforeSeats: undefined, seatEnds: { ada: { why: 'ended by the harness' } } });
 const changed = (f, base = run) => { const r = base(); f(r); return outcome(r); };
 
@@ -31,6 +31,7 @@ test('each deliberate mistake is its own stop rule', () => {
     [20, (r) => { r.case = 'rack-building'; }], [20, (r) => { r.ended = null; }], [20, (r) => { r.ended = 'something else'; }], [20, (r) => { delete r.verdict; }],
     [20, (r) => { r.verdict.pass = true; }], [20, (r) => { r.verdict.filled = 'all'; }],
     [12, (r) => { r.ended = 'a signal: SIGTERM'; }], [10, (r) => { r.ended = 'a fault'; }], [10, (r) => { r.failed = 'x'; }], [11, (r) => { r.ended = 'the world stopped'; }],
+    [19, (r) => { r.ended = 'harness fault: anything'; }], [14, (r) => { delete r.gaps; }], [20, (r) => { r.case = 'SMOKE-two-bays'; }],
     [13, (r) => { r.seatEnds.bo.why = 'stopped early: exit code 0'; }], [13, (r) => { r.seatEnds.bo.why = 'did not start'; }], [13, (r) => { r.seatEnds.hu.why = 'ended by the harness'; }], [13, (r) => { delete r.seatEnds.hu; }],
     [14, (r) => { delete r.end; }], [14, (r) => { r.end = { read: false }; }], [14, (r) => { r.end.worldMoves.read = false; }], [14, (r) => { r.end.souls.pop(); }], [14, (r) => { delete r.end.under300mm; }],
     [14, (r) => { delete r.endBeforeSeats; }], [14, (r) => { r.endBeforeSeats.worldMoves.read = false; }], [14, (r) => { r.worldLog = { read: false }; }], [14, (r) => { r.worldLog.leftBytes = 3; }], [14, (r) => { delete r.eventsMissing; }],
@@ -80,7 +81,7 @@ test('the job runs two seeds once each, after its checks, and nothing it must no
   order.forEach(([t, at], k) => assert.ok(at >= 0 && (k === 0 || at > order[k - 1][1]), `${t} is missing or out of order`));
   assert.ok(lines.includes('ps -eo args | grep "^bash bin/farm-exec " | cut -d\' \' -f3 | sort | uniq -c'), 'the names-only listing');
   assert.equal(lines.match(/ps -eo args/g).length, 2, 'the other one only counts');
-  for (const rule of Object.keys(STOPS)) assert.ok(new RegExp(`\\b${rule}\\b`).test(JOB) || /10 to 18 and 20/.test(JOB), rule);
+  for (const rule of Object.keys(STOPS)) assert.ok(new RegExp(`\\b${rule}\\b`).test(JOB) || /10 to 20/.test(JOB), rule);
   for (const said of ['THE COMMAND\'S DESCRIPTION MUST SAY', 'sleep 14400', 'relay on loopback', 'same message again', 'rm -f w.sock', 'KEPT:', 'MAY BE READ:', 'MAY NOT BE READ', 'SIGKILL', 'NO reruns']) assert.ok(JOB.includes(said), said);
 });
 
