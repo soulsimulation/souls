@@ -601,6 +601,192 @@ fn step_out_blocked_is_refused_and_moves_nobody() {
     );
 }
 
+/// A trestle and its rail, kinds of this test's own (not a rack's): two legs 2.5 m apart along z and a rail between
+/// them `up` mm up. The rail is lower than a step where it lies, so it has no boxes of its own: the walkers' ground is
+/// not cut round it, however high it is seated.
+fn trestle(up: i64) -> String {
+    format!(
+        r#"{{"format": "souls-entry/1", "kind": "yard:trestle", "owner": "thing",
+  "slots": {{"rail": {{"admits": "thing", "kinds": ["yard:rail"], "most": 1, "at_mm": [0, {up}, 0]}}}},
+  "geometry": {{"under": "open", "bounds_mm": [120, {top}, 2620],
+               "solids_mm": [[0, -1250, 60, 60, 0, 0, {top}], [0, 1250, 60, 60, 0, 0, {top}]]}},
+  "motion": {{"how": "fixed"}}, "loose": {{"ever": true}}, "text": {{"card": "card"}}, "card": {{"text": "card"}}}}"#,
+        top = up + 200
+    )
+}
+const RAIL: &str = r#"{"format": "souls-entry/1", "kind": "yard:rail", "owner": "thing",
+  "state": {"hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
+  "points": {"grip_l": {"role": "grip", "at_mm": [0, 30, -1000]}, "grip_r": {"role": "grip", "at_mm": [0, 30, 1000]}},
+  "geometry": {"bounds_mm": [60, 60, 2400]},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// How far east of the put's middle the near face of what is seated across the front's way out is, µm: 1.230 m. A body
+/// at the front's place, 0.935 m out, is 15 mm clear of it, so the crew's own walk reaches its place; one at its first
+/// clear point, 0.955 m out, is 5 mm into it.
+const NEAR: i64 = 1_230_000;
+
+/// The put of a crew whose front could only step into something in its way: refused as main refuses it, three times
+/// over, and nobody moves ([`put_up_to_three_times`]).
+fn refused_before_anyone_moves(c: &mut StandCrew, span: i64, what: &str) {
+    let goes = Goes::point(c.g);
+    let (feet, _) = carried_to(c, span, &goes);
+    let got = put_up_to_three_times(c, 0, &goes, &feet);
+    let said = (got.kind, got.reason.as_str());
+    assert_eq!(said, (2, "site.occupied"), "{what}: {got:?}");
+    assert!(got.detail.starts_with(&show(c.fb)), "{what}: {got:?}");
+    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "{what}: still held");
+}
+
+/// A crew (span 1.87 m) whose front's way out is crossed by a rail seated `up` mm up in a trestle beside the point.
+fn by_a_rail(tag: &str, up: i64) -> (StandCrew, i64) {
+    let mut made = None;
+    let entries = |d: &Path| {
+        std::fs::write(d.join("yard_trestle.json"), trestle(up)).unwrap();
+        std::fs::write(d.join("yard_rail.json"), RAIL).unwrap();
+    };
+    let (c, span) = short_crew(tag, 2, 935_000, &entries, &mut |edit, y| {
+        let at = (GOAL.0 + NEAR + 30_000, GOAL.1);
+        let holder = edit(vec![on_ground(y.w, y.rules, "yard:trestle", at)])[&1];
+        let slot = {
+            let (copy, _) = served_copy(y.w);
+            let t = copy.tree();
+            let g = t.handle(y.w.ground).unwrap();
+            slot_points(t, t.handle(holder).unwrap(), g).unwrap()[0].0
+        };
+        let rail = edit(vec![in_slot(1, y.rules, "yard:rail", holder, slot)])[&1];
+        made = Some((holder, rail));
+        None
+    });
+    let (holder, rail) = made.unwrap();
+    assert_eq!(where_is(&c.w, rail).0, Some(holder), "SETUP: the rail");
+    (c, span)
+}
+
+/// A rail seated 0.7 m up in a trestle (not a rack) crosses the front's way out: refused before anyone moves. The
+/// walkers' ground is not cut round it, so only the put's own box check sees it.
+#[test]
+fn step_out_never_through_a_rail_seated_in_a_trestle() {
+    let (mut c, span) = by_a_rail("p5612r", 700);
+    refused_before_anyone_moves(&mut c, span, "a rail 0.7 m up");
+}
+
+/// The same rail seated 1.9 m up, high enough to walk under, is in nobody's way: the put goes in.
+#[test]
+fn step_out_under_a_rail_high_enough_to_walk_under() {
+    let (mut c, span) = by_a_rail("p5612h", 1_900);
+    let goes = Goes::point(c.g);
+    let (feet, places) = carried_to(&mut c, span, &goes);
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet);
+    assert_eq!(got.kind, 1, "put under the rail: {got:?}");
+    stepped_clear(&c, &goes, &places, &held);
+}
+
+/// The beams of the bay beside the point (the low ones 0.25 m up, the high ones 0.86 m) cross the front's way out:
+/// refused before anyone moves. A beam has no boxes of its own either, and the put is at a point, not into that bay.
+#[test]
+fn step_out_never_through_a_beam_of_the_next_bay() {
+    let (mut c, span) = short_crew("p5612n", 2, 935_000, &|_| {}, &mut |edit, y| {
+        // The near beams' line is 572 mm west of the bay's middle, and a beam is 51 mm wide.
+        let at = (GOAL.0 + NEAR + 25_500 + 572_000, GOAL.1);
+        let bay = edit(vec![on_ground(y.w, y.rules, "mars:rack_bay", at)])[&1];
+        // One batch, frames first: a frame alone stands held by nobody.
+        let parts = [
+            ("mars:rack_upright", "upright_a"),
+            ("mars:rack_upright", "upright_b"),
+            ("mars:rack_beam", "beam_low_l"),
+            ("mars:rack_beam", "beam_low_r"),
+            ("mars:rack_beam", "beam_high_l"),
+            ("mars:rack_beam", "beam_high_r"),
+        ];
+        let ops = parts
+            .iter()
+            .enumerate()
+            .map(|(k, (kind, slot))| in_slot(k as u64 + 1, y.rules, kind, bay, y.slots[*slot]))
+            .collect();
+        edit(ops);
+        None
+    });
+    refused_before_anyone_moves(&mut c, span, "the next bay's beams");
+}
+
+/// A crew (span 1.87 m) and a third Soul, not of the crew, sent to `out` µm beyond the front's first clear point.
+fn with_a_third(tag: &str, out: i64) -> (StandCrew, i64) {
+    let (mut c, span) = short_crew(tag, 3, 935_000, &|_| {}, &mut |_, _| None);
+    let g = c.g;
+    for x in [out + 3 * M, out] {
+        c.hands[2].walk_to(g, v3(GOAL.0 + 955_000 + x, 0, GOAL.1));
+        let got = socket_end(&mut c.hands[2].s);
+        assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
+    }
+    (c, span)
+}
+
+/// A Soul not of the crew stands where the front would step: refused before anyone moves. It walks away, and the same
+/// put goes in.
+#[test]
+fn step_out_never_onto_another_soul() {
+    let (mut c, span) = with_a_third("p5612o", 450_000);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let at = rest(&c.w, &[third])[0];
+    let off = plan(at, v3(GOAL.0 + 955_000, 0, GOAL.1));
+    say!("the third Soul is {off} µm from the front's first clear point");
+    assert!(off < WIDTH, "SETUP: in the front's way");
+    refused_before_anyone_moves(&mut c, span, "a Soul in the way");
+    assert_eq!(rest(&c.w, &[third])[0], at, "nor does the third Soul move");
+    let g = c.g;
+    c.hands[2].walk_to(g, v3(at.x + 3 * M, 0, at.z));
+    let got = socket_end(&mut c.hands[2].s);
+    assert_eq!(got.kind, 1, "the third Soul walks away: {got:?}");
+    rest(&c.w, &[third]);
+    let goes = Goes::point(c.g);
+    let places = [span / 2, -(span / 2)].map(|d| v3(goes.at.x + d, 0, goes.at.z));
+    let held = grips(&c);
+    let crew = c.crew;
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    say!("the same put, the way clear: {got:?}");
+    assert_eq!(got.kind, 1, "the same put: {got:?}");
+    stepped_clear(&c, &goes, &places, &held);
+}
+
+/// A Soul standing about 2 m beyond the front's new point is in nobody's way: the put goes in, and it stays there.
+#[test]
+fn step_out_past_a_soul_standing_two_metres_off() {
+    let (mut c, span) = with_a_third("p5612f", 2 * M);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let at = rest(&c.w, &[third])[0];
+    let goes = Goes::point(c.g);
+    let (feet, places) = carried_to(&mut c, span, &goes);
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet);
+    assert_eq!(got.kind, 1, "put with a Soul 2 m off: {got:?}");
+    stepped_clear(&c, &goes, &places, &held);
+    assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
+}
+
+/// A creator's place of a thing of the kind `kind` into slot `slot` of `holder`, the batch's name `name`.
+fn in_slot(name: u64, rules: &replica::tree::Rules, kind: &str, holder: Id, slot: u64) -> Op {
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with(&format!("{kind}@")))
+        .unwrap_or_else(|| panic!("the kind {kind}"))
+        .clone();
+    Op::Place {
+        name,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(holder),
+        at: Spot {
+            slot: Some(slot),
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
+}
+
 /// A creator's place of a thing of the kind `kind` on the ground at (x, z) µm.
 fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64, i64)) -> Op {
     let kind = rules
