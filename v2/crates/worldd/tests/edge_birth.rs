@@ -305,10 +305,10 @@ fn a_body_the_worlds_make_way_steps_onto_the_edge_line_walks_away() {
     let still = id(2);
     // The walker drifts a few millimetres off its straight line before it is made way for: the first run, the step
     // aside's reach inside the edge, shows how far short of the edge the body is sent, and the second starts that much
-    // nearer.
+    // nearer, less 0.2 mm: past the edge it would be sent the other way. Half a millimetre off it is on the line too.
     let x = EDGE - sim::unstick::CLEAR;
     let (_, _, short) = made_way(x);
-    let (mut b, now, to) = made_way(x + EDGE - short.x);
+    let (mut b, now, to) = made_way(x + EDGE - short.x - 200);
     let at = b.runner.controller.body(still).unwrap().pose.position;
     println!("sent to {to:?}, carried to {at:?}, the edge at {EDGE}");
     assert!((EDGE - 500..=EDGE).contains(&at.x), "onto the line: {at:?}");
