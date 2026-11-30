@@ -423,6 +423,25 @@ The Mars engine is hard-forked under `mars/viewer/engine`. `load.ts` imports tha
 - **God-built worlds.** On launcher worlds the god's committed objects and terrain enter the engine as `world-edit`
   physics through `apps/server/src/god/engine-bridge.ts`; Souls then sit on, walk around and use them.
 
+## Group moves and passing (the new engine, #5658)
+
+On the new engine (`v2/crates`), a crew that has joined for one part and one place does its job as one held move, and
+small gaps never refuse it:
+
+- **Raise.** A lying part whose kind names a foot is stood up where it lies and walked standing to its place by its
+  two, turned as they go (`INTO_FAR`, 12 m). **Put.** From up to `PUT_FAR` (12 m) a put is the crew's whole way in:
+  the same straight set-in at a set-in's pace, its carriers beside it and stopping where each can stand, within reach.
+  **Take.** A carrier up to `WALK_IN_FAR` (3 m) off its place at the part is walked there first. Hands stay on the part.
+- **Passing** is one setting of the world's process (`Engine::passing`). With it on, where the way that meets nothing
+  fails, a load may go through a part's own box, a carrier may step into the cut a part's box makes in its floor, and
+  a walker passes a Soul whose hands are on a part. A step into a cut is allowed only where the floor is whole all
+  round that cut (`past_part`), so never beside water, an edge, a drop or a wall. Each such move is a world record:
+  `souls:pass` and `souls:passed` for a crew's walk, `souls:through` for a put, a raise or a take. With it off,
+  nothing goes through anything, and those moves are refused where they would.
+- **Never, either way:** through anything fixed that is no part's own box, off the floor, a part moved with nobody at
+  it, or a frame left standing with too few holders and joins (the structure rule is unchanged).
+- **Not yet:** a way round is not tried before going through; the setting is not kept with the world's rules.
+
 ## The toy engine (`packages/engine-toy`)
 
 A 100 × 100 m plane with a campfire, benches, a kiosk and a gate, two regions, straight timed walking at 1.35 m/s in

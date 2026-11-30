@@ -61,6 +61,11 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
   zod as its only dependency, named diagnostics. Kernel changes apply or are refused with a reason.
 - Never bypass support, ownership or admission; never move through forbidden geometry, teleport or silently respawn.
   Renderers, pose adapters and cameras observe state and never own a second movement path.
+- **A build is never stopped by its own parts (#5658).** With the world's pass setting on, a crew, its load and a
+  part it holds may go slowly through a part's own box or past another Soul when there is no way round, and each such
+  move is written as a world record. Nothing ever goes through a wall, a closed door, water or the ground, off an
+  edge or over an unsafe drop; a part moves only with hands on it; the support rule is never bypassed. Each allowance
+  (how far a part is raised, put or walked in from) is one named constant. With the setting off, nothing goes through.
 - A local failure never stops the clock, the UI or unrelated actors; invariant corruption stays visible and contained.
 - Skipped, `FIXME` and `TODO` checks count as unproved. Golden baselines change only with proof of an intended change.
 - **No mechanism for one family.** Engine code names no kind and no part's role; what a kind needs, its entry says.
