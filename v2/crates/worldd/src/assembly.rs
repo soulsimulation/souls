@@ -3652,6 +3652,10 @@ mod tests {
         lies: bool,
         height_mm: i64,
         open: bool,
+        /// How the crew's line is turned from the frame's, and so how the frame is held: the direction of its front on
+        /// the plan (µm, 1 m long) and the node's turn.
+        line: [i64; 2],
+        turn: Quat,
     }
 
     /// Half the frame's width: where each carrier holds its edge, µm from its middle.
@@ -3664,6 +3668,12 @@ mod tests {
 
         /// [`PutWorld::new`] with a body not of the crew standing at `stranger`.
         fn with(stranger_at: Vec3) -> PutWorld {
+            PutWorld::made(stranger_at, [1_000_000, 0])
+        }
+
+        /// [`PutWorld::with`], the frame taken by a crew whose front stands 1 m from its middle by `line` (µm on the
+        /// plan), its back opposite: so the frame is held turned by that much from the crew's line.
+        fn made(stranger_at: Vec3, line: [i64; 2]) -> PutWorld {
             use replica::effects::{
                 Body, Change, ChangeRec, Envelope, Part, Rest, fixture_bytes, schema_hash,
             };
@@ -3913,8 +3923,11 @@ mod tests {
             acts.start(&mut tree, &mut c, a, crew).expect("started");
             let mut asm = Assembly::new(header, rules, Structure::from_entries(&library));
             let by = (mint.mint().expect("an id"), souls[0]);
-            let (f, b) = (Vec3::new(1_000_000, 0, 0), Vec3::new(-1_000_000, 0, 0));
-            asm.take(
+            let (f, b) = (
+                Vec3::new(line[0], 0, line[1]),
+                Vec3::new(-line[0], 0, -line[1]),
+            );
+            let taken = asm.take(
                 &mut tree,
                 &acts,
                 &mut mint,
@@ -3927,8 +3940,8 @@ mod tests {
                 false,
                 2_060_000,
                 None,
-            )
-            .expect("taken");
+            );
+            let turn = taken.expect("taken").to.1;
             PutWorld {
                 tree,
                 acts,
@@ -3941,7 +3954,27 @@ mod tests {
                 lies: false,
                 height_mm: 1_750,
                 open: true,
+                line,
+                turn,
             }
+        }
+
+        /// The point `out` µm from the put's middle on the crew's line, toward its front (its back when less than 0).
+        fn on_line(&self, out: i64) -> Vec3 {
+            let far = |v: i64| (i128::from(v) * i128::from(out) / 1_000_000) as i64;
+            Vec3::new(5_000_000 + far(self.line[0]), 0, far(self.line[1]))
+        }
+
+        /// The front's and the back's places with the span `span`, as the put works them out: half of it either way
+        /// along the node's own line where the set-in ends, turned as the frame is held.
+        fn places(&self, span: i64) -> [Vec3; 2] {
+            [1, -1].map(|s| {
+                let o = self
+                    .turn
+                    .rotate(Vec3::new(s * (span / 2), 0, 0))
+                    .expect("a place");
+                Vec3::new(5_000_000 + o.x, 0, o.z)
+            })
         }
 
         /// The crew, its span `span` and its front and back standing `feet` µm from the frame's middle on its line,
@@ -3950,15 +3983,18 @@ mod tests {
             let at = Vec3::new(5_000_000, 0, 0);
             let node = (
                 Vec3::new(at.x, sim::activity::carry::STAND_LIFT, at.z),
-                Quat::IDENTITY,
+                self.turn,
             );
             let end = [1, -1];
+            let back = conj(self.turn).expect("a turn");
             let carriers: Vec<Carrier> = (0..2)
                 .map(|k| Carrier {
                     body: self.bodies[k],
-                    feet: Vec3::new(at.x + end[k] * feet[k], 0, at.z),
+                    feet: self.on_line(end[k] * feet[k]),
                     reach: 2_060_000,
-                    grip: Vec3::new(end[k] * EDGE, 900_000, 0),
+                    grip: back
+                        .rotate(Vec3::new(end[k] * EDGE, 900_000, 0))
+                        .expect("a hold"),
                 })
                 .collect();
             let places: Vec<(Id, Vec3)> = (0..2)
@@ -4150,6 +4186,69 @@ mod tests {
             );
             assert_eq!(w.tree.to_state(), before, "{place}: nothing written");
             assert!(!w.asm.busy(w.crew), "{place}: nobody set moving");
+        }
+    }
+
+    /// #5612: a part held turned from its crew's line (by 1 and by 35 degrees), so its carriers' places are not on the
+    /// part's own line. A step is measured from the place itself: at the cap's edge, as the engine's own cut has it on
+    /// that line, a place 3 µm nearer goes in, stepped at most [`STEP_OUT`] from it; one 3 µm further off is refused,
+    /// and nobody moves (3 µm: a turned place is rounded to the micrometre on each axis).
+    #[test]
+    fn a_step_from_a_turned_parts_place_is_never_past_its_cap() {
+        for (line, turned) in [([999_848, 17_452], "1"), ([819_152, 573_576], "35")] {
+            let w = PutWorld::made(Vec3::new(20_000_000, 0, 20_000_000), line);
+            let cut = |out: i64| {
+                let to = Frame {
+                    node: w.ground,
+                    slot: None,
+                };
+                let at = Vec3::new(5_000_000, 0, 0);
+                let (r, p) = (sim::ground::HUMAN_RADIUS, w.on_line(out));
+                let turn = Quat::IDENTITY;
+                sim::ground::scene::cut_at(
+                    &w.tree,
+                    w.ground,
+                    w.asm.held[&w.crew],
+                    to,
+                    at,
+                    turn,
+                    r,
+                    p,
+                )
+                .expect("the cut")
+            };
+            let (mut lo, mut hi) = (450_000, 1_200_000);
+            assert!(cut(lo) && !cut(hi), "{turned} degrees");
+            while hi - lo > 1 {
+                let m = (lo + hi) / 2;
+                if cut(m) { lo = m } else { hi = m }
+            }
+            println!("turned {turned} degrees: clear from {hi} µm out on the line");
+            for (off, goes) in [(3, true), (-3, false)] {
+                let place = hi - STEP_OUT + off;
+                let mut w = PutWorld::made(Vec3::new(20_000_000, 0, 20_000_000), line);
+                let before = w.tree.to_state();
+                let places = w.places(2 * place);
+                let got = w.put(2 * place, [place, place]);
+                if !goes {
+                    let r = got.expect_err("past the cap");
+                    assert_eq!(r.name, "site.occupied", "{turned} degrees: {r:?}");
+                    assert_eq!(w.tree.to_state(), before, "nothing written");
+                    continue;
+                }
+                let walks = got.unwrap_or_else(|r| panic!("{turned} degrees: {r:?}"));
+                assert_eq!(walks.len(), 2, "{turned} degrees: both step");
+                for (k, place) in places.iter().enumerate() {
+                    let w = walks
+                        .iter()
+                        .find(|o| o.body == w.bodies[k])
+                        .expect("its step");
+                    let far = on_plan(*place, w.to);
+                    println!("turned {turned} degrees, carrier {k}: {far} µm from its place");
+                    assert!(far <= i128::from(STEP_OUT), "{far} µm");
+                    assert!(far > i128::from(STEP_OUT) - 10, "to the cap: {far} µm");
+                }
+            }
         }
     }
 

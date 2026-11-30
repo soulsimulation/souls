@@ -344,6 +344,25 @@ fn short_crew(
     (c, span)
 }
 
+/// The front's and the back's places where the part goes, as [`worldd::assembly::Assembly::put`] works them out
+/// (#5528): half the span either way along the crew's line as it is once the part is turned as it is seated (unturned,
+/// on this unturned ground), so turned back by how the part is held in the crew's slot now. Not simply along x: a part
+/// held a degree off its turn has its places some 10 mm off that line.
+fn places_at(c: &StandCrew, span: i64, goes: &Goes) -> [Vec3; 2] {
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let part = t.node(t.handle(c.fa).unwrap()).unwrap();
+    assert_eq!(part.parent(), Some(c.crew), "SETUP: the crew holds it");
+    let [w, x, y, z] = part.place().unwrap().orientation.parts();
+    let back = Quat::new(w, -x, -y, -z).expect("not a half turn");
+    let held = part.place().unwrap().position;
+    let off = back.rotate(held).unwrap();
+    [span / 2, -(span / 2)].map(|d| {
+        let o = back.rotate(Vec3::new(d, 0, 0)).unwrap();
+        v3(goes.at.x - off.x + o.x, 0, goes.at.z - off.z + o.z)
+    })
+}
+
 /// The crew's part carried so its middle is at `goes`, and how its carriers stand there: each one's feet and its place
 /// (half the span from the middle), each inside the part's cut or not. Panics unless one carrier's feet and place are
 /// both inside: else the put needs no step.
@@ -351,12 +370,12 @@ fn carried_to(c: &mut StandCrew, span: i64, goes: &Goes) -> ([Vec3; 2], [Vec3; 2
     let (end, _) = c.led(v3(goes.at.x + span / 2, 0, goes.at.z), span);
     assert_eq!(end.kind, 1, "carried to where it goes: {end:?}");
     let feet = rest(&c.w, &[c.fb, c.bb]);
-    let places = [span / 2, -(span / 2)].map(|d| v3(goes.at.x + d, 0, goes.at.z));
+    let places = places_at(c, span, goes);
     let mut needs = false;
     for (who, (f, p)) in ["front", "back"].iter().zip(feet.iter().zip(&places)) {
         let (a, b) = (goes.cuts(&c.w, c.fa, *f), goes.cuts(&c.w, c.fa, *p));
         say!(
-            "the {who}: feet {} µm from the middle, in the cut: {a}; its place {} µm, in the cut: {b}",
+            "the {who}: feet {f:?}, {} µm from the middle, in the cut: {a}; its place {p:?}, {} µm, in the cut: {b}",
             plan(*f, goes.at),
             plan(*p, goes.at)
         );
@@ -446,8 +465,9 @@ fn stepped_clear(
         );
         assert!(plan(*end, grip) <= GRIP_REACH, "carrier {k} reaches");
         assert!(
-            plan(*end, goes.at) <= plan(places[k], goes.at) + CAP,
-            "carrier {k} at most {CAP} µm beyond its place"
+            plan(*end, places[k]) <= CAP,
+            "carrier {k} is {} µm from its place, at most {CAP}",
+            plan(*end, places[k])
         );
     }
     assert!(plan(ends[0], ends[1]) >= WIDTH, "the two are apart");
@@ -473,18 +493,55 @@ fn both_walk_off(c: &mut StandCrew, mid: Vec3) {
     nobody_walked_out(c, "after they walked off");
 }
 
+/// A refusal that names a carrier's place names the one worked out here ([`places_at`]), to the millimetre it is
+/// printed to (the engine leaves the rest off, it does not round): the engine's own word for its place, so a place that
+/// differs fails the test.
+fn place_as_the_engine_has_it(c: &StandCrew, got: &Got, places: &[Vec3; 2]) {
+    let Some((_, said)) = got.detail.split_once("its place ") else {
+        return;
+    };
+    let k = usize::from(!got.detail.starts_with(&format!("{} ", show(c.fb))));
+    let whole = |v: i64| {
+        format!(
+            "{}{}.{:03}",
+            if v < 0 { "-" } else { "" },
+            v.abs() / M,
+            v.abs() % M / 1000
+        )
+    };
+    let mine = format!("{},{} m", whole(places[k].x), whole(places[k].z));
+    say!(
+        "PLACE carrier {k}: worked out {:?}, printed as {mine}",
+        places[k]
+    );
+    assert!(
+        said.starts_with(&mine),
+        "the engine's place is {said}, not {mine}"
+    );
+}
+
 /// Carrier `k` sends the put, up to three times while it is refused; the answer it is left with. A refused put moves
 /// nobody (asserted each time), so a refusal three times over is the same put of the same world.
-fn put_up_to_three_times(c: &mut StandCrew, k: usize, goes: &Goes, feet: &[Vec3; 2]) -> Got {
+fn put_up_to_three_times(
+    c: &mut StandCrew,
+    k: usize,
+    goes: &Goes,
+    feet: &[Vec3; 2],
+    places: &[Vec3; 2],
+) -> Got {
     let crew = c.crew;
     for round in 1.. {
         let got = c.hands[k].act("part:put", crew, goes.params());
         say!("round {round}: carrier {k} puts it: {got:?}");
-        if got.kind == 1 || round == 3 {
+        place_as_the_engine_has_it(c, &got, places);
+        if got.kind == 1 {
             return got;
         }
         let now = rest(&c.w, &[c.fb, c.bb]);
         assert_eq!(now, feet, "a refused put moves nobody");
+        if round == 3 {
+            return got;
+        }
     }
     unreachable!("three rounds at most")
 }
@@ -495,7 +552,7 @@ fn point_put(tag: &str, half: i64, k: usize) {
     let goes = Goes::point(c.g);
     let (feet, places) = carried_to(&mut c, span, &goes);
     let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, k, &goes, &feet);
+    let got = put_up_to_three_times(&mut c, k, &goes, &feet, &places);
     assert_eq!(got.kind, 1, "put at the point: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     both_walk_off(&mut c, goes.at);
@@ -554,7 +611,7 @@ fn step_out_into_a_place_in_its_holders_middle() {
     };
     let (feet, places) = carried_to(&mut c, span, &goes);
     let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     assert_eq!(got.kind, 1, "put in the middle place: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     both_walk_off(&mut c, goes.at);
@@ -578,11 +635,12 @@ fn step_out_blocked_is_refused_and_moves_nobody() {
         },
     );
     let goes = Goes::point(c.g);
-    let (feet, _) = carried_to(&mut c, span, &goes);
+    let (feet, places) = carried_to(&mut c, span, &goes);
     let crew = c.crew;
     for round in 0..3 {
         let got = c.hands[0].act("part:put", crew, goes.params());
         say!("round {round}: the front puts it: {got:?}");
+        place_as_the_engine_has_it(&c, &got, &places);
         assert_eq!((got.kind, got.reason.as_str()), (2, "site.occupied"));
         assert!(
             got.detail.starts_with(&show(c.fb)) || got.detail.starts_with(&show(c.bb)),
@@ -636,8 +694,8 @@ const NEAR: i64 = 1_230_000;
 /// over, and nobody moves ([`put_up_to_three_times`]).
 fn refused_before_anyone_moves(c: &mut StandCrew, span: i64, what: &str) {
     let goes = Goes::point(c.g);
-    let (feet, _) = carried_to(c, span, &goes);
-    let got = put_up_to_three_times(c, 0, &goes, &feet);
+    let (feet, places) = carried_to(c, span, &goes);
+    let got = put_up_to_three_times(c, 0, &goes, &feet, &places);
     let said = (got.kind, got.reason.as_str());
     assert_eq!(said, (2, "site.occupied"), "{what}: {got:?}");
     assert!(got.detail.starts_with(&show(c.fb)), "{what}: {got:?}");
@@ -684,7 +742,7 @@ fn step_out_under_a_rail_high_enough_to_walk_under() {
     let goes = Goes::point(c.g);
     let (feet, places) = carried_to(&mut c, span, &goes);
     let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     assert_eq!(got.kind, 1, "put under the rail: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
 }
@@ -747,7 +805,7 @@ fn step_out_never_onto_another_soul() {
     assert_eq!(got.kind, 1, "the third Soul walks away: {got:?}");
     rest(&c.w, &[third]);
     let goes = Goes::point(c.g);
-    let places = [span / 2, -(span / 2)].map(|d| v3(goes.at.x + d, 0, goes.at.z));
+    let places = places_at(&c, span, &goes);
     let held = grips(&c);
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
@@ -765,7 +823,7 @@ fn step_out_past_a_soul_standing_two_metres_off() {
     let goes = Goes::point(c.g);
     let (feet, places) = carried_to(&mut c, span, &goes);
     let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     assert_eq!(got.kind, 1, "put with a Soul 2 m off: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
