@@ -65,8 +65,9 @@ const FORMS = /^(?:eden|mars):(?:walk|sit|rise|climb|look_at|point|wave)$/;
 
 const whole = (v) => (typeof v === 'bigint' ? Number(v) : v);
 const idOf = (v) => (Array.isArray(v) && v.length === 2 && v[0] instanceof Uint8Array && v[0].length === 16 && /^\d+$/.test(String(v[1])) ? `${Buffer.from(v[0]).toString('hex')}-${v[1]}` : null);
-/** An id in the engine's short form (`world_model::show`). */
-export const short = (id) => (id ? `${id.slice(0, 2)}:${id.split('-')[1]}` : null);
+/** A Soul's id, shortened. Every Soul has a scope of its own and its first number, so the engine's own short form (two
+ *  digits) could be the same for two of eight Souls; eight digits are kept. */
+export const short = (id) => (id ? `${id.slice(0, 8)}:${id.split('-')[1]}` : null);
 
 /** One refusal's kept words. */
 export const keptWords = (detail) => {
@@ -91,7 +92,7 @@ export function readWorldLog(bytes, { codes }) {
       if (!(r instanceof Map)) throw new Error('a record is not a map');
       if (r.get(0) === 'souls:input') {
         const t = whole(r.get(1));
-        first ??= t;
+        first ??= t; last = t;
         for (const i of r.get(2) ?? []) {
           const kind = whole(i.get(1));
           if (kind === INTENT) verbs.set(idOf(i.get(2)), i.get(4));

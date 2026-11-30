@@ -52,13 +52,14 @@ test('known answers: each refusal\'s tick, Soul, act, code and the engine\'s own
   ]), { codes });
   assert.deepEqual([got.read, got.seconds, got.leftBytes, got.notSouls], [true, 2.5, 0, 2]);
   assert.deepEqual(got.refusals, [
-    { tick: 120, s: 1, soul: 'e1:2', act: 'activity:leave', code: 'support.holders', words: ['would stand held by 1 of the 2 it needs', 'it is joined at 0 on left and 0 on right', 'take it down together first (part:unseat), or leave once another Soul holds it'] },
-    { tick: 140, s: 2, soul: 'e1:1', act: 'not in the log', code: 'in-a-crew', words: [] },
-    { tick: 150, s: 2.5, soul: 'e1:1', act: 'eden:walk', code: 'souls:crew-held-up', words: ['is 528 mm off its place', 'would walk into', '; still held; next: carry to'] },
+    { tick: 120, s: 1, soul: 'e1e1e1e1:2', act: 'activity:leave', code: 'support.holders', words: ['would stand held by 1 of the 2 it needs', 'it is joined at 0 on left and 0 on right', 'take it down together first (part:unseat), or leave once another Soul holds it'] },
+    { tick: 140, s: 2, soul: 'e1e1e1e1:1', act: 'not in the log', code: 'in-a-crew', words: [] },
+    { tick: 150, s: 2.5, soul: 'e1e1e1e1:1', act: 'eden:walk', code: 'souls:crew-held-up', words: ['is 528 mm off its place', 'would walk into', '; still held; next: carry to'] },
   ]);
   assert.deepEqual(got.byCode, { 'support.holders': 1, 'in-a-crew': 1, 'souls:crew-held-up': 1 });
   assert.match(got.note, /the client's next and try are not in the world's log/);
-  assert.equal(short(`${'e1'.repeat(16)}-12`), 'e1:12');
+  assert.equal(short(`${'e1'.repeat(16)}-12`), 'e1e1e1e1:12');
+  assert.notEqual(short(`e1${'00'.repeat(15)}-0`), short(`e1${'11'.repeat(15)}-0`), 'two Souls whose ids begin alike are still told apart');
 });
 
 test('nothing made up is kept, whatever field of an input, a row, an answer or a part it is in', () => {
@@ -106,7 +107,7 @@ test('the engine\'s words: each is in its source, and only its words and numbers
 test('whose clients came and went: each change once, and a whole word makes away everyone it doesn\'t name', () => {
   const a = id(0xe1, 1), b = id(0xe1, 2);
   const { presence: got } = readWorldLog(log([inputs(0, [presence([a, b], [], 1)]), part(0, null), inputs(100, [presence([], [a])]), inputs(120, [presence([], [a])]), inputs(900, [presence([a], [])]), inputs(1000, [presence([a], [], 1)]), part(1000, null)]), { codes });
-  assert.deepEqual(got.map((x) => [x.s, x.soul, x.here]), [[0, 'e1:1', true], [0, 'e1:2', true], [5, 'e1:1', false], [45, 'e1:1', true], [50, 'e1:2', false]]);
+  assert.deepEqual(got.map((x) => [x.s, x.soul, x.here]), [[0, 'e1e1e1e1:1', true], [0, 'e1e1e1e1:2', true], [5, 'e1e1e1e1:1', false], [45, 'e1e1e1e1:1', true], [50, 'e1e1e1e1:2', false]]);
 });
 
 test('a log is read whole and checked, or not at all; a torn end is said', () => {
