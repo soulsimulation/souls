@@ -145,7 +145,6 @@ pub struct Crew {
     pub b: Id,
     /// Each seated part, its holder, its box on the ground's plan and its heights (µm).
     pub seated: Vec<(Id, Id, [Xz; 4], [i64; 2])>,
-    pub beyond: Vec3,
     /// Its creator, the last edit's number and the version it was planned on.
     pub creator: (Actor, u64, u64),
 }
@@ -281,7 +280,6 @@ impl Start<'_> {
             f,
             b,
             seated,
-            beyond: self.beyond,
             creator: (creator_actor, edits, planned),
             hands,
             s: Some(s),
