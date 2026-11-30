@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 type Pair = (Vec3, Vec3);
 
-fn full(id: Id) -> String {
+pub fn full(id: Id) -> String {
     format!("{:032x}-{}", 1, id.counter())
 }
 
@@ -75,7 +75,7 @@ async fn grip_both(w: &Seeded, a: &mut GwSoul, b: &mut GwSoul, part: Id, (fb, bb
 
 /// The client's walks for `carry to <crew> <stand> <k>` sent by `me`: each parameter 1 and heading 3; whether more follow.
 #[allow(clippy::too_many_arguments)]
-fn client_walks(
+pub fn client_walks(
     w: &Seeded,
     crew: Id,
     (front, back): (Id, Id),
@@ -173,7 +173,7 @@ fn client_walks(
 }
 
 /// A new folder for one world: never one that is there already, and nothing is removed.
-fn fresh(tag: &str) -> PathBuf {
+pub fn fresh(tag: &str) -> PathBuf {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 100_000_000;
     let d = std::env::temp_dir().join(format!("{tag}-{now}"));
     std::fs::create_dir(&d).expect("a folder of its own, not there already");
@@ -181,7 +181,7 @@ fn fresh(tag: &str) -> PathBuf {
 }
 
 /// A creator's place of a thing of the kind `kind`, in a slot or on the open ground at (x, z) µm.
-fn thing(w: &Seeded, rules: &replica::tree::Rules, kind: &str, at: Result<(Id, u64), (i64, i64)>) -> Op {
+pub fn thing(w: &Seeded, rules: &replica::tree::Rules, kind: &str, at: Result<(Id, u64), (i64, i64)>) -> Op {
     let full = rules.kinds.keys().find(|k| k.starts_with(&format!("{kind}@"))).unwrap_or_else(|| panic!("{kind}")).clone();
     let (parent, slot, position, support) = match at {
         Ok((holder, k)) => (holder, Some(k), Vec3::ZERO, Support::Slot),
@@ -220,7 +220,7 @@ fn ground_points(w: &Seeded, part: Id, goes: (Id, Option<u64>, Vec3), mid: Vec3)
     f.write_all(t.as_bytes()).unwrap();
 }
 
-struct Case {
+pub struct Case {
     frame: String,
     mm: [i64; 4],
     slot: u64,

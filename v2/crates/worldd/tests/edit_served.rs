@@ -2396,6 +2396,8 @@ mod put_off_surface;
 mod put_next;
 #[path = "edit_served/put_next_cut.rs"]
 mod put_next_cut;
+#[path = "edit_served/put_next_down.rs"]
+mod put_next_down;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
