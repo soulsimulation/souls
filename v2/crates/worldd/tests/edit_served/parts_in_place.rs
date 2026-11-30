@@ -2,8 +2,10 @@
 //! here, so a test that fails shows a fault on main. Each part is taken as it is drawn (its entry's bounds, or its
 //! drawn boxes), never from the boxes its node carries, since a part with no box is what is tested.
 //!
-//! A body is exact: a circle of [`HUMAN_RADIUS`] about its feet, from [`BODY_LOW`] to [`BODY_HIGH`] above them. Every
-//! logged sample is checked, and the straight line between each two, so a body can't pass through a part between ticks.
+//! A body is exact: a circle of [`HUMAN_RADIUS`] about its feet, from [`BODY_LOW`] to [`BODY_HIGH`] above them. The
+//! log holds a walking body about every 0.2 s (every fourth tick), not every tick. Every body it holds is checked, and
+//! the straight line between each two, so a body can't pass through a part between them. Where a body was on a tick
+//! the log leaves out is taken to be on that line; that isn't checked here.
 //! The check itself is tested ([`the_check_sees_a_body_that_passes_a_part_between_two_samples`]).
 //!
 //! The test yard's own facts give its loose beams boxes and its frames their braces. The exporter gives loose rack
@@ -26,7 +28,7 @@
 //! | the Mars camp's own frames | the real Mars camp's, exported | fails: braces |
 use super::*;
 use replica::world_model::show;
-use sim::ground::scene::{Xz, slot_points, within, xform_to};
+use sim::ground::scene::{Xz, within, xform_to};
 use sim::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
 
 /// The bay's middle in [`yard_world`], µm.
@@ -237,6 +239,15 @@ fn walked_into(
     (got, out)
 }
 
+/// The stopped world with no checkpoint left, so that its next start is from its log alone. Its seed leaves one
+/// (checkpoint 1), as a full replay in `serve.rs` takes its own away.
+fn log_only(w: &Seeded) {
+    let checkpoints = w.dir.join("checkpoints");
+    if checkpoints.exists() {
+        std::fs::remove_dir_all(checkpoints).unwrap();
+    }
+}
+
 /// Runs `each` on the world live (served by `live` on `<d>/s`), after a restart from the log alone, then after one from
 /// a checkpoint (taken while the second serves), and asserts which kind each restart was. `each` is given the start,
 /// its number (0, 1, 2) and the socket.
@@ -246,6 +257,9 @@ fn in_each_start(w: &Seeded, d: &Path, live: Served, mut each: impl FnMut(Start,
         let mut socket = d.join("s");
         if how != Start::Live {
             drop(served.take());
+            if how == Start::Log {
+                log_only(w);
+            }
             socket = d.join(format!("s{k}"));
             let (s, said) = start(w, &socket, true);
             println!("{how:?}: {said}");
@@ -761,6 +775,7 @@ fn no_walk_goes_through_the_frames_the_mars_camp_came_with() {
     for (k, socket) in [d.join("s"), d.join("s1")].into_iter().enumerate() {
         if k == 1 {
             drop(served);
+            log_only(&w);
             let (s, said) = start(&w, &socket, false);
             assert!(said.starts_with("restart: checkpoint None"), "{said}");
             served = s;
