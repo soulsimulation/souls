@@ -33,6 +33,13 @@ const PAST_CAP: [i64; TRIES] = [840_000, 830_000, 820_000];
 /// The pen's inside half size, and its walls' half thickness, mm.
 const PEN: (i64, i64) = (2_200, 100);
 
+/// Where the ring's control Soul goes before the ring is placed, outside it, µm.
+const OUTSIDE: Vec3 = Vec3 {
+    x: 53_000_000,
+    y: 0,
+    z: -15_000_000,
+};
+
 /// The kinds of start, and the two the test is tried on first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -413,17 +420,20 @@ fn control(kind: Kind) -> &'static [Dest] {
         let mut good = Vec::new();
         let tag = format!("s5618c{}", kind as usize);
         let _world = stand_crew_by(&tag, 4, None, &|_| {}, &mut |edit, y| {
-            things(kind, edit, y.w);
             let what = format!("CONTROL {kind:?}");
             assert!(all_bodies(y.w).is_empty(), "nobody has a body yet");
             let mut h = Hand::new(&y.w.dir.parent().unwrap().join("s"), y.w, y.w.souls[2]);
-            let dests = choose(y.w, kind);
             let mut body = None;
             let mut walk = |to: Vec3, what: &str| {
                 let (b, got) = go(y.w, &mut h, body, to, what).expect("a reading");
                 body = Some(b);
                 got.reached()
             };
+            // Everyone is born round one place, which the ring is round: its control walks out before the ring is there.
+            let out = kind != Pen || walk(OUTSIDE, &format!("{what}: out, before the ring"));
+            assert!(out, "DOES NOT COUNT: the ring's control is not outside it");
+            things(kind, edit, y.w);
+            let dests = choose(y.w, kind);
             for d in dests {
                 let home = kind == Pen || walk(kind.centre(), &format!("{what}: to the centre"));
                 assert!(home, "DOES NOT COUNT: the control is not at the centre");
