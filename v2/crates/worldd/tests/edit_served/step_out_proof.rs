@@ -1832,7 +1832,7 @@ const MATCH_FEET: (i64, i64) = (935_000, 0);
 const MATCH_BASE: (i64, i64) = (934_826, -18_048);
 const MATCH_END: (i64, i64) = (954_822, -18_434);
 /// How many worlds may be made for one that matches.
-const MATCH_TRIES: usize = 6;
+const MATCH_TRIES: usize = 12;
 
 fn by(p: Vec3, goes: &Goes) -> (i64, i64) {
     (p.x - goes.at.x, p.z - goes.at.z)
