@@ -95,10 +95,7 @@ struct No {
 
 impl No {
     fn grip(&self) -> bool {
-        matches!(
-            self.check,
-            Check::LiftEnds | Check::LiftSides | Check::Held
-        )
+        matches!(self.check, Check::LiftEnds | Check::LiftSides | Check::Held)
     }
 }
 
@@ -299,7 +296,10 @@ impl Case {
     fn held(&self, take: bool, load: &Load, at: &[Xz]) -> R<((Vec3, Quat), (Vec3, Quat))> {
         let v = |p: Xz| Vec3::new(p[0], 0, p[1]);
         if !take {
-            return Ok((load.held()?, Carry::pose_at(v(at[1]), v(at[0]), load.carried)?));
+            return Ok((
+                load.held()?,
+                Carry::pose_at(v(at[1]), v(at[0]), load.carried)?,
+            ));
         }
         let turn = yaw_toward([at[1][0] - at[0][0], at[1][1] - at[0][1]])?;
         let [w, x, y, z] = turn.parts();
@@ -404,16 +404,8 @@ impl Case {
         load.check_lift(count, at[1], at[0], self.middle, axis, &self.grips)
             .map_err(|r| first(Check::LiftEnds, r))?;
         let most = if strict { n } else { n.min(load.most()) };
-        load.check_sides(
-            most,
-            at[1],
-            at[0],
-            self.middle,
-            axis,
-            &beside,
-            &self.grips,
-        )
-        .map_err(|r| first(Check::LiftSides, r))?;
+        load.check_sides(most, at[1], at[0], self.middle, axis, &beside, &self.grips)
+            .map_err(|r| first(Check::LiftSides, r))?;
         self.held_check(false, &load, at).map_err(odd)?
     }
 
@@ -491,17 +483,16 @@ impl Case {
                 .iter()
                 .map(|s| (s.body, Carry::place_of(v(at[1]), v(at[0]), s.feet)))
                 .collect();
-            let holds =
-                grips::assign(&self.grips, &self.load, held, body(1), body(0), &places)
-                    .expect("holds");
+            let holds = grips::assign(&self.grips, &self.load, held, body(1), body(0), &places)
+                .expect("holds");
             let mut out = [-e, e]
                 .map(|p| Some(written(Load::stand_at(self.middle, line, [p, 0]))))
                 .to_vec();
-            for n in 2..at.len() {
+            for (n, p) in at.iter().enumerate().skip(2) {
                 out.push(holds.iter().find(|h| h.body == body(n)).map(|h| {
                     let k = self.grips[1..].iter().position(|g| g.name == h.grip);
                     let along = self.load.inner_own().get(k.unwrap_or(0)).copied();
-                    let d = [at[n][0] - self.middle[0], at[n][1] - self.middle[1]];
+                    let d = [p[0] - self.middle[0], p[1] - self.middle[1]];
                     let plus = dot([-line[1], line[0]], d) > 0;
                     let to = [along.unwrap_or(0), if plus { off } else { -off }];
                     written(Load::stand_at(self.middle, line, to))
@@ -748,11 +739,13 @@ struct Stat {
     ends: BTreeMap<(String, String), (u64, u64, String)>,
 }
 
+type Pair = (String, &'static str, String, bool, usize, String);
+
 #[derive(Default)]
 struct Report {
     stats: BTreeMap<(String, &'static str, &'static str, &'static str, usize), Stat>,
     /// Where one rule ends otherwise than the words': (place, way, load, take, crew, how) → runs and one.
-    versus: BTreeMap<(String, &'static str, String, bool, usize, String), (u64, String)>,
+    versus: BTreeMap<Pair, (u64, String)>,
     /// The least a named end's written home is beyond a low load's end, µm, and how it was before it was written.
     clear: BTreeMap<String, (i64, String)>,
     first: Vec<String>,
@@ -764,7 +757,14 @@ struct Report {
 fn mm(at: &[Xz]) -> String {
     let mut s = String::new();
     for [x, z] in at {
-        let _ = write!(s, "({}.{:03}, {}.{:03}) ", x / 1000, (x % 1000).abs(), z / 1000, (z % 1000).abs());
+        let _ = write!(
+            s,
+            "({}.{:03}, {}.{:03}) ",
+            x / 1000,
+            (x % 1000).abs(),
+            z / 1000,
+            (z % 1000).abs()
+        );
     }
     s
 }
@@ -835,7 +835,8 @@ fn measure(case: &Case, place: &str, compare: bool, out: &mut Report) {
                     }
                     for (walk, [h, w]) in ended.iter().enumerate() {
                         let rank = |e: &End| u8::from(e.how != how::ADMITTED);
-                        let bad = |e: &End| e.how.starts_with("REPEAT") || e.how.starts_with("CYCLE");
+                        let bad =
+                            |e: &End| e.how.starts_with("REPEAT") || e.how.starts_with("CYCLE");
                         let how = if rank(h) > rank(w) {
                             format!("WORSE: words admitted, homes {}", h.how)
                         } else if rank(h) < rank(w) {
@@ -847,14 +848,7 @@ fn measure(case: &Case, place: &str, compare: bool, out: &mut Report) {
                         } else {
                             continue;
                         };
-                        let key = (
-                            place.to_owned(),
-                            way,
-                            case.file.clone(),
-                            take,
-                            crew,
-                            how,
-                        );
+                        let key = (place.to_owned(), way, case.file.clone(), take, crew, how);
                         out.versus
                             .entry(key)
                             .or_insert_with(|| {
@@ -889,7 +883,10 @@ fn measure(case: &Case, place: &str, compare: bool, out: &mut Report) {
                     }
                 }
                 if compare && crew > 2 && case.sweep_broke(take, start) {
-                    let got = out.broke.entry((case.file.clone(), take, crew)).or_default();
+                    let got = out
+                        .broke
+                        .entry((case.file.clone(), take, crew))
+                        .or_default();
                     *got.entry("starts".to_owned()).or_default() += 1;
                     for walk in 0..10 {
                         let e = case.run(take, !take, start, walk, Rule::Homes);
@@ -905,7 +902,9 @@ fn measure(case: &Case, place: &str, compare: bool, out: &mut Report) {
                 // 25 of the refused starts of each load, command and crew, by a fixed seed.
                 let mut seed = 5580_u64 + out.first.len() as u64;
                 for _ in 0..25.min(refused.len()) {
-                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
                     let k = (seed >> 33) as usize % refused.len();
                     let (n, no) = refused.swap_remove(k);
                     let (who, to) = case
@@ -993,7 +992,12 @@ fn every_holder_has_one_home() {
                         }
                         let mut r = Report::default();
                         measure(&case, name, yaw == 0, &mut r);
-                        out.push((case.file.clone(), structure.is_part(e.get("kind").and_then(json::Value::str).expect("a kind")), r));
+                        out.push((
+                            case.file.clone(),
+                            structure
+                                .is_part(e.get("kind").and_then(json::Value::str).expect("a kind")),
+                            r,
+                        ));
                     }
                     if Load::of(e).is_ok_and(|l| l.long.y != 0) {
                         for (name, yaw) in [("stands", 0), ("stands, 37°", 37_000)] {
@@ -1055,7 +1059,9 @@ fn every_holder_has_one_home() {
         }
     }
     for ((place, way, file, take, crew, how), (n, one)) in &total.versus {
-        println!("VERSUS {words} | {place} | {way} | {file} | take {take} | {crew} | {how} | {n} | {one}");
+        println!(
+            "VERSUS {words} | {place} | {way} | {file} | take {take} | {crew} | {how} | {n} | {one}"
+        );
     }
     for (place, (least, one)) in &total.clear {
         println!("CLEAR | {place} | {least} µm | {one}");
