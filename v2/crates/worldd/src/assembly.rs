@@ -3738,7 +3738,7 @@ mod tests {
         /// A holder's own floor, the holder on the crew's ground (a porch, a deck).
         Floor,
         /// A holder's slot (a seat), and one whose point the holder does not state, so nothing says where it is.
-        Seat,
+        Slot,
         SeatOfNoPoint,
     }
 
@@ -3901,11 +3901,11 @@ mod tests {
             let row = [7, off.x / 1000, off.y / 1000, off.z / 1000];
             let point = Value::Array(vec![Value::Array(row.map(int).to_vec())]);
             let fields = match rests {
-                Rests::Seat => BTreeMap::from([(sim::ground::scene::F_SLOTS, point)]),
+                Rests::Slot => BTreeMap::from([(sim::ground::scene::F_SLOTS, point)]),
                 _ => BTreeMap::new(),
             };
             let (slot, support) = match rests {
-                Rests::Seat | Rests::SeatOfNoPoint => (Some(7), Support::Slot),
+                Rests::Slot | Rests::SeatOfNoPoint => (Some(7), Support::Slot),
                 _ => (
                     None,
                     Support::Surface {
@@ -4635,7 +4635,7 @@ mod tests {
         for (rests, y, room) in [
             (Rests::Floor, 150_000, 560_000),
             (Rests::Floor, 2_500_000, 560_000),
-            (Rests::Seat, 450_000, 2_310_000),
+            (Rests::Slot, 450_000, 2_310_000),
         ] {
             let why = format!("{rests:?}, {y} µm up, {room} µm of room");
             let at = |out: i64| Vec3 {
@@ -4657,7 +4657,7 @@ mod tests {
         let line = [1_000_000, 0];
         let at = Vec3::new(900_000_000, 0, 900_000_000);
         let world = |rests| PutWorld::resting(sim::ground::scene::GROUND, at, line, rests);
-        let put = world(Rests::Seat).put(span, feet);
+        let put = world(Rests::Slot).put(span, feet);
         put.expect("placed, it is in nobody's way");
         refused_as_before(&mut world(Rests::SeatOfNoPoint), "a body with no place");
     }
