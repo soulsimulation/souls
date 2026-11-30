@@ -1831,6 +1831,8 @@ fn step_proof_a_body_comes_onto_the_site_of_a_5528_walk() {
 const MATCH_FEET: (i64, i64) = (935_000, 0);
 const MATCH_BASE: (i64, i64) = (934_826, -18_048);
 const MATCH_END: (i64, i64) = (954_822, -18_434);
+/// A restart test's world writes a checkpoint about every 2 KiB of log.
+const RESTART_SERVE: &[&str] = &["--checkpoint-every", "2048"];
 /// How many worlds may be made for one that matches.
 const MATCH_TRIES: usize = 12;
 
@@ -1847,7 +1849,7 @@ fn agree(a: (i64, i64), b: (i64, i64)) -> bool {
 /// at rest, its place as this test works it out, and the cut by the engine's own check. The engine's own place is read
 /// from where its put really ends ([`matched_known`], and after every start). `None` when its frame is at another
 /// angle: it is said, and is not a start.
-fn match_world(tag: &str, kind: Kind) -> Option<(Crew, Goes, Vec<Vec3>)> {
+fn match_world(tag: &str, kind: Kind, serve: &[&str]) -> Option<(Crew, Goes, Vec<Vec3>)> {
     let half = match kind {
         Kind::Step => 935_000,
         Kind::Walk => 955_000,
@@ -1856,6 +1858,7 @@ fn match_world(tag: &str, kind: Kind) -> Option<(Crew, Goes, Vec<Vec3>)> {
         tag,
         souls: 4,
         half,
+        serve,
         ..Make::default()
     });
     // Both arms' fronts stand at the same point of the world, and the put goes to the same point.
@@ -1896,7 +1899,7 @@ fn match_world(tag: &str, kind: Kind) -> Option<(Crew, Goes, Vec<Vec3>)> {
 fn matched_known(tag: &str, kind: Kind) {
     let product = if on_main() { "main" } else { "branch" };
     let (mut c, goes, _) = (1..=MATCH_TRIES)
-        .find_map(|t| match_world(&format!("{tag}k{t}"), kind))
+        .find_map(|t| match_world(&format!("{tag}k{t}"), kind, &[]))
         .unwrap_or_else(|| panic!("NO RESULT: none of {MATCH_TRIES} worlds matched"));
     let g = c.w.ground;
     let wide = v3(goes.at.x + 4 * M, 0, goes.at.z + 4 * M);
@@ -1943,8 +1946,8 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
     for (n, how) in by_start.iter().enumerate() {
         for world in 1..=2 {
             let id = format!("{product} {kind:?} {into:?} start {n} world {world}");
-            let made =
-                (1..=MATCH_TRIES).find_map(|t| match_world(&format!("{tag}{n}{world}{t}"), kind));
+            let made = (1..=MATCH_TRIES)
+                .find_map(|t| match_world(&format!("{tag}{n}{world}{t}"), kind, &[]));
             let Some((mut c, goes, at)) = made else {
                 missing.push(format!("{id}: none of {MATCH_TRIES} worlds matched"));
                 continue;
@@ -2091,6 +2094,138 @@ fn step_known_step() {
         return;
     }
     matched_known("p12ks", Kind::Step);
+}
+
+/// On main, the step's own start from the posted points: its put is refused `site.occupied`, naming the front, and the
+/// place it prints is the one worked out here, to the millimetre printed, on each axis. That finds a place wrong by a
+/// whole step (10 mm); it does not find one wrong by less than a millimetre.
+#[test]
+fn step_known_printed_place() {
+    if !on_main() {
+        say!("the branch steps here, and refuses nothing: not run");
+        return;
+    }
+    let (mut c, goes, at) = (1..=MATCH_TRIES)
+        .find_map(|t| match_world(&format!("p12kp{t}"), Kind::Step, &[]))
+        .unwrap_or_else(|| panic!("NO RESULT: none of {MATCH_TRIES} worlds matched"));
+    let g = c.w.ground;
+    let wide = v3(goes.at.x + 4 * M, 0, goes.at.z + 4 * M);
+    go(&mut c.hands, g, &[(2, wide)], "the third Soul round");
+    c.exactly(2, v3(goes.at.x + 2_600_000, 0, goes.at.z));
+    let before = c.rest();
+    assert_eq!(&before[..2], &at[..2], "SETUP: the carriers have not moved");
+    let places = c.places(&goes);
+    let crew = c.crew;
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    let after = c.rest();
+    say!(
+        "PRINTED on main: {got:?}; the front {} is at {:?}, its place worked out here {:?}",
+        show(c.bodies[0]),
+        before[0],
+        places[0]
+    );
+    no_next(&mut c, &goes, &got);
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "site.occupied"),
+        "STOP: {got:?}"
+    );
+    assert!(
+        got.detail.starts_with(&format!("{} ", show(c.bodies[0]))),
+        "STOP: it does not name the front: {got:?}"
+    );
+    place_as_said(&c, &got, &places);
+    assert_eq!(before, after, "nobody moved");
+}
+
+/// A world that is not killed, at the posted start, of the kind the restart tests kill: the front's real start and end
+/// and each tick of its own walk, from the log's rows. The kill tests' moments are shares of this walk.
+fn recorded(tag: &str, kind: Kind) {
+    let product = if on_main() { "main" } else { "branch" };
+    let (mut c, goes, at) = (1..=MATCH_TRIES)
+        .find_map(|t| match_world(&format!("{tag}{t}"), kind, RESTART_SERVE))
+        .unwrap_or_else(|| panic!("NO RESULT: none of {MATCH_TRIES} worlds matched"));
+    let places = c.places(&goes);
+    let mark = all_parts(&c.w.dir).len();
+    let crew = c.crew;
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    let after = c.rest();
+    let said = phases(&c.w.dir, crew, mark);
+    no_next(&mut c, &goes, &got);
+    let first = said.iter().find(|(_, p)| p == FIT).map(|p| p.0);
+    let over = said.iter().find(|(_, p)| p == FITTED).map(|p| p.0);
+    say!("RECORD {product} {kind:?}: {got:?}; phases {said:?}");
+    let (Some(first), Some(over)) = (first, over) else {
+        panic!("NO RESULT: no set-in that began and was seated: {said:?}");
+    };
+    let parts = all_parts(&c.w.dir);
+    let mut pos: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let (mut from, mut t0, mut walk) = (None, None, Vec::new());
+    for (m, p) in parts.iter().enumerate().take(over + 1) {
+        pos.extend(rows_of(p));
+        if m + 1 < first {
+            continue;
+        }
+        let tick = match p.rest.get(&answers::TICK) {
+            Some(Value::Uint(t)) => *t,
+            _ => panic!("NO RESULT: part {m} has no tick"),
+        };
+        let front = pos[&c.bodies[0]];
+        let start = *from.get_or_insert(front);
+        if m == first {
+            t0 = Some(tick);
+        }
+        let far = plan(start, front);
+        say!(
+            "RECORD {product} {kind:?}: tick {tick} ({:?} from the set-in's first), part {m}: the front {:?}, {far} µm \
+             along",
+            t0.map(|t| tick as i64 - t as i64),
+            by(front, &goes)
+        );
+        walk.push((tick, far));
+    }
+    let whole_walk = walk.last().expect("rows").1;
+    say!(
+        "RECORDED {product} {kind:?}: the front's feet at rest {:?}, its place worked out here {:?}, its first row \
+         {:?}, its last row {:?}, at rest after {:?} (all by the put point); its own walk is {whole_walk} µm; it is at \
+         its end from tick {:?}; the set-in is ticks {:?} to {:?}",
+        by(at[0], &goes),
+        by(places[0], &goes),
+        from.map(|p| by(p, &goes)),
+        by(pos[&c.bodies[0]], &goes),
+        by(after[0], &goes),
+        walk.iter().find(|w| w.1 == whole_walk).map(|w| w.0),
+        t0,
+        walk.last().map(|w| w.0)
+    );
+    assert_eq!(got.kind, 1, "NO RESULT: the put: {got:?}");
+    assert_eq!(
+        from,
+        Some(at[0]),
+        "NO RESULT: its first row is not its rest"
+    );
+    assert_eq!(
+        pos[&c.bodies[0]], after[0],
+        "NO RESULT: its last row is not its rest"
+    );
+    assert!(
+        agree(by(after[0], &goes), MATCH_END),
+        "STOP: not the posted end"
+    );
+}
+
+#[test]
+fn step_record_walk() {
+    recorded("p12rw", Kind::Walk);
+}
+
+#[test]
+fn step_record_step() {
+    if on_main() {
+        say!("main has no step: not run");
+        return;
+    }
+    recorded("p12rs", Kind::Step);
 }
 
 #[test]
