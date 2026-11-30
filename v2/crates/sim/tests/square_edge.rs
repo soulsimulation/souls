@@ -470,6 +470,17 @@ fn ponds(list: &[([i32; 4], Ground)]) -> Import {
     import_eden::load(&text).expect("the ponds load")
 }
 
+/// What a pond test asks: its name, the point (mm), the pond before the line and those past it (m), and the squares
+/// the two are in.
+type Pond = (
+    &'static str,
+    [i64; 2],
+    [i32; 4],
+    Vec<[i32; 4]>,
+    (i32, i32),
+    (i32, i32),
+);
+
 /// On a line, a body is found in the first square whose ground there it may stand on: what it cannot use past the line
 /// (water, wading ground) never hides what it can before it, and what it can use past the line is still found first.
 #[test]
@@ -486,14 +497,7 @@ fn a_body_is_found_on_the_ground_it_may_stand_on_whatever_lies_past_the_line() {
         for past in kinds {
             // A line in x, a line in z, and a corner with `before` in the last square looked in and `past` in the
             // three others.
-            let shapes: [(
-                &str,
-                [i64; 2],
-                [i32; 4],
-                Vec<[i32; 4]>,
-                (i32, i32),
-                (i32, i32),
-            ); 3] = [
+            let shapes: [Pond; 3] = [
                 (
                     "x",
                     [16_000, 5_500],
