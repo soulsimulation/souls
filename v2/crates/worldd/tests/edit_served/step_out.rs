@@ -231,15 +231,9 @@ impl Goes {
             self.at
         };
         let turn = Quat::IDENTITY;
-        // A point is on the crew's own ground, the open ground or a floor; every holder here is on the open ground.
-        let ground = if self.slot.is_some() {
-            w.ground
-        } else {
-            self.node
-        };
         cut_at(
             copy.tree(),
-            ground,
+            w.ground,
             part,
             to,
             place,
@@ -367,20 +361,61 @@ fn short_crew_env(
 /// The front's and the back's places where the part goes, as [`worldd::assembly::Assembly::put`] works them out
 /// (#5528): half the span either way along the crew's line as it is once the part is turned as it is seated (unturned,
 /// on this unturned ground), so turned back by how the part is held in the crew's slot now. Not simply along x: a part
-/// held a degree off its turn has its places some 10 mm off that line.
+/// held a degree off its turn has its places some 10 mm off that line. On the plan only, so for a part held upright: one
+/// held lying (a frame taken from where it lay), put standing, has its crew's line straight up, and both places in its
+/// middle. That is no result.
 fn places_at(c: &StandCrew, span: i64, goes: &Goes) -> [Vec3; 2] {
     let (copy, _) = served_copy(&c.w);
     let t = copy.tree();
     let part = t.node(t.handle(c.fa).unwrap()).unwrap();
     assert_eq!(part.parent(), Some(c.crew), "SETUP: the crew holds it");
-    let [w, x, y, z] = part.place().unwrap().orientation.parts();
+    let held = part.place().unwrap();
+    places_held((held.position, held.orientation), span, goes.at)
+        .unwrap_or_else(|up| panic!("NO RESULT: the part is held tilted, its crew's line {up} µm up"))
+}
+
+/// [`places_at`] for a part held at `held` (its position and turn in the crew's slot), or how far up or down half its
+/// crew's line goes when it is held tilted: there is no place on the plan then.
+fn places_held(held: (Vec3, Quat), span: i64, at: Vec3) -> Result<[Vec3; 2], i64> {
+    let [w, x, y, z] = held.1.parts();
     let back = Quat::new(w, -x, -y, -z).expect("not a half turn");
-    let held = part.place().unwrap().position;
-    let off = back.rotate(held).unwrap();
-    [span / 2, -(span / 2)].map(|d| {
+    let off = back.rotate(held.0).unwrap();
+    let place = |d: i64| {
         let o = back.rotate(Vec3::new(d, 0, 0)).unwrap();
-        v3(goes.at.x - off.x + o.x, 0, goes.at.z - off.z + o.z)
-    })
+        match o.y.abs() <= 1 {
+            true => Ok(v3(at.x - off.x + o.x, 0, at.z - off.z + o.z)),
+            false => Err(o.y),
+        }
+    };
+    Ok([place(span / 2)?, place(-(span / 2))?])
+}
+
+/// Known answers for [`places_held`]. Held straight, the places are half the span either way on the line; turned level
+/// by 1 degree, they are still the span apart on the plan, turned the other way. Held lying, as a served world held a
+/// frame it was taken from lying (its turn and place there), or tilted by 1 degree, there are none.
+#[test]
+fn step_out_a_tilted_part_has_no_places_and_a_level_one_has_known_ones() {
+    let (span, at) = (1_870_000, v3(1_000_000, 0, 26_000_000));
+    let straight = places_held((Vec3::ZERO, Quat::IDENTITY), span, at);
+    assert_eq!(
+        straight,
+        Ok([v3(1_935_000, 0, 26_000_000), v3(65_000, 0, 26_000_000)])
+    );
+    let turned = Quat::from_yaw_mdeg(1_000).unwrap();
+    let [f, b] = places_held((Vec3::ZERO, turned), span, at).expect("level");
+    assert!((plan(f, b) - span).abs() <= 2, "{f:?} {b:?}");
+    // 935 mm times the cosine of a degree (934.857600 mm) and its sine (16.318000 mm).
+    assert!((f.x - at.x - 934_858).abs() <= 2, "{f:?}");
+    assert!(((f.z - at.z).abs() - 16_318).abs() <= 2, "{f:?}");
+    let half = 536_870_912;
+    let lying = Quat::new(half, -half, -half, -half).unwrap();
+    let up = places_held((v3(-1_219_000, 0, 0), lying), span, at).expect_err("lying");
+    assert_eq!(up.abs(), 935_000, "its crew's line is straight up");
+    // A degree about z, so level no more: the level degree above, its upright axis turned onto z by the lying turn.
+    let back = Quat::new(half, half, half, half).unwrap();
+    let tilted = back.then(turned).unwrap().then(lying).unwrap();
+    let up = places_held((Vec3::ZERO, tilted), span, at).expect_err("tilted");
+    assert!((up.abs() - 16_318).abs() <= 20, "{up}");
 }
 
 /// The crew's part carried so its middle is at `goes`, and how its carriers stand there: each one's feet and its place
@@ -1189,178 +1224,6 @@ fn step_out_home_to_its_stand_from_its_old_cuts_edge() {
     let held = grips(&c);
     let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     assert_eq!(got.kind, 1, "put home, the set-in and the commit: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held);
-}
-
-/// A node's parent, slot, and place in it, as the log has them now.
-fn held_as(c: &StandCrew, id: Id) -> (Option<Id>, Option<u64>, Option<(Vec3, [i64; 4])>) {
-    let (copy, _) = served_copy(&c.w);
-    let n = copy.tree().node(copy.tree().handle(id).unwrap()).unwrap();
-    let place = n.place().map(|p| (p.position, p.orientation.parts()));
-    (n.parent(), n.slot(), place)
-}
-
-/// A crew of two on ground `on` (in the facts' names) takes a frame placed at its point `mid`, each exactly 935 mm from
-/// its middle, and puts it back down at the same point: both its places and both carriers are in the cut. Nothing is
-/// walked with the frame in hand. The crew, the put, where each stands and its places, and the put's answer.
-fn taken_and_put_back(
-    tag: &str,
-    on: &str,
-    mid: Vec3,
-) -> (StandCrew, Goes, [Vec3; 2], [Vec3; 2], BTreeMap<Id, Vec3>, Got) {
-    let d = scratch(tag);
-    let (facts, slots) = yard_world(&d);
-    let node = import_eden::load(&facts).unwrap().nodes[on];
-    let w = seed_entries(&d, &facts, 2, (0, 36), Some(&d.join("entries")));
-    let (creator_id, creator_actor) = creator(0xa9);
-    static_creator(&w, creator_id);
-    let socket = d.join("s");
-    let s = serve_env(&w, &socket, None, &[]);
-    s.line("listening ", 120);
-    let (_, rules) = served_copy(&w);
-    let mut world = connect_socket(&socket);
-    world
-        .set_read_timeout(Some(Duration::from_secs(60)))
-        .unwrap();
-    let mut op = upright(&w, &rules, None, mid.x, mid.z);
-    if let Op::Place { parent, at, .. } = &mut op {
-        *parent = Ref::Node(node);
-        at.support = Support::Surface {
-            surface: node,
-            height: 0,
-        };
-    }
-    let (mut edits, mut planned) = (0, 0);
-    let fa = loop {
-        edits += 1;
-        let bytes = edit_intent(&w, creator_actor, edits, planned, op.clone());
-        world
-            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
-            .unwrap();
-        world.write_all(&bytes).unwrap();
-        let got = socket_answer(&mut world);
-        planned = planned.max(got.version);
-        if got.reason != "edit.stale" {
-            assert_eq!(got.kind, 1, "SETUP: the frame placed: {got:?}");
-            break got.names[&1];
-        }
-    };
-    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    for (hand, side) in hands.iter_mut().zip([1, -1]) {
-        hand.walk_to(node, v3(mid.x + side * 1_500_000, 0, mid.z));
-        let got = socket_end(&mut hand.s);
-        assert_eq!(got.kind, 1, "SETUP: to the frame: {got:?}");
-    }
-    let (fb, bb) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
-    // `crew` is the offer's, below.
-    let (stand, bay) = (node, None);
-    let mut c = StandCrew {
-        w,
-        _s: s,
-        hands,
-        g: node,
-        stand,
-        fa,
-        crew: node,
-        fb,
-        bb,
-        bay,
-        slots,
-    };
-    pair_exactly(&mut c, mid, 935_000);
-    let offer = BTreeMap::from([
-        (1, pinned_activity(&c.w, "mars:carry_activity")),
-        (2, Value::Text(Name::new("mars:front").unwrap())),
-        (3, Value::Array(vec![bb.to_value()])),
-    ]);
-    // On the open ground, wherever the two stand: an imported floor takes no crew of its own (`child-not-admitted`).
-    let g = c.w.ground;
-    let got = c.hands[0].act("activity:offer", g, offer);
-    assert_eq!(got.kind, 1, "SETUP: offered: {got:?}");
-    c.crew = created_by(&c.w, &got.entries, "mars:carry_activity@");
-    let crew = c.crew;
-    let got = c.hands[1].act("activity:accept", crew, BTreeMap::new());
-    assert_eq!(got.kind, 1, "SETUP: accepted: {got:?}");
-    say!("{on}: before the take, the frame is {:?}", held_as(&c, fa));
-    let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, fa.to_value())]));
-    say!("{on}: the take: {got:?}");
-    assert_eq!(got.kind, 1, "SETUP: taken: {got:?}");
-    say!("{on}: at the take's answer, the frame is {:?}, the crew {:?}", held_as(&c, fa), held_as(&c, crew));
-    std::thread::sleep(Duration::from_secs(3));
-    say!("{on}: 3 s later, the frame is {:?}, the crew {:?}", held_as(&c, fa), held_as(&c, crew));
-    let (copy, _) = served_copy(&c.w);
-    for body in [fb, bb] {
-        let n = copy.tree().handle(body).unwrap();
-        let under = copy.tree().node(n).unwrap().parent();
-        assert_eq!(under, Some(node), "SETUP: each carrier stands on {on}");
-    }
-    let goes = Goes {
-        node,
-        slot: None,
-        at: mid,
-    };
-    let feet = say_where(&c, &goes, on);
-    let feet = [feet[0], feet[1]];
-    let span = plan(feet[0], feet[1]);
-    assert_eq!(span, 1_870_000, "SETUP: the span at the take");
-    let places = places_at(&c, span, &goes);
-    let mut needs = true;
-    for (f, p) in feet.iter().zip(&places) {
-        let (a, b) = (goes.cuts(&c.w, fa, *f), goes.cuts(&c.w, fa, *p));
-        say!("{on}: feet {f:?} in the cut: {a}; its place as worked out here {p:?}, in the cut: {b}");
-        needs &= a && b;
-    }
-    let held = grips(&c);
-    // A place not where it should be is a setup that does not count, but the put is sent before that is asked: where
-    // the engine refuses it, it prints its own place, which says whose working out is at fault.
-    if !needs {
-        let got = c.hands[0].act("part:put", crew, goes.params());
-        say!("{on}: the put, its setup not as it should be: {got:?}");
-        let worked = places.map(|p| format!("{},{}", as_printed(p.x), as_printed(p.z)));
-        say!("{on}: the places worked out here, as the engine prints one: {worked:?}");
-        std::thread::sleep(Duration::from_secs(3));
-        say!("{on}: 3 s on, the frame is {:?}, the two are at {:?}", held_as(&c, fa), rest(&c.w, &[fb, bb]));
-        panic!("SETUP: each carrier's feet and place are in the cut");
-    }
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    (c, goes, feet, places, held, got)
-}
-
-/// On a floor (the test world's hall) no step is tried: a body just off a floor's edge would not be counted. The put
-/// is refused three times with main's words to the letter, nobody moves and the crew still holds its frame. Its next
-/// still loops, so this crew is still stuck: a gap this leaves open, not one it passes.
-#[test]
-fn step_out_on_a_floor_is_refused_as_before_and_moves_nobody() {
-    let mid = v3(0, 0, -15 * M);
-    let (c, _, feet, places, _, got) = taken_and_put_back("p5612g", "hall/floor-0", mid);
-    assert_eq!(
-        (got.kind, got.reason.as_str()),
-        (2, "site.occupied"),
-        "{got:?}"
-    );
-    let k = place_as_the_engine_has_it(&c, &got, &places).expect("a place");
-    let at = |p: Vec3| format!("{},{}", as_printed(p.x), as_printed(p.z));
-    let (who, again) = (
-        show([c.fb, c.bb][k]),
-        format!("{} {}", show(c.crew), at(mid)),
-    );
-    let main = format!(
-        "{who} holds {} and would stand where it goes (at {} m; its place {} m); next: carry to {again}, then part \
-         put {again}",
-        show(c.fa),
-        at(feet[k]),
-        at(places[k])
-    );
-    assert_eq!(got.detail, main, "main's words");
-    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "still held");
-}
-
-/// The same crew, frame and put on the open ground, 20 m away from the hall: it goes in.
-#[test]
-fn step_out_the_same_put_on_the_open_ground_goes_in() {
-    let mid = v3(0, 0, 26 * M);
-    let (c, goes, feet, places, held, got) = taken_and_put_back("p5612o", "ground", mid);
-    assert_eq!(got.kind, 1, "on the open ground: {got:?}");
     stepped_clear(&c, &goes, &feet, &places, &held);
 }
 
