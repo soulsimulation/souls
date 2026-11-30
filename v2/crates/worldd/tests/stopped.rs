@@ -8,6 +8,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+mod world_child;
+use world_child::SpawnWorld;
+
 fn worldd() -> Command {
     Command::new(env!("CARGO_BIN_EXE_worldd"))
 }
@@ -58,7 +61,7 @@ fn stopped_by(dir: &Path, socket: &Path, signal: &str) -> (std::process::ExitSta
         .env_remove("SOULS_BACKUP_KEY_FILE")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .expect("worldd serve starts");
     let (tx, lines) = channel();
     let mut readers = Vec::new();
@@ -210,7 +213,7 @@ fn asked_to_stop(
     signal: libc::c_int,
     stderr: Stderr,
 ) -> Result<(std::process::ExitStatus, Duration, Vec<String>), String> {
-    let (mut said, pipe) = std::io::pipe().expect("a pipe");
+    let (said, pipe) = std::io::pipe().expect("a pipe");
     let mut world = World(
         worldd()
             .args(["serve", "--dir"])
@@ -221,7 +224,7 @@ fn asked_to_stop(
             .env_remove("SOULS_BACKUP_KEY_FILE")
             .stdout(Stdio::piped())
             .stderr(pipe.try_clone().expect("its stderr"))
-            .spawn()
+            .spawn_world()
             .expect("worldd serve starts"),
     );
     let (tx, lines) = channel();

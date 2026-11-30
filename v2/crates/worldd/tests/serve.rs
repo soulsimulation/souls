@@ -22,6 +22,9 @@ use sim::log::{FileStore, Log};
 use sim::text::{Grade, Store};
 use worldd::answers::{self, STATE};
 
+mod world_child;
+use world_child::SpawnWorld;
+
 thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
     static PROGRESSED: std::cell::RefCell<std::collections::BTreeSet<(Vec<u8>, u64)>> =
@@ -94,7 +97,7 @@ fn serve_env(dir: &Path, socket: &Path, more: &[&std::ffi::OsStr], env: &[(&str,
     for (k, v) in env {
         c.env(k, v);
     }
-    let mut child = c.spawn().expect("worldd serve starts");
+    let mut child = c.spawn_world().expect("worldd serve starts");
     let (tx, lines) = channel();
     let all = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let out = child.stdout.take().expect("stdout");
@@ -329,7 +332,9 @@ fn w5631_a_world_ends_when_its_test_process_is_killed() {
     if !ended {
         world.kill();
         let killed = world.ended(Duration::from_secs(10));
-        panic!("still running 10 s after its test process was killed; ended by this test: {killed}");
+        panic!(
+            "still running 10 s after its test process was killed; ended by this test: {killed}"
+        );
     }
     let _ = std::fs::remove_dir_all(&d);
 }
