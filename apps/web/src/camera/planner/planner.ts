@@ -71,6 +71,10 @@ export const TUNING = {
    *  the forecast past the second the page knows swings across the street, and a shot that stood for the whole of
    *  it when taken was down to a second and a half 0.3 s later: four hand-overs in 1.3 s on the reel). */
   aheadAge: 2,
+  /** A camera that stands is handed on from this far ahead, whatever its age: what ends its shot is its subject
+   *  walking out of its range or up to it, which the forecast has right (C17: a carry crew walked into a camera
+   *  that stood in its way and was handed on from a second before). */
+  aheadHold: 1.5,
   /** A cut view is waited out when the forecast clears it within this (§4.7). */
   wait: 1.5,
   /** Blind for this long, whatever was tried meanwhile, is answered by a cut (C12). */
@@ -215,7 +219,7 @@ export class FollowPlanner {
     this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
     else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
-    else if (this.next && t >= this.failAt - (t - this.since < TUNING.aheadAge ? TUNING.aheadLate : TUNING.ahead) && this.following && this.following.lasts >= TUNING.aheadLasts && !this.heirBehind) this.take(t, this.next, 'ahead');
+    else if (this.next && t >= this.failAt - (this.shot.anchor ? TUNING.aheadHold : t - this.since < TUNING.aheadAge ? TUNING.aheadLate : TUNING.ahead) && this.following && this.following.lasts >= TUNING.aheadLasts && !this.heirBehind) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
     if (!this.pending && t >= this.decideAt) { this.decideAt = t + TUNING.decide; const ctx = this.scene(t, s, view); this.pending = { s, view, from: [this.rig.eye[0], this.rig.eye[1], this.rig.eye[2]], shots: candidates(s, lens.fov, lens.aspect, ctx), at: 0, out: [], ctx }; }
@@ -464,8 +468,8 @@ export class FollowPlanner {
       if (to) return this.take(t, { ...to.shot, over: T.descend, move: 'push' }, 'better');
     }
     // before the running shot fails: hand over to the successor, now
-    if (cur.lasts <= T.ahead) {
-      if (age < T.aheadAge && cur.lasts > T.aheadLate) return;
+    if (cur.lasts <= (shot.anchor ? T.aheadHold : T.ahead)) {
+      if (!shot.anchor && age < T.aheadAge && cur.lasts > T.aheadLate) return;
       const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts >= T.aheadLasts) ?? (cur.lasts <= T.aheadLate ? this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1) : null);
       // (C17: where the only move leads behind the subject, as when it has turned a corner away from a camera that
       // led it, a cut to its front is the better hand-over when one is to be had: on the reel the camera slid round
