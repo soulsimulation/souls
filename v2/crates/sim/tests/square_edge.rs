@@ -565,7 +565,7 @@ fn a_body_is_found_on_the_ground_it_may_stand_on_whatever_lies_past_the_line() {
     assert!(out.is_empty(), "{out:#?}");
 }
 
-/// On a line, ground before it counts as near only within the grid's rounding (2 mm), however far the caller's
+/// On a line, ground before it counts as near only within the grid's rounding (1 mm), however far the caller's
 /// tolerance reaches: ground that ends further off, with none past the line, is not near. Both are measured from the
 /// point to its millimetre, as before.
 #[test]
@@ -581,71 +581,103 @@ fn ground_before_a_line_is_near_only_within_the_grids_rounding() {
         assert!(map.spot(g, p).is_none(), "{k} mm: on it");
         let near = map.spot_near(g, p, AT_EDGE).map(|s| s.at);
         println!("ground ends {k} mm before the line: near {near:?}");
-        assert_eq!(near, (k <= 2).then_some([SQUARE - k, 0, 5_000]));
-        // Whatever reach is asked for: past 2 mm, the ground before the line is never the answer.
-        for tol in [2, AT_EDGE, 1_200, 6_000, 20_000] {
+        assert_eq!(near, (k <= 1).then_some([SQUARE - k, 0, 5_000]));
+        // Whatever reach is asked for: past 1 mm, the ground before the line is never the answer.
+        for tol in [1, 2, AT_EDGE, 1_200, 6_000, 20_000] {
             let s = map.spot_near(g, p, tol);
             let before = s.is_some_and(|s| map.patch_of(s.piece).square == Some((0, 0)));
-            assert_eq!(before, k <= 2, "{k} mm off, a reach of {tol} mm: {s:?}");
+            assert_eq!(before, k <= 1, "{k} mm off, a reach of {tol} mm: {s:?}");
         }
     }
 }
 
-/// Every point the mover holds that rounds onto a line is found within the millimetre the map's rounding can take it
-/// off its ground, however the ground before the line slants to it: a block past the line, and boxes past it turned by
-/// many angles, a corner of each reaching over the line, so that the ground widens away from it and a held point beside
-/// the corner can round to the line off that ground. Each place an edge of that ground meets the line is tried every
-/// 100 µm for 1.5 mm each way along it.
-#[test]
-fn a_held_point_by_a_slanted_edge_on_a_line_is_found_within_a_millimetre() {
-    let make = |s: i64| world(&[block(SQUARE, 2_000, 6_000, s)], None, None);
-    let (flush, _) = flush(make, [SQUARE, 5_000], (0, 0), (1, 0));
-    let (mut corners, mut held, mut off_spot, mut most) = (0, 0, 0, 0);
-    for turn in (1..90).step_by(4) {
-        for dx in [0, 137, 411] {
-            let im = with_turned(flush, [16_400 + dx, 5_000], turn * 1_000);
-            let (map, surface, g) = ground(&im);
-            let open = OpenGround::of(&im.tree, g, HUMAN_RADIUS).expect("the ground");
-            let on_line: std::collections::BTreeSet<i64> = open
-                .cut_square(0, 0)
-                .pieces
-                .iter()
-                .flat_map(|p| p.outline.iter().flatten())
-                .filter(|v| i64::from(v[0]) == SQUARE && (2_500..7_500).contains(&v[2]))
-                .map(|v| i64::from(v[2]))
-                .collect();
-            for z in on_line {
-                corners += 1;
-                for i in -15..=0 {
-                    for j in -15..=15 {
-                        let q = [LINE + i * 100, z * 1_000 + j * 100];
-                        if q[0] < LINE - 500 || !surface.holds(q) {
-                            continue;
-                        }
-                        held += 1;
-                        let at = Vec3::new(q[0], 0, q[1]);
-                        let near = map
-                            .spot_near(g, at, AT_EDGE)
-                            .unwrap_or_else(|| panic!("turned {turn}°: {q:?} µm is not found"));
-                        off_spot += usize::from(map.spot(g, at).is_none());
-                        let p = q.map(|v| (v + 500) / 1_000);
-                        let d2 = (near.at[0] - p[0]).pow(2) + (near.at[2] - p[1]).pow(2);
-                        most = most.max(d2);
-                        assert_eq!(map.off_piece(near.piece, [near.at[0], near.at[2]]), 0);
-                        for tol in [2, 1_200, 20_000] {
-                            assert_eq!(map.spot_near(g, at, tol), Some(near), "{q:?}, {tol} mm");
-                        }
-                    }
+/// How far from a held point's millimetre the point [`Map::spot_near`] returns may be on one axis and on the other, mm:
+/// it is matched at most 1 mm off, on one axis only (`sim::routes`' own test and its `LINE_OFF`), then moved onto the
+/// piece a millimetre on each axis at a time, three times at most. A different limit from the match's, and the same
+/// away from lines.
+const RETURNED: [i64; 2] = [1 + 3, 3];
+
+/// What the map answers for held points by slanted edges: how many there are, how many are on no piece once rounded,
+/// and the furthest returned from its millimetre, mm².
+#[derive(Default, Debug)]
+struct Slanted {
+    edges: usize,
+    held: usize,
+    off_spot: usize,
+    most: i64,
+}
+
+impl Slanted {
+    /// Asks every 100 µm for 1.5 mm round `at` (mm), of the points `only` picks (µm).
+    fn round(&mut self, im: &Import, at: &[[i64; 2]], only: impl Fn([i64; 2]) -> bool) {
+        let (map, surface, g) = ground(im);
+        for c in at {
+            self.edges += 1;
+            for (i, j) in (-15..=15).flat_map(|i| (-15..=15).map(move |j| (i, j))) {
+                let q = [c[0] * 1_000 + i * 100, c[1] * 1_000 + j * 100];
+                if !only(q) || !surface.holds(q) {
+                    continue;
+                }
+                self.held += 1;
+                let p = Vec3::new(q[0], 0, q[1]);
+                let near = map
+                    .spot_near(g, p, AT_EDGE)
+                    .unwrap_or_else(|| panic!("{q:?} µm is not found"));
+                self.off_spot += usize::from(map.spot(g, p).is_none());
+                let mm = q.map(|v| (v + 500) / 1_000);
+                let d = [(near.at[0] - mm[0]).abs(), (near.at[2] - mm[1]).abs()];
+                let (more, less) = (d[0].max(d[1]), d[0].min(d[1]));
+                assert!(more <= RETURNED[0] && less <= RETURNED[1], "{q:?}: {d:?}");
+                self.most = self.most.max(d[0] * d[0] + d[1] * d[1]);
+                // It is on its piece, and the mover holds it.
+                let on = [near.at[0], near.at[2]];
+                assert_eq!(map.off_piece(near.piece, on), 0, "{q:?}: {near:?}");
+                assert!(surface.holds(on.map(|v| v * 1_000)), "{q:?}: {near:?}");
+                for tol in [1, 1_200, 20_000] {
+                    assert_eq!(map.spot_near(g, p, tol), Some(near), "{q:?}, {tol} mm");
                 }
             }
         }
     }
-    println!(
-        "{corners} corners on the line, {held} held points that round onto it; {off_spot} on no piece once rounded; \
-         the furthest found {most} mm² off"
-    );
-    assert!(off_spot > 0, "some need the tolerance");
-    assert!(most <= 1, "{most} mm²");
+}
+
+/// Every point the mover holds by a slanted edge is found, asked with a reach of 1 mm (its match), and the point
+/// returned is ground the mover holds within [`RETURNED`] of it. On a line: a block past it, and boxes past it turned
+/// by many angles, a corner of each reaching over the line, so that the ground before the line widens away from it and
+/// a held point beside the corner can round to the line off that ground; asked where an edge of that ground meets the
+/// line. And well inside a square, as on main: boxes turned as much, asked at the corners of the ground round them.
+#[test]
+fn a_held_point_by_a_slanted_edge_is_found_and_returned_on_the_ground() {
+    let make = |s: i64| world(&[block(SQUARE, 2_000, 6_000, s)], None, None);
+    let (flush, _) = flush(make, [SQUARE, 5_000], (0, 0), (1, 0));
+    let corners = |im: &Import, pick: &dyn Fn([i64; 2]) -> bool| -> Vec<[i64; 2]> {
+        let open = OpenGround::of(&im.tree, im.nodes["ground"], HUMAN_RADIUS).expect("the ground");
+        let all = open.cut_square(0, 0).pieces;
+        let all = all.iter().flat_map(|p| p.outline.iter().flatten());
+        let all = all.map(|v| [i64::from(v[0]), i64::from(v[2])]);
+        let set: std::collections::BTreeSet<[i64; 2]> = all.filter(|&c| pick(c)).collect();
+        set.into_iter().collect()
+    };
+    let (mut inside, mut on_line) = (Slanted::default(), Slanted::default());
+    for turn in (1..90).step_by(4) {
+        for dx in [0, 137, 411] {
+            let im = with_turned(flush, [8_000 + dx, 5_000], turn * 1_000);
+            let at = corners(&im, &|c| {
+                (6_000..10_500).contains(&c[0]) && (3_000..7_000).contains(&c[1])
+            });
+            inside.round(&im, &at, |_| true);
+        }
+    }
+    println!("well inside a square, as on main: {inside:?}");
+    for turn in (1..90).step_by(4) {
+        for dx in [0, 137, 411] {
+            let im = with_turned(flush, [16_400 + dx, 5_000], turn * 1_000);
+            let at = corners(&im, &|c| c[0] == SQUARE && (2_500..7_500).contains(&c[1]));
+            on_line.round(&im, &at, |q| (LINE - 500..=LINE).contains(&q[0]));
+        }
+    }
+    println!("on a line: {on_line:?}");
+    assert!(inside.off_spot > 0 && on_line.off_spot > 0, "some need it");
 }
 
 /// A wall a metre thick that a line runs through, its middle past the line: a point on the line inside it lies nearer
