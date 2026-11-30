@@ -481,7 +481,17 @@ pub struct Engine {
     /// #5658: the takes waiting while the world walks a carrier to its place at the part ([`walk_in_places`]): by
     /// crew, the take's intent and for how many ticks it has waited.
     walk_ins: BTreeMap<Id, (Id, u32)>,
+    /// #5658: the acts begun since the last call whose own move takes longer than an act is open for by default (a
+    /// put's walk in from further off, a take that walks a carrier to its place), each with when it is due at the latest
+    /// ([`Engine::long_acts`]).
+    long: Vec<(Id, Micros)>,
 }
+
+/// #5658: how long a put stays open from when its set-in begins, and a take from when a carrier is walked to its place,
+/// µs: the longest set-in ([`crate::assembly::PUT_FAR`] at a set-in's pace, 30 s) and the wait for its commit (30 s),
+/// with room; the walk in ([`WALK_IN_TICKS`]) and the lift.
+const PUT_OPEN: Micros = 90_000_000;
+const TAKE_OPEN: Micros = 40_000_000;
 
 /// #5658: how far off its place at a part a carrier may stand for a take to walk it there (further, the take is
 /// refused naming where to stand, as before), how near counts as there, the pace it is walked at (µm a second), and for
@@ -1504,6 +1514,7 @@ impl Engine {
             ready: BTreeSet::new(),
             passes: None,
             walk_ins: BTreeMap::new(),
+            long: Vec::new(),
         }
     }
 
@@ -2331,6 +2342,7 @@ impl Engine {
                         Some(&feed),
                         &around,
                     )?;
+                    self.long.push((a.id, now + PUT_OPEN));
                     if through.get() {
                         let span = asm.set_in_times(activity).map_or(0, |(_, t0, due)| due - t0);
                         let part = holds_on(&tree, activity).map_or(activity, |h| h.load);
@@ -2521,6 +2533,7 @@ impl Engine {
                                 }
                             }
                             if started {
+                                self.long.push((a.id, now + TAKE_OPEN));
                                 self.walk_ins.insert(activity, (a.id, 0));
                                 self.rerun.push(a.clone());
                                 return Ok(());
@@ -6721,6 +6734,11 @@ impl Engine {
             }
         }
         out
+    }
+
+    /// #5658: the acts whose own move outlasts an act's default time, each with its latest end, since the last call.
+    pub fn long_acts(&mut self) -> Vec<(Id, Micros)> {
+        std::mem::take(&mut self.long)
     }
 
     /// The seated-part trial (#5642) on for this process, if `on`.

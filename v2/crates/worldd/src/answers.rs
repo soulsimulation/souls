@@ -5409,6 +5409,11 @@ impl Clock {
                 Err(r) => self.end(a.id, |c| c.refused(actor, sequence, &r)),
             }
         }
+        // #5658: an act whose own move is long (a put walked in from further off) is due when that move is.
+        let long = self.engine.as_mut().map(Engine::long_acts);
+        for (id, due) in long.unwrap_or_default() {
+            self.run_started(id, due, now);
+        }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
         // for it before the next tick as for every check.
         let asked = self
