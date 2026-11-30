@@ -1,5 +1,5 @@
 # #5658: one filmed run of the strangers' two-bay build on the test farm, for looking at between fixes. Fake minds only.
-#   bash tools/playtest/arena/new-engine/two-bays-film-job.sh <run name, at most 6 characters> <case> <minutes> <seed>
+#   bash tools/playtest/arena/new-engine/two-bays-film-job.sh <run name, at most 6 characters> <case> <minutes> <seed> [passes: 1 or 0]
 # It lists farm jobs by lane name only, and ends only itself if a release job or more than four jobs are there. In the
 # lane's checkout and target folder it runs the installs and builds the #5435 film used (pnpm install with no install
 # scripts, assets:pull for web and runtime, cargo release builds with the pinned 1.94.0 toolchain, wasm-bindgen-cli
@@ -13,6 +13,7 @@ stop() { echo "STOP: $*"; exit 3; }
 [ -n "${FARM_DATA:-}" ] && [ -n "${CARGO_TARGET_DIR:-}" ] || stop "this isn't a farm job"
 [ "${FARM_LANE:-}" = 5658-build ] || stop "the lane is not 5658-build"
 CASE=$2 MINUTES=$3 SEED=$4
+export WORLDD_TRIAL_PASSES=${5:-1}
 D=$FARM_DATA/$1
 S=$PWD
 [ ! -e "$D" ] || stop "the run's folder is already there"
@@ -59,5 +60,14 @@ echo "film: $film"
 sha256sum "$film"; stat -c '%s bytes' "$film"
 ffprobe -v error -show_entries format=duration -of default=nw=1 "$film"
 node "$S/tools/playtest/arena/new-engine/strangers-outcome.mjs" "$D/r/strangers.json" || echo "outcome exit $?"
+echo "== the world's refusals (its own log, by the checked reader), and where each Soul ended"
+node -e '
+const o = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")), w = o.worldLog ?? {};
+console.log("ended:", o.ended, "| failed:", o.failed ?? null, "| film seats start s:", o.filmSeatsStart_s ?? null);
+console.log("by code:", JSON.stringify(w.byCode ?? w.why ?? null));
+for (const r of (w.refusals ?? []).slice(-60)) console.log(JSON.stringify(r));
+for (const t of (o.timeline ?? [])) console.log("t", t.s, "filled", t.filled, JSON.stringify(t.places), "crews", t.crews?.length, "held", t.held);
+for (const r of (o.end?.souls ?? [])) console.log("soul", JSON.stringify(r));
+' "$D/r/strangers.json" || echo "summary exit $?"
 echo "== $(date -u +%T) done (run exit $rc)"
 exit "$rc"
