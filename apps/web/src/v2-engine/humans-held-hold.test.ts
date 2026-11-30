@@ -63,6 +63,43 @@ function crossings(body:{t:THREE.Triangle;bone:string}[],solids:Solid[]){
   const crosses=(a:THREE.Triangle,b:THREE.Triangle)=>{const normal=b.getNormal(new THREE.Vector3());for(const [p,q]of [[a.a,a.b],[a.b,a.c],[a.c,a.a]]){const da=p.clone().sub(b.a).dot(normal),db=q.clone().sub(b.a).dot(normal);if(da*db>=-1e-14)continue;const direction=q.clone().sub(p),length=direction.length(),hit=new THREE.Ray(p,direction.divideScalar(length)).intersectTriangle(b.a,b.b,b.c,false,new THREE.Vector3());if(hit&&hit.distanceTo(p)<length-1e-7&&hit.distanceTo(p)>1e-7)return true;}return false;};
   for(const {t,bone} of body){const box=new THREE.Box3().setFromPoints([t.a,t.b,t.c]);if(!box.intersectsBox(all))continue;if(bounds.some(b=>box.intersectsBox(b.box)&&(crosses(t,b.t)||crosses(b.t,t))))per.push({bone,centre:t.getMidpoint(new THREE.Vector3()).toArray()});}return per;
 }
+// How the wrist is bent, in degrees from the rig's own bind pose, and how far the hand and the forearm are turned about
+// the forearm. f is elbow to wrist; F, A, N are held-hold.ts's hand frame. Extension (the hand bent to its back) and
+// ulnar deviation (to the little finger) are positive. F, A, N are fixed in the wrist bone (its bind pose), so the
+// fingers' own motion is never read as the wrist's.
+type Wrist={extension:number;ulnar:number;bend:number;twist:number;forearm:number};
+const DEG=180/Math.PI,twistAbout=(q:THREE.Quaternion,axis:THREE.Vector3)=>{let a=2*Math.atan2(q.x*axis.x+q.y*axis.y+q.z*axis.z,q.w);if(a>Math.PI)a-=2*Math.PI;if(a<-Math.PI)a+=2*Math.PI;return a*DEG;};
+function wristOf(arm:Arm,holder:THREE.Object3D):Wrist{
+  let skinned:THREE.SkinnedMesh|undefined;holder.updateMatrixWorld(true);
+  holder.traverse(o=>{const m=o as THREE.SkinnedMesh;if(!skinned&&m.isSkinnedMesh&&[arm.upper,arm.lower,arm.hand,arm.fingers[1],arm.fingers[5],arm.fingers[13]].every(b=>m.skeleton.bones.includes(b as THREE.Bone)))skinned=m;});
+  assert(skinned,'a skin that binds the whole arm');const sk=skinned.skeleton;
+  const bind=(b:THREE.Object3D)=>sk.boneInverses[sk.bones.indexOf(b as THREE.Bone)].clone().invert();
+  const at=(m:THREE.Matrix4)=>new THREE.Vector3().setFromMatrixPosition(m),turnOf=(m:THREE.Matrix4)=>new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(m));
+  const bent=(f:THREE.Vector3,F:THREE.Vector3,A:THREE.Vector3,N:THREE.Vector3)=>({extension:Math.atan2(f.dot(N),f.dot(F))*DEG,ulnar:-Math.asin(Math.max(-1,Math.min(1,f.dot(A))))*DEG});
+  const hand=at(bind(arm.hand)),F=at(bind(arm.fingers[5])).sub(hand).normalize(),A=at(bind(arm.fingers[13])).sub(at(bind(arm.fingers[1])));
+  A.addScaledVector(F,-A.dot(F)).normalize();const N=new THREE.Vector3().crossVectors(F,A).multiplyScalar(arm.side>0?-1:1);
+  const f0=hand.clone().sub(at(bind(arm.lower)));assert(f0.length()>1e-6);f0.normalize();const rest=bent(f0,F,A,N);
+  const was=turnOf(bind(arm.hand)).invert(),q=turnOf(arm.hand.matrixWorld).multiply(was);
+  for(const v of [F,A,N])v.applyQuaternion(q);
+  const f=at(arm.hand.matrixWorld).sub(at(arm.lower.matrixWorld));assert(f.length()>.1,'forearm '+f.length());f.normalize();
+  const now=bent(f,F,A,N),straight=f.clone().applyQuaternion(q.clone().invert()); // the forearm as the hand sees it
+  // each bone's turn from its bind pose within its parent bone, about the forearm's own axis
+  const turned=(b:THREE.Object3D,parent:THREE.Object3D,axis:THREE.Vector3)=>{
+    const rel=(p:THREE.Matrix4,c:THREE.Matrix4)=>turnOf(p).invert().multiply(turnOf(c));
+    return twistAbout(rel(bind(parent),bind(b)).invert().multiply(rel(parent.matrixWorld,b.matrixWorld)),axis);};
+  const inBone=(b:THREE.Object3D)=>f0.clone().applyQuaternion(turnOf(bind(b)).invert());
+  return {extension:now.extension-rest.extension,ulnar:now.ulnar-rest.ulnar,bend:straight.angleTo(f0)*DEG,twist:turned(arm.hand,arm.lower,inBone(arm.hand)),forearm:turned(arm.lower,arm.upper,inBone(arm.lower))};
+}
+const shown=(w:Wrist)=>JSON.stringify(Object.fromEntries(Object.entries(w).map(([k,v])=>[k,+v.toFixed(1)])));
+// A loaded open palm's natural range, in degrees (#5439): the active limits are about 70 extension, 20 radial and 35
+// ulnar; a held load sits inside them, a flexed wrist cannot carry one, and near full extension less deviation is left.
+// Past 70 of twist the wrist skin wrings (there are no twist bones); the forearm's own turn ends at about 90. The body
+// idles while it sips, so every idle moment keeps `idle` degrees to spare. On the way up and down each angle stays
+// between the approved carry's and the sip's, `slack` either side, so the wrist never flicks past both.
+const NATURAL={extension:[-5,55],ulnar:[-15,25],bend:[0,58],twist:[-70,70],forearm:[-90,90]} as const,IDLE_MARGIN=3,SLACK=5;
+const ANGLES=['extension','ulnar','bend','twist','forearm'] as const;
+const outside=(at:string,w:Wrist,range:(k:typeof ANGLES[number])=>readonly number[])=>ANGLES.flatMap(k=>{const [lo,hi]=range(k);return w[k]>=lo&&w[k]<=hi?[]:[at+' '+k+' '+w[k].toFixed(1)+' outside '+lo.toFixed(1)+' to '+hi.toFixed(1)];});
+
 const smoothInverse=(s:number)=>{let lo=0,hi=1;for(let i=0;i<60;i++){const m=(lo+hi)/2;if(m*m*(3-2*m)<s)lo=m;else hi=m;}return (lo+hi)/2;};
 
 test('a held bowl rests on an open palm, rigid in the hand, and is sipped at the mouth (E309)',async context=>{
@@ -89,6 +126,7 @@ test('a held bowl rests on an open palm, rigid in the hand, and is sipped at the
           const inside=rows.filter(r=>depthInside(solids,r.p)>0),crossed=crossings(bodyTriangles(h),solids);
           return {solids,rows,inside,crossed,worst:Math.max(0,...inside.map(r=>depthInside(solids,r.p)))*1000,parts:[...new Set([...inside.map(r=>r.bone),...crossed.map(c=>c.bone)])]};};
 
+        let carried:Wrist|undefined;
         // 1 and 2: carrying, against Codex's observations (soup 2, 1, 0, let go, taken again)
         const carry={held:[{at:100000,prop:'plate'},{at:1300000,prop:null},{at:1350000,prop:'plate'}],heldEntries:[observed(0),observed(100000,2),observed(500000,1),observed(800000,0),observed(1300000),observed(1350000,2)]};
         const people=create(body(carry)),empty=create(body({}));
@@ -98,6 +136,7 @@ test('a held bowl rests on an open palm, rigid in the hand, and is sipped at the
             h.traverse(o=>{if((o as THREE.Bone).isBone&&!chosen.has(o))assert.deepEqual(o.matrixWorld.elements,base.getObjectByName(o.name)!.matrixWorld.elements,label+' '+o.name+' unchanged at '+t);});
           }
           const rel:THREE.Matrix4[]=[];
+          {people.show(1.8,9001.8);const {h,arm}=inner(people);carried=wristOf(arm,h);console.log('wrist',label,'carry',shown(carried));}
           for(const t of [.9,1.8]){
             people.show(t,9000+t);const {arm,picture}=inner(people),c=physical(people,label+' carry '+t);
             if(c.inside.length||c.crossed.length)console.log('carry witness',JSON.stringify({label,t,inside:c.inside.length,crossed:c.crossed.length,worst_mm:c.worst,parts:c.parts}));
@@ -119,6 +158,20 @@ test('a held bowl rests on an open palm, rigid in the hand, and is sipped at the
         const sipping={heldEntries:[observed(0),observed(100000,2),observed(3_400_000,1)]};
         const sip=create(body({...sipping,consumes:[consume]}));
         try{
+          // 4: the elbow and the forearm lift the bowl and the wrist stays in its natural range, raising and lowering
+          const bends=[.25,.5,.75,1,.75,.5,.25].map((s,i)=>{
+            const t=(i<4?start+800_000*smoothInverse(s)+(s===1?200_000:0):start+2_000_000+600_000*smoothInverse(1-s))/1e6;sip.show(t,9000+t);
+            const {h,arm}=inner(sip),w=wristOf(arm,h),at=label+' sip '+(i<4?'up ':'down ')+s;console.log('wrist',at,shown(w));return {w,at};});
+          const full=bends[3].w,unnatural=bends.flatMap(({w,at},i)=>outside(at,w,k=>i===3?NATURAL[k]
+            :k==='bend'?[0,Math.max(carried!.bend,full.bend)+SLACK]:[Math.min(carried![k],full[k])-SLACK,Math.max(carried![k],full[k])+SLACK]));
+          // the same sip held through the body's idle motion
+          const still=create(body({...sipping,consumes:[{...consume,ends:[start+800_000,start+20_800_000,start+21_400_000]}]})),worst:Record<string,number[]>={};
+          try{for(let t=2.8;t<22.8;t+=.25){still.show(t,9000+t);const {h,arm}=inner(still),w=wristOf(arm,h);
+            for(const k of ANGLES)worst[k]=[Math.min(w[k],worst[k]?.[0]??Infinity),Math.max(w[k],worst[k]?.[1]??-Infinity)];
+            unnatural.push(...outside(label+' idle sip '+t,w,k=>k==='bend'?[0,NATURAL.bend[1]-IDLE_MARGIN]:[NATURAL[k][0]+IDLE_MARGIN,NATURAL[k][1]-IDLE_MARGIN]));}
+          }finally{still.dispose();}
+          console.log('wrist',label,'idle sip, least and most',JSON.stringify(Object.fromEntries(Object.entries(worst).map(([k,v])=>[k,v.map(x=>+x.toFixed(1))]))));
+          assert.equal(unnatural.length,0,label+' the wrist is unnatural: '+unnatural.slice(0,12).join('; ')+(unnatural.length>12?'; and '+(unnatural.length-12)+' more':''));
           for(const s of [.25,.5,.75,1]){
             const t=(start+800_000*smoothInverse(s))/1e6+(s===1?.2:0);sip.show(t,9000+t);
             const c=physical(sip,label+' sip '+s);
