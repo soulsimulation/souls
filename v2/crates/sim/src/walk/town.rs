@@ -7,7 +7,8 @@
 //!   between a building and the open ground has one end on each).
 //! - **The next corner** (#3167: a fixed cost a tick). Each walker keeps a line of corners toward its leg's end: the
 //!   leg's end when a straight walk on the body's surface reaches it (N6's walk, on a copy of the body), else the
-//!   first line of the route from where it stands (on the open ground, on to the next portal the route crosses), each
+//!   first line of the route from where it stands (on the open ground, on to the next portal the route crosses, or the
+//!   goal: straight where that way is clear, else by the next piece's own line, #5650), each
 //!   corner between its ends aimed at [`ROUND`] out from its turn (#3473). It moves on as each corner is reached
 //!   ([`AT_CORNER`]), and a new line is searched for ([`View::search`], counted in [`Spent`]) only for a new leg's
 //!   end or node, when the walker is pushed more than [`OFF_LINE`] off it, at the end
@@ -3722,7 +3723,14 @@ impl<'a> View<'a> {
         let mut corners: Vec<[i64; 2]> = r.first_line.iter().skip(1).copied().collect();
         corners.dedup();
         corners.retain(|&c| c != start);
-        if corners.is_empty() {
+        // The piece the route crosses past its first line's end: none past a link, or where it crosses no portal.
+        let beyond = r.crossed.get(1).and_then(|&(_, via)| {
+            r.hops.iter().find_map(|h| match h {
+                Hop::Patch { piece, .. } if *piece == via && node == self.ground => Some(via),
+                _ => None,
+            })
+        });
+        if corners.is_empty() && (beyond.is_none() || start == end) {
             // Standing where the line ends, on the edge of its piece: aim at the goal, and check again next call (as
             // each tick searched before #3167).
             let mut l = line(vec![p, [to.x, to.z]], false);
@@ -3730,22 +3738,63 @@ impl<'a> View<'a> {
             return Ok(l);
         }
         let mut whole = corners.last() == Some(&end);
-        // On the open ground the first line ends on its square's edge: the line goes on to the next portal the route
-        // crosses (its middle, the ground's frame), or the goal, so the walker is searched for again inside the next
-        // square, not on the edge between the two.
+        // On the open ground the first line ends on its square's edge (where the body stands, when it has no corners):
+        // the line goes on to the next portal the route crosses (its middle, the ground's frame), or the goal, so the
+        // walker is searched for again inside the next square, not on the edge between the two.
         if !whole && node == self.ground {
-            match r.waypoints.get(1) {
-                Some(w) => corners.push([w[0], w[2]]),
-                None => {
-                    corners.push(end);
-                    whole = true;
-                }
+            let edge = corners.last().copied().unwrap_or(start);
+            let next = r.waypoints.get(1).map(|w| [w[0], w[2]]);
+            let on_to = next.unwrap_or(end);
+            match beyond {
+                Some(piece) => corners.extend(self.past_edge(body, piece, edge, on_to)?),
+                None => corners.push(on_to),
             }
+            whole = next.is_none();
         }
         let mut points = vec![p];
         points.extend(corners.iter().map(|c| [c[0] * 1000, c[1] * 1000]));
         self.round(body, &mut points);
         Ok(line(points, whole))
+    }
+
+    /// The corners of `body`'s way on the open ground from `edge`, where its route comes onto `piece`, to `to` on that
+    /// piece, the route's next portal or its goal (mm, the ground's frame), `to` the last (#5650): `to` alone where a
+    /// straight walk from `edge` comes within [`AT_CORNER`] of it, else the line inside `piece`.
+    fn past_edge(
+        &self,
+        body: &Body,
+        piece: u32,
+        edge: [i64; 2],
+        to: [i64; 2],
+    ) -> Result<Vec<[i64; 2]>, Refusal> {
+        let frame = Frame {
+            node: node_of(body),
+            slot: None,
+        };
+        let [x, z] = edge.map(|v| v * 1000);
+        let there = self
+            .surface_of(body)
+            .and_then(|s| s.place(body.id, frame, Vec3::new(x, 0, z), Quat::IDENTITY).ok());
+        if let Some(at) = there
+            && self.clear(&at, to.map(|v| v * 1000), AT_CORNER)?
+        {
+            return Ok(vec![to]);
+        }
+        // Both ends on one piece, and no abilities, so no shore to cross: the line inside it, and no search of portals.
+        let spot = |[x, z]: [i64; 2]| Spot {
+            piece,
+            at: [x, 0, z],
+        };
+        let mut scratch = self.scratch.borrow_mut();
+        let inside = self
+            .map
+            .route_in(&mut scratch, self.tree, spot(edge), spot(to), 0)?;
+        // Its ends may have been moved onto the piece by the grid's rounding: it starts at `edge` and ends at `to`.
+        let n = inside.first_line.len();
+        let mut on = inside.first_line[1..n.max(2) - 1].to_vec();
+        on.push(to);
+        on.dedup();
+        Ok(on)
     }
 
     /// Each corner between a line's first and last point, moved [`ROUND`] out from its turn (or [`AT_CORNER`], where
