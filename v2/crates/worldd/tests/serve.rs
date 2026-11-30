@@ -211,6 +211,129 @@ fn a_child_s_end_is_read_without_reaping_it() {
     }
 }
 
+/// The world a test process serves, by its own descriptor (a pidfd), so a pid used again is never taken for it. Ended
+/// on drop, whatever happens to its test.
+#[cfg(target_os = "linux")]
+struct ItsWorld(std::os::fd::OwnedFd);
+
+#[cfg(target_os = "linux")]
+impl Drop for ItsWorld {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl ItsWorld {
+    /// The world `pid`, once it is seen to be the child of the running test process `test` and to serve `dir`.
+    fn open(pid: u32, test: u32, dir: &Path) -> ItsWorld {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        // SAFETY: pidfd_open gives a new descriptor, which the `OwnedFd` alone holds, or -1.
+        let fd = unsafe {
+            let fd = libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0);
+            assert!(fd >= 0, "pidfd_open: {}", std::io::Error::last_os_error());
+            OwnedFd::from_raw_fd(fd as libc::c_int)
+        };
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("its status");
+        let args = std::fs::read(format!("/proc/{pid}/cmdline")).expect("its arguments");
+        let args = String::from_utf8_lossy(&args).replace('\0', " ");
+        assert!(
+            status.contains(&format!("\nPPid:\t{test}\n"))
+                && args.contains(&format!(" serve --dir {} ", dir.display())),
+            "its own world: {status}{args}"
+        );
+        ItsWorld(fd)
+    }
+
+    /// Whether it has ended, within `wait`.
+    fn ended(&self, wait: Duration) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut p = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one descriptor, open while `self` is.
+        unsafe { libc::poll(&mut p, 1, wait.as_millis() as libc::c_int) == 1 }
+    }
+
+    fn kill(&self) {
+        use std::os::fd::AsRawFd;
+        let none = std::ptr::null::<libc::siginfo_t>();
+        // SAFETY: a signal to the process this descriptor names.
+        unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                self.0.as_raw_fd(),
+                libc::SIGKILL,
+                none,
+                0,
+            );
+        }
+    }
+}
+
+/// #5631: a served test's process is killed partway (SIGKILL: no `Drop` runs), and the world it serves ends with it.
+/// The world was started by a thread that had ended, as a test's own thread may: it serves on until its whole test
+/// process ends.
+// A real process on the real clock.
+#[cfg(target_os = "linux")]
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn w5631_a_world_ends_when_its_test_process_is_killed() {
+    const CHILD: &str = "SOULS_5631_TEST_PROCESS";
+    // The test process: serves a world as every test here does, says its pid, and waits to be killed. Left alone (the
+    // test that started it is gone, so its stdin ends), it ends its world itself.
+    if let Some(d) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let (dir, ..) = seeded(&d);
+        let socket = d.join("s");
+        let w = {
+            let socket = socket.clone();
+            std::thread::spawn(move || serve(&dir, &socket))
+                .join()
+                .expect("served")
+        };
+        w.line("listening");
+        UnixStream::connect(&socket).expect("it serves, the thread that started it gone");
+        println!("\nserves {}", w.child.id());
+        let _ = std::io::stdin().read(&mut [0]);
+        return;
+    }
+    let d = scratch("5631-kill");
+    let mut test = Command::new(std::env::current_exe().expect("this test"))
+        .args([
+            "--exact",
+            "w5631_a_world_ends_when_its_test_process_is_killed",
+            "--nocapture",
+        ])
+        .env(CHILD, &d)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the test process starts");
+    let pid: u32 = BufReader::new(test.stdout.take().expect("its stdout"))
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| l.strip_prefix("serves ")?.parse().ok())
+        .expect("the test process serves its world");
+    let world = ItsWorld::open(pid, test.id(), &d.join("w"));
+    assert!(!world.ended(Duration::ZERO), "the world runs");
+    test.kill().expect("SIGKILL to the test process alone");
+    test.wait().expect("it ends");
+    let from = Instant::now();
+    let ended = world.ended(Duration::from_secs(10));
+    println!(
+        "5631: the world ended: {ended}, {} ms after its test process",
+        from.elapsed().as_millis()
+    );
+    if !ended {
+        world.kill();
+        let killed = world.ended(Duration::from_secs(10));
+        panic!("still running 10 s after its test process was killed; ended by this test: {killed}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// The clock thread's "started at tick" (stderr) can come in before the "restart:" the main thread printed first
 /// (stdout): on two-core runners it did, and the wait for "restart:" dropped it, so the start looked hung (#3421).
 #[test]
