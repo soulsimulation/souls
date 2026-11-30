@@ -583,6 +583,9 @@ pub struct Around<'a> {
     /// #5658: whether the part may go straight from the crew's node at the first pose to the second, further than
     /// [`PUT_REACH`]: it meets nothing fixed that is not a part's own box (never a wall, a building or another thing).
     pub far: &'a dyn Fn(&Tree, (Vec3, Quat), (Vec3, Quat)) -> bool,
+    /// #5658: whether a carrier's step that comes nearer another body than its room is refused: asked only when one
+    /// does. False only with passing on, where the step is taken slowly all the same and counted as let through.
+    pub body_room: &'a dyn Fn() -> bool,
 }
 
 /// How far apart the points of a walk to a new point are asked of the ground, µm (#5612): what the ground leaves out
@@ -768,7 +771,7 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
     let clear = seen.as_ref().is_some_and(|seen| {
         seen.iter()
             .all(|o| off_segment(o.at, c.feet, to) >= room(o.reaches).min(on_plan(o.at, c.feet)))
-    });
+    }) || (seen.is_some() && !(rule.around.body_room)());
     Ok(clear && (rule.around.clear)(rule.tree, c.feet, to))
 }
 
@@ -4203,6 +4206,7 @@ mod tests {
                         },
                         clear: &|_, _, _| self.open,
                         far: &|_, _, _| false,
+                        body_room: &|| true,
                     },
                 )
                 .map(|(_, walks)| walks)

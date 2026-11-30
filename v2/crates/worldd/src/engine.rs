@@ -2292,6 +2292,10 @@ impl Engine {
                                 past
                             })
                         },
+                        body_room: &|| {
+                            through.set(through.get() || passing);
+                            !passing
+                        },
                     };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
                     // the front half the span ahead, the back half behind, each side where it stood at the take.
