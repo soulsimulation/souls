@@ -265,6 +265,36 @@ struct Crew {
     span: i64,
 }
 
+/// What [`Crew::make`] places with a creator's batches: given the batch (the names it gave), the world and its rules.
+type Build<'a> = dyn Fn(&mut PlaceEdit<'_>, &Seeded, &replica::tree::Rules) -> Option<Id> + 'a;
+
+/// A creator's place of a thing of kind `kind` on the ground at (x, z) µm, turned `yaw` mdeg, the batch's name `name`.
+fn put_on(
+    w: &Seeded,
+    rules: &replica::tree::Rules,
+    name: u64,
+    kind: &str,
+    (x, z): (i64, i64),
+    yaw: i64,
+) -> Op {
+    Op::Place {
+        name,
+        kind: full_kind(rules, kind),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x, 0, z),
+            orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
+}
+
 /// How a [`Crew`] is made.
 struct Make<'a> {
     tag: &'a str,
@@ -274,8 +304,9 @@ struct Make<'a> {
     half: i64,
     /// Where each side carrier stands to take it, from the part's middle, µm.
     sides: &'a [(i64, i64)],
-    /// The holder to place: its kind's entry (file name, text), its kind, its yaw and where.
-    holder: Option<(&'a str, &'a str, i64, (i64, i64))>,
+    /// More entries (file name, text), and what a creator places before the crew is made: the holder, if one is made.
+    entries: &'a [(&'a str, &'a str)],
+    build: &'a Build<'a>,
     serve: &'a [&'a str],
 }
 
@@ -287,7 +318,8 @@ impl Default for Make<'_> {
             bent: false,
             half: 935_000,
             sides: &[],
-            holder: None,
+            entries: &[],
+            build: &|_, _, _| None,
             serve: &[],
         }
     }
@@ -312,7 +344,7 @@ impl Crew {
             let to = d.join("entries/timber_bent.json");
             std::fs::copy(root.join("carpentry/timber_bent.json"), to).unwrap();
         }
-        if let Some((file, text, ..)) = m.holder {
+        for (file, text) in m.entries {
             std::fs::write(d.join("entries").join(file), text).unwrap();
         }
         let w = seed_entries(&d, &facts, m.souls, (52, -20), Some(&d.join("entries")));
@@ -327,25 +359,9 @@ impl Crew {
             .set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
         let (mut edits, mut planned) = (0, 0);
-        let mut place = |kind: &str, (x, z): (i64, i64), yaw: i64| loop {
+        let mut place = |ops: Vec<Op>| loop {
             edits += 1;
-            let op = Op::Place {
-                name: 1,
-                kind: full_kind(&rules, kind),
-                parent: Ref::Node(w.ground),
-                at: Spot {
-                    slot: None,
-                    position: Vec3::new(x, 0, z),
-                    orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
-                    support: Support::Surface {
-                        surface: w.ground,
-                        height: 0,
-                    },
-                },
-                audience: Audience::Everyone,
-                fields: BTreeMap::new(),
-            };
-            let bytes = edit_intent(&w, actor, edits, planned, op);
+            let bytes = edit_batch_intent(&w, actor, edits, planned, ops.clone());
             world
                 .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
                 .unwrap();
@@ -353,65 +369,23 @@ impl Crew {
             let got = socket_answer(&mut world);
             planned = planned.max(got.version);
             if got.reason != "edit.stale" {
-                assert_eq!(got.kind, 1, "SETUP: {kind} placed: {got:?}");
-                return got.names[&1];
+                assert_eq!(got.kind, 1, "SETUP: placed: {got:?}");
+                return got.names;
             }
         };
         // The part stands in the yard 6 m south of where the crew sets it down, so the ground cut round it there is
         // nowhere near what follows (#5583).
         let first = (YARD.0, YARD.1 - 6 * M);
-        let stand = (!m.bent).then(|| place("mars:frame_stand", first, 0));
-        let (part, posts) = match stand {
-            None => (place("mars:timber_bent", first, 0), BENT_POSTS),
-            Some(stand) => loop {
-                edits += 100;
-                let bytes = edit_intent(
-                    &w,
-                    actor,
-                    edits,
-                    planned,
-                    upright(&w, &rules, Some((stand, 1)), 0, 0),
-                );
-                world
-                    .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
-                    .unwrap();
-                world.write_all(&bytes).unwrap();
-                let got = socket_answer(&mut world);
-                planned = planned.max(got.version);
-                if got.reason != "edit.stale" {
-                    assert_eq!(got.kind, 1, "SETUP: the frame placed: {got:?}");
-                    break (got.names[&1], FRAME_POSTS);
-                }
-            },
+        let (part, posts) = if m.bent {
+            let op = put_on(&w, &rules, 1, "mars:timber_bent", first, 0);
+            (place(vec![op])[&1], BENT_POSTS)
+        } else {
+            let op = put_on(&w, &rules, 1, "mars:frame_stand", first, 0);
+            let stand = place(vec![op])[&1];
+            let op = upright(&w, &rules, Some((stand, 1)), 0, 0);
+            (place(vec![op])[&1], FRAME_POSTS)
         };
-        let holder = m.holder.map(|(_, _, yaw, at)| {
-            edits += 100;
-            let kind = full_kind(&rules, "yard:cradle");
-            let op = Op::Place {
-                name: 1,
-                kind,
-                parent: Ref::Node(w.ground),
-                at: Spot {
-                    slot: None,
-                    position: Vec3::new(at.0, 0, at.1),
-                    orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
-                    support: Support::Surface {
-                        surface: w.ground,
-                        height: 0,
-                    },
-                },
-                audience: Audience::Everyone,
-                fields: BTreeMap::new(),
-            };
-            let bytes = edit_intent(&w, actor, edits, planned, op);
-            world
-                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
-                .unwrap();
-            world.write_all(&bytes).unwrap();
-            let got = socket_answer(&mut world);
-            assert_eq!(got.kind, 1, "SETUP: the holder placed: {got:?}");
-            got.names[&1]
-        });
+        let holder = (m.build)(&mut place, &w, &rules);
         let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let g = w.ground;
         let carriers = 2 + m.sides.len();
@@ -424,27 +398,8 @@ impl Crew {
             "to the part's edges",
         );
         let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
-        let crew_of = |hands: &mut Vec<Hand>, n: usize| {
-            let others = bodies[1..n].iter().map(|b| b.to_value()).collect();
-            let got = hands[0].act(
-                "activity:offer",
-                g,
-                BTreeMap::from([
-                    (1, pinned_activity(&w, "mars:carry_activity")),
-                    (2, Value::Text(Name::new("mars:front").unwrap())),
-                    (3, Value::Array(others)),
-                ]),
-            );
-            assert_eq!(got.kind, 1, "SETUP: offered: {got:?}");
-            let crew = created_by(&w, &got.entries, "mars:carry_activity@");
-            for h in &mut hands[1..n] {
-                let got = h.act("activity:accept", crew, BTreeMap::new());
-                assert_eq!(got.kind, 1, "SETUP: accepted: {got:?}");
-            }
-            crew
-        };
         let take = BTreeMap::from([(1, part.to_value())]);
-        let crew = crew_of(&mut hands, 2);
+        let crew = crew_of(&w, &mut hands[..2], &bodies);
         let got = hands[0].act("part:take", crew, take.clone());
         assert_eq!(got.kind, 1, "SETUP: taken: {got:?}");
         let mut c = Crew {
@@ -497,7 +452,7 @@ impl Crew {
             go(&mut c.hands, g, &[(2 + k, way)], "beside the part");
         }
         if carriers > 2 {
-            c.crew = crew_of(&mut c.hands, carriers);
+            c.crew = crew_of(&c.w, &mut c.hands[..carriers], &c.bodies);
         }
         c.exactly(0, v3(mid.x + m.half, 0, mid.z));
         c.exactly(1, v3(mid.x - m.half, 0, mid.z));
@@ -663,6 +618,30 @@ impl Crew {
     }
 }
 
+/// A carry crew the first of `hands` offers the others, who each accept (`bodies`: each Soul's).
+fn crew_of(w: &Seeded, hands: &mut [Hand], bodies: &[Id]) -> Id {
+    let others = bodies[1..hands.len()]
+        .iter()
+        .map(|b| b.to_value())
+        .collect();
+    let got = hands[0].act(
+        "activity:offer",
+        w.ground,
+        BTreeMap::from([
+            (1, pinned_activity(w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(others)),
+        ]),
+    );
+    assert_eq!(got.kind, 1, "SETUP: offered: {got:?}");
+    let crew = created_by(w, &got.entries, "mars:carry_activity@");
+    for h in &mut hands[1..] {
+        let got = h.act("activity:accept", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "SETUP: accepted: {got:?}");
+    }
+    crew
+}
+
 /// Souls walk, each answered done.
 fn go(hands: &mut [Hand], g: Id, to: &[(usize, Vec3)], what: &str) {
     for (k, p) in to {
@@ -796,7 +775,10 @@ fn film(dir: &Path, from: usize, bodies: &[Id]) -> Vec<(usize, Vec<Vec3>)> {
     for (n, p) in all_parts(dir).iter().enumerate() {
         at.extend(rows_of(p));
         if n + 1 >= from
-            && let Some(all) = bodies.iter().map(|b| at.get(b).copied()).collect()
+            && let Some(all) = bodies
+                .iter()
+                .map(|b| at.get(b).copied())
+                .collect::<Option<Vec<Vec3>>>()
         {
             out.push((n, all));
         }
@@ -1050,12 +1032,14 @@ fn steps_in(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) -> Vec<i64>
 
 /// A crew turned by `yaw` mdeg (its line `dir`) into a holder's middle place turned as much.
 fn turned(tag: &str, yaw: i64, dir: (i64, i64)) {
-    let at = (GOAL.0, GOAL.1);
     let (mut c, holder) = Crew::make(&Make {
         tag,
         souls: 3,
         half: 935_000,
-        holder: Some(("yard_cradle.json", CRADLE, yaw, at)),
+        entries: &[("yard_cradle.json", CRADLE)],
+        build: &|place, w, rules| {
+            Some(place(vec![put_on(w, rules, 1, "yard:cradle", GOAL, yaw)])[&1])
+        },
         ..Make::default()
     });
     let holder = holder.unwrap();
@@ -1176,6 +1160,107 @@ fn step_proof_a_timber_bent() {
     steps_in(&mut c, &goes, &at, &places);
     let faults = everyone_is_free(&mut c, &goes, &[0, 1], 2);
     assert!(faults.is_empty(), "{faults:?}");
+}
+
+// ---- 4. What a put that tries points costs. ----
+
+/// A trestle and its rail, not a rack's (as `step_out.rs` has them): the rail, 0.7 m up, has no walk boxes.
+const TRESTLE: &str = r#"{"format": "souls-entry/1", "kind": "yard:trestle", "owner": "thing",
+  "slots": {"rail": {"admits": "thing", "kinds": ["yard:rail"], "most": 1, "at_mm": [0, 700, 0]}},
+  "geometry": {"under": "open", "bounds_mm": [120, 900, 2620],
+               "solids_mm": [[0, -1250, 60, 60, 0, 0, 900], [0, 1250, 60, 60, 0, 0, 900]]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+const RAIL: &str = r#"{"format": "souls-entry/1", "kind": "yard:rail", "owner": "thing",
+  "points": {"grip_l": {"role": "grip", "at_mm": [0, 30, -1000]}, "grip_r": {"role": "grip", "at_mm": [0, 30, 1000]}},
+  "geometry": {"bounds_mm": [60, 60, 2400]},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner": "thing",
+  "geometry": {"bounds_mm": [200, 1000, 1000], "solids_mm": [[0, 0, 100, 500, 0, 0, 1000]]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// The put asked 20 times where the front finds its point and the back finds none: a rail with no walk boxes, seated
+/// across its way out, is the last thing every one of its points is judged by, from both its bases. 120 blocks stand
+/// in rows from 6 m north. Refused each time, so each put is of the same world. Its time is printed by the engine only
+/// in a farm checkout with the timing print; this test fails if a put goes in or a refusal is not of the back.
+#[test]
+fn step_proof_cost_of_the_most_points() {
+    let near = 1_230_000;
+    let (mut c, _) = Crew::make(&Make {
+        tag: "p12cost",
+        half: 935_000,
+        entries: &[
+            ("yard_trestle.json", TRESTLE),
+            ("yard_rail.json", RAIL),
+            ("yard_block.json", BLOCK),
+        ],
+        build: &|place, w, rules| {
+            let at = (GOAL.0 - near - 30_000, GOAL.1);
+            let trestle = place(vec![put_on(w, rules, 1, "yard:trestle", at, 0)])[&1];
+            let slot = {
+                let (copy, _) = served_copy(w);
+                let t = copy.tree();
+                let g = t.handle(w.ground).unwrap();
+                slot_points(t, t.handle(trestle).unwrap(), g).unwrap()[0].0
+            };
+            place(vec![Op::Place {
+                name: 1,
+                kind: full_kind(rules, "yard:rail"),
+                parent: Ref::Node(trestle),
+                at: Spot {
+                    slot: Some(slot),
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Slot,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }]);
+            for row in 0..6 {
+                let op = |k: i64| {
+                    let at = (GOAL.0 - 10 * M + k * M, GOAL.1 + 6 * M + row * 2 * M);
+                    put_on(w, rules, k as u64 + 1, "yard:block", at, 0)
+                };
+                place((0..20).map(op).collect());
+            }
+            None
+        },
+        ..Make::default()
+    });
+    let (goes, at, places) = at_the_point(&mut c, 937_000);
+    let (step, _) = needs(&c, &goes, &at, &places);
+    assert!(step, "SETUP: it needs a step");
+    for k in 0..2 {
+        let (f, p) = (
+            goes.cuts(&c.w, c.part, at[k]),
+            goes.cuts(&c.w, c.part, places[k]),
+        );
+        assert!(
+            f && p && at[k] != places[k],
+            "SETUP: carrier {k} has two bases in the cut"
+        );
+    }
+    let s = c.s.as_ref().unwrap();
+    for _ in s.lines.try_iter() {}
+    for n in 0..20 {
+        let crew = c.crew;
+        let got = c.hands[0].act("part:put", crew, goes.params());
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "site.occupied"),
+            "{got:?}"
+        );
+        let first = if on_main() { c.bodies[0] } else { c.bodies[1] };
+        assert!(got.detail.starts_with(&show(first)), "put {n}: {got:?}");
+    }
+    assert_eq!(&c.rest()[..2], &at[..2], "nobody moved");
+    let took: Vec<String> =
+        c.s.as_ref()
+            .unwrap()
+            .lines
+            .try_iter()
+            .filter(|l| l.contains("PROOF put took"))
+            .collect();
+    say!("COST of 20 puts, by the engine's timing print: {took:?}");
 }
 
 // ---- 1. A body that comes in during the set-in. ----
@@ -1310,18 +1395,22 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
 }
 
 /// Into the front's way out: from the east, straight at where it steps to, from nearer and farther.
-const PATH: [Comes; 4] = [1_700_000, 1_900_000, 2_100_000, 2_300_000].map(|d| Comes {
-    from: (955_000 + d, 0),
-    to: (955_000, 0),
-    lead: 650,
-});
+fn path() -> [Comes; 4] {
+    [1_700_000, 1_900_000, 2_100_000, 2_300_000].map(|d| Comes {
+        from: (955_000 + d, 0),
+        to: (955_000, 0),
+        lead: 650,
+    })
+}
 
 /// Onto the part's place by its front post: from the north, so the seating is refused and the part comes back.
-const SITE: [Comes; 4] = [1_300_000, 1_500_000, 1_700_000, 1_900_000].map(|d| Comes {
-    from: (500_000, d),
-    to: (500_000, 60_000),
-    lead: 650,
-});
+fn site() -> [Comes; 4] {
+    [1_300_000, 1_500_000, 1_700_000, 1_900_000].map(|d| Comes {
+        from: (500_000, d),
+        to: (500_000, 60_000),
+        lead: 650,
+    })
+}
 
 #[test]
 fn step_proof_a_body_comes_into_a_new_steps_path() {
@@ -1329,12 +1418,12 @@ fn step_proof_a_body_comes_into_a_new_steps_path() {
         say!("main has no step: not run");
         return;
     }
-    comes_in("p12sp", Kind::Step, &PATH);
+    comes_in("p12sp", Kind::Step, &path());
 }
 
 #[test]
 fn step_proof_a_body_comes_into_a_5528_walks_path() {
-    comes_in("p12wp", Kind::Walk, &PATH);
+    comes_in("p12wp", Kind::Walk, &path());
 }
 
 #[test]
@@ -1343,12 +1432,12 @@ fn step_proof_a_body_comes_onto_the_site_of_a_new_step() {
         say!("main has no step: not run");
         return;
     }
-    comes_in("p12ss", Kind::Step, &SITE);
+    comes_in("p12ss", Kind::Step, &site());
 }
 
 #[test]
 fn step_proof_a_body_comes_onto_the_site_of_a_5528_walk() {
-    comes_in("p12ws", Kind::Walk, &SITE);
+    comes_in("p12ws", Kind::Walk, &site());
 }
 
 // ---- 2. A restart during the set-in. ----
