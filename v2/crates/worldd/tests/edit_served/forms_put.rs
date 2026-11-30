@@ -22,6 +22,11 @@ macro_rules! say {
     }};
 }
 
+/// The world's own moves of `bodies` in `w`'s log from part `from` on, by the copied reader ([`moved_by_world`]).
+pub(super) fn world_moves(w: &Seeded, from: usize, bodies: &[Id]) -> Vec<String> {
+    moved_by_world(&w.dir, from, bodies)
+}
+
 /// The crate's box on the plan, in its own frame: its middle along x, and half its size along x and z, µm.
 const FRAME_POSTS: &[(i64, i64, i64)] = &[(0, 300_000, 300_000)];
 /// Where the crate stands first, and the peg it is put on (its slot's point), as in the first start (9638fa86c).

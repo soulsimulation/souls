@@ -467,6 +467,9 @@ enum End {
     /// (`one_side` false, no carry first), or both west of it. The number only makes each start its own. `first`: either
     /// side of it, after three carries as long as the one-sided start's.
     From { one_side: bool, first: bool, n: u8 },
+    /// As `Down` up to its carry. A crew held up there follows the named next by the client's own `carry to`
+    /// ([`held_up_next`]).
+    HeldNext,
     /// Seated in another stand's slot, in another square; its crew gone, each old post read by Soul 3's walks from both
     /// sides with a control beside them, before any restart and after one from the log and one from a checkpoint.
     SeatedElsewhere,
@@ -963,6 +966,10 @@ fn at_each_change(case: &Case, end: End) {
     let [f, b] = ends(to);
     hands[0].send("eden:walk", g, heading_walk(f, b));
     let got = socket_end(&mut hands[0].s);
+    if end == End::HeldNext {
+        held_up_next((&w, d.as_path()), &mut hands, (crew, part), to, &got);
+        return;
+    }
     assert_eq!(got.kind, 1, "carried: {got:?}");
     if end == End::Elsewhere {
         crew_settled(&w, crew);
@@ -2649,6 +2656,128 @@ fn a_crew_carries_a_frame_the_same_way_where_nothing_stood() {
     at_each_change(&FRAME, End::Elsewhere);
 }
 
+/// A crew held up at its first carry ([`End::HeldNext`], one start): its folder is copied, then the refusal's next is
+/// followed exactly by the client's own `carry to`: the first point, then the second, each from the carrier the refusal
+/// names as off its place, then from the other, for up to three rounds, following any new next (the same one of its
+/// points). A next works only if the crew's node ends within 50 mm of the point, the crew still holds the part, and the
+/// world has moved neither carrier since that carry was sent: a `done` isn't enough. The first that works is followed
+/// by the same 8 m carry to `goal`, once, by `carry to`, whose result is only recorded. When none works the test stops:
+/// nobody leaves, sets the part down or restarts anything.
+fn held_up_next(
+    (w, d): (&Seeded, &Path),
+    hands: &mut [Hand],
+    (crew, part): (Id, Id),
+    goal: Vec3,
+    got: &Got,
+) {
+    let socket = d.join("s");
+    let ids = [0, 1].map(|k| body_of(w, w.souls[k]));
+    println!("  HELD UP: {got:?}");
+    assert_eq!(
+        got.reason, "souls:crew-held-up",
+        "NOT REACHED IN 1 START: {got:?}"
+    );
+    let named = |detail: &str| -> Vec<String> {
+        let next = detail.split_once("next: carry to ").map_or("", |x| x.1);
+        (next.split(", then on").next().unwrap_or("").split(" or "))
+            .filter_map(|p| p.split_whitespace().last())
+            .map(str::to_owned)
+            .collect()
+    };
+    let points = named(&got.detail);
+    assert_eq!(points.len(), 2, "NO RESULT: not two points: {points:?}");
+    let off = ids
+        .iter()
+        .position(|b| {
+            got.detail
+                .starts_with(&format!("{} ", replica::world_model::show(*b)))
+        })
+        .expect("NO RESULT: the refusal names neither carrier");
+    let order = [off, 1 - off];
+    println!(
+        "  the points: {points:?}; senders, in order: Soul {} (the carrier off its place), Soul {}",
+        order[0] + 1,
+        order[1] + 1
+    );
+    let state = |what: &str| -> (Vec3, bool) {
+        let at = at_rest(w, &socket, &ids);
+        let node = live(&socket, &[crew]).get(&crew).copied();
+        println!(
+            "    {what}: at rest: front {:?}, back {:?}; the crew's node by the live sync {node:?}; the part is in {:?}",
+            at[0],
+            at[1],
+            where_is(w, part)
+        );
+        node.expect("NO RESULT: no crew node")
+    };
+    state("held up");
+    let kept = copied(w, d, "kept", true);
+    println!(
+        "    copied before any step, never served: {} records",
+        all_parts(&kept).len()
+    );
+    // One `carry to`: its answer, every walk's end since, and whether it works by the rule above.
+    let go = |hands: &mut [Hand], k: usize, to: &str, what: &str| -> (bool, Got) {
+        let mark = all_parts(w).len();
+        let got = carry_to((w, crew, part), hands, k, to);
+        let (node, moving) = state(what);
+        for ev in (all_parts(w).iter().skip(mark))
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == answers::MOVE_ENDED)
+        {
+            let word = match ev.fields.get(&2) {
+                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                other => format!("{other:?}"),
+            };
+            println!(
+                "    MOVE ENDED: {word:?}; field 1 {:?}, field 7 {:?}, field 11 {:?}",
+                ev.fields.get(&1),
+                ev.fields.get(&7),
+                ev.fields.get(&11)
+            );
+        }
+        let moves = super::forms_put::world_moves(w, mark, &ids);
+        let xz: Vec<i64> = to
+            .split(',')
+            .map(|n| (n.parse::<f64>().expect("a point") * 1e6).round() as i64)
+            .collect();
+        let far = ((node.x - xz[0]) as f64).hypot((node.z - xz[1]) as f64);
+        let holds_it = where_is(w, part).0 == Some(crew);
+        let works = far <= 50_000.0 && !moving && holds_it && moves.is_empty();
+        println!(
+            "  {what}: {got:?}; the node is {far:.0} µm from {to}, moving {moving}; the crew holds the part: {holds_it}; THE WORLD'S MOVES of the carriers: {moves:?}; WORKS: {works}"
+        );
+        (works, got)
+    };
+    for (n, point) in points.iter().enumerate() {
+        for k in order {
+            let mut to = point.clone();
+            for round in 1..=3 {
+                let what = format!("point {}, Soul {}, round {round}", n + 1, k + 1);
+                let (works, got) = go(hands, k, &to, &what);
+                if works {
+                    println!("  A NEXT WORKS: {what}, to {to}; no other is tried");
+                    let goal = format!("{:.3},{:.3}", goal.x as f64 / 1e6, goal.z as f64 / 1e6);
+                    let (there, got) = go(hands, k, &goal, "the same 8 m carry, once, a record");
+                    println!("  THE 8 M CARRY: there: {there}; {got:?}");
+                    return;
+                }
+                let next = named(&got.detail);
+                let Some(p) = (got.kind != 1)
+                    .then(|| next.get(n).or(next.first()))
+                    .flatten()
+                else {
+                    println!("  {what}: no new next to follow");
+                    break;
+                };
+                to = p.clone();
+            }
+        }
+    }
+    panic!("STOP: no named next works; nothing else is done");
+}
+
 /// The crew held up as in [`follow`], then `out` alone, its carries by the client's own `carry to`, sent by the front.
 /// It says whether the last refusal named that way, and (but for a set-down or a leave, which prove nothing here) the
 /// crew must get where it was sent. When it isn't held up, the test says nothing.
@@ -2782,6 +2911,11 @@ fn a_12ft_frame_taken_and_seated_is_in_the_ground_where_it_is_alone() {
 #[test]
 fn a_stair_flight_taken_set_down_and_removed_is_in_the_ground_where_it_is_alone() {
     at_each_change(&FLIGHT, End::Down);
+}
+
+#[test]
+fn a_held_up_stair_flight_crew_follows_its_named_next() {
+    at_each_change(&FLIGHT, End::HeldNext);
 }
 
 #[test]
