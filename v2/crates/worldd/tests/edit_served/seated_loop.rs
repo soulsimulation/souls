@@ -3416,3 +3416,7 @@ fn loop_0_read_kept() {
         }
     }
 }
+
+// #5657: the walk round the bay, which uses this file's setup and readers. Only these lines are added for it.
+#[path = "round.rs"]
+mod round;
