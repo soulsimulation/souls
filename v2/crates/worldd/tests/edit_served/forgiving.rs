@@ -1075,7 +1075,8 @@ fn forgiving_3_a_an_end_place_beside_the_part_is_refused() {
 fn forgiving_3_b_a_part_with_its_own_floor_is_refused() {
     let plank = seat("yard:plank", [200, 60, 2400], (X, Z), 700);
     let mut start = Start::new("3b", true, vec![plank]);
-    let floor = r#", "floors": [{"top_mm": 60, "size_mm": [200, 2400]}]"#;
+    // At its north end, clear of where the crew crosses it: one all along it closes the ground under it.
+    let floor = r#", "floors": [{"top_mm": 60, "size_mm": [200, 300], "at_mm": [0, 1050]}]"#;
     start.entries = vec![("yard_plank.json", part_entry("yard:plank", plank.bounds, floor))];
     let mut c = refused_once(&start);
     let went = c.go(beyond());
@@ -1138,7 +1139,12 @@ fn forgiving_3_h_the_real_low_parts_are_let_through() {
             turn,
             ..seat(kind, bounds, (X, Z), 700)
         };
-        refused_twice(tag, true, seat);
+        let mut start = Start::new(tag, true, vec![seat]);
+        let rail = "../../../content/kinds/carpentry/timber_rail.json";
+        let rail = Path::new(env!("CARGO_MANIFEST_DIR")).join(rail);
+        let rail = std::fs::read_to_string(rail).unwrap();
+        start.entries = vec![("timber_rail.json", rail)];
+        refused_twice_by(&start, true);
     }
 }
 
@@ -1419,7 +1425,7 @@ fn forgiving_4_never_through_a_closed_gate() {
     never("4g", &ringed(400), &|f| {
         let more = format!(
             r#"{}, "rooms": [], "floors": [], "openings": [{{"id": "gate", "kind": "door", "at": [-1000, 0],
-               "yaw": 90000, "width": 400, "height": 800, "level": 0, "from": "outside", "to": "outside"}}]"#,
+               "yaw": 90000, "width": 400, "height": 800, "level": 0, "from": null, "to": "outside"}}]"#,
             ring(400)
         );
         let fence = built("fence", "testworld-ring@1", "null", [62_000, -25_000], &more);
@@ -1565,6 +1571,11 @@ fn form(w: &Seeded, hands: &mut [Hand], load: Id, ends: [Vec3; 2]) -> (Id, Id, I
 impl Crew {
     /// The load, down on the ground, is nowhere near anyone's middle and in no seated part.
     fn load_is_down_clear(&self, what: &str) {
+        // A set-down takes its own time: its load is on the ground at its end.
+        let t0 = Instant::now();
+        while where_is(&self.w, self.load).0 != Some(self.g) && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
         assert_eq!(where_is(&self.w, self.load).0, Some(self.g), "{what}: the load is down");
         let (q, h) = part_box(&self.w, self.load, [51, 102, 2743]);
         let at = self.at_rest();
