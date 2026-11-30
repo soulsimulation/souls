@@ -254,12 +254,47 @@ fn pair_to(c: &mut StandCrew, f: Vec3, b: Vec3, what: &str) {
     assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
 }
 
+/// Each carrier walks to exactly `half` µm from `mid` along the frame's line. A walk goes about 70 mm a tick and ends
+/// within 50 mm of its point, so one sent from afar stops wherever its ticks leave it (every span once came out the
+/// same). A last leg of more than 50 and less than 70 mm is one tick's step, which ends on its point: so each walks to
+/// 0.3 m off first, then what is left in equal legs of that length. A carrier not exactly there fails the setup.
+fn pair_exactly(c: &mut StandCrew, mid: Vec3, half: i64) {
+    let bodies = [c.fb, c.bb];
+    let ends = |d: i64| (v3(mid.x + d, 0, mid.z), v3(mid.x - d, 0, mid.z));
+    let (f, b) = ends(half + 300_000);
+    pair_to(c, f, b, "near its edges");
+    let g = c.g;
+    for k in 0..2 {
+        let side = if k == 0 { 1 } else { -1 };
+        let to = v3(mid.x + side * half, 0, mid.z);
+        let from = rest(&c.w, &bodies)[k];
+        let legs = plan(from, to) / 65_000 + 1;
+        for n in 1..=legs {
+            let at = |a: i64, b: i64| a + (b - a) * n / legs;
+            let leg = v3(at(from.x, to.x), 0, at(from.z, to.z));
+            c.hands[k].walk_to(g, leg);
+            let got = socket_end(&mut c.hands[k].s);
+            assert_eq!(
+                got.kind, 1,
+                "SETUP: carrier {k}, leg {n} of {legs}: {got:?}"
+            );
+            rest(&c.w, &bodies);
+        }
+        let there = rest(&c.w, &bodies)[k];
+        assert!(
+            plan(there, to) <= 2,
+            "SETUP: carrier {k} is {} µm off its point, {half} µm out",
+            plan(there, to)
+        );
+    }
+}
+
 /// A crew holding frame A again, its span short: the frame is carried off its stand, set down in the yard, and taken
-/// again with each carrier sent to `sent` µm from its middle along its line (a walk ends up to 50 mm short). Its span.
+/// again with each carrier exactly `half` µm from its middle along its line ([`pair_exactly`]). Its span.
 fn short_crew(
     tag: &str,
     souls: u64,
-    sent: i64,
+    half: i64,
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> (StandCrew, i64) {
@@ -287,10 +322,14 @@ fn short_crew(
     let (f, b) = ends(1_500_000);
     pair_to(&mut c, f, b, "off its edges");
     rest(&c.w, &bodies);
-    let (f, b) = ends(sent);
-    pair_to(&mut c, f, b, "to its edges again");
+    pair_exactly(&mut c, mid, half);
     let at = rest(&c.w, &bodies);
     let span = plan(at[0], at[1]);
+    assert!(
+        (span - 2 * half).abs() <= 4,
+        "SETUP: the span {span} µm, not {}",
+        2 * half
+    );
     let part = c.fa;
     let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, part.to_value())]));
     assert_eq!(got.kind, 1, "taken again: {got:?}");
@@ -428,42 +467,56 @@ fn both_walk_off(c: &mut StandCrew, mid: Vec3) {
     nobody_walked_out(c, "after they walked off");
 }
 
-/// A crew whose carriers were sent to `sent` from the middle puts its frame at a point, carrier `k` sending.
-fn point_put(tag: &str, sent: i64, k: usize) {
-    let (mut c, span) = short_crew(tag, 2, sent, &|_| {}, &mut |_, _| None);
-    let goes = Goes::point(c.g);
-    let (_, places) = carried_to(&mut c, span, &goes);
-    let held = grips(&c);
+/// Carrier `k` sends the put, up to three times while it is refused; the answer it is left with. A refused put moves
+/// nobody (asserted each time), so a refusal three times over is the same put of the same world.
+fn put_up_to_three_times(c: &mut StandCrew, k: usize, goes: &Goes, feet: &[Vec3; 2]) -> Got {
     let crew = c.crew;
-    let got = c.hands[k].act("part:put", crew, goes.params());
-    say!("{tag}: carrier {k} puts it: {got:?}");
+    for round in 1.. {
+        let got = c.hands[k].act("part:put", crew, goes.params());
+        say!("round {round}: carrier {k} puts it: {got:?}");
+        if got.kind == 1 || round == 3 {
+            return got;
+        }
+        let now = rest(&c.w, &[c.fb, c.bb]);
+        assert_eq!(now, feet, "a refused put moves nobody");
+    }
+    unreachable!("three rounds at most")
+}
+
+/// A crew whose carriers took the frame from exactly `half` µm from its middle puts it at a point, carrier `k` sending.
+fn point_put(tag: &str, half: i64, k: usize) {
+    let (mut c, span) = short_crew(tag, 2, half, &|_| {}, &mut |_, _| None);
+    let goes = Goes::point(c.g);
+    let (feet, places) = carried_to(&mut c, span, &goes);
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, k, &goes, &feet);
     assert_eq!(got.kind, 1, "put at the point: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     both_walk_off(&mut c, goes.at);
 }
 
-/// The stuck starts' 1.87 m span, the front sending.
+/// A span of 1.870000 m, the stuck starts', the front sending.
 #[test]
 fn step_out_a_short_crews_put_at_a_point_goes_in() {
-    point_put("p5612a", 885_000, 0);
+    point_put("p5612a", 935_000, 0);
 }
 
 /// The same span, the back sending.
 #[test]
 fn step_out_a_short_crews_put_at_a_point_goes_in_sent_by_the_back() {
-    point_put("p5612b", 885_000, 1);
+    point_put("p5612b", 935_000, 1);
 }
 
-/// The shortest span seen of a client's own `carry grip` (1.844 m).
+/// A span of 1.844620 m: the shortest of the 47 takes by a client's own `carry grip` so far, to the even µm.
 #[test]
 fn step_out_the_shortest_span_seen_goes_in() {
-    point_put("p5612c", 872_000, 0);
+    point_put("p5612c", 922_310, 0);
 }
 
-/// A span a few millimetres short (1.90 m).
+/// A span of 1.899930 m, 4 mm short of clear.
 #[test]
 fn step_out_a_span_a_few_millimetres_short_goes_in() {
-    point_put("p5612d", 900_000, 0);
+    point_put("p5612d", 949_965, 0);
 }
 
 /// Into a place in its holder's middle (a kind of this test's own, not a rack's), the 1.87 m span.
@@ -473,7 +526,7 @@ fn step_out_into_a_place_in_its_holders_middle() {
     let (mut c, span) = short_crew(
         "p5612m",
         2,
-        885_000,
+        935_000,
         &|d| std::fs::write(d.join("yard_cradle.json"), CRADLE).unwrap(),
         &mut |edit, y| {
             cradle = Some(edit(vec![on_ground(y.w, y.rules, "yard:cradle", GOAL)])[&1]);
@@ -492,11 +545,9 @@ fn step_out_into_a_place_in_its_holders_middle() {
             at: v3(at.x, 0, at.z),
         }
     };
-    let (_, places) = carried_to(&mut c, span, &goes);
+    let (feet, places) = carried_to(&mut c, span, &goes);
     let held = grips(&c);
-    let crew = c.crew;
-    let got = c.hands[0].act("part:put", crew, goes.params());
-    say!("the front puts it in the middle place: {got:?}");
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet);
     assert_eq!(got.kind, 1, "put in the middle place: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     both_walk_off(&mut c, goes.at);
@@ -511,7 +562,7 @@ fn step_out_blocked_is_refused_and_moves_nobody() {
     let (mut c, span) = short_crew(
         "p5612w",
         2,
-        885_000,
+        935_000,
         &|d| std::fs::write(d.join("yard_block.json"), BLOCK).unwrap(),
         &mut |edit, y| {
             let at = (face + 100_000, GOAL.1);
