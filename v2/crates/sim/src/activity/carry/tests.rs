@@ -2380,10 +2380,10 @@ mod level {
     const M: i64 = 1_000_000;
     const BODY: i64 = HUMAN_RADIUS * 1000;
 
-    /// The flight's grips and its size as held, mm: the one place the tests take them from. Not settled (#5521): its
-    /// entry does not have them yet.
-    const FLIGHT_GRIPS: [[i64; 3]; 4] = [[-1250, 0, 0], [0, 990, 0], [0, 990, 0], [1250, 1980, 0]];
-    const FLIGHT_HELD: [i64; 4] = [3200, 96, 141, 900];
+    /// The flight's grips and its size as held, mm: the one place the tests take them from, as the design's ruling on
+    /// #5521 has them (section 4). Test data: its entry does not have them (#5601).
+    const FLIGHT_GRIPS: [[i64; 3]; 4] = [[-1250, 0, 0], [0, 990, 0], [0, 990, 0], [1265, 1992, 0]];
+    const FLIGHT_HELD: [i64; 4] = [3212, 98, 142, 900];
     const FLIGHT_BOUNDS: [i64; 3] = [2500, 1980, 900];
 
     fn entry(bounds: [i64; 3], at: &[[i64; 3]], held: [i64; 4]) -> Json {
@@ -2948,5 +2948,126 @@ mod level {
             "along one of its sides"
         );
         assert!(at(GRIPS_MOST, 1_000).is_ok_and(|l| l.is_some()), "in range");
+    }
+
+    /// The ruling's numbers for the flight, worked out again here: its line, pitch, heights, places and its drawn
+    /// shapes (its old revision's, the same shapes) inside its size as held. Each within 1 mm of what it says.
+    #[test]
+    fn level_the_rulings_numbers_for_the_flight() {
+        let e = entry(FLIGHT_BOUNDS, &FLIGHT_GRIPS, FLIGHT_HELD);
+        let l = load_of(&e).unwrap();
+        let (_, [low, top]) = l.as_held().unwrap();
+        let [b, f] = l.places();
+        let [gb, gf] = l.grips;
+        let clear = [f - l.half_length, -b - l.half_length];
+        println!(
+            "FLIGHT line {} low {low} top {top} places {b} {f} apart {} clear {clear:?} lying {}",
+            gf - gb,
+            f - b,
+            2 * l.rest
+        );
+        let near = |got: i64, mm: i64| (got - mm * 1000).abs() <= 1_000;
+        assert!(near(gf - gb, 3208), "its line {}", gf - gb);
+        assert!(near(low, 908) && near(top, 1148), "{low} to {top}");
+        assert!(near(f - b, 3908), "its carriers {} apart", f - b);
+        assert!(
+            clear.iter().all(|c| near(*c, 348)),
+            "{clear:?} clear of its box"
+        );
+        assert!(near(2 * l.rest, 240), "lying {} high", 2 * l.rest);
+        // What is drawn, along the line and off it: each shape's corners, turned by its roll.
+        let old = parse(include_str!("fixtures/stair_flight_r1.json")).unwrap();
+        let level = l.level.unwrap();
+        let box_at = level.tilt.rotate(level.middle).unwrap();
+        let grips = level.tilt.rotate(Vec3::new(7_500, 996_000, 0)).unwrap();
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        let shapes = old.get("looks").and_then(|l| l.get("shape")).unwrap();
+        let shapes = shapes.get("shapes").and_then(Json::arr).unwrap();
+        assert_eq!(shapes.len(), 12, "its two stringers and ten treads");
+        for shape in shapes {
+            let num = |v: &Json| match v {
+                Json::Int(n) => *n as f64,
+                v => panic!("{v:?}"),
+            };
+            let row = |k| -> Vec<f64> {
+                let v = shape.get(k).and_then(Json::arr).unwrap();
+                v.iter().map(num).collect()
+            };
+            let (at, size) = (row("at"), row("size"));
+            let roll = shape.get("roll").map_or(0.0, num) / 1000.0;
+            let (sin, cos) = roll.to_radians().sin_cos();
+            for k in 0..8 {
+                let s = |b: i32, v: f64| if k & b == 0 { v / 2.0 } else { -v / 2.0 };
+                let (x, y) = (s(1, size[0]), s(2, size[1]));
+                let p = [
+                    at[0] + x * cos - y * sin,
+                    at[1] + x * sin + y * cos,
+                    at[2] + s(4, size[2]),
+                ];
+                let p = Vec3::new(
+                    (p[0] * 1000.0).round() as i64,
+                    (p[1] * 1000.0).round() as i64,
+                    (p[2] * 1000.0).round() as i64,
+                );
+                let v = level.tilt.rotate(p).unwrap();
+                let v = [v.x - grips.x, v.y - grips.y, v.z].map(|v| v as f64 / 1000.0);
+                for a in 0..3 {
+                    lo[a] = lo[a].min(v[a]);
+                    hi[a] = hi[a].max(v[a]);
+                }
+            }
+        }
+        println!("FLIGHT drawn {lo:.1?} to {hi:.1?} mm about its grips' middle");
+        for (got, said) in [
+            (lo[0], -1604.4),
+            (hi[0], 1604.5),
+            (hi[1], 95.6),
+            (lo[1], -140.4),
+            (hi[2], 450.0),
+        ] {
+            assert!(
+                (got - said).abs() <= 1.0,
+                "drawn to {got:.2} mm, the ruling says {said}"
+            );
+        }
+        let [length, above, below, across] = FLIGHT_HELD.map(|v| v as f64);
+        assert!(hi[0].max(-lo[0]) <= length / 2.0 && hi[2] <= across / 2.0);
+        assert!(hi[1] <= above && -lo[1] <= below, "{lo:?} {hi:?}");
+        assert!(
+            (box_at.x - grips.x).abs() <= 2,
+            "its box about its grips' middle"
+        );
+    }
+
+    /// What the client works out too (`v2/client/src/carry/carry.mjs`, its test reads the same file): every load in
+    /// the library as a world carries it, and the made-up loads as they would be held level. `fixtures/loads.json`.
+    #[test]
+    fn every_load_is_as_the_client_works_it_out() {
+        let mut rows = Vec::new();
+        let mut row = |name: &str, from: String, l: &Load| {
+            let inner: Vec<i64> = l.inner.iter().flatten().copied().collect();
+            let c = l.centre();
+            rows.push(format!(
+                r#" {{"name": "{name}", {from}, "half_length": {}, "half_width": {}, "inner": {inner:?}, "middle": {:?}, "long": {:?}, "reach": {:?}, "places": {:?}, "sides": {:?}, "carried": {}}}"#,
+                l.half_length,
+                l.half_width,
+                [c.x, c.y, c.z],
+                [l.long.x, l.long.y, l.long.z],
+                l.reach(),
+                l.places(),
+                l.side_places(),
+                l.carried,
+            ));
+        };
+        for (name, e) in super::unchanged::loads() {
+            row(&name, r#""level": false"#.into(), &Load::of(&e).unwrap());
+        }
+        for (name, e) in cases() {
+            let from = format!(r#""level": true, "entry": {}"#, e.to_json());
+            row(name, from, &load_of(&e).unwrap());
+        }
+        let now = format!("[\n{}\n]\n", rows.join(",\n"));
+        let was = include_str!("fixtures/loads.json");
+        assert!(now == was, "LOADS-BEGIN\n{now}LOADS-END");
     }
 }
