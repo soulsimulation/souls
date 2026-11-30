@@ -1273,6 +1273,8 @@ sleeper_tests! {
     s1_sleeper_plain_front_first: "hs5", 1_500_000, 0, 0, true;
     s1_sleeper_plain_front_second: "hs6", 1_500_000, 0, 1, true;
     s2_sleeper_clear_client_front_first: "hs7", 2_600_000, 0, 0, false;
+    s3_sleeper_plain_back_first: "hs8", 1_500_000, 1, 0, true;
+    s3_sleeper_plain_back_second: "hs9", 1_500_000, 1, 1, true;
 }
 
 /// The control for the sleeper start: the same steps and wait with every Soul's own clocks. It only says what
@@ -1293,5 +1295,650 @@ fn s1_control_the_normal_timer() {
         c.held(&got, 0, span);
     } else {
         c.stop("after the control's carry");
+    }
+}
+
+/// The `a4`-like start. Its three bays are built once by `a4`'s own steps (its two refused puts left out; nobody stands
+/// in a frame's way), and the world's folder is copied while it runs to `BASE_5625`. Each start serves its own copy of
+/// that folder, so **the walkers' ground is built whole when it starts**, and then `a4`'s own steps take the west bay's
+/// beams and frames home, hold the middle bay's frames, take beam 2 home and take beam 1 out. The differences from
+/// `a4`: that restart, the east bay is left standing, and a seventh Soul, which has no body until it walks.
+const SOULS: u64 = 7;
+
+fn base_dir() -> PathBuf {
+    PathBuf::from(std::env::var("BASE_5625").expect("BASE_5625"))
+}
+
+/// Everything in the folder `from`, copied to the new folder `to`.
+fn copy_all(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let kind = e.file_type().unwrap();
+        if kind.is_dir() {
+            copy_all(&e.path(), &to.join(e.file_name()));
+        } else if kind.is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+/// The three bays, their slots' places and their parts, as `a4` names them.
+struct Bays {
+    g: Id,
+    /// West, middle and east.
+    bays: [Id; 3],
+    /// Each bay's upright A, upright B, low left beam and low right beam: places, then slot numbers.
+    at: [[Vec3; 4]; 3],
+    k: [u64; 4],
+    /// Frames: the middle bay's A and B, the west's, the east's.
+    frames: [Id; 6],
+    beams: Vec<Id>,
+    /// The west yard's stands: its own, and the second one.
+    stands: [Id; 2],
+    /// Where each part is as the world is seeded (frames, then beams).
+    home: Vec<Vec3>,
+}
+
+fn bays_of(facts: &str, slots: &BTreeMap<String, u64>) -> Bays {
+    let im = import_eden::load(facts).unwrap();
+    let n = |k: &str| im.nodes[k];
+    let g = n("ground");
+    let t = &im.tree;
+    let gh = t.handle(g).unwrap();
+    let bays = [n("site-bay-w"), n("site-bay"), n("site-bay-e")];
+    let k = ["upright_a", "upright_b", "beam_low_l", "beam_low_r"].map(|s| slots[s]);
+    let at = bays.map(|b| {
+        let p = sim::ground::scene::slot_points(t, t.handle(b).unwrap(), gh).unwrap();
+        k.map(|k| p.iter().find(|(n, _)| *n == k).unwrap().1)
+    });
+    let frames = [
+        "yard-frame-1",
+        "yard-frame-e1",
+        "yard-frame-2",
+        "yard-frame-w",
+        "yard-frame-e2",
+        "yard-frame-e3",
+    ]
+    .map(n);
+    let beams: Vec<Id> = (1..=6).map(|k| n(&format!("yard-beam-{k}"))).collect();
+    let home = (frames.iter().chain(&beams))
+        .map(|p| xform_to(t, t.handle(*p).unwrap(), gh).unwrap().pos)
+        .collect();
+    Bays {
+        g,
+        bays,
+        at,
+        k,
+        frames,
+        beams,
+        stands: [n("yard-stand"), n("yard-stand-w2")],
+        home,
+    }
+}
+
+async fn gw_souls(w: &Seeded, socket: &Path, sequences: &[u64]) -> Vec<GwSoul> {
+    let actors: Vec<Actor> = w.souls.iter().map(|s| Actor::Soul(*s)).collect();
+    let (url, tokens) = gateway(socket, &actors).await;
+    let mut souls = Vec::new();
+    for (k, t) in tokens.iter().enumerate() {
+        let mut s = GwSoul::new(&url, t, w, w.souls[k]).await;
+        s.sequence = sequences[k];
+        souls.push(s);
+    }
+    souls
+}
+
+/// Builds the three bays by `a4`'s own steps and copies the world's folder to `BASE_5625`, which must be new.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_base_three_bays_built() {
+    let out = base_dir();
+    assert!(!out.exists(), "BASE_5625 must be a new folder");
+    let d = scratch("hb0");
+    let (facts, slots) = three_bays_world(&d);
+    let w = seed_entries(&d, &facts, SOULS, (59, -34), Some(&d.join("entries")));
+    let b = bays_of(&facts, &slots);
+    let socket = d.join("s");
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    let mut souls = gw_souls(&w, &socket, &[0; SOULS as usize]).await;
+    let s = Site {
+        w: &w,
+        g: b.g,
+        crew: pinned_activity(&w, "mars:carry_activity"),
+    };
+    let [s1, s2, s3, s4, s5, s6, _] = &mut souls[..] else {
+        unreachable!()
+    };
+    let [ua, ub, ll, lr] = b.k;
+    let [
+        [w_a, w_b, w_l, w_r],
+        [m_a, m_b, m_l, m_r],
+        [e_a, e_b, e_l, e_r],
+    ] = b.at;
+    let [bw, bm, be] = b.bays;
+    let [ma, mb, wa, wb, ea, eb] = b.frames;
+    let e = frame_ends;
+    let far_a = [v3(m_a.x, 0, m_a.z - 3_000_000)];
+    let to_ma = [m_a];
+    let (crew_ma, crew_mb) = tokio::join!(
+        carry_in(&s, s1, s2, ma, e, &to_ma, into_slot(bm, ua), "middle A"),
+        async {
+            for at in [
+                (v3(90 * M, 0, -20 * M), v3(86 * M, 0, -20 * M)),
+                (v3(90 * M, 0, -24_150_000), v3(86 * M, 0, -22 * M)),
+            ] {
+                walk_two(&s, s4, s5, at, "team 2 to the east stand").await;
+            }
+            take_along(&s, s4, s5, mb, e, &far_a, "middle B waits").await
+        },
+    );
+    walk_two(&s, s4, s5, frame_ends(m_b), "team 2 round frame A").await;
+    let got = put_part(s4, crew_mb, into_slot(bm, ub)).await;
+    assert_eq!(got.kind, 1, "middle B seated: {got:?}");
+    beam_in(&s, s3, s6, b.beams[0], bm, ll, m_l, "beam 1").await;
+    beam_in(&s, s3, s6, b.beams[1], bm, lr, m_r, "beam 2").await;
+    let_go(s1, s2, crew_ma, "middle A").await;
+    let_go(s4, s5, crew_mb, "middle B").await;
+    stands(&w, bm, "middle");
+    let via_e = [v3(e_b.x + 3 * M, 0, e_b.z), e_b];
+    let crew_ea = carry_in(&s, s4, s5, ea, e, &[e_a], into_slot(be, ua), "east A").await;
+    let crew_eb = carry_in(&s, s3, s6, eb, e, &via_e, into_slot(be, ub), "east B").await;
+    beam_in(&s, s1, s2, b.beams[4], be, lr, e_r, "beam 5").await;
+    beam_in(&s, s1, s2, b.beams[5], be, ll, e_l, "beam 6").await;
+    let_go(s4, s5, crew_ea, "east A").await;
+    let_go(s3, s6, crew_eb, "east B").await;
+    stands(&w, be, "east");
+    let via_w = [v3(w_b.x - 3 * M, 0, w_b.z), w_b];
+    let crew_wa = carry_in(&s, s1, s2, wa, e, &[w_a], into_slot(bw, ua), "west A").await;
+    let crew_wb = carry_in(&s, s3, s6, wb, e, &via_w, into_slot(bw, ub), "west B").await;
+    beam_in(&s, s4, s5, b.beams[2], bw, ll, w_l, "beam 3").await;
+    beam_in(&s, s4, s5, b.beams[3], bw, lr, w_r, "beam 4").await;
+    let_go(s1, s2, crew_wa, "west A").await;
+    let_go(s3, s6, crew_wb, "west B").await;
+    for (bay, name) in [(bw, "west"), (bm, "middle"), (be, "east")] {
+        stands(&w, bay, name);
+    }
+    let bodies: Vec<Id> = w.souls[..6].iter().map(|s| body_of(&w, *s)).collect();
+    say!("every Soul at rest: {:?}", at_rest(&w, &socket, &bodies));
+    std::fs::create_dir_all(&out).unwrap();
+    copied(&w, &out, "w", true);
+    let seq: Vec<String> = souls.iter().map(|s| s.sequence.to_string()).collect();
+    std::fs::write(out.join("sequences"), seq.join(" ")).unwrap();
+    say!("BASE written; sequences {seq:?}");
+}
+
+/// A start from the base: served, `a4`'s take-down up to beam 1 just taken out of the middle bay, its crew of Souls 3
+/// (front, the north end) and 6 (back) holding it, at rest. The crew, its span (µm) and the six others' hands.
+async fn a4_start(tag: &str) -> (Crew, Bays, i64, Vec<GwSoul>) {
+    let d = scratch(tag);
+    let (facts, slots) = three_bays_world(&d);
+    let b = bays_of(&facts, &slots);
+    let base = base_dir();
+    copy_all(&base.join("w"), &d.join("w"));
+    let text = std::fs::read_to_string(d.join("w/world.json")).unwrap();
+    let meta = json::parse(&text).unwrap();
+    let scope: [u8; 16] = from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let im = import_eden::load(&facts).unwrap();
+    let root = im.nodes["world"];
+    let w = Seeded {
+        dir: d.join("w"),
+        souls: (1..=SOULS)
+            .map(|c| Id::new(Scope(scope), c).unwrap())
+            .collect(),
+        root,
+        zone: import_eden::header(root, &im.rules).expect("a header").zone,
+        ground: b.g,
+        wall: Name::new("unused").unwrap(),
+    };
+    let sequences: Vec<u64> = (std::fs::read_to_string(base.join("sequences")).unwrap())
+        .split_whitespace()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    let socket = d.join("s");
+    let (served, how) = start(&w, &socket, false);
+    say!("the base is served: {how}");
+    let mut souls = gw_souls(&w, &socket, &sequences).await;
+    let s = Site {
+        w: &w,
+        g: b.g,
+        crew: pinned_activity(&w, "mars:carry_activity"),
+    };
+    let [s1, s2, s3, s4, s5, s6, _] = &mut souls[..] else {
+        unreachable!()
+    };
+    let [[w_a, w_b, w_l, w_r], [m_a, m_b, m_l, m_r], _] = b.at;
+    let [ma, mb, wa, wb, _, _] = b.frames;
+    let home = |k: usize| b.home[k];
+    let hold_wa = hold_two(&s, s1, s2, wa, w_a, -1, "team 1 holds west A").await;
+    let hold_wb = hold_two(&s, s3, s6, wb, w_b, 1, "Souls 3 and 6 hold west B").await;
+    beam_out(
+        &s,
+        s4,
+        s5,
+        b.beams[3],
+        w_r,
+        home(9),
+        "beam 4 out of the west bay",
+    )
+    .await;
+    beam_out(
+        &s,
+        s4,
+        s5,
+        b.beams[2],
+        w_l,
+        home(8),
+        "beam 3 out of the west bay",
+    )
+    .await;
+    let to = (b.stands[1], 1, home(3));
+    frame_home(&s, s3, s6, hold_wb, wb, to, "west B home").await;
+    let to = (b.stands[0], 2, home(2));
+    frame_home(&s, s1, s2, hold_wa, wa, to, "west A home").await;
+    say!(
+        "the west bay now holds {:?} (parts, crews)",
+        bay_holds(&w, b.bays[0])
+    );
+    hold_two(&s, s1, s2, ma, m_a, -1, "team 1 holds middle A").await;
+    hold_two(&s, s4, s5, mb, m_b, 1, "team 2 holds middle B").await;
+    beam_out(
+        &s,
+        s3,
+        s6,
+        b.beams[1],
+        m_r,
+        home(7),
+        "beam 2 out of the middle bay",
+    )
+    .await;
+    walk_two(&s, s3, s6, beam_ends(m_l), "Souls 3 and 6 to beam 1").await;
+    let crew = crew_of(&s, s3, s6, b.g).await;
+    let part = b.beams[0];
+    let got = s3.act("part:unseat", crew, part_of(part)).await;
+    assert_eq!(got.kind, 1, "NO RESULT: beam 1 out: {got:?}");
+    let hands = [&*s3, &*s6].map(|g| {
+        let mut h = Hand::new(&socket, &w, g.soul);
+        (h.sequence, h.crew) = (g.sequence, Some(crew));
+        h
+    });
+    let bodies = [body_of(&w, w.souls[2]), body_of(&w, w.souls[5])];
+    let c = Crew {
+        g: b.g,
+        socket,
+        _s: Some(served),
+        hands: hands.into(),
+        bodies,
+        crew,
+        part,
+        w,
+    };
+    let at = c.stop("beam 1 just taken out, before its carry");
+    let span = ((at[0].x - at[1].x) as f64).hypot((at[0].z - at[1].z) as f64) as i64;
+    say!("the span now is {span} µm");
+    say!(
+        "every Soul before the carry, by the live sync: {:?}",
+        bodies_now(&c.w, &c.socket, at[0])
+    );
+    (c, b, span, souls)
+}
+
+impl Crew {
+    /// Both carriers' crew walks to `to`, carrier `lead`'s first; the other's is sent only once the log's new bytes
+    /// hold that walk's start. Both answers (the leader's first). Who led is read again from the whole log after it;
+    /// when that isn't `lead`, this start doesn't count and stops.
+    fn lead(&mut self, lead: usize, to: [Vec3; 2], what: &str) -> (Got, Got) {
+        let mark = all_parts(&self.w).len();
+        let log = self.w.dir.join("log");
+        let from = std::fs::metadata(&log).unwrap().len() as usize;
+        let (other, g) = (1 - lead, self.g);
+        let body = encode(&self.bodies[lead].to_value()).unwrap();
+        self.hands[lead].send("eden:walk", g, to_point_at(to[lead]));
+        let t0 = Instant::now();
+        let has = |b: &[u8], n: &[u8]| b.windows(n.len()).position(|x| x == n);
+        loop {
+            let bytes = std::fs::read(&log).unwrap();
+            let new = &bytes[from.min(bytes.len())..];
+            let started = has(new, answers::MOVE_STARTED.as_bytes()).is_some_and(|p| {
+                let after = &new[p..new.len().min(p + 200)];
+                has(after, &body).is_some()
+            });
+            if started {
+                break;
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(10),
+                "NO RESULT: the {}'s walk didn't start in 10 s",
+                WHO[lead]
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let seen = t0.elapsed().as_millis();
+        self.hands[other].send("eden:walk", g, to_point_at(to[other]));
+        let second = socket_end(&mut self.hands[other].s);
+        let first = socket_end(&mut self.hands[lead].s);
+        say!(
+            "THE START'S CARRY ({what}): the {}'s walk was in the log after {seen} ms; its answer: {} {} {} | the {}'s: {} {} {}",
+            WHO[lead],
+            first.kind,
+            first.reason,
+            first.detail,
+            WHO[other],
+            second.kind,
+            second.reason,
+            second.detail
+        );
+        let led = self.events(mark, what);
+        self.ways(mark, what);
+        assert_eq!(led, [lead], "NO RESULT: by the log, not the leader chosen");
+        (first, second)
+    }
+}
+
+/// Where `a4` sends the two carriers of beam 1: its end places at its yard.
+fn home_ends(b: &Bays) -> [Vec3; 2] {
+    let (p, q) = beam_ends(b.home[6]);
+    [p, q]
+}
+
+/// The `a4`-like start, held up by the back's lead: the crew, the refusal, where it began, and its goal.
+async fn a4_held(tag: &str) -> (Crew, Got, [Vec3; 2], Bays, Vec<GwSoul>) {
+    let (mut c, b, span, souls) = a4_start(tag).await;
+    let began = c.stop("where the carry begins");
+    let (got, _) = c.lead(1, home_ends(&b), "the back leads");
+    assert_eq!(
+        got.reason, "souls:crew-held-up",
+        "NO RESULT: this start's crew wasn't held up: {got:?}"
+    );
+    c.held(&got, 1, span);
+    (c, got, began, b, souls)
+}
+
+/// The `a4`-like pair, the back leading: it only says what happened.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_pair_the_back_leads() {
+    let (mut c, b, span, _souls) = a4_start("hp1").await;
+    let (got, _) = c.lead(1, home_ends(&b), "the back leads");
+    if got.reason == "souls:crew-held-up" {
+        c.held(&got, 1, span);
+    } else {
+        c.stop("after the carry");
+    }
+    say!("PAIR, the back leads: {} {}", got.kind, got.reason);
+}
+
+/// The `a4`-like pair, the front leading: it only says what happened.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_pair_the_front_leads() {
+    let (mut c, b, span, _souls) = a4_start("hp2").await;
+    let (got, _) = c.lead(0, home_ends(&b), "the front leads");
+    if got.reason == "souls:crew-held-up" {
+        c.held(&got, 0, span);
+    } else {
+        c.stop("after the carry");
+    }
+    say!("PAIR, the front leads: {} {}", got.kind, got.reason);
+}
+
+async fn a4_follow(tag: &str, (k, point, plain): (usize, usize, bool)) {
+    let (mut c, got, _, b, _souls) = a4_held(tag).await;
+    let goal = v3(b.home[6].x, 0, b.home[6].z);
+    let out = c.follow(got, (goal, home_ends(&b)[k]), (k, point, plain));
+    assert!(
+        out.is_some(),
+        "NOT OUT: the named next didn't get the crew out"
+    );
+}
+
+macro_rules! a4_tests {
+    ($($name:ident: $tag:literal, $k:literal, $point:literal, $plain:literal;)*) => {$(
+        #[tokio::test(flavor = "multi_thread")]
+        #[ignore = "#5625: a diagnosis, run by name"]
+        async fn $name() {
+            a4_follow($tag, ($k, $point, $plain)).await;
+        }
+    )*};
+}
+
+a4_tests! {
+    a4_next_client_front_first: "hn1", 0, 0, false;
+    a4_next_client_front_second: "hn2", 0, 1, false;
+    a4_next_client_back_first: "hn3", 1, 0, false;
+    a4_next_client_back_second: "hn4", 1, 1, false;
+    a4_next_plain_back_first: "hn5", 1, 0, true;
+    a4_next_plain_back_second: "hn6", 1, 1, true;
+    a4_next_plain_front_first: "hn7", 0, 0, true;
+    a4_next_plain_front_second: "hn8", 0, 1, true;
+}
+
+/// A way out of a hold-up that its refusal doesn't name. **Records only:** a set-down isn't a safe way out on any
+/// build, and leaving sets the load down too.
+#[derive(Clone, Copy, Debug)]
+enum WayOut {
+    Back,
+    Round,
+    SetDown,
+    Leave,
+}
+
+impl Crew {
+    /// Tries `way` by carrier `k`, from a hold-up: back to where its walk began (a plain crew walk), by the points
+    /// `round` (the client's `carry to`, each in turn), a set-down, or both leaving. After a set-down or a leave, each
+    /// carrier is sent 2 m straight away from the other, and what it is answered is printed. It only says what happened.
+    fn way_out(&mut self, way: WayOut, k: usize, began: [Vec3; 2], round: &[Vec3]) {
+        let at = self.stop("before the way out");
+        match way {
+            WayOut::Back => {
+                let got = self.walk(k, to_point_at(began[k]), "back to where it began");
+                say!(
+                    "WAY OUT {way:?} by the {}: {} {} {}",
+                    WHO[k],
+                    got.kind,
+                    got.reason,
+                    got.detail
+                );
+            }
+            WayOut::Round => {
+                for p in round {
+                    let to = format!("{:.3},{:.3}", p.x as f64 / 1e6, p.z as f64 / 1e6);
+                    let got = self.carry_to(k, &to);
+                    say!(
+                        "WAY OUT {way:?} by the {}, to {to}: {} {} {}",
+                        WHO[k],
+                        got.kind,
+                        got.reason,
+                        got.detail
+                    );
+                    if got.kind != 1 {
+                        break;
+                    }
+                }
+            }
+            WayOut::SetDown | WayOut::Leave => {
+                let (crew, g) = (self.crew, self.g);
+                let mark = all_parts(&self.w).len();
+                if matches!(way, WayOut::SetDown) {
+                    let got = self.hands[k].act("carry:set-down", crew, BTreeMap::new());
+                    say!(
+                        "WAY OUT {way:?} by the {}: {} {} {}",
+                        WHO[k],
+                        got.kind,
+                        got.reason,
+                        got.detail
+                    );
+                } else {
+                    for n in [k, 1 - k] {
+                        let got = self.hands[n].act("activity:leave", crew, BTreeMap::new());
+                        say!(
+                            "WAY OUT {way:?}, the {} leaves: {} {} {}",
+                            WHO[n],
+                            got.kind,
+                            got.reason,
+                            got.detail
+                        );
+                    }
+                }
+                self.stop("after it");
+                let d = [(at[0].x - at[1].x) as f64, (at[0].z - at[1].z) as f64];
+                let l = d[0].hypot(d[1]).max(1.0);
+                let off = |m: f64| [(d[0] / l * m) as i64, (d[1] / l * m) as i64];
+                for (n, m) in [(0, 2e6), (1, -2e6)] {
+                    let o = off(m);
+                    let to = v3(at[n].x + o[0], 0, at[n].z + o[1]);
+                    self.hands[n].send("eden:walk", g, to_point_at(to));
+                    let got = socket_end(&mut self.hands[n].s);
+                    let there = at_rest(&self.w, &self.socket, &self.bodies)[n];
+                    say!(
+                        "WAY OUT {way:?}, the {} is then sent 2 m off, to {to:?}: {} {} {}; it is {} mm off",
+                        WHO[n],
+                        got.kind,
+                        got.reason,
+                        got.detail,
+                        apart_mm(there, to)
+                    );
+                }
+                self.events(mark, "the way out");
+            }
+        }
+        self.stop("after the way out");
+    }
+}
+
+async fn a4_way_out(tag: &str, way: WayOut) {
+    let (mut c, _, began, b, _souls) = a4_held(tag).await;
+    let home = b.home[6];
+    let round = [
+        v3(61 * M, 0, -31 * M),
+        v3(52 * M, 0, -31 * M),
+        v3(home.x, 0, home.z),
+    ];
+    c.way_out(way, 1, began, &round);
+}
+
+fn sleeper_way_out(tag: &str, way: WayOut) {
+    let (mut c, _, goes, span) = sleeper_held(tag, 1_500_000, true);
+    let x = YARD.0 + span / 2;
+    let began = [v3(x, 0, YARD.1), v3(x - span, 0, YARD.1)];
+    let round = [v3(YARD.0, 0, YARD.1 - 2 * M), goes];
+    c.way_out(way, 0, began, &round);
+}
+
+macro_rules! ways_out {
+    ($($a4:ident $sleeper:ident: $way:ident, $t:literal, $u:literal;)*) => {$(
+        #[tokio::test(flavor = "multi_thread")]
+        #[ignore = "#5625: a diagnosis, run by name"]
+        async fn $a4() {
+            a4_way_out($t, WayOut::$way).await;
+        }
+
+        #[test]
+        #[ignore = "#5625: a diagnosis, run by name"]
+        fn $sleeper() {
+            sleeper_way_out($u, WayOut::$way);
+        }
+    )*};
+}
+
+ways_out! {
+    a4_out_back s4_sleeper_out_back: Back, "ho1", "hw1";
+    a4_out_round s4_sleeper_out_round: Round, "ho2", "hw2";
+    a4_out_set_down s4_sleeper_out_set_down: SetDown, "ho3", "hw3";
+    a4_out_leave s4_sleeper_out_leave: Leave, "ho4", "hw4";
+}
+
+/// What each reading of the ground says of `points` (name, point), each read by Soul 7's straight walk west along the
+/// point's own z line, from x 63.6 m, with a control at x 62.6 m on that line first. A start or a control that isn't
+/// reached, or an approach to the control that isn't straight, says so and leaves its point out.
+fn read_ground(
+    (w, socket): (&Seeded, &Path),
+    what: &str,
+    points: &[(&str, Vec3)],
+    soul: &mut Prober,
+) {
+    let body = |w: &Seeded| body_of(w, soul_seven(w));
+    for (name, p) in points {
+        let from = v3(63_600_000, 0, p.z);
+        for (n, to) in [("the control", v3(62_600_000, 0, p.z)), (*name, *p)] {
+            let began = soul.read(w, socket, from);
+            if began != Some(true) {
+                say!("GROUND {what}, {name}: NO RESULT: its start is {began:?}");
+                break;
+            }
+            let mark = all_parts(w).len();
+            let walked = soul.read(w, socket, to);
+            let b = body(w);
+            let ends = at_rest(w, socket, &[b])[0];
+            let fair = approach(n, what, (from, to), &way(w, b, mark), ends);
+            let (copy, rules) = served_copy(w);
+            let built = holds(&mut committed_town(&copy, rules, w.ground), w.ground, to);
+            say!(
+                "GROUND {what}, {name}: {n} {to:?}: the walk says it holds a body: {walked:?}; it ended {} mm off at {ends:?}; a fair approach: {fair}; built whole: {built}; boxes in the world's tree: {:?}",
+                apart_mm(ends, to),
+                solids_near(copy.tree(), w.ground, to)
+            );
+            if n == "the control" && !(fair && walked == Some(true) && built) {
+                say!(
+                    "GROUND {what}, {name}: NO RESULT: its control wasn't reached as it should be"
+                );
+                break;
+            }
+        }
+    }
+}
+
+fn soul_seven(w: &Seeded) -> Id {
+    w.souls[6]
+}
+
+/// The `a4`-like hold-up, the back leading; then its crew goes back to where it began and is carried 9 m south, and the
+/// running ground is read by Soul 7's walks at where the carrier stopped, at its place and at the middle of the west
+/// bay's old beam 4, and the same in a restart of a copy from its log alone and in one from a checkpoint. **A walk to a
+/// point can't show what a carry's step is checked against.**
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_ground_where_it_stopped() {
+    let (mut c, _, began, b, souls) = a4_held("hg1").await;
+    let at = c.stop("held up");
+    let m = c.w.dir.parent().unwrap().to_owned();
+    let d = [(at[0].x - at[1].x) as f64, (at[0].z - at[1].z) as f64];
+    let off = d[0].hypot(d[1]).max(1.0);
+    let span = ((began[0].x - began[1].x) as f64).hypot((began[0].z - began[1].z) as f64);
+    let place = v3(
+        at[1].x + (d[0] / off * span) as i64,
+        0,
+        at[1].z + (d[1] / off * span) as i64,
+    );
+    let beam = v3(b.at[0][3].x, 0, b.at[0][3].z);
+    let points = [
+        ("where the carrier stopped", v3(at[0].x, 0, at[0].z)),
+        ("the carrier's place", place),
+        ("the middle of old beam 4", beam),
+    ];
+    let got = c.walk(1, to_point_at(began[1]), "back to where it began");
+    assert_eq!(got.kind, 1, "NO RESULT: the crew didn't go back: {got:?}");
+    let got = c.carry_to(1, "63.970,-33.000");
+    assert_eq!(got.kind, 1, "NO RESULT: the crew didn't get away: {got:?}");
+    let mut soul = Prober {
+        soul: soul_seven(&c.w),
+        sequence: souls[6].sequence,
+    };
+    read_ground((&c.w, &c.socket), "live", &points, &mut soul);
+    for (name, checkpoints) in [("log", false), ("ckpt", true)] {
+        let copy = copied(&c.w, &m, name, checkpoints);
+        let socket = m.join(format!("s{name}"));
+        let (_served, how) = start(&copy, &socket, false);
+        say!("the copy is restarted ({name}): {how}");
+        let mut again = Prober {
+            soul: soul.soul,
+            sequence: soul.sequence,
+        };
+        let what = format!("restarted ({name})");
+        read_ground((&copy, &socket), &what, &points, &mut again);
     }
 }
