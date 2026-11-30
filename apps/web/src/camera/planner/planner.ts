@@ -61,7 +61,7 @@ export const TUNING = {
   /** A shot forecast to fail within this many seconds hands over now. */
   // (C17: 1.5 was past the second of its subject's future the page knows; what the forecast guesses after that, on
   // a straight line, changed a walker's shot at every bend)
-  ahead: 1,
+  ahead: 1.5,
   /** A camera that stands is handed on from this far ahead, whatever its age: what ends its shot is its subject
    *  walking out of its range or up to it, which the forecast has right (C17: a carry crew walked into a camera
    *  that stood in its way and was handed on from a second before). */
