@@ -253,8 +253,9 @@ fn id(n: u64) -> Id {
     Id::new(Scope([0x7e; 16]), n).unwrap()
 }
 
-/// A walker sent along the empty template's edge, `x` µm from the world's middle, and a still body in its way: as the
-/// walker has its line, the world makes way. The bodies, the world time, and where the still body was sent, carried
+/// A walker sent along the empty template's edge, `x` µm from the world's middle, and a still body in its way, 0.1 m
+/// nearer the edge than its line, so that it steps aside towards the edge: as the walker has its line, the world makes
+/// way. The bodies, the world time, and where the still body was sent, carried
 /// there.
 fn made_way(x: i64) -> (Bodies, i64, Vec3) {
     let town = town();
@@ -271,7 +272,7 @@ fn made_way(x: i64) -> (Bodies, i64, Vec3) {
     };
     let (w, s) = (
         place(walker, Vec3::new(x, 0, 0)),
-        place(still, Vec3::new(x, 0, 1_100_000)),
+        place(still, Vec3::new(x + 100_000, 0, 1_100_000)),
     );
     let mut b = Bodies::new(town, TICK).expect("the bodies");
     b.add_body(humanoid(), w).expect("the walker");
@@ -303,12 +304,18 @@ fn made_way(x: i64) -> (Bodies, i64, Vec3) {
 #[test]
 fn a_body_the_worlds_make_way_steps_onto_the_edge_line_walks_away() {
     let still = id(2);
-    // The walker drifts a few millimetres off its straight line before it is made way for: the first run, the step
-    // aside's reach inside the edge, shows how far short of the edge the body is sent, and the second starts that much
-    // nearer, less 0.2 mm: past the edge it would be sent the other way. Half a millimetre off it is on the line too.
-    let x = EDGE - sim::unstick::CLEAR;
-    let (_, _, short) = made_way(x);
-    let (mut b, now, to) = made_way(x + EDGE - short.x - 200);
+    // The walker drifts a few millimetres off its straight line before it is made way for, so how far from the edge the
+    // body is sent is not known before: each run starts as much nearer the edge as the last one's body was short of it.
+    // Half a millimetre off the edge is on the line too.
+    let mut x = EDGE - sim::unstick::CLEAR - 20_000;
+    let (mut b, now, to) = (0..8)
+        .map(|_| {
+            let (b, now, to) = made_way(x);
+            x += EDGE - 250 - to.x;
+            (b, now, to)
+        })
+        .find(|(.., to)| (EDGE - 500..=EDGE).contains(&to.x))
+        .expect("stepped aside onto the line");
     let at = b.runner.controller.body(still).unwrap().pose.position;
     println!("sent to {to:?}, carried to {at:?}, the edge at {EDGE}");
     assert!((EDGE - 500..=EDGE).contains(&at.x), "onto the line: {at:?}");
