@@ -93,7 +93,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    off a point it may stand on and reach clear of every doorway and stair while another body stands within 1.4 m of
    the point (#5279 follow-up). Such an end carries field 7 (how far short, mm) and field 11, the other body nearest
    the point then (within 1.4 m). A walk to its own granted spot ends so only when a
-   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. A
+   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released.
+   **A walk to a clear point (#5592).** A point that is clear ground, that no body holds and that is not kept for
+   another body's room, is granted itself when the walk reaches it, however long the walk is, and whether or not it
+   goes through doorways. Of bodies sent to it in one tick, the lowest id gets it; the others, and a walk to any
+   other point, are given the place that costs least by walk and gap. A
    place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
