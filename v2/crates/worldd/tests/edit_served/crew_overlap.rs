@@ -171,7 +171,6 @@ fn brief(v: &Value) -> String {
         },
         Value::Array(a) => format!("[{}]", a.iter().map(brief).collect::<Vec<_>>().join(", ")),
         Value::Map(m) => fields(m),
-        _ => format!("{v:?}"),
     }
 }
 
@@ -183,11 +182,17 @@ fn fields(m: &BTreeMap<u64, Value>) -> String {
     format!("{{{}}}", all.join(", "))
 }
 
+/// What caused an entry and who wrote it, as its envelope says.
 fn by(e: &Effect) -> String {
+    let who = match e.envelope.actor {
+        Actor::Soul(s) => format!("Soul {}", show(s)),
+        Actor::Creator(_) => "a creator".to_owned(),
+        Actor::World => "the world".to_owned(),
+    };
     match e.envelope.cause {
-        Cause::Intent(i) => format!("by intent {}", show(i)),
-        Cause::Effect(_) => "by an effect".to_owned(),
-        Cause::World => "by the world".to_owned(),
+        Cause::Intent(i) => format!("by intent {} of {who}", show(i)),
+        Cause::Effect(n) => format!("by entry {n}, written by {who}"),
+        Cause::World => format!("by the world, written by {who}"),
     }
 }
 
@@ -233,15 +238,15 @@ fn ties(parts: &[Part]) -> Vec<Tie> {
     let mut out = Vec::new();
     let place = |f: &replica::pose::Frame| format!("into {} slot {:?}", show(f.node), f.slot);
     for (part, p) in parts.iter().enumerate() {
-        let mut add = |about: Vec<Id>, words: String| {
-            out.push(Tie {
-                part,
-                tick: tick_of(p),
-                about,
-                words,
-            });
-        };
         for e in &p.effects {
+            let mut add = |about: Vec<Id>, words: String| {
+                out.push(Tie {
+                    part,
+                    tick: tick_of(p),
+                    about,
+                    words: format!("{words}, {}", by(e)),
+                });
+            };
             let all: &[replica::effects::ChangeRec] = match &e.body {
                 Body::Changes(cs) => cs,
                 Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
@@ -404,6 +409,40 @@ fn one(seed: &str, parts: &[Part], steps: &[Step], both: [Id; 2], pairs: &[Pair]
     {
         say!(
             "{seed}: TIE: record {}, tick {:?}: {}",
+            t.part,
+            t.tick,
+            t.words
+        );
+    }
+    // What each of those was ever put into: what kind of thing that is.
+    let put_into: BTreeSet<Id> = (ties.iter())
+        .filter(|t| t.about.len() == 2 && about.contains(&t.about[0]))
+        .map(|t| t.about[1])
+        .collect();
+    for t in (ties.iter())
+        .filter(|t| t.words.contains(" is made into ") && put_into.contains(&t.about[0]))
+    {
+        say!("{seed}: PUT INTO: record {}: {}", t.part, t.words);
+    }
+    // The log's last 6 s: every event and tie, of anyone, with its cause.
+    let end = last.1.saturating_sub(120);
+    for (n, e) in effects_of(parts, 0) {
+        let Some(t) = tick_of(&parts[n]).filter(|t| *t >= end) else {
+            continue;
+        };
+        for ev in e.events.iter().flatten() {
+            say!(
+                "{seed}: ENDING: record {n}, tick {t} (the last less {}): on {} {}: {}",
+                last.1 - t,
+                show(e.envelope.node),
+                by(e),
+                event_words(ev)
+            );
+        }
+    }
+    for t in ties.iter().filter(|t| t.tick.is_some_and(|n| n >= end)) {
+        say!(
+            "{seed}: ENDING TIE: record {}, tick {:?}: {}",
             t.part,
             t.tick,
             t.words
