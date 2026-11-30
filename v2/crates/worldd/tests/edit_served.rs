@@ -2388,6 +2388,8 @@ mod put_holders;
 
 #[path = "edit_served/carry_blocked.rs"]
 mod carry_blocked;
+#[path = "edit_served/carry_round.rs"]
+mod carry_round;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
@@ -5884,8 +5886,39 @@ fn stand_crew(tag: &str) -> StandCrew {
 
 /// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
 fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew {
+    stand_crew_by(tag, souls, bay_at, &|_| {}, &mut |_, _| None)
+}
+
+/// A creator's batch of edits, the names it gave: what [`stand_crew_by`]'s `build` places with.
+type PlaceEdit<'a> = dyn FnMut(Vec<Op>) -> BTreeMap<u64, Id> + 'a;
+
+/// What [`stand_crew_by`] runs before the crew is made: it places with the creator's batch, and may name another load
+/// and where its front and back stand to take it.
+type BuildYard<'a> = dyn FnMut(&mut PlaceEdit<'_>, Yard<'_>) -> Option<(Id, Vec3, Vec3)> + 'a;
+
+/// What [`stand_crew_by`]'s `build` is given besides the creator's place: the served rules, the world, the bay (if
+/// placed) and the yard's slot numbers by name.
+struct Yard<'a> {
+    rules: &'a replica::tree::Rules,
+    w: &'a Seeded,
+    bay: Option<Id>,
+    slots: &'a BTreeMap<String, u64>,
+}
+
+/// [`stand_crew_in`] with `entries` run on the entries folder before the world is seeded (more kinds), and `build` run
+/// with the creator's place and the [`Yard`], before the crew is made (#5571: parts seated in the bay, an assembly of
+/// other kinds). When `build` names a load and where its front and back stand to take it, the crew takes that instead
+/// of frame A (its `fa`).
+fn stand_crew_by(
+    tag: &str,
+    souls: u64,
+    bay_at: Option<(i64, i64)>,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
+    entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
@@ -5959,9 +5992,35 @@ fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew
             fields: BTreeMap::new(),
         })
     });
+    let mut batch = |ops: Vec<Op>| loop {
+        edits += 1;
+        let bytes = edit_batch_intent(&w, creator_actor, edits, planned, ops.clone());
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            assert_eq!(got.kind, 1, "placed: {got:?}");
+            return got.names;
+        }
+    };
+    let other = build(
+        &mut batch,
+        Yard {
+            rules: &rules,
+            w: &w,
+            bay,
+            slots: &slots,
+        },
+    );
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let (front, back) = frame_ends(where_is(&w, fa).2);
+    let (fa, (front, back)) = match other {
+        Some((load, f, b)) => (load, (f, b)),
+        None => (fa, frame_ends(where_is(&w, fa).2)),
+    };
     hands[0].walk_to(g, front);
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
