@@ -4,8 +4,9 @@
 //!
 //! What is new here, each with its own known answers (`strangers_0_made_up`, then #5377's two kept logs against what was
 //! published from them): the members an activity's node says (field 4, what the harness counts as a crew), the code of
-//! each answer a part keeps ([`answers::ANSWERED`]), and which bodies are near each other. An answer's words are never
-//! printed, only how many there were. A string is printed only if it looks like a code ([`code`]).
+//! each answer a part keeps ([`answers::ANSWERED`]), and which bodies are near each other. An answer's words are
+//! printed only for `part.grip-out-of-reach`, and only each piece of them that is all the engine's own fixed words,
+//! numbers and ids ([`fixed`]). A string is printed only if it looks like a code ([`code`]).
 use super::*;
 use replica::effects::{Body, Change, Part};
 
@@ -13,6 +14,8 @@ use replica::effects::{Body, Change, Part};
 const NEAR: i64 = 300_000;
 /// The harness's Soul names, the only names ever printed.
 const NAMES: [&str; 6] = ["Ada", "Bo", "Cy", "Di", "Ed", "Fy"];
+/// Codes with no `:` or `.`, each fixed text in the engine.
+const PLAIN: [&str; 2] = ["in-a-crew", "role-taken"];
 const QUIET: [&str; 3] = [GRIPS, answers::MOVE_STARTED, answers::ACT_DEADLINE];
 
 /// Whether `s` looks like a code or a plain kind: lowercase words joined by `:`, `.`, `-` or `_`, at least one of
@@ -20,6 +23,7 @@ const QUIET: [&str; 3] = [GRIPS, answers::MOVE_STARTED, answers::ACT_DEADLINE];
 fn code(s: &str) -> bool {
     let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || ":.-_".contains(c);
     s == "done"
+        || PLAIN.contains(&s)
         || (s.len() <= 48
             && s.starts_with(|c: char| c.is_ascii_lowercase())
             && s.contains([':', '.'])
@@ -31,6 +35,58 @@ fn coded(s: &str) -> String {
         s.to_owned()
     } else {
         format!("<{} characters held back>", s.len())
+    }
+}
+
+/// The words that `worldd::assembly` makes a put's `part.grip-out-of-reach` of, beside its numbers and ids.
+const WORDS: &str = "would stand mm from its grip below it at most and admitted with the crew's node way beside part to \
+    is not ground can walk off place track's end m out of reach has no in crew";
+
+/// Whether a piece of a refusal's words is only [`WORDS`], numbers of at most 12 characters, and short ids.
+fn fixed(piece: &str) -> bool {
+    let number = |s: &str| {
+        let s = s.strip_prefix('-').unwrap_or(s);
+        (1..=12).contains(&s.len())
+            && s.starts_with(|c: char| c.is_ascii_digit())
+            && s.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && s.matches('.').count() <= 1
+    };
+    let short = |s: &str| {
+        s.split_once(':').is_some_and(|(a, b)| {
+            a.len() == 2 && a.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) && number(b)
+        })
+    };
+    let known = |t: &str| {
+        let t = t.trim_matches(|c: char| ",:()".contains(c));
+        let axis = t.strip_prefix("x=").or_else(|| t.strip_prefix("z=")).unwrap_or(t);
+        WORDS.split_whitespace().any(|w| w == t)
+            || axis.split(',').all(number)
+            || short(t)
+    };
+    !piece.is_empty() && piece.split_whitespace().all(known)
+}
+
+/// A refusal's words, each piece between `; ` printed only if it is [`fixed`].
+fn pieces(words: &str) -> String {
+    let all: Vec<String> = (words.split("; "))
+        .map(|p| match fixed(p) {
+            true => p.to_owned(),
+            false => format!("<{} characters held back>", p.len()),
+        })
+        .collect();
+    all.join("; ")
+}
+
+/// Every id anywhere in a value.
+fn ids_in(v: &Value, out: &mut Vec<Id>) {
+    if let Ok(id) = replica::effects::read_id(v) {
+        out.push(id);
+        return;
+    }
+    match v {
+        Value::Array(a) => a.iter().for_each(|x| ids_in(x, out)),
+        Value::Map(m) => m.values().for_each(|x| ids_in(x, out)),
+        _ => {}
     }
 }
 
@@ -82,13 +138,15 @@ fn members(v: &Value) -> Vec<Id> {
 }
 
 /// An answer a part keeps: its intent, if it got an id; what it is (1 a receipt, 2 a refusal, 3 accepted, 4 resolved, 5
-/// not read); its code; and whether it has words.
+/// not read); its code; whether it has words; what of them may be printed; and the ids in its actor's key.
 #[derive(Debug, PartialEq, Eq)]
 struct Answered {
     intent: Option<Id>,
     what: u64,
     code: Option<String>,
     words: bool,
+    said: Option<String>,
+    actor: Vec<Id>,
 }
 
 fn answered(p: &Part) -> Vec<Answered> {
@@ -125,6 +183,22 @@ fn answered(p: &Part) -> Vec<Answered> {
                 what,
                 code,
                 words: what == 2 && a.contains_key(&8),
+                said: match (a.get(&4), a.get(&8)) {
+                    (Some(Value::Text(t)), Some(Value::Bytes(b)))
+                        if what == 2 && t.as_str() == "part.grip-out-of-reach" =>
+                    {
+                        std::str::from_utf8(b).ok().map(pieces)
+                    }
+                    _ => None,
+                },
+                actor: match row.get(&1) {
+                    Some(Value::Bytes(k)) => decode(k).map_or(Vec::new(), |d| {
+                        let mut ids = Vec::new();
+                        ids_in(&d.value, &mut ids);
+                        ids
+                    }),
+                    _ => Vec::new(),
+                },
             }
         })
         .collect()
@@ -241,6 +315,8 @@ struct Found {
     /// How many refusals of each code the parts' answers have, and how many of them all have words.
     refused: BTreeMap<String, usize>,
     words: usize,
+    /// How many answers' keys named the body that their recorded order does, and how many didn't.
+    keys: (usize, usize),
     moves: Vec<Moved>,
     /// Each `souls:member-gone`: its tick, and the body.
     gone: Vec<(u64, Id)>,
@@ -351,7 +427,20 @@ fn follow(seed: &str, all: &[super::Read], tell: bool) -> Found {
         }
         let t = secs(out.first, f.tick);
         for a in answered(p) {
-            let by = a.intent.and_then(|i| m.asked.get(&i)).cloned();
+            let mut by = a.intent.and_then(|i| m.asked.get(&i)).cloned();
+            let bodies = f.track.bodies();
+            let keyed = (bodies.iter()).find(|(_, soul)| a.actor.contains(soul)).map(|b| b.0);
+            match &by {
+                Some((body, _)) if bodies.iter().any(|b| b.0 == *body) => {
+                    if keyed == Some(*body) {
+                        out.keys.0 += 1;
+                    } else {
+                        out.keys.1 += 1;
+                    }
+                }
+                Some(_) => {}
+                None => by = keyed.map(|b| (b, "an order not in the log".to_owned())),
+            }
             let says = a.code.clone().unwrap_or("no code".to_owned());
             if a.what == 2 {
                 *out.refused.entry(says.clone()).or_default() += 1;
@@ -374,28 +463,62 @@ fn follow(seed: &str, all: &[super::Read], tell: bool) -> Found {
                     refusal.insert(*body, (f.tick, line.clone()));
                 }
             }
+            if tell && a.what == 2 && a.said.is_some() {
+                let at: Vec<String> = (m.at.iter())
+                    .map(|(b, (_, p))| format!("{} {:?}", m.who(*b), mm3(*p)))
+                    .collect();
+                say!("{seed}: t={t} EVERYONE's place in mm at the refusal below: {at:?}");
+            }
             if tell && a.what != 3 {
                 say!(
-                    "{seed}: t={t} ANSWER {line}, by {}, words {}",
+                    "{seed}: t={t} ANSWER {line}, by {}, words {}: {}",
                     by.map_or("?".to_owned(), |b| m.who(b.0)),
-                    a.words
+                    a.words,
+                    a.said.unwrap_or_default()
                 );
             }
         }
         for e in &p.effects {
+            if tell
+                && let Body::Transfer(replica::effects::TransferRec::Leave { node, pose, .. }) = &e.body
+                && f.kind(*node).starts_with("mars:rack")
+            {
+                say!(
+                    "{seed}: t={t} FRAME {} into {} ({}) slot {:?} at mm {:?}, turn {:?}",
+                    show(*node),
+                    show(pose.frame.node),
+                    coded(&f.kind(pose.frame.node)),
+                    pose.frame.slot,
+                    mm3(pose.position),
+                    pose.orientation.parts()
+                );
+            }
             if tell && let Body::Changes(cs) = &e.body {
                 for c in cs {
                     if let Change::Reparent { node, pose, .. } = &c.change
                         && f.kind(*node).starts_with("mars:")
                     {
                         say!(
-                            "{seed}: t={t} PART {} ({}) into {} ({}) slot {:?} at mm {:?}",
+                            "{seed}: t={t} PART {} ({}) into {} ({}) slot {:?} at mm {:?}, turn {:?}",
                             show(*node),
                             coded(&f.kind(*node)),
                             show(pose.frame.node),
                             coded(&f.kind(pose.frame.node)),
                             pose.frame.slot,
-                            mm3(pose.position)
+                            mm3(pose.position),
+                            pose.orientation.parts()
+                        );
+                    }
+                    if let Change::Create { node, kind, pose, .. } = &c.change
+                        && ["mars:rack_upright_12ft", "mars:deck_row_2"].contains(&plain(kind.as_str()))
+                    {
+                        say!(
+                            "{seed}: t={t} PLACED {} ({}) in {} at mm {:?}, turn {:?}",
+                            show(*node),
+                            coded(plain(kind.as_str())),
+                            show(pose.frame.node),
+                            mm3(pose.position),
+                            pose.orientation.parts()
                         );
                     }
                 }
@@ -443,6 +566,22 @@ fn follow(seed: &str, all: &[super::Read], tell: bool) -> Found {
         if !p.effects.is_empty() {
             let now = f.track.crews();
             if tell {
+                for e in &p.effects {
+                    let Body::Changes(cs) = &e.body else { continue };
+                    for c in cs {
+                        if let Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. } = &c.change
+                            && now.iter().any(|c| c.crew == *node)
+                        {
+                            say!(
+                                "{seed}: t={t} CREW PLACE {} in {} at mm {:?}, turn {:?}",
+                                show(*node),
+                                show(pose.frame.node),
+                                mm3(pose.position),
+                                pose.orientation.parts()
+                            );
+                        }
+                    }
+                }
                 for c in &now {
                     let line = crew_line(c, &f, &m);
                     if crews.get(&c.crew) != Some(&line) {
@@ -637,7 +776,7 @@ fn follow(seed: &str, all: &[super::Read], tell: bool) -> Found {
 #[test]
 fn strangers_0_made_up() {
     let id = |n| Id::new(Scope([7; 16]), n).expect("an id");
-    for yes in ["done", "souls:crew-held-up", "walk.goal-moved", "mars:deck_row_2"] {
+    for yes in ["done", "in-a-crew", "souls:crew-held-up", "walk.goal-moved", "mars:deck_row_2"] {
         assert!(code(yes), "{yes}");
     }
     let long = format!("a:{}", "b".repeat(47));
@@ -687,12 +826,39 @@ fn strangers_0_made_up() {
         sequence: 4,
         intent: id(61),
     };
+    // The engine's own refusal is printed whole. A name, a title, a code or a link in a piece holds that piece back.
+    let far = worldd::assembly::Carrier {
+        body: id(9),
+        feet: Vec3::ZERO,
+        reach: 2_060_000,
+        grip: v3(1_000_000, 3_339_000, 0),
+    };
+    let r = worldd::assembly::out_of_reach(&[far], (Vec3::ZERO, Quat::IDENTITY)).expect_err("out of reach");
+    let own = format!(
+        "{} would stand 1000 mm from its grip, 3339 mm below it; at most 700 mm and 2060 mm",
+        show(id(9))
+    );
+    assert_eq!((r.name, r.detail.as_str()), ("part.grip-out-of-reach", own.as_str()));
+    assert_eq!(pieces(&own), own);
+    let more = format!("{own}; {} x=3950 z=-12 mm", worldd::assembly::ADMITTED_AT);
+    assert_eq!(pieces(&more), more);
+    for piece in ["ABCD-EFGH", "Fy stands 4 mm from its grip", "at most 1234567890123 mm", "to deadbeefdeadbeef", "https://a.b", "at 10.0.0.1", ""] {
+        assert!(!fixed(piece), "{piece}");
+        assert_eq!(
+            pieces(&format!("{own}; {piece}")),
+            format!("{own}; <{} characters held back>", piece.len())
+        );
+    }
+    let key = |a: &replica::intents::Answer| match a.to_value() {
+        Value::Map(m) => Value::Bytes(encode(&m[&1]).expect("a key")),
+        _ => panic!("an answer that isn't a map"),
+    };
     let frame = |a: &replica::intents::Answer| {
         let v = Value::Map(BTreeMap::from([(1, Value::Uint(1)), (2, a.to_value())]));
         Value::Bytes(encode(&v).expect("a frame"))
     };
     let rows = Value::Array(vec![
-        Value::Map(BTreeMap::from([(3, id(60).to_value()), (4, frame(&refused))])),
+        Value::Map(BTreeMap::from([(1, key(&refused)), (3, id(60).to_value()), (4, frame(&refused))])),
         Value::Map(BTreeMap::from([(4, frame(&accepted))])),
     ]);
     let part = Value::Map(BTreeMap::from([
@@ -710,12 +876,16 @@ fn strangers_0_made_up() {
                 what: 2,
                 code: Some("souls:crew-held-up".to_owned()),
                 words: true,
+                said: None,
+                actor: vec![id(50)],
             },
             Answered {
                 intent: None,
                 what: 3,
                 code: None,
                 words: false,
+                said: None,
+                actor: Vec::new(),
             },
         ]
     );
@@ -798,6 +968,7 @@ fn strangers_0_kept() {
         let from = x.harness.iter().rposition(|h| h.0 + 600 <= x.last).unwrap_or(0);
         let late: Vec<(usize, usize)> = x.harness[from..].iter().map(|h| h.1).collect();
         check("COUNT", format!("{seed}: most members {most:?}; counts in its last 30 s {late:?}"), most == Some(6) && late.contains(&crews));
+        check("CODES", format!("{seed}: answers whose key names the recorded order's body, and not: {:?}", x.keys), x.keys.0 > 0 && x.keys.1 == 0);
         let refused = |c: &str| x.refused.get(c).copied().unwrap_or(0);
         let got = (refused(answers::CREW_HELD_UP), refused("souls:carry-blocked"));
         check("CODES", format!("{seed}: refused (held-up, blocked) {got:?}; {} refusals with words", x.words), got == (ups, blocked));
@@ -825,7 +996,8 @@ fn strangers_1_read() {
             x.first.is_some(),
         );
         assert_eq!(got, (1, 1, 3, 6, true), "NO RESULT: {seed}: its start");
-        say!("{seed}: STARTS HOLD; kinds at the end {:?}", x.kinds);
+        assert!(x.keys.0 > 0 && x.keys.1 == 0, "NO RESULT: {seed}: its answers' keys {:?}", x.keys);
+        say!("{seed}: STARTS HOLD; its answers' keys {:?}; kinds at the end {:?}", x.keys, x.kinds);
         follow(seed, &all, true);
     }
 }
