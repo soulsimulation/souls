@@ -812,8 +812,8 @@ fn at_each_change(case: &Case, end: End) {
             (OLD.x, OLD.z),
             "where by_old_posts takes the frame to have stood"
         );
-        // A take always leaves its two either side of the part, so to have both west of it the crew must carry it round
-        // first: 8 m south, 4 m west, 8 m north, clear of where it stood. The other start has no carry before its own.
+        // The test takes it by its two ends, so its crew starts either side of it; that a take has to isn't shown. To
+        // have both west of it the crew must carry it round first: 8 m south, 4 m west, 8 m north, clear of where it stood. The other start has no carry before its own.
         let begin = if one_side {
             let round =
                 [(0, 8), (-4, 8), (-4, 0)].map(|(x, z)| v3(home.x + x * M, 0, home.z + z * M));
@@ -1765,6 +1765,11 @@ fn follow(
     let goal = metres(v3(home.x + 8 * M, 0, home.z));
     let mut stops = vec![carriers(w, shadow, crew, "before", 8 * M)];
     let mut got = carry_to((w, crew, part), hands, sender, &goal);
+    // A pass must mean that a crew really was held up and its next cleared it.
+    assert_eq!(
+        got.reason, "souls:crew-held-up",
+        "NO RESULT: the first carry to wasn't held up, so there is no next to follow: {got:?}"
+    );
     stops.push(carriers(w, shadow, crew, "after the first carry to", 2 * M));
     let mut rounds = 0;
     while got.kind != 1 && rounds < 3 {
