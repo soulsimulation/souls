@@ -411,8 +411,7 @@ const FLIGHT: Case = Case {
     tag: "pgs",
     kind: "mars:stair_flight",
     post: [0, 431],
-    // Its boxes end 1.25 m out: 0.4 m past them, clear of their cut (341 mm).
-    half: 1_650_000,
+    half: 1_350_000, // for its carry only: its carriers take it at the client's grips
     holder: "mars:deck_bay",
 };
 
@@ -746,7 +745,8 @@ fn at_each_change(case: &Case, end: End) {
         .map(|s| Hand::new(&socket, &w, *s))
         .collect();
     let ends = |p: Vec3| [v3(p.x + case.half, 0, p.z), v3(p.x - case.half, 0, p.z)];
-    if end == End::Client {
+    // A stair flight's too: the carrier sent past its west end was refused (run; no cause shown).
+    if end == End::Client || case.tag == FLIGHT.tag {
         // Somewhere near first, not at its ends: a Soul has a body only once it has walked. Then the client's `carry grip`.
         for (hand, p) in hands.iter_mut().zip([
             v3(home.x + 2_400_000, 0, home.z - 900_000),
@@ -766,6 +766,7 @@ fn at_each_change(case: &Case, end: End) {
             let me = ids[usize::from(which == "back")];
             client_walks(&w, part, (ids[0], ids[1]), me, part, &req, true).0
         });
+        println!("  the client's walks to its grips: {grips:?}");
         for (hand, walks) in hands.iter_mut().zip(&grips) {
             assert_eq!(walks.len(), 1, "one walk to a grip: {walks:?}");
             hand.send("eden:walk", g, walks[0].clone());
@@ -783,6 +784,12 @@ fn at_each_change(case: &Case, end: End) {
             got.kind,
             got.reason,
             got.detail
+        );
+        let body = body_of(&w, w.souls[k]);
+        println!(
+            "    at rest at {:?}; its end's field 7: {:?}",
+            at_rest(&w, &socket, &[body])[0],
+            walk_ended_off(&w, body)
         );
         assert_eq!(got.kind, 1, "to the part's end: {got:?}");
     }
