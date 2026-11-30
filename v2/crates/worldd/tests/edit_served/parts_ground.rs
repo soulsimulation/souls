@@ -464,8 +464,9 @@ enum End {
     /// out, or (`lasts`) both places are read at [`TIMES`].
     Live { lasts: bool, at: Feet },
     /// One 8 m carry east over where it stood, by the same walk: from where the take leaves the two, either side of it
-    /// (`one_side` false, no carry first), or both west of it. The number only makes each start its own.
-    From { one_side: bool, n: u8 },
+    /// (`one_side` false, no carry first), or both west of it. The number only makes each start its own. `first`: either
+    /// side of it, after three carries as long as the one-sided start's.
+    From { one_side: bool, first: bool, n: u8 },
     /// Seated in another stand's slot, in another square; its crew gone, each old post read by Soul 3's walks from both
     /// sides with a control beside them, before any restart and after one from the log and one from a checkpoint.
     SeatedElsewhere,
@@ -586,6 +587,7 @@ fn at_each_change(case: &Case, end: End) {
             .replace("again", "a")
             .replace("lasts", "l")
             .replace("one_side", "o")
+            .replace("first", "f")
     );
     let d = scratch(&tag);
     let (facts, _) = yard_world(&d);
@@ -821,7 +823,10 @@ fn at_each_change(case: &Case, end: End) {
         &socket,
         &[body_of(&w, w.souls[0]), body_of(&w, w.souls[1])],
     );
-    if let End::From { one_side, .. } = end {
+    if let End::From {
+        one_side, first, ..
+    } = end
+    {
         assert_eq!(
             (home.x, home.z),
             (OLD.x, OLD.z),
@@ -829,36 +834,45 @@ fn at_each_change(case: &Case, end: End) {
         );
         // The test takes it by its two ends, so its crew starts either side of it; that a take has to isn't shown. To
         // have both west of it the crew must carry it round first: 8 m south, 4 m west, 8 m north, clear of where it stood. The other start has no carry before its own.
-        let begin = if one_side {
-            let round =
-                [(0, 8), (-4, 8), (-4, 0)].map(|(x, z)| v3(home.x + x * M, 0, home.z + z * M));
-            for (k, p) in round.into_iter().enumerate() {
-                let [f, b] = ends(p);
-                let mark = all_parts(&w).len();
-                hands[0].send("eden:walk", g, heading_walk(f, b));
-                let got = socket_end(&mut hands[0].s);
-                println!(
-                    "  getting both to one side, step {}: {} {} {}",
-                    k + 1,
-                    got.kind,
-                    got.reason,
-                    got.detail
-                );
-                assert_eq!(got.kind, 1, "NO RESULT: not brought to one side: {got:?}");
-                carried_ways(&w, mark, &format!("getting to one side, step {}", k + 1));
-            }
-            shadow.advance(&w, part, crew, Way::None);
-            round[2]
+        assert!(!(one_side && first), "two kinds of start at once");
+        // `first`: three carries of the same lengths (8, 4 and 8 m), by a triangle back to where the take left the two:
+        // 2 m west and 7.746 m south, 4 m east, and back. By arithmetic neither carrier comes into the old cuts.
+        let legs: Vec<Vec3> = if one_side {
+            vec![(0, 8 * M), (-4 * M, 8 * M), (-4 * M, 0)]
+        } else if first {
+            vec![(-2 * M, 7_745_967), (2 * M, 7_745_967), (0, 0)]
         } else {
-            home
-        };
+            Vec::new()
+        }
+        .into_iter()
+        .map(|(x, z)| v3(home.x + x, 0, home.z + z))
+        .collect();
+        for (k, p) in legs.iter().enumerate() {
+            let [f, b] = ends(*p);
+            let mark = all_parts(&w).len();
+            hands[0].send("eden:walk", g, heading_walk(f, b));
+            let got = socket_end(&mut hands[0].s);
+            println!(
+                "  carried before its start, leg {}: {} {} {}",
+                k + 1,
+                got.kind,
+                got.reason,
+                got.detail
+            );
+            assert_eq!(got.kind, 1, "NO RESULT: not brought to its start: {got:?}");
+            carried_ways(&w, mark, &format!("before its start, leg {}", k + 1));
+        }
+        if !legs.is_empty() {
+            shadow.advance(&w, part, crew, Way::None);
+        }
+        let begin = legs.last().copied().unwrap_or(home);
         let at = carriers(&w, &mut shadow, crew, "START", 8 * M);
         println!(
             "  START: {}; span {} mm; off its line (z, mm): front {}, back {}; east of the old middle (x, mm): front {}, back {}",
-            if one_side {
-                "both west of where it stood, after 3 carries round it"
-            } else {
-                "either side of where it stood, no carry first"
+            match (one_side, first) {
+                (true, _) => "both west of where it stood, after 3 carries round it",
+                (_, true) => "either side of where it stood, after 3 carries as long",
+                _ => "either side of where it stood, no carry first",
             },
             apart_mm(at[0], at[1]),
             (at[0].z - OLD.z) / 1000,
@@ -866,6 +880,12 @@ fn at_each_change(case: &Case, end: End) {
             (at[0].x - OLD.x) / 1000,
             (at[1].x - OLD.x) / 1000
         );
+        if first {
+            assert!(
+                at[0].x - OLD.x >= 950_000 && OLD.x - at[1].x >= 950_000,
+                "NO RESULT: the two aren't either side of where it stood: {at:?}"
+            );
+        }
         println!(
             "      BODIES by the live sync, before the carry: {:?}",
             bodies_now(&w, &socket, OLD)
@@ -2355,6 +2375,7 @@ fn start_a_either_side_of_where_its_frame_stood_first() {
         &FRAME,
         End::From {
             one_side: false,
+            first: false,
             n: 1,
         },
     );
@@ -2366,6 +2387,7 @@ fn start_b_either_side_of_where_its_frame_stood_second() {
         &FRAME,
         End::From {
             one_side: false,
+            first: false,
             n: 2,
         },
     );
@@ -2377,6 +2399,7 @@ fn start_c_both_west_of_where_its_frame_stood_first() {
         &FRAME,
         End::From {
             one_side: true,
+            first: false,
             n: 1,
         },
     );
@@ -2388,6 +2411,34 @@ fn start_d_both_west_of_where_its_frame_stood_second() {
         &FRAME,
         End::From {
             one_side: true,
+            first: false,
+            n: 2,
+        },
+    );
+}
+
+/// The third kind, set once A and B (the same) had answered other than C and D (the same): either side of where it
+/// stood, as A and B, but after three carries as long as C's and D's. Twice. The directions of its carries differ from
+/// theirs, as they must to end either side.
+#[test]
+fn start_e_either_side_after_three_carries_first() {
+    at_each_change(
+        &FRAME,
+        End::From {
+            one_side: false,
+            first: true,
+            n: 1,
+        },
+    );
+}
+
+#[test]
+fn start_f_either_side_after_three_carries_second() {
+    at_each_change(
+        &FRAME,
+        End::From {
+            one_side: false,
+            first: true,
             n: 2,
         },
     );
