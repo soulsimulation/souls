@@ -2397,6 +2397,8 @@ mod carry_round;
 mod put_off_surface;
 #[path = "edit_served/set_down_clear.rs"]
 mod set_down_clear;
+#[path = "edit_served/step_out.rs"]
+mod step_out;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
@@ -5923,6 +5925,18 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
+    stand_crew_env(tag, souls, bay_at, entries, build, &[])
+}
+
+/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks).
+fn stand_crew_env(
+    tag: &str,
+    souls: u64,
+    bay_at: Option<(i64, i64)>,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+    envs: &[(&str, &str)],
+) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     entries(&d.join("entries"));
@@ -5930,7 +5944,7 @@ fn stand_crew_by(
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_env(&w, &socket, None, envs);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut world = connect_socket(&socket);
