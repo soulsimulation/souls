@@ -57,6 +57,22 @@ fn watched(what: &str, from: usize, bodies: &[(&str, Id)]) -> (usize, bool) {
     (lines.len(), bad)
 }
 
+/// Asks the engine's print whether the live ground holds each point, from now on (its file is only added to).
+fn ask_holds(tag: &str, points: &[(&str, i64, i64)]) {
+    let p = std::env::var("PUT_PROBE").expect("the engine's print");
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(format!("{p}.holds")).unwrap();
+    for (name, x, z) in points {
+        writeln!(f, "{tag}:{name} {x} {z}").unwrap();
+    }
+}
+
+/// What it said of this start's points since line `from`.
+fn holds_said(tag: &str, from: usize) {
+    for l in probe_lines()[from..].iter().filter(|l| l.starts_with("HOLDS") && l.contains(&format!(" {tag}:"))) {
+        println!("    {}", l.replace(&format!("{tag}:"), ""));
+    }
+}
+
 /// Every move or placing by the world itself in `dir`'s log from record part `from` on: the never-stuck ladder's rungs
 /// (a walk out, a step aside, ...) and what a restart did with a body.
 fn world_moved(dir: &Path, from: usize) -> Vec<String> {
@@ -72,6 +88,10 @@ fn world_moved(dir: &Path, from: usize) -> Vec<String> {
         for e in &p.effects {
             for ev in e.events.iter().flatten() {
                 let n = ev.name.as_str();
+                // An order's own end (fields 1 its id, 2 the reason) has the ladder's event name: the ladder's has a 3.
+                if n == "souls:order-ended" && !ev.fields.contains_key(&3) {
+                    continue;
+                }
                 if ["walk-out", "walked-out", "step-aside", "make-way", "shoulder-turn", "restarted", "order-ended"]
                     .iter()
                     .any(|r| n == format!("souls:{r}"))
@@ -215,14 +235,15 @@ async fn down(tag: &str, t: &str) -> String {
         }
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
-    if place == "blocked" {
-        // A neighbouring frame, set by the creator beyond the front once it stands there: its post's cut starts 8 mm
-        // past the front, so there is no clear point outward for it (the cut round this part ends 952 mm out).
+    if let Some(room) = place.strip_prefix("blocked") {
+        let room = room.parse::<i64>().unwrap() * 1000;
+        // A neighbouring frame, set by the creator beyond the front once it stands there: its post's cut starts that many
+        // mm past the front, so there is no clear point outward for it (the cut round this part ends 952 mm out).
         let (_, rules) = served_copy(&w);
         let (at, ..) = now_at(fb);
         let mut world = connect_socket(&socket);
         world.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
-        let x = at[0] + 8_000 + 341_000 + 610_000;
+        let x = at[0] + room + 341_000 + 610_000;
         let op = super::put_next::thing(&w, &rules, "mars:rack_upright", Err((x, at[2])));
         let (mut planned, mut n) = (0, 0);
         loop {
@@ -268,10 +289,57 @@ async fn down(tag: &str, t: &str) -> String {
     let r = watched("set down", from, &both);
     (from, bad) = (r.0, bad | r.1);
     println!("  the frame is at {:?}", where_is(&w, part));
+    let mid_part = where_is(&w, part).2;
+    let (f0, b0) = (now_at(fb).0, now_at(bb).0);
+    // The new part of `rebuild`: a frame 4 m off across the line, its post beside the middle line's.
+    let new = v3(mid_part.x, 0, mid_part.z + 4 * M);
+    let lines1 = probe_lines().len();
+    ask_holds(tag, &[
+        ("front-old-feet", f0[0], f0[2]),
+        ("back-old-feet", b0[0], b0[2]),
+        ("frame-east-post", mid_part.x + 572_000, mid_part.z),
+        ("frame-west-post", mid_part.x - 572_000, mid_part.z),
+        ("new-part-post", new.x + 572_000, new.z),
+        ("open-control", mid_part.x, mid_part.z + 2 * M),
+    ]);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    holds_said(tag, lines1);
     let mut walked = Vec::new();
     let mut out;
     match mode {
         "walk" => {
+            walked.push(("front", walk_1m(&mut a, w.ground, fb, mid, "front").await));
+            walked.push(("back", walk_1m(&mut b, w.ground, bb, mid, "back").await));
+            out = world_moved(&w.dir, parts0);
+        }
+        "rebuild" => {
+            // A creator's frame 4 m off, in the same 16 m square of the ground: only the ground is changed, nobody's way.
+            let lines2 = probe_lines().len();
+            let (_, rules) = served_copy(&w);
+            let op = super::put_next::thing(&w, &rules, "mars:rack_upright", Err((new.x, new.z)));
+            let mut world = connect_socket(&socket);
+            world.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            let (mut planned, mut n) = (0, 0);
+            loop {
+                n += 1;
+                let bytes = edit_intent(&w, creator_actor, n, planned, op.clone());
+                world.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
+                world.write_all(&bytes).unwrap();
+                let got = socket_answer(&mut world);
+                planned = planned.max(got.version);
+                if got.reason != "edit.stale" {
+                    println!("  THE LIVE EDIT, a frame at {new:?}: {} {} {}", got.kind, got.reason, got.detail);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            println!("  the ground after it:");
+            holds_said(tag, lines2);
+            let r = watched("after the live edit", lines2, &both);
+            bad |= r.1;
+            let moved = [(fb, f0), (bb, b0)].iter().any(|(id, was)| now_at(*id).0 != *was);
+            println!("  the live edit moved a carrier: {moved}");
+            bad |= moved;
             walked.push(("front", walk_1m(&mut a, w.ground, fb, mid, "front").await));
             walked.push(("back", walk_1m(&mut b, w.ground, bb, mid, "back").await));
             out = world_moved(&w.dir, parts0);
@@ -329,6 +397,8 @@ async fn down(tag: &str, t: &str) -> String {
             tokio::time::sleep(Duration::from_secs(3)).await;
             let r = watched("after the restart", lines0, &both);
             bad |= r.1;
+            println!("  the ground after the restart:");
+            holds_said(tag, lines0);
             println!("  before the restart: front {:?} back {:?}", before.0, before.1);
             let moved = [(fb, before.0), (bb, before.1)].iter().any(|(id, was)| now_at(*id).0 != was.0);
             println!("  the restart moved a carrier: {moved}");
@@ -360,7 +430,7 @@ fn put_next_setdown() {
     let mut all = Vec::new();
     for (n, t) in starts.split(';').filter(|t| !t.is_empty()).enumerate() {
         println!("START {n} {t}");
-        let (tag, case) = (format!("p5612d{n}"), t.to_owned());
+        let (tag, case) = (format!("p5612d{}x{n}", std::process::id() % 100_000), t.to_owned());
         let r = std::thread::spawn(move || {
             tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(down(&tag, &case))
         })
