@@ -20,12 +20,9 @@ fn goal() -> Vec3 {
     v3(-2_200_000, 0, 2_500_000)
 }
 
-/// A point in the flight's own frame (mm: `along` from its foot, negative, to its top), to a whole mm.
-fn flight_point(along: i64, across: i64) -> Vec3 {
-    let turn = Quat::from_yaw_mdeg(FLIGHT[3]).unwrap();
-    let p = turn.rotate(v3(along * 1000, 0, across * 1000)).unwrap();
-    let mm = |v: i64| (v + 500).div_euclid(1000) * 1000;
-    v3(mm(FLIGHT[0] * 1000 + p.x), 0, mm(FLIGHT[2] * 1000 + p.z))
+/// The flight's middle.
+fn middle() -> Vec3 {
+    v3(FLIGHT[0] * 1000, 0, FLIGHT[2] * 1000)
 }
 
 fn apart(a: Vec3, b: Vec3) -> i64 {
@@ -266,8 +263,8 @@ fn ends(entries: &[Effect], body: Id, after: u64) -> Vec<Ended> {
         .collect()
 }
 
-/// A served world with its Soul at rest between the flight's sides, 73 mm from x = 0 on the side away from the goal,
-/// by a walk of its own.
+/// A served world with its Soul at rest between the flight's sides, at the flight's middle (287 mm from x = 0, on the
+/// side away from the goal), by a walk of its own.
 struct Between {
     w: Seeded,
     s: Option<Served>,
@@ -287,7 +284,7 @@ fn between(tag: &str) -> Between {
     s.line("listening ", 180);
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
     let ground = w.ground;
-    let inside = flight_point(-600, 0);
+    let inside = middle();
     hand.walk_to(ground, inside);
     let got = socket_end(&mut hand.s);
     let body = body_of(&w, w.souls[0]);
@@ -300,8 +297,6 @@ fn between(tag: &str) -> Between {
         apart(start.position, inside),
         world_did(&entries, from)
     );
-    // 600 mm toward the foot, worked out apart from `flight_point`.
-    assert!(apart(inside, v3(73_000, 0, 6_277_000)) <= 1_500, "{inside:?}");
     let sides = apart(start.position, inside) <= 60_000;
     assert!(
         got.kind == 1 && start.frame.node == ground && sides && start.position.x > 0,

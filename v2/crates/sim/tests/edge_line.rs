@@ -233,13 +233,14 @@ fn refused() -> (Vec3, Vec3) {
     )
 }
 
-/// A slanted fence 7 m long across z = 0, and a crate beside it: between them, the ground of one square meets the
-/// next in a gap 1.4 m wide about (8, 0). The fence runs 6 m on one side of z = 0 and 1 m on the other.
+/// A slanted fence 13 m long across z = 0, and a crate beside it: between them, the ground of one square meets the
+/// next in a gap 1.4 m wide about (8, 0). The fence runs 12 m on one side of z = 0, so the way round that end is always
+/// the longer, and 1 m on the other.
 fn fence_and_crate() -> Town {
     let t = world(&[thing(
         1,
         [8_000, 0, -30_000],
-        &[[2_500, -750, 3_500, 50], [-500, 1_200, 1_000, 500]],
+        &[[5_500, -750, 6_500, 50], [-500, 1_200, 1_000, 500]],
     )]);
     let gap: Vec<bool> = [7_200, 7_400, 8_000, 8_600, 8_800]
         .map(|x| held(&t, v(x, 0)))
@@ -296,37 +297,36 @@ fn clear(t: &Town, a: [i64; 2], b: [i64; 2]) -> bool {
 }
 
 /// A line's stretches past the square's edge are ones a body can walk, and a whole line ends at its goal.
-#[test]
-fn a_line_past_an_edge_goes_only_where_a_body_can_walk() {
-    let (start, goal) = refused();
-    let cases = [
-        ("the flight", flight(), start, goal, true),
-        (
-            "the fence, next square",
-            fence_and_crate(),
-            v(8_260, 150),
-            v(11_000, -1_000),
-            true,
-        ),
-        (
-            "the fence, two squares on",
-            fence_and_crate(),
-            v(8_260, 150),
-            v(18_000, -9_000),
-            false,
-        ),
-    ];
-    for (what, mut t, from, to, whole) in cases {
-        let (points, is_whole) = line(&mut t, from, to).expect("a line");
-        println!("{what}: {points:?}, whole {is_whole}");
-        assert_eq!(is_whole, whole, "{what}");
-        if whole {
-            assert_eq!(*points.last().unwrap(), [to.x, to.z], "{what}: its goal");
-        }
-        for s in points.windows(2) {
-            assert!(clear(&t, s[0], s[1]), "{what}: through a thing: {s:?}");
-        }
+fn line_is_clear(what: &str, mut t: Town, from: Vec3, to: Vec3, whole: bool) {
+    let (points, is_whole) = line(&mut t, from, to).expect("a line");
+    println!("{what}: {points:?}, whole {is_whole}");
+    assert_eq!(is_whole, whole, "{what}");
+    if whole {
+        assert_eq!(*points.last().unwrap(), [to.x, to.z], "{what}: its goal");
     }
+    for s in points.windows(2) {
+        assert!(clear(&t, s[0], s[1]), "{what}: through a thing: {s:?}");
+    }
+}
+
+#[test]
+fn a_line_to_a_goal_in_the_next_square_goes_round_the_flight() {
+    let (start, goal) = refused();
+    line_is_clear("the flight", flight(), start, goal, true);
+}
+
+#[test]
+fn a_line_to_a_goal_in_the_next_square_goes_round_the_fence() {
+    let (from, to) = (v(8_260, 150), v(11_000, -1_000));
+    line_is_clear("the fence", fence_and_crate(), from, to, true);
+}
+
+/// The route's next portal, not its goal, is what the line goes on to.
+#[test]
+fn a_line_to_the_next_portal_goes_round_the_fence() {
+    let (from, to) = (v(8_260, 150), v(18_000, -9_000));
+    let t = fence_and_crate();
+    line_is_clear("the fence, two squares on", t, from, to, false);
 }
 
 /// A line begun at the very middle of the stretch two squares share, where the first piece's line has no length left:
@@ -370,7 +370,15 @@ fn walks_with_a_clear_way_past_the_edge_are_as_they_were() {
             block(),
             v(4_500, 5_200),
             v(-5_000, 5_000),
-            vec![[4_500_000, 5_200_000], [4_013_572, 2_757_912], [3_717_536, 2_474_224], [2_282_464, 2_474_224], [1_992_978, 2_747_481], [62_228, 8_190_072], [-5_000_000, 5_000_000]],
+            vec![
+                [4_500_000, 5_200_000],
+                [4_013_572, 2_757_912],
+                [3_717_536, 2_474_224],
+                [2_282_464, 2_474_224],
+                [1_992_978, 2_747_481],
+                [62_228, 8_190_072],
+                [-5_000_000, 5_000_000],
+            ],
             true,
             "d59877bd3016fd56",
         ),
@@ -379,7 +387,15 @@ fn walks_with_a_clear_way_past_the_edge_are_as_they_were() {
             block(),
             v(4_500, 5_200),
             v(-20_000, 5_600),
-            vec![[4_500_000, 5_200_000], [4_013_572, 2_757_912], [3_717_536, 2_474_224], [2_282_464, 2_474_224], [1_992_978, 2_747_481], [110_707, 8_166_565], [-16_000_000, 8_000_000]],
+            vec![
+                [4_500_000, 5_200_000],
+                [4_013_572, 2_757_912],
+                [3_717_536, 2_474_224],
+                [2_282_464, 2_474_224],
+                [1_992_978, 2_747_481],
+                [110_707, 8_166_565],
+                [-16_000_000, 8_000_000],
+            ],
             false,
             "ee80c57e997d184b",
         ),
@@ -388,7 +404,14 @@ fn walks_with_a_clear_way_past_the_edge_are_as_they_were() {
             block(),
             v(4_500, 5_200),
             v(1_200, 5_100),
-            vec![[4_500_000, 5_200_000], [4_013_572, 2_757_912], [3_717_536, 2_474_224], [2_282_464, 2_474_224], [1_993_356, 2_746_920], [1_200_000, 5_100_000]],
+            vec![
+                [4_500_000, 5_200_000],
+                [4_013_572, 2_757_912],
+                [3_717_536, 2_474_224],
+                [2_282_464, 2_474_224],
+                [1_993_356, 2_746_920],
+                [1_200_000, 5_100_000],
+            ],
             true,
             "f7594331216dba93",
         ),
