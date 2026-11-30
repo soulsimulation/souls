@@ -767,7 +767,12 @@ fn moved_by_world(dir: &Path, from: usize, bodies: &[Id]) -> Vec<String> {
         .collect()
 }
 
-/// Crew `crew`'s phases from part `from` of the log on: which part said each.
+/// A set-in's own words (`souls:carry-track`): its track begins; its part is seated.
+const FIT: &str = "souls:fit";
+const FITTED: &str = "souls:fitted";
+
+/// Crew `crew`'s phases from part `from` of the log on, as its tracks (`souls:carry-track`) and its holds
+/// (`souls:carry-grips`) say them: which part said each.
 fn phases(dir: &Path, crew: Id, from: usize) -> Vec<(usize, String)> {
     all_parts(dir)
         .iter()
@@ -777,11 +782,15 @@ fn phases(dir: &Path, crew: Id, from: usize) -> Vec<(usize, String)> {
             p.effects
                 .iter()
                 .flat_map(|e| e.events.iter().flatten())
-                .filter(|ev| {
-                    ev.name.as_str() == grips::GRIPS && ev.fields.get(&1) == Some(&crew.to_value())
+                .filter(|ev| ev.fields.get(&1) == Some(&crew.to_value()))
+                .filter_map(|ev| match (ev.name.as_str(), ev.fields.get(&3)) {
+                    ("souls:carry-track", Some(Value::Text(t))) => Some(t.as_str().to_owned()),
+                    (grips::GRIPS, _) => {
+                        Holds::read(&Value::Map(ev.fields.clone())).map(|h| h.phase)
+                    }
+                    _ => None,
                 })
-                .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
-                .map(|h| (n, h.phase))
+                .map(|phase| (n, phase))
                 .collect::<Vec<_>>()
         })
         .collect()
@@ -926,9 +935,36 @@ fn at_the_point(c: &mut Crew, feet: i64) -> (Goes, Vec<Vec3>, [Vec3; 2]) {
     (goes, at, places)
 }
 
+/// Every carrier stands on the world's open ground, where alone a step is taken: its kind, and each body's last row.
+fn on_open_ground(c: &Crew) {
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let kind = t.node(t.handle(c.w.ground).unwrap()).unwrap().kind();
+    let plain = replica::world_model::plain(kind.as_str());
+    assert_eq!(plain, sim::ground::scene::GROUND, "SETUP: the open ground");
+    let mut on = BTreeMap::new();
+    for part in all_parts(&c.w.dir) {
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                on.insert(b, (pose.frame.node, pose.frame.slot));
+            }
+        }
+    }
+    let carriers: Vec<_> = c.bodies[..c.carriers].iter().map(|b| on.get(b)).collect();
+    say!(
+        "the carriers stand on {carriers:?}; the open ground is {:?} ({plain})",
+        c.w.ground
+    );
+    assert!(
+        carriers.iter().all(|f| *f == Some(&(c.w.ground, None))),
+        "SETUP: a carrier is not on the open ground: {carriers:?}"
+    );
+}
+
 /// Says how the front and the back stand to the put; whether one's feet and place are both inside (it needs a step),
 /// and whether one's feet are inside and its place clear (it takes #5528's walk).
 fn needs(c: &Crew, goes: &Goes, at: &[Vec3], places: &[Vec3; 2]) -> (bool, bool) {
+    on_open_ground(c);
     let (mut step, mut walk) = (false, false);
     for k in 0..2 {
         let (f, p) = (
@@ -1361,7 +1397,7 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
         let came = socket_end(&mut c.hands[2].s);
         let after = c.rest();
         let said = phases(&c.w.dir, crew, mark);
-        let first = said.iter().find(|(_, p)| p == grips::SET_IN).map(|p| p.0);
+        let first = said.iter().find(|(_, p)| p == FIT).map(|p| p.0);
         let back = said.iter().find(|(_, p)| p == grips::RETURN).map(|p| p.0);
         let seated = where_is(&c.w, c.part).0 == Some(goes.node);
         let end = match (first, seated) {
@@ -1372,11 +1408,12 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
         say!("{kind:?} start {n} {how:?}: {end:?}; the put {got:?}; the third Soul {came:?}");
         say!("  phases by part: {said:?}; set-in from part {first:?}, way back from {back:?}");
         let rows = film(&c.w.dir, mark, &c.bodies[..3]);
-        let stop = |n: usize| {
-            said.iter()
-                .find(|(m, _)| *m > n)
-                .map_or(usize::MAX, |p| p.0)
-        };
+        // The set-in, and the way back when there is one: it ends as the part is seated, or the carry goes on.
+        let last = said
+            .iter()
+            .filter(|(m, _)| *m > back.or(first).unwrap_or(0))
+            .find(|(_, p)| p == FITTED || (back.is_some() && p == grips::CARRY))
+            .map_or(usize::MAX, |p| p.0);
         let (mut near_at_put, mut near) = (None, (i64::MAX, i64::MAX));
         for (m, p) in &rows {
             let Some(first) = first else { break };
@@ -1384,7 +1421,6 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
             if *m <= first {
                 near_at_put = Some((d, p[2]));
             }
-            let last = stop(back.unwrap_or(first));
             if *m >= first && *m <= last {
                 say!(
                     "  part {m}: front {:?}, back {:?}, the third {:?}: {} and {} µm from it (rows as they move)",
@@ -1395,7 +1431,7 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
                     d.1
                 );
             }
-            if *m >= first {
+            if *m > first && *m <= last {
                 near = (near.0.min(d.0), near.1.min(d.1));
             }
         }
@@ -1405,7 +1441,7 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
             counted += usize::from(came_in);
             say!(
                 "COMES IN {kind:?} start {n}: {end:?}; at the put the third Soul was at {p:?}, {f} µm from the front \
-                 and {b} from the back; nearest since: {near:?} µm; counts: {came_in}"
+                 and {b} from the back; nearest from then to part {last} (its end): {near:?} µm; counts: {came_in}"
             );
         } else {
             say!("COMES IN {kind:?} start {n}: {end:?}; no set-in, so it does not count");
@@ -1510,20 +1546,32 @@ fn checkpoints(dir: &Path) -> Vec<u64> {
     v
 }
 
-/// The world is killed `after` parts into a set-in of `kind`, its folder copied twice, and each copy started: one from
+/// The world is killed when its front is `percent` of the way along its walk in a set-in of `kind` (by its own rows),
+/// its folder copied twice, and each copy started: one from
 /// its log alone, one from its newest checkpoint. What became of the part, the crew and everyone is said; nobody may
 /// be left stuck, off the running ground or inside the part.
-fn restarted_in(tag: &str, kind: Kind, after: usize) {
-    let (mut c, goes, at, _) = ready(tag, kind, &["--checkpoint-every", "2048"]);
+fn restarted_in(tag: &str, kind: Kind, percent: i64) {
+    let (mut c, goes, at, places) = ready(tag, kind, &["--checkpoint-every", "2048"]);
+    // Where the front's walk ends: its place (#5528), or the first clear point out from it on its line (the step).
+    let middle = c.end_node(&goes).0;
+    let far = plan(places[0], middle).max(1);
+    let out = |d: i64| {
+        let k = |v: i64| (i128::from(v) * i128::from(d) / i128::from(far)) as i64;
+        let (dx, dz) = (places[0].x - middle.x, places[0].z - middle.z);
+        v3(places[0].x + k(dx), 0, places[0].z + k(dz))
+    };
+    let ends = (0..=10)
+        .map(|n| out(n * 10_000))
+        .find(|p| !goes.cuts(&c.w, c.part, *p))
+        .expect("SETUP: the front's walk ends clear within its cap");
+    let whole_walk = plan(at[0], ends);
+    say!("{kind:?}: the front's walk is {whole_walk} µm, to {ends:?}");
     let mark = all_parts(&c.w.dir).len();
     let crew = c.crew;
     c.hands[0].send("part:put", crew, goes.params());
     let t0 = Instant::now();
     let first = loop {
-        if let Some((n, _)) = phases(&c.w.dir, crew, mark)
-            .iter()
-            .find(|(_, p)| p == grips::SET_IN)
-        {
+        if let Some((n, _)) = phases(&c.w.dir, crew, mark).iter().find(|(_, p)| p == FIT) {
             break *n;
         }
         assert!(
@@ -1531,7 +1579,8 @@ fn restarted_in(tag: &str, kind: Kind, after: usize) {
             "NO RESULT: no set-in began"
         );
     };
-    while all_parts(&c.w.dir).len() <= first + after {
+    let far = (whole_walk * percent / 100).max(1);
+    while plan(last_rows(&c.w.dir, &c.bodies[..1])[0], at[0]) < far {
         assert!(
             t0.elapsed() < Duration::from_secs(20),
             "NO RESULT: the log stopped"
@@ -1547,14 +1596,14 @@ fn restarted_in(tag: &str, kind: Kind, after: usize) {
     let said = phases(&c.w.dir, crew, mark);
     let cks = checkpoints(&c.w.dir);
     say!(
-        "{kind:?}: killed {} parts after its set-in's first (part {first}); phases {said:?}; {records} records, \
+        "{kind:?}: killed at {percent}% or just after, {} parts after its set-in's first (part {first}); phases {said:?}; {records} records, \
          checkpoints up to {:?}",
         parts - 1 - first,
         cks.last()
     );
     for k in 0..2 {
         say!(
-            "  carrier {k} when killed (its last row, moving): {:?}, {} µm into its walk from {:?}; in the cut: {}",
+            "  carrier {k} when killed (its last row, moving): {:?}, {} µm from where it stood at {:?}; in the cut: {}",
             was[k],
             plan(at[k], was[k]),
             at[k],
@@ -1563,7 +1612,7 @@ fn restarted_in(tag: &str, kind: Kind, after: usize) {
     }
     assert_eq!(
         said.last().map(|p| p.1.as_str()),
-        Some(grips::SET_IN),
+        Some(FIT),
         "NO RESULT: killed after its set-in ended"
     );
     let root = c.w.dir.parent().unwrap().to_owned();
@@ -1670,14 +1719,14 @@ fn step_proof_restart_at_the_start_of_a_step() {
 #[test]
 fn step_proof_restart_in_the_middle_of_a_step() {
     if !on_main() {
-        restarted_in("p12r2", Kind::Step, 5);
+        restarted_in("p12r2", Kind::Step, 50);
     }
 }
 
 #[test]
 fn step_proof_restart_at_the_end_of_a_step() {
     if !on_main() {
-        restarted_in("p12r3", Kind::Step, 9);
+        restarted_in("p12r3", Kind::Step, 99);
     }
 }
 
@@ -1688,12 +1737,12 @@ fn step_proof_restart_at_the_start_of_a_5528_walk() {
 
 #[test]
 fn step_proof_restart_in_the_middle_of_a_5528_walk() {
-    restarted_in("p12r5", Kind::Walk, 5);
+    restarted_in("p12r5", Kind::Walk, 50);
 }
 
 #[test]
 fn step_proof_restart_at_the_end_of_a_5528_walk() {
-    restarted_in("p12r6", Kind::Walk, 9);
+    restarted_in("p12r6", Kind::Walk, 99);
 }
 
 // ---- 6. What `a4` reads round its put of the east bay's frame B home. Only said: nothing here can fail it. ----
