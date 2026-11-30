@@ -1,5 +1,5 @@
 # #5658: one filmed run of the strangers' two-bay build on the test farm, for looking at between fixes. Fake minds only.
-#   bash tools/playtest/arena/new-engine/two-bays-film-job.sh <run name, at most 6 characters> <case> <minutes> <seed> [passes: 1 or 0] [a worldd unit test filter, run after the film]
+#   bash tools/playtest/arena/new-engine/two-bays-film-job.sh <run name, at most 6 characters> <case> <minutes> <seed> [passes: 1 or 0] [a worldd unit test filter, run after the film] [lint]
 # It lists farm jobs by lane name only, and ends only itself if a release job or more than four jobs are there. In the
 # lane's checkout and target folder it runs the installs and builds the #5435 film used (pnpm install with no install
 # scripts, assets:pull for web and runtime, cargo release builds with the pinned 1.94.0 toolchain, wasm-bindgen-cli
@@ -74,6 +74,14 @@ for (const r of (o.end?.souls ?? [])) console.log("soul", JSON.stringify(r));
 if [ -n "${6:-}" ]; then
   echo "== $(date -u +%T) unit tests of worldd named $6 (no world)"
   (cd v2 && cargo test --locked -p worldd --lib "$6") || echo "unit tests exit $?"
+fi
+if [ "${7:-}" = lint ]; then
+  echo "== $(date -u +%T) format (kept as a patch in the run's folder; the checkout's files are changed by it) and Clippy"
+  (cd v2 && cargo fmt --all) || echo "fmt exit $?"
+  git diff > "$D/fmt.patch"
+  wc -c "$D/fmt.patch"
+  (cd v2 && cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings) || echo "clippy exit $?"
+  echo "== kind names in engine source (the no-kind-names step of v2/tools/ci.sh is not run here)"
 fi
 echo "== $(date -u +%T) done (run exit $rc)"
 exit "$rc"
