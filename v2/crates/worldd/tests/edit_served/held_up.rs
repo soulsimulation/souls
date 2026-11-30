@@ -2361,3 +2361,186 @@ async fn a4_replay_the_front_on_two_grounds() {
     ];
     replay(&c, mark, 0, &mut grounds);
 }
+
+/// #5625, step 6: an ordinary crew whose way crosses where **another** frame stood. A creator places two released
+/// frames (`mars:rack_upright`, two posts each) standing on the open ground. Souls 3 and 4 take frame X and carry it
+/// north and then aside, set it down and leave. Then Souls 1 and 2 take frame Y: each walks to its end by the client's
+/// own `carry grip`, and one of them sends the client's `carry to` 12 m north (or, for the plain walk beside it, the
+/// same goal as a plain crew walk). One of X's old posts is in line with the straight way of carrier `on` and 1.9 m
+/// off the other's. **Set before any run:** the four starts below, both carriers as `on` and as the sender.
+const Y: Vec3 = Vec3 {
+    x: 54 * M,
+    y: 0,
+    z: -20 * M,
+};
+/// How far from the frame's middle the client's `carry grip` stands a carrier, µm (48.9595 m for a frame at 48.0 m,
+/// run in #5583).
+const GRIP: i64 = 959_500;
+const POST: i64 = 572_000;
+
+fn ordinary(tag: &str, on: usize, sender: usize, plain: bool) {
+    let d = scratch(tag);
+    let (facts, _) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 4, (59, -34), Some(&d.join("entries")));
+    let (creator_id, creator_actor) = creator(0xa8);
+    static_creator(&w, creator_id);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let mut world = connect_socket(&socket);
+    world
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let (mut edits, mut planned) = (0, 0);
+    let mut creator_edit = |op: Op| loop {
+        edits += 1;
+        let bytes = edit_intent(&w, creator_actor, edits, planned, op.clone());
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            assert_eq!(got.kind, 1, "NO RESULT: placed: {got:?}");
+            return got.names[&1];
+        }
+    };
+    let east = if on == 0 { 1 } else { -1 };
+    let old = v3(Y.x + east * (GRIP + POST), 0, -26 * M);
+    let y = creator_edit(upright(&w, &rules, None, Y.x, Y.z));
+    let x = creator_edit(upright(&w, &rules, None, old.x, old.z));
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let both = |hands: &mut [Hand], k: usize, part: Id| -> Id {
+        let back = body_of(&w, w.souls[k + 1]).to_value();
+        let offer = BTreeMap::from([
+            (1, pinned_activity(&w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![back])),
+        ]);
+        let got = hands[k].act("activity:offer", g, offer);
+        assert_eq!(got.kind, 1, "NO RESULT: offered: {got:?}");
+        let crew = created_by(&w, &got.entries, "mars:carry_activity@");
+        let got = hands[k + 1].act("activity:accept", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "NO RESULT: accepted: {got:?}");
+        let got = hands[k].act("part:take", crew, part_of(part));
+        assert_eq!(got.kind, 1, "NO RESULT: taken: {got:?}");
+        crew
+    };
+    // Souls 3 and 4 and frame X.
+    let (f, r) = frame_ends(old);
+    hands[2].walk_to(g, f);
+    hands[3].walk_to(g, r);
+    let (p, q) = (socket_end(&mut hands[2].s), socket_end(&mut hands[3].s));
+    assert_eq!((p.kind, q.kind), (1, 1), "NO RESULT: to X: {p:?} {q:?}");
+    let crew_x = both(&mut hands, 2, x);
+    let away = v3(old.x + east * 6 * M, 0, -29 * M);
+    for to in [v3(old.x, 0, -29 * M), away] {
+        let walk = heading_walk(
+            v3(to.x + FRAME_FROM, 0, to.z),
+            v3(to.x - FRAME_FROM, 0, to.z),
+        );
+        let got = hands[2].act("eden:walk", g, walk);
+        assert_eq!(got.kind, 1, "NO RESULT: X carried to {to:?}: {got:?}");
+    }
+    let got = hands[2].act("carry:set-down", crew_x, BTreeMap::new());
+    assert_eq!(got.kind, 1, "NO RESULT: X set down: {got:?}");
+    for k in [2, 3] {
+        let got = hands[k].act("activity:leave", crew_x, BTreeMap::new());
+        assert_eq!(got.kind, 1, "NO RESULT: its crew leaves: {got:?}");
+    }
+    say!("frame X stood at {old:?}; it now is {:?}", where_is(&w, x));
+    // Souls 1 and 2 and frame Y: near it first (a Soul has a body only once it has walked), then the client's grips.
+    for (k, p) in [
+        (0, v3(Y.x + 2_400_000, 0, Y.z + 900_000)),
+        (1, v3(Y.x - 2_300_000, 0, Y.z + 1_100_000)),
+    ] {
+        hands[k].walk_to(g, p);
+        let got = socket_end(&mut hands[k].s);
+        assert_eq!(got.kind, 1, "NO RESULT: near Y: {got:?}");
+    }
+    let bodies = [body_of(&w, w.souls[0]), body_of(&w, w.souls[1])];
+    at_rest(&w, &socket, &bodies);
+    for k in 0..2 {
+        let req = format!(
+            r#"{{"kind":"carry","do":"grip","thing":"{}","end":"{}"}}"#,
+            full(y),
+            WHO[k]
+        );
+        let walks = client_walks(&w, y, (bodies[0], bodies[1]), bodies[k], y, &req, true).0;
+        assert_eq!(walks.len(), 1, "one walk to a grip: {walks:?}");
+        let got = hands[k].act("eden:walk", g, walks[0].clone());
+        assert_eq!(got.kind, 1, "NO RESULT: the client's grip: {got:?}");
+    }
+    let crew = both(&mut hands, 0, y);
+    let mut c = Crew {
+        w,
+        socket,
+        _s: Some(s),
+        hands,
+        bodies,
+        g,
+        crew,
+        part: y,
+    };
+    let at = c.stop("an ordinary crew, ready");
+    let span = ((at[0].x - at[1].x) as f64).hypot((at[0].z - at[1].z) as f64) as i64;
+    say!(
+        "the old post in line with the {}: at x {}; the {} is at x {}; the sender is the {}; plain: {plain}",
+        WHO[on],
+        old.x - east * POST,
+        WHO[on],
+        at[on].x,
+        WHO[sender]
+    );
+    let goal = v3(Y.x, 0, -32 * M);
+    let got = if plain {
+        let mid = v3((at[0].x + at[1].x) / 2, 0, (at[0].z + at[1].z) / 2);
+        let to = v3(
+            goal.x + at[sender].x - mid.x,
+            0,
+            goal.z + at[sender].z - mid.z,
+        );
+        c.walk(sender, to_point_at(to), "a plain crew walk north")
+    } else {
+        c.carry_to(sender, "54.000,-32.000")
+    };
+    say!(
+        "ORDINARY, {} path, sent by the {}, plain {plain}: {} {} {}",
+        WHO[on],
+        WHO[sender],
+        got.kind,
+        got.reason,
+        got.detail
+    );
+    if got.reason == "souls:crew-held-up" {
+        c.held(&got, sender, span);
+        let on_to = v3(goal.x + at[sender].x - Y.x, 0, goal.z);
+        c.follow(got, (goal, on_to), (sender, 0, false));
+    } else {
+        c.stop("after the ordinary carry");
+    }
+}
+
+macro_rules! ordinary_tests {
+    ($($name:ident: $tag:literal, $on:literal, $sender:literal, $plain:literal;)*) => {$(
+        #[test]
+        #[ignore = "#5625: a diagnosis, run by name"]
+        fn $name() {
+            ordinary($tag, $on, $sender, $plain);
+        }
+    )*};
+}
+
+ordinary_tests! {
+    o1_old_post_on_the_backs_way_the_front_sends: "hq1", 1, 0, false;
+    o2_old_post_on_the_backs_way_the_back_sends: "hq2", 1, 1, false;
+    o3_old_post_on_the_fronts_way_the_back_sends: "hq3", 0, 1, false;
+    o4_old_post_on_the_fronts_way_the_front_sends: "hq4", 0, 0, false;
+    o5_plain_walk_beside_start_1: "hq5", 1, 0, true;
+    o6_plain_walk_beside_start_2: "hq6", 1, 1, true;
+    o7_plain_walk_beside_start_3: "hq7", 0, 1, true;
+    o8_plain_walk_beside_start_4: "hq8", 0, 0, true;
+}
