@@ -2227,3 +2227,137 @@ fn p3_a_silent_crew_with_every_clock_divided_by_144() {
     c.events(mark, "in the 70 s");
     c.ways(mark, "in the 70 s");
 }
+
+/// An integer of a logged value.
+fn num(v: &Value) -> i64 {
+    match v {
+        Value::Uint(n) => i64::try_from(*n).unwrap(),
+        Value::Nint(n) => -1 - i64::try_from(*n).unwrap(),
+        other => panic!("not an integer: {other:?}"),
+    }
+}
+
+/// Carrier `n`'s follow inputs from part `mark` on (the velocity its order gave it each tick, as logged), each run
+/// through the engine's own ground step ([`sim::mover::Surface::step`]) on each of `grounds`, from its first logged row:
+/// how many ticks end where the log has it (to 1 µm), the first that doesn't, and where it ends. **In memory, not the
+/// served ground:** it shows which of these grounds gives the logged rows, and only for this step. It has no other
+/// bodies, so a ground that gives every row needs no body in the way.
+fn replay(c: &Crew, mark: usize, n: usize, grounds: &mut [(&str, Town)]) {
+    use replica::pose::{ControllerInput, Frame, Mode};
+    let b = c.bodies[n];
+    let mut rows: Vec<(i64, Vec3)> = Vec::new();
+    let mut inputs: BTreeMap<i64, Vec3> = BTreeMap::new();
+    for p in all_parts(&c.w).iter().skip(mark) {
+        let Some(tick) = p.rest.get(&answers::TICK).map(num) else {
+            continue;
+        };
+        for e in p.effects.iter().filter(|e| e.envelope.node == b) {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == "souls:order-input"
+                    && let Some(Value::Array(v)) = ev.fields.get(&2)
+                {
+                    inputs.insert(tick, v3(num(&v[0]), num(&v[1]), num(&v[2])));
+                }
+            }
+        }
+        if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
+            for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
+                if id == b {
+                    rows.push((tick, pose.position));
+                }
+            }
+        }
+    }
+    say!(
+        "REPLAY of the {}: {} rows, {} ticks with inputs; from {:?} to {:?}",
+        WHO[n],
+        rows.len(),
+        inputs.len(),
+        rows.first(),
+        rows.last()
+    );
+    let Some((t0, from)) = rows.first().copied() else {
+        return;
+    };
+    for (name, town) in grounds {
+        let view = town.view();
+        let surface = view
+            .surfaces()
+            .get(&c.g)
+            .expect("the open ground's surface");
+        let frame = Frame {
+            node: c.g,
+            slot: None,
+        };
+        let mut body = match surface.place(b, frame, from, Quat::IDENTITY) {
+            Ok(body) => body,
+            Err(r) => {
+                say!("REPLAY on {name}: it can't stand where its first row is: {r:?}");
+                continue;
+            }
+        };
+        let (mut same, mut first, mut most) = (0, None, 0);
+        let logged: BTreeMap<i64, Vec3> = rows.iter().copied().collect();
+        for tick in t0 + 1..=rows.last().unwrap().0 {
+            let input = ControllerInput {
+                velocity: inputs.get(&tick).copied().unwrap_or(Vec3::ZERO),
+                mode: Mode::Surface,
+            };
+            surface
+                .step(&mut body, input, 50_000, tick * 50_000)
+                .expect("a step");
+            let Some(want) = logged.get(&tick) else {
+                continue;
+            };
+            let at = body.pose.position;
+            let off = (at.x - want.x).abs().max((at.z - want.z).abs());
+            most = most.max(off);
+            if off <= 1 {
+                same += 1;
+            } else if first.is_none() {
+                first = Some((tick - t0, at, *want));
+            }
+        }
+        say!(
+            "REPLAY on {name}: {same} of {} later rows are the same to 1 µm, at most {most} µm off; the first that isn't (ticks on, replayed, logged): {first:?}; it ends at {:?}, the log at {:?}",
+            rows.len() - 1,
+            body.pose.position,
+            rows.last().unwrap().1
+        );
+    }
+}
+
+/// The `a4`-like start, the back leading, then [`replay`] of the front on the ground built whole from the world as it
+/// is now, and on the one built whole from the base, where the west bay still stands.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_replay_the_front_on_two_grounds() {
+    let (mut c, b, span, _souls) = a4_start("hr1").await;
+    let mark = all_parts(&c.w).len();
+    let (got, _) = c.lead(1, home_ends(&b), "the back leads");
+    if got.reason == "souls:crew-held-up" {
+        c.held(&got, 1, span);
+    } else {
+        c.stop("after the carry");
+    }
+    let base = Seeded {
+        dir: base_dir().join("w"),
+        souls: c.w.souls.clone(),
+        root: c.w.root,
+        zone: c.w.zone,
+        ground: c.g,
+        wall: c.w.wall.clone(),
+    };
+    let built = |w: &Seeded| {
+        let (copy, rules) = served_copy(w);
+        committed_town(&copy, rules, c.g)
+    };
+    let mut grounds = [
+        ("the ground built whole from the world now", built(&c.w)),
+        (
+            "the ground built whole from the base, the west bay standing",
+            built(&base),
+        ),
+    ];
+    replay(&c, mark, 0, &mut grounds);
+}
