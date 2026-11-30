@@ -595,13 +595,12 @@ fn step_out_a_span_a_few_millimetres_short_goes_in() {
     point_put("p5612d", 950_000, 0);
 }
 
-/// Into a place in its holder's middle (a kind of this test's own, not a rack's), the 1.87 m span.
-#[test]
-fn step_out_into_a_place_in_its_holders_middle() {
+/// A crew with its frame's span 1.87 m, and the one place of a holder ([`CRADLE`]) at [`GOAL`].
+fn short_crew_and_cradle(tag: &str, souls: u64) -> (StandCrew, i64, Goes) {
     let mut cradle = None;
-    let (mut c, span) = short_crew(
-        "p5612m",
-        2,
+    let (c, span) = short_crew(
+        tag,
+        souls,
         935_000,
         &|d| std::fs::write(d.join("yard_cradle.json"), CRADLE).unwrap(),
         &mut |edit, y| {
@@ -621,6 +620,13 @@ fn step_out_into_a_place_in_its_holders_middle() {
             at: v3(at.x, 0, at.z),
         }
     };
+    (c, span, goes)
+}
+
+/// Into a place in its holder's middle (a kind of this test's own, not a rack's), the 1.87 m span.
+#[test]
+fn step_out_into_a_place_in_its_holders_middle() {
+    let (mut c, span, goes) = short_crew_and_cradle("p5612m", 2);
     let (feet, places) = carried_to(&mut c, span, &goes);
     let held = grips(&c);
     let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
@@ -822,6 +828,7 @@ fn step_out_never_onto_another_soul() {
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
     say!("the same put, the way clear: {got:?}");
+    place_as_the_engine_has_it(&c, &got, &places);
     assert_eq!(got.kind, 1, "the same put: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
 }
@@ -839,6 +846,72 @@ fn step_out_past_a_soul_standing_two_metres_off() {
     assert_eq!(got.kind, 1, "put with a Soul 2 m off: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
+}
+
+/// Where the third Soul gets to when it is sent to `to`: the walk's end, and how far it stands from `to`, at rest, µm.
+fn sent(c: &mut StandCrew, to: Vec3) -> (Got, i64) {
+    let g = c.g;
+    c.hands[2].walk_to(g, to);
+    let got = socket_end(&mut c.hands[2].s);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let at = rest(&c.w, &[third])[0];
+    (got, plan(at, to))
+}
+
+/// Whether the running world's own ground is cut round the part a put has just put down, asked by a third Soul's walks
+/// (a town built again from the log could differ, #5583): sent to the middle of where the frame's east post goes and to a control
+/// 1.5 m beside it, it reaches both before the put, and after it the control alone. The walks say how the ground is
+/// at those two points only, not where the carriers stand, and the third Soul never comes near them. Without this, that
+/// nobody was walked out after the put says nothing: the world only looks at its bodies when their ground is cut again.
+fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str) {
+    // A post is 76 mm square, its middle 0.572 m from the frame's, and the ground is cut 341 mm round it: the nearest
+    // ground a body stands on is then 379 mm from the post's middle, so no walk ends within its own 50 mm of it.
+    let post = v3(goes.at.x + 572_000, 0, goes.at.z);
+    let control = v3(post.x, 0, goes.at.z + 1_500_000);
+    let away = v3(post.x, 0, goes.at.z + 3 * M);
+    for (to, name) in [(post, "the post"), (control, "the control")] {
+        let (got, off) = sent(c, to);
+        say!("{what}, before the put: sent to {name} {to:?}: {off} µm off, {got:?}");
+        assert!(
+            got.kind == 1 && off <= 60_000,
+            "SETUP: {name} is reached before"
+        );
+    }
+    let (got, off) = sent(c, away);
+    assert!(got.kind == 1 && off <= 60_000, "SETUP: away again: {got:?}");
+    let (feet, places) = carried_to(c, span, goes);
+    let held = grips(c);
+    let got = put_up_to_three_times(c, 0, goes, &feet, &places);
+    assert_eq!(got.kind, 1, "{what}: {got:?}");
+    stepped_clear(c, goes, &places, &held);
+    let (got, off) = sent(c, control);
+    say!("{what}, after the put: sent to the control: {off} µm off, {got:?}");
+    assert!(
+        got.kind == 1 && off <= 60_000,
+        "the control is reached after"
+    );
+    let (got, off) = sent(c, post);
+    say!("{what}, after the put: sent to the post: {off} µm off, {got:?}");
+    assert!(
+        off >= 370_000,
+        "{what}: the running ground is not cut round the part: the third Soul got to {off} µm from the post's middle"
+    );
+    nobody_walked_out(c, "the ground cut again, and still nobody walked out");
+}
+
+/// The ground is cut again after a put at a point, in the running world itself.
+#[test]
+fn step_out_the_running_ground_is_cut_again_after_a_put_at_a_point() {
+    let (mut c, span) = short_crew("p5612g", 3, 935_000, &|_| {}, &mut |_, _| None);
+    let goes = Goes::point(c.g);
+    cut_again_after_the_put(&mut c, span, &goes, "a put at a point");
+}
+
+/// And after a put into a place (a kind of this test's own, not a rack's).
+#[test]
+fn step_out_the_running_ground_is_cut_again_after_a_put_into_a_place() {
+    let (mut c, span, goes) = short_crew_and_cradle("p5612j", 3);
+    cut_again_after_the_put(&mut c, span, &goes, "a put into a place");
 }
 
 /// Every `souls:asleep` the world has said of `body` (its wind-down's own record, B16).
