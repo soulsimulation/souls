@@ -52,6 +52,8 @@ const LATE: usize = 4;
 /// How long after the restart the late client connects again, and how long an old answer is waited for.
 const LATE_S: u64 = 20;
 const WAIT_S: u64 = 75;
+/// How long after the restarted world listens a late gateway reaches it.
+const LINK_S: u64 = 3;
 /// Started at once: the body has gone at least this, µm, the new walk's way within this many seconds of it. The new
 /// walks go north or south and the old ones east, so a body an old walk still carries is not counted.
 const MOVED: i64 = 300_000;
@@ -557,6 +559,13 @@ async fn try_walk(s: &mut Soul, dir: &Path, body: Id, ground: Id, by: i64) -> Ne
     let mut moved = None;
     while sent.elapsed() < Duration::from_secs(START_S) {
         s.read(Duration::from_millis(100)).await;
+        // Refused: what its words say to do next is tried straight away.
+        if s.got
+            .iter()
+            .any(|g| g.1 == seq && g.2.starts_with("refused"))
+        {
+            break;
+        }
         if moved.is_none() && (last_row(dir, body).z - from.z) * by.signum() >= MOVED {
             moved = Some(sent.elapsed());
         }
@@ -572,7 +581,9 @@ async fn try_walk(s: &mut Soul, dir: &Path, body: Id, ground: Id, by: i64) -> Ne
 
 /// One run: `starts` tries something new at once; else each waits for its old answer. `every` sets how often the world
 /// takes a checkpoint (`None`: as it does by default, so none comes in a run this short).
-async fn run(tag: &str, starts: bool, every: Option<&str>) {
+/// `late_link`: the gateway reaches the restarted world [`LINK_S`] after it listens, so after its first ticks, when it
+/// has set a carried load down; the acts it holds reach the world only then.
+async fn run(tag: &str, starts: bool, every: Option<&str>, late_link: bool) {
     let out = PathBuf::from(std::env::var("RESTART_OUT").expect("RESTART_OUT, a folder"));
     let d = out.join(tag);
     std::fs::create_dir(&d).expect("a new folder of this run's own");
@@ -595,7 +606,7 @@ async fn run(tag: &str, starts: bool, every: Option<&str>) {
     }
     let log: Log = Arc::new(|_: &str| {});
     let gw = Gateway::with_receipts(tokens, BUILD.to_vec(), log, Receipts::off());
-    tokio::spawn(world_link::run(gw.clone(), sock.clone()));
+    let link = tokio::spawn(world_link::run(gw.clone(), sock.clone()));
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}{}", tcp.local_addr().unwrap(), socket::PATH);
     tokio::spawn(axum::serve(tcp, socket::router(gw.clone())).into_future());
@@ -724,11 +735,20 @@ async fn run(tag: &str, starts: bool, every: Option<&str>) {
     let newer = before.difference(&begun).count() > 0;
     assert_eq!(every.is_some(), newer, "{tag}: the restart type stated");
     link_up(&gw, false).await;
+    if late_link {
+        link.abort();
+    }
     let served = serve(&dir, &sock, every);
     println!(
         "[{tag}] {}",
         served.line("worldd: started at tick ", 180)
     );
+    if late_link {
+        served.line("listening ", 180);
+        tokio::time::sleep(Duration::from_secs(LINK_S)).await;
+        assert!(!gw.link.up(), "{tag}: the gateway has not reached the world");
+        tokio::spawn(world_link::run(gw.clone(), sock.clone()));
+    }
     link_up(&gw, true).await;
     let t0 = Instant::now();
     println!(
@@ -752,6 +772,23 @@ async fn run(tag: &str, starts: bool, every: Option<&str>) {
         t.await.expect("a Soul's task ends");
     }
     println!("[{tag}] running at the kill, in order: {running:?}");
+    let first = parts(&dir)
+        .iter()
+        .skip(logged)
+        .flat_map(|p| &p.effects)
+        .map(|e| e.envelope.at)
+        .next();
+    for e in parts(&dir).iter().skip(logged).flat_map(|p| &p.effects) {
+        for ev in e.events.iter().flatten() {
+            let n = ev.name.as_str();
+            if n.starts_with("souls:carry") || n.starts_with("souls:activity") {
+                println!(
+                    "[{tag}] the log after the kill: {n} {:?} ms after its first entry",
+                    first.map(|f| (e.envelope.at - f) / 1000)
+                );
+            }
+        }
+    }
     drop(served);
 }
 
@@ -868,23 +905,47 @@ async fn one(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measure of minutes; needs RESTART_OUT"]
 async fn after_a_log_restart_each_waits_for_its_old_answer() {
-    run("log-wait", false, None).await;
+    run("log-wait", false, None, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measure of minutes; needs RESTART_OUT"]
 async fn after_a_log_restart_each_starts_something_else_at_once() {
-    run("log-start", true, None).await;
+    run("log-start", true, None, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measure of minutes; needs RESTART_OUT"]
 async fn after_a_checkpoint_restart_each_waits_for_its_old_answer() {
-    run("ckpt-wait", false, Some("2048")).await;
+    run("ckpt-wait", false, Some("2048"), false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measure of minutes; needs RESTART_OUT"]
 async fn after_a_checkpoint_restart_each_starts_something_else_at_once() {
-    run("ckpt-start", true, Some("2048")).await;
+    run("ckpt-start", true, Some("2048"), false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measure of minutes; needs RESTART_OUT"]
+async fn late_link_after_a_log_restart_each_waits_for_its_old_answer() {
+    run("late-log-wait", false, None, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measure of minutes; needs RESTART_OUT"]
+async fn late_link_after_a_log_restart_each_starts_something_else_at_once() {
+    run("late-log-start", true, None, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measure of minutes; needs RESTART_OUT"]
+async fn late_link_after_a_checkpoint_restart_each_waits_for_its_old_answer() {
+    run("late-ckpt-wait", false, Some("2048"), true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measure of minutes; needs RESTART_OUT"]
+async fn late_link_after_a_checkpoint_restart_each_starts_something_else_at_once() {
+    run("late-ckpt-start", true, Some("2048"), true).await;
 }
