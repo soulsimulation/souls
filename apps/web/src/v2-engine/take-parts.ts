@@ -28,7 +28,8 @@ const read = (entry: Uint8Array) => { try { return JSON.parse(new TextDecoder().
 const FRAME_MM = 30;
 
 /** A holder's entry with its frame as its look: `geometry.parts`, the twelve edges of its bounds, when it has no parts of
- *  its own and a part it admits (`partBounds`, by plain kind) is no taller than it is (it stands inside); else null. */
+ *  its own and a part it admits (`partBounds`, by plain kind) is no taller than it is (it stands inside); else null.
+ *  `frame` says the parts are the page's, not the entry's own (creator-kinds.ts: a plan's is not drawn for a viewer). */
 export function holderFrame(entry: Uint8Array, partBounds: ReadonlyMap<string, number[]>): Uint8Array | null {
   const e = read(entry), g = e?.geometry as { bounds_mm?: unknown; parts?: unknown } | undefined;
   const b = g?.bounds_mm;
@@ -41,7 +42,7 @@ export function holderFrame(entry: Uint8Array, partBounds: ReadonlyMap<string, n
     ...[[-x, -z], [x, -z], [-x, z], [x, z]].map(([ex, ez]) => edge([ex, h / 2, ez], [t, h, t])),
     ...[low, high].flatMap((y) => [edge([0, y, -z], [w, t, t]), edge([0, y, z], [w, t, t]), edge([-x, y, 0], [t, t, d]), edge([x, y, 0], [t, t, d])]),
   ];
-  return new TextEncoder().encode(JSON.stringify({ ...e, geometry: { ...g, parts } }));
+  return new TextEncoder().encode(JSON.stringify({ ...e, geometry: { ...g, parts, frame: true } }));
 }
 
 /** A holder's slot points as a node record carries them (`[slot, x, y, z]`, mm), from its entry's slots in the order
