@@ -225,6 +225,13 @@ export function raiseSpot(at, entry, end) {
   return [at.pos[0] + p[0], at.pos[2] + p[2]];
 }
 
+/** Whether a part is one a crew raises, not carries (#5658): its entry names a foot to turn about (`raiseSpot`) and
+ *  it lies (its own up is nearer level than upright). `at`: its place ({pos, rot}). */
+export function raisedUp(at, entry) {
+  if (!at?.pos || !raiseSpot(at, entry, 'top')) return false;
+  return Math.abs(turn(at.rot ?? [ONE, 0, 0, 0], [0, M, 0])[1]) < M / 2;
+}
+
 /** A turn about +y by `mdeg` millidegrees, as a quaternion [w, x, y, z]. */
 const yawQuat = (mdeg) => { const h = (mdeg / 1000) * (Math.PI / 360); return [Math.cos(h) * ONE, 0, Math.sin(h) * ONE, 0]; };
 const times = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
@@ -677,6 +684,9 @@ function intentsOf(req, ctx) {
       if (!id(req.thing) || !/^(front|back|left|right|top|foot|side[1-4])$/.test(String(req.end))) return usage;
       const at = placeOf(req.thing);
       if (!at) return no('carry-thing-unseen', `${req.thing} is not in the copy`);
+      // #5658: a crew opened for a place (`carry open`, `join`) stands at a lying part's top and foot when the part is
+      // one that is raised: its opener (front) is the lifter, the other the footer.
+      if (req.raise && (req.end === 'front' || req.end === 'back') && raisedUp(at, kinds[kindOf(req.thing)])) req = { ...req, end: req.end === 'front' ? 'top' : 'foot' };
       if (req.end === 'top' || req.end === 'foot') {
         // #5067: where a part's raise crew stands (sim's carry::raise): the lifter beside its top end, the footer beside
         // its base on the other side.

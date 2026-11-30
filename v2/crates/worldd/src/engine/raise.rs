@@ -63,7 +63,10 @@ const WAIT: u32 = 200;
 /// How near a free slot's place a part's foot must be to be raised into it, µm, and how near its turn, as the
 /// thousandths of the cosine between them (15 degrees: 966).
 const INTO_NEAR: i64 = 150_000;
-const INTO_COS: i128 = 966;
+/// #5658: how far from a free slot's place a part's foot may be for it to be raised into it at all, µm: stood up where
+/// it lies, its crew walks it to the place standing, their hands on it all the way ([`Engine::raise_way`]), turned
+/// however it lay. Within [`INTO_NEAR`] that walk is a step, as before.
+const INTO_FAR: i64 = 12_000_000;
 /// µm in a metre.
 const M: i64 = 1_000_000;
 /// Half the distance between a carrier's two hands along its post, µm.
@@ -109,6 +112,26 @@ pub struct Raising {
     slide: Option<((Vec3, Quat), (Vec3, Quat), Micros, Micros)>,
     /// Stopped held, its end not committed in the world's seat wait (FOR-FABLE 15): it waits for its crew to ask again.
     parked: bool,
+}
+
+/// Where a carrier standing at `at` beside a part posed `from` stands when the part is posed `to` (#5658): its place
+/// kept, turned with the part about its foot.
+fn beside(from: (Vec3, Quat), to: (Vec3, Quat), at: Vec3) -> R<Vec3> {
+    let pose = |e| refusal("part-pose", format!("{e:?}"));
+    let x = |q: Quat| q.rotate(Vec3::new(M, 0, 0)).map_err(pose);
+    let (a, b) = (x(from.1)?, x(to.1)?);
+    let (dx, dz) = (i128::from(at.x - from.0.x), i128::from(at.z - from.0.z));
+    let m = i128::from(M);
+    // Along the part's own x and across it, before; the same along and across, after.
+    let u = (dx * i128::from(a.x) + dz * i128::from(a.z)) / m;
+    let v = (dz * i128::from(a.x) - dx * i128::from(a.z)) / m;
+    let gx = (u * i128::from(b.x) - v * i128::from(b.z)) / m;
+    let gz = (u * i128::from(b.z) + v * i128::from(b.x)) / m;
+    Ok(Vec3::new(
+        to.0.x + i64::try_from(gx).unwrap_or(0),
+        at.y,
+        to.0.z + i64::try_from(gz).unwrap_or(0),
+    ))
 }
 
 /// A raise into a slot turned back after (or on) its slide (review of #5268): its geometry taken again from where the
@@ -307,7 +330,7 @@ impl Engine {
             false => Raise::down(spec, at.pos, at.rot, toward, lf)?,
         };
         // #5067: raised into a bay's slot (parameters 4 and 5): its foot at the slot's place, within `INTO_NEAR`, turned
-        // as the slot within `INTO_COS`; else refused by name before anything moves.
+        // however it is turned (#5658: from further, walked there standing by its crew); else refused by name.
         let into = match (up, a.params.get(&4), a.params.get(&5)) {
             (true, Some(_), Some(Value::Uint(k))) => {
                 let bay = param_id(&a.params, 4, "raise-into")?;
@@ -346,6 +369,34 @@ impl Engine {
         };
         // Each reaches its hold from where it stands, or is named.
         out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?)?;
+        // #5658: raised into a place it does not lie at, its crew walks it there standing: refused before anything
+        // moves when either of them has no way there.
+        if let Some((_, _, slot)) = ra.into {
+            let stood = ra.geo.node(0)?;
+            if apart(stood.0, slot.0) > INTO_NEAR {
+                let seated = super::fixed_seated(tree, &self.loads, ground)
+                    .map_err(|e| refusal("carry-geometry", e))?
+                    .1;
+                let from = [(lifter, ra.geo.lifter_at(0)), (footer, ra.geo.footer_at())];
+                for (b, at) in from {
+                    let goal = beside(stood, slot, at)?;
+                    if !super::way_past_parts(c, town, ground, b, at, goal, &seated) {
+                        return Err(refusal(
+                            "raise.way-blocked",
+                            format!(
+                                "{} has no ground to walk {} standing to its place, to ({}, {}) mm; next: nothing \
+                                 here: let go (carry leave {})",
+                                show(b),
+                                show(part),
+                                goal.x / 1000,
+                                goal.z / 1000,
+                                show(activity)
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
         // The lifter's walk beside the part, over ground its body stands on, all the way.
         let end = ra.geo.lifter_at(ra.goal());
         if c.carried(lifter) || !way_is_ground(c, town, ground, lifter, lf, end) {
@@ -381,7 +432,7 @@ impl Engine {
 
     /// Slot `k` of `bay` on `ground` for a part whose raise is `geo` (#5067): its pose on the ground (the slot's point,
     /// the bay's turn and the slot's own, FOR-FABLE 10), when the part's foot is within [`INTO_NEAR`] of it on the plan and the part stands turned as
-    /// the slot within [`INTO_COS`]; refused `raise.not-at-slot` naming how far, or `slot.occupied`.
+    /// the slot or not (#5658: within [`INTO_FAR`]); refused `raise.not-at-slot` naming how far, or `slot.occupied`.
     fn raise_slot(
         &self,
         tree: &Tree,
@@ -446,16 +497,16 @@ impl Engine {
                 .then(Quat::from_yaw_mdeg(180_000).map_err(pose)?)
                 .map_err(pose)?;
         }
-        if off > INTO_NEAR || cos < INTO_COS {
+        if off > INTO_FAR {
             return Err(refusal(
                 "raise.not-at-slot",
                 format!(
-                    "{}'s foot is {} mm from slot {k} of {} (at most {} mm), turned {} thousandths from its turn \
-                     (at least {INTO_COS}); next: lay it with its foot at the slot, {}",
+                    "{}'s foot is {} mm from slot {k} of {} (at most {} mm), turned {} thousandths from its turn; \
+                     next: lay it nearer the slot, {}",
                     show(part),
                     off / 1000,
                     show(bay),
-                    INTO_NEAR / 1000,
+                    INTO_FAR / 1000,
                     cos,
                     match turn_mdeg {
                         0 => "its face as the bay's frames face".to_owned(),
@@ -1144,21 +1195,50 @@ impl Engine {
             let (from, to, t0, t1) = *ra.slide.get_or_insert_with(|| {
                 let d = |a: i64, b: i64| i128::from(a - b).pow(2);
                 let far = (d(p.x, slot.0.x) + d(p.y, slot.0.y) + d(p.z, slot.0.z)).isqrt();
-                let span = crate::assembly::set_in_time(i64::try_from(far).unwrap_or(i64::MAX));
+                // #5658: at the pace of whoever of its crew walks furthest with it.
+                let mut far = i64::try_from(far).unwrap_or(i64::MAX);
+                for at in [lf, ff].into_iter().flatten() {
+                    if let Ok(goal) = beside((p, q), slot, at) {
+                        far = far.max(apart(at, goal));
+                    }
+                }
+                let span = crate::assembly::set_in_time(far);
                 ((p, q), slot, now, now + span)
             });
             // Its crew steps with it, as far as it slides, each over ground its body stands on: they stand where they
             // held it, beside its posts, when it is seated.
             if starts {
-                let (dx, dz) = (to.0.x - from.0.x, to.0.z - from.0.z);
-                let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
-                let speed = i64::try_from(far * 1_000_000 / i128::from((t1 - t0).max(1)))
-                    .unwrap_or(PACE)
-                    .max(1);
+                // #5658: each keeps its place beside the part, turned with it: where it stands now, as the part
+                // stands at its slot. A part walked further than a step goes only with both its crew: one with no way
+                // there now (the ground has changed since it was asked) lays it down again where it stands.
+                let long = apart(from.0, to.0) > INTO_NEAR;
+                let seated = match long {
+                    true => super::fixed_seated(tree, &self.loads, ra.ground).ok().map(|s| s.1),
+                    false => None,
+                };
+                let mut goals = Vec::new();
                 for (b, at) in [(ra.lifter, lf), (ra.footer, ff)] {
-                    let Some(at) = at else { continue };
-                    let goal = Vec3::new(at.x + dx, at.y, at.z + dz);
-                    if far > 0 && way_is_ground(c, town, ra.ground, b, at, goal) {
+                    let goal = at.and_then(|at| Some((at, beside(from, to, at).ok()?)));
+                    let clear = goal.is_some_and(|(at, goal)| match &seated {
+                        Some(s) => super::way_past_parts(c, town, ra.ground, b, at, goal, s),
+                        None => way_is_ground(c, town, ra.ground, b, at, goal),
+                    });
+                    goals.push((b, goal, clear));
+                }
+                if long && goals.iter().any(|g| !g.2) {
+                    ra.slide = None;
+                    ra.up = false;
+                    ra.walking = false;
+                    self.turned_back(tree, activity, ra, "souls:raise-refused", now);
+                    return Ok(false);
+                }
+                for (b, goal, clear) in goals {
+                    let Some((at, goal)) = goal else { continue };
+                    let far = i128::from(apart(at, goal));
+                    let speed = i64::try_from(far * 1_000_000 / i128::from((t1 - t0).max(1)))
+                        .unwrap_or(PACE)
+                        .max(1);
+                    if far > 0 && clear {
                         let track = Track {
                             link: None,
                             line: vec![goal],

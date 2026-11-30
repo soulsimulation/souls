@@ -15,7 +15,7 @@
 // After joining, a member who does not lead (only the first member, its opener, leads) holds `wait` until it is done;
 // the opener's every answer and event says its one next command.
 
-import { crewNeeds, isCrew, loadOf } from '../carry/carry.mjs';
+import { crewNeeds, isCrew, loadOf, raisedUp } from '../carry/carry.mjs';
 import { assemblyLines } from './assembly.mjs';
 import { activityWord, nameIn } from './members.mjs';
 
@@ -234,7 +234,12 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
   if (!row.started || (need !== null && row.members.length < need)) {
     return `you lead it, ${row.members.length} of ${need ?? 2} hands in: hold \`wait\` until they join`;
   }
-  return load && rows.has(load) ? `every hand is in: take it: \`part take ${id} ${load}\`` : null;
+  if (!load || !rows.has(load)) return null;
+  // #5658: a lying part that is raised (its entry names a foot) is raised into its place from where it lies, held by
+  // its crew all the way; any other part is taken up and carried there.
+  const part = rows.get(load), slot = goalSlot(rows, row, entryOf);
+  if (slot && raisedUp({ pos: part.pos, rot: part.rot }, entryOf(part))) return `every hand is in: raise it into its place: \`part raise ${id} ${load} ${slot.bay} ${slot.name}\``;
+  return `every hand is in: take it: \`part take ${id} ${load}\``;
 }
 
 /**
@@ -250,7 +255,7 @@ export async function joinSteps(ask, req, end, { sleep = (t) => new Promise((ok)
     if (plan?.ok !== true) return plan;
     const as = `${plan.word} (${plan.activity})`;
     if (plan.walk) {
-      const w = await end(plan.walk.carry ? { op: 'carry', do: 'grip', thing: plan.walk.carry.thing, end: plan.walk.carry.end }
+      const w = await end(plan.walk.carry ? { op: 'carry', do: 'grip', thing: plan.walk.carry.thing, end: plan.walk.carry.end, raise: true }
         : { op: 'act', acts: [`walk:${(plan.walk.point[0] / 1e6).toFixed(2)},${(plan.walk.point[1] / 1e6).toFixed(2)}`] });
       // A walk that ended short of its place (a crowd, `walk.stopped-short`) still joins: the world checks the
       // distance itself (`together.too-far`). Any other refusal (refused before it moved) joins nothing.
@@ -267,7 +272,7 @@ export async function joinSteps(ask, req, end, { sleep = (t) => new Promise((ok)
   // `part.grip-out-of-reach` naming this Soul, which only it can mend, so it walks on to its end once the way may be clear
   for (let k = 0; short && plan.walk?.carry && k < 2; k++) {
     await sleep(1500);
-    const w = await end({ op: 'carry', do: 'grip', thing: plan.walk.carry.thing, end: plan.walk.carry.end });
+    const w = await end({ op: 'carry', do: 'grip', thing: plan.walk.carry.thing, end: plan.walk.carry.end, raise: true });
     if (w?.ok === true) short = null;
   }
   const s = await end({ op: 'join', step: 'start', activity: plan.activity });
@@ -287,7 +292,7 @@ export async function joinSteps(ask, req, end, { sleep = (t) => new Promise((ok)
  * takes another part) leaves the crew again, so nothing is left open, and says so.
  */
 export async function openSteps(ask, req, end, { tries = 25, sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
-  const g = await end({ op: 'carry', do: 'grip', thing: req.load, end: 'front' });
+  const g = await end({ op: 'carry', do: 'grip', thing: req.load, end: 'front', raise: true });
   if (g?.ok !== true) return { ...g, ok: false, opened: false, note: 'could not walk to its front: nothing opened' };
   const p = await end({ op: 'carry', do: 'open', load: req.load });
   if (p?.ok !== true) return { ...p, ok: false, opened: false, note: 'nothing opened' };

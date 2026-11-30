@@ -670,3 +670,18 @@ test('#5501: held up, the next is the same walk from a step clear of it; broken 
   // the command line takes --via on carry to
   assert.deepEqual(requestOf(['carry', 'to', crew, bay, 'upright_a', '--via', '-4.971,20.1']).req, { op: 'carry', do: 'to', crew, where: bay, slot: 'upright_a', via: '-4.971,20.1' });
 });
+
+test('#5658: a crew opened for a place stands at the top and foot of a lying part that is raised; any other grip is as it was', async () => {
+  const { raiseSpot, raisedUp } = await import('./carry.mjs');
+  const entry = { geometry: { bounds_mm: [1219, 2438, 76] }, points: { foot: { role: 'contact', at_mm: [0, 0, 0] } } };
+  const H = Math.SQRT1_2 * 2 ** 30, lying = { pos: [5e6, 38_000, -3e6], rot: [H, H, 0, 0] };
+  assert.equal(raisedUp(lying, entry), true);
+  assert.equal(raisedUp({ pos: [5e6, 0, -3e6] }, entry), false, 'standing');
+  assert.equal(raisedUp(lying, { geometry: { bounds_mm: [51, 102, 2743] } }), false, 'no foot');
+  const c = { ns: 'eden', ground: id(1), kinds: { k: entry }, me: id(6), placeOf: () => lying, kindOf: () => 'k', crewMiddle: () => [1e6, 2e6] };
+  const walked = (req) => carryIntents({ kind: 'carry', do: 'grip', thing: id(4), ...req }, c)[0].params[1].filter((_, k) => k !== 1);
+  assert.deepEqual(walked({ end: 'front', raise: true }), walked({ end: 'top' }));
+  assert.deepEqual(walked({ end: 'back', raise: true }), walked({ end: 'foot' }));
+  assert.deepEqual(walked({ end: 'top' }).map(Math.round), raiseSpot(lying, entry, 'top').map(Math.round));
+  assert.notDeepEqual(walked({ end: 'front' }), walked({ end: 'top' }));
+});

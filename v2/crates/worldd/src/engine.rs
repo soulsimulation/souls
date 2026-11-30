@@ -233,6 +233,11 @@ pub struct Seated {
     /// For each box, in order: the part, the thing on the ground that holds it (its assembly), and the heights it
     /// spans in the ground's frame (µm).
     pub parts: Vec<(Id, Id, [i64; 2])>,
+    /// #5658: the ground's fixed geometry less every part's boxes: what nothing is ever let through (a wall, a
+    /// building, a thing that is not carried). Empty until [`fixed_seated`] reads it.
+    pub hard: Fixed,
+    /// #5658: the boxes of the parts on the ground that have boxes of their own ([`part_rings`]: a frame's posts).
+    pub soft: Fixed,
 }
 
 /// The parts seated on `ground` ([`Seated`]): every node riding a slot its parent gives a point for, not carried and
@@ -290,7 +295,40 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
     Ok(Seated {
         fixed: Fixed::with_heights(quads, heights),
         parts,
+        hard: Fixed::new(Vec::new()),
+        soft: Fixed::new(Vec::new()),
     })
+}
+
+/// The outlines of the boxes of every part on `ground` that has boxes of its own (#5658): each node there, not carried,
+/// whose kind `loads` states (a thing crews carry) and whose node holds boxes (a frame's posts), as the ground's scene
+/// reads them. A crew, its load and a part it holds may be let through these as a last resort; nothing is let through
+/// any other fixed box.
+fn part_rings(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+) -> Result<Vec<sim::activity::carry::Quad>, String> {
+    use sim::ground::scene::{F_SOLIDS, Scene, Terrain, carried};
+    let gh = tree.handle(ground).ok_or("no such ground")?;
+    let terrain = Terrain::of(tree, ground).ok().flatten();
+    let mut rings = Vec::new();
+    let mut stack = vec![gh];
+    while let Some(h) = stack.pop() {
+        for &c in tree.children(h).ok_or("a node that is gone")?.iter() {
+            if carried(tree, c) {
+                continue;
+            }
+            let n = tree.node(c).ok_or("a node that is gone")?;
+            if n.fields().contains_key(&F_SOLIDS) && loads.contains_key(plain(n.kind().as_str())) {
+                let scene = Scene::of_child(tree, gh, c, terrain.as_ref())?;
+                rings.extend(scene.solids.iter().map(|s| s.ring));
+            } else {
+                stack.push(c);
+            }
+        }
+    }
+    Ok(rings)
 }
 
 /// `fixed` with the boxes of the parts seated on its ground (#5571): what a carried load must not meet.
@@ -309,7 +347,17 @@ fn fixed_seated(
     ground: Id,
 ) -> Result<(Fixed, Seated), String> {
     let fixed = Fixed::of(tree, ground)?;
-    let s = seated(tree, loads, ground)?;
+    let mut s = seated(tree, loads, ground)?;
+    // #5658: the parts' own boxes apart from everything else.
+    let rings = part_rings(tree, loads, ground)?;
+    let (mut hard, mut soft) = ((Vec::new(), Vec::new()), (Vec::new(), Vec::new()));
+    for (q, h) in fixed.quads.iter().zip(&fixed.heights) {
+        let to = if rings.contains(q) { &mut soft } else { &mut hard };
+        to.0.push(*q);
+        to.1.push(*h);
+    }
+    s.hard = Fixed::with_heights(hard.0, hard.1);
+    s.soft = Fixed::with_heights(soft.0, soft.1);
     Ok((with_seated(&fixed, &s), s))
 }
 
@@ -895,6 +943,39 @@ fn way_is_ground(
     (0..=n).all(|k| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
         floor.holds([at(a.x, b.x), at(a.z, b.z)])
+    })
+}
+
+/// [`way_is_ground`], forgiving the parts on the ground (#5658): a step that is not ground `body` stands on is let by
+/// only where a part's own box cuts the ground (`seated.soft`: within a body's width of it) and the body there meets
+/// nothing else fixed (`seated.hard`). Never off the ground's edge, into water, a wall or a building: none of those
+/// is a part's box.
+fn way_past_parts(
+    c: &Controller,
+    town: &sim::walk::town::Town,
+    ground: Id,
+    body: Id,
+    a: Vec3,
+    b: Vec3,
+    seated: &Seated,
+) -> bool {
+    let floor = c
+        .build(body)
+        .and_then(|build| town.surfaces_for(build.size))
+        .and_then(|floors| floors.get(&ground));
+    let Some(floor) = floor else {
+        return false;
+    };
+    let r = sim::ground::HUMAN_RADIUS * 1000 + 150_000;
+    let n = (apart(a, b) / WALK_STEP).max(1);
+    (0..=n).all(|k| {
+        let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
+        let (x, z) = (at(a.x, b.x), at(a.z, b.z));
+        if floor.holds([x, z]) {
+            return true;
+        }
+        let q = [[x + r, z + r], [x + r, z - r], [x - r, z - r], [x - r, z + r]];
+        seated.soft.hit(&q).is_some() && seated.hard.hit(&q).is_none()
     })
 }
 
@@ -2997,7 +3078,14 @@ impl Engine {
                 // #5533: where its carriers had it, and where this step would take it.
                 let from = carry.ends().ok().flatten();
                 let lifting = carry.hoist.filter(|_| carry.lifting());
+                // #5658: a walk let through carries its load through the parts on the ground (the seated ones and a
+                // frame's posts), slowly; never through anything else fixed.
+                let passing = self
+                    .passes
+                    .as_ref()
+                    .is_some_and(|p| p.going.values().any(|g| g.activity == activity));
                 let done = match self.fixed.get(&carry.ground) {
+                    Some((_, _, _, s)) if passing => carry.step(tr, now, f, k, &s.hard),
                     Some((_, _, g, _)) => carry.step(tr, now, f, k, g),
                     None => Err(refusal("carry-geometry", show(carry.ground))),
                 };
@@ -6376,7 +6464,7 @@ impl Engine {
         part: Id,
     ) -> Option<Vec<Id>> {
         led.goal?;
-        let (_, _, fixed, seated) = self.fixed.get(&carry.ground)?;
+        let (_, _, _, seated) = self.fixed.get(&carry.ground)?;
         let members = self.activities.members(activity)?;
         let (front, back) = (members.first()?.body, members.get(1)?.body);
         if led.front != front && led.front != back {
@@ -6417,7 +6505,8 @@ impl Engine {
         }
         // (c)
         let but = carry.began_in.clone().unwrap_or_default();
-        swing_clear(fixed, &carry.load, now, end, leads, &but)
+        // #5658: clear of everything fixed that is not a part's box. Through the parts it goes, slowly.
+        swing_clear(&seated.hard, &carry.load, now, end, leads, &but)
             .then(|| members.iter().map(|m| m.body).collect())
     }
 

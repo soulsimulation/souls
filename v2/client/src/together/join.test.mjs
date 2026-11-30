@@ -119,7 +119,7 @@ test('T5.2, T5.5: join walks to the place, joins and starts it in one call, then
   const plan = { ok: true, activity: crew, word: 'carry', role: 'mars:back', place: 'back', walk: { carry: { thing: frame, end: 'back' } } };
   const d = recorder((r) => (r.step === 'plan' ? plan : r.step === 'start' ? { ok: true, phase: 'done', sequence: 9 } : { ok: true, phase: 'done', sequence: 8 }));
   const a = await joinSteps(d.ask, { activity: crew }, d.end);
-  assert.deepEqual(d.asked, [{ op: 'join', step: 'plan', activity: crew }, { op: 'carry', do: 'grip', thing: frame, end: 'back' },
+  assert.deepEqual(d.asked, [{ op: 'join', step: 'plan', activity: crew }, { op: 'carry', do: 'grip', thing: frame, end: 'back', raise: true },
     { op: 'join', step: 'take', activity: crew, role: 'mars:back' }, { op: 'join', step: 'start', activity: crew }]);
   assert.deepEqual(a, { ok: true, joined: crew, word: 'carry', place: 'back', started: true, next: HOLD_WAIT });
   // `next` is a command the strangers' policy runs: `wait`.
@@ -159,7 +159,7 @@ test('T5.3: carry open walks to the front, proposes the crew, joins it at the fr
   const d = recorder((r) => (r.do === 'list' ? { ok: true, crews: [{ id: id(40), with: [{ name: 'Bo' }] }, { id: crew, with: [] }] }
     : r.do === 'open' ? { ok: true, phase: 'done', before: [id(40)] } : { ok: true, phase: 'done', next: r.do === 'goal' ? 'you lead it: hold `wait`' : undefined }));
   const a = await openSteps(d.ask, { load: frame, bay, slot: 'upright_a' }, d.end, { sleep: async () => {} });
-  assert.deepEqual(d.asked, [{ op: 'carry', do: 'grip', thing: frame, end: 'front' }, { op: 'carry', do: 'open', load: frame }, { op: 'carry', do: 'list' },
+  assert.deepEqual(d.asked, [{ op: 'carry', do: 'grip', thing: frame, end: 'front', raise: true }, { op: 'carry', do: 'open', load: frame }, { op: 'carry', do: 'list' },
     { op: 'join', step: 'take', activity: crew, role: 'front' }, { op: 'carry', do: 'goal', crew, into: bay, slot: 'upright_a', load: frame }]);
   assert.deepEqual(a, { ok: true, crew, load: frame, goal: { bay, slot: 'upright_a' }, next: 'you lead it: hold `wait`' });
   // A refused goal leaves the crew it opened, so nothing is left open, and says so.
@@ -258,4 +258,17 @@ test('#5377: a put refused for one of its own holders on the site says to walk t
   const other = { ok: false, code: 'site.occupied', detail: 'Bo stands where rack-frame-1 would be' };
   await nextOf(async () => ({ ok: true }), req, other);
   assert.doesNotMatch(String(other.next ?? ''), /carry to/);
+});
+
+test('#5658: the opener of a crew for a lying part that is raised is told to raise it into its place, not take it', () => {
+  const H = Math.SQRT1_2 * 2 ** 30;
+  const members = [{ role: 'mars:front', body: me, soul: id(99) }, { role: 'mars:back', body: ada, soul: id(102) }];
+  const lying = [frame2, { id: frame2, name: 'rack frame 2', kind: 'mars:rack_upright', parent: ground, pos: [20e6, 38_000, 0], rot: [H, H, 0, 0] }];
+  const rows = rowsOf([lying, [crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }, { bay, slot: 1 })]]);
+  const ctx = { mine, entryOf, kinds, opened: (k) => (k === crew ? frame2 : null) };
+  const next = memberNext(rows, crew, 'started', ctx);
+  assert.equal(commandIn(next), `part raise ${crew} ${frame2} ${bay} upright_a`);
+  // standing (no turn), it is taken as before
+  const stood = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }, { bay, slot: 1 })]]);
+  assert.equal(commandIn(memberNext(stood, crew, 'started', ctx)), `part take ${crew} ${frame2}`);
 });
