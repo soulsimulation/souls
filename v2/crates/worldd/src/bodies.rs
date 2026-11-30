@@ -2463,6 +2463,7 @@ impl Bodies {
                     && b.pose.support != Support::Slot
                     && !self.runner.running(b.id)
                     && !self.runner.staying.contains(&b.id)
+                    && !self.runner.hands_on.contains(&b.id)
                     && !c.carried(b.id)
                     && !self.live.contains_key(&b.id)
                     && self.slots.held_by(b.id).is_none()

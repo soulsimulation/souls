@@ -6465,6 +6465,26 @@ impl Engine {
         out
     }
 
+    /// #5658: every body whose hands are on a part now: the members of each crew that carries a load, raises or lowers
+    /// a part, or holds one where it stands (its node under a thing crews carry).
+    pub fn hands_on(&self, tree: &Tree) -> BTreeSet<Id> {
+        let mut out = BTreeSet::new();
+        for a in self.activities.ids() {
+            let under = tree
+                .handle(a)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| n.parent())
+                .and_then(|p| tree.handle(p))
+                .and_then(|h| tree.node(h))
+                .is_some_and(|n| self.loads.contains_key(plain(n.kind().as_str())));
+            if under || self.carries.contains_key(&a) || self.raising.contains_key(&a) {
+                let members = self.activities.members(a).unwrap_or(&[]);
+                out.extend(members.iter().map(|m| m.body));
+            }
+        }
+        out
+    }
+
     /// The seated-part trial (#5642) on for this process, if `on`.
     pub fn with_passes(mut self, on: bool) -> Engine {
         self.passes = on.then(Passes::default);

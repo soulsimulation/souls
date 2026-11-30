@@ -603,6 +603,10 @@ pub struct Runner {
     pub runs: Vec<Run>,
     /// The bodies staying where they are by their own order (E3's order; a scripted marker here): no run moves them.
     pub staying: BTreeSet<Id>,
+    /// #5658: the bodies whose hands are on a part now (carrying it, raising it, or holding it where it stands), as
+    /// the world last said: nobody is asked aside or stepped aside for a walker while it holds (a frame stands only
+    /// while its holders are at it). Set each tick; empty where nothing is held.
+    pub hands_on: BTreeSet<Id>,
     /// The bodies held to a pace, and the most each walks at, µm a second ([`Runner::pace`], #5642): empty but in a
     /// trial.
     paced: BTreeMap<Id, i64>,
@@ -1058,6 +1062,7 @@ impl Runner {
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
+            hands_on: BTreeSet::new(),
             paced: BTreeMap::new(),
             tick,
             now: 0,
