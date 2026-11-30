@@ -805,7 +805,12 @@ impl Crew<'_> {
             &self
                 .sides
                 .iter()
-                .map(|s| (s.body, Carry::place_of(self.front.feet, self.back.feet, s.feet)))
+                .map(|s| {
+                    (
+                        s.body,
+                        Carry::place_of(self.front.feet, self.back.feet, s.feet),
+                    )
+                })
                 .collect::<Vec<_>>(),
         )?;
         // Each carrier, the name of its grip, where it holds the load on the plan with the crew's node at `node`, and
@@ -3488,6 +3493,22 @@ mod tests {
         fn take(&self, ends: [[i64; 2]; 2]) -> R<()> {
             self.by(true, ends, &[])
         }
+
+        /// How a refusal starts that names end `end` (0 the back, 1 the front) with the ends at `ends`: its grip where
+        /// its entry has it along the load, held from the middle of the two, and how far the end stands from it.
+        fn starts(&self, ends: [[i64; 2]; 2], end: usize) -> String {
+            let [b, f] = ends;
+            let along = self.load.hold_along(self.load.grips[end]);
+            let hold = [(b[0] + f[0]) / 2 + along, (b[1] + f[1]) / 2];
+            format!(
+                "{} stands {} mm from {} at ({}, {}) mm",
+                ["the back", "the front"][end],
+                plan(ends[end], hold) / 1000,
+                [&self.grips[0], &self.grips[self.grips.len() - 1]][end].name,
+                hold[0] / 1000,
+                hold[1] / 1000
+            )
+        }
     }
 
     /// Every `stand at (x, z) mm` in a refusal's words, µm.
@@ -3520,8 +3541,8 @@ mod tests {
         assert_eq!(r.name, "part.grip-out-of-reach");
         assert_eq!(
             r.detail,
-            "the front stands 739 mm from grip_r at (1221, 15) mm; at most 700 mm; next: stand at (1711, 0) mm; or the \
-             back stand at (-1711, 0) mm"
+            beam.starts([back, front], 1)
+                + "; at most 700 mm; next: stand at (1711, 0) mm; or the back stand at (-1711, 0) mm"
         );
         assert_eq!(
             f[0] - beam.load.half_length,
@@ -3547,18 +3568,19 @@ mod tests {
     fn the_end_whose_move_is_enough_is_named() {
         let beam = Lies::construction("rack_beam.json");
         let (b, f) = ([-1_711_500, 0], [1_711_500, 0]);
-        let r = beam.take([[-2_311_500, 0], f]).expect_err("the back");
+        let far = [[-2_311_500, 0], f];
+        let r = beam.take(far).expect_err("the back");
         assert_eq!(
             r.detail,
-            "the back stands 815 mm from grip_l at (-1496, 0) mm; at most 700 mm; next: stand at (-1711, 0) mm"
+            beam.starts(far, 0) + "; at most 700 mm; next: stand at (-1711, 0) mm"
         );
         assert_eq!(beam.take([b, f]), Ok(()));
         let aside = [1_711_500, 1_000_000];
         let r = beam.take([b, aside]).expect_err("the front aside");
         assert_eq!(
             r.detail,
-            "the front stands 717 mm from grip_r at (1196, 500) mm; at most 700 mm; next: stand at (1711, 0) mm; or the \
-             back stand at (-1711, 1000) mm"
+            beam.starts([b, aside], 1)
+                + "; at most 700 mm; next: stand at (1711, 0) mm; or the back stand at (-1711, 1000) mm"
         );
         assert_eq!(beam.take([[-1_711_500, 1_000_000], aside]), Ok(()));
     }
@@ -3617,6 +3639,11 @@ mod tests {
                         for to in &named {
                             let clear = to[0].abs() - l.half_length;
                             assert!(!low || clear >= 339_000, "{clear} µm beyond its end: {at}");
+                            // The place before its words round it: that end's own along the load, 0.34 m off it.
+                            let place = l.places()[usize::from(to[0] > 0)];
+                            assert_eq!(to[0] / 1000, place / 1000, "{at}");
+                            let clear = place.abs() - l.half_length;
+                            assert!(!low || clear >= sim::activity::carry::END_CLEAR, "{at}");
                         }
                         let who = usize::from(r.detail.starts_with("the front "));
                         assert!(
@@ -3654,10 +3681,10 @@ mod tests {
         let out = [grip, g.load.half.x + 1_000_000];
         let r = g.by(false, ends, &[out]).expect_err("the side");
         assert!(
-            r.detail
-                .starts_with("the side carrier ")
-                && r.detail
-                    .contains(" stands 1000 mm from grip_2, the nearest free grip between its ends,"),
+            r.detail.starts_with("the side carrier ")
+                && r.detail.contains(
+                    " stands 1000 mm from grip_2, the nearest free grip between its ends,"
+                ),
             "{}",
             r.detail
         );
@@ -3676,6 +3703,33 @@ mod tests {
             r.detail
         );
         assert_eq!(stands(&r.detail), [[front, 0], [back, 0]], "{}", r.detail);
+    }
+
+    /// #5580: three lift the generator, its front 0.4 m beyond its place and its side 0.4 m further back along it than
+    /// its grip. Both ends reach; the side does not, its hold 0.2 m further on with the crew's middle. The front's move
+    /// to its place is enough, so it is named, not the side.
+    #[test]
+    fn an_end_within_reach_is_named_when_its_move_brings_a_side_into_reach() {
+        let g = Lies::construction("generator.json");
+        let [back, front] = g.load.places();
+        let side = [
+            g.load.inner_own()[0] - 400_000,
+            g.load.half_width + sim::activity::carry::SIDE_REACH,
+        ];
+        let ends = [[back, 0], [front + 400_000, 0]];
+        assert_eq!(g.by(false, ends, &[]), Ok(()), "both ends reach");
+        let r = g.by(false, ends, &[side]).expect_err("the side");
+        let who = show(Id::new(replica::ids::Scope([1; 16]), 3).expect("an id"));
+        assert_eq!(
+            r.detail,
+            format!(
+                "{}, within reach, but the side carrier {who} is not while it stands there; at most 700 mm; next: \
+                 stand at ({}, 0) mm",
+                g.starts(ends, 1),
+                front / 1000
+            )
+        );
+        assert_eq!(g.by(false, [[back, 0], [front, 0]], &[side]), Ok(()));
     }
 
     /// #5067: on a set-in track that moves the part on the plan, its side carriers walk beside it and its front and its

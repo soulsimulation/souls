@@ -183,7 +183,7 @@ fn at_place(mid: Vec3, axis: [i64; 2], place: [i64; 2]) -> Vec3 {
 /// naming the front at its own place, or the back at its own. The front walks there, its walk ending within 50 mm of
 /// it, and the take is admitted; on a second beam the back walks instead, and it is.
 #[tokio::test(flavor = "multi_thread")]
-async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place_takes_from_there()
+async fn every_carryable_kind_is_taken_from_its_places_and_either_end_takes_from_the_place_it_is_named()
 {
     let d = scratch("p5580");
     let facts = library_world(&d);
@@ -236,6 +236,20 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
         let who: Vec<usize> = (0..crew).collect();
         let carry = crew_at(&mut souls, &dir, ground, &bodies, &who, &places).await;
         let off = settled(&dir, &bodies[..crew], &places).await;
+        // How far the front and the back ended beyond their places along the load, and aside of them.
+        let at = stood(&dir);
+        let ended: Vec<[i64; 2]> = [1, -1]
+            .iter()
+            .enumerate()
+            .map(|(n, out)| {
+                let (p, q) = (at[&bodies[n]], places[n]);
+                let (x, z) = (p.x - q.x, p.z - q.z);
+                [
+                    out * (x * axis[0] + z * axis[1]),
+                    z * axis[0] - x * axis[1],
+                ]
+            })
+            .collect();
         let target = BTreeMap::from([(1, thing.to_value())]);
         let verb = match souls[0].act_why("part:take", carry, target.clone()).await {
             Ok(()) => "part:take",
@@ -253,7 +267,8 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
             }
         };
         println!(
-            "{kind}: {verb} from its places {back} µm and {front} µm, a crew of {crew}, {off:?} µm off"
+            "{kind}: {verb} from its places {back} µm and {front} µm, a crew of {crew}, {off:?} µm off; the front and \
+             the back [beyond, aside] {ended:?} µm"
         );
         taken.push(kind.clone());
         souls[1]
