@@ -181,12 +181,15 @@ fn a_soul_born_on_the_grounds_edge_line_walks_away() {
         panic!("none born on the line; the log's bodies: {:?}", places(&world).len())
     });
     assert_eq!(at.x, EDGE, "exactly on the line");
-    let um = |v: i64| u64::try_from(v).map_or(Value::Nint(v.unsigned_abs() - 1), Value::Uint);
-    let to = Value::Array(vec![um(EDGE - 1_000_000), um(0), um(12_000_000)]);
+    let to = Value::Array(vec![
+        Value::Uint(127_000_000),
+        Value::Uint(0),
+        Value::Uint(12_000_000),
+    ]);
     let walked = souls[k].act("eden:walk", Some(ground), BTreeMap::from([(1, to)]));
     let end = places(&world)[&body];
     println!("its walk: {walked:?}, ended at {end:?}");
     assert_eq!(walked, Ok(()));
-    let (dx, dz) = (end.x - (EDGE - 1_000_000), end.z - 12_000_000);
+    let (dx, dz) = (end.x - 127_000_000, end.z - 12_000_000);
     assert!((dx * dx + dz * dz).isqrt() <= 400_000, "at {end:?}");
 }
