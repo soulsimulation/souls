@@ -2093,3 +2093,204 @@ mod turning {
         }
     }
 }
+
+/// #5521: what every load there was before a load's grips could be held level does, kept byte for byte.
+mod unchanged {
+    use std::fmt::Write as _;
+
+    use replica::pose::{Quat, Vec3};
+    use replica::rules::json::{Value as Json, parse};
+    use replica::world_model::Audience;
+
+    use super::super::{Carry, Load, between, grips, outline_at};
+
+    const M: i64 = 1_000_000;
+
+    /// Every load in `content/kinds`, by its file's name, in order; the stair flight as it was before #5521
+    /// (`fixtures/stair_flight_r1.json`, its old revision's bytes).
+    pub(super) fn loads() -> Vec<(String, Json)> {
+        fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for f in std::fs::read_dir(d).expect("the library") {
+                let p = f.expect("a file").path();
+                if p.is_dir() {
+                    files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "json") {
+                    out.push(p);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut all = Vec::new();
+        files(&root.join("../../../content/kinds"), &mut all);
+        all.retain(|p| !p.ends_with("construction/stair_flight.json"));
+        all.push(root.join("src/activity/carry/fixtures/stair_flight_r1.json"));
+        let mut out: Vec<(String, Json)> = all
+            .into_iter()
+            .filter_map(|p| {
+                let e = parse(&std::fs::read_to_string(&p).ok()?).ok()?;
+                Load::of(&e).ok()?;
+                let name = p.file_stem()?.to_str()?.to_owned();
+                Some((name, e))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Everything a load's carry, set-down, take, release and holds are worked out from, one line each, and the
+    /// samples of its lift's, its take's and its set-downs' tracks.
+    fn facts(
+        im: &import_eden::Import,
+        load: &Load,
+        held: (Vec3, Quat),
+        g: &[grips::Grip],
+    ) -> String {
+        let mut o = String::new();
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        let yaw = |m: i64| Quat::from_yaw_mdeg(m).unwrap();
+        let _ = writeln!(
+            o,
+            "{} {} {:?} {:?} {} {:?} {:?} {} {:?} {:?} {} {} {:?}",
+            load.half_length,
+            load.half_width,
+            load.grips,
+            load.inner,
+            load.crew,
+            load.turn,
+            load.middle,
+            load.rest,
+            load.long,
+            load.half,
+            load.carried,
+            load.above,
+            load.grip_mid
+        );
+        let _ = writeln!(
+            o,
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            load.held(),
+            load.held_half(),
+            load.as_held()
+                .map(|h| (h.0.half_length, h.0.half_width, h.1)),
+            load.reach(),
+            load.places(),
+            load.side_places(),
+            load.inner_own(),
+            load.grips.map(|a| load.hold_along(a)),
+        );
+        for turn in [Quat::IDENTITY, yaw(30_000), yaw(-90_000), load.turn] {
+            let lay = (Vec3::new(3 * M, 7_000, -2 * M), turn);
+            let _ = writeln!(
+                o,
+                "{:?} {:?} {:?}",
+                load.resting(lay.0, turn),
+                load.lying(lay),
+                load.lies_along(turn)
+            );
+        }
+        let id = |n| replica::ids::Id::new(im.nodes["world"].scope(), 900_000 + n).unwrap();
+        let sides = [
+            (id(3), [200_000, load.half_width + 450_000]),
+            (id(4), [-300_000, -load.half_width - 450_000]),
+        ];
+        let _ = writeln!(
+            o,
+            "{:?}",
+            grips::assign(g, load, held, id(1), id(2), &sides)
+        );
+        let new = || {
+            let mut c = Carry::new(
+                im.nodes["world"],
+                id(9),
+                ground,
+                Audience::Everyone,
+                super::header(im.nodes["world"]),
+                im.rules.clone(),
+            );
+            c.load = *load;
+            c
+        };
+        // 60 m off the world's things: lifted and taken from where it lies, turned 20 degrees, to carriers' hands.
+        let hands = (Vec3::new(-60 * M, load.carried, 60 * M), yaw(20_000));
+        let lay = (Vec3::new(-60 * M + 200_000, 0, 60 * M), yaw(35_000));
+        let track = |o: &mut String, c: &Carry| {
+            let h = c.hoist.expect("a track");
+            let _ = writeln!(
+                o,
+                "{:?} {} {} {:?} {:?} {:?} {}",
+                h.phase, h.t0, h.t1, h.from, h.to, h.rest, h.floor
+            );
+            let mut at = h.t0;
+            while at <= h.t1 {
+                let p = between(h.from, h.to, (h.t0, h.t1), at).unwrap();
+                let f = c.floored(h.floor, p).unwrap();
+                let _ = writeln!(o, "{f:?} {:?} {:?}", c.low(f), outline_at(load, f, 0));
+                at += super::super::HOIST_TICK;
+            }
+        };
+        for back in [true, false] {
+            let mut c = new();
+            c.back = back;
+            let from = load.lying(lay).unwrap();
+            c.take_up(0, from, hands, 2 * M, (ground, lay.0, lay.1))
+                .unwrap();
+            track(&mut o, &c);
+            c.hoist.as_mut().unwrap().at = between(from, hands, (0, 600_000), 250_000).unwrap();
+            c.release(tree, 250_000, ground, None, "souls:test")
+                .unwrap();
+            track(&mut o, &c);
+        }
+        // Carried, then broken off; and found riding after a restart, its carriers' floor known or not.
+        let mut c = new();
+        c.track.push((0, hands.0, hands.1));
+        c.release(tree, 50_000, ground, None, "souls:test").unwrap();
+        track(&mut o, &c);
+        for floor in [None, Some(0)] {
+            let mut c = new();
+            let here = Some((hands, floor));
+            c.release(tree, 50_000, ground, here, "souls:test").unwrap();
+            track(&mut o, &c);
+        }
+        o
+    }
+
+    /// The 16 loads there were, each held as its entry has it, the other way round, and taken as it lay (level, and
+    /// laid along its carriers), the same to the byte: `fixtures/loads_held.txt`, written by this test's code on main
+    /// before #5521 changed anything. A line is a load, how it is held, its node's height and the hash of its facts.
+    #[test]
+    fn every_load_there_was_is_held_carried_and_set_down_as_before() {
+        let w = testworld::generate(1, 0).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let mut out = String::new();
+        let all = loads();
+        assert_eq!(all.len(), 16, "the library's loads");
+        for (name, e) in &all {
+            let load = Load::of(e).unwrap();
+            let g = grips::grips_of(e).unwrap();
+            let quarter = Quat::from_yaw_mdeg(-90_000).unwrap();
+            let round = load.reversed().unwrap();
+            let held = |l: Load| (l, l.held().unwrap());
+            let taken = |turn: Quat| {
+                let m = turn.rotate(load.middle).unwrap();
+                let at = match load.lies_along(turn).unwrap() {
+                    Some(_) => Vec3::new(-m.x, 0, -m.z),
+                    None => Vec3::ZERO,
+                };
+                (load.held_at(at, turn).unwrap(), (at, turn))
+            };
+            for (how, (l, h)) in [
+                ("as-its-entry", held(load)),
+                ("turned-round", held(round)),
+                ("taken-as-it-stands", taken(Quat::IDENTITY)),
+                ("taken-across", taken(quarter)),
+                ("taken-lying", taken(load.turn)),
+            ] {
+                let f = facts(&im, &l, h, &g);
+                let hash = replica::encode::to_hex(&replica::ids::sha256(f.as_bytes()));
+                let _ = writeln!(out, "{name} {how} {} {}", l.carried, &hash[..32]);
+            }
+        }
+        let was = include_str!("fixtures/loads_held.txt");
+        assert!(out == was, "a load changed; now:\n{out}");
+    }
+}
