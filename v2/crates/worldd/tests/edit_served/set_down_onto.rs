@@ -324,30 +324,114 @@ fn off_posts(w: &Seeded, part: Id, posts: &[(i64, i64, i64)], p: Vec3) -> Option
         .min()
 }
 
-/// Each event of the world's own that moved one of `bodies`, or was a restart's word of one, from part `from` of
-/// `dir`'s log on, all its fields: the ladder's rungs and `souls:restarted`.
+/// Each of the world's own moves in `effects` (each with the part it is in): the body it moved and the event in full.
+/// `souls:step-aside` moves its field 3 (its field 1 is the walker it was done for) and is written on that body;
+/// `souls:walk-out`, `souls:walked-out` and `souls:restarted` are of their field 1. Fails, rather than leave one out,
+/// when one names no body, or a step aside is written on another body. Not #5612's reader, which matched field 1 of all.
+fn moves_in<'a>(
+    effects: impl Iterator<Item = (usize, &'a replica::effects::Effect)>,
+) -> Result<Vec<(usize, Id, String)>, String> {
+    let mut out = Vec::new();
+    for (part, e) in effects {
+        for ev in e.events.iter().flatten() {
+            let name = ev.name.as_str();
+            let field = match name {
+                "souls:step-aside" => 3,
+                "souls:walk-out" | "souls:walked-out" | worldd::unstick::RESTARTED => 1,
+                _ => continue,
+            };
+            let full = format!(
+                "{name} {} (part {part}, written on {})",
+                said(&ev.fields),
+                show(e.envelope.node)
+            );
+            let body = ev
+                .fields
+                .get(&field)
+                .and_then(|v| replica::effects::read_id(v).ok())
+                .ok_or_else(|| format!("THE READER FAILS: no body in field {field}: {full}"))?;
+            if name == "souls:step-aside" && body != e.envelope.node {
+                return Err(format!(
+                    "THE READER FAILS: field 3 ({}) is not the body it is written on: {full}",
+                    show(body)
+                ));
+            }
+            out.push((part, body, full));
+        }
+    }
+    Ok(out)
+}
+
+/// Each `souls:make-way` and `souls:shoulder-turn` in `effects` that is on or names one of `bodies`, in full. Neither
+/// is a move by the world: the first only asks a still body's agent, the second is the walker's own walk.
+fn asked_in<'a>(
+    effects: impl Iterator<Item = (usize, &'a replica::effects::Effect)>,
+    bodies: &[Id],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (part, e) in effects {
+        for ev in e.events.iter().flatten() {
+            let names =
+                |b: &Id| e.envelope.node == *b || ev.fields.values().any(|v| *v == b.to_value());
+            if ["souls:make-way", "souls:shoulder-turn"].contains(&ev.name.as_str())
+                && bodies.iter().any(names)
+            {
+                out.push(format!(
+                    "{} {} (part {part}, written on {}): NOT A MOVE BY THE WORLD",
+                    ev.name.as_str(),
+                    said(&ev.fields),
+                    show(e.envelope.node)
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn effects_of(
+    parts: &[replica::effects::Part],
+    from: usize,
+) -> impl Iterator<Item = (usize, &replica::effects::Effect)> {
+    (parts.iter().enumerate().skip(from)).flat_map(|(n, p)| p.effects.iter().map(move |e| (n, e)))
+}
+
+/// Each of the world's own moves of one of `bodies`, from part `from` of `dir`'s log on ([`moves_in`], which must read
+/// every one of them, whoever it moved).
 fn moved_by_world(dir: &Path, from: usize, bodies: &[Id]) -> Vec<String> {
-    let names = [
-        "souls:walk-out",
-        "souls:walked-out",
-        "souls:step-aside",
-        "souls:make-way",
-        "souls:shoulder-turn",
-        worldd::unstick::RESTARTED,
-    ];
     let parts = all_parts(dir);
-    parts[from.min(parts.len())..]
-        .iter()
-        .flat_map(|p| p.effects.iter())
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| names.contains(&ev.name.as_str()))
-        .filter(|ev| {
-            bodies
-                .iter()
-                .any(|b| ev.fields.get(&1) == Some(&b.to_value()))
-        })
-        .map(|ev| format!("{} {}", ev.name.as_str(), said(&ev.fields)))
+    let moves = moves_in(effects_of(&parts, from)).unwrap_or_else(|e| panic!("NO RESULT: {e}"));
+    (moves.into_iter())
+        .filter(|(_, b, _)| bodies.contains(b))
+        .map(|(_, _, full)| full)
         .collect()
+}
+
+/// Says, as a move with no known reason, each of the first three Souls whose place changed at rest with no act or walk
+/// of its own, and no named move by the world: whether each moved at all, whatever the reason.
+fn shifted(
+    dir: &Path,
+    from: usize,
+    bodies: &[Id],
+    (was, is): (&[Vec3], &[Vec3]),
+    still: [bool; 3],
+    what: &str,
+) -> [bool; 3] {
+    let parts = all_parts(dir);
+    for word in asked_in(effects_of(&parts, from), &bodies[..3]) {
+        say!("{what}: {word}");
+    }
+    [0, 1, 2].map(|k| {
+        let moved = still[k] && was[k] != is[k];
+        if moved && moved_by_world(dir, from, &bodies[k..=k]).is_empty() {
+            say!(
+                "REPORT: MOVED, REASON NOT KNOWN: {what}: Soul {k}, {:?} to {:?}, {} µm, with no act or walk of its own",
+                was[k],
+                is[k],
+                plan(was[k], is[k])
+            );
+        }
+        moved
+    })
 }
 
 fn copy_world(from: &Path, to: &Path, checkpoints: bool) {
@@ -595,6 +679,13 @@ impl Kind {
             Kind::Clear => (800_000, 1_038_000),
             Kind::Near => unreachable!("never aimed at"),
         }
+    }
+
+    /// Where it stands for Start A, from the crew's target (x, z): 35 mm north of [`Kind::stand`], because the crew's
+    /// middle came to rest about that far north of its target in each of the first six setup worlds.
+    fn stand_a(self) -> (i64, i64) {
+        let (x, z) = self.stand();
+        (x, z - 35_000)
     }
 
     /// The kind of a body `off` µm from the nearest post's box.
@@ -1120,6 +1211,8 @@ fn describe(w: &Seeded, part: Id, crew: Id, bodies: &[Id], at: &[Vec3], what: &s
 struct Down {
     c: Crew,
     at: Vec<Vec3>,
+    /// Which of the first three Souls changed place as the part was set down, with no act or walk of its own.
+    shifted: [bool; 3],
     /// The part of the log the set-down was asked at, and its records.
     mark: usize,
     records: usize,
@@ -1229,7 +1322,11 @@ fn try_down(
     let Some(off) = off else {
         return Err("the part has no place on the ground".to_owned());
     };
+    // The carriers lower the part: only the third Soul has no act here.
+    let still = [false, false, true];
+    let shifted = shifted(&c.w.dir, mark, &c.bodies, (&before, &after), still, what);
     let down = Down {
+        shifted,
         at: after,
         mark,
         records: records(&c.w.dir),
@@ -1299,12 +1396,15 @@ fn everyone(
     p: &Place<'_>,
     hands: &mut [Hand],
     (bodies, crew): (&[Id], Id),
-    mark: usize,
+    (mark, shifted): (usize, [bool; 3]),
     kind: Kind,
     what: &str,
 ) -> Vec<String> {
     let mut report = Vec::new();
-    let moved = moved_before(&p.w.dir, mark, &bodies[..3], what);
+    let mut moved = moved_before(&p.w.dir, mark, &bodies[..3], what);
+    for (k, m) in moved.iter_mut().enumerate() {
+        *m |= shifted[k];
+    }
     let mut take = |who: &str, left: Left| {
         say!("{what}: RESULT, {who}: {left:?}");
         match left {
@@ -1380,7 +1480,8 @@ fn live_state(tag: &str, kind: Kind) {
         let (w, part, crew) = (&d.c.w, d.c.part, d.c.crew);
         let p = Place { w, part };
         let ids = (&d.c.bodies[..], crew);
-        let report = everyone(&p, &mut d.c.hands, ids, d.mark, real, what);
+        let moved = d.shifted;
+        let report = everyone(&p, &mut d.c.hands, ids, (d.mark, moved), real, what);
         say!(
             "{what}: written since the set-down: {:?}; the world's output {:?}",
             acts_on(&w.dir, d.mark, &d.c.bodies[..3]),
@@ -1447,10 +1548,13 @@ fn rebuilt_state(tag: &str, kind: Kind) {
             d.c.run.heard(&d.c.bodies)
         );
         describe(w, d.c.part, d.c.crew, &d.c.bodies, &now, what);
+        // Nobody here has acted since the set-down but the reader.
+        let since = shifted(dir, edited, &d.c.bodies, (&d.at, &now), [true; 3], what);
+        let moved = [0, 1, 2].map(|k| d.shifted[k] || since[k]);
         let (part, crew) = (d.c.part, d.c.crew);
         let p = Place { w, part };
         let ids = (&d.c.bodies[..], crew);
-        let report = everyone(&p, &mut d.c.hands, ids, d.mark, real, what);
+        let report = everyone(&p, &mut d.c.hands, ids, (d.mark, moved), real, what);
         say!(
             "{what}: the world's output since: {:?}",
             d.c.run.heard(&d.c.bodies)
@@ -1470,6 +1574,7 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
     grow(&d.c.w, &mut d.c.hands[3], least).unwrap_or_else(|e| panic!("NO RESULT: {e}"));
     let now = d.c.rest();
     assert_eq!(now[..3], d.at[..3], "STOP: someone moved before the stop");
+    let before = d.shifted;
     let heard = d.c.run.heard(&d.c.bodies);
     say!("{name}, before the stop: the world's output since the set-down: {heard:?}");
     let Crew {
@@ -1546,6 +1651,8 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
                 assert!(matches!(out, Out::Moved(_)), "THE CHECK MISSED A MOVE");
             }
         }
+        let since = shifted(&w2.dir, parts, &bodies, (&now, &there), [true; 3], &what);
+        let moved = [0, 1, 2].map(|k| before[k] || since[k]);
         describe(&w2, part, crew, &bodies, &there, &what);
         let mut hands: Vec<Hand> = w2
             .souls
@@ -1561,7 +1668,7 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
         // A panic in one restart doesn't keep the other from being run. Any move since the stop is one before its tries.
         let ids = (&bodies[..], crew);
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            everyone(&p, &mut hands, ids, parts, kind, &what)
+            everyone(&p, &mut hands, ids, (parts, moved), kind, &what)
         }));
         say!("{what}: the world's output since: {:?}", run.heard(&bodies));
         match ran {
@@ -1839,6 +1946,10 @@ fn after_no_next(c: &mut Crew, k: usize, what: &str) {
 /// part `mark`, what the world said, whether each Soul can walk 1 m, and the crew its 1 m. Nothing is set down.
 fn checks(c: &mut Crew, mark: usize, what: &str) {
     let all = c.bodies.clone();
+    let parts = all_parts(&c.w.dir);
+    for word in asked_in(effects_of(&parts, 0), &all) {
+        say!("{what}: {word}");
+    }
     for (k, body) in all.iter().enumerate() {
         let moves = moved_by_world(&c.w.dir, 0, &[*body]);
         if !moves.is_empty() {
@@ -1898,7 +2009,7 @@ fn start_a(c: &mut Crew, kind: Kind, mark: &mut usize, what: &str) -> Result<Vec
         }
     }
     let away = c.rest();
-    let (x, z) = kind.stand();
+    let (x, z) = kind.stand_a();
     let stand = v3(GOAL.0 + x, 0, GOAL.1 + z);
     for to in [
         v3(GOAL.0 + 4 * M, 0, GOAL.1 + 4 * M),
@@ -2029,6 +2140,168 @@ fn onto_0_start_a_setup() {
             say!("REPORT: a world ended early, and no checks were made in it");
         }
     }
+}
+
+/// KNOWN ANSWERS for the reader of the world's moves, on records made with the engine's own functions and never
+/// written to a world. This tests the reader, not the world.
+#[test]
+fn onto_0_move_reader() {
+    use sim::unstick::{Record, Rung};
+    use worldd::unstick::{entry, restarted, stepped_aside};
+    let id = |n| Id::new(Scope([7; 16]), n).expect("an id");
+    let (ground, walker, body, other) = (id(1), id(2), id(3), id(4));
+    let (from, to) = (v3(M, 0, M), v3(2 * M, 0, M));
+    let of = |who: Id, rung: Rung| {
+        entry(&Record {
+            at: 1,
+            who,
+            order: who,
+            rung,
+        })
+    };
+    let moved = |e: &replica::effects::Effect| -> Vec<Id> {
+        let got = moves_in(std::iter::once((0, e))).expect("the reader reads it");
+        got.into_iter().map(|m| m.1).collect()
+    };
+    let aside = of(
+        walker,
+        Rung::StepAside {
+            body,
+            node: ground,
+            from,
+            to,
+        },
+    );
+    // Both ways the engine writes a step aside: it moves the body, never the walker.
+    for e in [&aside, &stepped_aside(1, walker, body, ground, from, to)] {
+        assert_eq!(moved(e), [body], "a step aside: {e:?}");
+    }
+    assert_eq!(
+        moved(&restarted(1, body, "resume-placed", ground, from, to)),
+        [body]
+    );
+    let out = Rung::WalkOut {
+        node: ground,
+        from,
+        to,
+    };
+    assert_eq!(moved(&of(body, out)), [body]);
+    assert_eq!(moved(&of(body, Rung::WalkedOut { at: to })), [body]);
+    // Neither word moves anyone, and each is recorded for every body it names.
+    let way = of(walker, Rung::MakeWay { to: body });
+    let turn = of(walker, Rung::Shoulder);
+    for (e, named) in [(&way, vec![walker, body]), (&turn, vec![walker])] {
+        assert!(moved(e).is_empty(), "not a move: {e:?}");
+        for b in [walker, body, other] {
+            let words = asked_in(std::iter::once((0, e)), &[b]);
+            assert_eq!(words.len(), usize::from(named.contains(&b)), "{b:?}: {e:?}");
+        }
+    }
+    // A step aside written on another body, or that names no body, fails the reader.
+    let mut elsewhere = aside.clone();
+    elsewhere.envelope.node = walker;
+    let mut nobody = aside.clone();
+    nobody.events.as_mut().expect("its event")[0]
+        .fields
+        .remove(&3);
+    let mut no_first = of(body, Rung::WalkedOut { at: to });
+    no_first.events.as_mut().expect("its event")[0]
+        .fields
+        .remove(&1);
+    for e in [&elsewhere, &nobody, &no_first] {
+        let got = moves_in(std::iter::once((0, e)));
+        say!("KNOWN: the reader on a record it must refuse: {got:?}");
+        assert!(
+            got.is_err_and(|e| e.starts_with("THE READER FAILS")),
+            "THE READER CAN'T FAIL: {e:?}"
+        );
+    }
+    say!("KNOWN: the reader's every answer is as it must be");
+}
+
+/// Reads kept worlds' logs, and changes nothing: each run folder named in `ONTO_KEPT` (joined by `:`) holds its worlds
+/// under `t`, and there must be `ONTO_KEPT_WORLDS` of them. From each log's first record to its last, says every move by
+/// the world, every make-way and shoulder turn, and every body's first and last place and its longest step between two
+/// rows. Fails on any move, or on a record the reader can't read. A move with no event is not seen here.
+#[test]
+#[ignore = "reads the logs that earlier runs kept: ONTO_KEPT and ONTO_KEPT_WORLDS name them"]
+fn onto_0_kept_logs() {
+    let runs = std::env::var("ONTO_KEPT").expect("NO RESULT: ONTO_KEPT");
+    let want: usize = std::env::var("ONTO_KEPT_WORLDS")
+        .expect("NO RESULT: ONTO_KEPT_WORLDS")
+        .parse()
+        .expect("NO RESULT: a number of worlds");
+    let mut worlds: Vec<PathBuf> = Vec::new();
+    for run in runs.split(':') {
+        let t = Path::new(run).join("t");
+        let all = std::fs::read_dir(&t).unwrap_or_else(|e| panic!("NO RESULT: {t:?}: {e}"));
+        for w in all {
+            let w = w.expect("NO RESULT: an entry").path().join("w");
+            if w.join("log").is_file() {
+                worlds.push(w);
+            }
+        }
+    }
+    worlds.sort();
+    assert_eq!(
+        worlds.len(),
+        want,
+        "NO RESULT: the worlds found: {worlds:?}"
+    );
+    let mut wrong = Vec::new();
+    for w in &worlds {
+        let name = w.parent().and_then(Path::file_name).expect("its folder");
+        let name = name.to_string_lossy().into_owned();
+        let parts = all_parts(w);
+        let mut rows: BTreeMap<Id, Vec<(usize, Vec3)>> = BTreeMap::new();
+        for (n, p) in parts.iter().enumerate() {
+            for (b, at) in rows_of(p) {
+                rows.entry(b).or_default().push((n, at));
+            }
+        }
+        say!(
+            "KEPT {name}: {} records, {} of them parts; {} bodies with rows",
+            records(w),
+            parts.len(),
+            rows.len()
+        );
+        match moves_in(effects_of(&parts, 0)) {
+            Ok(moves) => {
+                for (part, body, full) in &moves {
+                    say!(
+                        "KEPT {name}: REPORT: MOVED BY THE WORLD: {} in part {part}: {full}",
+                        show(*body)
+                    );
+                }
+                say!("KEPT {name}: {} moves by the world", moves.len());
+                if !moves.is_empty() {
+                    wrong.push(format!("{name}: {} moves by the world", moves.len()));
+                }
+            }
+            Err(e) => {
+                say!("KEPT {name}: REPORT: {e}");
+                wrong.push(format!("{name}: {e}"));
+            }
+        }
+        let bodies: Vec<Id> = rows.keys().copied().collect();
+        let words = asked_in(effects_of(&parts, 0), &bodies);
+        say!("KEPT {name}: make-ways and shoulder turns: {words:?}");
+        for (b, at) in &rows {
+            let far = (at.windows(2))
+                .map(|w| (plan(w[0].1, w[1].1), w[1].0))
+                .max_by_key(|f| f.0);
+            say!(
+                "KEPT {name}: {}: {} rows, first {:?}, last {:?}; its longest step between two rows (µm, and the part of the second): {far:?}",
+                show(*b),
+                at.len(),
+                at[0],
+                at[at.len() - 1]
+            );
+        }
+        say!("KEPT {name}: read to its end");
+    }
+    say!("KEPT: {} worlds read; wrong: {wrong:?}", worlds.len());
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// KNOWN ANSWERS, and no result: in a world of its own, with the third Soul clear of the part, the "out" check says yes
