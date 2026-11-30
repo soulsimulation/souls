@@ -67,34 +67,113 @@ fn last_row(w: &Seeded, body: Id) -> Vec3 {
     at.expect("a body row")
 }
 
-/// Where each of `bodies` stands, at rest, from two records the world writes apart: its last body row ([`last_row`])
-/// and its node's last motion sample, which says it does not move. Read until both say the same place, to the
-/// micrometre, for every body, in two reads 0.5 s apart. Never a moving body's row.
+/// Each of `bodies` as the running world holds it now, by a whole sync over its socket (its live copy of the tree, as
+/// #5592 read it), never from the log: where it is, and whether it moves. A body it does not give is left out.
+fn live(w: &Seeded, bodies: &[Id]) -> BTreeMap<Id, (Vec3, bool)> {
+    use replica::sync::{self, Copy, wire};
+    let mut s = connect_socket(&w.dir.parent().unwrap().join("s"));
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut ask = |m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        loop {
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).unwrap();
+            let mut out = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut out).unwrap();
+            if let Value::Map(m) = decode(&out).unwrap().value
+                && m.contains_key(&wire::ASK)
+            {
+                return m;
+            }
+        }
+    };
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut copy = Copy::default();
+    let mut d = copy.compare(&ids, hashes);
+    loop {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            copy.finish(d).expect("the sync finishes");
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(2)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("taken");
+    }
+    let mut out = BTreeMap::new();
+    for h in copy.reach().expect("reached") {
+        let Some(Value::Map(m)) = copy
+            .record(&h)
+            .and_then(|b| decode(b).ok())
+            .map(|d| d.value)
+        else {
+            continue;
+        };
+        let Some(id) = m
+            .get(&1)
+            .and_then(|v| replica::effects::read_id(v).ok())
+            .filter(|i| bodies.contains(i))
+        else {
+            continue;
+        };
+        // A node's own place, and, once it has moved, its last motion sample, which is where it is now.
+        if let Some(p) = m
+            .get(&7)
+            .and_then(|v| replica::pose::Pose::from_value(v).ok())
+        {
+            out.insert(id, (p.position, false));
+        }
+        if let Some(h) = m
+            .get(&8)
+            .and_then(|v| replica::pose::HandOff::from_value(v).ok())
+        {
+            out.insert(id, (h.pose.position, h.linear != Vec3::ZERO));
+        }
+    }
+    out
+}
+
+/// Where each of `bodies` stands, at rest, as the running world itself holds it ([`live`]): two reads 0.6 s apart are
+/// the same, to the micrometre, no body moves in either, and each body's last row in the log ([`last_row`]) says the
+/// same. Never a moving body's row. Every source is printed, with the world time it was read, where one differs.
 fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
     let t0 = Instant::now();
     let mut last: Option<Vec<Vec3>> = None;
     loop {
+        let at = answers::now();
+        let seen = live(w, bodies);
+        let still: Option<Vec<Vec3>> = bodies
+            .iter()
+            .map(|b| seen.get(b).filter(|(_, moves)| !moves).map(|(p, _)| *p))
+            .collect();
         let rows: Vec<Vec3> = bodies.iter().map(|b| last_row(w, *b)).collect();
-        let still: Vec<Option<Vec3>> = {
-            let (copy, _) = served_copy(w);
-            let t = copy.tree();
-            bodies
-                .iter()
-                .map(|b| {
-                    let n = t.node(t.handle(*b)?)?;
-                    let moves = n.moved().is_some_and(|m| m.linear != Vec3::ZERO);
-                    n.place().filter(|_| !moves).map(|p| p.position)
-                })
-                .collect()
-        };
-        let agree = rows.iter().zip(&still).all(|(r, s)| Some(*r) == *s);
-        if agree && last.as_ref() == Some(&rows) {
-            let old: Vec<Vec3> = bodies.iter().map(|b| body_at(w, *b)).collect();
-            for (k, (r, o)) in rows.iter().zip(&old).enumerate() {
-                if r != o {
+        let good = still.as_ref() == Some(&rows);
+        if good && last == still {
+            let replayed: Vec<Option<Vec3>> = {
+                let (copy, _) = served_copy(w);
+                let t = copy.tree();
+                let place = |b: &Id| t.node(t.handle(*b)?)?.place().map(|p| p.position);
+                bodies.iter().map(place).collect()
+            };
+            for (k, (p, r)) in rows.iter().zip(&replayed).enumerate() {
+                let old = body_at(w, bodies[k]);
+                if old != *p || *r != Some(*p) {
                     say!(
-                        "body {k}: at rest {r:?}; body_at says {} µm off",
-                        plan(*r, *o)
+                        "READS at {at} µs, body {k}: live and last row {p:?}; body_at {old:?}, {} µm off; replayed \
+                         tree {r:?}, {:?} µm off",
+                        plan(*p, old),
+                        r.map(|r| plan(*p, r))
                     );
                 }
             }
@@ -102,10 +181,10 @@ fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
         }
         assert!(
             t0.elapsed() < Duration::from_secs(30),
-            "not at rest, or its two records differ, after 30 s: rows {rows:?}, samples {still:?}"
+            "not at rest, or the sources differ, after 30 s: live {seen:?}, last rows {rows:?}"
         );
-        last = agree.then_some(rows);
-        std::thread::sleep(Duration::from_millis(500));
+        last = if good { still } else { None };
+        std::thread::sleep(Duration::from_millis(600));
     }
 }
 
