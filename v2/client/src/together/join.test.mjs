@@ -214,6 +214,17 @@ test('#5377: a crew whose node names its load is for that load, not the nearest 
   assert.equal(crewLoad(rows, rows.get(crew), { at: atOf(rows), entryOf })?.id, frame2);
 });
 
+test('#5377: a take refused with the front past its reach walks the front to the point the world names', async () => {
+  const { nextOf } = await import('../cli/souls.mjs');
+  const req = { kind: 'part', do: 'take', crew, part: bay };
+  const answer = { ok: false, code: 'part.grip-out-of-reach', try: { act: `walk:${crew}` }, detail: 'the front stands 737 mm from grip_r at (-3081, 21395) mm; at most 700 mm; next: stand at (-3400, 21711) mm' };
+  await nextOf(async () => ({ ok: true }), req, answer);
+  assert.equal(answer.try, 'walk -3.4,21.711 --wait');
+  const joiner = { ok: false, code: 'part.grip-out-of-reach', try: { act: `walk:${crew}` }, detail: 'Ed stands 900 mm from grip_l at (1, 2) mm; at most 700 mm; next: stand at (3, 4) mm' };
+  await nextOf(async () => ({ ok: true }), req, joiner);
+  assert.deepEqual(joiner.try, { act: `walk:${crew}` }, 'another carrier: the world\'s own try');
+});
+
 test('#5377: a put refused for one of its own holders on the site says to walk the crew to its places, then put', async () => {
   const { nextOf } = await import('../cli/souls.mjs');
   const req = { kind: 'part', do: 'put', crew, into: bay, slot: 'upright_b' };

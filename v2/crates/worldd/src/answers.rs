@@ -4090,7 +4090,21 @@ impl Clock {
             let (Ok(intent), Some(key)) = (Intent::read(&bytes), actor_key(&bytes)) else {
                 continue;
             };
-            let a = self.refusal(intent.actor, intent.sequence, why);
+            let detail = match why {
+                sim::life::OFF_SURFACE => {
+                    "no ground this body can stand on and leave within 16 m of where Souls arrive; next: act \
+                     life:join again once the world's creator has named another place (souls-god arrival <place>)"
+                }
+                _ => {
+                    "no free place to stand within 16 m of where Souls arrive; next: act life:join again once a \
+                     body there has moved"
+                }
+            };
+            let said = Refusal {
+                name: why,
+                detail: detail.to_owned(),
+            };
+            let a = self.refused(intent.actor, intent.sequence, &said);
             self.answered(key, intent.sequence, None, None, &a, (vec![reply], stamps));
         }
         for (x, mine) in taken {
@@ -6074,6 +6088,8 @@ impl Clock {
         // #5254: one done at a place moved off its point (that point in a passage's clearance), within its tolerance.
         let moved = self.bodies.as_mut().and_then(|b| b.goal_moved.remove(&id));
         let held = self.bodies.as_mut().and_then(|b| b.held_off_by.remove(&id));
+        let no_spot = self.bodies.as_mut().and_then(|b| b.no_spot.remove(&id));
+        let said = said.or(no_spot.as_ref());
         let Some(o) = self.open.get(&id) else { return };
         let how = match self.overdue.remove(&id) {
             true => Err(TIMED_OUT.to_owned()),

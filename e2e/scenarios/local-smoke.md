@@ -33,13 +33,18 @@ assertion) and `shots/`, plus `clip.mp4` (or `clip.webm` without ffmpeg) with `-
    - expect-api: GET /__sim/healthz ok, auth dev
    - expect-api: POST /__sim/worlds → the world is running
    - expect-api: POST /w/<slug>/v1/souls → a Soul with a body
-2. Open the world list at `/`.
+2. In a browser context of its own, open the world with `main.css` held back until the page's entry (`main-*.js`) has
+   run, so the code is in before the parser reaches `#root`; then let the style through.
+   - expect: the entry ran with no `#root`, the page still loading
+   - expect: no page error; New Soul shows, the loading screen is gone, the canvas is there
+   - expect: the app's page was put in `#root` once
+3. Open the world list at `/`.
    - expect: a card for "Smoke Hamlet" that links to /w/smoke-hamlet/
    - expect-console: no application errors
    - expect-network: no failed requests and no HTTP errors (requests the page cancels itself, `net::ERR_ABORTED`, are
      recorded as `cancelledRequests`, not failures)
    - screenshot: 1-world-list.png
-3. Click the card.
+4. Click the card.
    - expect-url: matches /w/smoke-hamlet/
    - expect: the canvas has a live WebGL context and the scene draws the world's things
    - expect: Ada's figure (a skinned person rig named after her body) is in the scene and visible; no "could not be
@@ -47,12 +52,12 @@ assertion) and `shots/`, plus `clip.mp4` (or `clip.webm` without ffmpeg) with `-
    - expect-console: no application errors
    - expect-network: no failed requests and no HTTP errors
    - screenshot: 2-world.png
-4. Open Explore, type "Ada" and press Enter.
+5. Open Explore, type "Ada" and press Enter.
    - expect: the "Following Ada" chip shows and Ada is inside the frame
    - expect-console: no application errors
    - expect-network: no failed requests and no HTTP errors
    - screenshot: 3-person.png
-5. Teardown: close the browser, stop the launcher (it stops its world), check both exact PIDs are gone, and remove
+6. Teardown: close the browser, stop the launcher (it stops its world), check both exact PIDs are gone, and remove
    the data dir after a pass (`--keep-data` keeps it).
 
 ## Proof required

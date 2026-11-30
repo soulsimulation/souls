@@ -624,11 +624,13 @@ test('#5501: held up, the next is the same walk from a step clear of it; broken 
   const req = { op: 'carry', do: 'to', crew, where: 'rack bay', slot: 'upright_a', key: 'k1' };
   const held = { ok: false, phase: 'refused', code: 'souls:crew-held-up', detail };
   const asked = [];
-  // where the copy shows a side clear, and the thing named as its id
-  const fromCopy = await clearNext(req, held, async (r) => { asked.push(r); return { ok: true, via: [-4.971, 20.1], where: bay, slot: 'upright_a' }; });
+  // #5377: the world's own point first (#5533 offers only clear ones), the bay named as its id by the copy's plan
+  const fromWorld = await clearNext(req, held, async (r) => { asked.push(r); return { ok: true, via: [-4.971, 20.1], where: bay, slot: 'upright_a' }; });
   const { key: _, ...unkeyed } = req;
   assert.deepEqual(asked, [{ ...unkeyed, plan: true }], 'a plan, never a keyed command\'s kept answer');
-  assert.equal(commandIn(fromCopy), `carry to ${crew} ${bay} upright_a --via -4.971,20.1`);
+  assert.equal(commandIn(fromWorld), `carry to ${crew} ${bay} upright_a --via -4.971,18.443`);
+  // the world names no point: where the copy shows a side clear
+  assert.equal(commandIn(await clearNext(req, { ...held, detail: 'still held' }, async () => ({ ok: true, via: [-4.971, 20.1], where: bay, slot: 'upright_a' }))), `carry to ${crew} ${bay} upright_a --via -4.971,20.1`);
   // the copy sees nothing: the world's own first point
   assert.equal(commandIn(await clearNext(req, held, async () => ({ ok: true, via: null, where: bay, slot: 'upright_a' }))), `carry to ${crew} ${bay} upright_a --via -4.971,18.443`);
   // held up again after a step aside the copy saw nothing for: the world's other side
@@ -639,6 +641,15 @@ test('#5501: held up, the next is the same walk from a step clear of it; broken 
   assert.equal(commandIn(await clearNext(req, apart, () => assert.fail('no plan'))), `part take ${crew} ${id(4)}`);
   assert.equal(await clearNext(req, { ...apart, detail: 'set down at 1,2 m; next: part take ab:8 ab:4' }, () => null), null, 'no ids: no command');
   assert.equal(await clearNext(req, { ok: false, code: 'souls:no-way' }, () => null), null, 'any other refusal says its own');
+  // #5377 (#5533): stopped by what the load met: take it again; the clear points in the world's order
+  const { blockedNext, nextStep } = await import('./carry.mjs');
+  const blocked = { ok: false, code: 'souls:carry-blocked', detail: `the load met rack-bay (${bay}) (the load between (5334, 21465) and (5180, 18726) mm meets the box at (5390, 21410) mm); set down at 5.219,20.088 m; next: part take carry_activity 14 (${crew}) rack-beam-1 (${id(4)}), then carry to carry_activity 14 (${crew}) 5.223,22.871 or 4.413,21.712, then on` };
+  assert.deepEqual(blockedNext(blocked.detail), { crew, part: id(4), via: [[5.223, 22.871], [4.413, 21.712]] });
+  assert.equal(commandIn(await clearNext(req, blocked, () => assert.fail('no plan'))), `part take ${crew} ${id(4)}`);
+  assert.deepEqual(blockedNext(`the load met fixed geometry (x); set down at 1,2 m; next: part take carry_activity 14 (${crew}) rack-beam-1 (${id(4)}) (no point a metre or two aside is clear of it: take it, then carry it another way)`).via, [], 'no clear point: none kept');
+  assert.equal(blockedNext('the load met x; set down at 1,2 m'), null, 'no next: nothing');
+  // the take's next walks by the kept point first
+  assert.equal(commandIn(nextStep({ kind: 'part', do: 'take', crew }, { goal: { bay, slot: 'beam_high_r' }, via: [5.223, 22.871] })), `carry to ${crew} ${bay} beam_high_r --via 5.223,22.871`);
   // the command line takes --via on carry to
   assert.deepEqual(requestOf(['carry', 'to', crew, bay, 'upright_a', '--via', '-4.971,20.1']).req, { op: 'carry', do: 'to', crew, where: bay, slot: 'upright_a', via: '-4.971,20.1' });
 });
