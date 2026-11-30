@@ -925,9 +925,14 @@ fn client_walks(
 
 /// The boxes of the open ground's scene within 0.5 m of `p`: their corners on the plan and their heights, mm.
 fn solids_near(tree: &Tree, ground: Id, p: Vec3) -> Vec<String> {
+    solids_within(tree, ground, p, 500_000)
+}
+
+/// As [`solids_near`], within `far` µm.
+fn solids_within(tree: &Tree, ground: Id, p: Vec3, far: i64) -> Vec<String> {
     let scene = Scene::of(tree, ground).expect("the open ground's scene");
     (scene.solids.iter())
-        .filter(|s| within(&s.ring, [p.x, p.z], 500_000))
+        .filter(|s| within(&s.ring, [p.x, p.z], far))
         .map(|s| {
             let ring = s.ring.map(|[x, z]| [x / 1000, z / 1000]);
             format!("{ring:?} from {} to {} mm", s.y0 / 1000, s.y1 / 1000)
@@ -1472,9 +1477,9 @@ async fn a4_base_three_bays_built() {
     say!("BASE written; sequences {seq:?}");
 }
 
-/// A start from the base: served, `a4`'s take-down up to beam 1 just taken out of the middle bay, its crew of Souls 3
-/// (front, the north end) and 6 (back) holding it, at rest. The crew, its span (µm) and the six others' hands.
-async fn a4_start(tag: &str) -> (Crew, Bays, i64, Vec<GwSoul>) {
+/// A start from the base: served, and `a4`'s take-down up to team 1 holding the middle bay's frame A. Next, team 2 is
+/// to hold its frame B.
+async fn a4_west_down(tag: &str) -> (Seeded, PathBuf, Served, Bays, Vec<GwSoul>) {
     let d = scratch(tag);
     let (facts, slots) = three_bays_world(&d);
     let b = bays_of(&facts, &slots);
@@ -1514,8 +1519,8 @@ async fn a4_start(tag: &str) -> (Crew, Bays, i64, Vec<GwSoul>) {
     let [s1, s2, s3, s4, s5, s6, _] = &mut souls[..] else {
         unreachable!()
     };
-    let [[w_a, w_b, w_l, w_r], [m_a, m_b, m_l, m_r], _] = b.at;
-    let [ma, mb, wa, wb, _, _] = b.frames;
+    let [[w_a, w_b, w_l, w_r], [m_a, _, _, _], _] = b.at;
+    let [ma, _, wa, wb, _, _] = b.frames;
     let home = |k: usize| b.home[k];
     let hold_wa = hold_two(&s, s1, s2, wa, w_a, -1, "team 1 holds west A").await;
     let hold_wb = hold_two(&s, s3, s6, wb, w_b, 1, "Souls 3 and 6 hold west B").await;
@@ -1548,6 +1553,24 @@ async fn a4_start(tag: &str) -> (Crew, Bays, i64, Vec<GwSoul>) {
         bay_holds(&w, b.bays[0])
     );
     hold_two(&s, s1, s2, ma, m_a, -1, "team 1 holds middle A").await;
+    (w, socket, served, b, souls)
+}
+
+/// A start from the base ([`a4_west_down`]), up to beam 1 just taken out of the middle bay, its crew of Souls 3 (front,
+/// the +z end) and 6 (back) holding it, at rest. The crew, its span (µm) and the six others' hands.
+async fn a4_start(tag: &str) -> (Crew, Bays, i64, Vec<GwSoul>) {
+    let (w, socket, served, b, mut souls) = a4_west_down(tag).await;
+    let s = Site {
+        w: &w,
+        g: b.g,
+        crew: pinned_activity(&w, "mars:carry_activity"),
+    };
+    let [_, _, s3, s4, s5, s6, _] = &mut souls[..] else {
+        unreachable!()
+    };
+    let [_, [_, m_b, m_l, m_r], _] = b.at;
+    let mb = b.frames[1];
+    let home = |k: usize| b.home[k];
     hold_two(&s, s4, s5, mb, m_b, 1, "team 2 holds middle B").await;
     beam_out(
         &s,
@@ -1588,6 +1611,345 @@ async fn a4_start(tag: &str) -> (Crew, Bays, i64, Vec<GwSoul>) {
         bodies_now(&c.w, &c.socket, at[0])
     );
     (c, b, span, souls)
+}
+
+/// What the world said of a body in an entry of its own (`worldd::unstick`), and whether it moved it.
+struct Said {
+    body: Id,
+    moves: bool,
+    text: String,
+}
+
+/// Every such entry of `effects` about one of `bodies`. Copied from #5612's `step_out.rs` at 9c4592a7b, which says why
+/// each field: the body moved is field 3 of a step aside and field 1 of a walk-out or a restart, and is always the
+/// entry's own node, or it is an error. A make-way and a shoulder turn move nobody: they are only said.
+fn world_said<'a>(
+    effects: impl Iterator<Item = &'a replica::effects::Effect>,
+    bodies: &[Id],
+) -> Result<Vec<Said>, String> {
+    let mut out = Vec::new();
+    for e in effects {
+        for ev in e.events.iter().flatten() {
+            let name = ev.name.as_str();
+            let (field, moves) = match name {
+                "souls:step-aside" => (3, true),
+                "souls:walk-out" | "souls:walked-out" | "souls:restarted" => (1, true),
+                "souls:make-way" => (3, false),
+                "souls:shoulder-turn" => (1, false),
+                _ => continue,
+            };
+            let body = ev.fields.get(&field);
+            let body = body.and_then(|v| replica::effects::read_id(v).ok());
+            let Some(body) = body else {
+                return Err(format!("{name} names no body: {:?}", ev.fields));
+            };
+            let on = e.envelope.node;
+            if moves && body != on {
+                return Err(format!("{name} of {} is on {}", show(body), show(on)));
+            }
+            if bodies.contains(&body) {
+                let (at, b) = (e.envelope.sequence, show(body));
+                let text = format!("{name} of {b}, entry {at}: {:?}", ev.fields);
+                out.push(Said { body, moves, text });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Known answers for [`world_said`], in the entries the engine itself writes: copied with it.
+#[test]
+fn known_the_body_the_world_moved_is_the_one_its_entry_is_on() {
+    use sim::unstick::{Record, Rung};
+    use worldd::unstick::{entry, restarted, stepped_aside};
+    let id = |n| Id::new(Scope([0x56; 16]), n).unwrap();
+    let (walker, moved, ground) = (id(1), id(2), id(3));
+    let (from, to) = (v3(1, 0, 2), v3(3, 0, 4));
+    let of = |e: &replica::effects::Effect, body: Id| {
+        let said = world_said([e].into_iter(), &[body])?;
+        Ok::<_, String>(said.iter().map(|s| (s.body, s.moves)).collect::<Vec<_>>())
+    };
+    let mut aside = stepped_aside(5, walker, moved, ground, from, to);
+    assert_eq!(of(&aside, moved), Ok(vec![(moved, true)]));
+    assert_eq!(of(&aside, walker), Ok(vec![]), "the walker was not moved");
+    aside.envelope.node = walker;
+    assert!(of(&aside, moved).is_err() && of(&aside, walker).is_err());
+    let rung = |rung| {
+        let (who, order) = (walker, ground);
+        entry(&Record {
+            at: 5,
+            who,
+            order,
+            rung,
+        })
+    };
+    let node = ground;
+    for out in [Rung::WalkOut { node, from, to }, Rung::WalkedOut { at: to }] {
+        let mut out = rung(out);
+        assert_eq!(of(&out, walker), Ok(vec![(walker, true)]));
+        assert_eq!(of(&out, moved), Ok(vec![]));
+        out.envelope.node = moved;
+        assert!(of(&out, walker).is_err() && of(&out, moved).is_err());
+    }
+    let mut again = restarted(5, moved, "resume-placed", ground, from, to);
+    assert_eq!(of(&again, moved), Ok(vec![(moved, true)]));
+    again.envelope.node = walker;
+    assert!(of(&again, moved).is_err());
+    let way = rung(Rung::MakeWay { to: moved });
+    assert_eq!(of(&way, moved), Ok(vec![(moved, false)]));
+    assert_eq!(of(&way, walker), Ok(vec![]));
+    let turn = rung(Rung::Shoulder);
+    assert_eq!(of(&turn, walker), Ok(vec![(walker, false)]));
+    assert_eq!(of(&rung(Rung::Reroute), walker), Ok(vec![]));
+}
+
+/// Prints every walk that ended from part `mark` on, with its end's word (field 2), how far off its point it was (7)
+/// and the other body it names (11), and every event the world itself is the actor of. A walk refused or stopped has
+/// neither field.
+fn ends_since(w: &Seeded, mark: usize, what: &str) {
+    let mut world: BTreeMap<String, usize> = BTreeMap::new();
+    for (k, p) in all_parts(w).iter().enumerate().skip(mark) {
+        for e in &p.effects {
+            for ev in e.events.iter().flatten() {
+                let name = ev.name.as_str();
+                if e.envelope.actor == Actor::World {
+                    *world.entry(name.to_owned()).or_default() += 1;
+                }
+                if name == answers::MOVE_ENDED {
+                    let f = |n: u64| ev.fields.get(&n).map_or("none".to_owned(), said);
+                    say!(
+                        "  ENDED {what}: part {k}, entry {}: {} {}, field 7 {}, field 11 {} (9 {}, 10 {})",
+                        e.envelope.sequence,
+                        f(1),
+                        f(2),
+                        f(7),
+                        f(11),
+                        f(9),
+                        f(10)
+                    );
+                }
+            }
+        }
+    }
+    say!("  EVENTS the world itself acted in, {what}: {world:?}");
+}
+
+/// The end of `s`'s last intent, as [`GwSoul::end`] reads it, or none after `secs`, where that fails at 30 s.
+async fn ended_in(s: &mut GwSoul, secs: u64) -> Option<Got> {
+    let until = tokio::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        let m = tokio::time::timeout_at(until, s.ws.next()).await.ok()?;
+        let Message::Binary(b) = m.expect("the socket is open").expect("a message") else {
+            continue;
+        };
+        let v = decode(&b).unwrap().value;
+        let Value::Map(f) = &v else { continue };
+        let Some(Value::Map(a)) = f.get(&2) else {
+            continue;
+        };
+        if a.get(&2) == Some(&Value::Uint(s.sequence))
+            && matches!(a.get(&3), Some(Value::Uint(1 | 2)))
+        {
+            return Some(read_answer(&v));
+        }
+    }
+}
+
+/// Soul 4's walk to hold the middle bay's frame B, from the kept base: in both pair starts it was refused
+/// `walk.stopped-short`. When it is again, Soul 4 follows its next, then walks off: the walks, their order and what
+/// counts are the coordinator's, in #5625. It only says what happened.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_soul_four_follows_its_next() {
+    known_the_body_the_world_moved_is_the_one_its_entry_is_on();
+    let (w, socket, _served, b, mut souls) = a4_west_down("h4").await;
+    let [_, _, _, s4, s5, _, _] = &mut souls[..] else {
+        unreachable!()
+    };
+    let [_, [_, m_b, _, _], _] = b.at;
+    // `hold_two`'s points and its `walk_two`, which is one leg for two with no crew: both walks sent, then both ended.
+    let to = (
+        v3(m_b.x + 571_500, 0, m_b.z + 388_000),
+        v3(m_b.x - 571_500, 0, m_b.z + 388_000),
+    );
+    let legs = frame_legs(crew_now(&w, s4.soul, s5.soul), to);
+    assert_eq!(legs, [to], "NO RESULT: not the one leg of both pair starts");
+    s4.send("eden:walk", b.g, to_point(to.0)).await;
+    s5.send("eden:walk", b.g, to_point(to.1)).await;
+    let (got, other) = (s4.end().await, s5.end().await);
+    say!("Soul 4, sent to {:?}: {got:?}", to.0);
+    say!("Soul 5, sent to {:?}: {other:?}", to.1);
+
+    let (four, five) = (body_of(&w, s4.soul), body_of(&w, s5.soul));
+    let mut ids = vec![four, five];
+    for soul in &w.souls[..6] {
+        let body = body_of(&w, *soul);
+        if !ids.contains(&body) {
+            ids.push(body);
+        }
+    }
+    let at = at_rest(&w, &socket, &ids);
+    say!(
+        "at rest, by the checked reader (Soul 4, Soul 5, then Souls 1, 2, 3 and 6): {:?}",
+        ids.iter()
+            .zip(&at)
+            .map(|(i, p)| (show(*i), *p))
+            .collect::<Vec<_>>()
+    );
+    let parts = all_parts(&w);
+    let began = (parts.iter().rposition(|p| {
+        p.effects.iter().any(|e| {
+            e.events.iter().flatten().any(|ev| {
+                ev.name.as_str() == answers::MOVE_STARTED
+                    && ev.fields.get(&1) == Some(&four.to_value())
+            })
+        })
+    }))
+    .expect("Soul 4's walk started");
+    ends_since(&w, began, "the two walks to frame B");
+    let (stop, beside) = (at[0], at[1]);
+    for (who, p, point) in [("Soul 4", stop, to.0), ("Soul 5", beside, to.1)] {
+        say!(
+            "{who} stands at {p:?}: {} mm from its point, {} mm from frame B's middle {m_b:?}; the two stand {} mm apart",
+            apart_mm(p, point),
+            apart_mm(p, m_b),
+            apart_mm(stop, beside)
+        );
+    }
+    if got.reason != "walk.stopped-short" {
+        say!(
+            "VERDICT: not reached in 1 start: Soul 4's walk: {} {}",
+            got.kind,
+            got.reason
+        );
+        return;
+    }
+    say!(
+        "VERDICT: reached: Soul 4's walk was refused {}; it stopped {} mm from where it did in both pair starts",
+        got.reason,
+        apart_mm(stop, v3(64_935_878, 0, -21_814_996))
+    );
+    {
+        let (copy, rules) = served_copy(&w);
+        let mut whole = committed_town(&copy, rules, b.g);
+        for (what, p) in [
+            ("Soul 4's point", to.0),
+            ("Soul 5's point", to.1),
+            ("where Soul 4 stopped", stop),
+            ("where Soul 5 stopped", beside),
+        ] {
+            say!(
+                "GROUND {what} {p:?}: built whole (NOT the engine, and not the running ground), it holds a body there: {}; boxes within 1.5 m in the world's tree: {:?}",
+                holds(&mut whole, b.g, p),
+                solids_within(copy.tree(), b.g, p, 1_500_000)
+            );
+        }
+    }
+    let way = way(&w, four, began);
+    say!(
+        "Soul 4's way there, {} rows (mm): {:?}",
+        way.len(),
+        way.iter()
+            .map(|p| [p.x / 1000, p.z / 1000])
+            .collect::<Vec<_>>()
+    );
+    // 1 m back along its logged rows.
+    let (mut back, mut left) = (stop, 1e6f64);
+    for p in way.iter().rev() {
+        let (dx, dz) = ((p.x - back.x) as f64, (p.z - back.z) as f64);
+        let l = dx.hypot(dz);
+        if l >= left {
+            back = v3(
+                back.x + (dx / l * left) as i64,
+                0,
+                back.z + (dz / l * left) as i64,
+            );
+            left = 0.0;
+            break;
+        }
+        (back, left) = (*p, left - l);
+    }
+    say!("1 m back along its way: {back:?}; {left} µm of the 1 m left over");
+    // Left of the straight line from its way's first row to where it stopped, beside the point it was sent to.
+    let (dx, dz) = (
+        (stop.x - way[0].x) as f64,
+        (stop.z - way[0].z) as f64,
+    );
+    let l = dx.hypot(dz);
+    let side = |m: f64| {
+        v3(
+            to.0.x + (dz / l * m) as i64,
+            0,
+            to.0.z - (dx / l * m) as i64,
+        )
+    };
+    // North is -z, as in #5623. A compass walk is from where Soul 4 then is.
+    let walks = [
+        ("next: walk there again", Some(to.0), [0, 0]),
+        ("next: 0.5 m left of its point", Some(side(5e5)), [0, 0]),
+        ("next: 0.5 m right of its point", Some(side(-5e5)), [0, 0]),
+        ("1 m SW", None, [-707_000, 707_000]),
+        ("1 m SE", None, [707_000, 707_000]),
+        ("1 m NW", None, [-707_000, -707_000]),
+        ("1 m NE", None, [707_000, -707_000]),
+        ("1 m back along its way there", Some(back), [0, 0]),
+    ];
+    let (mut now, mut counted) = (at, Vec::new());
+    let since_stop = parts.len();
+    for (what, point, [x, z]) in walks {
+        let from = now[0];
+        let point = point.unwrap_or(v3(from.x + x, 0, from.z + z));
+        let mark = all_parts(&w).len();
+        say!(
+            "WALK {what}: from {from:?} to {point:?}, {} mm",
+            apart_mm(from, point)
+        );
+        s4.send("eden:walk", b.g, to_point(point)).await;
+        let got = ended_in(s4, 90).await;
+        say!("  its answer (none: no end in 90 s): {got:?}");
+        let got = got.map_or("no answer".to_owned(), |g| format!("{} {}", g.kind, g.reason));
+        let then = at_rest(&w, &socket, &ids);
+        ends_since(&w, mark, what);
+        let effects: Vec<_> = (all_parts(&w).into_iter().skip(mark))
+            .flat_map(|p| p.effects)
+            .collect();
+        let told = world_said(effects.iter(), &ids);
+        if let Err(e) = &told {
+            say!("  THE WORLD's entries can't be read, so this walk doesn't count: {e}");
+        }
+        let unread = told.is_err();
+        let told = told.unwrap_or_default();
+        for s in &told {
+            say!("  THE WORLD said (a move: {}): {}", s.moves, s.text);
+        }
+        let shifted: Vec<String> = (1..ids.len())
+            .filter(|k| now[*k] != then[*k])
+            .map(|k| format!("{} from {:?} to {:?}", show(ids[k]), now[k], then[k]))
+            .collect();
+        let (away, stepped) = (apart_mm(then[0], stop), apart_mm(then[0], from));
+        let moved = unread || told.iter().any(|s| s.moves);
+        let counts = away >= 900 && stepped > 0 && !moved && shifted.is_empty();
+        say!(
+            "VERDICT {what}: {got}; at rest at {:?}, {} mm from its target, {away} mm from where it stopped, {stepped} mm from where this walk began; a move by the world: {moved}; anyone else who isn't where they were: {shifted:?}; COUNTS: {counts}",
+            then[0],
+            apart_mm(then[0], point)
+        );
+        if counts {
+            counted.push(what);
+        }
+        now = then;
+    }
+    let effects: Vec<_> = (all_parts(&w).into_iter().skip(since_stop))
+        .flat_map(|p| p.effects)
+        .collect();
+    let told = world_said(effects.iter(), &ids).map(|told| {
+        let moves = told.into_iter().filter(|s| s.moves);
+        moves.map(|s| s.text).collect::<Vec<_>>()
+    });
+    say!(
+        "VERDICT: the walks that left Soul 4 at least 0.9 m from where it stopped: {counted:?} (none: STOP, and it goes to the coordinator); moves by the world of anyone since it stopped: {told:?}"
+    );
+    say!("after all of them, at rest: {now:?}");
 }
 
 impl Crew {
