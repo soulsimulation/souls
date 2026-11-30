@@ -1890,7 +1890,7 @@ impl Engine {
                     let seated = std::cell::OnceCell::new();
                     let around = crate::assembly::Around {
                         body: &|b| {
-                            let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
+                            let lies = bodies.input(b).is_none();
                             Some((lies, bodies.build(b)?))
                         },
                         clear: &|t, a, b| {
