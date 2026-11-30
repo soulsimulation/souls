@@ -709,3 +709,85 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
     assert_eq!(no.name, "solid-into-slot", "{}", no.detail);
     put(carried, &mut minter).expect("into a slot with no point, it is carried");
 }
+
+/// #5583's audit, point 2 (a guard): a Soul's form puts a creator's cup, lower than a step, into a slot with a point, as
+/// it does on main. The same cup with a box of its bounds is refused `solid-into-slot`: what giving every low kind its
+/// box would change.
+#[test]
+fn a_form_puts_a_creators_low_cup_into_a_slot_with_a_point_while_it_has_no_box() {
+    use crate::forms::amounts::{Cx, View};
+    use skills::form_runner::{Effect as Bound, Of};
+    let mut w = W::new();
+    let (_, cup) = w
+        .define(
+            1,
+            r#"{"format":"souls-entry/1","kind":"gene:cup","owner":"thing","geometry":{"bounds_mm":[90,90,84]},"text":{"name":"cup"}}"#,
+        )
+        .expect("a cup, 90 mm tall");
+    let (_, table) = w
+        .define(
+            2,
+            r#"{"format":"souls-entry/1","kind":"gene:table","owner":"thing","geometry":{"bounds_mm":[1200,750,800]},
+  "slots":{"top":{"kinds":["gene:cup"],"at_mm":[0,750,0]}},"text":{"name":"table"}}"#,
+        )
+        .expect("a table");
+    let point = Value::Array(vec![Value::Array(
+        [1u64, 0, 750, 0].map(Value::Uint).to_vec(),
+    )]);
+    let boxed = Value::Array(vec![Value::Array(
+        [0u64, 0, 45, 42, 0, 0, 90].map(Value::Uint).to_vec(),
+    )]);
+    let room = w.room;
+    let names = w
+        .edit(vec![
+            place(
+                1,
+                &full(&table),
+                Ref::Node(room),
+                BTreeMap::from([(13, point)]),
+            ),
+            place(2, &full(&cup), Ref::Node(room), BTreeMap::new()),
+            place(
+                3,
+                &full(&cup),
+                Ref::Node(room),
+                BTreeMap::from([(12, boxed)]),
+            ),
+        ])
+        .expect("placed");
+    let limits = crate::forms::amounts::Limits::default();
+    let mut minter = Minter::new(Scope([0x3b; 16]));
+    let mut put = |thing: Id| {
+        let cx = Cx {
+            view: View {
+                tree: w.live.tree(),
+                out: &[],
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&w.header),
+            body: room,
+            soul: room,
+            hands: &[],
+            controller: &crate::controller::Controller::new(),
+            node: names[&1],
+            reserved: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+        };
+        cx.entries(
+            &mut minter,
+            &Bound::Put {
+                what: Of::Node(thing),
+                slot: 1,
+                on: None,
+            },
+        )
+    };
+    put(names[&2]).expect("the cup goes into the slot");
+    assert_eq!(
+        put(names[&3]).expect_err("refused").name,
+        "solid-into-slot",
+        "the same cup with a box"
+    );
+}
