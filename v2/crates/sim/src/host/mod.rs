@@ -116,6 +116,11 @@ pub trait Geometry {
     }
 }
 
+/// NEVER MERGE (#5642): whether this throwaway build makes its deliberate mistake `name`.
+pub fn mistake(name: &str) -> bool {
+    std::env::var("WORLDD_TRIAL_MISTAKE").is_ok_and(|v| v == name)
+}
+
 /// The world's side of a crossing: the track a body is carried along across `link` at `speed`, or `None` while it
 /// stands (a shut door being opened for it, written by the world with the body as the acting Soul).
 pub trait Links {
