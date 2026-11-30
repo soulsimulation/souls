@@ -60,7 +60,7 @@ fn world(boxes: &[[i64; 4]], floor: Option<[i64; 4]>, pond: Option<[i64; 4]>) ->
     }));
     let park = ring(&[-32_000, -32_000, 31_999, 31_999]);
     let mut places = vec![format!(
-        r#"{{"id": "park", "kind": "park", "name": "park", "polygon": {park}}}"#
+        r#"{{"id": "park", "of": "area", "kind": "park", "name": "park", "polygon": {park}}}"#
     )];
     places.extend(pond.map(|p| {
         format!(
