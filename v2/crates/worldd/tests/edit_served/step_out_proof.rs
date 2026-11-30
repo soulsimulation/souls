@@ -312,6 +312,8 @@ struct Make<'a> {
     half: i64,
     /// Where each side carrier stands to take it, from the part's middle, µm.
     sides: &'a [(i64, i64)],
+    /// Where the part is set down to be taken again.
+    yard: (i64, i64),
     /// More entries (file name, text), and what a creator places before the crew is made: the holder, if one is made.
     entries: &'a [(&'a str, &'a str)],
     build: &'a Build<'a>,
@@ -326,6 +328,7 @@ impl Default for Make<'_> {
             load: None,
             half: 935_000,
             sides: &[],
+            yard: YARD,
             entries: &[],
             build: &|_, _, _| None,
             serve: &[],
@@ -383,7 +386,7 @@ impl Crew {
         };
         // The part stands in the yard 6 m south of where the crew sets it down, so the ground cut round it there is
         // nowhere near what follows (#5583).
-        let first = (YARD.0, YARD.1 - 6 * M);
+        let first = (m.yard.0, m.yard.1 - 6 * M);
         let (part, posts) = if let Some((kind, posts)) = m.load {
             let op = put_on(&w, &rules, 1, kind, first, 0);
             (place(vec![op])[&1], posts)
@@ -409,6 +412,11 @@ impl Crew {
             &[(0, on(mid, EAST, reach)), (1, on(mid, EAST, -reach))],
             "to the part's edges",
         );
+        // A Soul has no body until its first intent (C3): each of the others walks once, well north of the crew's way.
+        for k in 2..hands.len() {
+            let to = v3((50 + 2 * k as i64) * M, 0, -17 * M);
+            go(&mut hands, g, &[(k, to)], "its first walk");
+        }
         let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
         let take = BTreeMap::from([(1, part.to_value())]);
         let crew = crew_of(&w, &mut hands[..2], &bodies);
@@ -433,9 +441,9 @@ impl Crew {
         let half = c.span / 2;
         for to in [
             v3(at[0].x, 0, out),
-            v3(YARD.0 + 4 * M, 0, out),
-            v3(YARD.0 + 4 * M, 0, YARD.1),
-            v3(YARD.0 + half, 0, YARD.1),
+            v3(m.yard.0 + 4 * M, 0, out),
+            v3(m.yard.0 + 4 * M, 0, m.yard.1),
+            v3(m.yard.0 + half, 0, m.yard.1),
         ] {
             let end = c.led(to, EAST);
             assert_eq!(end.kind, 1, "SETUP: to the yard: {end:?}");
@@ -1218,6 +1226,8 @@ fn step_proof_cost_of_the_most_points() {
     let (mut c, _) = Crew::make(&Make {
         tag: "p12cost",
         half: 935_000,
+        // East of the point, so the crew never carries past the rail west of it.
+        yard: (GOAL.0 + 4 * M, GOAL.1),
         entries: &[
             ("yard_trestle.json", TRESTLE),
             ("yard_rail.json", RAIL),
