@@ -147,7 +147,7 @@ fn live(w: &Seeded, bodies: &[Id]) -> BTreeMap<Id, (Vec3, bool)> {
 /// Where each of `bodies` stands, at rest, as the running world itself holds it ([`live`]): two reads 0.6 s apart are
 /// the same, to the micrometre, no body moves in either, and each body's last row in the log ([`last_row`]) says the
 /// same. Never a moving body's row. Every source is printed, with the world time it was read, where one differs.
-fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
+pub(super) fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
     let t0 = Instant::now();
     let mut last: Option<Vec<Vec3>> = None;
     loop {
@@ -449,16 +449,16 @@ fn carried_to(c: &mut StandCrew, span: i64, goes: &Goes) -> ([Vec3; 2], [Vec3; 2
 }
 
 /// What the world said of a body in an entry of its own (`worldd::unstick`), and whether it moved it.
-struct Said {
+pub(super) struct Said {
     sequence: u64,
     name: String,
     body: Id,
-    moves: bool,
+    pub(super) moves: bool,
     fields: BTreeMap<u64, Value>,
 }
 
 impl Said {
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         let (name, body, at) = (&self.name, show(self.body), self.sequence);
         format!("{name} of {body}, entry {at}: {:?}", self.fields)
     }
@@ -535,7 +535,7 @@ const TORN: &str = "a torn end";
 
 /// [`every_entry`] of the running world's log. A torn end alone, which the world may be in the middle of writing, is
 /// read again, for 2 s; anything else is no result.
-fn entries_now(w: &Seeded) -> Vec<replica::effects::Effect> {
+pub(super) fn entries_now(w: &Seeded) -> Vec<replica::effects::Effect> {
     let t0 = Instant::now();
     loop {
         match every_entry(&std::fs::read(w.dir.join("log")).unwrap()) {
@@ -549,7 +549,7 @@ fn entries_now(w: &Seeded) -> Vec<replica::effects::Effect> {
 }
 
 /// [`world_said`] of every Soul's body in `entries`.
-fn said_of_all(w: &Seeded, entries: &[replica::effects::Effect]) -> Vec<Said> {
+pub(super) fn said_of_all(w: &Seeded, entries: &[replica::effects::Effect]) -> Vec<Said> {
     world_said(entries.iter(), &every_body(w)).unwrap_or_else(|e| panic!("NO RESULT: {e}"))
 }
 
