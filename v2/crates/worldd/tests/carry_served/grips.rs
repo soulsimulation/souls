@@ -10,7 +10,7 @@ use super::*;
 use sim::activity::carry::grips::{self, Holds};
 
 /// The timber rail's and the bundle's middles: on N2's square, lying along z.
-fn rail_at() -> Vec3 {
+pub(super) fn rail_at() -> Vec3 {
     Vec3::new(0, 0, -10 * M)
 }
 fn bundle_at() -> Vec3 {

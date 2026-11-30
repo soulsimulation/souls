@@ -4,7 +4,7 @@
 //! has. Both starts must decide the same. Held, its lift ended, the load is kept, its holds as they were; on its way up,
 //! down or in, it is set down by name, though its node is where its carriers have the frame.
 
-use super::grips::{crew_at, field, grips_world, places_north, said, serve_with};
+use super::grips::{crew_at, field, grips_world, places_north, rail_at, said, serve_with};
 use super::hoist::wait_word;
 use super::*;
 use sim::activity::carry::grips::{self, Holds};
@@ -65,12 +65,13 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// Plays one carry of `load` by a crew of two standing at `places`, lifted by `lift` and ended by `end` (its first
+/// Plays one carry of `load` by a crew standing at `places`, born in a row from (`born` m, -18 m), lifted by `lift` and ended by `end` (its first
 /// word `began`, its last `ended`), then cuts and starts its log as the module says.
 #[allow(clippy::too_many_arguments)]
 async fn cuts(
     tag: &str,
     load: &str,
+    born: i64,
     places: Vec<Vec3>,
     lift: &str,
     end: (&str, BTreeMap<u64, Value>),
@@ -79,7 +80,7 @@ async fn cuts(
 ) {
     let d = scratch(tag);
     let facts = grips_world(&d);
-    let (dir, ids, first) = seed_and_serve(&d, &facts, (44, -18), &d.join("s0"), 2);
+    let (dir, ids, first) = seed_and_serve(&d, &facts, (born, -18), &d.join("s0"), places.len() as u64);
     first.line("listening ", 180);
     drop(first);
     let saved = d.join("saved");
@@ -107,11 +108,12 @@ async fn cuts(
         souls.push(Soul::connect(&url, *s, lineage, t).await);
     }
     for (j, s) in souls.iter_mut().enumerate() {
-        let at = Vec3::new((40 + 2 * j as i64) * M, 0, -18 * M);
+        let at = Vec3::new((born + 2 * j as i64) * M, 0, -18 * M);
         s.act("eden:walk", ground, point(at)).await.expect("born");
     }
     let bodies: Vec<Id> = ids.iter().map(|s| body_of(&dir, *s)).collect();
-    let carry = crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &places).await;
+    let crew: Vec<usize> = (0..places.len()).collect();
+    let carry = crew_at(&mut souls, &dir, ground, &bodies, &crew, &places).await;
     souls[0]
         .act(lift, carry, BTreeMap::from([(1, load.to_value())]))
         .await
@@ -248,6 +250,7 @@ async fn kept_a_standing_frame_is_kept_only_while_held_from_its_log_or_a_checkpo
     cuts(
         "ckf",
         "loose-upright",
+        40,
         places,
         "part:take",
         end,
@@ -265,6 +268,7 @@ async fn kept_a_beam_is_kept_only_while_held_from_its_log_or_a_checkpoint() {
     cuts(
         "ckb",
         "yard-beam-4",
+        40,
         beam_places(),
         "carry:lift",
         end,
@@ -284,8 +288,32 @@ async fn kept_a_beam_on_its_way_in_is_not_kept_from_its_log_or_a_checkpoint() {
     cuts(
         "cki",
         "yard-beam-4",
+        40,
         beam_places(),
         "part:take",
+        end,
+        words.0,
+        words.1,
+    )
+    .await;
+}
+
+/// Not a rack's: the shade's timber rail, lifted by four, two of them at its sides, and set down. A crew's side
+/// carriers are judged by their own holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn kept_a_shades_rail_held_by_four_is_kept_only_while_held_from_its_log_or_a_checkpoint() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
+    let rail = std::fs::read_to_string(root.join("timber_rail.json")).unwrap();
+    let l = Load::of(&json::parse(&rail).unwrap()).unwrap();
+    let places = places_north(rail_at(), &l, 4);
+    let end = ("carry:set-down", BTreeMap::new());
+    let words = ("souls:set-down", "souls:released");
+    cuts(
+        "ckr",
+        "timber-rail",
+        -6,
+        places,
+        "carry:lift",
         end,
         words.0,
         words.1,
