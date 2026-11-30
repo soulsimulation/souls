@@ -1166,35 +1166,6 @@ fn live_state(tag: &str, kind: Kind) {
         acts_on(&w.dir, d.mark, &d.c.bodies[..3]),
         d.c.run.heard(&d.c.bodies.clone())
     );
-    if kind != Kind::Clear {
-        return;
-    }
-    // KNOWN ANSWERS: the "out" check must say no of a Soul in the post's box, whose walk there may be answered done, and
-    // of one that the world has moved (given here the world's own event, at a restart, in the restart tests).
-    let mid = where_is(&w, part).2;
-    let post = v3(whole(mid.x + 572_000), 0, whole(mid.z));
-    let (dir, socket, g) = (&w.dir, socket_of(w), w.ground);
-    let mark = all_parts(dir).len();
-    d.c.hands[2].walk_to(g, v3(post.x, 0, post.z + M));
-    let got = socket_end(&mut d.c.hands[2].s);
-    let went = exactly((dir, &socket, g), &mut d.c.hands[2], d.c.bodies[2], post);
-    let at = p.rest(d.c.bodies[2]);
-    say!(
-        "{what}: KNOWN: into the post: {got:?}, {went:?}: at {at:?}; {}",
-        p.says(at)
-    );
-    let out = p.is_out(&mut d.c.hands[2], d.c.bodies[2], mark);
-    say!("{what}: KNOWN, a Soul whose body is in the post's box: OUT: {out:?}");
-    let off = off_posts(w, part, FRAME_POSTS, at);
-    assert!(
-        off.is_some_and(|d| d < RADIUS),
-        "NO RESULT: it is not in the post: {off:?}"
-    );
-    assert!(
-        out.as_ref()
-            .is_err_and(|e| e.starts_with("its body is in a box")),
-        "THE OUT CHECK CAN'T FAIL: {out:?}"
-    );
 }
 
 /// The creator's crate in the part's square, as [`solids`].
@@ -1339,6 +1310,9 @@ fn restarted_states(tag: &str, kind: Kind) {
                 plan(now[k], there[k])
             );
             if k == 2 && !moved.is_empty() {
+                if kind != Kind::Clear {
+                    wrong.push(format!("{what}: THE WORLD MOVED the third Soul"));
+                }
                 let h = &mut Hand::new(&socket, &w2, w2.souls[2]);
                 h.sequence = sequences[2];
                 let out = Place { w: &w2, part }.is_out(h, bodies[2], parts);
@@ -1401,6 +1375,63 @@ fn onto_0_setup_only() {
     for t in threads {
         let _ = t.join();
     }
+}
+
+/// KNOWN ANSWERS, and no result: in a world of its own, with the third Soul clear of the part, the "out" check says yes
+/// on open ground and no in the post's box, and a real walk says the mover holds a crate's middle before the crate is
+/// placed and not after. The check's third reason, a move by the world, is shown only in a restart that moves the Soul.
+#[test]
+fn onto_0_known_answers() {
+    let what = "KNOWN ANSWERS";
+    let mut d = down("o23k", Kind::Clear, what);
+    let w = &d.c.w;
+    let part = d.c.part;
+    let p = Place { w, part };
+    let (dir, socket, g) = (&w.dir, socket_of(w), w.ground);
+    let (third, reader) = (d.c.bodies[2], d.c.bodies[3]);
+    let from = p.rest(third);
+    let (_, x, z) = WAYS[0];
+    let to = v3(whole(from.x + x), 0, whole(from.z + z));
+    let (out, got) = p.walk(&mut d.c.hands[2], third, to, what);
+    say!("{what}: on open ground: {got:?}; OUT: {out:?}");
+    assert_eq!(out, Ok(()), "THE OUT CHECK CAN'T PASS");
+    let mid = where_is(w, part).2;
+    let post = v3(whole(mid.x + 572_000), 0, whole(mid.z));
+    let mark = all_parts(dir).len();
+    d.c.hands[2].walk_to(g, v3(post.x, 0, post.z + M));
+    let got = socket_end(&mut d.c.hands[2].s);
+    let went = exactly((dir, &socket, g), &mut d.c.hands[2], third, post);
+    let at = p.rest(third);
+    say!(
+        "{what}: into the post: {got:?}, {went:?}: at {at:?}; {}",
+        p.says(at)
+    );
+    let off = off_posts(w, part, FRAME_POSTS, at);
+    assert!(
+        off.is_some_and(|d| d < RADIUS),
+        "NO RESULT: it is not in the post: {off:?}"
+    );
+    let out = p.is_out(&mut d.c.hands[2], third, mark);
+    say!("{what}: a Soul whose body is in the post's box: OUT: {out:?}");
+    assert!(
+        out.as_ref()
+            .is_err_and(|e| e.starts_with("its body is in a box")),
+        "THE OUT CHECK CAN'T FAIL: {out:?}"
+    );
+    let middle = v3(CRATE.0, 0, CRATE.1);
+    let read = (middle, middle, v3(middle.x, 0, middle.z + 2 * M));
+    let held = stands_on((dir, &socket, g), &mut d.c.hands[3], reader, read);
+    assert_eq!(held, Ok(true), "the crate's middle, with no crate");
+    d.c.hands[3].walk_to(g, read.2);
+    let back = socket_end(&mut d.c.hands[3].s);
+    assert_eq!(back.kind, 1, "SETUP: the reader goes back: {back:?}");
+    d.c.rest();
+    let got = d.c.edits.send(w, &[crate_op(w)]);
+    assert_eq!(got.kind, 1, "SETUP: the crate: {got:?}");
+    std::thread::sleep(Duration::from_secs(3));
+    let held = stands_on((dir, &socket, g), &mut d.c.hands[3], reader, read);
+    say!("{what}: the crate's middle, with the crate there: {held:?}");
+    assert_eq!(held, Ok(false), "THE MOVER'S READING CAN'T FAIL");
 }
 
 macro_rules! states {
