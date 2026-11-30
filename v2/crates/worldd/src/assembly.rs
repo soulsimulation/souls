@@ -3826,14 +3826,14 @@ mod tests {
 
     /// #5580: from each of the two tests' repeats above, the front is named at its place, and once its walk ends there,
     /// or 50 mm off it any way, the crew is admitted, or the back is named at its own and its walk, ending as near, is
-    /// enough. Moved exactly, the front leaves the 6.1 m frame's and the beam's side 0.7 m from its hold, in reach, and
-    /// the generator's 0.725 m.
+    /// enough. Moved exactly, the front leaves the 6.1 m frame's side exactly 0.7 m from its hold, and the take is
+    /// admitted; at the two lifts, whose line it has turned, the back is named next.
     #[test]
     fn a_crew_off_to_one_side_is_admitted_once_its_ends_have_walked() {
         for (file, take, aside, sides, one) in [
             ("rack_upright_6m.json", true, 500_000, 1, true),
             ("generator.json", false, 450_000, 2, false),
-            ("rack_beam.json", false, 450_000, 1, true),
+            ("rack_beam.json", false, 450_000, 1, false),
         ] {
             let lies = Lies::construction(file);
             let ask = |ends, sides: &[[i64; 2]]| match take {
