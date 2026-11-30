@@ -477,7 +477,7 @@ impl Six {
         for c in 0..3 {
             let (frame, (held, pose)) = (self.frames[c], poses[c]);
             let node = t.handle(frame).and_then(|h| t.node(h));
-            let place = node.and_then(|n| n.place());
+            let place = node.as_ref().and_then(|n| n.place());
             let mine = holds.iter().filter(|h| h.load == frame);
             let by: Vec<(Id, Vec<Id>)> = mine.map(|h| (h.crew, h.by())).collect();
             let holders: Vec<usize> = (by.iter().flat_map(|x| x.1.iter()))
@@ -497,7 +497,7 @@ impl Six {
                     Some((k, x.grip.clone(), plan(m, at[k]), m.y - at[k].y))
                 })
                 .collect();
-            let parent = node.and_then(|n| n.parent());
+            let parent = node.as_ref().and_then(|n| n.parent());
             let support = place.map(|p| p.support);
             say!(
                 "{what}: {}: in its crew's hands {held}; holders by the tree's links and grips {holders:?} ({by:?}); its crews {kept:?}; joints {}; parent {:?} (the ground {}, its crew {:?}), slot {:?}, support {support:?}; foot {:?} turn {:?}, middle {:?}, outline {:?}, lowest {} µm, level {}; each hold its crew's grips name (Soul, grip, µm on the plan from its body, µm above its feet) {reach:?}",
