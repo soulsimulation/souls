@@ -3884,9 +3884,12 @@ fn onto_0_kept_logs() {
         let t = Path::new(run).join("t");
         let all = std::fs::read_dir(&t).unwrap_or_else(|e| panic!("NO RESULT: {t:?}: {e}"));
         for w in all {
-            let w = w.expect("NO RESULT: an entry").path().join("w");
-            if w.join("log").is_file() {
-                worlds.push(w);
+            // The world itself, then its restart copies, when it has them.
+            let home = w.expect("NO RESULT: an entry").path();
+            for w in ["w", "log/w", "checkpoint/w"].map(|w| home.join(w)) {
+                if w.join("log").is_file() {
+                    worlds.push(w);
+                }
             }
         }
     }
@@ -3898,8 +3901,16 @@ fn onto_0_kept_logs() {
     );
     let mut wrong = Vec::new();
     for w in &worlds {
-        let name = w.parent().and_then(Path::file_name).expect("its folder");
-        let name = name.to_string_lossy().into_owned();
+        let home = w.parent().expect("its folder");
+        let mut name = home
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned();
+        if ["log", "checkpoint"].contains(&name.as_str()) {
+            let of = home.parent().and_then(Path::file_name).expect("its folder");
+            name = format!("{} (restarted from its {name})", of.to_string_lossy());
+        }
         let parts = all_parts(w);
         let mut rows: BTreeMap<Id, Vec<(usize, Vec3)>> = BTreeMap::new();
         for (n, p) in parts.iter().enumerate() {
@@ -3930,6 +3941,13 @@ fn onto_0_kept_logs() {
                 say!("KEPT {name}: REPORT: {e}");
                 wrong.push(format!("{name}: {e}"));
             }
+        }
+        match walk_outs(effects_of(&parts, 0)) {
+            Ok(outs) => {
+                say!("KEPT {name}: walk-outs recorded {outs:?}");
+                wrong.extend(walk_out_stops(&outs, &[]));
+            }
+            Err(e) => wrong.push(format!("{name}: {e}")),
         }
         let bodies: Vec<Id> = rows.keys().copied().collect();
         let words = asked_in(effects_of(&parts, 0), &bodies);
