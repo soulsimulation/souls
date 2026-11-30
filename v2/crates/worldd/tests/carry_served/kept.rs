@@ -80,7 +80,8 @@ async fn cuts(
 ) {
     let d = scratch(tag);
     let facts = grips_world(&d);
-    let (dir, ids, first) = seed_and_serve(&d, &facts, (born, -18), &d.join("s0"), places.len() as u64);
+    let (dir, ids, first) =
+        seed_and_serve(&d, &facts, (born, -18), &d.join("s0"), places.len() as u64);
     first.line("listening ", 180);
     drop(first);
     let saved = d.join("saved");
