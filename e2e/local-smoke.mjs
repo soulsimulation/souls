@@ -281,8 +281,15 @@ export async function run(a) {
       const seen = await Promise.race([ran, sleep(a.timeoutSeconds * 1000).then(() => null)]);
       entryRan(null);
       check(s, 'expect', seen && !seen.root && seen.readyState === 'loading', seen ? `the entry ran with #root ${seen.root ? 'there' : 'not parsed yet'} (${seen.readyState})` : 'the entry never ran while main.css was held');
-      await p.waitForFunction(() => document.readyState !== 'loading');
-      check(s, 'expect', errors.length === 0, errors[0] ?? 'no page error');
+      await p.waitForFunction(() => document.readyState !== 'loading', null, { timeout: a.timeoutSeconds * 1000 });
+      if (errors.length) {                                                // what the visitor is left with
+        await sleep(3000);
+        const left = await p.evaluate(() => `${document.querySelector('#root')?.childElementCount ?? 'no'} element(s) in #root, loading screen ${document.getElementById('boot-arrival') ? 'still up' : 'gone'}`);
+        const file = join(shots, '0-first-load-failed.png');
+        if (await p.screenshot({ path: file, timeout: 60_000 }).then(() => true, () => false)) summary.screenshots.push(rel(file));
+        check(s, 'expect', false, `${errors[0]} (3 s later: ${left})`);
+      }
+      check(s, 'expect', true, 'no page error');
       await p.getByRole('button', { name: 'New Soul' }).first().waitFor({ state: 'visible', timeout: a.timeoutSeconds * 1000 });
       await p.waitForFunction(() => !document.querySelector('.viewer-arrival') && !!document.querySelector('canvas'), null, { timeout: a.timeoutSeconds * 1000 });
       check(s, 'expect', errors.length === 0, errors[0] ?? 'New Soul shows, the loading screen is gone, no page error');

@@ -26,10 +26,11 @@ node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed cl
 - **Isolated.** It runs the world launcher (`tools/world-launcher/launcher.mjs`) on the port and its one world on the
   next two ports, with fake minds, dev sign-in and a data dir under the run directory. It creates a `hello-hamlet`
   world as `dev:smoke` and one Soul, Ada. It refuses ports reserved in `e2e/config.mjs`, and ports in use.
-- **Checks**, step by step: the launcher answers healthy; the world list shows the world's card; clicking it opens
+- **Checks**, step by step: the launcher answers healthy; a page whose code runs before `#root` is parsed (`main.css`
+  held back) still mounts once and shows New Soul, with no page error; the world list shows the world's card; clicking it opens
   the world, whose canvas has a live WebGL context and draws Ada's figure (a skinned person rig) with no "could not be
-  prepared" notice; Explore → "Ada" → Enter follows her into the frame. Each step fails on any console error, page
-  error, failed request or HTTP error. Requests the page cancels itself (`net::ERR_ABORTED`, an AbortController
+  prepared" notice; Explore → "Ada" → Enter follows her into the frame. The first of these page checks fails on any page
+  error; each later one on any console error, page error, failed request or HTTP error. Requests the page cancels itself (`net::ERR_ABORTED`, an AbortController
   superseding a fetch) are listed as `cancelledRequests` and don't fail it.
 - **Output** in `.local/e2e/<UTC timestamp>/` (`--out` to choose): `summary.json` (status, commit, port, PIDs, timings,
   every assertion, every error and failed request, teardown), `shots/1-world-list.png`, `2-world.png`,
