@@ -239,8 +239,8 @@ fn a_body_on_an_inner_line_is_found_there() {
                 ([line * 1000, mid * 1000], X)
             };
             out.extend(faults(&format!("{name}, {what}"), &im, &[at]));
-            // The other side of the same line: ground past it and none before it, which the map has always found.
         }
+        // The other side of the same line: ground past it and none before it, which the map has always found.
         let (s, im) = flush(
             |s| world(&[[line - s - 6_000, 2_000, line - s, 8_000]], None, None),
             on,
@@ -282,6 +282,84 @@ fn a_body_at_an_inner_corner_is_found_there() {
     }
     let out = faults("inner corner", &im, &[([LINE, LINE], XZ), ([LINE, LINE], X), ([LINE, LINE], Z)]);
     assert!(out.is_empty(), "{out:#?}");
+}
+
+/// Where several squares hold a point, the one it is found in is fixed: past the lines, then before in x, then in z,
+/// then in both. Cutting the squares again, in any order, numbers their pieces anew and changes none of it.
+#[test]
+fn the_square_a_point_is_found_in_is_fixed_whatever_order_squares_were_cut_in() {
+    // A block past the corner (16 m, 16 m) fills (1, 1) there: the other three squares hold the corner.
+    let make = |s: i64| {
+        let a = SQUARE + s;
+        world(&[[a, a, a + 6_000, a + 6_000]], None, None)
+    };
+    let at = [SQUARE, SQUARE];
+    let (s, im) = flush(make, at, (0, 0), (1, 1));
+    println!("the corner: {s} mm past both lines");
+    for sq in [(1, 0), (0, 1), (0, 0)] {
+        assert!(in_square(&im, sq, at), "{sq:?} holds the corner");
+    }
+    let (whole, _, g) = ground(&im);
+    let open = OpenGround::of(&im.tree, g, HUMAN_RADIUS).expect("the open ground");
+    let expect = [
+        (at, (0, 1)),
+        ([SQUARE, SQUARE + 2_000], (0, 1)),
+        ([SQUARE + 2_000, SQUARE], (1, 0)),
+        ([SQUARE, 5_000], (1, 0)),
+        ([5_000, SQUARE], (0, 1)),
+        ([0, 0], (0, 0)),
+        ([-SQUARE, -SQUARE], (-1, -1)),
+        ([2 * SQUARE, 0], (1, 0)),
+        ([0, 2 * SQUARE], (0, 1)),
+        ([2 * SQUARE, 2 * SQUARE], (1, 1)),
+    ];
+    let mut squares = open.squares();
+    let mut orders = vec![squares.clone()];
+    squares.reverse();
+    orders.push(squares.clone());
+    squares.sort_by_key(|&(i, j)| ((i * 7 + j * 3).rem_euclid(5), i, j));
+    orders.push(squares);
+    let mut maps = vec![whole.clone()];
+    for order in orders {
+        let mut m = whole.clone();
+        for sq in order {
+            let again = vec![(sq, open.cut_square(sq.0, sq.1).pieces)];
+            m.replace_squares(g, 1, again, &|_| None).expect("replaced");
+        }
+        maps.push(m);
+    }
+    for (k, m) in maps.iter().enumerate() {
+        for (p, sq) in expect {
+            let at = Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+            for found in [m.spot(g, at), m.spot_near(g, at, AT_EDGE)] {
+                let found = found.unwrap_or_else(|| panic!("map {k}: {p:?} is found"));
+                assert_eq!(m.patch_of(found.piece).square, Some(sq), "map {k}: {p:?}");
+                assert_eq!([found.at[0], found.at[2]], p, "map {k}");
+            }
+        }
+    }
+}
+
+/// Ground cut away on both sides of a line is found from neither.
+#[test]
+fn a_point_on_a_line_with_no_ground_on_either_side_is_refused() {
+    let (near, far) = (SQUARE - 3_000, SQUARE + 3_000);
+    let im = world(&[[near, near, far, far]], None, None);
+    let (map, surface, g) = ground(&im);
+    for p in [
+        [LINE, LINE],
+        [LINE, LINE - 2_000_000],
+        [LINE - 2_000_000, LINE],
+        // Past the ground's outer corner and edges.
+        [3 * LINE, 0],
+        [3 * LINE, 3 * LINE],
+        [2 * LINE + 1_000_000, LINE],
+    ] {
+        let at = Vec3::new(p[0], 0, p[1]);
+        assert!(!surface.holds(p), "{p:?}");
+        assert!(map.spot(g, at).is_none(), "{p:?}");
+        assert!(map.spot_near(g, at, AT_EDGE).is_none(), "{p:?}");
+    }
 }
 
 /// Walks `who`, standing at `from`, to `to`: where it ended, or how it was refused.
