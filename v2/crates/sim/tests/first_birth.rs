@@ -139,7 +139,11 @@ fn edens_squares_and_pieces_are_unchanged() {
         [-512_000_000, -512_000_000]
     );
     let (before, was) = cut(&scene);
-    println!("Eden: {n} squares, {} bytes of pieces; before {before}, {}", now.len(), was.len());
+    println!(
+        "Eden: {n} squares, {} bytes of pieces; before {before}, {}",
+        now.len(),
+        was.len()
+    );
     assert_eq!(n, before);
     assert!(now == was, "the same pieces, byte for byte");
 }
@@ -152,9 +156,19 @@ fn why_no_place_is_free_and_what_to_do_next() {
     let (here, off) = (Vec3::ZERO, Vec3::new(300_000_000, 0, 0));
     let v = t.view();
     for (from, to, says, next) in [
-        (off, here, "no ground to walk on is under", "next: act life:leave"),
+        (
+            off,
+            here,
+            "no ground to walk on is under",
+            "next: act life:leave",
+        ),
         (here, off, "no way on foot leads there", "next: walk to"),
-        (here, here, "is held by another body", "next: walk there again"),
+        (
+            here,
+            here,
+            "is held by another body",
+            "next: walk there again",
+        ),
     ] {
         let why = v.why_none_free((g, from), (g, to));
         assert!(why.contains(says) && why.contains(next), "{why}");
