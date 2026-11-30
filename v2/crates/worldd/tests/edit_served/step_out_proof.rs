@@ -1046,6 +1046,34 @@ fn main_refuses(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) {
     }
 }
 
+/// Whether `got` is a put refused `edit.would-bury` that names no next (a fault, whatever follows): then the answer,
+/// where everyone is, and what one more put and one set-down are answered are said. Neither is a way out that the
+/// refusal names.
+fn no_next(c: &mut Crew, goes: &Goes, got: &Got) -> bool {
+    if got.kind == 1 || got.reason != "edit.would-bury" || got.detail.contains("next:") {
+        return false;
+    }
+    let product = if on_main() { "main's" } else { "the branch's" };
+    let held = where_is(&c.w, c.part).0 == Some(c.crew);
+    say!(
+        "NO NEXT on {product} product: {got:?}; its crew holds the part: {held}; bodies {:?} at {:?}",
+        c.bodies,
+        c.rest()
+    );
+    let crew = c.crew;
+    let again = c.hands[0].act("part:put", crew, goes.params());
+    say!(
+        "NO NEXT, the same put once more: {again:?}; everyone at {:?}",
+        c.rest()
+    );
+    let down = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
+    say!(
+        "NO NEXT, a set-down once: {down:?}; everyone at {:?}",
+        c.rest()
+    );
+    true
+}
+
 /// On the branch the put goes in: each carrier clear of the cut, in reach of its hold, at most [`CAP`] from its place,
 /// two radii from the others; whoever needed the step moved. Gives how far each walked.
 fn steps_in(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) -> Vec<i64> {
@@ -1055,6 +1083,7 @@ fn steps_in(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) -> Vec<i64>
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
     say!("the put: {got:?}");
+    no_next(c, goes, &got);
     assert_eq!(got.kind, 1, "put: {got:?}");
     let after = c.rest();
     assert_eq!(where_is(&c.w, c.part).0, Some(goes.node), "in its place");
@@ -1093,28 +1122,35 @@ fn steps_in(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) -> Vec<i64>
                 ("its place", places[k]),
                 ("its feet, as no point out from its place would do", at[k]),
             ];
-            let used = bases.iter().find_map(|(name, base)| {
-                let far = plan(*base, middle).max(1);
-                let n = (1..=CAP / 10_000).find(|n| {
-                    let out =
-                        |v: i64| (i128::from(v) * i128::from(n * 10_000) / i128::from(far)) as i64;
-                    let q = v3(
-                        base.x + out(base.x - middle.x),
-                        0,
-                        base.z + out(base.z - middle.z),
-                    );
-                    plan(q, p) <= 5
-                })?;
-                Some((name, *base, n))
-            });
+            let used: Vec<_> = bases
+                .iter()
+                .filter_map(|(name, base)| {
+                    let far = plan(*base, middle).max(1);
+                    let n = (1..=CAP / 10_000).find(|n| {
+                        let out = |v: i64| {
+                            (i128::from(v) * i128::from(n * 10_000) / i128::from(far)) as i64
+                        };
+                        let q = v3(
+                            base.x + out(base.x - middle.x),
+                            0,
+                            base.z + out(base.z - middle.z),
+                        );
+                        plan(q, p) <= 5
+                    })?;
+                    Some((*name, *base, n))
+                })
+                .collect();
             say!(
-                "BASE carrier {k}: {used:?}; {} µm from its place, {} µm from its feet (the same point: {})",
+                "BASE carrier {k}, worked out by this test (the engine does not say it): {used:?}; {} µm from its \
+                 place, {} µm from its feet",
                 plan(p, places[k]),
-                plan(p, at[k]),
-                places[k] == at[k]
+                plan(p, at[k])
             );
-            let Some((_, base, _)) = used else {
-                panic!("NO RESULT: carrier {k} ends at {p:?}, on no step of either base");
+            let [(_, base, _)] = used[..] else {
+                panic!(
+                    "NO RESULT: carrier {k} ends at {p:?}, a step out from {} of its bases: {used:?}",
+                    used.len()
+                );
             };
             assert!(plan(p, base) <= CAP, "carrier {k} within the cap");
         }
@@ -1157,7 +1193,8 @@ fn turned(tag: &str, yaw: i64, dir: (i64, i64)) {
         slot: Some(slot),
         at: v3(p.x, 0, p.z),
     };
-    let end = c.led(on(goes.at, dir, c.span / 2), dir);
+    // 3 mm on from its place, so that its feet and its place are two bases, not one.
+    let end = c.led(on(goes.at, dir, c.span / 2 + 3_000), dir);
     assert_eq!(end.kind, 1, "SETUP: carried to the holder: {end:?}");
     let at = c.rest();
     let places = c.places(&goes);
@@ -1241,7 +1278,7 @@ fn step_proof_a_side_carrier() {
         sides: &[side],
         ..Make::default()
     });
-    let (goes, at, places) = at_the_point(&mut c, 1_000_000);
+    let (goes, at, places) = at_the_point(&mut c, 1_003_000);
     // A side's place is where it stood at the take, by the crew's node.
     let (p, q) = c.end_node(&goes);
     let o = q.rotate(Vec3::new(side.0, 0, side.1)).unwrap();
@@ -1273,7 +1310,7 @@ fn step_proof_a_timber_bent() {
         half: 1_225_000,
         ..Make::default()
     });
-    let (goes, at, places) = at_the_point(&mut c, 1_225_000);
+    let (goes, at, places) = at_the_point(&mut c, 1_228_000);
     let (step, _) = needs(&c, &goes, &at, &places);
     assert!(step, "SETUP: it needs a step");
     if on_main() {
@@ -1307,7 +1344,7 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
 #[test]
 fn step_proof_cost_of_the_most_points() {
     let near = 1_230_000;
-    let (mut c, _) = Crew::make(&Make {
+    let (mut c, rail) = Crew::make(&Make {
         tag: "p12cost",
         half: 935_000,
         // East of the point, so the crew never carries past the rail west of it.
@@ -1326,7 +1363,7 @@ fn step_proof_cost_of_the_most_points() {
                 let g = t.handle(w.ground).unwrap();
                 slot_points(t, t.handle(trestle).unwrap(), g).unwrap()[0].0
             };
-            place(vec![Op::Place {
+            let rail = place(vec![Op::Place {
                 name: 1,
                 kind: full_kind(rules, "yard:rail"),
                 parent: Ref::Node(trestle),
@@ -1338,7 +1375,7 @@ fn step_proof_cost_of_the_most_points() {
                 },
                 audience: Audience::Everyone,
                 fields: BTreeMap::new(),
-            }]);
+            }])[&1];
             for row in 0..6 {
                 let op = |k: i64| {
                     let at = (GOAL.0 - 10 * M + k * M, GOAL.1 + 6 * M + row * 2 * M);
@@ -1346,7 +1383,7 @@ fn step_proof_cost_of_the_most_points() {
                 };
                 place((0..20).map(op).collect());
             }
-            None
+            Some(rail)
         },
         ..Make::default()
     });
@@ -1368,6 +1405,21 @@ fn step_proof_cost_of_the_most_points() {
     for n in 0..20 {
         let crew = c.crew;
         let got = c.hands[0].act("part:put", crew, goes.params());
+        if got.kind == 1 {
+            // Only a step that nothing asked of the boxes ends here: the rail's box is 60 mm by 2.4 m, 0.7 m up.
+            let after = c.rest();
+            let r = where_is(&c.w, rail.unwrap()).2;
+            let dx = ((after[1].x - r.x).abs() - 30_000).max(0);
+            let dz = ((after[1].z - r.z).abs() - 1_200_000).max(0);
+            let off = plan(v3(dx, 0, dz), Vec3::ZERO);
+            panic!(
+                "put {n} WENT IN ({got:?}; the part is in its place: {}): the back ends at {:?}, {off} µm from the \
+                 rail's box (its node at {r:?}), a body's radius being {RADIUS}: it is in the rail: {}",
+                where_is(&c.w, c.part).0 == Some(goes.node),
+                after[1],
+                off < RADIUS
+            );
+        }
         assert_eq!(
             (got.kind, got.reason.as_str()),
             (2, "site.occupied"),
@@ -1441,6 +1493,7 @@ fn known_case(tag: &str, kind: Kind) {
     let mark = all_parts(&c.w.dir).len();
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
+    no_next(&mut c, &goes, &got);
     assert_eq!(got.kind, 1, "KNOWN: the put: {got:?}");
     let after = c.rest();
     let said = phases(&c.w.dir, crew, mark);
@@ -1640,7 +1693,9 @@ fn comes_in(tag: &str, kind: Kind, into: Into, by: &[Comes]) {
         }
         // The refusal's next is the same put, once the named body has stepped out: followed as written, with nothing
         // set down first. The other starts read where everyone stands as the part comes back.
-        if end == End::Back && n % 2 == 1 {
+        if no_next(&mut c, &goes, &got) {
+            faults.push(format!("{kind:?} start {n}: refused with no next: {got:?}"));
+        } else if end == End::Back && n % 2 == 1 {
             c.hands[2].walk_to(g, wide);
             let gone = socket_end(&mut c.hands[2].s);
             c.rest();
@@ -1940,8 +1995,18 @@ fn restart_try(tag: &str, kind: Kind, percent: i64) -> Result<Vec<String>, Strin
     if said.last().map(|p| p.1.as_str()) != Some(FIT) {
         return Err(format!("killed after its set-in ended: {said:?}"));
     }
-    if walked < far {
-        return Err(format!("the log ends {walked} µm along, before {far} µm"));
+    // Each moment's own range: from its share of the walk up to the next moment's, the last to the set-in's end.
+    let up_to = match percent {
+        1 => Some(50),
+        50 => Some(99),
+        99 => None,
+        _ => panic!("SETUP: no range for {percent}%"),
+    };
+    let (along, whole_is) = (walked * 100, whole_walk);
+    if along < whole_is * percent || up_to.is_some_and(|u| along >= whole_is * u) {
+        return Err(format!(
+            "the log ends with the front {walked} µm of {whole_walk} along, outside {percent}% to under {up_to:?}%"
+        ));
     }
     let root = c.w.dir.parent().unwrap().to_owned();
     let dir = c.w.dir.clone();
