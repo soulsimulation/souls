@@ -62,7 +62,9 @@
 //!     other), else they walk with it. A carrier who can neither stand within reach nor walk beside the part refuses
 //!     the put by name before anyone moves. No carrier is exempt: none is named as holding on a track while out of
 //!     reach; one off its place in the crew but in reach from it is walked there by the world as the part is set in,
-//!     and one that would stand where the part goes is walked to its place (#5528). A seating refused at its track's end or its commit takes its walkers back with the part.
+//!     and one that would stand where the part goes is walked to its place (#5528), or, when that will not do, stepped
+//!     just clear of the part on the open ground ([`clear_out`], #5612). A seating refused at its track's end or its
+//!     commit takes its walkers back with the part.
 //!   - **While a set-in runs**, a carrier who moves out of reach stops it by name: it goes back as a refused seating
 //!     does, to where it started, which every carrier could reach; there its carry goes on, or breaks off when its
 //!     carriers have gone (`crate::engine`).
@@ -2297,9 +2299,11 @@ impl Assembly {
     /// reach of its hold where the set-in track starts, and to its end standing within reach or walking beside the part
     /// ([`ways`], `walkable` as there), or the put is refused `part.grip-out-of-reach` (#5067). `places`: each
     /// carrier's place from the crew's node, in its frame (µm), where one that would stand where the part goes, or
-    /// one off its place and out of reach, is walked to (#5528). Refused before anyone moves; else the set-in track is
-    /// written on `tree`, the seating waits for its end ([`Assembly::due`]), and the walks returned are the caller's to
-    /// start.
+    /// one off its place and out of reach, is walked to (#5528). One who still would is stepped to the first point
+    /// clear of the part on its line, at most [`STEP_OUT`] beyond its place or where it would stand, that passes
+    /// [`may_step`] against all that is `around` (#5612); when one has none, the put is refused naming the first such.
+    /// Refused before anyone moves; else the set-in track is written on `tree`, the seating waits for its end
+    /// ([`Assembly::due`]), and the walks returned are the caller's to start.
     #[allow(clippy::too_many_arguments)]
     pub fn put(
         &mut self,
@@ -2593,7 +2597,7 @@ impl Assembly {
             .map_err(|r| next_put(r, activity, &target))?;
         // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
         // it goes. One that would end there is walked to its place beside the part (`places`, as a crew walk keeps
-        // it); one whose place is there too, or that cannot walk or reach from it, is refused by name, with its place.
+        // it); one whose place is there too, or that cannot walk or reach from it, is stepped just clear below (#5612).
         // Judged with the room the walkers' ground keeps a body from a box (its radius and the margin), as the commit's
         // BUILDSAFE judges whether the part buries it: one the site's body radius lets stand within that margin of
         // the part is left on no walkable spot, and the seating would be refused `edit.would-bury` at its commit.
@@ -2670,7 +2674,8 @@ impl Assembly {
         // #5612: a crew's span is kept from its take, so its places can all be inside the cut, and no crew walk moves
         // them out of it. Each carrier left inside is stepped to the first point clear of it on its own line
         // ([`clear_out`]), its whole walk judged against everything [`Around`] it, over a set-in long enough that no
-        // such walk is faster than a set-in's pace. With no such point the put is refused before anyone moves.
+        // such walk is faster than a set-in's pace. The first carrier with no such point refuses the put by name, with
+        // its place, before anyone moves: not always the first carrier that's cut off.
         let mut span = set_in_time(dist(from.0, end.0));
         for (c, stands, there) in &cut_off {
             for base in there.iter().chain([stands]) {
@@ -3759,12 +3764,7 @@ mod tests {
         }
 
         /// [`PutWorld::on`], the body not of the crew at `stranger_at` of the ground as `rests` says.
-        fn resting(
-            ground_kind: &str,
-            stranger_at: Vec3,
-            line: [i64; 2],
-            rests: Rests,
-        ) -> PutWorld {
+        fn resting(ground_kind: &str, stranger_at: Vec3, line: [i64; 2], rests: Rests) -> PutWorld {
             use replica::effects::{
                 Body, Change, ChangeRec, Envelope, Part, Rest, fixture_bytes, schema_hash,
             };
@@ -4317,8 +4317,9 @@ mod tests {
     }
 
     /// #5612: a step goes exactly as far as its cap, and no further: just inside it and exactly at it the put goes in;
-    /// a micrometre past it, and from the shortest place measured (851.770 mm out, its furthest point 0.231 mm short of
-    /// the cut's edge), it is refused as before, its next and all, and nobody moves.
+    /// a micrometre past it, and from 851.770 mm out, it is refused as before, its next and all, and nobody moves. From
+    /// there the furthest point is 0.231 mm short of the cut's edge. It is the place of a 1.703541 m span, which a test
+    /// got by sending the carriers 840 mm out, not of a client's take: the shortest recorded on #5612 is 1.844619 m.
     #[test]
     fn a_put_steps_a_carrier_to_its_cap_and_no_further() {
         for (place, want) in [(853_000, 953_000), (852_002, 952_002), (852_001, 952_001)] {
@@ -4578,7 +4579,11 @@ mod tests {
         ] {
             let mut w = PutWorld::with(in_the_way_of(blocked));
             let walks = w.put(BOTH.0, feet).expect("the other one steps");
-            assert_eq!(w.ends(feet, &walks), want, "carrier {blocked}'s way blocked");
+            assert_eq!(
+                w.ends(feet, &walks),
+                want,
+                "carrier {blocked}'s way blocked"
+            );
         }
         let mut w = PutWorld::new();
         let walks = w.put(BOTH.0, BOTH.1).expect("both step");
@@ -4625,16 +4630,18 @@ mod tests {
     fn a_step_keeps_its_room_from_a_body_on_a_porch_a_deck_or_a_seat() {
         let (span, feet, out) = STUCK;
         let line = [1_000_000, 0];
-        let world = |at: Vec3, rests| {
-            PutWorld::resting(sim::ground::scene::GROUND, at, line, rests)
-        };
+        let world =
+            |at: Vec3, rests| PutWorld::resting(sim::ground::scene::GROUND, at, line, rests);
         for (rests, y, room) in [
             (Rests::Floor, 150_000, 560_000),
             (Rests::Floor, 2_500_000, 560_000),
             (Rests::Seat, 450_000, 2_310_000),
         ] {
             let why = format!("{rests:?}, {y} µm up, {room} µm of room");
-            let at = |out: i64| Vec3 { y, ..beyond(out, 0) };
+            let at = |out: i64| Vec3 {
+                y,
+                ..beyond(out, 0)
+            };
             let mut w = world(at(room), rests);
             let walks = w.put(span, feet).unwrap_or_else(|r| panic!("{why}: {r:?}"));
             assert_eq!(w.ends(feet, &walks), [out, feet[1]], "{why}: just clear");
@@ -4664,8 +4671,7 @@ mod tests {
         let line = [1_000_000, 0];
         let world = |from: i64, speed: i64, now: Micros| {
             let rests = Rests::Moving(speed);
-            let mut w =
-                PutWorld::resting(sim::ground::scene::GROUND, beyond(from, 0), line, rests);
+            let mut w = PutWorld::resting(sim::ground::scene::GROUND, beyond(from, 0), line, rests);
             w.now = now;
             w
         };

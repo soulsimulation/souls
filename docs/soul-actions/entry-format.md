@@ -225,9 +225,10 @@ standing reach above its feet. No carrier is exempt, at any step:
   that ground at whatever height (one lying, seated or riding counts with its whole length; a carrier that starts
   nearer may only go away) and from the crew's other carriers at every moment, and through no box at a body's height.
   A step is taken on the open ground only, and none is taken there while any body on it cannot be placed or read. The
-  put's answer does not say who was stepped. With no such point the put is refused before anyone moves, `site.occupied`
-  by name with its place and `next: carry to …, then part put …`: that next can repeat with nobody moving (a place
-  more than 0.1 m inside, a blocked way, a crew on a floor or a deck). Any other body there refuses it `site.occupied`,
+  put's answer does not say who was stepped. When one of them has no such point, the put is refused before anyone
+  moves, `site.occupied`, naming the first in the crew's order who has none, with its place, and
+  `next: carry to …, then part put …`: that next can repeat with nobody moving (a place more than 0.1 m inside, a
+  blocked way). Any other body there refuses it `site.occupied`,
   `next: part put … when it has stepped out`; one that cannot walk to its place refuses `part.grip-out-of-reach`, saying
   why, with the same `next`. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's

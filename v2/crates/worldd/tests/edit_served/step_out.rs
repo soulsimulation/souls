@@ -370,8 +370,9 @@ fn places_at(c: &StandCrew, span: i64, goes: &Goes) -> [Vec3; 2] {
     let part = t.node(t.handle(c.fa).unwrap()).unwrap();
     assert_eq!(part.parent(), Some(c.crew), "SETUP: the crew holds it");
     let held = part.place().unwrap();
-    places_held((held.position, held.orientation), span, goes.at)
-        .unwrap_or_else(|up| panic!("NO RESULT: the part is held tilted, its crew's line {up} µm up"))
+    places_held((held.position, held.orientation), span, goes.at).unwrap_or_else(|up| {
+        panic!("NO RESULT: the part is held tilted, its crew's line {up} µm up")
+    })
 }
 
 /// [`places_at`] for a part held at `held` (its position and turn in the crew's slot), or how far up or down half its
@@ -447,34 +448,321 @@ fn carried_to(c: &mut StandCrew, span: i64, goes: &Goes) -> ([Vec3; 2], [Vec3; 2
     ([feet[0], feet[1]], places)
 }
 
-/// The world's own word, since it started, that one of `bodies` was off its running ground and was walked back onto it
-/// (`worldd::unstick`'s last rung): its events' names. Read from what the running world did, not from a town built
-/// again from its log, which can differ (#5583).
-fn walked_out(w: &Seeded, bodies: &[Id]) -> Vec<String> {
-    logged(w)
-        .iter()
-        .flat_map(|p| p.effects.iter())
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| matches!(ev.name.as_str(), "souls:walk-out" | "souls:walked-out"))
-        .filter(|ev| {
-            bodies
-                .iter()
-                .any(|b| ev.fields.get(&1) == Some(&b.to_value()))
-        })
-        .map(|ev| format!("{} {:?}", ev.name.as_str(), ev.fields))
-        .collect()
+/// What the world said of a body in an entry of its own (`worldd::unstick`), and whether it moved it.
+struct Said {
+    sequence: u64,
+    name: String,
+    body: Id,
+    moves: bool,
+    fields: BTreeMap<u64, Value>,
 }
 
-/// [`walked_out`] has nothing of the two carriers, and the world printed no walk-out it could not make.
-fn nobody_walked_out(c: &StandCrew, what: &str) {
-    let said = walked_out(&c.w, &[c.fb, c.bb]);
-    assert!(said.is_empty(), "{what}: off the running ground: {said:?}");
+impl Said {
+    fn text(&self) -> String {
+        let (name, body, at) = (&self.name, show(self.body), self.sequence);
+        format!("{name} of {body}, entry {at}: {:?}", self.fields)
+    }
+}
+
+/// Every such entry of `effects` about one of `bodies`. The body moved is field 3 of a step aside (its field 1 is the
+/// walker it was done for) and field 1 of a walk-out or a restart. A make-way (field 3 the still body) and a shoulder
+/// turn (field 1) move nobody: they are only said. A move's entry is on the body it moved: one that is on another, or
+/// names none, is an error, never read either way.
+fn world_said<'a>(
+    effects: impl Iterator<Item = &'a replica::effects::Effect>,
+    bodies: &[Id],
+) -> Result<Vec<Said>, String> {
+    let mut out = Vec::new();
+    for e in effects {
+        for ev in e.events.iter().flatten() {
+            let name = ev.name.as_str();
+            let (field, moves) = match name {
+                "souls:step-aside" => (3, true),
+                "souls:walk-out" | "souls:walked-out" | "souls:restarted" => (1, true),
+                "souls:make-way" => (3, false),
+                "souls:shoulder-turn" => (1, false),
+                _ => continue,
+            };
+            let body = ev.fields.get(&field);
+            let body = body.and_then(|v| replica::effects::read_id(v).ok());
+            let Some(body) = body else {
+                return Err(format!("{name} names no body: {:?}", ev.fields));
+            };
+            let on = e.envelope.node;
+            if moves && body != on {
+                return Err(format!("{name} of {} is on {}", show(body), show(on)));
+            }
+            if bodies.contains(&body) {
+                out.push(Said {
+                    sequence: e.envelope.sequence,
+                    name: name.to_owned(),
+                    body,
+                    moves,
+                    fields: ev.fields.clone(),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Every entry of a world's log, in order. Never [`logged`], which leaves out records (#5620): each record is read, as
+/// what Souls sent or as a part, and each part's entries kept. A record that cannot be read, entries whose numbers do
+/// not follow on, or a torn end (a record only half written yet) is an error.
+fn every_entry(log: &[u8]) -> Result<Vec<replica::effects::Effect>, String> {
+    let found = sim::log::recover(log).map_err(|e| format!("the log: {e:?}"))?;
+    if found.torn.is_some() {
+        return Err(TORN.to_owned());
+    }
+    let mut out: Vec<replica::effects::Effect> = Vec::new();
+    for (n, r) in found.records.iter().enumerate() {
+        if sim::recorder::is_input(r) {
+            sim::recorder::read(r).map_err(|e| format!("record {n}, an input: {e:?}"))?;
+            continue;
+        }
+        let part = replica::effects::Part::read(r);
+        let part = part.map_err(|e| format!("record {n}, a part: {e:?}"))?;
+        out.extend(part.effects);
+    }
+    let number = |e: &replica::effects::Effect| e.envelope.sequence;
+    let gap = out.windows(2).find(|w| number(&w[1]) != number(&w[0]) + 1);
+    let gap = gap.map(|w| format!("entry {} follows {}", number(&w[1]), number(&w[0])));
+    gap.map_or(Ok(out), Err)
+}
+
+/// [`every_entry`]'s error for a torn end.
+const TORN: &str = "a torn end";
+
+/// [`every_entry`] of the running world's log. A torn end alone, which the world may be in the middle of writing, is
+/// read again, for 2 s; anything else is no result.
+fn entries_now(w: &Seeded) -> Vec<replica::effects::Effect> {
+    let t0 = Instant::now();
+    loop {
+        match every_entry(&std::fs::read(w.dir.join("log")).unwrap()) {
+            Ok(entries) => return entries,
+            Err(e) if e == TORN && t0.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => panic!("NO RESULT: the world's log: {e}"),
+        }
+    }
+}
+
+/// [`world_said`] of every Soul's body in `entries`.
+fn said_of_all(w: &Seeded, entries: &[replica::effects::Effect]) -> Vec<Said> {
+    world_said(entries.iter(), &every_body(w)).unwrap_or_else(|e| panic!("NO RESULT: {e}"))
+}
+
+/// The body of each of the world's Souls that has one by now (its `souls:body-of` link): the carriers', and the third
+/// Soul's. Read from a tree built from the log ([`served_copy`]), so it can miss a body the running world has made and
+/// not yet logged. It leaves out bodies that are not one of these Souls' (none is made in these tests), and a Soul with
+/// none yet. A body that comes or goes between a window's two readings is no result ([`close_window`]).
+fn every_body(w: &Seeded) -> Vec<Id> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let body = |soul: &Id| {
+        t.links_at(*soul)
+            .iter()
+            .filter(|e| t.ty(e).as_str() == "souls:body-of")
+            .find_map(|e| Some(t.link(e.link)?.1[0]))
+    };
+    w.souls.iter().filter_map(body).collect()
+}
+
+/// The number of the last entry of `entries`.
+fn last_entry(entries: &[replica::effects::Effect]) -> u64 {
+    entries.last().expect("an entry").envelope.sequence
+}
+
+thread_local! {
+    /// The open window: the log's last entry just before its first reading, and the bodies read.
+    static WINDOW: std::cell::RefCell<Option<(u64, Vec<Id>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// No window is open: what [`open_window`] asks first.
+fn none_open() {
+    let open = WINDOW.with_borrow(Option::is_some);
+    assert!(!open, "a window is open already");
+}
+
+/// Opens the time a claim covers: every Soul's body is read at rest, and what the world says of one from just before
+/// that reading to [`close_window`]'s is in it. One at a time: an open one is never replaced, its claim unchecked.
+fn open_window(w: &Seeded) {
+    none_open();
+    let (from, bodies) = (last_entry(&entries_now(w)), every_body(w));
+    rest(w, &bodies);
+    WINDOW.set(Some((from, bodies)));
+}
+
+/// Closes it: every body is read at rest again, and the world has moved none of them in between, nor said it could not
+/// walk one out. No result when a Soul's body has come or gone, or the log no longer goes back to the start of the
+/// window. What the world said besides, and any move before the window, is printed.
+fn close_window(c: &StandCrew, what: &str) {
+    let (from, bodies) = WINDOW.take().expect("a window is open");
+    rest(&c.w, &bodies);
+    let now = every_body(&c.w);
+    assert_eq!(
+        now, bodies,
+        "NO RESULT: {what}: a Soul's body came or went in the window"
+    );
+    let entries = entries_now(&c.w);
+    let first = entries[0].envelope.sequence;
+    assert!(
+        first <= from + 1,
+        "NO RESULT: {what}: the log starts at entry {first}, the window after {from}"
+    );
+    let (inside, outside): (Vec<Said>, Vec<Said>) = said_of_all(&c.w, &entries)
+        .into_iter()
+        .partition(|s| s.moves && s.sequence > from);
+    for s in outside {
+        let text = s.text();
+        say!("{what}: the world said, not a move in what is claimed: {text}");
+    }
+    let inside: Vec<String> = inside.iter().map(Said::text).collect();
+    assert!(
+        inside.is_empty(),
+        "{what}: the world moved a body: {inside:?}"
+    );
     let could_not: Vec<String> =
         c._s.lines
             .try_iter()
             .filter(|l| l.contains("could not walk out"))
             .collect();
     assert!(could_not.is_empty(), "{what}: {could_not:?}");
+}
+
+/// The last line of every test that opens one: none is left open, its claim unchecked.
+fn no_window_left_open() {
+    let left = WINDOW.take();
+    assert!(left.is_none(), "a window was left open: {left:?}");
+}
+
+/// A window opened on another, and one left open at a test's end, both fail.
+#[test]
+fn step_out_a_second_window_and_one_left_open_fail() {
+    no_window_left_open();
+    WINDOW.set(Some((1, Vec::new())));
+    let left = std::panic::catch_unwind(no_window_left_open);
+    assert!(left.is_err(), "one left open fails");
+    assert!(WINDOW.with_borrow(Option::is_none), "and is not kept");
+    WINDOW.set(Some((1, Vec::new())));
+    assert!(std::panic::catch_unwind(none_open).is_err(), "nor opened on");
+    WINDOW.set(None);
+    none_open();
+    no_window_left_open();
+}
+
+/// A known answer for [`every_entry`] and [`world_said`] on a real world's whole log, 4.7 MB, too big to keep here: the
+/// first run of `step_out_real_grips_short_spans_go_in` with counted puts (at c8e308441, 30 Nov). Read by hand, it has
+/// one step aside, entry 9366: the walker 95:2, the body moved and the entry's own node 95:0. The make-way that came
+/// with it is entry 9365, of 95:0. Its three puts each have a `souls:fit` and a `souls:fitted`. How often the raw bytes
+/// hold each event's name, counted apart from any reader, is how many of it the reader has. With its last byte left
+/// off, its end is torn, and with one changed in its middle, it can't be read: both are errors.
+#[test]
+#[ignore = "reads a kept world's whole log: STEP_OUT_KEPT_LOG is its path"]
+fn step_out_the_kept_logs_step_aside_is_found() {
+    let path = std::env::var("STEP_OUT_KEPT_LOG").expect("STEP_OUT_KEPT_LOG");
+    let log = std::fs::read(path).expect("the kept log");
+    let entries = every_entry(&log).expect("every record");
+    let numbers = (entries[0].envelope.sequence, last_entry(&entries));
+    say!("{} entries, {numbers:?}", entries.len());
+    let count = |name: &str| {
+        let events = entries.iter().flat_map(|e| e.events.iter().flatten());
+        let read = events.filter(|ev| ev.name.as_str() == name).count();
+        // As the log's bytes have a name: a text of its length, then its letters.
+        let mut raw = vec![0x60 + u8::try_from(name.len()).unwrap()];
+        raw.extend_from_slice(name.as_bytes());
+        let bytes = log.windows(raw.len()).filter(|w| *w == raw).count();
+        say!("{name}: {read} read, {bytes} in the raw bytes");
+        assert_eq!(read, bytes, "{name}");
+        read
+    };
+    assert_eq!((count("souls:fit"), count("souls:fitted")), (3, 3));
+    assert_eq!((count("souls:step-aside"), count("souls:make-way")), (1, 1));
+    for none in ["souls:walk-out", "souls:walked-out", "souls:restarted"] {
+        assert_eq!(count(none), 0);
+    }
+    assert_eq!(count("souls:shoulder-turn"), 0);
+    // The crew's two, as the world prints them.
+    let find = |short: &str| {
+        let on = entries.iter().map(|e| e.envelope.node);
+        let ids: std::collections::BTreeSet<Id> = on.filter(|n| show(*n) == short).collect();
+        assert_eq!(ids.len(), 1, "{short} is one node: {ids:?}");
+        *ids.first().unwrap()
+    };
+    let (front, back) = (find("95:0"), find("95:2"));
+    let said = |bodies: &[Id]| {
+        let said = world_said(entries.iter(), bodies).unwrap();
+        let what = |s: &Said| (s.sequence, s.name.clone(), s.body, s.moves);
+        said.iter().map(what).collect::<Vec<_>>()
+    };
+    let both = [
+        (9365, "souls:make-way".to_owned(), front, false),
+        (9366, "souls:step-aside".to_owned(), front, true),
+    ];
+    assert_eq!(said(&[front]), both, "the one moved");
+    assert!(said(&[back]).is_empty(), "the walker was not moved");
+    assert_eq!(said(&[back, front]), both);
+    let aside = entries.iter().find(|e| e.envelope.sequence == 9366);
+    let aside = aside.unwrap();
+    let event = &aside.events.as_ref().unwrap()[0];
+    assert_eq!(aside.envelope.node, front);
+    assert_eq!(event.fields.get(&1), Some(&back.to_value()), "the walker");
+    assert_eq!(every_entry(&log[..log.len() - 1]), Err(TORN.to_owned()));
+    let mut changed = log.clone();
+    changed[log.len() / 2] ^= 1;
+    let e = every_entry(&changed).expect_err("a byte changed in its middle");
+    assert_ne!(e, TORN, "damage, not a torn end");
+    say!("with a byte changed in its middle: {}", &e[..e.len().min(160)]);
+}
+
+/// Known answers for [`world_said`], in the entries the engine itself writes. In a step aside, the walker (field 1) is
+/// one body and the one moved (field 3) another: only the second was moved. Put on another node, the entry is an error,
+/// whoever is asked about.
+#[test]
+fn step_out_the_body_the_world_moved_is_the_one_its_entry_is_on() {
+    use sim::unstick::{Record, Rung};
+    use worldd::unstick::{entry, restarted, stepped_aside};
+    let id = |n| Id::new(Scope([0x56; 16]), n).unwrap();
+    let (walker, moved, ground) = (id(1), id(2), id(3));
+    let (from, to) = (v3(1, 0, 2), v3(3, 0, 4));
+    let of = |e: &replica::effects::Effect, body: Id| {
+        let said = world_said([e].into_iter(), &[body])?;
+        Ok::<_, String>(said.iter().map(|s| (s.body, s.moves)).collect::<Vec<_>>())
+    };
+    let mut aside = stepped_aside(5, walker, moved, ground, from, to);
+    assert_eq!(of(&aside, moved), Ok(vec![(moved, true)]));
+    assert_eq!(of(&aside, walker), Ok(vec![]), "the walker was not moved");
+    aside.envelope.node = walker;
+    assert!(of(&aside, moved).is_err() && of(&aside, walker).is_err());
+    let rung = |rung| {
+        let (who, order) = (walker, ground);
+        entry(&Record {
+            at: 5,
+            who,
+            order,
+            rung,
+        })
+    };
+    let node = ground;
+    for out in [Rung::WalkOut { node, from, to }, Rung::WalkedOut { at: to }] {
+        let mut out = rung(out);
+        assert_eq!(of(&out, walker), Ok(vec![(walker, true)]));
+        assert_eq!(of(&out, moved), Ok(vec![]));
+        out.envelope.node = moved;
+        assert!(of(&out, walker).is_err() && of(&out, moved).is_err());
+    }
+    let mut again = restarted(5, moved, "resume-placed", ground, from, to);
+    assert_eq!(of(&again, moved), Ok(vec![(moved, true)]));
+    again.envelope.node = walker;
+    assert!(of(&again, moved).is_err());
+    // Said, not moves: asked to make way, and turned its shoulders. A walk routed again is neither.
+    let way = rung(Rung::MakeWay { to: moved });
+    assert_eq!(of(&way, moved), Ok(vec![(moved, false)]));
+    assert_eq!(of(&way, walker), Ok(vec![]));
+    let turn = rung(Rung::Shoulder);
+    assert_eq!(of(&turn, walker), Ok(vec![(walker, false)]));
+    assert_eq!(of(&rung(Rung::Reroute), walker), Ok(vec![]));
 }
 
 /// Where each carrier holds the crew's part, in the part's frame (µm), as the world says its holds now.
@@ -594,12 +882,13 @@ fn stepped_clear(
         );
     }
     assert!(plan(ends[0], ends[1]) >= WIDTH, "the two are apart");
-    nobody_walked_out(c, "after the put");
+    close_window(c, "the put");
     ends
 }
 
 /// Each carrier walks 1 m further out from `mid`, answered done: nobody is left unable to move.
 fn both_walk_off(c: &mut StandCrew, mid: Vec3) {
+    open_window(&c.w);
     let at = rest(&c.w, &[c.fb, c.bb]);
     let g = c.g;
     for (k, p) in at.iter().enumerate() {
@@ -613,7 +902,7 @@ fn both_walk_off(c: &mut StandCrew, mid: Vec3) {
     for (k, (a, b)) in at.iter().zip(&off).enumerate() {
         assert!(plan(*a, *b) >= 600_000, "carrier {k} moved: {a:?} to {b:?}");
     }
-    nobody_walked_out(c, "after they walked off");
+    close_window(c, "as they walked off");
 }
 
 /// `v` µm as the engine prints metres: to the millimetre, the rest left off, not rounded.
@@ -657,6 +946,7 @@ fn put_up_to_three_times(
 ) -> Got {
     let crew = c.crew;
     for round in 1.. {
+        open_window(&c.w);
         let got = c.hands[k].act("part:put", crew, goes.params());
         say!("round {round}: carrier {k} puts it: {got:?}");
         place_as_the_engine_has_it(c, &got, places);
@@ -665,6 +955,7 @@ fn put_up_to_three_times(
         }
         let now = rest(&c.w, &[c.fb, c.bb]);
         assert_eq!(now, feet, "a refused put moves nobody");
+        close_window(c, "a refused put");
         if round == 3 {
             return got;
         }
@@ -688,12 +979,14 @@ fn point_put(tag: &str, half: i64, k: usize) {
 #[test]
 fn step_out_a_short_crews_put_at_a_point_goes_in() {
     point_put("p5612a", 935_000, 0);
+    no_window_left_open();
 }
 
 /// The same span, the back sending.
 #[test]
 fn step_out_a_short_crews_put_at_a_point_goes_in_sent_by_the_back() {
     point_put("p5612b", 935_000, 1);
+    no_window_left_open();
 }
 
 /// A span of 1.844 m, set by walks: a whole millimetre shorter than the shortest take by a client's own `carry grip`
@@ -701,12 +994,14 @@ fn step_out_a_short_crews_put_at_a_point_goes_in_sent_by_the_back() {
 #[test]
 fn step_out_the_shortest_span_seen_goes_in() {
     point_put("p5612c", 922_000, 0);
+    no_window_left_open();
 }
 
 /// A span of 1.900 m, set by walks: its places are 2 mm inside the cut.
 #[test]
 fn step_out_a_span_a_few_millimetres_short_goes_in() {
     point_put("p5612d", 950_000, 0);
+    no_window_left_open();
 }
 
 /// A crew with its frame's span 1.87 m, and the one place of a holder ([`CRADLE`]) at [`GOAL`].
@@ -747,6 +1042,7 @@ fn step_out_into_a_place_in_its_holders_middle() {
     assert_eq!(got.kind, 1, "put in the middle place: {got:?}");
     stepped_clear(&c, &goes, &feet, &places, &held);
     both_walk_off(&mut c, goes.at);
+    no_window_left_open();
 }
 
 /// A record, not proof of a way out: the front's way out is blocked (a block's own cut starts 5 mm beyond its place).
@@ -770,6 +1066,7 @@ fn step_out_blocked_is_refused_and_moves_nobody() {
     let (feet, places) = carried_to(&mut c, span, &goes);
     let crew = c.crew;
     for round in 0..3 {
+        open_window(&c.w);
         let got = c.hands[0].act("part:put", crew, goes.params());
         say!("round {round}: the front puts it: {got:?}");
         place_as_the_engine_has_it(&c, &got, &places);
@@ -780,6 +1077,7 @@ fn step_out_blocked_is_refused_and_moves_nobody() {
             got.detail
         );
         assert_eq!(rest(&c.w, &[c.fb, c.bb]), feet, "nobody moved");
+        close_window(&c, "a refused put");
     }
     let got = c.hands[1].act("carry:set-down", crew, BTreeMap::new());
     say!("not proof of safety: the back's set-down: {got:?}");
@@ -792,10 +1090,10 @@ fn step_out_blocked_is_refused_and_moves_nobody() {
             "not proof of safety: carrier {k} at {p:?}; ground built again from the log holds it: {holds}"
         );
     }
-    say!(
-        "not proof of safety: walk-outs said: {:?}",
-        walked_out(&c.w, &[c.fb, c.bb])
-    );
+    for s in said_of_all(&c.w, &entries_now(&c.w)) {
+        say!("not proof of safety: the world said: {}", s.text());
+    }
+    no_window_left_open();
 }
 
 /// A trestle and its rail, kinds of this test's own (not a rack's): two legs 2.5 m apart along z and a rail between
@@ -830,7 +1128,9 @@ fn refused_before_anyone_moves(c: &mut StandCrew, span: i64, what: &str) {
     let got = put_up_to_three_times(c, 0, &goes, &feet, &places);
     let said = (got.kind, got.reason.as_str());
     assert_eq!(said, (2, "site.occupied"), "{what}: {got:?}");
-    assert!(got.detail.starts_with(&show(c.fb)), "{what}: {got:?}");
+    // The front, as it alone cannot step here: who is named depends on who cannot, not on who is first.
+    let front = format!("{} ", show(c.fb));
+    assert!(got.detail.starts_with(&front), "{what}: {got:?}");
     assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "{what}: still held");
 }
 
@@ -865,6 +1165,7 @@ fn by_a_rail(tag: &str, up: i64) -> (StandCrew, i64) {
 fn step_out_never_through_a_rail_seated_in_a_trestle() {
     let (mut c, span) = by_a_rail("p5612r", 700);
     refused_before_anyone_moves(&mut c, span, "a rail 0.7 m up");
+    no_window_left_open();
 }
 
 /// The same rail seated 1.9 m up, high enough to walk under, is in nobody's way: the put goes in.
@@ -877,6 +1178,7 @@ fn step_out_under_a_rail_high_enough_to_walk_under() {
     let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     assert_eq!(got.kind, 1, "put under the rail: {got:?}");
     stepped_clear(&c, &goes, &feet, &places, &held);
+    no_window_left_open();
 }
 
 /// The beams of the bay beside the point (the low ones 0.25 m up, the high ones 0.86 m) cross the front's way out:
@@ -905,6 +1207,7 @@ fn step_out_never_through_a_beam_of_the_next_bay() {
         None
     });
     refused_before_anyone_moves(&mut c, span, "the next bay's beams");
+    no_window_left_open();
 }
 
 /// A crew (span 1.87 m) and a third Soul, not of the crew, sent to `out` µm beyond the front's first clear point.
@@ -942,11 +1245,13 @@ fn step_out_never_onto_another_soul() {
     let places = places_at(&c, span, &goes);
     let held = grips(&c);
     let crew = c.crew;
+    open_window(&c.w);
     let got = c.hands[0].act("part:put", crew, goes.params());
     say!("the same put, the way clear: {got:?}");
     place_as_the_engine_has_it(&c, &got, &places);
     assert_eq!(got.kind, 1, "the same put: {got:?}");
     stepped_clear(&c, &goes, &feet, &places, &held);
+    no_window_left_open();
 }
 
 /// A Soul standing about 2 m beyond the front's new point is in nobody's way: the put goes in, and it stays there.
@@ -962,6 +1267,7 @@ fn step_out_past_a_soul_standing_two_metres_off() {
     assert_eq!(got.kind, 1, "put with a Soul 2 m off: {got:?}");
     stepped_clear(&c, &goes, &feet, &places, &held);
     assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
+    no_window_left_open();
 }
 
 /// Where the third Soul gets to when it is sent to `to`: the walk's end, and how far it stands from `to`, at rest, µm.
@@ -1019,7 +1325,7 @@ fn third_exactly(c: &mut StandCrew, to: Vec3, side: i64) -> (Got, i64) {
 /// (a town built again from the log could differ, #5583): sent to the middle of where the frame's east post goes and to a control
 /// 1.5 m beside it, it reaches both before the put, and after it the control alone. The walks say how the ground is
 /// at those two points only, not where the carriers stand, and the third Soul never comes near them. Without this, that
-/// nobody was walked out after the put says nothing: the world only looks at its bodies when their ground is cut again.
+/// the world walked nobody out after the put says nothing: it only looks at its bodies when their ground is cut again.
 fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str) {
     // A post is 76 mm square, its middle 0.572 m from the frame's, and the ground is cut 341 mm round it: the nearest
     // ground a body stands on is then 379 mm from the post's middle, so no walk ends within its own 50 mm of it.
@@ -1041,6 +1347,7 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
     let got = put_up_to_three_times(c, 0, goes, &feet, &places);
     assert_eq!(got.kind, 1, "{what}: {got:?}");
     let ends = stepped_clear(c, goes, &feet, &places, &held);
+    open_window(&c.w);
     let (got, off) = sent(c, control);
     say!("{what}, after the put: sent to the control: {off} µm off, {got:?}");
     assert!(
@@ -1053,7 +1360,6 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         off >= 370_000,
         "{what}: the running ground is not cut round the part: the third Soul got to {off} µm from the post's middle"
     );
-    nobody_walked_out(c, "the ground cut again, and still nobody walked out");
     // A stop short of the post can be the ground's or a body's: the carriers stood beside it. With each gone at least
     // 0.6 m further off (a 1 m walk was sent), it is still stopped, and reaches the control again.
     let crew = c.crew;
@@ -1102,7 +1408,7 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         let (got, off) = sent(c, v3(far.x + side * M, 0, far.z));
         assert!(got.kind == 1 && off <= 60_000, "away again: {got:?}");
     }
-    nobody_walked_out(c, "in all of it");
+    close_window(c, "from the put to the end of the running ground's readings");
 }
 
 /// The ground is cut again after a put at a point, in the running world itself.
@@ -1111,6 +1417,7 @@ fn step_out_the_running_ground_is_cut_again_after_a_put_at_a_point() {
     let (mut c, span) = short_crew("p5612g", 3, 935_000, &|_| {}, &mut |_, _| None);
     let goes = Goes::point(c.g);
     cut_again_after_the_put(&mut c, span, &goes, "a put at a point");
+    no_window_left_open();
 }
 
 /// And after a put into a place (a kind of this test's own, not a rack's).
@@ -1118,6 +1425,7 @@ fn step_out_the_running_ground_is_cut_again_after_a_put_at_a_point() {
 fn step_out_the_running_ground_is_cut_again_after_a_put_into_a_place() {
     let (mut c, span, goes) = short_crew_and_cradle("p5612j", 3);
     cut_again_after_the_put(&mut c, span, &goes, "a put into a place");
+    no_window_left_open();
 }
 
 /// How far out along its line (east and west of the put's middle) and off it each carrier stands, µm.
@@ -1157,6 +1465,7 @@ fn step_out_from_951_mm_on_clean_ground() {
     );
     stepped_clear(&c, &goes, &feet, &places, &held);
     both_walk_off(&mut c, goes.at);
+    no_window_left_open();
 }
 
 /// The frame carried home to the stand it was taken from, whose place the running ground is still cut round (a take is
@@ -1225,6 +1534,7 @@ fn step_out_home_to_its_stand_from_its_old_cuts_edge() {
     let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     assert_eq!(got.kind, 1, "put home, the set-in and the commit: {got:?}");
     stepped_clear(&c, &goes, &feet, &places, &held);
+    no_window_left_open();
 }
 
 /// What the client's own code sends for `req` (`step_out_client.mjs`), asked as the Soul whose body is `me`, the crew's
@@ -1381,8 +1691,10 @@ fn step_out_real_grips_short_spans_go_in() {
     assert_eq!(span, 1_870_000, "KNOWN CASE: the span at the take");
     let known = Goes::point(c.g);
     let (feet, places) = carried_to(&mut c, span, &known);
+    open_window(&c.w);
     let got = c.hands[0].act("part:put", crew, known.params());
     say!("KNOWN CASE: the put: {got:?}");
+    close_window(&c, "KNOWN CASE");
     let k = place_as_the_engine_has_it(&c, &got, &places).expect("KNOWN CASE: a place");
     let at = format!("(at {},{} m;", as_printed(feet[k].x), as_printed(feet[k].z));
     assert!(
@@ -1421,7 +1733,9 @@ fn step_out_real_grips_short_spans_go_in() {
     assert!(carry_to(&mut c, yard), "SETUP: back to the yard");
     let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
     assert_eq!(got.kind, 1, "SETUP: set down: {got:?}");
+    let mut began = Vec::new();
     for n in 0..GRIPS {
+        began.push((n, last_entry(&entries_now(&c.w))));
         let mid = where_is(&c.w, part).2;
         let far = 1.6e6 + 0.4e6 * (n % 5) as f64;
         let start = |k: usize, more: f64| {
@@ -1540,6 +1854,7 @@ fn step_out_real_grips_short_spans_go_in() {
                 );
             }
             let held = grips(&c);
+            open_window(&c.w);
             let got = c.hands[k].act("part:put", crew, params);
             say!("{what}: {got:?}");
             place_as_the_engine_has_it(&c, &got, &places);
@@ -1570,6 +1885,12 @@ fn step_out_real_grips_short_spans_go_in() {
         let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
         assert_eq!(got.kind, 1, "ATTEMPT {n}: set down: {got:?}");
     }
+    // No counted put's window has a move in it ([`close_window`]). The rest of the takes are not claimed free of them.
+    for s in said_of_all(&c.w, &entries_now(&c.w)) {
+        let attempt = began.iter().rev().find(|(_, from)| s.sequence > *from);
+        let attempt = attempt.map_or("the setup".to_owned(), |(n, _)| format!("attempt {n}"));
+        say!("THE WORLD SAID, in {attempt}: {}", s.text());
+    }
     say!(
         "RESULT: {GRIPS} attempts, {} takes, spans {spans:?}; {short} short and put, {clear} of them not needing the \
          step; counted by (sender, here): {counted:?}",
@@ -1588,13 +1909,13 @@ fn step_out_real_grips_short_spans_go_in() {
         !counted.is_empty(),
         "no real short span whose put needed the step in {GRIPS} attempts: not shown"
     );
+    no_window_left_open();
 }
 
 /// Every `souls:asleep` the world has said of `body` (its wind-down's own record, B16).
 fn asleep(w: &Seeded, body: Id) -> bool {
-    logged(w)
+    entries_now(w)
         .iter()
-        .flat_map(|p| p.effects.iter())
         .filter(|e| e.envelope.node == body)
         .flat_map(|e| e.events.iter().flatten())
         .any(|ev| ev.name.as_str() == "souls:asleep")
@@ -1693,6 +2014,7 @@ fn step_out_never_onto_a_sleepers_head_or_feet() {
     assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "still held");
     assert_eq!(rest(&c.w, &[third])[0], node, "the sleeper stays");
     assert!(lies(&c.w, third), "and sleeps on");
+    no_window_left_open();
 }
 
 /// A Soul asleep 2.6 m beside it, its whole body clear: the put goes in, and it sleeps on.
@@ -1707,6 +2029,7 @@ fn step_out_past_a_sleeper_just_clear() {
     stepped_clear(&c, &goes, &feet, &places, &held);
     assert_eq!(rest(&c.w, &[third])[0], node, "the sleeper stays");
     assert!(lies(&c.w, third), "and sleeps on");
+    no_window_left_open();
 }
 
 /// The control for the sleeper's refusal: a Soul standing, awake, 1.5 m beside the front's way out is in nobody's way,
@@ -1730,6 +2053,7 @@ fn step_out_past_a_soul_standing_where_the_sleeper_lies() {
     assert_eq!(got.kind, 1, "put beside a standing Soul: {got:?}");
     stepped_clear(&c, &goes, &feet, &places, &held);
     assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
+    no_window_left_open();
 }
 
 /// A creator's place of a thing of the kind `kind` into slot `slot` of `holder`, the batch's name `name`.
