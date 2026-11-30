@@ -3438,6 +3438,14 @@ impl Engine {
                 middle.is_some_and(|m| apart(Vec3::new(m[0], 0, m[1]), s.start.0) <= BACK_SLACK);
             if near {
                 self.carries.insert(activity, carry);
+                // #5581: back in its carriers' hands; its holds say so next, so a start between the two sets it down.
+                let lifted = sim::activity::carry::LIFTED;
+                if let Some(v) = Name::new(lifted).map(Value::Text)
+                    && let Err(r) =
+                        self.set_goal(tree, now, activity, vec![(sim::activity::carry::F_TRACK, v)])
+                {
+                    eprintln!("worldd: {} back in hand was not kept: {r}", show(activity));
+                }
                 let word = (now, Actor::Soul(s.by.1), Cause::Intent(s.by.0));
                 if let Err(r) = regrip(
                     &mut self.activities,

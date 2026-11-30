@@ -8,7 +8,7 @@
 //!   pose as its last sample, the span between its front and its back and each side's place as they stand now (the
 //!   lift's are not stored; a crew walking together keeps them, so the carry is judged from where it stopped). A part
 //!   the crew had taken is its own again (`Assembly::held_again`), so its put is the crew's.
-//! - **What says it was carried** is on its node: its lift has ended and no set-down has begun ([`F_TRACK`] is
+//! - **What says it was carried** is on its node: its lift has ended and no set-down or set-in has begun ([`F_TRACK`] is
 //!   [`LIFTED`]), its holds are [`grips::CARRY`] of this load, one for each member and no one else, and each member is
 //!   within reach of its hold (`crate::assembly::out_of_reach`, as at the lift).
 //! - **What is not kept** goes on as before, by name: a load on a lift's, a set-down's or a set-in's track, a raise
@@ -70,7 +70,7 @@ impl Engine {
                 matches!(n.fields().get(&F_TRACK), Some(Value::Text(t)) if t.as_str() == LIFTED)
             });
         if !lifted {
-            return Err("its lift had not ended, or its set-down had begun".into());
+            return Err("its lift had not ended, or its set-down or set-in had begun".into());
         }
         let holds = holds_on(tree, carry.activity)
             .filter(|h| {

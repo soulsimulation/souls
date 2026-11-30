@@ -161,9 +161,9 @@ pub const F_GOAL: u64 = 148;
 /// judged against its load: the part it holds, else the load it was opened on, else this field. Only on the node, so
 /// it survives a restart with its goal. 149: 8 is a window's width (`crate::setdown::F_WIDTH`), 148 the goal.
 pub const F_LOAD: u64 = 149;
-/// Where a crew's lift or set-down is (#5581), a field of its activity node: the last of `souls:lift`, `souls:lifted`
-/// and `souls:set-down` its world said of it (`Activities::carry_track`, in that word's own entry). [`LIFTED`]: the
-/// load is in its carriers' hands. A restart takes up only such a carry again. 151: 150 is `structure::F_BRACED`.
+/// Where a crew's lift, set-down or set-in is (#5581), a field of its activity node: the last of `souls:lift`,
+/// `souls:lifted`, `souls:set-down` and `souls:fit` its world said of it (`Activities::carry_track`, in that word's own
+/// entry), or `souls:lifted` again once a refused set-in is back. [`LIFTED`]: the load is in its carriers' hands. A restart takes up only such a carry again. 151: 150 is `structure::F_BRACED`.
 pub const F_TRACK: u64 = 151;
 /// The lift's track has ended: the load is in its carriers' hands.
 pub const LIFTED: &str = "souls:lifted";

@@ -2336,6 +2336,8 @@ mod grips;
 mod height;
 #[path = "carry_served/hoist.rs"]
 mod hoist;
+#[path = "carry_served/kept.rs"]
+mod kept;
 #[path = "carry_served/lying.rs"]
 mod lying;
 #[path = "carry_served/raise.rs"]

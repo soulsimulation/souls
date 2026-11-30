@@ -19,7 +19,7 @@ fn bundle_at() -> Vec3 {
 
 /// [`world`] with the shade's and the loading spot's kinds, a timber rail at [`rail_at`] and a timber bundle at
 /// [`bundle_at`].
-fn grips_world(d: &Path) -> String {
+pub(super) fn grips_world(d: &Path) -> String {
     let facts = world(d);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
     for f in std::fs::read_dir(&root).unwrap() {
@@ -101,7 +101,7 @@ fn words(dir: &Path, activity: Id) -> Vec<Holds> {
 }
 
 /// `activity`'s holds as its node's field last had them in the log (the state a page reads), or none.
-fn field(dir: &Path, activity: Id) -> Option<Holds> {
+pub(super) fn field(dir: &Path, activity: Id) -> Option<Holds> {
     effects(dir)
         .iter()
         .filter_map(|e| match &e.body {
@@ -129,7 +129,7 @@ pub(super) fn by_body(h: &Holds) -> BTreeMap<String, String> {
 
 /// Where a crew of `n` stands at a load whose middle is `at`, lying along z, its front north: the front and the back
 /// at its ends, its sides at their places ([`Load::side_places`]), in join order.
-fn places_north(at: Vec3, load: &Load, n: usize) -> Vec<Vec3> {
+pub(super) fn places_north(at: Vec3, load: &Load, n: usize) -> Vec<Vec3> {
     let [back, front] = load.places();
     let mut p = vec![spot(at, front, true), spot(at, back, true)];
     for side in load.side_places().iter().take(n - 2) {
@@ -515,12 +515,18 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
 
 /// `worldd serve` again on the world in `dir`, on `socket`.
 pub(super) fn serve_again(dir: &Path, socket: &Path) -> Served {
+    serve_with(dir, socket, &[])
+}
+
+/// [`serve_again`] with `more` arguments.
+pub(super) fn serve_with(dir: &Path, socket: &Path, more: &[&str]) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
         .arg("--socket")
         .arg(socket)
         .args(["--machine", "test-machine"])
+        .args(more)
         .env_remove("WORLDD_STORE")
         .env_remove("DIRECTORY_STORE_URL")
         .env_remove("SOULS_BACKUP_URL")
