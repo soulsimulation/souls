@@ -171,7 +171,6 @@ test('a held bowl rests on an open palm, rigid in the hand, and is sipped at the
             unnatural.push(...outside(label+' idle sip '+t,w,k=>k==='bend'?[0,NATURAL.bend[1]-IDLE_MARGIN]:[NATURAL[k][0]+IDLE_MARGIN,NATURAL[k][1]-IDLE_MARGIN]));}
           }finally{still.dispose();}
           console.log('wrist',label,'idle sip, least and most',JSON.stringify(Object.fromEntries(Object.entries(worst).map(([k,v])=>[k,v.map(x=>+x.toFixed(1))]))));
-          assert.equal(unnatural.length,0,label+' the wrist is unnatural: '+unnatural.slice(0,12).join('; ')+(unnatural.length>12?'; and '+(unnatural.length-12)+' more':''));
           for(const s of [.25,.5,.75,1]){
             const t=(start+800_000*smoothInverse(s))/1e6+(s===1?.2:0);sip.show(t,9000+t);
             const c=physical(sip,label+' sip '+s);
@@ -191,6 +190,7 @@ test('a held bowl rests on an open palm, rigid in the hand, and is sipped at the
               assert.ok(bite.y<far.y,label+' near rim down');
             }
           }
+          assert.equal(unnatural.length,0,label+' the wrist is unnatural: '+unnatural.slice(0,12).join('; ')+(unnatural.length>12?'; and '+(unnatural.length-12)+' more':''));
         }finally{sip.dispose();}
         const cutAt=start+1_000_000,cut=create(body({...sipping,consumes:[{...consume,ended:{at:cutAt,how:'interrupted'}}]})),plain=create(body(sipping));
         try{

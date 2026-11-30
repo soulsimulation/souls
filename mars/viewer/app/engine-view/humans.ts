@@ -1,6 +1,6 @@
 import {HELD_ARM_EASE,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { heldProjections, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
-import { applyOpenHand, handGoal, headAxesOf, mouthOf, openHandOf, restOnPalm, setHand, sipWeight, type OpenHand } from './held-hold.ts';
+import { applyOpenHand, handGoal, headAxesOf, mouthOf, openHandOf, restOnPalm, setHand, shareForearmTwist, sipWeight, wristRestOf, type OpenHand } from './held-hold.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -469,6 +469,9 @@ const SEAT_DEFAULT = 0.45; // m, when the seat fixture is unknown (take replay)
 const SEAT_MATCH = 0.8; // m, body point to nearest seat point (covers the sit-down / stand-up approach line)
 const SEATED = new Set(['sit', 'sit-down', 'stand-up']);
 const OVERLAYS = new Set(['eat', 'serve', 'drink', ...ACTIVITY_OVERLAYS]);
+/** E309 (#5439): a sip from a thing resting on the palm. Its tilt, near rim down; the elbow's angle out from straight
+ * down; the forearm's share of the wrist's turn (radians, radians, ratio). */
+const SIP = { tilt: (30 * Math.PI) / 180, elbow: (20 * Math.PI) / 180, twist: 0.6 } as const;
 /** Soul Actions 44: the lips from the rig's head bone, in the body frame of a 1.75 m body (scaled by height). */
 const CUP_LIPS = { fwd: 0.1, up: 0.02 } as const;
 /** #2197: where the eating palm stops, from the head bone: in front of the chin, with the food above it at the lips. */
@@ -2019,7 +2022,9 @@ export class HumanViews {
 
   /** E309 A4/A5: the holding arm puts its open palm up under the thing at the carry target; a recorded consume of
    * this thing by this hand with a contact point the thing has brings that point to the mouth, the thing turned to the
-   * head and tilted 20 degrees, near rim down. The head is not moved. Blended from the attained pose by `weight`. */
+   * head and tilted SIP.tilt, near rim down. The elbow comes in low under the hand, so the forearm lifts the thing and
+   * the wrist stays natural, and the forearm takes its share of the wrist's turn. The head is not moved. Blended from the attained pose by
+   * `weight`. */
   private restingHold(v: View, arm: Arm, current: {picture:HeldPicture; hand:'left'|'right'}, id: string, rest: THREE.Matrix4,
     carry: THREE.Vector3, out: number, weight: number, h: THREE.Object3D) {
     const move = v.consumeMove, contact = move?.contact ? current.picture.points?.[move.contact] : undefined;
@@ -2038,12 +2043,12 @@ export class HumanViews {
       }
       if (mouth && hF) {
         const hR = V().crossVectors(hF,UP).normalize();
-        const sipGoal = new THREE.Quaternion().setFromAxisAngle(hR,20*Math.PI/180).multiply(new THREE.Quaternion().setFromUnitVectors(_fwd,hF)).multiply(carryGoal);
+        const sipGoal = new THREE.Quaternion().setFromAxisAngle(hR,SIP.tilt).multiply(new THREE.Quaternion().setFromUnitVectors(_fwd,hF)).multiply(carryGoal);
         goal = carryGoal.clone().slerp(sipGoal,sip);
       }
     }
     const pole = V().copy(_right).multiplyScalar(out*.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2);
-    if (mouth && hF) pole.lerp(V().copy(_right).multiplyScalar(out*.8).addScaledVector(UP,-.6),sip);
+    if (mouth && hF) pole.lerp(V().copy(_right).multiplyScalar(out*Math.sin(SIP.elbow)).addScaledVector(UP,-Math.cos(SIP.elbow)),1-(1-sip)**2.6); // the elbow comes in ahead of the hand, so the wrist never swings wide on the way
     const bones = [arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb], attained = bones.map(b => b.quaternion.clone());
     applyOpenHand(arm,this.openHandOf(v,arm)!);
     const point = contact ? new THREE.Vector3(...contact) : null, target = V();
@@ -2057,6 +2062,7 @@ export class HumanViews {
       armTo(arm,target,1,.98,h,pole);
     }
     setHand(arm,goal);
+    if (mouth && hF) { const wrist = wristRestOf(arm,h); if (wrist) shareForearmTwist(arm,wrist,SIP.twist*sip); }
     if (weight < 1) bones.forEach((b,k) => b.quaternion.copy(attained[k].slerp(b.quaternion,weight)));
     h.updateMatrixWorld(true);
   }

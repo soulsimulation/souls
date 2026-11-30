@@ -74,6 +74,28 @@ export function openHandOf(arm: Arm, holder: THREE.Object3D): OpenHand | null {
   return open;
 }
 
+/** The wrist's turn from its forearm in the rig's bind pose (the hand bone's own rotation there). */
+export function wristRestOf(arm: Arm, holder: THREE.Object3D): THREE.Quaternion | null {
+  const sk = skinsOf(holder, arm.hand)[0]?.skeleton; if (!sk) return null;
+  const inverse = (b: THREE.Object3D) => sk.boneInverses[sk.bones.indexOf(b as THREE.Bone)];
+  const forearm = inverse(arm.lower), hand = inverse(arm.hand); if (!forearm || !hand) return null;
+  const q = new THREE.Quaternion();
+  forearm.clone().multiply(hand.clone().invert()).decompose(new THREE.Vector3(), q, new THREE.Vector3());
+  return q;
+}
+
+/** A4's forearm rule: turn the forearm about its own axis by `share` of the hand's turn about it from bind, so the skin
+ * at the wrist is not wrung. The wrist joint stays where it is and the hand keeps its world rotation. */
+export function shareForearmTwist(arm: Arm, rest: THREE.Quaternion, share: number): void {
+  if (share <= 0) return;
+  const axis = arm.hand.position.clone().normalize(), d = arm.hand.quaternion.clone().multiply(rest.clone().invert());
+  let twist = 2 * Math.atan2(d.x * axis.x + d.y * axis.y + d.z * axis.z, d.w);
+  if (twist > Math.PI) twist -= 2 * Math.PI; else if (twist < -Math.PI) twist += 2 * Math.PI;
+  const hand = arm.hand.getWorldQuaternion(new THREE.Quaternion()), forearm = wp(arm.hand).sub(wp(arm.lower)).normalize();
+  turn(arm.lower, forearm, share * twist);
+  setWorldQuat(arm.hand, hand);
+}
+
 /** Copy the open hand onto the bones by `weight` (slerp from what they are now). */
 export function applyOpenHand(arm: Arm, open: OpenHand, weight = 1): void {
   handBones(arm).forEach((b, i) => { if (open[i]) weight >= 1 ? b.quaternion.copy(open[i]) : b.quaternion.slerp(open[i], weight); });
