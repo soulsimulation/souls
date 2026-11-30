@@ -254,11 +254,17 @@ fn pair_to(c: &mut StandCrew, f: Vec3, b: Vec3, what: &str) {
     assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
 }
 
-/// Each carrier walks to exactly `half` µm from `mid` along the frame's line. A walk goes about 70 mm a tick and ends
-/// within 50 mm of its point, so one sent from afar stops wherever its ticks leave it (every span once came out the
-/// same). A last leg of more than 50 and less than 70 mm is one tick's step, which ends on its point: so each walks to
-/// 0.3 m off first, then what is left in equal legs of that length. A carrier not exactly there fails the setup.
+/// Each carrier walks to exactly `half` µm (whole mm) either side of `mid`, rounded to the whole millimetre, along the
+/// frame's line. A walk goes about 70 mm a tick and ends within 50 mm of its point, so one sent from afar stops wherever
+/// its ticks leave it (every span once came out the same). A last leg of more than 50 and less than 70 mm is one tick's
+/// step, which ends on its point, so each walks to 0.3 m off first, then what is left in equal legs of that length. A
+/// walk also ended on its point rounded to the whole millimetre (sent to x 59.916492 m it ended at 59.916000, and to
+/// 59.923169 at 59.923000), so every point here is on one: a span is a whole number of millimetres. A carrier more than
+/// 2 µm off its point fails the setup, saying where it was sent and where it is.
 fn pair_exactly(c: &mut StandCrew, mid: Vec3, half: i64) {
+    assert_eq!(half % 1000, 0, "SETUP: whole millimetres");
+    let whole = |v: i64| (v + 500).div_euclid(1000) * 1000;
+    let mid = v3(whole(mid.x), 0, whole(mid.z));
     let bodies = [c.fb, c.bb];
     let ends = |d: i64| (v3(mid.x + d, 0, mid.z), v3(mid.x - d, 0, mid.z));
     let (f, b) = ends(half + 300_000);
@@ -271,7 +277,7 @@ fn pair_exactly(c: &mut StandCrew, mid: Vec3, half: i64) {
         let legs = plan(from, to) / 65_000 + 1;
         for n in 1..=legs {
             let at = |a: i64, b: i64| a + (b - a) * n / legs;
-            let leg = v3(at(from.x, to.x), 0, at(from.z, to.z));
+            let leg = v3(whole(at(from.x, to.x)), 0, whole(at(from.z, to.z)));
             c.hands[k].walk_to(g, leg);
             let got = socket_end(&mut c.hands[k].s);
             assert_eq!(
@@ -283,7 +289,7 @@ fn pair_exactly(c: &mut StandCrew, mid: Vec3, half: i64) {
         let there = rest(&c.w, &bodies)[k];
         assert!(
             plan(there, to) <= 2,
-            "SETUP: carrier {k} is {} µm off its point, {half} µm out",
+            "SETUP: carrier {k}, sent to {to:?}, is at {there:?}: {} µm off, {half} µm out",
             plan(there, to)
         );
     }
@@ -507,16 +513,17 @@ fn step_out_a_short_crews_put_at_a_point_goes_in_sent_by_the_back() {
     point_put("p5612b", 935_000, 1);
 }
 
-/// A span of 1.844620 m: the shortest of the 47 takes by a client's own `carry grip` so far, to the even µm.
+/// A span of 1.844 m, set by walks: a whole millimetre shorter than the shortest take by a client's own `carry grip`
+/// so far (1.844619 m of 47). It is not one of those takes.
 #[test]
 fn step_out_the_shortest_span_seen_goes_in() {
-    point_put("p5612c", 922_310, 0);
+    point_put("p5612c", 922_000, 0);
 }
 
-/// A span of 1.899930 m, 4 mm short of clear.
+/// A span of 1.900 m, set by walks: its places are 2 mm inside the cut.
 #[test]
 fn step_out_a_span_a_few_millimetres_short_goes_in() {
-    point_put("p5612d", 949_965, 0);
+    point_put("p5612d", 950_000, 0);
 }
 
 /// Into a place in its holder's middle (a kind of this test's own, not a rack's), the 1.87 m span.
