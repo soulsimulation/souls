@@ -185,8 +185,9 @@ fn live(socket: &Path, bodies: &[Id]) -> BTreeMap<Id, (Vec3, bool)> {
 }
 
 /// Where each of `bodies` stands at rest: two reads 0.6 s apart of the live sync ([`live`]) are the same to the
-/// micrometre, no body moves in either, and the last rows of the log's every record ([`last_rows`]) say the same.
-fn rest_on(dir: &Path, socket: &Path, bodies: &[Id]) -> Vec<Vec3> {
+/// micrometre, no body moves in either, and the last rows of the log's every record ([`last_rows`]) say the same. The
+/// last reads, when they have not agreed in `secs` seconds.
+fn try_rest(dir: &Path, socket: &Path, bodies: &[Id], secs: u64) -> Result<Vec<Vec3>, String> {
     let t0 = Instant::now();
     let mut last: Option<Vec<Vec3>> = None;
     loop {
@@ -198,15 +199,21 @@ fn rest_on(dir: &Path, socket: &Path, bodies: &[Id]) -> Vec<Vec3> {
         let rows = last_rows(dir, bodies);
         let good = still.as_ref() == Some(&rows);
         if good && last == still {
-            return rows;
+            return Ok(rows);
         }
-        assert!(
-            t0.elapsed() < Duration::from_secs(30),
-            "NO RESULT: not at rest, or the sources differ, after 30 s: live {seen:?}, last rows {rows:?}"
-        );
+        if t0.elapsed() >= Duration::from_secs(secs) {
+            return Err(format!(
+                "not at rest, or the sources differ, after {secs} s: live {seen:?}, last rows {rows:?}"
+            ));
+        }
         last = if good { still } else { None };
         std::thread::sleep(Duration::from_millis(600));
     }
+}
+
+/// [`try_rest`], which must agree within 30 s.
+fn rest_on(dir: &Path, socket: &Path, bodies: &[Id]) -> Vec<Vec3> {
+    try_rest(dir, socket, bodies, 30).unwrap_or_else(|e| panic!("NO RESULT: {e}"))
 }
 
 fn socket_of(w: &Seeded) -> PathBuf {
@@ -1628,4 +1635,175 @@ fn step_proof_restart_in_the_middle_of_a_5528_walk() {
 #[test]
 fn step_proof_restart_at_the_end_of_a_5528_walk() {
     restarted_in("p12r6", Kind::Walk, 9);
+}
+
+// ---- 6. What `a4` reads round its put of the east bay's frame B home. Only said: nothing here can fail it. ----
+
+/// Says what stands where when crew `crew` of the Souls `two` (front, back) takes frame `part` home to slot `k` of
+/// `stand`: both the stand's places, every Soul's body at rest, and, with the `span` read at the take, each carrier's
+/// place and every point a step could try by the checks a test can make. `when` is `taken` (gives the span), `before`
+/// or `after` the put.
+#[allow(dead_code)]
+pub(super) fn a4_reads(
+    w: &Seeded,
+    when: &str,
+    two: [Id; 2],
+    crew: Id,
+    part: Id,
+    (stand, k): (Id, u64),
+    span: Option<i64>,
+) -> Option<i64> {
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(w, *s)).collect();
+    let pair = two.map(|s| body_of(w, s));
+    let socket = socket_of(w);
+    let at = match try_rest(&w.dir, &socket, &pair, 20) {
+        Ok(at) => at,
+        Err(e) => {
+            println!("A4READ {when}: NO READING of the two carriers: {e}");
+            return None;
+        }
+    };
+    let apart = plan(at[0], at[1]);
+    println!(
+        "A4READ {when}: the front {} at {:?}, the back {} at {:?}, {apart} µm apart",
+        show(pair[0]),
+        at[0],
+        show(pair[1]),
+        at[1]
+    );
+    if when == "taken" {
+        return Some(apart);
+    }
+    let mut others = Vec::new();
+    for b in bodies.iter().filter(|b| !pair.contains(b)) {
+        match try_rest(&w.dir, &socket, &[*b], 3) {
+            Ok(p) => {
+                println!("A4READ {when}: {} at {:?}", show(*b), p[0]);
+                others.push(p[0]);
+            }
+            Err(e) => println!("A4READ {when}: NO READING of {}: {e}", show(*b)),
+        }
+    }
+    let (copy, rules) = served_copy(w);
+    let t = copy.tree();
+    let (Some(sh), Some(gh), Some(ph)) = (t.handle(stand), t.handle(w.ground), t.handle(part))
+    else {
+        println!("A4READ {when}: NO READING of the stand");
+        return span;
+    };
+    let mut goes = None;
+    for (slot, p) in slot_points(t, sh, gh).unwrap_or_default() {
+        let here: Vec<String> = t
+            .children(sh)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|h| t.node(*h))
+            .filter(|n| n.slot() == Some(slot))
+            .map(|n| format!("{} {}", show(n.id()), n.kind().as_str()))
+            .collect();
+        println!(
+            "A4READ {when}: the stand's slot {slot} at {p:?} holds {here:?} (the tree by the log)"
+        );
+        if slot == k {
+            goes = Some(Goes {
+                node: stand,
+                slot: Some(k),
+                at: v3(p.x, 0, p.z),
+            });
+        }
+    }
+    let Some(goes) = goes else {
+        println!("A4READ {when}: the stand has no slot {k}");
+        return span;
+    };
+    for (j, p) in at.iter().enumerate() {
+        println!(
+            "A4READ {when}: carrier {j} is {} µm from its slot's middle (x {}, z {})",
+            plan(*p, goes.at),
+            p.x - goes.at.x,
+            p.z - goes.at.z
+        );
+    }
+    let n = t.node(ph).unwrap();
+    let (Some(span), true) = (span, when == "before" && n.parent() == Some(crew)) else {
+        println!(
+            "A4READ {when}: the part is in {}; no places worked out",
+            n.parent().map_or("nothing".into(), show)
+        );
+        return span;
+    };
+    let (Some(held), Ok(x)) = (n.place(), xform_to(t, sh, gh)) else {
+        println!("A4READ {when}: NO READING of how the part is held");
+        return Some(span);
+    };
+    // The frame is the same turned a half turn, seated the nearer way: the one its front's place is nearer by.
+    let half = Quat::from_yaw_mdeg(180_000).unwrap();
+    let places = |seat: Quat| -> Option<[Vec3; 2]> {
+        let q = x.rot.then(seat).ok()?.then(conj(held.orientation)).ok()?;
+        let o = q.rotate(held.position).ok()?;
+        let of = |d: i64| {
+            let p = q.rotate(Vec3::new(d, 0, 0)).ok()?;
+            Some(v3(goes.at.x - o.x + p.x, 0, goes.at.z - o.z + p.z))
+        };
+        Some([of(span / 2)?, of(-(span / 2))?])
+    };
+    let Some(places) = [Quat::IDENTITY, half]
+        .into_iter()
+        .filter_map(places)
+        .min_by_key(|p| plan(p[0], at[0]))
+    else {
+        println!("A4READ before: NO READING of the places");
+        return Some(span);
+    };
+    let town = committed_town(&copy, rules, w.ground);
+    let holds = |p: Vec3| town.surfaces[&w.ground].holds([p.x, p.z]);
+    let middle = v3(
+        (places[0].x + places[1].x) / 2,
+        0,
+        (places[0].z + places[1].z) / 2,
+    );
+    println!(
+        "A4READ before: the span read at the take is {span} µm, the node would end at {middle:?}"
+    );
+    for (j, (feet, place)) in at.iter().zip(&places).enumerate() {
+        let (f, p) = (goes.cuts(w, part, *feet), goes.cuts(w, part, *place));
+        println!(
+            "A4READ before: carrier {j}: feet in the cut: {f}; its place {place:?}, {} µm from the middle, in the \
+             cut: {p}; needs a step if its place cannot be taken: {f}",
+            plan(*place, goes.at)
+        );
+        if !f {
+            continue;
+        }
+        for (name, base) in [("place", *place), ("feet", *feet)] {
+            if !goes.cuts(w, part, base) {
+                println!("A4READ before: carrier {j}, the {name} base is clear of the cut");
+                continue;
+            }
+            let far = plan(base, middle).max(1);
+            for step in 1..=10_i64 {
+                let d = step * 10_000;
+                let out = |v: i64| (i128::from(v) * i128::from(d) / i128::from(far)) as i64;
+                let q = v3(
+                    base.x + out(base.x - middle.x),
+                    0,
+                    base.z + out(base.z - middle.z),
+                );
+                let steps = plan(*feet, q) / 5_000 + 1;
+                let way = (0..=steps).all(|s| {
+                    let m = |a: i64, b: i64| a + (b - a) * s / steps;
+                    holds(v3(m(feet.x, q.x), 0, m(feet.z, q.z)))
+                });
+                println!(
+                    "A4READ before: carrier {j}, {name} + {} mm {q:?}: in the cut: {}; ground built again from the \
+                     log (NOT the running ground: an old cut of it may be missing here) holds the way: {way}; the \
+                     nearest other body {:?} µm",
+                    d / 1000,
+                    goes.cuts(w, part, q),
+                    others.iter().map(|o| plan(*o, q)).min()
+                );
+            }
+        }
+    }
+    Some(span)
 }
