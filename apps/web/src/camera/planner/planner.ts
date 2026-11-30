@@ -490,7 +490,11 @@ export class FollowPlanner {
     // (the first shot is the best from where the page's camera happened to be: the camera settles from it at once)
     const settling = this.reason === 'start' || this.reason === 'exit';
     const walker = s.moving && s.kind !== 'ride' && !s.rider;
-    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? (shot.over ?? 0) + T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = covered ? -0.03 : tired ? 0.01 : walker ? (settling || old || came ? T.marginWalk : moment ? T.marginTurn : T.margin) : settling || old || came || (still && moment) ? T.marginMoment : moment ? T.marginCalm[1] : T.marginCalm[0];
+    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? (shot.over ?? 0) + T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill);
+    // (what a still subject and a ride have, and what the big-sky wide has round a walker too: drawing back to it and
+    // coming in again is no move round the walker, and with the walker's margins it was no longer taken on a long walk)
+    const calm = settling || old || came || (still && moment) ? T.marginMoment : moment ? T.marginCalm[1] : T.marginCalm[0];
+    const margin = covered ? -0.03 : tired ? 0.01 : walker ? (settling || old || came ? T.marginWalk : moment ? T.marginTurn : T.margin) : calm;
     if (!tired && shot.over && age < shot.over + 1) { this.betterSince = null; return; }
     // a close shot is steady or it is not taken: it must stand through the whole forecast, with nothing in the line
     // (and the big-sky wide is drawn back to from near where the camera is, never cut to)
@@ -501,7 +505,7 @@ export class FollowPlanner {
     // hand: from behind its subject, or with a destination coming near, the nearest are all on the wrong side)
     const reachable = (c: { shot: Shot; v: Verdict }) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (!!c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend));
     const within = tired || moment || old || settling ? [...reach, ...[...list].sort((a, b) => b.v.quality - a.v.quality).slice(0, 48).filter((c) => !reach.includes(c) && reachable(c))] : reach;
-    for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + margin && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
+    for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
     if (!better && behindTired && this.mayCut(t)) {
       // (this cut is the camera's own choice, so it never crosses the line; straight behind, the camera is on it)
       const cut = this.confirmed(t, s, best, (c) => fit(c) && c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= Math.min(cur.lasts, T.faceLasts) && stays(c.shot));
