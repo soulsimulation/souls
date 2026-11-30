@@ -456,7 +456,8 @@ enum Base {
 }
 
 /// Which base the rule stepped a carrier who ended at `end` from, and how many 10 mm steps out (0: main's own walk, to
-/// its place). Told by the point itself: `end` is, to 2 µm, one of the points the rule tries from that base
+/// its place). This is the base this test works out: the engine does not report the one it used. It is told by the
+/// point itself: `end` is, to 2 µm, one of the points the rule tries from that base
 /// (`clear_out`'s, up to its cap, out along the line from the middle between the two places) and none of the other's.
 /// The rule tries its place's points first, so one from its feet says no point from its place would do. None, so no
 /// result, when `end` is on neither (a walk beside the part would be) or on both.
@@ -478,7 +479,9 @@ fn base_used(end: Vec3, feet: Vec3, place: Vec3, places: &[Vec3; 2]) -> Option<(
         (Some(n), None) => Some((Base::Place, n)),
         (None, Some(n)) => Some((Base::Feet, n)),
         (place, feet) => {
-            say!("NO RESULT: {end:?} is a point from its place: {place:?}, and from its feet: {feet:?}");
+            say!(
+                "NO RESULT: {end:?} is a point from its place: {place:?}, and from its feet: {feet:?}"
+            );
             None
         }
     }
@@ -1627,7 +1630,8 @@ fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
 }
 
 /// A Soul asleep on the ground, its node 1.5 m beside the front's way out: nearer than its whole body may reach and a
-/// body's radius. Refused before anyone moves, and it sleeps on.
+/// body's radius. Refused before anyone moves, and it sleeps on. The refusal is main's, its next still loops, and the
+/// crew is still stuck: a way that is blocked is a gap this leaves open (#5616), not one this passes.
 #[test]
 fn step_out_never_onto_a_sleepers_head_or_feet() {
     let (mut c, span, goes, node) = beside_a_sleeper("p5612s", 1_500_000);

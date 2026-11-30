@@ -3716,10 +3716,26 @@ mod tests {
         turn: Quat,
         /// How high the front's and the back's ground is, µm (a slope's).
         rise: [i64; 2],
+        /// When the put is asked.
+        now: Micros,
     }
 
     /// Half the frame's width: where each carrier holds its edge, µm from its middle.
     const EDGE: i64 = 609_500;
+
+    /// What the body not of the crew is on, and how it moves.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Rests {
+        /// The crew's own ground, still.
+        Ground,
+        /// The same, with a sample at 0 that gives it this speed along x, µm/s.
+        Moving(i64),
+        /// A holder's own floor, the holder on the crew's ground (a porch, a deck).
+        Floor,
+        /// A holder's slot (a seat), and one whose point the holder does not state, so nothing says where it is.
+        Seat,
+        SeatOfNoPoint,
+    }
 
     impl PutWorld {
         fn new() -> PutWorld {
@@ -3739,6 +3755,16 @@ mod tests {
 
         /// [`PutWorld::made`] on ground of the kind `ground_kind`.
         fn on(ground_kind: &str, stranger_at: Vec3, line: [i64; 2]) -> PutWorld {
+            PutWorld::resting(ground_kind, stranger_at, line, Rests::Ground)
+        }
+
+        /// [`PutWorld::on`], the body not of the crew at `stranger_at` of the ground as `rests` says.
+        fn resting(
+            ground_kind: &str,
+            stranger_at: Vec3,
+            line: [i64; 2],
+            rests: Rests,
+        ) -> PutWorld {
             use replica::effects::{
                 Body, Change, ChangeRec, Envelope, Part, Rest, fixture_bytes, schema_hash,
             };
@@ -3774,12 +3800,13 @@ mod tests {
                 .expect("the frame's crew");
             let (frame_k, crew_k) = (full(&named(&frame), 1), full(carry, 2));
             let (ground_k, body_k) = (full(ground_kind, 3), full("test:walker", 4));
+            let holder_k = full("test:holder", 5);
             let mut mint = Minter::new(replica::ids::Scope([0x56; 16]));
             let mut id = || mint.mint().expect("an id");
             let (ground, part) = (id(), id());
             let (bodies, souls) = ([id(), id()], [id(), id()]);
-            let stranger = id();
-            let names = [&ground_k, &frame_k, &crew_k, &body_k];
+            let (stranger, holder) = (id(), id());
+            let names = [&ground_k, &frame_k, &crew_k, &body_k, &holder_k];
             let hash = replica::ids::Hash::of(replica::ids::Purpose::Fixture, b"souls/5612/1");
             let header = Header::read(
                 &encode(&Value::Map(BTreeMap::from([
@@ -3813,6 +3840,14 @@ mod tests {
                         kind("place", &["thing", "body", &crew_k], none()),
                     ),
                     (frame_k.clone(), kind("thing", &[&crew_k], none())),
+                    (
+                        holder_k.clone(),
+                        kind(
+                            "thing",
+                            &["body"],
+                            BTreeMap::from([(7, ["body".to_owned()].into())]),
+                        ),
+                    ),
                     (body_k.clone(), kind("family", &[], none())),
                     (crew_k.clone(), kind("activity", &[], takes)),
                 ]),
@@ -3861,7 +3896,59 @@ mod tests {
                 let at = Vec3::new(20_000_000, 0, k as i64 * 2_000_000);
                 changes.push(make(*b, &body_k, at, BTreeMap::new()));
             }
-            changes.push(make(stranger, &body_k, stranger_at, BTreeMap::new()));
+            // The holder's origin is off the body, so only its whole way up to the ground says where the body is.
+            let off = Vec3::new(-300_000, 500_000, 0);
+            let row = [7, off.x / 1000, off.y / 1000, off.z / 1000];
+            let point = Value::Array(vec![Value::Array(row.map(int).to_vec())]);
+            let fields = match rests {
+                Rests::Seat => BTreeMap::from([(sim::ground::scene::F_SLOTS, point)]),
+                _ => BTreeMap::new(),
+            };
+            let (slot, support) = match rests {
+                Rests::Seat | Rests::SeatOfNoPoint => (Some(7), Support::Slot),
+                _ => (
+                    None,
+                    Support::Surface {
+                        surface: holder,
+                        height: 0,
+                    },
+                ),
+            };
+            let pose = match rests {
+                Rests::Ground | Rests::Moving(_) => on(stranger_at),
+                _ => Pose {
+                    frame: Frame { node: holder, slot },
+                    position: if slot.is_some() { Vec3::ZERO } else { off },
+                    orientation: Quat::IDENTITY,
+                    support,
+                },
+            };
+            if pose.frame.node == holder {
+                let at = Vec3::new(
+                    stranger_at.x - off.x,
+                    stranger_at.y - off.y,
+                    stranger_at.z - off.z,
+                );
+                changes.push(make(holder, &holder_k, at, fields));
+            }
+            changes.push(Change::Create {
+                node: stranger,
+                kind: n(&body_k),
+                pose,
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            });
+            if let Rests::Moving(speed) = rests {
+                changes.push(Change::Motion(HandOff {
+                    node: stranger,
+                    at: 0,
+                    from: Owner::Mover,
+                    to: Owner::Mover,
+                    pose,
+                    linear: Vec3::new(speed, 0, 0),
+                    angular: Vec3::ZERO,
+                }));
+            }
             let first = Effect {
                 envelope: Envelope {
                     sequence: 0,
@@ -4022,6 +4109,7 @@ mod tests {
                 line,
                 turn,
                 rise: [0, 0],
+                now: 3_000,
             }
         }
 
@@ -4078,7 +4166,7 @@ mod tests {
                     &mut self.tree,
                     &self.acts,
                     &self.mint,
-                    3_000,
+                    self.now,
                     by,
                     self.crew,
                     (self.ground, None, Some(at)),
@@ -4461,6 +4549,72 @@ mod tests {
             let mut w = PutWorld::with(at);
             w.stranger = w.bodies[0];
             refused_as_before(&mut w, "a body that cannot be read");
+        }
+    }
+
+    /// #5612: a body on something on the crew's ground counts where it is on the ground's plan: one on a low porch
+    /// beside the step's end, and one on a deck 2.5 m over it, whom the step could not touch (what leaving no body out
+    /// for its height costs). In a slot (seated), its whole height and radius count from its node, whichever way it is
+    /// turned. Each is asked just clear, and a micrometre nearer.
+    #[test]
+    fn a_step_keeps_its_room_from_a_body_on_a_porch_a_deck_or_a_seat() {
+        let (span, feet, out) = STUCK;
+        let line = [1_000_000, 0];
+        let world = |at: Vec3, rests| {
+            PutWorld::resting(sim::ground::scene::GROUND, at, line, rests)
+        };
+        for (rests, y, room) in [
+            (Rests::Floor, 150_000, 560_000),
+            (Rests::Floor, 2_500_000, 560_000),
+            (Rests::Seat, 450_000, 2_310_000),
+        ] {
+            let why = format!("{rests:?}, {y} µm up, {room} µm of room");
+            let at = |out: i64| Vec3 { y, ..beyond(out, 0) };
+            let mut w = world(at(room), rests);
+            let walks = w.put(span, feet).unwrap_or_else(|r| panic!("{why}: {r:?}"));
+            assert_eq!(w.ends(feet, &walks), [out, feet[1]], "{why}: just clear");
+            refused_as_before(&mut world(at(room - 1), rests), &why);
+        }
+    }
+
+    /// #5612: a body nothing says the place of (in a slot whose point its holder does not state) stops every step,
+    /// however far off its holder is. In the same slot with its point stated, it stops nobody from there.
+    #[test]
+    fn a_body_that_cannot_be_placed_stops_every_step_however_far_off() {
+        let (span, feet, _) = STUCK;
+        let line = [1_000_000, 0];
+        let at = Vec3::new(900_000_000, 0, 900_000_000);
+        let world = |rests| PutWorld::resting(sim::ground::scene::GROUND, at, line, rests);
+        let put = world(Rests::Seat).put(span, feet);
+        put.expect("placed, it is in nobody's way");
+        refused_as_before(&mut world(Rests::SeatOfNoPoint), "a body with no place");
+    }
+
+    /// #5612: a moving body counts where its last sample has carried it by the put, not where the sample was: one
+    /// coming nearer is refused where it would stand too near by then, and one going away lets the step through. After
+    /// 1 s its sample carries it no further. Where it goes after the put is asked is not looked at.
+    #[test]
+    fn a_moving_body_counts_where_its_last_sample_has_carried_it() {
+        let (span, feet, out) = STUCK;
+        let line = [1_000_000, 0];
+        let world = |from: i64, speed: i64, now: Micros| {
+            let rests = Rests::Moving(speed);
+            let mut w =
+                PutWorld::resting(sim::ground::scene::GROUND, beyond(from, 0), line, rests);
+            w.now = now;
+            w
+        };
+        // Half a second on: 1 m/s nearer, 1 m/s away. Three seconds on: 1 m, not 3 m.
+        for (from, speed, now) in [
+            (1_060_000, -1_000_000, 500_000),
+            (60_000, 1_000_000, 500_000),
+            (1_560_000, -1_000_000, 3_000_000),
+        ] {
+            let why = format!("from {from} µm beyond, {speed} µm/s, {now} µs on");
+            let mut w = world(from, speed, now);
+            let walks = w.put(span, feet).unwrap_or_else(|r| panic!("{why}: {r:?}"));
+            assert_eq!(w.ends(feet, &walks), [out, feet[1]], "{why}: just clear");
+            refused_as_before(&mut world(from - 1, speed, now), &why);
         }
     }
 
