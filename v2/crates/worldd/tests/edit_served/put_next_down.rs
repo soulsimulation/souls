@@ -267,6 +267,18 @@ async fn wait_back(w: &Seeded, a: &mut GwSoul, c: Id, part: Id, (fb, bb): (Id, I
     (secs, back, counts)
 }
 
+/// The polls' stand-in: 12 s with nothing sent, then whether both carriers are still by the engine's readings (2 s
+/// apart) and the part is with its crew in the served copy. The carry's own record is not read here.
+async fn wait_quiet(w: &Seeded, c: Id, part: Id, (fb, bb): (Id, Id)) -> bool {
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    let was = (now_at(fb), now_at(bb));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let now = (now_at(fb), now_at(bb));
+    let (still, rides) = (was == now && !now.0.3 && !now.1.3, where_is(w, part).0 == Some(c));
+    println!("  nothing sent for 12 s; both still by the engine's readings: {still} ({now:?}); the part with its crew in the served copy: {rides}; no engine carry-record reading");
+    still && rides
+}
+
 /// `soul` walks 1 m straight away from `mid` along x, as anyone's walk: its answer, and how far it went by the engine.
 async fn walk_1m(soul: &mut GwSoul, ground: Id, body: Id, mid: Vec3, who: &str) -> bool {
     let (at, ..) = now_at(body);
@@ -392,8 +404,9 @@ async fn down(tag: &str, t: &str) -> String {
     };
     // A put refused at its commit brings the part back first (older builds): waited for by the engine's own record.
     if no_poll {
-        tokio::time::sleep(Duration::from_secs(12)).await;
-        println!("  no polls in this start: waited 12 s");
+        if !wait_quiet(&w, c, part, (fb, bb)).await {
+            return format!("span {span}: {refused}; after 12 s the crew was not ready by the readings: nothing more was tried");
+        }
     } else if !no_put {
         let (secs, ok, counts) = wait_back(&w, &mut a, c, part, (fb, bb)).await;
         if !counts {
@@ -412,16 +425,23 @@ async fn down(tag: &str, t: &str) -> String {
         for n in 1..=3 {
             let got = a.act("part:put", c, put_again.clone()).await;
             println!("  the same put again, try {n}: {} {} {}", got.kind, got.reason, got.detail);
+            if let Some(l) = probe_lines().iter().rfind(|l| l.starts_with("ENGINE crew")) {
+                println!("    {l}");
+            }
             said.push(format!("{} {}", got.kind, got.reason));
             if got.kind == 1 {
                 break;
             }
-            let (_, ok, counts) = wait_back(&w, &mut a, c, part, (fb, bb)).await;
+            let (_, ok, counts) = if no_poll {
+                (0, wait_quiet(&w, c, part, (fb, bb)).await, true)
+            } else {
+                wait_back(&w, &mut a, c, part, (fb, bb)).await
+            };
             if !counts {
                 return format!("span {span}: {refused}; put again: {}; the polls after try {n} are not shown to have changed nothing, so THIS START DOES NOT COUNT", said.join(", "));
             }
             if !ok {
-                said.push("the part was not back in 30 s".into());
+                said.push("the crew was not ready again in time".into());
                 break;
             }
         }
@@ -438,6 +458,9 @@ async fn down(tag: &str, t: &str) -> String {
         }
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let got = a.act("part:put", c, BTreeMap::from([(1, w.ground.to_value()), (3, Value::Array(vec![int(80 * M), int(0), int(-28 * M)]))])).await;
+        if let Some(l) = probe_lines().iter().rfind(|l| l.starts_with("ENGINE crew")) {
+            println!("    {l}");
+        }
         println!("  put there: {} {} {}; front {:?} back {:?}", got.kind, got.reason, got.detail, now_at(fb), now_at(bb));
         return format!("span {span}: {refused}; carried away: {}; put there: {} {}", said.join(", "), got.kind, got.reason);
     }
