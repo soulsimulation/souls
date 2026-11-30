@@ -203,6 +203,27 @@ pub fn handover_ask() -> Vec<u8> {
     encode(&Value::Map([(HANDOVER, Value::Array(Vec::new()))].into())).unwrap_or_default()
 }
 
+/// The key of the presence frame to the world (#5378; worldd's `away::PRESENCE`): whose clients are connected,
+/// `{33: {1: [[grant, 1 here | 0 away], ...], 2: 1 whole | 0}}`, the grant as the tokens file writes it. Sent when a
+/// Soul's first socket signs in or its last one goes, and whole (every Soul with a socket) at each connection.
+pub const PRESENCE: u64 = 33;
+
+/// A presence frame ([`PRESENCE`]) of `rows` (a Soul's grant, whether its client is here); `whole` when it names every
+/// Soul connected.
+pub fn presence_frame(rows: &[(crate::token::Grant, bool)], whole: bool) -> Vec<u8> {
+    let rows = rows
+        .iter()
+        .map(|(g, here)| {
+            Value::Array(vec![
+                Value::Bytes(g.to_text().into_bytes()),
+                Value::Uint(u64::from(*here)),
+            ])
+        })
+        .collect();
+    let p = BTreeMap::from([(1, Value::Array(rows)), (2, Value::Uint(u64::from(whole)))]);
+    encode(&Value::Map(BTreeMap::from([(PRESENCE, Value::Map(p))]))).unwrap_or_default()
+}
+
 /// The answer to an intent sent while the world restarts.
 pub const RESTARTING: &str = "world.restarting";
 
@@ -446,6 +467,15 @@ impl State {
 }
 
 impl Link {
+    /// #5378: a presence frame ([`presence_frame`]) to the world now, if it is reachable; a word while it is away is
+    /// not kept, since each connection begins with the whole word.
+    pub fn tell(&self, frame: Vec<u8>) {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(out) = &s.out {
+            let _ = out.send(frame);
+        }
+    }
+
     /// Hands an intent to the world, keeping it until it is answered; `received` is when its socket read it (the
     /// steady clock, [`times::stamp`]) and `left` how long its expiry was off then, µs. It is charged against its
     /// agent's [`KEPT_MOST`], and refused ([`Sent::Full`]) when that would go over.
@@ -841,8 +871,13 @@ pub async fn run(gw: Arc<Gateway>, path: PathBuf) {
         let mut queue = gw.link.connected();
         // #3784: with a directory, ask the world for its Souls' wind-down words (now, and each change after).
         let ask = gw.mailbox.get().map(|_| crate::mailbox::states_ask());
+        // #5378: every Soul whose client is connected, read once the queue is open, so a change after it follows it.
+        let present = presence_frame(&gw.present(), true);
         let writer = tokio::spawn(async move {
-            for ask in std::iter::once(handover_ask()).chain(ask) {
+            for ask in std::iter::once(handover_ask())
+                .chain(ask)
+                .chain(std::iter::once(present))
+            {
                 let len = u32::try_from(ask.len()).unwrap_or(u32::MAX).to_be_bytes();
                 if write.write_all(&len).await.is_err() || write.write_all(&ask).await.is_err() {
                     return;
@@ -1261,5 +1296,32 @@ mod kept_tests {
         let late = link.syncs_overdue(times::stamp() + SYNC_DEADLINE + 1);
         assert_eq!(late.len(), 3);
         assert_eq!(link.syncs_waiting(), 0);
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+    use crate::token::Grant;
+    use replica::ids::{Id, Scope};
+
+    /// #5378: the world reads the gateway's presence word as sent: each Soul and whether it is here, and whether whole.
+    #[test]
+    fn a_presence_frame_is_read_by_the_world_as_sent() {
+        let soul = |n| Id::new(Scope([0x53; 16]), n).unwrap();
+        let rows = [
+            (Grant::Actor(Actor::Soul(soul(1))), true),
+            (Grant::Actor(Actor::Soul(soul(2))), false),
+        ];
+        let f = presence_frame(&rows, true);
+        assert_eq!(
+            worldd::away::read_frame(&f),
+            Some((vec![(soul(1), true), (soul(2), false)], true))
+        );
+        assert_eq!(worldd::away::read_frame(&handover_ask()), None);
+        assert_eq!(
+            worldd::away::read_frame(&presence_frame(&rows[1..], false)),
+            Some((vec![(soul(2), false)], false))
+        );
     }
 }

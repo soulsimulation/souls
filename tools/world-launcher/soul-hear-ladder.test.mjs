@@ -20,7 +20,7 @@ test('#3379 A2: the guide and instructions.md step 4 give one ladder, in the sam
   for (const r of rungs) assert.ok(step4.includes(flat(r)), `instructions.md step 4 carries: ${r}`);
   const guide = guideText('# head'), cli = guide.match(/\*\*Start of every chat here:\*\* `(.+?) status`/)[1];
   assert.ok(guide.includes(hearLadder(cli)), 'the guide carries the same ladder');
-  assert.ok(flat(read('../../docs/site/run-a-soul.md')).includes(flat(ladder)), 'the site doc carries it too');
+  // docs/site/run-a-soul.md no longer carries this ladder: since #5138 it describes the new client (v2/client), which every world serves.
 });
 
 test('#3379 A4: vendor names remain only as labelled examples, and skill.md names every rung within its size', () => {

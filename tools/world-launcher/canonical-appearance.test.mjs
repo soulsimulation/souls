@@ -1,0 +1,69 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {pathToFileURL} from 'node:url';
+import {join} from 'node:path';
+import {defSchema,hashOf} from '../../packages/world-compiler/src/index.ts';
+import {canonicalAppearance} from './canonical-appearance.mjs';
+const sha=b=>createHash('sha256').update(b).digest('hex');
+export const KIND='eden:soup_bowl@12207564419b011f4ce981686d39b826d5d31c2efb240185c0fead65f515f3cd162f';
+export function appearanceFixture(){
+ const entry=JSON.parse(readFileSync(new URL('../../content/kinds/food/soup_bowl.json',import.meta.url),'utf8'));
+ const template=JSON.parse(readFileSync(new URL('../../worlds/templates/shared-camp-meal.json',import.meta.url),'utf8'));
+ const source=template.batches.flatMap(b=>b.ops).find(op=>op.op==='define'&&op.def.name==='core-soup_bowl').def;
+ const parsed=defSchema.parse(source),{budget,...body}=parsed;
+ const stored={...parsed,hash:hashOf(body),ref:'core-soup_bowl@1',by:'test',born:0};
+ assert.equal(stored.hash,'559a63921da3d3856ccc070141f13cbcdde5caaa3aa4dbb5fbcc97b47ec7e14d');
+ const line=`{1: "eden:soup_bowl", 2: "thing", 6: {}, 11: ["thing"], 19: "${stored.hash}"}`;
+ // Independent, exact retained native decoder answer. Never accepts a reconstructed different source/record.
+ const editKinds=text=>JSON.stringify(text===line?{[KIND]:{admits:['thing'],slots:{}}}:{});
+ const facts=JSON.stringify({ground:{defs:[{ref:stored.ref,body:JSON.stringify(stored)}]},kinds:[{ref:stored.ref,hash:stored.hash}],things:[{id:'e_bowl0001',ref:stored.ref,def:stored.ref}]});
+ return {input:{world:'meal',stream:'/s/meal/',facts,kinds:line,entries:[JSON.stringify(entry)],editKinds},entry,stored,line};
+}
+test('actual boot entry and exact import record project only appearance, state fields and grip',()=>{
+ const f=appearanceFixture(),p=canonicalAppearance(f.input);assert.equal(p.rows.length,1);const row=p.rows[0];
+ assert.equal(row.kind,KIND);assert.deepEqual(row.entry.points,f.entry.points);assert.deepEqual(row.entry.state,f.entry.state);
+ assert.equal(row.sourceEntry.sha256,sha(f.input.entries[0]));assert.equal(row.sourceDef.sha256,f.stored.hash);
+ assert.equal(row.entry.forms,undefined);assert.equal(row.entry.text,undefined);assert.equal(row.entrySHA256,sha(JSON.stringify(row.entry)));
+ const bad=structuredClone(JSON.parse(f.input.facts));bad.kinds[0].hash='a'.repeat(64);
+ assert.throws(()=>canonicalAppearance({...f.input,facts:JSON.stringify(bad)}),/stored-def/);
+ const changed=appearanceFixture();changed.input.editKinds=text=>text===changed.line?JSON.stringify({[KIND]:{admits:['thing'],slots:{}}}):'{}';
+ const unrelated=JSON.parse(changed.input.facts);const def=JSON.parse(unrelated.ground.defs[0].body);def.description='unrelated';const {hash,ref,by,born,budget,...part}=def;def.hash=hashOf(part);unrelated.ground.defs[0].body=JSON.stringify(def);unrelated.kinds[0].hash=def.hash;
+ assert.equal(canonicalAppearance({...changed.input,facts:JSON.stringify(unrelated)}).rows.length,0,'same ref/name with a different StoredDef never aliases the actual native revision');
+});
+test('ambiguous native revisions/entries and malformed world stay unsupported',()=>{
+ const f=appearanceFixture();assert.throws(()=>canonicalAppearance({...f.input,world:'../meal'}),/world/);
+ assert.throws(()=>canonicalAppearance({...f.input,entries:[...f.input.entries,...f.input.entries]}),/entry-ambiguous/);
+ const editKinds=()=>JSON.stringify({[KIND]:{admits:['thing']},[KIND.replace(/.$/,'e')]:{admits:['thing']}});
+ assert.equal(canonicalAppearance({...f.input,editKinds}).rows.length,0);
+});
+test('existing pinned native editKinds accepts the exact import identity (optional decoder integration)',{skip:!process.env.SOULS_REPLICA_PKG?'Native decoder package absent; pure recorded-answer controls still run. Set SOULS_REPLICA_PKG for actual decoder integration.':false},async()=>{
+ const pkg=process.env.SOULS_REPLICA_PKG,wire=await import(pathToFileURL(join(pkg,'replica.js')).href);wire.initSync({module:readFileSync(join(pkg,'replica_bg.wasm'))});
+ const f=appearanceFixture();assert.equal(canonicalAppearance({...f.input,editKinds:wire.editKinds}).rows[0].kind,KIND);
+});
+test('an exported world keeps each own def as stored: its body hashes to the hash its kind row names (mars-camp stair)',async()=>{
+ const {execFileSync}=await import('node:child_process'),{mkdtempSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os');
+ const root=new URL('../../',import.meta.url).pathname,dir=mkdtempSync(join(tmpdir(),'appearance-export-')),out=join(dir,'facts.json');
+ try{
+  execFileSync(process.execPath,['v2/tools/import-eden/export/export.ts','--template','worlds/templates/mars-camp.json','--out',out],{cwd:root,timeout:60000,stdio:'pipe'});
+  const f=JSON.parse(readFileSync(out,'utf8')),kinds=new Map(f.kinds.map(k=>[k.ref,k.hash]));
+  assert.ok(f.ground.defs.some(r=>r.ref==='mars-lookout-stair@1'));
+  for(const row of f.ground.defs){const stored=JSON.parse(row.body),{budget,...body}=defSchema.parse(stored);
+   assert.equal(hashOf(body),stored.hash,`${row.ref}: body hashes to its stored hash`);if(kinds.has(row.ref))assert.equal(kinds.get(row.ref),stored.hash,row.ref);}
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+test('every world template boots through the appearance check: its exported facts are read and every kind passes stored-def (Eden-2026 is 12 MB)',async()=>{
+ const {execFileSync}=await import('node:child_process'),{mkdtempSync,rmSync,readdirSync}=await import('node:fs'),{tmpdir}=await import('node:os');
+ const {readSource}=await import('./canonical-appearance.mjs');
+ const root=new URL('../../',import.meta.url).pathname,dir=mkdtempSync(join(tmpdir(),'appearance-templates-')),f=appearanceFixture();
+ const names=readdirSync(join(root,'worlds/templates')).filter(n=>n.endsWith('.json')&&JSON.parse(readFileSync(join(root,'worlds/templates',n),'utf8')).schema==='genesis/1');
+ assert.ok(names.includes('eden-2026.json')&&names.includes('mars-camp.json'),names.join(' '));
+ try{for(const n of names){
+  const out=join(dir,n);execFileSync(process.execPath,['v2/tools/import-eden/export/export.ts','--template',join('worlds/templates',n),'--out',out],{cwd:root,timeout:120000,stdio:'pipe'});
+  const facts=readSource(out).toString(),named=JSON.stringify({[KIND]:{admits:['thing'],slots:{}}});
+  // the native decoder names the fixture's kind, so the check walks every kind of the world's facts (stored-def on each)
+  const p=canonicalAppearance({...f.input,world:'w',stream:'/s/w/',facts,kinds:'kinds',editKinds:t=>t==='kinds'?named:'{}'});
+  assert.equal(p.sources.facts,sha(facts),n);
+ }}finally{rmSync(dir,{recursive:true,force:true});}
+});

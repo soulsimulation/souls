@@ -1770,9 +1770,10 @@ export class HumanViews {
       // free hands on the frame (climbing: the ladder cycle's holds; on the bracing: column + brace) or held
       // out for balance on a beam — renderer-chosen, within reach by construction, reach-honest all the same
       source = 'frame';
-      v.arms.forEach((_, i) => {
+      v.arms.forEach((arm, i) => {
         const q = fp.hands[armSide(v, i) === 'left' ? 0 : 1];
-        if (q) targets[i] = new THREE.Vector3(q[0], q[1], q[2]);
+        // E205: blended from the clip's hand by the layer's weight, as the legs are (frameLegs), so a hold never snaps
+        if (q) targets[i] = fw < 1 ? arm.hand.getWorldPosition(V()).lerp(new THREE.Vector3(q[0], q[1], q[2]), fw) : new THREE.Vector3(q[0], q[1], q[2]);
       });
       const k = reachTo(v, targets, false).map((c) => c * fw);
       if (fp.kind !== 'beam') closeHands(v, k);
