@@ -18,6 +18,12 @@
 // counter or a world's rose since the last run, or a world's restart record has a newer `exit oom-kill`, it is said
 // once, with the world's name, and never "recovers". The first run only learns the counters.
 //
+// `unplanned restart` (#5640) is an event too: each start in the look's `unplanned` (look.mjs, from the supervisor's
+// own restart record) that is newer than the last one told of its world is said once, with how the world ended and
+// when. Two kinds add nothing to what is already sent: a memory kill (`killed` says it), and a loop (`restarting` says
+// it). A loop is RESTARTS starts or more in 15 minutes, at least RESTARTS - 1 of them unplanned; its restarts wait for
+// the `restarting` message, and are said one by one if it never comes. The first run only learns them.
+//
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
 // instances.json: {"instances": [{"name": "<short name>", "url": "https://<host>/ops/watch", "token_env": "<VAR>"}]}
 //   (the token, when the look asks one, is read from that environment variable, never from the file).
@@ -28,6 +34,7 @@
 // DISCORD_USER_ID from the environment).
 import { isMain } from '../../../../tools/lib/is-main.mjs';
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { STARTS_WINDOW_MS } from './look.mjs';
 
 export const LOOKS = 3;
 export const GAP_MS = 10_000;
@@ -98,6 +105,28 @@ export function kills(instName, prev, body) {
   return lines;
 }
 
+/** `unplanned restart` (#5640): its lines since `prev` (one instance's state at the last run), and `told`
+ *  `{[world]: ms}`, the start each world is told up to. `checks` are the run's, so a loop is known to have been said. */
+export function unplannedRestarts(instName, prev, body, checks) {
+  const lines = [], told = {};
+  for (const w of body.worlds) {
+    const upTo = prev && (prev.told?.[w.world] ?? prev.at);
+    // No record, or a look from before #5640: keep what is known, so its answer never tells old restarts.
+    if (!Array.isArray(w.unplanned)) { if (prev?.told?.[w.world] != null) told[w.world] = upTo; continue; }
+    const fresh = upTo == null ? [] : w.unplanned.filter((u) => u.started_ms > upTo);
+    const recent = w.unplanned.filter((u) => body.at_unix_ms - u.started_ms < STARTS_WINDOW_MS).length;
+    if (w.starts_15m >= RESTARTS && recent >= RESTARTS - 1) {
+      if (fresh.length && !checks[`restarts of world ${w.world} on ${instName}`]) { told[w.world] = upTo; continue; }
+    } else {
+      for (const u of fresh.filter((u) => !u.how.startsWith('oom-kill'))) {
+        lines.push(`- unplanned restart: ${who(w)} on ${instName}, ${u.how}${u.ended_ms ? `, ended at ${stamp(u.ended_ms)}` : ''}, started again at ${stamp(u.started_ms)}`);
+      }
+    }
+    told[w.world] = Math.max(upTo ?? 0, ...w.unplanned.map((u) => u.started_ms));
+  }
+  return { lines, told };
+}
+
 /** Three looks: `seen` `{[check]: [reason | null | undefined, ...]}` (undefined: not seen on that look), and each
  *  instance's last answered look. */
 export async function looks(instances, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), fetchImpl, env, memoryPct } = {}) {
@@ -142,13 +171,16 @@ export async function run(instances, state, send, { now = Date.now, ...io } = {}
   const { seen, bodies } = await looks(instances, io);
   const t = now();
   const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
-  const killed = [], counted = { ...(state.kills ?? {}) };
+  const killed = [], unplanned = [], counted = { ...(state.kills ?? {}) };
   for (const [name, body] of Object.entries(bodies)) {
-    killed.push(...kills(name, state.kills?.[name], body));
-    counted[name] = { ...counters(body), at: t };
+    const prev = state.kills?.[name], r = unplannedRestarts(name, prev, body, checks);
+    killed.push(...kills(name, prev, body));
+    unplanned.push(...r.lines);
+    counted[name] = { ...counters(body), told: r.told, at: t };
   }
   const msgs = [];
   if (killed.length) msgs.push(`Souls alert: the kernel ended a world for memory\n${killed.join('\n')}`);
+  if (unplanned.length) msgs.push(`Souls alert: a world restarted and nobody planned it\n${unplanned.join('\n')}`);
   if (down.length) msgs.push(`Souls alert: a world or machine is in trouble\n${down.join('\n')}`);
   if (up.length) msgs.push(`Souls recovered:\n${up.join('\n')}`);
   let delivered = true;

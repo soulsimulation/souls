@@ -1,9 +1,11 @@
 # Alerts: someone is told when a world is in trouble
 
-Engine v2 O15 (#2808), memory M10 (#5490). A watcher off the machine messages the owner when an awake world's clock
-stops, its lag grows, the machine is gone, the machine's memory nears its cap, the kernel ends a world for memory, or a
-world keeps restarting: one message when it starts, one when it ends, nothing in between. It reports; it restarts
-nothing (the supervisor restarts worlds, [world-restarting.md](world-restarting.md)).
+Engine v2 O15 (#2808), memory M10 (#5490), restarts (#5640). A watcher off the machine messages the owner when an
+awake world's clock stops, its lag grows, the machine is gone, the machine's memory nears its cap, the kernel ends a
+world for memory, a world restarts and nobody planned it, or a world keeps restarting: one message for an event; for
+trouble that lasts, one when it starts, one when it ends, nothing in between. It reports; it restarts nothing (the
+supervisor restarts worlds, [world-restarting.md](world-restarting.md)). **A restart is a fault to explain, never the
+fix.**
 
 ## The two halves
 
@@ -16,7 +18,8 @@ nothing (the supervisor restarts worlds, [world-restarting.md](world-restarting.
   what the worlds themselves hold) against its cap (`memory.max`), the slice's kill counter (`memory.events`
   oom_kill), and for each world its own counter, its last `exit oom-kill` and its starts in the last 15 minutes, from
   the supervisor's restart record (`health/<world>.log`). A world's own counter is 0 again after each restart
-  (systemd makes its cgroup afresh), so the restart record is what names a world the kernel ended. Each world carries
+  (systemd makes its cgroup afresh), so the restart record is what names a world the kernel ended. From the same
+  record it gives each world's unplanned starts (below), every one the record holds. Each world carries
   its public name when the front door's routes (`--routes`, default `/var/lib/souls/routes/worlds.json`) list it.
   `--no-mark` leaves `watcher.json` alone.
 
@@ -53,11 +56,57 @@ so a drill lowers it without touching the machine).
 restart record has a newer `exit oom-kill`, one message says so, with the world's name, and nothing follows it. A
 watcher's first run only learns the counters, so an old kill is never told.
 
+## Unplanned restarts
+
+`unplanned restart` (#5640) is an event too. The supervisor's restart record (`health/<world>.log`, its last 200
+lines) is the only source. **A start is judged by how the run before it ended:**
+
+| the record says, before the start | the start is |
+|---|---|
+| `stop`: a release's or an operator's stop, or a sleep (exit 75), so a wake | planned |
+| `exit timeout (killed KILL)` of a run that had served: a planned stop that took over 10 s, so systemd killed it | planned |
+| nothing: the record's first line | not counted |
+| `exit exit-code (exited 101)`, `exit signal (dumped SEGV)`, ...: a crash | unplanned |
+| `exit tick-stalled (exited 86)`: a wedged clock | unplanned |
+| `exit disk-failed (exited 87)`: the disk refused a write | unplanned |
+| `exit oom-kill (killed KILL)`: a memory kill | unplanned |
+| any other `exit`: frozen (`watchdog`), a start that ran out of time (`timeout`), no build, ... | unplanned |
+| `start` or `ready`, so `no end recorded`: the machine stopped without stopping its worlds, or the end was not written | unplanned |
+
+A new build that crashes during its own deploy is a crash, so it counts; the deploy's own restarts don't.
+
+**One unplanned restart sends one message**, with the world's name, the exit code or signal, and when it ended and
+started again. A memory kill's message is `killed`, as before, and it gets no second one. A world so slow to start that
+its `down` check fails on all three looks also gets that message and its end, as before. **A loop sends only what it
+did before** (`restarting`, `restart-loop`): a loop is three starts or more in 15 minutes, at least two of them
+unplanned. Its first restart or two can come before it is a loop, and each is told. Once it is a loop, its restarts
+wait for the `restarting` message, and are told one by one if that message never comes. The watcher's first run only
+learns the restarts. A look from before #5640 doesn't give them, so nothing is told until its machine has the release
+that updates the look, and no older restart is told then.
+
+**How many, and why, since a release:** run this on the machine, with the time the release began. It prints JSON. It
+opens no port, writes nothing and wakes no world.
+
+```text
+node /usr/local/lib/souls/watch/watch/look.mjs --restarts --root /var/lib/souls/worlds --since 2026-11-30T12:00:00Z
+```
+
+For each world it gives `unplanned` (the count), `reasons` (the count of each) and `restarts` (when each ended and
+started again, and why). Without `--since` it reads the whole record. `"complete": false` means the record is full and
+begins after `--since`, so the count is "at least". `"unplanned": null` means there was no record to read: not known,
+never 0. With no worlds at all, or a time it can't read, it fails (exit 2). Also, `--root` can be a folder that holds
+only a copy of the machine's `health` folder.
+
+**What the record can't show:** a world that ends by itself with exit code 0, or by a SIGTERM from outside systemd, is
+written as `stop`, so it isn't counted. A planned stop that goes wrong in another way (a failed write as it stops, or a
+stop during start-up that takes over 10 s) is written as that failure, so it is counted.
+
 ## When a message is sent
 
 Each run looks three times, 10 s apart. A check failing on all three looks is down; passing on all three, up;
 anything else keeps what it was. So:
 
+- an unplanned restart is told by the next run, or the one after that when it waits for `restarting`;
 - trouble that lasts is told within two minutes (a run each minute, about 30 s a run), and so is its end;
 - a deploy's restart heals inside 20 s and is told nothing; a planned stop and a sleeping world are healthy;
 - one message per change: a run's new troubles in one message, its recoveries in another, nothing while a check
