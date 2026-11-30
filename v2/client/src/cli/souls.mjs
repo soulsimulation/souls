@@ -66,6 +66,9 @@
 //   souls.mjs join <activity id> [<place> | any]   walks to the place and joins any open activity near, in one call; `look`'s
 //                                             `to_join` lists each open one and each wanted step with its command (#5375)
 //   souls.mjs carry open <load> --to <bay> <slot>   opens a crew at the load's front with that slot as its goal (#5375)
+//   souls.mjs build <assembly id> [--for <minutes>]   keeps helping with that assembly, a part at a time, until it is
+//                                             built, its time is up (30) or you stop it; answers once, when it ends,
+//                                             with why (#5662). Any command but a read pauses it; build stop ends it
 //   souls.mjs lie <id>                        lies down on that bed (stand again with act rise)
 //   souls.mjs pray "<words>"                  a prayer to the world's creator (G11); the answer comes to `wait`
 //   souls.mjs prayers                         this Soul's prayers, each waiting or answered, with the answer
@@ -163,6 +166,7 @@ import { feedDue, mention } from '../home/news.mjs';
 import { clientUpdate } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { bringSteps, joinSteps, openSteps } from '../together/join.mjs';
+import { LOOP_HELP, buildRequest, runBuild, tellBuild } from '../together/build.mjs';
 import { activityHelp } from '../help/activity.mjs';
 export { pairAddress, worldOf } from '../pair/address.mjs';
 
@@ -170,6 +174,7 @@ export const OPS = [
   'ack',
   'act',
   'batch',
+  'build',
   'calendar',
   'can',
   'carry',
@@ -425,6 +430,7 @@ export function requestOf(argv) {
     if (rest[0] === 'accept' || rest[0] === 'decline') Object.assign(req, { do: rest[0], offer: rest[1] });
     else Object.assign(req, { do: 'offer', thing: rest[0], to: opts.to });
   }
+  if (op === 'build') { const b = buildRequest(rest, opts.for); if (b.refused) return b; Object.assign(req, b); }
   // #5375: join <activity id> [<place> | any]: walks to the place and joins there, in one call (together/join.mjs).
   if (op === 'join') {
     if (rest[0] === undefined || rest.length > 2) return { refused: 'join-usage', detail: 'join <activity id> [<place> | any]: `look` lists the open ones near (to_join), each with its command' };
@@ -739,7 +745,7 @@ export function help(home, named, topic) {
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
-  if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };
+  if (topic === 'build') return { ok: true, command: LOOP_HELP, steps: BUILD_HELP, note: BUILD_NOTE };
   // T6 of #5269: any other word is an activity's or a kind's name, and its entry's own how-to answers it.
   const howto = topic === 'schedule-wake' ? null : activityHelp(home, topic);
   if (howto) return howto;
@@ -950,6 +956,9 @@ if (isMain(import.meta.url)) {
       const ask = (r, within) => (resident ? request(runtimeOf(home, soul).socket, r, within)
         : call(home, soul, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: within }));
       if (req.op === 'listen') { await listen(ask, out, { follow: req.follow === true }); process.exit(0); }
+      // #5662: a running `build` loop is told of every other command first; `perform` is one command, for both.
+      if (req.op !== 'build') await tellBuild(runtimeOf(home, soul), req);
+      const perform = async (asked, ask, req = asked.req) => {
       // #5375: `join` and `carry open` are several steps, each waited for to its end, in one call.
       const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r) });
       const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
@@ -965,6 +974,8 @@ if (isMain(import.meta.url)) {
       // 0.135 C: an offered crew is named once its node is in the copy, for the steps that follow.
       if (req.op === 'carry' && req.do === 'offer' && answer?.ok && answer.before) Object.assign(answer, await newCrew(ask, answer.before));
       if (req.op === 'carry' && req.do !== 'open') await nextOf(ask, req, answer);
+      return answer; };
+      const answer = req.op === 'build' ? await runBuild(runtimeOf(home, soul), req, { soul, ask: (r) => ask(r, ms), perform, requestOf }) : await perform(asked, ask);
       // C14: a --now line is set once the command has answered, and its outcome added to the answer.
       if (asked.now !== undefined && answer && typeof answer === 'object') answer.now = await ask({ op: 'now', text: asked.now }, DAEMON_PATIENCE_MS);
       const update = await updating;
