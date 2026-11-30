@@ -260,6 +260,8 @@ thread_local! {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Side {
     Open,
+    /// Open ground, with a span so short that [`CAP`] can't clear either carrier.
+    Far,
     Wall,
     Walls,
     Body,
@@ -361,7 +363,7 @@ fn yard(tag: &str, side: Side) -> (StandCrew, Vec<Boxed>) {
     let c = stand_crew_by(tag, 4, bay, &entries, &mut |edit, y| {
         let (x, z) = BLOCKERS;
         match side {
-            Side::Open | Side::Body => {}
+            Side::Open | Side::Far | Side::Body => {}
             Side::Wall | Side::Walls => {
                 let mut at = vec![x + 500_000];
                 if side == Side::Walls {
@@ -549,7 +551,7 @@ fn walks_1m(c: &mut StandCrew, n: usize, mid: Vec3, side: Side, what: &str) -> O
     let body = [c.fb, c.bb][n];
     let out = if n == 0 { M } else { -M };
     let ways = match side {
-        Side::Open => [(out, 0), (0, M), (0, -M), (-out, 0)],
+        Side::Open | Side::Far => [(out, 0), (0, M), (0, -M), (-out, 0)],
         _ => [(0, M), (0, -M), (out, 0), (-out, 0)],
     };
     let g = c.g;
@@ -624,7 +626,7 @@ fn not_blocked(
         say!(
             "carrier {n}: mm further out that are clear of the cut and where a body can stand, within the cap: {out:?}"
         );
-        if (n == 0 || side == Side::Walls) && (!was[n].0 || !out.is_empty()) {
+        if (n == 0 || matches!(side, Side::Walls | Side::Far)) && (!was[n].0 || !out.is_empty()) {
             return Some(format!(
                 "carrier {n} is not blocked: inside the cut {}, a way out at {out:?} mm",
                 was[n].0
@@ -1295,4 +1297,19 @@ fn set_down_clear_a_part_still_held_at_a_restart() {
         second, 0,
         "the second start moved {second} carriers round the part the first set down"
     );
+}
+
+/// A span the cap can't clear (by arithmetic, a place 851.770 mm out, span 1.703541 m, is 0.231 mm short): a record of
+/// what main does, not a case the set-down's step is to fix. The crew is sent to 840 mm each side. It counts only if
+/// every point out to the cap, on each carrier's line out, is inside the cut. A restart's move of it is a listed limit.
+#[test]
+fn set_down_clear_a_span_past_the_cap_is_a_listed_limit() {
+    let (mut c, boxes) = yard("s5618u", Side::Far);
+    let mut k = Checks::default();
+    if let Err(e) = stated(&mut c, &mut k, 840_000, |_| OPEN) {
+        panic!("DOES NOT COUNT: setup: {e}");
+    }
+    let every: Vec<i64> = (0..=10).map(|d| d * 10).collect();
+    let free = [every.clone(), every];
+    record_only(down(c, &mut k, 0, Side::Far, End::Restarts, &boxes, &free));
 }
