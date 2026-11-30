@@ -12,7 +12,7 @@ import { isMain } from '../../../lib/is-main.mjs';
 import { SMOKE } from './strangers.mjs';
 
 /** The fields a smoke run's results may have. */
-const FIELDS = new Set(['mark', 'case', 'seats', 'minutes', 'late_s', 'seed', 'think', 'message', 'pass_s', 'ended', 'seatEnds', 'holderFarthest', 'starts', 'messages', 'logSizes',
+const FIELDS = new Set(['mark', 'case', 'seats', 'minutes', 'late_s', 'seed', 'think', 'message', 'pass_s', 'ended', 'seatEnds', 'holderFarthest', 'carriedFarthest', 'starts', 'messages', 'logSizes',
   'clients', 'disconnectedSoul', 'timeline', 'staged', 'layout', 'events', 'soulIds', 'end', 'endBeforeSeats', 'eventsMissing', 'verdict', 'perSeat', 'worldLog', 'gaps', 'failed', 'stopped', 'viewerErrors']);
 /** Text no field may have: an address, a personal path, a pairing link, a key or a token. */
 const NEVER = /:\/\/|\/(?:home|data|Users|private|tmp)\/|bearer |token|secret|password|approve|pairing code|[?&]code=/i;

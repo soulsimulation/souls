@@ -31,7 +31,9 @@
 // own line and never the pass. Three frames take six holders: with six seats nobody may be left to bring beams. The
 // run ends early only on a pass, when the world stops, on a signal or on a fault; `ended` says which. `seatEnds` says
 // how each seat's process ended, as itself. `holders` gives each counted holder's distance from its hands, and
-// `holderFarthest` the farthest any was. It opens no seat's logs and keeps no seat's output.
+// `holderFarthest` the farthest any holder of a STANDING part was. `carriedFarthest` is the same for carried parts, and
+// no rule uses it: hands, part and bodies move together, and the stream's readings 2 s apart may not be of one moment.
+// It opens no seat's logs and keeps no seat's output.
 // E401.3's events (seat-events.mjs), one owner interruption and one disconnect, are drawn from the seed before the run
 // and saved in `events`; `eventsMissing` lists any the run didn't reach. `end` (run-end.mjs) is what the stream shows as
 // the run ends, before the harness stops anything; `endBeforeSeats` is the same just before the first seats' time is
@@ -131,10 +133,10 @@ export const neverPass = (j) => ({ ...j, met: j.pass, pass: false });
 export const faultWords = (e) => /^(?:the world did not start|[a-z]+: its pairing failed|[a-z]+: the owner's message answered \d+|the creator's edit|the creator's copy has no ground|the stream does not show the layout)/.exec(e?.message ?? '')?.[0]
   ?? `an error, its words not kept (line ${/strangers\.mjs:(\d+)/.exec(e?.stack ?? '')?.[1] ?? 'not known'})`;
 
-/** Keeps, for each counted holder of a standing part, the farthest it has been from its hands and when, and how many
- *  readings could not say. `far`: the record so far, by crew and body. */
-export function farthest(far, holders, s) {
-  for (const h of holders.filter((x) => x.how === 'standing')) {
+/** Keeps, for each counted holder of a standing part (or, with `how` 'carried', a carried one), the farthest it has
+ *  been from its hands and when, and how many readings could not say. `far`: the record so far, by crew and body. */
+export function farthest(far, holders, s, how = 'standing') {
+  for (const h of holders.filter((x) => x.how === how)) {
     for (const { body, mm } of h.members) {
       const r = (far[`${h.crew} ${body}`] ??= { part: h.part, mm: null, s: null, notRead: 0 });
       if (mm === null) r.notRead++;
@@ -194,7 +196,7 @@ async function main() {
   mkdirSync(dir, { recursive: true });
   const t0 = Date.now(), log = (s) => console.log(`${smoke ? `${SMOKE} | ` : ''}${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { ...(smoke ? { mark: SMOKE } : {}), case: name, seats: n, minutes, late_s: late, seed, think: Array.from({ length: n }, (_, k) => THINK[k % THINK.length]), message: c.message,
-    ...(whole ? { pass_s, ended: null, seatEnds: {}, holderFarthest: {}, starts: {}, messages: {}, logSizes: [], clients: {}, disconnectedSoul: [] } : {}), timeline: [] };
+    ...(whole ? { pass_s, ended: null, seatEnds: {}, holderFarthest: {}, carriedFarthest: {}, starts: {}, messages: {}, logSizes: [], clients: {}, disconnectedSoul: [] } : {}), timeline: [] };
   const save = () => writeFileSync(join(dir, results), smoke ? `${JSON.stringify(out)}\n` : JSON.stringify(out, null, 2));
   const procs = [], seats = [], abort = new AbortController();
   const codes = whole ? namesInSource() : null, followed = whole ? follow(codes) : null;
@@ -329,6 +331,7 @@ async function main() {
         if (s - sizedAt >= 30) { sizedAt = s; out.logSizes.push({ s, ...logSize() }); }
         await events.tick((Date.now() - start) / 1000);
         farthest(out.holderFarthest, j.holders, Math.round((Date.now() - start) / 1000));
+        farthest(out.carriedFarthest, j.holders, Math.round((Date.now() - start) / 1000), 'carried');
         // a pass is checked: three readings in a row, the first by the pass time
         passing = j.pass && !passFaults({ followed, seatEnds: out.seatEnds, events, smoke }).length ? passing + 1 : 0;
         if (Date.now() - start >= minutes * 60_000 - 5000) endNow('endBeforeSeats');

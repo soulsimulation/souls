@@ -188,6 +188,17 @@ test('a counted holder far from its hands is reported, and the farthest each was
   assert.deepEqual(far['c.1 b.1'], { part: 'p.1', mm: null, s: null, notRead: 3 }, 'never 0 mm for one that was never read');
 });
 
+test('a carried part\'s holders have their own farthest record, kept apart from a standing part\'s', () => {
+  const holders = (mm, how) => [{ crew: 'c.1', part: 'p.1', how, counted: 1, kept: 0, members: [{ body: 'b.0', mm }] }];
+  const standing = {}, carried = {};
+  for (const [mm, how, s] of [[350, 'standing', 1], [660, 'carried', 2], [900, 'carried', 3], [null, 'carried', 4]]) {
+    farthest(standing, holders(mm, how), s);
+    farthest(carried, holders(mm, how), s, 'carried');
+  }
+  assert.deepEqual(standing, { 'c.1 b.0': { part: 'p.1', mm: 350, s: 1, notRead: 0 } });
+  assert.deepEqual(carried, { 'c.1 b.0': { part: 'p.1', mm: 900, s: 3, notRead: 1 } });
+});
+
 test('settings: 8 seats, at least 6, 60 minutes each and one late; the pass time is said', () => {
   const of = (...a) => settings(['--case', 'rack-building-two-bays', ...a]);
   const s = of();

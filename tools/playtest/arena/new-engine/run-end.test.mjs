@@ -3,7 +3,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { namesInSource } from '../../rack-bay/raise-check.mjs';
 import { slotMm } from './strangers-building.mjs';
-import { CANNOT_TELL, NEAR, endOfRun, follow } from './run-end.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { REPO_ROOT } from '../../../lib/paths.mjs';
+import * as runEnd from './run-end.mjs';
+
+const { CANNOT_TELL, NEAR, endOfRun, follow, tapPlayer } = runEnd;
 
 const codes = namesInSource(), ONE = 2 ** 30, NONE = [ONE, 0, 0, 0];
 const SOULS = [0, 1, 2, 3].map((k) => ({ label: 'abcd'[k], soul: `soul-${'ef'.repeat(16)}-${k}` }));
@@ -91,15 +96,55 @@ test('each named move says whether that Soul, never the walker, was holding a pa
 
 test('a move that can\'t be trusted stops the reader, and everything is then "not read"', () => {
   const worldMoves = (f) => end(world(), f).worldMoves;
-  assert.deepEqual([worldMoves(moves(aside(1, 5))).read, worldMoves(moves(aside(1, 5))).moves.length, worldMoves(moves()).parts], [true, 1, [7, 7]]);
+  assert.deepEqual([worldMoves(moves(aside(1, 5))).read, worldMoves(moves(aside(1, 5))).moves.length, worldMoves(moves()).partsRead], [true, 1, 1]);
   const wrong = moves(aside(1, 5), aside(2, 5, 1), aside(3, 5));
   assert.deepEqual([worldMoves(wrong).read, worldMoves(wrong).seenBefore.length], [false, 1]);
   assert.match(worldMoves(wrong).why, /part 7 of the stream could not be read/);
   const gap = follow(codes); gap.take(4, []); gap.take(6, [aside(1, 5)]); gap.take(7, [aside(2, 5)]);
-  assert.match(worldMoves(gap).why, /parts 5 to 5 of the stream were not seen/);
+  assert.match(worldMoves(gap).why, /part 5 of the stream was expected, and part 6 came/);
   assert.equal(gap.moves.length, 0);
   assert.equal(worldMoves(moves('not an entry')).read, false);
   assert.match(worldMoves(follow(codes)).why, /no part of the stream was played/, 'nothing played isn\'t "no moves"');
+});
+
+test('the stream starts a new generation every 240 parts, numbered from 0: a checked crossing is read on, with nothing lost', () => {
+  // engine: `GENERATION_PARTS`; the page's worker drains the old generation and checks its digest, then calls `cross`
+  const parts = Number(/GENERATION_PARTS: u64 = (\d+)/.exec(readFileSync(join(REPO_ROOT, 'v2/crates/worldd/src/view_out/mod.rs'), 'utf8'))[1]);
+  assert.equal(parts, 240);
+  const f = follow(codes);
+  for (let n = 0; n < parts; n++) f.take(n, n === 3 ? [grips(3, 'souls:held', [5])] : []);
+  f.crossed?.();
+  f.take(0, [aside(4, 5)]);
+  f.take(1, []);
+  assert.equal(f.fault, null);
+  assert.deepEqual(f.moves.map((x) => [x.moved, x.holdingAPart]), [[k(5), true]], 'what was held before the crossing is still known after it');
+  const read = end(world(), f).worldMoves;
+  assert.deepEqual([read.read, read.partsRead, read.crossings], [true, 242, 1]);
+});
+
+test('a start from 0 with no checked crossing, or a part missing after one, is still "not read"', () => {
+  const run = (...steps) => { const f = follow(codes); for (const s of steps) if (s === 'cross') f.crossed?.(); else f.take(s, []); return f.fault; };
+  assert.match(run(238, 239, 0), /part 240 of the stream was expected, and part 0 came/, 'as when a viewer starts again from a new baseline');
+  assert.match(run(239, 'cross', 1), /part 0 of the stream was expected, and part 1 came/);
+  assert.match(run(239, 'cross', 240), /part 0 of the stream was expected, and part 240 came/);
+  assert.match(run(4, 6), /part 5 of the stream was expected, and part 6 came/);
+  assert.match(run(4, 4), /part 5 of the stream was expected, and part 4 came/);
+  assert.equal(run(239, 'cross', 0, 1, 'cross', 0), null, 'several crossings');
+  const broken = moves('not an entry'), why = broken.fault;
+  broken.crossed?.(); broken.take(0, []);
+  assert.equal(broken.fault, why, 'a crossing never clears a fault');
+});
+
+test('only a crossing the replica itself accepted is told to the reader', () => {
+  class Player { play() { return '{"number":0}'; } playDeferred() { return '{"number":1}'; } cross(ok) { if (!ok) throw new Error('refused'); return 'crossed'; } }
+  const seen = [], f = { take: (n, list) => seen.push([n, list]), crossed: () => seen.push('crossed'), fault: null };
+  tapPlayer?.(Player, f, (bytes) => bytes);
+  const p = new Player();
+  assert.equal(p.play(['a']), '{"number":0}');
+  assert.equal(p.cross(true), 'crossed');
+  assert.throws(() => p.cross(false), /refused/);
+  p.playDeferred(['b']);
+  assert.deepEqual(seen, [[0, ['a']], 'crossed', [1, ['b']]]);
 });
 
 test('a reading is of its own moment: what happens after it is never added to it', () => {

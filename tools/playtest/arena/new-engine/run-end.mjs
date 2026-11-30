@@ -33,7 +33,7 @@ const key = (v) => (Array.isArray(v) && v[0] instanceof Uint8Array ? `${Buffer.f
 
 /** Follows the stream's entries for the world's named moves. `codes`: raise-check.mjs `namesInSource`. */
 export function follow(codes) {
-  const grips = new Map(), members = new Map(), self = { moves: [], gone: [], numbers: [], fault: null };
+  const grips = new Map(), members = new Map(), self = { moves: [], gone: [], partsRead: 0, crossings: 0, fault: null };
   const holding = (body) => [...grips].filter(([crew, g]) => g.phase !== 'souls:released' && g.holds.some((h) => h.body === body) && (members.get(crew)?.has(body) ?? true))
     .map(([crew, g]) => ({ crew, part: g.load, phase: g.phase }));
   const one = (e) => {
@@ -55,30 +55,48 @@ export function follow(codes) {
     }
   };
   /** One part's number and its entries, in order. The first thing that can't be read stops it for good. */
+  let expected = null;
   self.take = (number, entries) => {
     if (self.fault) return;
-    const last = self.numbers.at(-1);
-    if (last !== undefined && number !== last + 1) { self.fault = `parts ${last + 1} to ${number - 1} of the stream were not seen`; return; }
-    self.numbers.push(number);
-    if (self.numbers.length > 2) self.numbers.splice(1, 1);   // the first and the last are enough
+    if (expected !== null && number !== expected) { self.fault = `part ${expected} of the stream was expected, and part ${number} came`; return; }
+    expected = number + 1;
+    self.partsRead++;
     try { entries.forEach(one); } catch { self.fault = `part ${number} of the stream could not be read`; }
   };
+  /** The stream's next generation, numbered from 0 again (`GENERATION_PARTS`, 240 parts). It loses nothing only when
+   *  the viewer played the whole of the one before and its state is the new one's, which the page's worker checks before
+   *  it asks the replica to `cross`. A viewer that starts again from a new baseline doesn't cross: that is a fault. */
+  self.crossed = () => { if (!self.fault) { expected = 0; self.crossings++; } };
+  /** What a body holds now by its crews' last grips, and whether it is in a crew (null when the crew isn't known). */
+  self.holding = holding;
+  self.isMember = (crew, body) => members.get(crew)?.has(body) ?? null;
   return self;
 }
 
-/** Gives `f` each part the replica in `pkg` plays from now on (stream.mjs's viewers use it). */
-export async function tap(pkg, f) {
-  const { StreamPlayer } = await import(pathToFileURL(join(pkg, 'replica.js')).href);
-  const { decode } = await import('../../../../apps/web/src/v2-engine/source/profile.ts');
-  const { unpack } = await import(pathToFileURL(join(REPO_ROOT, 'apps/web/src/v2-engine/source/sound-record.ts')).href);
+/** Gives `f` each part a `StreamPlayer` plays from now on, and each crossing it accepts. `entriesOf`: a part's bytes. */
+export function tapPlayer(StreamPlayer, f, entriesOf) {
   for (const name of ['play', 'playDeferred']) {
     const real = StreamPlayer.prototype[name];
     StreamPlayer.prototype[name] = function (bytes) {
       const answer = real.call(this, bytes);
-      try { f.take(JSON.parse(answer).number, decode(unpack(decode(bytes).get(6))).get(2) ?? []); } catch { f.fault ??= 'a part of the stream could not be read'; }
+      try { f.take(JSON.parse(answer).number, entriesOf(bytes)); } catch { f.fault ??= 'a part of the stream could not be read'; }
       return answer;
     };
   }
+  const cross = StreamPlayer.prototype.cross;
+  StreamPlayer.prototype.cross = function (...args) {
+    const answer = cross.apply(this, args);   // one it refuses throws, and isn't told
+    f.crossed();
+    return answer;
+  };
+}
+
+/** `tapPlayer` for the replica in `pkg` (stream.mjs's viewers use it). */
+export async function tap(pkg, f) {
+  const { StreamPlayer } = await import(pathToFileURL(join(pkg, 'replica.js')).href);
+  const { decode } = await import('../../../../apps/web/src/v2-engine/source/profile.ts');
+  const { unpack } = await import(pathToFileURL(join(REPO_ROOT, 'apps/web/src/v2-engine/source/sound-record.ts')).href);
+  tapPlayer(StreamPlayer, f, (bytes) => decode(unpack(decode(bytes).get(6))).get(2) ?? []);
 }
 
 /**
@@ -120,6 +138,6 @@ export function endOfRun(nodes, { souls, followed, slotMm, ended = [] }) {
   const unplaced = rows.filter((r) => !Array.isArray(r.at)).map((r) => r.label);
   return { souls: rows, held,
     worldMoves: followed.fault ? { read: false, why: `not read: ${followed.fault}`, seenBefore: moves, memberGoneBefore: memberGone }
-      : !followed.numbers.length ? { read: false, why: 'not read: no part of the stream was played' } : { read: true, parts: [followed.numbers[0], followed.numbers.at(-1)], moves, memberGone },
+      : !followed.partsRead ? { read: false, why: 'not read: no part of the stream was played' } : { read: true, partsRead: followed.partsRead, crossings: followed.crossings, moves, memberGone },
     under300mm: { pairs: near, ...(unplaced.length ? { notRead: unplaced } : {}) }, cannotTell: CANNOT_TELL };
 }

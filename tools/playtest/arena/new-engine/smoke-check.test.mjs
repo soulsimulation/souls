@@ -18,7 +18,7 @@ function run() {
     seatEnds: each(() => ({ ran_s: 360, why: 'its time ended' })), starts: each(() => 1), messages: each((l) => (l === 'ed' ? 2 : 1)), soulIds: each((_, k) => `s${k}:0`),
     clients: { beforeCut: each((_, k) => ({ pid: 100 + k, started: 'x' })), afterReturn: each((_, k) => ({ pid: 100 + k, started: 'x' })) },
     events: { whose: 'this harness\'s own design, not T7\'s', interruption: { seat: 'ed', sent_s: 174, taken: true }, disconnect: { seat: 'fy', planned_s: 195, planned_for_s: 71, cut_s: 196.1, connectionsClosed: 1, opened_s: 267.1, shut_for_s: 71, refusedWhileShut: 20, back_s: 269, gap_s: 72.9 } },
-    eventsMissing: [], disconnectedSoul: [fy(176), fy(230, { at: [5e6, 0, 2e6] })], timeline: [{}], holderFarthest: {},
+    eventsMissing: [], disconnectedSoul: [fy(176), fy(230, { at: [5e6, 0, 2e6] })], timeline: [{}], holderFarthest: {}, carriedFarthest: {},
     verdict: { pass: false, passed_s: null, met: false, notCounted: [SMOKE], filled: 0, souls: { seen: 8, of: 8 } }, end: end(), endBeforeSeats: end(), perSeat: 'not read: seat logs stay unread',
     gaps: [{ soul: 's5:0', away_s: 210, here_s: 283, gap_s: 73 }], worldLog: { read: true, leftBytes: 0, refusals: [{ soul: 's1:0' }], presence: L.map((_, k) => ({ soul: `s${k}:0`, here: true })) },
     logSizes: [...Array.from({ length: 8 }, (_, k) => ({ s: k * 30, bytes: 1e6 + k * 3e5, onDisk: 1, cut: false })), { s: 'after the world stopped', bytes: 4e6, onDisk: 1, cut: false }] };
