@@ -8,8 +8,13 @@
 //   node tools/playtest/rack-bay/flight-set-down.mjs --dir <folder> --camera front|side
 //
 // The page filmed is the one built in apps/web/dist. Written to <dir>: flight.json (every command, when it was sent and
-// answered, and its answer), page.json (what the page drew, frame by frame), film/*.webm, and the world and the Souls'
-// own files. It exits 0 when it has filmed to its end, 4 when it stopped before the flight was up, else 1.
+// answered, and its answer, and every place read), page.json (what the page drew, frame by frame), film/*.webm, and the
+// world and the Souls' own files. It exits 0 when it has filmed to its end, 4 when it stopped before its set-down was
+// taken (its setup failed), 5 when after that a Soul may not have got away, or that could not be read.
+//
+// A refused step: the refusal's own `next` is done once, exactly as it is given and by the Soul it names, its answer
+// waited for and the places read, and the step is asked once more. Refused again, or with no such `next`, the run stops.
+// The two leaves sent while the flight comes down, and a set-down refused after they were sent, are never asked again.
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
@@ -31,8 +36,25 @@ export const WAIT = { ada: [-3.5, 2.5], bo: [-3.5, 4] }, AWAY = { ada: [-2, 8.5]
 /** How long after its set-down is sent the two leaves are sent, ms. The flight takes about 1 s to come down. Each command
  *  is a program of its own started the same way, so they come to the world about this far apart. */
 export const LEAVE_AFTER_MS = 350;
-/** Refusals asked again a moment later, as a Soul's own agent does (first-build.mjs). */
-const AGAIN = /^(souls:crew-held-up|walk\.stopped-short|spot-none-free|part\.out-of-reach|part\.grip-out-of-reach|edit\.body-stale|part\.held|part\.not-held|edit\.stale)$/;
+/** How far from the point it was sent to a Soul may be and be there, and how far it must get away to have left, m. */
+export const THERE_M = 0.1, AWAY_M = 0.9;
+/** The crew's front is the Soul who offers it, its back the one who accepts. */
+const ROLE = { front: 'ada', back: 'bo' };
+
+/** What a refusal itself says to do next, as the Soul who does it and its command, or null: the point the world names
+ *  for the crew's front or back (`next: stand at (x, z) mm`, which the client gives the front as `walk x,z --wait`);
+ *  else the command the client gives (`try`); else the one in the refusal's words, in backticks or `carry to`. */
+export function nextOf(who, a) {
+  const said = String(a.detail ?? ''), stand = /^the (front|back) stands .*next: stand at \((-?\d+), (-?\d+)\) mm/.exec(said);
+  if (stand) return { who: ROLE[stand[1]], words: ['walk', `${Number(stand[2]) / 1000},${Number(stand[3]) / 1000}`, '--wait'] };
+  if (typeof a.try === 'string') return { who, words: a.try.split(' ') };
+  const given = /`([^`]+)`/.exec(said.split('next:')[1] ?? '') ?? /`([^`]+)`/.exec(String(a.next ?? ''));
+  if (given) return { who, words: given[1].split(' ') };
+  const to = /next: carry to (?:\S+ \d+ \(([0-9a-f]{32}-\d+)\)|([0-9a-f]{32}-\d+)) (-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)/.exec(said);
+  return to ? { who, words: ['carry', 'to', to[1] ?? to[2], to[3]] } : null;
+}
+/** The point a walk's words name, metres, or null. */
+const pointOf = (words) => (words[0] === 'walk' && /^-?[\d.]+,-?[\d.]+$/.test(words[1] ?? '') ? words[1].split(',').map(Number) : null);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const xz = (p) => p.map((v) => v.toFixed(3)).join(',');
@@ -70,11 +92,11 @@ async function main() {
   if (!opt('dir') || !CAMERAS[camera]) throw new Error('usage: flight-set-down.mjs --dir <folder> --camera front|side');
   mkdirSync(dir, { recursive: true });
   const t0 = Date.now(), log = (s) => console.error(`flight: ${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
-  const out = { camera, eye: CAMERAS[camera], from: FROM, to: TO, leaveAfterMs: LEAVE_AFTER_MS, commands: [], marks: [], arrivals: [] };
+  const out = { camera, eye: CAMERAS[camera], from: FROM, to: TO, leaveAfterMs: LEAVE_AFTER_MS, commands: [], followed: [], places: [], marks: [], arrivals: [] };
   const save = () => writeFileSync(join(dir, 'flight.json'), JSON.stringify(out, null, 1));
   const mark = (name) => { out.marks.push({ name, at: Date.now() }); log(name); save(); };
   const seats = {}, bodies = {}, spare = [];
-  let god = null, browser = null, context = null, page = null, up = false;
+  let god = null, browser = null, context = null, page = null, ground = null, lowering = false;
   /** One command of one Soul, kept with when it was sent and answered. */
   const say = async (who, ...words) => {
     const row = { who, words, sent: Date.now() };
@@ -85,21 +107,49 @@ async function main() {
     save();
     return answer;
   };
-  /** The same, asked again after a passing refusal (or a grip's walk that ended short), at most 8 times. */
+  /** Where both Souls and the flight are, as the creator's own copy has them, brought current for each read: the frame
+   *  each is in and its place in it, metres. Read twice, a second apart; `still` when the two agree. It does not say
+   *  what moved anything. */
+  const places = async (why) => {
+    const read = async () => {
+      const nodes = (await god('describe')).nodes ?? [];
+      return Object.fromEntries(Object.entries({ ...bodies, flight: out.flight }).map(([k, id]) => { const n = nodes.find((x) => x.id === id); return [k, n ? { parent: n.parent ?? null, at: n.at ?? null } : null]; }));
+    };
+    const first = await read();
+    await sleep(1000);
+    const second = await read(), still = JSON.stringify(first) === JSON.stringify(second);
+    out.places.push({ why, at: Date.now(), still, first, second }); save();
+    log(`places (${why}): ${still ? 'still' : 'NOT STILL'} ${JSON.stringify(second)}`);
+    return { still, now: second };
+  };
+  /** How far a Soul (or the flight) is from a point of the ground, m; null when it is not on the ground or not read. */
+  const off = (p, k, [x, z]) => (p.still && p.now[k]?.parent === ground && Array.isArray(p.now[k].at) ? Math.hypot(p.now[k].at[0] - x, p.now[k].at[2] - z) : null);
+  const refused = (who, words, a) => new Error(`${who}: ${words.join(' ')} refused ${a.code ?? 'with no code'}: ${String(a.detail ?? '').slice(0, 200)}`);
+  /** Does a refusal's own `next` once (above); throws when it has none, or it is refused, or its walk did not get there. */
+  const follow = async (who, words, a) => {
+    const next = nextOf(who, a);
+    out.followed.push({ at: Date.now(), who, words, refused: { code: a.code ?? null, detail: a.detail ?? null, try: a.try ?? null }, next });
+    if (!next) throw refused(who, words, a);
+    const b = await say(next.who, ...next.words);
+    const there = await places(`after ${next.who}: ${next.words.join(' ')}`);
+    if (!b.ok) throw refused(next.who, next.words, b);
+    const point = pointOf(next.words), d = point && off(there, next.who, point);
+    if (point && (d === null || d > THERE_M)) throw new Error(`${next.who} is ${d === null ? 'not read at rest on the ground' : `${d.toFixed(3)} m from`} ${point.join(',')} after ${next.words.join(' ')}`);
+  };
+  /** One command; refused, its `next` is done once and it is asked once more. */
   const step = async (who, ...words) => {
-    for (let k = 0; ; k++) {
-      const a = await say(who, ...words);
-      if (a.ok && !(words[1] === 'grip' && a.away_m > 0.05)) return a;
-      if (k >= 8 || (!a.ok && !AGAIN.test(a.code ?? ''))) throw new Error(`${who}: ${words.join(' ')} refused ${a.code ?? `away_m ${a.away_m}`}`);
-      await sleep(2000);
-    }
+    const a = await say(who, ...words);
+    if (a.ok) return a;
+    await follow(who, words, a);
+    const again = await say(who, ...words);
+    if (!again.ok) throw refused(who, words, again);
+    return again;
   };
   copyFileSync(join(REPO_ROOT, TEMPLATE), join(dir, 'empty.json'));
   const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
   const world = await startOldPage({ template: join(dir, 'empty.json'), dir: join(dir, 'world'), facts: join(REPO_ROOT, FACTS), history: false, log });
   try {
     god = await pairCreator({ world: world.world, worldDir: join(dir, 'world', 'world'), dir });
-    let ground = null;
     for (let i = 0; i < 40 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id; if (!ground) await sleep(500); }
     out.placed = await god('batch', JSON.stringify([{ op: 'place', name: 1, kind: 'mars:stair_flight', in: ground, at: [FROM[0], 0, FROM[1]], title: 'flight' }]));
     save();
@@ -119,7 +169,9 @@ async function main() {
     out.bodies = bodies;
     out.flight = await idOf(seats.ada, 'flight');
     out.entity = entityId(out.flight.replace(/-(\d+)$/, '.$1'));
-    save();
+    // the place reader's known case, before its answers are used: the flight is where the creator placed it, at rest
+    const known = off(await places('the known case: the flight as placed'), 'flight', FROM);
+    if (known === null || known > 0.001) throw new Error(`the place reader does not have the flight where it was placed: ${known} m off`);
 
     const { resolvePlaywright, browsersPath, launchArgs } = await import('../lib/platform.mjs');
     browsersPath();
@@ -139,38 +191,51 @@ async function main() {
     out.cameraDrawn = await page.evaluate(() => ({ p: window.__soulsEntity.camera.position.toArray(), fov: window.__soulsEntity.camera.fov }));
     mark('filming');
 
-    await Promise.all([step('ada', 'carry', 'grip', out.flight, 'back'), step('bo', 'carry', 'grip', out.flight, 'front')]);
+    // Bo to the far end first, so that he does not pass Ada at the near one
+    await step('bo', 'carry', 'grip', out.flight, 'front');
+    await places('bo at the far end');
+    await step('ada', 'carry', 'grip', out.flight, 'back');
+    await places('ada at the near end');
     const { crew } = await step('ada', 'carry', 'offer', bodies.bo);
     out.crew = crew;
     await step('bo', 'carry', 'accept', crew);
     await step('ada', 'part', 'take', crew, out.flight);
-    up = true; mark('the flight is up');
+    mark('the flight is up');
     await sleep(1500);
-    // a carry that stops on its way is put down where it is: its answer is kept, and nothing is asked again
-    out.carried = await say('ada', 'carry', 'to', crew, xz(TO));
+    out.carried = await step('ada', 'carry', 'to', crew, xz(TO));
     await sleep(2500);
 
-    // the set-down, then both leaves while the flight comes down; each answer comes when the world gives it
-    mark('set-down');
-    const down = say('ada', 'carry', 'set-down', crew);
-    await sleep(LEAVE_AFTER_MS);
-    await Promise.all([down, say('ada', 'carry', 'leave', crew), say('bo', 'carry', 'leave', crew)]);
+    // the set-down, then both leaves while the flight comes down; each answer comes when the world gives it. A set-down
+    // refused before the leaves are sent is a refused step; from then on nothing is asked again.
+    for (let k = 0; !lowering; k++) {
+      mark('set-down');
+      const down = say('ada', 'carry', 'set-down', crew), early = await Promise.race([down, sleep(LEAVE_AFTER_MS).then(() => null)]);
+      if (early && !early.ok) {
+        if (k) throw refused('ada', ['carry', 'set-down', crew], early);
+        await follow('ada', ['carry', 'set-down', crew], early);
+        continue;
+      }
+      lowering = true;
+      await Promise.all([down, say('ada', 'carry', 'leave', crew), say('bo', 'carry', 'leave', crew)]);
+    }
     mark('all three answered');
     await sleep(6000);
 
-    // each on its own way out, and where it then is, read twice at rest
-    mark('each walks away');
-    out.walked = Object.fromEntries(await Promise.all(Object.keys(AWAY).map(async (who) => [who, await say(who, 'walk', xz(AWAY[who]), '--wait')])));
-    for (const round of [1, 2]) {
-      await sleep(1500);
-      for (const who of ['ada', 'bo']) { await say(who, 'look'); await say(who, 'object', bodies[who]); }
-      await say('ada', 'object', out.flight);
-      mark(`places read ${round}`);
+    // each on its own way out, one after the other, and how far it then is from where it stood, both read at rest
+    const stood = await places('before each walks away');
+    out.away = {};
+    for (const who of Object.keys(AWAY)) {
+      mark(`${who} walks away`);
+      const a = await step(who, 'walk', xz(AWAY[who]), '--wait');
+      const from = stood.now[who]?.at, d = stood.still && from ? off(await places(`after ${who} walked away`), who, [from[0], from[2]]) : null;
+      out.away[who] = { answered: a.phase ?? null, awayM: a.away_m ?? null, movedM: d };
+      save();
+      if (a.phase !== 'done' || d === null || d < AWAY_M) throw new Error(`${who} may not have got away: answered ${a.phase}, ${d} m from where it stood`);
     }
     out.ok = true;
   } catch (e) {
     out.ok = false; out.failed = e.message; log(`stopped: ${e.message}`);
-    process.exitCode = up ? 1 : 4;
+    process.exitCode = lowering ? 5 : 4;
     if (page) await sleep(4000);
   } finally {
     if (page) writeFileSync(join(dir, 'page.json'), JSON.stringify(await page.evaluate(() => window.__flight ?? []).catch((e) => ({ failed: String(e) }))));
@@ -183,4 +248,4 @@ async function main() {
   }
 }
 
-if (isMain(import.meta.url)) main().catch((e) => { console.error(`flight: ${e.stack ?? e.message}`); process.exitCode = 4; });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(`flight: ${e.stack ?? e.message}`); process.exitCode ??= 4; });
