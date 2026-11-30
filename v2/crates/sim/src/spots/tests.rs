@@ -392,6 +392,47 @@ fn a_target_cut_off_from_the_asker_answers_after_a_bounded_number_of_walks() {
     }
 }
 
+/// [`Island`] with a hole within 0.5 m of its middle: a target there is not clear, and no walk from outside reaches a
+/// place round it.
+struct Holed(Island);
+
+impl Ground for Holed {
+    fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        (flat(p, Vec3::ZERO) >= 500_000).then(|| self.0.stand(n, p))?
+    }
+    fn passage(&self, n: Id, p: Vec3) -> bool {
+        self.0.passage(n, p)
+    }
+    fn walk(&mut self, n: Id, a: Vec3, m: Id, b: Vec3) -> Option<i64> {
+        self.0.walk(n, a, m, b)
+    }
+    fn may_reach(&self, n: Id, a: Vec3, m: Id, b: Vec3) -> bool {
+        self.0.may_reach(n, a, m, b)
+    }
+}
+
+/// #5592: a target that is not clear and that no walk reaches costs no more failed walks than one search gives up after.
+#[test]
+fn a_target_that_is_not_clear_and_is_cut_off_measures_no_more_failed_walks() {
+    let id = |n| Id::new(replica::ids::Scope([0x6b; 16]), n).unwrap();
+    for (knows, most) in [(false, MISSES_MOST), (true, 0)] {
+        let mut g = Holed(Island { knows, misses: 0 });
+        let ask = Ask {
+            who: id(1),
+            order: id(2),
+            node: node(),
+            from: Vec3::new(20_000_000, 0, 0),
+            target: target(0),
+            carried: false,
+        };
+        let mut spots = Spots::new();
+        spots.write(&mut g, &[ask], 0).unwrap();
+        println!("#5592 cut off, knows {knows}: {} failed walks", g.0.misses);
+        assert_eq!(spots.of(id(1), &ask.target), Some(Err("spot-none-free")));
+        assert!(g.0.misses <= most, "{knows}: {}", g.0.misses);
+    }
+}
+
 /// #4171: a walk sent while the world carries its body across a link (part way up a stair, on no floor's ground) is
 /// not refused `spot-none-free` with every place free: its ask waits, unanswered, and is granted once the body has
 /// landed. An asker off the ground and not carried is refused as before.
