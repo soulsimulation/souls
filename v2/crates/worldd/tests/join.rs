@@ -655,7 +655,7 @@ fn a5_a_join_no_place_can_hold_is_refused_by_name_and_a_second_is_too() {
     let why = a.answer_why().2.expect("the refusal's words");
     println!("A5 why: {why}");
     assert!(
-        why.contains("no ground to stand on") && why.contains("next: act life:join"),
+        why.contains("no ground this body can stand on") && why.contains("next: act life:join"),
         "{why}"
     );
     assert!(run.body_of(ada()).is_none(), "no body");

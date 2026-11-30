@@ -3539,7 +3539,8 @@ impl<'a> View<'a> {
 
     /// Why a walk from `from` was refused every place by `to` (`spot-none-free`; each a node and a point in its frame),
     /// and what to do next (#5582): no ground under the walker, no way on foot to any place on the spot tables' rings
-    /// round `to`, else each of those is held. Map lookups only, no route search.
+    /// round `to`, else no place there is free to it, and which of the two keeps it off (a holder, a way shut) is not
+    /// known here. Map lookups only, no route search.
     pub fn why_none_free(&self, from: (Id, Vec3), (node, to): (Id, Vec3)) -> &'static str {
         if self.map.spot_near(from.0, from.1, AT_EDGE).is_none() {
             return "no ground to walk on is under this body; next: act life:leave, then act life:join, to start again \
@@ -3555,11 +3556,11 @@ impl<'a> View<'a> {
             })
         };
         if (0..=crate::spots::RINGS).any(reached) {
-            "each place there that this body can walk to is held by another body; next: walk there again once one has \
-             moved, or walk to a point beside it"
+            "no place there is free to this body: each is held, or no way to it was found; next: walk there again in a \
+             while, or walk to something else (look lists what is near)"
         } else {
-            "no way on foot leads there from where this body stands; next: walk to something on this side of what is \
-             in the way (look lists what is near), or walk there again once the way is open"
+            "no place to stand within 7 m of it can be reached on foot from where this body stands; next: walk to \
+             something else (look lists what is near)"
         }
     }
 

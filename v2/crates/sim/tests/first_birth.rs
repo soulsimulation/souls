@@ -162,11 +162,11 @@ fn why_no_place_is_free_and_what_to_do_next() {
             "no ground to walk on is under",
             "next: act life:leave",
         ),
-        (here, off, "no way on foot leads there", "next: walk to"),
+        (here, off, "can be reached on foot", "next: walk to"),
         (
             here,
             here,
-            "is held by another body",
+            "no place there is free",
             "next: walk there again",
         ),
     ] {

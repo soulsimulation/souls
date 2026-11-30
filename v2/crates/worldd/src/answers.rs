@@ -4092,12 +4092,11 @@ impl Clock {
             };
             let detail = match why {
                 sim::life::OFF_SURFACE => {
-                    "no ground to stand on within 16 m of where Souls arrive; next: act life:join again once the \
-                     world's creator has put ground there or named another place (souls-god arrival)"
+                    "no ground this body can stand on and leave within 16 m of where Souls arrive; next: act \
+                     life:join again once the world's creator has named another place (souls-god arrival <place>)"
                 }
                 _ => {
-                    "every place to stand within 16 m of where Souls arrive is taken; next: act life:join again once \
-                     a Soul there has moved"
+                    "no free place to stand within 16 m of where Souls arrive; next: act life:join again in a while"
                 }
             };
             let said = Refusal {
