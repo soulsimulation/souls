@@ -511,3 +511,6 @@ fn bay_1_read() {
         follow(&Path::new(&runs).join(name).join("world/world/log")).say(name);
     }
 }
+
+#[path = "forgiving_words.rs"]
+mod forgiving_words;
