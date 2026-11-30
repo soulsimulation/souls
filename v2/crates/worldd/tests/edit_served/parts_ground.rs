@@ -1407,7 +1407,7 @@ fn over(w: &Seeded, hands: &mut [Hand], crew: Id, shadow: &mut Shadow, from: Vec
     assert_eq!(got.kind, 1, "carried 8 m east: {got:?}");
 }
 
-/// Soul 3's route from `start` to `goal`, 2 m apart along z, by every logged row: all of it is printed, and where it
+/// Soul 3's route from `start` to `goal`, 2 m apart on a straight line, by every logged row: all of it is printed, and where it
 /// ended. Its approach, every row more than 0.7 m short of the goal (before any cut round the goal could turn it), must
 /// be within 50 mm of the straight line, or going round something makes this walk unlike the others it is compared
 /// with. A walk refused before it moved has no route, so it is told apart from one that moved.
@@ -1418,10 +1418,14 @@ fn approach(
     route: &[Vec3],
     ends: Vec3,
 ) -> bool {
-    let before: Vec<&Vec3> = (route.iter())
-        .filter(|p| (p.z - goal.z).abs() > 700_000)
-        .collect();
-    let off = before.iter().map(|p| (p.x - goal.x).abs() / 1000).max();
+    let (dx, dz) = ((goal.x - start.x) as f64, (goal.z - start.z) as f64);
+    let len = dx.hypot(dz).max(1.0);
+    let (ux, uz) = (dx / len, dz / len);
+    let left = |p: &Vec3| (goal.x - p.x) as f64 * ux + (goal.z - p.z) as f64 * uz;
+    let aside =
+        |p: &Vec3| (((p.x - start.x) as f64 * uz - (p.z - start.z) as f64 * ux).abs() / 1e3) as i64;
+    let before: Vec<&Vec3> = (route.iter()).filter(|p| left(p) > 700_000.0).collect();
+    let off = before.iter().map(|p| aside(p)).max();
     let far: i64 = route.windows(2).map(|p| apart_mm(p[0], p[1])).sum();
     println!(
         "    ROUTE to {name} from the {side}: start asked ({}, {}) mm; ended at {ends:?}, {} mm from the goal; {} rows, {far} mm long; its approach ({} rows) at most {off:?} mm off the straight line; all of it (mm): {:?}",
@@ -1514,6 +1518,206 @@ fn old_posts(
         }
     }
     out
+}
+
+/// The yard's facts with its own loose beam `id` at (x, z) mm, its box kept (a beam a creator places has none on main).
+fn boxed_at(text: &str, id: &str, [x, z]: [i64; 2]) -> String {
+    let mut f = json::parse(text).unwrap();
+    let json::Value::Arr(things) = field(&mut f, "things") else {
+        panic!("things")
+    };
+    let beam = (things.iter_mut())
+        .find(|t| t.get("id").and_then(json::Value::str) == Some(id))
+        .expect("the loose beam");
+    let pose = [x, 0, z, 0].map(|v| json::Value::Int(i128::from(v)));
+    *field(beam, "pose") = json::Value::Arr(pose.to_vec());
+    f.to_json()
+}
+
+/// Soul 3's straight walks along x to `at` (a beam's middle) and to a control 3 m east on the same line, each from 2 m
+/// east and 2 m west of it. As in [`old_posts`], a start that isn't reached, or a control that isn't reached from both
+/// sides by a straight approach and held by the whole build, says nothing; a walk to the beam whose approach isn't
+/// straight doesn't count. Returns what counted at the beam and what the whole build says there.
+fn beam_place(
+    (w, socket): (&Seeded, &Path),
+    what: &str,
+    at: Vec3,
+    soul: &mut Prober,
+) -> (Vec<(String, Option<bool>)>, bool) {
+    let mut out = Vec::new();
+    let control: Place = ("a control 3 m east on its line", v3(at.x + 3 * M, 0, at.z));
+    let holds_at = |p: Vec3| {
+        let (copy, rules) = served_copy(w);
+        holds(&mut committed_town(&copy, rules, w.ground), w.ground, p)
+    };
+    for (name, p) in [control, ("the beam's middle", v3(at.x, 0, at.z))] {
+        for (side, dx) in [("east", 2 * M), ("west", -2 * M)] {
+            let start = v3(p.x + dx, 0, p.z);
+            assert_eq!(
+                soul.read(w, socket, start),
+                Some(true),
+                "NO RESULT: {what}: Soul 3 isn't where its walk from the {side} to {name} starts"
+            );
+            let mark = all_parts(w).len();
+            let walked = soul.read(w, socket, p);
+            let body = body_of(w, w.souls[2]);
+            let ends_at = at_rest(w, socket, &[body])[0];
+            let fair = approach(name, side, (start, p), &way(w, body, mark), ends_at);
+            let built = holds_at(p);
+            println!(
+                "  ENGINE, {what}, by Soul 3's walk from the {side}: {name} ({}, {}) mm holds a body: {walked:?}, a fair approach: {fair} | built whole: {built}",
+                p.x / 1000,
+                p.z / 1000
+            );
+            if name == control.0 {
+                assert!(
+                    fair && built && walked == Some(true),
+                    "NO RESULT: {what}: the control from the {side}: {walked:?}, fair {fair}, built whole {built}"
+                );
+            } else {
+                out.push((format!("from the {side}"), if fair { walked } else { None }));
+            }
+        }
+    }
+    (out, holds_at(v3(at.x, 0, at.z)))
+}
+
+/// Shows: whether a beam a crew seats in a bay, takes out and carries away leaves its old cut, read only by Soul 3's
+/// walks, live with the crew away, and after a restart from the log and one from a checkpoint. The beam is the yard's
+/// own, with a box, 863 to 965 mm up; the bay's frames and other beams are a creator's, so only this beam and the
+/// frames' posts have boxes. It must block Soul 3 from both sides while it is seated, or the test says nothing.
+/// Expected on main: not known.
+#[test]
+fn a_beam_taken_out_of_its_bay_leaves_no_cut_where_it_was_seated() {
+    const REACH: i64 = 1_097_000 + 350_000;
+    const LOOSE: &str = "yard-beam-4";
+    let (bx, bz) = (54 * M, -25 * M);
+    let x = bx + 572_000 + 450_000;
+    let facts = |text: String| boxed_at(&text, LOOSE, [x / 1000, bz / 1000]);
+    let mut build = |edit: &mut PlaceEdit<'_>, y: Yard<'_>| {
+        let bay = y.bay.unwrap();
+        let ops = (FRAMES.iter().map(|s| ("mars:rack_upright", s)))
+            .chain(BEAMS[..3].iter().map(|s| ("mars:rack_beam", s)))
+            .enumerate()
+            .map(|(k, (kind, slot))| into(k as u64 + 1, y.rules, kind, bay, y.slots[*slot]))
+            .collect();
+        edit(ops);
+        let text = std::fs::read_to_string(y.w.dir.parent().unwrap().join("facts.json"));
+        let beam = import_eden::load(&text.unwrap()).unwrap().nodes[LOOSE];
+        Some((beam, v3(x, 0, bz - REACH), v3(x, 0, bz + REACH)))
+    };
+    let mut c = stand_crew_on("pgbeam", 3, Some((54, -25)), &facts, &|_| {}, &mut build);
+    let (bay, beam, crew, g) = (c.bay.unwrap(), c.fa, c.crew, c.g);
+    assert_eq!(
+        boxes_on(&c.w, beam),
+        Some(1),
+        "NO RESULT: the beam has no box"
+    );
+    let socket = c.w.dir.parent().unwrap().join("s");
+    let slot = c.slots["beam_high_r"];
+    let put = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slot))]);
+    let got = c.hands[0].act("part:put", crew, put);
+    assert_eq!(got.kind, 1, "the beam is put in: {got:?}");
+    let (parent, in_slot, at) = where_is(&c.w, beam);
+    assert_eq!((parent, in_slot), (Some(bay), Some(slot)), "in its slot");
+    println!(
+        "  the beam seated at {at:?}; its boxes: {:?}",
+        boxes_on(&c.w, beam)
+    );
+    // The crew off, so nobody is near the beam while it is read; then back to its ends.
+    for k in [0, 1] {
+        let got = c.hands[k].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {} leaves: {got:?}", k + 1);
+        c.hands[k].walk_to(g, v3(x + 8 * M, 0, bz + (2 * k as i64 - 1) * 2 * M));
+        let got = socket_end(&mut c.hands[k].s);
+        assert_eq!(got.kind, 1, "Soul {} walks off: {got:?}", k + 1);
+    }
+    let mut soul = Prober { sequence: 0 };
+    let (seated, built) = beam_place((&c.w, &socket), "seated", at, &mut soul);
+    println!("  SEATED, by walk: {seated:?}; built whole: {built}");
+    assert!(
+        !built && seated.iter().all(|(_, held)| *held == Some(false)),
+        "NO RESULT: the seated beam doesn't block a body from both sides: {seated:?}, built whole {built}"
+    );
+    assert_eq!(
+        soul.read(&c.w, &socket, v3(x - 6 * M, 0, bz - 4 * M)),
+        Some(true),
+        "Soul 3 waits off every line"
+    );
+    let ends = [v3(x, 0, bz - REACH), v3(x, 0, bz + REACH)];
+    for (k, to) in ends.into_iter().enumerate() {
+        c.hands[k].walk_to(g, to);
+    }
+    for k in [0, 1] {
+        let got = socket_end(&mut c.hands[k].s);
+        assert_eq!(got.kind, 1, "Soul {} to the beam's end: {got:?}", k + 1);
+    }
+    let offer = BTreeMap::from([
+        (1, pinned_activity(&c.w, "mars:carry_activity")),
+        (2, Value::Text(Name::new("mars:front").unwrap())),
+        (3, Value::Array(vec![c.bb.to_value()])),
+    ]);
+    let got = c.hands[0].act("activity:offer", g, offer);
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let crew = created_by(&c.w, &got.entries, "mars:carry_activity@");
+    let got = c.hands[1].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "accepted: {got:?}");
+    let got = c.hands[0].act("part:unseat", crew, BTreeMap::from([(1, beam.to_value())]));
+    assert_eq!(got.kind, 1, "the beam taken out: {got:?}");
+    assert_eq!(where_is(&c.w, beam).0, Some(crew), "it rides its crew");
+    let mark = all_parts(&c.w).len();
+    c.hands[0].send(
+        "eden:walk",
+        g,
+        heading_walk(v3(x + 8 * M, 0, bz - REACH), v3(x + 8 * M, 0, bz + REACH)),
+    );
+    let got = socket_end(&mut c.hands[0].s);
+    println!(
+        "  the beam carried 8 m east: {} {} {}",
+        got.kind, got.reason, got.detail
+    );
+    carried_ways(&c.w, mark, "the beam carried 8 m east");
+    assert_eq!(got.kind, 1, "carried away: {got:?}");
+    let mut read = vec![(
+        "live, the crew 8 m away".to_owned(),
+        beam_place(
+            (&c.w, &socket),
+            "taken out, live, the crew 8 m away",
+            at,
+            &mut soul,
+        ),
+    )];
+    let d = c.w.dir.parent().unwrap().to_owned();
+    for (name, checkpoint) in [("log", false), ("checkpoint", true)] {
+        let again = copied(&c.w, &d, &format!("b{}", &name[..1]), checkpoint);
+        let s = d.join(format!("b{}s", &name[..1]));
+        let (_served, said) = start(&again, &s, checkpoint);
+        println!(
+            "  taken out, restarted from a {name} (this world takes no checkpoints as it runs): {said}"
+        );
+        let want = if checkpoint {
+            "restart: checkpoint Some("
+        } else {
+            "restart: checkpoint None"
+        };
+        assert!(said.starts_with(want), "{name}: {said}");
+        let mut soul = Prober { sequence: 5_000 };
+        read.push((
+            format!("restarted from a {name}"),
+            beam_place(
+                (&again, &s),
+                &format!("taken out, restarted from a {name}"),
+                at,
+                &mut soul,
+            ),
+        ));
+    }
+    println!("  the beam's old middle, by walk, and built whole: {read:#?}");
+    assert!(
+        read.iter()
+            .all(|(_, (walks, built))| *built && walks.iter().all(|(_, held)| *held == Some(true))),
+        "the beam's old middle isn't open, or a walk there doesn't count: {read:#?}"
+    );
 }
 
 /// One crew carries the part the same 12 m east twice, from 4 m west of the place's line: 8 m south of where it stood
