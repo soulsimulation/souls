@@ -118,16 +118,24 @@ fn on_tile(side: u64) -> import_eden::Import {
     let mut im = empty();
     let (t, _) = town_of(empty(), b"tile");
     let ground = im.nodes["ground"];
-    let rows = match &im.tree.node(im.tree.handle(ground).unwrap()).unwrap().fields()[&F_TILES] {
+    let rows = match &im
+        .tree
+        .node(im.tree.handle(ground).unwrap())
+        .unwrap()
+        .fields()[&F_TILES]
+    {
         Value::Array(rows) => rows.clone(),
         other => panic!("the tiles: {other:?}"),
     };
-    let first = rows.into_iter().find(|r| {
-        matches!(r, Value::Array(r) if r[0] == Value::Uint(0) && r[1] == Value::Uint(0))
-    });
+    let first = rows
+        .into_iter()
+        .find(|r| matches!(r, Value::Array(r) if r[0] == Value::Uint(0) && r[1] == Value::Uint(0)));
     let sets = [
         (F_TILE_SIZE, Value::Uint(side)),
-        (F_TILES, Value::Array(vec![first.expect("the tile at 0, 0")])),
+        (
+            F_TILES,
+            Value::Array(vec![first.expect("the tile at 0, 0")]),
+        ),
     ];
     let e = Effect {
         envelope: Envelope {
@@ -193,12 +201,49 @@ fn the_terrains_far_edge_keeps_its_last_millimetre_and_adds_no_row() {
                 "{side} mm: stands at {p:?}"
             );
         }
-        let on = Vec3::new(edge, 0, 5_000_000);
-        println!(
-            "{side} mm: on the edge itself: stands {}, a walk leaves from there {}",
-            v.stand_reached(g, on, (g, mid)).is_some(),
-            v.stand_reached(g, mid, (g, on)).is_some()
-        );
+        // The edge line itself, when it is a square's edge, is in no square (a point within half a millimetre of it is
+        // read as on it): a body there could not walk off. No walk ends there: out to the last millimetre, along it, to
+        // the corner, and each time back to the middle.
+        drop(v);
+        let mut runner = Runner::new(50_000);
+        let who = id(1);
+        let mut body = Some(common::stand(&t, who, g, mid));
+        let mut furthest = 0;
+        let out = [
+            Vec3::new(edge - 1_000, 0, 5_000_000),
+            Vec3::new(edge - 1_000, 0, 9_000_000),
+            mid,
+            Vec3::new(5_000_000, 0, edge - 1_000),
+            Vec3::new(9_000_000, 0, edge - 1_000),
+            mid,
+            Vec3::new(edge - 1_000, 0, edge - 1_000),
+            mid,
+        ];
+        for (k, &p) in out.iter().enumerate() {
+            let b = body
+                .take()
+                .unwrap_or_else(|| *runner.controller.body(who).expect("the body"));
+            let order = id(5_000 + k as u64);
+            common::send(&mut runner, b, 1_400_000, Target::new(g, p), order)
+                .unwrap_or_else(|e| panic!("sent: {}: {}", e.name, e.detail));
+            for _ in 0..4_000 {
+                runner.tick(&mut t).expect("a tick");
+                let at = runner.controller.body(who).expect("the body").pose.position;
+                furthest = furthest.max(at.x).max(at.z);
+                if runner.ended.contains_key(&who) {
+                    break;
+                }
+            }
+            let at = runner.controller.body(who).expect("the body").pose.position;
+            let ended = runner.ended.get(&who);
+            assert!(
+                matches!(ended, Some((_, replica::host::Progress::Done)))
+                    && common::dist(at, p) <= 300_000,
+                "{side} mm: to {p:?}: at {at:?}, {ended:?}"
+            );
+        }
+        println!("{side} mm: furthest {furthest} µm of {edge}");
+        assert!(furthest < edge - 500, "{side} mm: {furthest} µm");
     }
 }
 
@@ -258,12 +303,7 @@ fn why_no_place_is_free_and_what_to_do_next() {
             "next: act life:leave",
         ),
         (here, off, "can be reached on foot", "next: look"),
-        (
-            here,
-            here,
-            "no place there is free",
-            "next: look",
-        ),
+        (here, here, "no place there is free", "next: look"),
     ] {
         let why = v.why_none_free((g, from), (g, to));
         assert!(why.contains(says) && why.contains(next), "{why}");
