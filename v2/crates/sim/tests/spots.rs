@@ -1509,8 +1509,9 @@ fn the_grant_after_a_change_uses_the_ground_as_it_is_and_a_restart_gives_the_sam
     println!("#5592 open {open:?}\n  split {split:?}\n  joined {joined:?}");
     assert_eq!(joined, open, "the walls taken away, as before them");
     let bank = at_mm(5_000, -5_050);
-    assert!(open[..2].iter().all(|p| flat(*p, bank) <= NEAR_PITCH));
-    assert_eq!(open[2], at_mm(5_000, -4_000));
+    // Beside the point, and at it, as the rows above.
+    let beside = [at_mm(5_000, -4_950), at_mm(4_913, -5_000)];
+    assert_eq!(open, [beside[0], beside[1], at_mm(5_000, -4_000)]);
     let pocket = [4_100_000, 5_900_000, -5_000_000, -3_200_000];
     assert!(
         split.iter().all(|p| !inside(*p, pocket)),

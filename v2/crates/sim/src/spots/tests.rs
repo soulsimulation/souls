@@ -232,13 +232,13 @@ fn a_walker_sent_to_a_point_in_a_pocket_is_granted_the_nearest_place_beside_it()
     }
 }
 
-/// Two rooms either side of a wall 0.7 m thick across x = 0: each is a stretch of its own, and a walk between them goes
+/// Two rooms either side of a wall 0.3 m thick across x = 0: each is a stretch of its own, and a walk between them goes
 /// 10 m round, by a doorway.
 struct Rooms;
 
 impl Ground for Rooms {
     fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
-        (p.x.abs() > 350_000).then_some((p, p))
+        (p.x.abs() > 150_000).then_some((p, p))
     }
     fn passage(&self, _: Id, _: Vec3) -> bool {
         false
@@ -257,9 +257,9 @@ impl Ground for Rooms {
 #[test]
 fn a_walker_sent_to_a_point_in_a_wall_is_granted_the_nearest_place_on_its_own_side() {
     let id = |n| Id::new(replica::ids::Scope([0x6a; 16]), n).unwrap();
-    // 60 mm from the east side's ground, 640 mm from the west's.
-    let t = target(290_000);
-    for (side, nearest) in [(-1, 640_000), (1, 60_000)] {
+    // 60 mm from the east side's ground, 240 mm from the west's.
+    let t = target(90_000);
+    for (side, nearest) in [(-1, 240_000), (1, 60_000)] {
         let ask = Ask {
             who: id(1),
             order: id(2),
