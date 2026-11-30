@@ -8,6 +8,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+use directoryd::directory::stand_in::{KEY_ID, StandIn};
+
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -205,23 +207,48 @@ fn fill(pipe: std::io::PipeWriter) {
     }
 }
 
+/// Waits until the world in `dir` says in `health.json` that its stream's backup is behind.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+fn behind(dir: &Path) {
+    let until = Instant::now() + Duration::from_secs(60);
+    let behind = "\"stream_backup\":{\"state\":\"degraded\"";
+    while !std::fs::read_to_string(dir.join("health.json")).is_ok_and(|h| h.contains(behind)) {
+        assert!(Instant::now() < until, "the stream's backup falls behind");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Serves `dir` until its public stream has set the stop hook and it listens, makes its stderr `stderr`, then sends it
-/// `signal`. How it ended and what it last said on stderr, or, still running, what a second signal then did.
+/// `signal`. With a `store`, its stream is backed up there, and the store refuses every write before the signal, so
+/// the hook's drain takes all the time it has. How it ended and what it last said on stderr, or, still running, what a
+/// second signal then did.
 fn asked_to_stop(
     dir: &Path,
     socket: &Path,
     signal: libc::c_int,
     stderr: Stderr,
+    store: Option<&StandIn>,
 ) -> Result<(std::process::ExitStatus, Duration, Vec<String>), String> {
     let (said, pipe) = std::io::pipe().expect("a pipe");
+    let mut serve = worldd();
+    serve
+        .args(["serve", "--dir"])
+        .arg(dir)
+        .arg("--socket")
+        .arg(socket)
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE");
+    if let Some(store) = store {
+        store.refuse_writes(0, 503, "");
+        serve
+            .args(["--store", &format!("{}/w5631", store.url("souls"))])
+            .args(["--machine", "test-machine"])
+            .env("AWS_ACCESS_KEY_ID", KEY_ID)
+            .env("AWS_SECRET_ACCESS_KEY", "stand-in-secret");
+    }
     let mut world = World(
-        worldd()
-            .args(["serve", "--dir"])
-            .arg(dir)
-            .arg("--socket")
-            .arg(socket)
-            .env_remove("SOULS_BACKUP_URL")
-            .env_remove("SOULS_BACKUP_KEY_FILE")
+        serve
             .stdout(Stdio::piped())
             .stderr(pipe.try_clone().expect("its stderr"))
             .spawn_world()
@@ -246,6 +273,10 @@ fn asked_to_stop(
     }
     if cfg!(target_os = "linux") {
         assert_eq!(world.stopping(), Some(true), "the stop hook is set");
+    }
+    if let Some(store) = store {
+        store.refuse_writes(usize::MAX, 503, "");
+        behind(dir);
     }
     let said = match stderr {
         Stderr::Open => {
@@ -292,32 +323,54 @@ fn asked_to_stop(
 }
 
 /// #5631: once its public stream has set the stop hook, a world asked to stop ends by that signal within the hook's
-/// limit, whether or not its stderr can be written. On stderr, when it is read: the hook's line, then the line naming
-/// the signal, last, once each.
+/// limit, whether or not its stderr can be written. On stderr, when it is read: the hook's line, which follows its
+/// drain, then the line naming the signal, last, once each. A drain that the store refuses has its whole 8 s in both
+/// cases, said or not, and only a print that never returns is ended by the limit.
 #[test]
 fn w5631_a_world_whose_stderr_nothing_reads_still_ends_by_the_signal() {
     let d = scratch("5631-stop");
     let dir = seeded(&d);
+    let refused = d.join("refused");
+    std::fs::create_dir(&refused).expect("a folder");
+    let refused = seeded(&refused);
+    let store = StandIn::start(1000).expect("a stand-in");
+    // How long each kind of stop takes: well under the drain's 8 s; those 8 s, which the limit leaves whole; or the
+    // limit, counted from the signal and before the unit's 10 s.
+    let (whole, limit) = (Duration::from_secs(8), Duration::from_millis(9_500));
+    let (soon, drain, cut) = (Duration::ZERO..whole, whole..limit, limit..STOP_WITHIN);
+    let refusing = Some(&store);
+    let (term, int) = ((libc::SIGTERM, "SIGTERM"), (libc::SIGINT, "SIGINT"));
     let mut wrong = Vec::new();
-    for (signal, name, stderr) in [
-        (libc::SIGTERM, "SIGTERM", Stderr::Open),
-        (libc::SIGINT, "SIGINT", Stderr::Open),
-        (libc::SIGTERM, "SIGTERM", Stderr::Closed),
-        (libc::SIGINT, "SIGINT", Stderr::Closed),
-        (libc::SIGTERM, "SIGTERM", Stderr::Full),
+    for ((signal, name), stderr, store, within) in [
+        (term, Stderr::Open, None, &soon),
+        (int, Stderr::Open, None, &soon),
+        (term, Stderr::Closed, None, &soon),
+        (int, Stderr::Closed, None, &soon),
+        (term, Stderr::Full, None, &cut),
+        (term, Stderr::Open, refusing, &drain),
+        (term, Stderr::Closed, refusing, &drain),
     ] {
-        let case = format!("{name}, stderr {stderr:?}");
-        match asked_to_stop(&dir, &d.join("w.sock"), signal, stderr) {
+        let (dir, backup) = match store {
+            None => (&dir, "is current"),
+            Some(_) => (&refused, "is still behind"),
+        };
+        let case = format!("{name}, stderr {stderr:?}, its backup {backup}");
+        match asked_to_stop(dir, &d.join("w.sock"), signal, stderr, store) {
             Ok((status, took, said)) => {
                 println!("{case}: {status} after {} ms; {said:?}", took.as_millis());
                 if status.signal() != Some(signal) {
                     wrong.push(format!("{case}: not ended by it: {status}"));
                 }
+                if !within.contains(&took) {
+                    wrong.push(format!("{case}: not within {within:?}: {took:?}"));
+                }
                 let at = |part: &str| -> Vec<usize> {
                     let has = |l: &String| l.contains(part);
                     (0..said.len()).filter(|&i| has(&said[i])).collect()
                 };
-                let hook = at("worldd: the public stream's backup is ");
+                let hook = at(&format!(
+                    "worldd: the public stream's backup {backup} before the stop"
+                ));
                 let last = at("worldd: stopped by ");
                 if stderr == Stderr::Open
                     && !(hook.len() == 1
