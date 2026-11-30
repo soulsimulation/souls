@@ -14,8 +14,11 @@ const YARD: (i64, i64) = (52_000_000, -28_000_000);
 const OPEN: (i64, i64) = (56_000_000, -28_000_000);
 /// Where the things that block a side are, µm.
 const BLOCKERS: (i64, i64) = (60_000_000, -28_000_000);
-/// Beyond a carrier's place, how much of its way out is left before the ground a blocker is cut from, µm.
+/// Beyond a carrier's place, how much of its way out is left before what blocks it, µm. A crew 1.77 m wide needs about
+/// 67 mm, so this is too little, and that is under [`CAP`], so the cap alone is not what stops it.
 const ROOM: i64 = 40_000;
+/// The farthest a carrier would be stepped (#5612's cap for a put), µm.
+const CAP: i64 = 100_000;
 /// The real `carry grip` takes tried, set before any run.
 const GRIPS: usize = 24;
 
@@ -327,8 +330,8 @@ fn place(name: u64, y: &Yard<'_>, kind: &str, at: Result<(Id, u64), (i64, i64)>)
     }
 }
 
-/// How far apart `Side::Walls` puts its two faces: a crew about 1.70 m wide, its bodies' room and [`ROOM`] each side.
-const WALLS_APART: i64 = 1_703_000 + 2 * (341_000 + ROOM);
+/// How far apart `Side::Walls` puts its two faces: a crew about 1.77 m wide, its bodies' room and [`ROOM`] each side.
+const WALLS_APART: i64 = 1_770_000 + 2 * (341_000 + ROOM);
 
 /// The world, its crew of two holding frame A (and two more Souls), with `side`'s things placed by the creator before the
 /// crew is made, and their boxes.
@@ -601,8 +604,40 @@ struct Result_ {
     stuck: Vec<String>,
 }
 
+/// Why a blocked start is not one, if it is not: a carrier that should be blocked stood clear of the cut to come, or
+/// has a point out of it, on its way out and within [`CAP`], where a body can stand.
+fn not_blocked(
+    c: &StandCrew,
+    side: Side,
+    before: &[Vec3],
+    was: &[(bool, bool)],
+    free: &[Vec<i64>],
+) -> Option<String> {
+    for (n, (p, mm)) in before.iter().zip(free).enumerate() {
+        let sign = if n == 0 { 1 } else { -1 };
+        let out: Vec<i64> = mm
+            .iter()
+            .copied()
+            .filter(|mm| *mm * 1000 <= CAP)
+            .filter(|mm| !inside(c, &[v3(p.x + sign * mm * 1000, p.y, p.z)])[0].0)
+            .collect();
+        say!(
+            "carrier {n}: mm further out that are clear of the cut and where a body can stand, within the cap: {out:?}"
+        );
+        if (n == 0 || side == Side::Walls) && (!was[n].0 || !out.is_empty()) {
+            return Some(format!(
+                "carrier {n} is not blocked: inside the cut {}, a way out at {out:?} mm",
+                was[n].0
+            ));
+        }
+    }
+    None
+}
+
 /// From the crew holding its part where it goes: carrier `sender` sets it down, and what follows, live or after both
-/// restarts. `needs_inside`: the start counts only if a carrier stood inside the cut to come.
+/// restarts. The start counts only if a carrier stood inside the cut to come. `free`, for a blocked start: how many mm
+/// further out each carrier could stand before the set-down; it counts only if the front (both, between two walls)
+/// stood inside the cut and has no such point outside it within [`CAP`].
 fn down(
     mut c: StandCrew,
     k: &mut Checks,
@@ -610,7 +645,7 @@ fn down(
     side: Side,
     end: End,
     boxes: &[Boxed],
-    needs_inside: bool,
+    free: &[Vec<i64>],
 ) -> Result_ {
     let mut r = Result_::default();
     let both = [c.fb, c.bb];
@@ -683,7 +718,9 @@ fn down(
         r.not_counted = Some(format!("its readings failed their check: {:?}", k.wrong));
     } else if k.good == 0 {
         r.not_counted = Some("none of its readings was checked".into());
-    } else if needs_inside && !was.iter().any(|w| w.0) {
+    } else if let Some(why) = not_blocked(&c, side, &before, &was, free) {
+        r.not_counted = Some(why);
+    } else if !was.iter().any(|w| w.0) {
         r.not_counted = Some(format!("no carrier stood inside the cut: {was:?}"));
     }
     say!(
@@ -903,7 +940,7 @@ fn open(tag: &str, sent: i64, sender: usize) {
         Side::Open,
         End::Restarts,
         &boxes,
-        true,
+        &[],
     ));
 }
 
@@ -935,16 +972,16 @@ fn set_down_clear_a_reading_agrees_with_what_the_world_says() {
     );
 }
 
-/// The stuck starts' 1.87 m span, the front sending.
+/// A stated span of 1.87 m, the front sending.
 #[test]
 fn set_down_clear_a_stated_short_span_sent_by_the_front() {
-    open("s5618f", 885_000, 0);
+    open("s5618f", 935_000, 0);
 }
 
-/// A span at the shortest seen of a real `carry grip` (1.8446 m), the back sending.
+/// A stated span of 1.844 m, the shortest seen of a real `carry grip` (1.8446 m), the back sending.
 #[test]
 fn set_down_clear_a_stated_shorter_span_sent_by_the_back() {
-    open("s5618b", 872_000, 1);
+    open("s5618b", 922_000, 1);
 }
 
 /// Where the client's own `carry grip` sends the front and the back for `part` where it stands.
@@ -955,14 +992,10 @@ fn client_grips(w: &Seeded, part: Id) -> [Vec3; 2] {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
     let p = t.node(t.handle(part).unwrap()).unwrap().place().unwrap();
-    assert_eq!(
-        p.orientation,
-        Quat::IDENTITY,
-        "SETUP: this script's rot is the frame's only unturned"
-    );
+    let [qw, qx, qy, qz] = p.orientation.parts();
     let id = |n: Id| format!("{:032x}-{}", 1, n.counter());
     let snap = format!(
-        "{{\"ground\":\"{}\",\"thing\":\"{}\",\"kind\":\"mars:rack_upright\",\"entry\":{entry},\"pos\":[{},{},{}],\"rot\":[1073741824,0,0,0]}}",
+        "{{\"ground\":\"{}\",\"thing\":\"{}\",\"kind\":\"mars:rack_upright\",\"entry\":{entry},\"pos\":[{},{},{}],\"rot\":[{qw},{qx},{qy},{qz}]}}",
         id(w.ground),
         id(part),
         p.position.x,
@@ -1006,6 +1039,12 @@ fn set_down_clear_a_real_carry_grip_span() {
     }
     for n in 0..GRIPS {
         let mid = where_is(&c.w, c.fa).2;
+        let lay = {
+            let (copy, _) = served_copy(&c.w);
+            let t = copy.tree();
+            let n = t.node(t.handle(c.fa).unwrap()).unwrap();
+            n.place().unwrap().orientation
+        };
         let turn = |k: usize| {
             let t = std::f64::consts::TAU * k as f64 / 8.0 + 0.2;
             v3(
@@ -1044,17 +1083,7 @@ fn set_down_clear_a_real_carry_grip_span() {
             at.iter()
                 .map(|b| {
                     let p = v3(node.x, 0, node.z);
-                    cut_at(
-                        copy.tree(),
-                        c.g,
-                        c.fa,
-                        to,
-                        p,
-                        Quat::IDENTITY,
-                        HUMAN_RADIUS,
-                        *b,
-                    )
-                    .unwrap()
+                    cut_at(copy.tree(), c.g, c.fa, to, p, lay, HUMAN_RADIUS, *b).unwrap()
                 })
                 .collect()
         };
@@ -1070,7 +1099,7 @@ fn set_down_clear_a_real_carry_grip_span() {
                 Side::Open,
                 End::Restarts,
                 &boxes,
-                true,
+                &[],
             ));
             return;
         }
@@ -1084,7 +1113,7 @@ fn set_down_clear_a_real_carry_grip_span() {
     panic!("DOES NOT COUNT: no short span in {GRIPS} real carry grip takes");
 }
 
-/// What main does when `side` is in the carriers' way out, a span of about 1.70 m, `end`.
+/// What main does when `side` is in the carriers' way out, a span of 1.77 m, `end`.
 fn blocked(tag: &str, side: Side, end: End) {
     let (mut c, boxes) = yard(tag, side);
     let mut k = Checks::default();
@@ -1099,19 +1128,24 @@ fn blocked(tag: &str, side: Side, end: End) {
     };
     let to = move |span: i64| match side {
         Side::Body => OPEN,
+        // A wall is cut round; a body goes as near as its own radius to a beam or a rail, which no walk map holds.
+        Side::Beam | Side::Rail => (face - HUMAN_RADIUS * 1000 - ROOM - span / 2, BLOCKERS.1),
         _ => (face - 341_000 - ROOM - span / 2, BLOCKERS.1),
     };
-    if let Err(e) = stated(&mut c, &mut k, 845_000, to) {
+    if let Err(e) = stated(&mut c, &mut k, 885_000, to) {
         panic!("DOES NOT COUNT: setup: {e}");
     }
+    let mut third_at = None;
     if side == Side::Body {
         let g = c.g;
         let front = rest(&c.w, &[c.fb]).expect("at rest")[0];
-        let third = body_of(&c.w, c.w.souls[2]);
         let to = v3(front.x + 2 * HUMAN_RADIUS * 1000 + 20_000, 0, front.z);
         c.hands[2].walk_to(g, to);
         let got = socket_end(&mut c.hands[2].s);
+        // A Soul has a body from its first intent on.
+        let third = body_of(&c.w, c.w.souls[2]);
         let at = rest(&c.w, &[third]).expect("at rest")[0];
+        third_at = Some(at);
         say!(
             "the third Soul walks to beside the front: {got:?}; {} µm from the front",
             plan(at, front)
@@ -1120,18 +1154,20 @@ fn blocked(tag: &str, side: Side, end: End) {
             panic!("DOES NOT COUNT: the third Soul is not beside the front");
         }
     }
-    // Which points of the front's line out, from its place to 100 mm beyond, a body could be at: the engine's ground
-    // of the world as it is now, and no box at body height (a part with no walk outline is in neither map).
+    // How far out each carrier could stand, to 100 mm: the engine's ground of the world as it is now, no box at body
+    // height (a part with no walk outline is in no walk map), and two radii from the third Soul.
     let feet = rest(&c.w, &[c.fb, c.bb]).expect("at rest");
     let (copy, rules) = served_copy(&c.w);
     let town = committed_town(&copy, rules, c.g);
+    let mut free = Vec::new();
     for (n, p) in feet.iter().enumerate() {
         let sign = if n == 0 { 1 } else { -1 };
-        let free: Vec<i64> = (0..=10)
+        let here: Vec<i64> = (0..=10)
             .map(|d| d * 10)
             .filter(|mm| {
                 let x = p.x + sign * mm * 1000;
                 town.surfaces[&c.g].holds([x, p.z])
+                    && third_at.is_none_or(|t| plan(t, v3(x, 0, p.z)) >= 2 * HUMAN_RADIUS * 1000)
                     && boxes.iter().all(|(b, [y0, y1])| {
                         *y1 <= 220_000
                             || *y0 >= 1_800_000
@@ -1139,11 +1175,10 @@ fn blocked(tag: &str, side: Side, end: End) {
                     })
             })
             .collect();
-        say!(
-            "carrier {n}: mm further out that a body can stand at (no check of other bodies): {free:?}"
-        );
+        say!("carrier {n}: mm further out that a body can stand at: {here:?}");
+        free.push(here);
     }
-    record_only(down(c, &mut k, 0, side, end, &boxes, true));
+    record_only(down(c, &mut k, 0, side, end, &boxes, &free));
 }
 
 macro_rules! blocked_tests {
@@ -1167,4 +1202,97 @@ blocked_tests! {
     set_down_clear_blocked_by_a_beam_restarted, "s5618br", Beam, Restarts;
     set_down_clear_blocked_by_a_rail_live, "s5618rl", Rail, Live;
     set_down_clear_blocked_by_a_rail_restarted, "s5618rr", Rail, Restarts;
+}
+
+/// Copies the stopped world `w` into a new folder `name` beside it, starts the copy (its checkpoints left out when
+/// `log_only`) and waits 3 s: the copy, its process and what it said it started from.
+fn start_copy(w: &Seeded, name: &str, log_only: bool) -> (Seeded, Served, String) {
+    let home = w.dir.parent().unwrap().join(name);
+    std::fs::create_dir(&home).expect("a new folder");
+    let dir = home.join("w");
+    copy_world(&w.dir, &dir, log_only);
+    let w2 = Seeded {
+        dir,
+        souls: w.souls.clone(),
+        root: w.root,
+        zone: w.zone,
+        ground: w.ground,
+        wall: w.wall.clone(),
+    };
+    let s = serve_with(&w2, &home.join("s"), None);
+    let line = s.line("restart: ", 120);
+    s.line("listening ", 120);
+    std::thread::sleep(Duration::from_secs(3));
+    (w2, s, line)
+}
+
+/// The world is stopped while a short crew still holds its frame at an open point, and started from its log. If that
+/// start's ground left the held frame uncut, neither carrier is moved then; the world sets the frame down at its first
+/// tick (`souls:world-restarted`). Started from its log again, the ground is cut round the frame, so on main that second
+/// start moves both. Checkpoints are not used here: this asks what one start's ground holds, not how it was read.
+#[test]
+fn set_down_clear_a_part_still_held_at_a_restart() {
+    let (mut c, _) = yard("s5618h", Side::Open);
+    let mut k = Checks::default();
+    if let Err(e) = stated(&mut c, &mut k, 922_000, |_| OPEN) {
+        panic!("DOES NOT COUNT: setup: {e}");
+    }
+    let both = [c.fb, c.bb];
+    let before = rest(&c.w, &both).expect("at rest");
+    k.crew_middle(&c, &before, "held, the crew's node and its middle");
+    assert!(k.wrong.is_empty(), "DOES NOT COUNT: {:?}", k.wrong);
+    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "the frame is held");
+    let StandCrew {
+        w,
+        _s,
+        hands,
+        fa,
+        g,
+        ..
+    } = c;
+    drop(hands);
+    drop(_s);
+    let stopped = records(&w).len();
+    let moved = |w: &Seeded, from: usize, what: &str| {
+        let m = events(w, from, &["souls:restarted"], &both);
+        for (_, body, f) in &m {
+            say!(
+                "{what}: souls:restarted on {}: {} µm",
+                show(*body),
+                plan(point(f.get(&4)), point(f.get(&5)))
+            );
+        }
+        m.len()
+    };
+    let (w1, s1, line) = start_copy(&w, "held", true);
+    say!("the first start, the frame held: {line}");
+    assert!(line.starts_with("restart: checkpoint None"), "{line}");
+    let first = moved(&w1, stopped, "the first start");
+    let t0 = Instant::now();
+    while where_is(&w1, fa).0 != Some(g) && t0.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(where_is(&w1, fa).0, Some(g), "the world set the frame down");
+    let at = rest(&w1, &both).expect("at rest after the first start");
+    for n in 0..2 {
+        say!(
+            "after the first start: carrier {n} is {} µm from where it stood",
+            plan(before[n], at[n])
+        );
+    }
+    drop(s1);
+    let again = records(&w1).len();
+    let (w2, _s2, line) = start_copy(&w1, "again", true);
+    say!("the second start, the frame down: {line}");
+    assert!(line.starts_with("restart: checkpoint None"), "{line}");
+    let second = moved(&w2, again, "the second start");
+    say!("RESULT: carriers moved by the first start {first}, by the second {second}");
+    assert_eq!(
+        first, 0,
+        "the first start moved a carrier: its ground was cut round a held part, or for another reason"
+    );
+    assert_eq!(
+        second, 0,
+        "the second start moved {second} carriers round the part the first set down"
+    );
 }
