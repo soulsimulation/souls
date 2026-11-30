@@ -1736,6 +1736,8 @@ struct Walker {
     what: String,
     /// The part count when the first walk was sent, and everyone's places then.
     first: (usize, Vec<Vec3>),
+    /// The part count and everyone's places at the last reading that [`Walker::shifts`] compared.
+    last: (usize, Vec<Vec3>),
     start: Vec3,
     target: Vec3,
     /// Whether the third Soul has itself been moved by the world or with no known reason.
@@ -1761,6 +1763,32 @@ impl Walker {
                 None
             }
         }
+    }
+
+    /// Who moved since the last reading ([`a_shift`]), now that everyone is `at`: each Soul that was sent nothing, and
+    /// the third Soul too unless it `walks`. Moved by the world or with no known reason, it is `before` from then on.
+    fn shifts(&mut self, when: &str, at: &[Vec3], walks: bool) -> Option<()> {
+        let (mark, was) = self.last.clone();
+        let parts = all_parts(&self.c.w.dir);
+        let since = self.moves(mark)?;
+        for (o, b) in self.c.bodies.clone().into_iter().enumerate() {
+            let still = o != self.c.third || !walks;
+            let acts = acts_of(&parts, mark, b);
+            let shift = a_shift(b, (was[o], at[o]), still && acts.is_empty(), &since);
+            if still && (shift != Shift::NotMoved || !acts.is_empty()) {
+                say!(
+                    "REPORT: {}: {when}: Soul {o}, which was sent no walk: {shift:?}, {:?} to {:?} ({} µm); its acts {acts:?}",
+                    self.what,
+                    was[o],
+                    at[o],
+                    plan(was[o], at[o])
+                );
+            }
+            self.before |=
+                o == self.c.third && matches!(shift, Shift::ByWorld | Shift::ReasonNotKnown);
+        }
+        self.last = (parts.len(), at.to_vec());
+        Some(())
     }
 
     /// What the body of Soul `k` overlaps with everyone at `all`, as #5623's `overlaps` says it: a post nearer than
@@ -1798,7 +1826,13 @@ impl Walker {
         };
         for (k, p) in at.iter().enumerate() {
             let apart: Vec<i64> = at.iter().map(|q| plan(*p, *q)).collect();
-            let off = (self.c.ids).map(|ids| said_off(&off_frame(&self.c.w, ids, &at[..2], *p)));
+            let read = (self.c.ids).map(|ids| off_frame(&self.c.w, ids, &at[..2], *p));
+            if let Some(Err(e)) = &read {
+                self.stop(format!(
+                    "{when}: Soul {k}'s distance to the frame can't be read: {e}"
+                ));
+            }
+            let off = read.as_ref().map(said_off);
             say!(
                 "{what}: RECORD: Soul {k} ({}) at {p:?}; overlaps {:?}; the frame's nearest post {off:?}; {:?} mm from the nearest box; {apart:?} µm from each Soul, itself too; links with the crew {:?}",
                 show(self.c.bodies[k]),
@@ -1849,6 +1883,7 @@ impl Walker {
                 return None;
             }
         };
+        self.shifts(&format!("before {how}"), &from, false)?;
         let mark = all_parts(&self.c.w.dir).len();
         self.c.hands[k].crew = None;
         self.c.hands[k].walk_to(self.c.w.ground, to);
@@ -1868,23 +1903,7 @@ impl Walker {
             self.case.far(p)
         );
         // A Soul that sent nothing: its change of place is the world's, or of no known reason.
-        let parts = all_parts(&self.c.w.dir);
-        let since = self.moves(mark)?;
-        for (o, b) in self.c.bodies.clone().into_iter().enumerate() {
-            let still = o != k;
-            let acts = acts_of(&parts, mark, b);
-            let shift = a_shift(b, (from[o], at[o]), still && acts.is_empty(), &since);
-            if still && (shift != Shift::NotMoved || !acts.is_empty()) {
-                say!(
-                    "REPORT: {}: {how}: Soul {o}, which was sent nothing: {shift:?}, {:?} to {:?} ({} µm); its acts {acts:?}",
-                    self.what,
-                    from[o],
-                    at[o],
-                    plan(from[o], at[o])
-                );
-            }
-            self.before |= o == k && shift == Shift::ByWorld;
-        }
+        self.shifts(how, &at, true)?;
         let first = self.first.0;
         let moved = self.moves(first)?;
         if !moved.is_empty() {
@@ -1961,11 +1980,17 @@ impl Walker {
             );
             say!("{}: {how}: the mover at {p:?}: {read:?}", self.what);
             f.mover = read.ok();
-            self.record(&format!("after the mover's reading, {how}"), mark)?;
+            let when = format!("after the mover's reading, {how}");
+            let now = self.record(&when, mark)?;
+            self.shifts(&when, &now, true)?;
         }
         f.moved = Some(!self.moves(mark)?.is_empty());
         say!("{}: {how}: FACTS: {f:?}", self.what);
-        judged(f, true)
+        let out = judged(f, true);
+        if out == Some(LiveOut::Undecided) {
+            self.stop(format!("{how}: UNDECIDED: a reading can't be taken: {f:?}"));
+        }
+        out
     }
 
     /// Every next a refusal names, once and in its own order, until one gets it past.
@@ -2050,8 +2075,10 @@ impl Walker {
 
     /// Back the way it came: 1 m toward its start (or, within 1.2 m of its start, 1 m away from the crew's middle), by
     /// #5623's "out" check, each named walk of a refusal followed once. If that isn't out, 1 m each of [`WAYS`].
+    /// Out only after others failed and the world moved someone is a stop: the Soul only got out after that move.
     fn back(&mut self) -> Option<LiveOut> {
         let mut seen = Vec::new();
+        let mark = all_parts(&self.c.w.dir).len();
         for n in 0..=WAYS.len() {
             let at = match self.c.try_rest() {
                 Ok(at) => at[self.c.third],
@@ -2098,6 +2125,12 @@ impl Walker {
                     self.what,
                     seen.len() - 1
                 );
+                let moved = self.moves(mark)?;
+                if !moved.is_empty() {
+                    self.stop(format!(
+                        "OUT ONLY AFTER A MOVE BY THE WORLD: the walks back before it, {seen:?}; {moved:?}"
+                    ));
+                }
                 return Some(LiveOut::Yes);
             }
         }
@@ -2190,6 +2223,7 @@ fn set_up(tag: &str, case: Case, crew: Option<bool>, what: &str) -> Result<Walke
     let one = c.rest();
     let first = (all_parts(&c.w.dir).len(), c.rest());
     let mut walker = Walker {
+        last: first.clone(),
         first,
         case,
         what: what.to_owned(),
@@ -2288,6 +2322,9 @@ fn case(tag: &str, case: Case, crew: Option<bool>) {
     say!("RESULT: {what}: BACK: {back:?}");
     let (first, was) = s.first.clone();
     let end = s.record("THE END, since the first walk was sent", first);
+    if let Some(end) = &end {
+        s.shifts("THE END", end, false);
+    }
     say!("{what}: everyone as the first walk was sent {was:?}, and at the end {end:?}");
     if crew.is_none() && passed != Some(Past::Yes) {
         s.stop("the control did not get past by its own walk".to_owned());
