@@ -534,7 +534,7 @@ fn holds(w: &Seeded, bodies: &[Id]) -> Vec<Hold> {
         out.push(Hold {
             crew,
             load: said.load,
-            at: (load.and_then(|n| n.parent()), load.and_then(|n| n.slot())),
+            at: load.map_or((None, None), |n| (n.parent(), n.slot())),
             phase: said.phase,
             grips: said.holds.iter().map(|x| x.body).collect(),
             members: bodies.iter().copied().filter(member).collect(),
