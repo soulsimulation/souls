@@ -368,7 +368,8 @@ pub struct Engine {
     /// The entries the joined-part rule was read from, to read it again for the activities after a restart: the
     /// world's one shared library (M13, #5512).
     joining: Option<Arc<Json>>,
-    /// Loads found riding a carry at a restart, set down at the first tick (0.135 C3): (activity, load).
+    /// Loads found riding a carry at a restart: (activity, load). At the first tick each is taken up again as the carry
+    /// it was (#5581, `kept`), or else set down (0.135 C3).
     riding: Vec<(Id, Id)>,
     /// How often each retiring holder's set-down has been checked again (0.135 A2): its maps go stale as its body goes.
     retried: BTreeMap<Id, u8>,
@@ -2741,7 +2742,7 @@ impl Engine {
                 carry.load = l.held_at(at, held).unwrap_or(Load { turn: held, ..*l });
             }
             // #5581: held at carrying height by its whole crew at their places, it is the carry it was.
-            match self.kept(tr, c, &mut carry, here, now) {
+            match self.kept(tr, c, slots, &mut carry, here, now) {
                 Ok(()) => {
                     self.carries.insert(activity, carry);
                     continue;

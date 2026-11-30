@@ -397,6 +397,11 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
         .last()
         .copied()
         .expect("the carry's last sample");
+    let gone = last.position.x - at.x;
+    assert!(
+        gone > M && gone < 7 * M,
+        "stopped part way on its walk: {gone} µm of 8 m"
+    );
     let was = stood(&dir);
     let socket2 = d.join("s2");
     let served = serve_again(&dir, &socket2);
@@ -745,7 +750,7 @@ async fn grips_a_frame_set_down_by_carriers_apart_is_lifted_again_from_its_appro
         .act("carry:set-down", carry, BTreeMap::new())
         .await
         .expect("set down");
-    word_that(&dir, carry, "set down", |h| h.phase == grips::RELEASED).await;
+    let released = word_that(&dir, carry, "set down", |h| h.phase == grips::RELEASED).await;
     said(&served);
     let laid = moves_of(&dir, frame).last().cloned().expect("set down");
     let to = approach(&laid);
@@ -771,7 +776,42 @@ async fn grips_a_frame_set_down_by_carriers_apart_is_lifted_again_from_its_appro
     said(&served);
     println!("lifted again by the same crew: {lift:?}");
     assert_eq!(lift.map(|_| ()), Ok(()), "admitted from its approach");
+    // #5581: a set-down cut off by a restart is never taken up again as a carry, though the node is still where its
+    // carriers have the frame: it goes down, by name, and its holds are let go.
+    use super::hoist::{samples, wait_word};
+    let up = wait_word(&dir, carry, "souls:lifted", released.since, 20);
+    let top = samples(&dir, carry).last().expect("lifted").1.position.y;
+    souls[0]
+        .send("carry:set-down", carry, BTreeMap::new())
+        .await;
+    wait_word(&dir, carry, "souls:set-down", up.at, 20);
     drop(served);
+    let (stopped, part) = samples(&dir, carry).last().copied().expect("a sample");
+    assert!(
+        !super::hoist::words_after(&dir, carry, "souls:released", up.at),
+        "stopped on its way down"
+    );
+    let drop_by = top - part.position.y;
+    println!("stopped {drop_by} µm into its set-down");
+    assert!(
+        (0..=150_000).contains(&drop_by),
+        "its node still where its carriers have the frame: {drop_by} µm"
+    );
+    let again = serve_again(&dir, &d.join("s2"));
+    again.line("listening ", 180);
+    wait_word(&dir, carry, "souls:released", stopped + 1, 30);
+    said(&again);
+    assert_eq!(
+        broke(&dir).last().map(String::as_str),
+        Some("souls:world-restarted"),
+        "set down by the restart"
+    );
+    assert_eq!(
+        field(&dir, carry).map(|h| h.phase),
+        Some(grips::RELEASED.to_owned()),
+        "let go"
+    );
+    drop(again);
 }
 
 /// #5067 (no exemption at the put), with #5373's bound while loaded: a crew of two takes a rack beam; its back asks

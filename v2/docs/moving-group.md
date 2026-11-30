@@ -112,8 +112,11 @@ the crew sends it ("the front" above is that leader), and one sent by another me
 (`F_GOAL`), one who did not open the crew walks it only to within the load's length and 2 m of the goal's slot. The leave
 rule is the carry's: a side's leave with the load's crew left closes up, its order cancelled; a carry that breaks off
 (`souls:partner-left`, `souls:carriers-apart`, `souls:carry-blocked`) stops the front's walk with that reason and
-cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the
-orders.
+cancels the walkers' orders, so the whole group stops with one reason. A restart cancels the orders and keeps a carry
+whose crew still holds it (#5581, `engine/kept.rs`): its lift has ended and no set-down has begun (the node's `F_TRACK`,
+151, is `souls:lifted`), its holds are a carry's, each member is within reach of its hold, and the node is where the
+carriers have it. Its span and its sides' places are taken again from where they stand. Any other riding load is set
+down at the first tick (C3, `souls:world-restarted`).
 
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks

@@ -1504,7 +1504,8 @@ impl Activities {
     /// `souls:lift` (the track begins at t0 and ends at t1), `souls:lifted` (it ended: the load in its carriers'
     /// hands), `souls:lift-cancelled` (it ended before t1, `why` naming the cause; a set-down back to where the load
     /// lay begins at once), `souls:set-down` (a set-down's track begins, `why` naming a carry that broke off) or
-    /// `souls:released` (it ended: the load at rest, out of the crew's slot). Times are µs of world time.
+    /// `souls:released` (it ended: the load at rest, out of the crew's slot). Times are µs of world time. A lift's start
+    /// and end and a set-down's start are kept on the node in the same entry ([`carry::F_TRACK`], #5581).
     #[allow(clippy::too_many_arguments)]
     pub fn carry_track(
         &mut self,
@@ -1531,20 +1532,21 @@ impl Activities {
         if let Some(why) = why {
             fields.insert(6, Value::Text(name(why)));
         }
+        let mut set = Vec::new();
         let node = if tree.handle(activity).is_some() {
+            if matches!(phase, "souls:lift" | carry::LIFTED | "souls:set-down") {
+                set.push(Change::Set {
+                    node: activity,
+                    field: carry::F_TRACK,
+                    to: Value::Text(name(phase)),
+                    by: None,
+                });
+            }
             activity
         } else {
             load
         };
-        self.emit(
-            tree,
-            node,
-            audience,
-            by,
-            "souls:carry-track",
-            fields,
-            Vec::new(),
-        )
+        self.emit(tree, node, audience, by, "souls:carry-track", fields, set)
     }
 
     /// The bodies of the activities started since [`Activities::begin_moves`] last ran: whom their moves reach.
