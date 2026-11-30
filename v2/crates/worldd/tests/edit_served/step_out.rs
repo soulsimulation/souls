@@ -2132,3 +2132,8 @@ fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64,
         fields: BTreeMap::new(),
     }
 }
+
+/// #5647: a Soul refused a walk inside a loose flight, opened from a copy of its log. Here, so that it uses the readers
+/// above as they are.
+#[path = "stair_out.rs"]
+mod stair_out;
