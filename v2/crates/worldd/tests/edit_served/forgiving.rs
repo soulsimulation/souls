@@ -1083,12 +1083,17 @@ fn forgiving_3_b_a_part_with_its_own_floor_is_refused() {
     refused_as_today(&c, &went, "a part with its own floor");
 }
 
-/// (c): a part the load's straight way would meet is refused as today.
+/// (c), as #5658 has it: a part the load's straight way meets is passed too, slowly, the load going through it: only
+/// what is fixed and no part's own box still turns the walk down (the never-allowed starts below).
 #[test]
-fn forgiving_3_c_a_part_the_load_would_meet_is_refused() {
+fn forgiving_3_c_a_part_the_load_would_meet_is_let_through() {
     let mut c = refused_once(&Start::new("3c", true, vec![rail(X, 1_020)]));
     let went = c.go(beyond());
-    refused_as_today(&c, &went, "the load would meet it");
+    let r = read(&c.w);
+    assert_eq!(went.got.kind, 1, "let through it: {:?}", went.got);
+    c.one_pass(&r, 0, went.span, "done");
+    c.still_held(&r, 0);
+    c.no_world_move();
 }
 
 /// A part of kind `kind` and `bounds`, whose geometry says `more`, turned `turn` in its slot, is refused as today.

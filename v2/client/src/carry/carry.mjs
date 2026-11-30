@@ -772,8 +772,6 @@ function intentsOf(req, ctx) {
         // spare at each end) met a post whenever its crew had drifted (0.135, PR #4993's second bay).
         const mouth = mouthOf(ctx, req, at, s, u, mid);
         if (mouth) dest = mouth;
-        const crossed = crossedOnTheWay(req, ctx, at, s, mid, mouth);
-        if (crossed) return crossed;
         if (!w) {
           const side = dot(off, sz) < 0 ? -1 : 1, d = Math.hypot(...off) * side;
           return [heading(walk(ns, ground, [dest[0] + sz[0] * d, dest[1] + sz[1] * d]), [sz[0] * side, sz[1] * side])];
@@ -891,65 +889,24 @@ function heldExtent(ctx, crew) {
 
 /**
  * Where a crew carrying into a bay's slot stops, on the plan, µm, when that slot is off the bay's middle across the
- * crew's line `u` (a beam's, at the frames' posts) and the crew is on the slot's side of the bay: on the slot's axis,
- * the load's middle `MOUTH_CLEAR` beyond the bay's bounds and its own half width, so `part put` sets it in from there.
- * Null for a slot on the bay's middle (a frame's, entering by its open end) or a crew across the bay from the slot,
- * which carries it straight in as before.
+ * crew's line `u` (a beam's, at the frames' posts): on the slot's axis, on the slot's own side of the bay, the load's
+ * middle `MOUTH_CLEAR` beyond the bay's bounds and its own half width, so `part put` sets it in from there. A crew
+ * across the bay from the slot walks there too (#5658: it was sent straight in, across the bay); what stands in its
+ * way is the world's to judge. Null for a slot on the bay's middle, or a crew at the bay's open end (a frame's).
  */
 function mouthOf(ctx, req, bay, s, u, mid) {
   const b = ctx.kinds[ctx.kindOf(req.where)]?.geometry?.bounds_mm;
   if (!Array.isArray(b) || b.length !== 3) return null;
   const a = [-u[1], u[0]], dot = (p, q) => p[0] * q[0] + p[1] * q[1], c = [bay.pos[0], bay.pos[2]];
   const o = dot([s.point[0] - c[0], s.point[1] - c[1]], a);
-  if (Math.abs(o) < 100_000 || dot([mid[0] - c[0], mid[1] - c[1]], a) * o <= 0) return null;
+  if (Math.abs(o) < 100_000) return null;
   const flat = (v) => { const f = Math.hypot(v[0], v[2]) || 1; return [v[0] / f, v[2] / f]; };
   const rot = bay.rot ?? [ONE, 0, 0, 0], half = Math.abs(dot(a, flat(turn(rot, [M, 0, 0])))) * b[0] * 500 + Math.abs(dot(a, flat(turn(rot, [0, 0, M])))) * b[2] * 500;
+  // a crew not on the slot's side, and not clear of the bay on the other, is at its open end: straight in, as before
+  const side = dot([mid[0] - c[0], mid[1] - c[1]], a);
+  if (side * o <= 0 && Math.abs(side) <= half) return null;
   const out = Math.sign(o) * (half + (heldExtent(ctx, req.crew)?.across ?? 0) + MOUTH_CLEAR) - o;
   return [s.point[0] + a[0] * out, s.point[1] + a[1] * out];
-}
-
-/**
- * A part already seated in another slot of the bay a crew carries its load into, met on the straight way there at the
- * height the load is carried (0.135 C7: the world stops that carry, `souls:carry-blocked`, and sets its load down
- * under the part): a refusal naming it, before anyone moves; else null. On the bay's plan, the load lined up on the
- * slot's z as it goes in, its middle from `mid` to the slot; each seated part where its slot holds it. `ctx.seated(id)`
- * the parts in a node's slots ({id, slot}), `ctx.heldBy(crew)` the part a crew holds; without them nothing is read.
- */
-function crossedOnTheWay(req, ctx, bay, s, mid, mouth = null) {
-  const { kinds, kindOf } = ctx, held = heldExtent(ctx, req.crew), entry = kinds[kindOf(req.where)];
-  const box = (id) => { const b = kinds[kindOf(id)]?.geometry?.bounds_mm; return Array.isArray(b) && b.length === 3 ? b.map((v) => v * 500) : null; };
-  if (!held || !ctx.seated) return null;
-  const { band, long, across } = held;
-  // Into the bay's frame (its turn about y only): x across the slots, z along them.
-  const inv = [...(bay.rot ?? [ONE, 0, 0, 0])]; inv[1] = -inv[1]; inv[2] = -inv[2]; inv[3] = -inv[3];
-  const local = ([x, z]) => { const p = turn(inv, [x - bay.pos[0], 0, z - bay.pos[2]]); return [p[0], p[2]]; };
-  const [from, to] = [local(mid), local(mouth ?? s.point)];
-  const names = Object.keys(entry?.slots ?? {});
-  for (const p of ctx.seated(req.where)) {
-    const name = names[p.slot - 1], at = entry?.slots?.[name]?.at_mm, pb = box(p.id);
-    // A part with solids (a frame: its posts, at the slots' ends) is met as those, by the world's own check.
-    if (p.id === held.id || name === s.name || !Array.isArray(at) || !pb || kinds[kindOf(p.id)]?.geometry?.solids_mm) continue;
-    const q = [at[0] * 1000, at[2] * 1000], quarter = Math.abs((entry.slots[name].yaw_mdeg ?? 0) % 180_000) === 90_000;
-    const [hx, hz] = quarter ? [pb[2], pb[0]] : [pb[0], pb[2]], up = [at[1] * 1000, at[1] * 1000 + 2 * pb[1]];
-    if (up[0] >= band[1] || up[1] <= band[0]) continue;   // wholly under or over the load as it is carried
-    if (meets(from, to, q, [across + hx, long + hz])) {
-      return no('carry-way-crossed', `on the way to ${s.name}, the load meets the part in ${name} (${p.id}), seated ${Math.round(up[0] / 1000)} to ${Math.round(up[1] / 1000)} mm up, at the height it is carried (${Math.round(band[0] / 1000)} to ${Math.round(band[1] / 1000)} mm): bring it in from the bay's other side, or seat ${s.name} before ${name} (and take ${name} out first)`);
-    }
-  }
-  return null;
-}
-
-/** Whether a point going straight from `a` to `b` comes inside the box of half sides `h` about `c` (touching is not). */
-function meets(a, b, c, h) {
-  let t0 = 0, t1 = 1;
-  for (const k of [0, 1]) {
-    const d = b[k] - a[k];
-    if (d === 0) { if (Math.abs(a[k] - c[k]) >= h[k]) return false; continue; }
-    const u = (c[k] - h[k] - a[k]) / d, v = (c[k] + h[k] - a[k]) / d;
-    t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
-    if (t0 >= t1) return false;
-  }
-  return true;
 }
 
 /** The crews in the copy: each carry activity, where it is and what it holds (its children). `rows`: the copy's rows. */

@@ -217,10 +217,10 @@ test('a beam slot is reached from its own side: the load stops lined up outside 
   assert.ok(out - 572_000 + 300_000 < 1_000_000, 'a walk 0.3 m short of it still puts within reach (worldd PUT_REACH)');
   const side = { ...c, me: id(12), placeOf: (n) => (n === id(12) ? { pos: [3.6e6, 0, 6.3e6] } : c.placeOf(n)) };
   near(go('beam_high_l', side), [12e6 - out - 400_000, 0, 6e6], 'the side keeps its place beside the middle');
-  // From the bay's other side the slot across it is carried straight in, as before; a frame's slot (the bay's open end)
-  // is carried into directly.
+  // #5658: from the bay's other side the crew walks to the same stop outside the bay on the slot's own side; a frame's
+  // slot (the bay's open end) is carried into directly.
   const east = { ...c, crewMiddle: () => [20e6, 6.3e6], crewEnds: () => ({ ids: [id(7), id(6)], at: [[20e6, 8.5e6], [20e6, 4.1e6]] }), placeOf: (n) => (n === id(6) ? { pos: [20e6, 0, 4.1e6] } : place(n)) };
-  near(go('beam_low_l', east), [12e6 - 572_000, 0, 6e6 - most], 'from the east, into the slot');
+  near(go('beam_low_l', east), [12e6 - out, 0, 6e6 - most], 'from the east: outside it on the west, its own side');
   near(go('beam_low_r', east), [12e6 + out, 0, 6e6 - most], 'the east slot from the east: outside it');
   near(go('upright_a'), [12e6, 0, 6e6 - 1_448_000 - most], 'a frame\'s slot: into it');
 });
@@ -246,7 +246,7 @@ test('into a slot, the walk names the load\'s heading there, from its back towar
   assert.equal(send({ do: 'to', crew: id(8), where: '25,6' })[0].params[3], undefined, 'to a point: no turn');
 });
 
-test('a beam carried into a slot past a beam seated at the height it is carried is refused before anyone moves', () => {
+test('#5658: a beam carried into a slot past a beam seated at the height it is carried is walked: the world judges its way', () => {
   // The bay at (12, 6) m: a beam seated in beam_high_l (slot 3) or beam_low_l (slot 5); the crew holds a beam, its
   // length along the bay's z, west of the bay or east of it. A beam is carried 1.05 m up (999 to 1101 mm): over a beam
   // seated in the bay's high slot (863 to 965 mm) as over a low one. In a bay whose high slots are 1 m up it is met.
@@ -263,12 +263,14 @@ test('a beam carried into a slot past a beam seated at the height it is carried 
   };
   const to = (slot, from, high = 3, bay = undefined) => carryIntents({ do: 'to', crew, where: id(5), slot }, { ...copy(high, bay), crewMiddle: () => from });
   assert.equal(to('beam_high_r', [4e6, 6e6])[0].verb, 'eden:walk', 'from the west, over the first high beam, 34 mm clear');
-  const r = to('beam_high_r', [4e6, 6e6], 3, tall);
-  assert.equal(r.code, 'carry-way-crossed', 'past a beam seated at the height it is carried');
-  assert.match(r.detail, /beam_high_l/);
+  assert.equal(to('beam_high_r', [4e6, 6e6], 3, tall)[0].verb, 'eden:walk', 'past a beam seated at the height it is carried');
   assert.equal(to('beam_high_r', [20e6, 6e6], 3, tall)[0].verb, 'eden:walk', 'from the east it does not pass it');
   assert.equal(to('beam_high_r', [4e6, 6e6], 5)[0].verb, 'eden:walk', 'a beam seated low is carried over');
-  assert.equal(to('beam_low_l', [20e6, 6e6], 3, tall).code, 'carry-way-crossed', 'across the bay, under a beam seated at the height it is carried');
+  assert.equal(to('beam_low_l', [20e6, 6e6], 3, tall)[0].verb, 'eden:walk', 'across the bay, under a beam seated at the height it is carried');
+  // from either side of the bay the crew stops at the same place: outside the bay on its slot's own side
+  const stop = (from) => to('beam_high_r', from)[0].params[1][0];
+  assert.equal(stop([4e6, 6e6]), stop([20e6, 6e6]));
+  assert.ok(stop([4e6, 6e6]) > 12e6 + 609_500, 'east of the bay, where its slot is');
   assert.equal(to('beam_low_l', [4e6, 6e6])[0].verb, 'eden:walk', 'from its own side it stops outside, under nothing');
   assert.equal(to('beam_low_r', [4e6, 6e6], 5)[0].verb, 'eden:walk', 'past a low beam to the far low slot');
   // Without the copy's slots (an older daemon), nothing is read and the walk is sent.
