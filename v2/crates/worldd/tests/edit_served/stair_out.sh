@@ -49,7 +49,8 @@ case "$step" in
     run --ignored --exact "${m}_the_ground_and_the_lines"
     ;;
   cases)
-    for t in "$m"_b_by_another_way "$m"_c_one_plain_walk; do
+    run --exact "${m}_its_own_arithmetic_has_known_answers"
+    for t in "$m"_the_line_alone "$m"_b_by_another_way "$m"_c_one_plain_walk "$m"_a_make_way_then_again; do
       date -u
       if run --ignored --exact "$t"; then echo "$t: the test passed"; else echo "$t: the test failed"; failed=1; fi
     done

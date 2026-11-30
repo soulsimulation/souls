@@ -19,6 +19,8 @@ const MATCH: i64 = 1_000;
 const OUT: i64 = 900_000;
 /// A walk has reached its point within this, µm (`skills::route::AT_GOAL`).
 const REACHED: i64 = 300_000;
+/// A turn back counts once the body has gone this far the other way, µm.
+const TURN: i64 = 300_000;
 /// The flight's outline: half its length and half its width, µm.
 const HALF: (i64, i64) = (1_250_000, 450_000);
 /// How long a walk may take to be finally answered.
@@ -228,6 +230,19 @@ impl Kept {
     }
 }
 
+/// The Soul whose body is `body` (its `souls:body-of` link's other end).
+fn soul_of(copy: &replica::apply::Replica, body: Id) -> Id {
+    let t = copy.tree();
+    t.links_at(body)
+        .iter()
+        .filter(|e| t.ty(e).as_str() == "souls:body-of")
+        .find_map(|e| {
+            let ends = t.link(e.link)?.1;
+            ends.into_iter().find(|id| *id != body)
+        })
+        .expect("the body's Soul")
+}
+
 /// Reads the copied log, and checks every known answer the plan names before anything is made of it.
 fn kept(w: &Seeded) -> Kept {
     let log = copied();
@@ -357,15 +372,7 @@ fn kept(w: &Seeded) -> Kept {
         691,
         "known answer: the flight's turn"
     );
-    let soul = t
-        .links_at(ed)
-        .iter()
-        .filter(|e| t.ty(e).as_str() == "souls:body-of")
-        .find_map(|e| {
-            let ends = t.link(e.link)?.1;
-            ends.into_iter().find(|id| *id != ed)
-        })
-        .expect("the body's Soul");
+    let soul = soul_of(&copy, ed);
     Kept {
         entries,
         rows,
@@ -451,7 +458,8 @@ fn points(
     out
 }
 
-fn to_segment(p: Vec3, a: Vec3, b: Vec3) -> i64 {
+/// The point of the segment `a`-`b` nearest `p` (x and z), µm.
+fn nearest_on(p: Vec3, a: Vec3, b: Vec3) -> (f64, f64) {
     let (ex, ez) = ((b.x - a.x) as f64, (b.z - a.z) as f64);
     let (px, pz) = ((p.x - a.x) as f64, (p.z - a.z) as f64);
     let l2 = ex * ex + ez * ez;
@@ -460,7 +468,46 @@ fn to_segment(p: Vec3, a: Vec3, b: Vec3) -> i64 {
     } else {
         0.0
     };
-    (px - t * ex).hypot(pz - t * ez) as i64
+    (a.x as f64 + t * ex, a.z as f64 + t * ez)
+}
+
+fn to_segment(p: Vec3, a: Vec3, b: Vec3) -> i64 {
+    let (x, z) = nearest_on(p, a, b);
+    (p.x as f64 - x).hypot(p.z as f64 - z) as i64
+}
+
+/// Where a run of distances turns back, µm: at each turn, the furthest it got. A turn counts only once it has gone
+/// [`TURN`] the other way.
+fn turns(along: impl Iterator<Item = i64>) -> Vec<i64> {
+    let (mut out, mut first, mut way, mut far) = (Vec::new(), None, 0, 0);
+    for a in along {
+        let first = *first.get_or_insert(a);
+        if way == 0 {
+            if (a - first).abs() >= TURN {
+                (way, far) = ((a - first).signum(), a);
+            }
+        } else if (a - far) * way > 0 {
+            far = a;
+        } else if (far - a) * way >= TURN {
+            out.push(far);
+            (way, far) = (-way, a);
+        }
+    }
+    out
+}
+
+/// How many of `turns` are in the plan's two ranges: 750 to 900 mm towards the foot, and 0 to 250 mm on that side.
+fn in_ranges(turns: &[i64]) -> (usize, usize) {
+    let of = |from: i64, to: i64| turns.iter().filter(|t| (from..=to).contains(*t)).count();
+    (of(-900_000, -750_000), of(-250_000, 0))
+}
+
+/// Each place along the flight of the Soul's rows on the ground from record `from` on.
+fn along_rows(all: &[(usize, Id, Pose)], k: &Kept, ground: Id, from: usize) -> Vec<i64> {
+    all.iter()
+        .filter(|(n, b, p)| *n >= from && *b == k.ed && p.frame.node == ground)
+        .map(|(_, _, p)| k.flight.local(p.position).0)
+        .collect()
 }
 
 /// Known answers for this file's own arithmetic, with nothing read from any log.
@@ -482,8 +529,30 @@ fn stair_out_its_own_arithmetic_has_known_answers() {
     let (a, b) = (v3(0, 0, 0), v3(10 * M, 0, 0));
     assert_eq!(to_segment(v3(5 * M, 0, 700_000), a, b), 700_000);
     assert_eq!(to_segment(v3(-3 * M, 0, 4 * M), a, b), 5 * M);
+    assert_eq!(nearest_on(v3(5 * M, 0, M), a, b), (5.0 * M as f64, 0.0));
+    let there_and_back = [0, 400, 1000, 800, 650, 900, 1300, 1200, 600];
+    let found = turns(there_and_back.into_iter().map(|mm: i64| mm * 1000));
+    assert_eq!(found, [1_000_000, 650_000, 1_300_000]);
+    let wobble = [0, 1000, 800, 1100, 900].map(|mm: i64| mm * 1000);
+    assert_eq!(turns(wobble.into_iter()), [0i64; 0], "under 300 mm is no turn");
+    assert_eq!(in_ranges(&[-800_000, -100_000, -750_000, -751, 5]), (2, 2));
     let array = Value::Array(vec![int(-5), int(0), int(7)]);
     assert_eq!(point_of(Some(&array)), Some(v3(-5, 0, 7)));
+}
+
+/// The record in which the Soul's last walk in the copied log starts.
+fn last_walk_started(k: &Kept) -> usize {
+    sim::log::recover(&copied())
+        .unwrap()
+        .records
+        .iter()
+        .rposition(|r| {
+            !sim::recorder::is_input(r) && {
+                let part = replica::effects::Part::read(r).unwrap();
+                events_of(&part.effects, answers::MOVE_STARTED, k.ed, 0).count() > 0
+            }
+        })
+        .expect("its last walk's start")
 }
 
 /// No world runs: the reader's known answers, the engine's ground at each point, its line to the refused point from
@@ -515,17 +584,7 @@ fn stair_out_the_ground_and_the_lines() {
     points(&w, &k, &town);
 
     // The line from each kept row of the last walk that is inside the outline, on the ground.
-    let started = sim::log::recover(&copied())
-        .unwrap()
-        .records
-        .iter()
-        .rposition(|r| {
-            !sim::recorder::is_input(r) && {
-                let part = replica::effects::Part::read(r).unwrap();
-                events_of(&part.effects, answers::MOVE_STARTED, k.ed, 0).count() > 0
-            }
-        })
-        .expect("its last walk's start");
+    let started = last_walk_started(&k);
     let walked: Vec<&(usize, Id, Pose)> = k
         .rows
         .iter()
@@ -582,14 +641,21 @@ fn stair_out_the_ground_and_the_lines() {
     std::fs::write(w.dir.parent().unwrap().join("lines.txt"), text).unwrap();
     say!("rows by what their line aims at: {sides:?}; {turns} times it differs; {off} rows with no ground");
 
+    in_the_way(&w, &k, &mut town);
+}
+
+/// The engine's line from the Soul's start to the refused point, and the bodies in its way: on its floor, and within
+/// 1.2 m of it or 700 mm of that line. Every body is printed.
+fn in_the_way(w: &Seeded, k: &Kept, town: &mut sim::walk::town::Town) -> (Vec<Vec3>, Vec<Id>) {
+    let start = k.start();
     // Who is in the way: the engine's line all the way to the refused point, worked out again from each line's end.
     let (mut at, mut route) = (start, vec![start]);
     for _ in 0..12 {
-        let Ok(body) = on_ground_at(&town, &w, k.ed, at) else {
+        let Ok(body) = on_ground_at(town, w, k.ed, at) else {
             say!("the line can't go on from {at:?}: no ground there");
             break;
         };
-        match line_points(&mut town, &body, refused_point()) {
+        match line_points(town, &body, refused_point()) {
             Ok(line) => {
                 say!("the line from {at:?}: {:?}", &line[1..]);
                 route.extend(&line[1..]);
@@ -610,6 +676,7 @@ fn stair_out_the_ground_and_the_lines() {
         "the line ends {} mm from the refused point",
         plan(end, refused_point()) / 1000
     );
+    let mut there = Vec::new();
     for (b, p) in k.last() {
         if b == k.ed {
             continue;
@@ -631,7 +698,11 @@ fn stair_out_the_ground_and_the_lines() {
             line / 1000,
             same && (from < 1_200_000 || line < 700_000)
         );
+        if same && (from < 1_200_000 || line < 700_000) {
+            there.push(b);
+        }
     }
+    (route, there)
 }
 
 /// Each of `nodes` as the running world has it now, by a whole sync over its socket ([`live`], with its whole pose): its
@@ -882,19 +953,13 @@ enum Ended {
     WorldMoved,
 }
 
-/// Sends the Soul's own walk to `to`, waits for its final answer, and reads where it really is at rest. Whether it was
-/// answered `done`, and how the walk counts.
-fn walk_own(c: &mut Case, what: &str, to: Vec3) -> (bool, Ended, i64) {
-    let before = last_entry(&entries_now(&c.w));
-    say!("{what}: sent to {to:?}");
-    let ground = c.w.ground;
-    c.hand.walk_to(ground, to);
-    let end = Instant::now() + ANSWER;
-    let got = loop {
+/// The final answer to what `hand` last sent, by `end`; every answer is printed. `None` when there is none.
+fn final_answer(hand: &mut Hand, what: &str, end: Instant) -> Option<Got> {
+    loop {
         let Some(left) = end.checked_duration_since(Instant::now()) else {
             break None;
         };
-        let s = &mut c.hand.s;
+        let s = &mut hand.s;
         s.set_read_timeout(Some(left.max(Duration::from_millis(1))))
             .unwrap();
         let mut len = [0u8; 4];
@@ -910,7 +975,18 @@ fn walk_own(c: &mut Case, what: &str, to: Vec3) -> (bool, Ended, i64) {
         if got.kind != 3 {
             break Some(got);
         }
-    };
+    }
+}
+
+/// Sends the Soul's own walk to `to`, waits for its final answer, and reads where it really is at rest. Whether it was
+/// answered `done`, and how the walk counts.
+fn walk_own(c: &mut Case, what: &str, to: Vec3) -> (bool, Ended, i64) {
+    let before = last_entry(&entries_now(&c.w));
+    say!("{what}: sent to {to:?}");
+    let ground = c.w.ground;
+    c.hand.walk_to(ground, to);
+    let end = Instant::now() + ANSWER;
+    let got = final_answer(&mut c.hand, what, end);
     let rest = at_rest(&c.w, &c.bodies);
     let entries = entries_now(&c.w);
     let ends: Vec<_> = events_of(&entries, answers::MOVE_ENDED, c.k.ed, before).collect();
@@ -1003,4 +1079,176 @@ fn stair_out_c_one_plain_walk() {
     let (_, ended, _) = walk_own(&mut c, "c, to T", t);
     say!("RESULT c: {ended:?}");
     assert_eq!(ended, Ended::Out, "case c stops here");
+}
+
+/// Case (a) (comment 7286618112): the Soul asks those in the way to make way, each of them makes its own one walk out
+/// from the line, and the Soul makes one walk again to the refused point.
+#[test]
+#[ignore = "opens a copy of a kept world: STAIR_OUT_LOG, STAIR_OUT_DIR"]
+fn stair_out_a_make_way_then_again() {
+    let mut c = open("a");
+    let mut ground = town(&c.w, &c.k);
+    let (route, there) = in_the_way(&c.w, &c.k, &mut ground);
+    assert_eq!(there.len(), 2, "NOT TESTED: the two found by the ground test");
+    let line = |p: Vec3| route.windows(2).map(|s| to_segment(p, s[0], s[1])).min().unwrap();
+    let mut asks = Vec::new();
+    for b in &there {
+        let p = c.bodies[b].position;
+        let s = route
+            .windows(2)
+            .min_by_key(|s| to_segment(p, s[0], s[1]))
+            .unwrap();
+        let (x, z) = nearest_on(p, s[0], s[1]);
+        let (dx, dz) = (p.x as f64 - x, p.z as f64 - z);
+        let off = dx.hypot(dz);
+        assert!(off > 1_000.0, "NOT TESTED: it stands on the line, on neither side");
+        let whole = |v: f64| (v / 1000.0).round() as i64 * 1000;
+        let to = v3(
+            whole(x + dx / off * 1_500_000.0),
+            0,
+            whole(z + dz / off * 1_500_000.0),
+        );
+        let held = on_ground_at(&ground, &c.w, *b, to).is_ok();
+        say!("a: {} is to go to {to:?}, {} µm from the line; ground there: {held}", show(*b), line(to));
+        assert!(held, "NOT TESTED: no ground where one in the way is to go");
+        asks.push((*b, to));
+    }
+
+    let words = "Please make way: I'm walking to -2.2, 2.5.";
+    let said = Value::Map([(worldd::words::WORDS, Value::Bytes(words.as_bytes().to_vec()))].into());
+    c.hand.send_to("eden:say", None, BTreeMap::from([(1, said)]));
+    let got = final_answer(&mut c.hand, "a, the words", Instant::now() + ANSWER);
+    assert!(got.is_some_and(|g| g.kind == 1), "NOT TESTED: nobody was asked");
+
+    let socket = c.w.dir.parent().unwrap().join("s");
+    for (b, to) in asks {
+        let what = format!("a, {} makes way", show(b));
+        let before = last_entry(&entries_now(&c.w));
+        let mut hand = Hand::new(&socket, &c.w, soul_of(&c.k.copy, b));
+        hand.sequence = u64::try_from(answers::now()).unwrap();
+        say!("{what}: sent to {to:?}");
+        hand.walk_to(c.w.ground, to);
+        let got = final_answer(&mut hand, &what, Instant::now() + ANSWER);
+        let entries = entries_now(&c.w);
+        let ends: Vec<_> = events_of(&entries, answers::MOVE_ENDED, b, before)
+            .map(|ev| (word(ev.fields.get(&2)), ev.fields.get(&7).cloned()))
+            .collect();
+        let now = at_rest(&c.w, &c.bodies).unwrap_or_else(|e| panic!("NOT TESTED: {what}: {e}"));
+        let at = now[&b].position;
+        say!(
+            "{what}: its ends (word, field 7): {ends:?}; at rest at {at:?}, {} µm from its point and {} from the line",
+            plan(at, to),
+            line(at)
+        );
+        let moves = c.world_moves();
+        c.bodies.insert(b, now[&b]);
+        let others = c.others_moved(&now);
+        say!("{what}: world moves {moves:?}; others not where they were: {others:?}");
+        let done = got.is_some_and(|g| g.kind == 1)
+            && ends.len() == 1
+            && ends[0].0.as_deref() == Some("done");
+        assert!(
+            done && line(at) >= 700_000 && moves.is_empty() && others.is_empty(),
+            "NOT TESTED: {what}: it did not clear the line by its own walk"
+        );
+        assert!(
+            same_place(&now[&c.k.ed], &Pose { position: c.start, ..now[&c.k.ed] }),
+            "NOT TESTED: {what}: the refused Soul moved"
+        );
+    }
+
+    let sent_at = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .len();
+    let g = c.points["G"].expect("ground at G");
+    let (done, ended, off) = walk_own(&mut c, "a, again to G", g);
+    let (all, _) = rows(&std::fs::read(c.w.dir.join("log")).unwrap());
+    let found = turns(along_rows(&all, &c.k, c.w.ground, sent_at).into_iter());
+    say!("a: the walk again turns back at (µm along the flight) {found:?}; in the two ranges: {:?}", in_ranges(&found));
+    say!("RESULT a: {ended:?}; the refused point reached: {}", done && off <= REACHED);
+    assert_eq!(ended, Ended::Out, "case a stops here; nothing else is sent");
+}
+
+/// No world runs (comment 7286618112): one body, nobody else and no walk skill. At each step it is given the engine's
+/// own next point ([`sim::walk::town::View::corner`]) and takes the engine's own step, at walking speed. Printed by the
+/// rule posted before this ran; only the controls and the counter's known answer can fail.
+#[test]
+#[ignore = "reads a kept world's copied log: STAIR_OUT_LOG, STAIR_OUT_DIR"]
+fn stair_out_the_line_alone() {
+    const TICK: i64 = 50_000;
+    const SECONDS: i64 = 30;
+    let w = world_of_copy("line");
+    let k = kept(&w);
+    let found = turns(along_rows(&k.rows, &k, w.ground, last_walk_started(&k)).into_iter());
+    say!("the kept rows' turns from its last walk's start on: {found:?}; in the two ranges: {:?}", in_ranges(&found));
+    assert_eq!(in_ranges(&found), (10, 10), "known answer: the kept rows' turns");
+    let mut ground = town(&w, &k);
+    let points = points(&w, &k, &ground);
+    let point = |name: &str| points[name].unwrap_or_else(|| panic!("no ground at {name}"));
+    let mut text = String::new();
+    let mut stepped = |what: &str, from: Vec3, to: Vec3| -> (bool, Vec3, Vec<i64>) {
+        let mut body = on_ground_at(&ground, &w, k.ed, from).expect("ground at its start");
+        let (mut along, mut now, mut reached) = (vec![k.flight.local(from).0], 0, false);
+        while now < SECONDS * M && !reached {
+            let aim = ground
+                .view_for(k.ed)
+                .expect("its view")
+                .corner(&body, to)
+                .unwrap_or_else(|e| panic!("{what}: no next point: {}: {}", e.name, e.detail));
+            let p = body.pose.position;
+            let (dx, dz) = (aim[0] - p.x, aim[1] - p.z);
+            let off = (dx as f64).hypot(dz as f64);
+            let speed = (worldd::bodies::WALK as f64).min(off * M as f64 / TICK as f64);
+            let v = |d: i64| if off > 0.0 { (d as f64 / off * speed) as i64 } else { 0 };
+            let input = replica::pose::ControllerInput {
+                velocity: v3(v(dx), 0, v(dz)),
+                mode: replica::pose::Mode::Surface,
+            };
+            now += TICK;
+            let surface = &ground.surfaces[&w.ground];
+            body = sim::controller::Controller::probe(surface, &body, input, TICK, now).expect("a step");
+            let at = body.pose.position;
+            let (a, c) = k.flight.local(at);
+            let (aim_a, aim_c) = k.flight.local(v3(aim[0], 0, aim[1]));
+            text.push_str(&format!(
+                "{what} {} ms: {} along {} across; aimed at {} along {} across (mm)\n",
+                now / 1000,
+                a / 1000,
+                c / 1000,
+                aim_a / 1000,
+                aim_c / 1000
+            ));
+            along.push(a);
+            reached = plan(at, to) <= REACHED;
+        }
+        let found = turns(along.into_iter());
+        let end = body.pose.position;
+        say!(
+            "{what}: reached {reached} after {} ms, at {end:?}, {} mm from its goal; turns at (µm along) {found:?}",
+            now / 1000,
+            plan(end, to) / 1000
+        );
+        (reached, end, found)
+    };
+    let start = k.start();
+    let (reached, end, found) = stepped("to G", start, point("G"));
+    let f = stepped("control, to F", start, point("F"));
+    let t = stepped("control, to T", start, point("T"));
+    let on = stepped("control, F to W", f.1, point("W"));
+    let g = stepped("control, W to G", on.1, point("G"));
+    std::fs::write(w.dir.parent().unwrap().join("steps.txt"), text).unwrap();
+    let controls = f.0 && t.0 && on.0 && g.0;
+    let after = found.get(1..).unwrap_or(&[]);
+    let (foot, middle) = in_ranges(after);
+    let repeats = !reached && found.len() >= 6 && foot + middle == after.len();
+    say!(
+        "RESULT the line alone: controls pass {controls}; to G: reached {reached}, {} turns, all after the first in \
+         the two ranges {}, ended {} mm from G; repeats it by the posted rule: {}",
+        found.len(),
+        foot + middle == after.len(),
+        plan(end, point("G")) / 1000,
+        controls && repeats
+    );
+    assert!(controls, "a control failed: this check says nothing");
 }
