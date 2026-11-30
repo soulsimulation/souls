@@ -677,3 +677,79 @@ fn the_ground_a_form_takes_a_thing_from_is_open_live_as_after_a_restart() {
         "each walk ends where the crate stood: {ends:?}"
     );
 }
+
+/// Every entry of the library, one folder deep, as [`served_copy`] reads the entries a world was seeded with.
+fn library(from: &Path, to: &Path) {
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            library(&p, to);
+        } else if p.extension().is_some_and(|x| x == "json") {
+            let folder = from.file_name().unwrap().to_string_lossy().into_owned();
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            std::fs::copy(&p, to.join(format!("{folder}-{name}"))).unwrap();
+        }
+    }
+}
+
+/// The Mars camp itself, from its exported facts (`MARS_CAMP_FACTS`): its two frames stand in its frame stand, and a
+/// Soul's walk between their posts, whose braces are drawn, goes round them. Live, and after a restart from the log.
+#[test]
+#[ignore = "needs the Mars camp's facts file (MARS_CAMP_FACTS; sim's tests/loading_yard.rs)"]
+fn no_walk_goes_through_the_frames_the_mars_camp_came_with() {
+    let facts = std::env::var("MARS_CAMP_FACTS").expect("MARS_CAMP_FACTS");
+    let facts = std::fs::read_to_string(facts).expect("the Mars camp's facts");
+    let d = scratch("pipcamp");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    library(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
+        &entries,
+    );
+    let w = seed_entries(&d, &facts, 1, (-6, 14), Some(&entries));
+    let (mut served, _) = start(&w, &d.join("s"), false);
+    let ids: Vec<Id> = {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let mut all = vec![t.root()];
+        let mut k = 0;
+        while k < all.len() {
+            all.extend(t.children(all[k]).unwrap_or(&[]).iter().copied());
+            k += 1;
+        }
+        (all.into_iter().filter_map(|h| t.node(h)))
+            .filter(|n| {
+                import_eden::entry_name(n.kind().as_str(), n.fields()) == "mars:rack_upright"
+            })
+            .map(|n| n.id())
+            .collect()
+    };
+    assert_eq!(ids.len(), 2, "the camp's two frames");
+    let parts: Vec<Part> = (ids.iter().enumerate())
+        .flat_map(|(k, id)| {
+            println!("frame {}: boxes on it {:?}", k + 1, boxes_on(&w, *id));
+            frame_boxes(&w, *id, &format!("frame {}", k + 1))
+        })
+        .collect();
+    let at = where_is(&w, ids[0]).2;
+    let ends = (v3(at.x, 0, at.z - 3 * M), v3(at.x, 0, at.z + 3 * M));
+    let mut hits = Vec::new();
+    for (k, socket) in [d.join("s"), d.join("s1")].into_iter().enumerate() {
+        if k == 1 {
+            drop(served);
+            let (s, said) = start(&w, &socket, false);
+            assert!(said.starts_with("restart: checkpoint None"), "{said}");
+            served = s;
+        }
+        let sequence = 1_000 * (k as u64 + 1);
+        let (got, met) = walked_into((&w, &socket), (w.souls[0], sequence), ends, &parts);
+        let when = ["live", "restarted"][k];
+        println!(
+            "{when}: {} {} {}; met {met:?}",
+            got.kind, got.reason, got.detail
+        );
+        hits.extend(met.into_iter().map(|h| format!("{when}: {h}")));
+    }
+    drop(served);
+    none_met(&hits, "the Mars camp's own frames");
+}
