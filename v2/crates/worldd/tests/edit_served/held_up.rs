@@ -1047,22 +1047,17 @@ fn led_east(c: &mut Crew, to: Vec3, span: i64, what: &str) -> Got {
     c.walk(0, heading_walk(to, v3(to.x - span, 0, to.z)), what)
 }
 
-/// The sleeper start, up to its carry: the crew, ready; where the crew's middle is to go; and its span. With `timer`
-/// every Soul's wind-down clocks are shortened as there (25 s), and it waits until the third Soul sleeps; without it,
-/// every Soul has the world's own clocks and it waits as long as the sleeper took (32 s), everyone awake.
-fn sleeper(tag: &str, off: i64, timer: bool) -> (Crew, Vec3, i64) {
+/// The sleeper start up to its crew holding the frame again, every Soul given the wind-down clocks `clocks` when there
+/// are some: the crew and its span.
+fn ready(tag: &str, clocks: Option<&str>) -> (Crew, i64) {
     let d = scratch(tag);
     let (facts, _) = yard_world(&d);
     let w = seed_entries(&d, &facts, 3, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let envs: &[(&str, &str)] = if timer {
-        &[("WORLDD_WIND_DOWN", "25,2,3600,3600,3")]
-    } else {
-        &[]
-    };
-    let s = serve_env(&w, &socket, None, envs);
+    let envs: Vec<(&str, &str)> = (clocks.iter()).map(|c| ("WORLDD_WIND_DOWN", *c)).collect();
+    let s = serve_env(&w, &socket, None, &envs);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut world = connect_socket(&socket);
@@ -1169,6 +1164,14 @@ fn sleeper(tag: &str, off: i64, timer: bool) -> (Crew, Vec3, i64) {
     let got = c.hands[0].act("part:take", c.crew, part_of(c.part));
     assert_eq!(got.kind, 1, "NO RESULT: taken again: {got:?}");
     c.stop("taken again");
+    (c, span)
+}
+
+/// The sleeper start, up to its carry: the crew, ready; where the crew's middle is to go; and its span. With `timer`
+/// every Soul's wind-down clocks are shortened as there (25 s), and it waits until the third Soul sleeps; without it,
+/// every Soul has the world's own clocks and it waits as long as the sleeper took (32 s), everyone awake.
+fn sleeper(tag: &str, off: i64, timer: bool) -> (Crew, Vec3, i64) {
+    let (mut c, span) = ready(tag, timer.then_some("25,2,3600,3600,3"));
     // The third Soul goes to where it then sleeps, or, without the timer, stands.
     let mark = all_parts(&c.w).len();
     let g = c.g;
@@ -2208,4 +2211,19 @@ fn p1_start_a_the_front_sets_it_down() {
 #[ignore = "#5632: a diagnosis, run by name"]
 fn p1_start_b_the_front_leaves() {
     alone("hzb", "activity:leave");
+}
+
+/// #5632, part 3: a crew holding its frame whose agents are both silent, **every wind-down clock divided by 144**, so
+/// the stages come in their normal order (25 s, then walks 1 to 2 s apart, 12 s later the walk to a place to sleep,
+/// asleep at the latest 21 s after the first; the walks' lengths aren't shortened). Nothing is sent for 70 s. It only
+/// says what the world did to them and where the part is.
+#[test]
+#[ignore = "#5632: a diagnosis, run by name"]
+fn p3_a_silent_crew_with_every_clock_divided_by_144() {
+    let (c, _) = ready("hzc", Some("25,12,1,2,21"));
+    let mark = all_parts(&c.w).len();
+    std::thread::sleep(Duration::from_secs(70));
+    c.state("after 70 s with nothing sent");
+    c.events(mark, "in the 70 s");
+    c.ways(mark, "in the 70 s");
 }
