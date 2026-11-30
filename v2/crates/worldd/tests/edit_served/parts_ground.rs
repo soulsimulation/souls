@@ -176,10 +176,6 @@ const WAITS: Vec3 = Vec3 {
     z: -45 * M,
 };
 
-/// The log's last rows of a walk come after its answer (run: up to two rows later, in the crate's test), so a place is
-/// read from it only this long after.
-const LOG_LATE: Duration = Duration::from_secs(2);
-
 /// The middle of the box at `post` (mm, its own x and z) of part `id`, on the open ground.
 fn post_at(w: &Seeded, id: Id, [x, z]: [i64; 2]) -> Vec3 {
     let (copy, _) = served_copy(w);
@@ -203,12 +199,14 @@ impl Prober {
         hand.walk_to(w.ground, p);
         let got = socket_end(&mut hand.s);
         self.sequence = hand.sequence;
-        std::thread::sleep(LOG_LATE);
         let body = body_of(w, soul);
-        let (at, said) = (body_at(w, body), walk_ended_off(w, body));
+        let (at, said) = (at_rest(w, socket, &[body])[0], walk_ended_off(w, body));
+        if body_at(w, body) != at {
+            readers(w, socket, body, p, "body_at differs");
+        }
         let off = apart_mm(at, p);
         println!(
-            "      Soul 3's walk there: {} {} {}; its last logged feet are {off} mm off ({} , {} mm); the world says {said:?} mm",
+            "      Soul 3's walk there: {} {} {}; its feet at rest are {off} mm off ({} , {} mm); the world says {said:?} mm",
             got.kind,
             got.reason,
             got.detail,
@@ -224,10 +222,10 @@ impl Prober {
     }
 }
 
-/// Where each Soul's body was last logged, by Soul, µm (none before its first walk).
+/// Where each Soul's body was by its last row in the log ([`last_row`]), by Soul, µm.
 fn bodies_logged(w: &Seeded) -> Vec<Option<Vec3>> {
     (w.souls.iter())
-        .map(|s| stand_now(w, *s, *s).map(|p| p.0))
+        .map(|s| Some(last_row(w, body_of(w, *s))))
         .collect()
 }
 
@@ -451,6 +449,11 @@ fn restarts(
                 k + 1
             );
         }
+        let ids: Vec<Id> = c.souls.iter().map(|s| body_of(&c, *s)).collect();
+        println!(
+            "  {what}: the restarted world's live sync has them at {:?}",
+            live(&socket, &ids)
+        );
         let words = (logged(&c).iter())
             .flat_map(|p| p.effects.clone())
             .flat_map(|e| e.events.into_iter().flatten())
@@ -692,7 +695,11 @@ fn at_each_change(case: &Case, end: End) {
         None,
         (&mut wrong, &mut differs),
     );
-    std::thread::sleep(LOG_LATE);
+    at_rest(
+        &w,
+        &socket,
+        &[body_of(&w, w.souls[0]), body_of(&w, w.souls[1])],
+    );
     if end == End::Over {
         over(&w, &mut hands, crew, &mut shadow, home, case.half);
         return;
@@ -930,20 +937,19 @@ fn at_each_change(case: &Case, end: End) {
     );
 }
 
-/// What `name` says of both carriers: where each was last logged once the log is still, how far their middle is from
-/// the crew's node (the world's own reading, from the engine's places of both: more than a few mm apart, and a logged
-/// place isn't the engine's), and where the copied walkers' ground and the ground built whole hold nobody along each
-/// one's straight way `far` µm east (points 10 mm apart).
+/// Where both carriers are at rest ([`at_rest`]: the live sync and every log row agree), with the crew's node by the live
+/// sync; and where the copied walkers' ground and the ground built whole hold nobody along each one's straight way
+/// `far` µm east (points 10 mm apart). Neither of those two is the running engine's ground.
 fn carriers(w: &Seeded, shadow: &mut Shadow, crew: Id, name: &str, far: i64) -> [Vec3; 2] {
-    let node = crew_settled(w, crew).2;
-    std::thread::sleep(LOG_LATE);
-    let at = [0, 1].map(|k| body_at(w, body_of(w, w.souls[k])));
-    let middle = v3((at[0].x + at[1].x) / 2, 0, (at[0].z + at[1].z) / 2);
+    let socket = w.dir.parent().unwrap().join("s");
+    let ids = [0, 1].map(|k| body_of(w, w.souls[k]));
+    let rest = at_rest(w, &socket, &ids);
+    let at = [rest[0], rest[1]];
     println!(
-        "  {name}: logged: front {:?}, back {:?}; the crew's node {node:?}, {} mm from their middle",
+        "  {name}: at rest: front {:?}, back {:?}; the crew's node by the live sync {:?}",
         at[0],
         at[1],
-        apart_mm(node, middle)
+        live(&socket, &[crew]).get(&crew)
     );
     let (copy, rules) = served_copy(w);
     let mut whole = committed_town(&copy, rules, w.ground);
@@ -1133,7 +1139,7 @@ fn client_walks(
         );
     }
     for b in [front, back] {
-        let p = body_at(w, b);
+        let p = last_row(w, b); // #5612 at dfbd6312d read `body_at`, which leaves rows out
         let _ = write!(
             rows,
             ",{{\"id\":\"{}\",\"parent\":\"{}\",\"slot\":null,\"kind\":\"humanoid\",\"pos\":[{},{},{}],\"rot\":[{},0,0,0]}}",

@@ -3,7 +3,8 @@
 //! drawn boxes), never from the boxes its node carries, since a part with no box is what is tested.
 //!
 //! A body is exact: a circle of [`HUMAN_RADIUS`] about its feet, from [`BODY_LOW`] to [`BODY_HIGH`] above them. The
-//! log holds a walking body about every 0.2 s (every fourth tick), not every tick. Every body it holds is checked, and
+//! log's rows of a walking body are read from every part of it, those with no effects too ([`all_parts`]); results from
+//! before that (up to 14bc7b364) read only some of them, and don't count. Every body it holds is checked, and
 //! the straight line between each two, so a body can't pass through a part between them. Where a body was on a tick
 //! the log leaves out is taken to be on that line; that isn't checked here.
 //! The check itself is tested ([`the_check_sees_a_body_that_passes_a_part_between_two_samples`]).
@@ -148,9 +149,169 @@ fn met<'a>(parts: &'a [Part], p: Vec3, q: Vec3) -> impl Iterator<Item = &'a Part
     })
 }
 
-/// Where `body` was on the open ground in each logged part from `from` on, in order.
+/// Every part in the served world's log, those with no effects too. Not [`logged`]: that leaves them out, and a tick
+/// whose only news is where a body is has none, so a walk read from it misses rows, its last ones included (#5612's
+/// finding: `last_row` and `live` below are copied from its `step_out.rs` at 73498e721, `live` given the socket).
+fn all_parts(w: &Seeded) -> Vec<replica::effects::Part> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(&r).unwrap())
+        .collect()
+}
+
+/// Every row of `body` in the log, in order: its tick, whether its part has effects, and where it was.
+fn rows_of(w: &Seeded, body: Id) -> Vec<(Option<Value>, bool, Vec3)> {
+    let mut out = Vec::new();
+    for p in all_parts(w) {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == body {
+                    let tick = p.rest.get(&answers::TICK).cloned();
+                    out.push((tick, !p.effects.is_empty(), pose.position));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Where `body` last was by every body row in the log.
+fn last_row(w: &Seeded, body: Id) -> Vec3 {
+    rows_of(w, body).last().expect("a body row").2
+}
+
+/// Each of `bodies` as the running world holds it now, by a whole sync over its socket (its live copy of the tree, as
+/// #5592 read it), never from the log: where it is, and whether it moves. A body it does not give is left out.
+fn live(socket: &Path, bodies: &[Id]) -> BTreeMap<Id, (Vec3, bool)> {
+    use replica::sync::{self, Copy, wire};
+    let mut s = connect_socket(socket);
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut ask = |m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        loop {
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).unwrap();
+            let mut out = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut out).unwrap();
+            if let Value::Map(m) = decode(&out).unwrap().value
+                && m.contains_key(&wire::ASK)
+            {
+                return m;
+            }
+        }
+    };
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut copy = Copy::default();
+    let mut d = copy.compare(&ids, hashes);
+    loop {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            copy.finish(d).expect("the sync finishes");
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(2)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("taken");
+    }
+    let mut out = BTreeMap::new();
+    for h in copy.reach().expect("reached") {
+        let Some(Value::Map(m)) = copy
+            .record(&h)
+            .and_then(|b| decode(b).ok())
+            .map(|d| d.value)
+        else {
+            continue;
+        };
+        let Some(id) = m
+            .get(&1)
+            .and_then(|v| replica::effects::read_id(v).ok())
+            .filter(|i| bodies.contains(i))
+        else {
+            continue;
+        };
+        // A node's own place, and, once it has moved, its last motion sample, which is where it is now.
+        if let Some(p) = m
+            .get(&7)
+            .and_then(|v| replica::pose::Pose::from_value(v).ok())
+        {
+            out.insert(id, (p.position, false));
+        }
+        if let Some(h) = m
+            .get(&8)
+            .and_then(|v| replica::pose::HandOff::from_value(v).ok())
+        {
+            out.insert(id, (h.pose.position, h.linear != Vec3::ZERO));
+        }
+    }
+    out
+}
+
+/// Where each of `bodies` is at rest: the running world's live sync and each one's last row in the log say the same to
+/// the µm, twice 0.6 s apart, and none moves. When they don't within 30 s, the test says nothing and stops.
+fn at_rest(w: &Seeded, socket: &Path, bodies: &[Id]) -> Vec<Vec3> {
+    let t0 = Instant::now();
+    let mut last: Option<Vec<Vec3>> = None;
+    loop {
+        let seen = live(socket, bodies);
+        let now: Option<Vec<Vec3>> = (bodies.iter())
+            .map(|b| seen.get(b).filter(|(_, moves)| !moves).map(|(p, _)| *p))
+            .collect();
+        let rows: Vec<Vec3> = bodies.iter().map(|b| last_row(w, *b)).collect();
+        let good = now.as_ref() == Some(&rows);
+        if good && last == now {
+            return rows;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(30),
+            "NO RESULT: not at rest, or the readers differ, after 30 s: live {seen:?}, last rows {rows:?}"
+        );
+        last = if good { now } else { None };
+        std::thread::sleep(Duration::from_millis(600));
+    }
+}
+
+/// What the three readers say of `body` now, the machine's clock (µs) as each is read, and how far each is from `to`:
+/// the live sync, every row in the log, and the shared `body_at`, which leaves rows out.
+fn readers(w: &Seeded, socket: &Path, body: Id, to: Vec3, when: &str) {
+    let off = |p: Vec3| apart_mm(p, to);
+    let (t, seen) = (answers::now(), live(socket, &[body]));
+    println!(
+        "    {when}: live sync at {t} µs: {:?}",
+        seen.get(&body).map(|(p, moves)| (*p, *moves, off(*p)))
+    );
+    let (t, rows) = (answers::now(), rows_of(w, body));
+    println!(
+        "    {when}: the log's last 4 rows (tick, its part has effects, where, mm off) at {t} µs: {:?}",
+        rows[rows.len().saturating_sub(4)..]
+            .iter()
+            .map(|(tick, effects, p)| (tick, effects, p, off(*p)))
+            .collect::<Vec<_>>()
+    );
+    let (t, p) = (answers::now(), body_at(w, body));
+    println!("    {when}: body_at at {t} µs: {p:?}, {} mm off", off(p));
+    println!(
+        "    {when}: the last ends logged (µs, how, field 7): {:?}",
+        ended(w, body)
+    );
+}
+
+/// Where `body` was on the open ground in each logged part from `from` on ([`all_parts`]), in order.
 fn way(w: &Seeded, body: Id, from: usize) -> Vec<Vec3> {
-    let all = logged(w);
+    let all = all_parts(w);
     (all[from.min(all.len())..].iter())
         .filter_map(|p| match p.rest.get(&answers::BODIES) {
             Some(Value::Array(rows)) => Some(rows),
@@ -229,9 +390,12 @@ fn walk_way(
     let got = socket_end(&mut hand.s);
     assert_eq!(got.kind, 1, "to where the walk starts: {got:?}");
     let body = body_of(w, soul);
-    let mark = logged(w).len();
+    let mark = all_parts(w).len();
     hand.walk_to(w.ground, to);
     let got = socket_end(&mut hand.s);
+    if got.kind == 1 {
+        at_rest(w, socket, &[body]);
+    }
     let rows = way(w, body, mark);
     assert!(rows.len() > 1, "the walk was logged: {got:?}");
     (got, rows)
@@ -302,25 +466,6 @@ fn ended(w: &Seeded, body: Id) -> Vec<(i64, String, Option<Value>)> {
         })
         .collect();
     all[all.len().saturating_sub(2)..].to_vec()
-}
-
-/// The last `n` places logged of `body`: each part's tick and, when it has entries, their world time (µs), and where.
-fn last_places(w: &Seeded, body: Id, n: usize) -> Vec<(Option<Value>, Option<i64>, Vec3)> {
-    let log = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap()).unwrap();
-    let mut out = Vec::new();
-    for record in log.records.iter().filter(|r| !sim::recorder::is_input(r)) {
-        let p = replica::effects::Part::read(record).unwrap();
-        let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) else {
-            continue;
-        };
-        for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-            if b == body {
-                let at = p.effects.last().map(|e| e.envelope.at);
-                out.push((p.rest.get(&answers::TICK).cloned(), at, pose.position));
-            }
-        }
-    }
-    out.split_off(out.len().saturating_sub(n))
 }
 
 /// The stopped world with no checkpoint left, so that its next start is from its log alone. Its seed leaves one
@@ -835,44 +980,15 @@ fn the_ground_a_form_takes_a_thing_from_is_open_live_as_after_a_restart() {
         assert_eq!(got.kind, 1, "to 3 m east of it: {got:?}");
         hand.walk_to(w.ground, at);
         let got = socket_end(&mut hand.s);
-        // The log's last rows come after the answer (#5602: read at once, it was two rows short), so it is read at once
-        // for reading only, and again 2 s later: the place that is checked. The limit is as it was.
-        let early = body_at(&w, body_of(&w, w.souls[1]));
-        std::thread::sleep(Duration::from_secs(2));
-        let p = body_at(&w, body_of(&w, w.souls[1]));
-        let off = apart_mm(p, at);
-        println!(
-            "{how:?}: {} {} {}; its feet, read at once: {early:?}, {} mm off; 2 s later: {p:?}, {off} mm from where the crate stood, {at:?}",
-            got.kind,
-            got.reason,
-            got.detail,
-            apart_mm(early, at)
-        );
+        // The same walk by three readers, straight after its answer and once at rest ([`readers`]). Only the place the
+        // live sync and the log's every row agree on is checked; the limit is as it was.
         let body = body_of(&w, w.souls[1]);
-        // Once it has stopped: the last end the world logged (field 7 is measured by the engine from its own place
-        // of the body), then every place logged of it since the start, 2 s later. The running world has no answer that
-        // says where a body is, so the engine's place itself is read only by field 7: here, and of the same walk
-        // asked again once the body has stopped.
-        println!("{how:?}: ends logged, newest last: {:?}", ended(&w, body));
-        std::thread::sleep(Duration::from_secs(2));
-        println!(
-            "{how:?}: the last places logged 2 s later: {:?}",
-            last_places(&w, body, 4)
-        );
-        hand.walk_to(w.ground, at);
-        let again = socket_end(&mut hand.s);
-        println!(
-            "{how:?}: the same walk again: {} {} {}; ends logged: {:?}",
-            again.kind,
-            again.reason,
-            again.detail,
-            ended(&w, body)
-        );
-        std::thread::sleep(Duration::from_secs(2));
-        println!(
-            "{how:?}: the last places logged 2 s after that: {:?}",
-            last_places(&w, body, 4)
-        );
+        println!("{how:?}: {} {} {}", got.kind, got.reason, got.detail);
+        readers(&w, socket, body, at, "straight after the answer");
+        let p = at_rest(&w, socket, &[body])[0];
+        let off = apart_mm(p, at);
+        readers(&w, socket, body, at, "at rest");
+        println!("{how:?}: its feet at rest {p:?}, {off} mm from where the crate stood, {at:?}");
         ends.push((how, got.kind, got.reason, p, off));
     });
     assert!(
@@ -1425,7 +1541,7 @@ fn a_soul_where_a_forms_put_stands_a_thing_can_still_walk_away() {
         "the first beside the crate",
     );
     let body = body_of(&w, w.souls[1]);
-    let stood = body_at(&w, body);
+    let stood = at_rest(&w, &d.join("s"), &[body])[0];
     assert!(apart_mm(stood, beside) <= 50, "{stood:?}");
     let got = hands[0].act("yard:take", crate_, BTreeMap::new());
     assert_eq!(got.kind, 1, "the crate taken: {got:?}");
@@ -1457,12 +1573,12 @@ fn a_soul_where_a_forms_put_stands_a_thing_can_still_walk_away() {
         if how == Start::Live {
             return;
         }
-        let from = body_at(&w, body);
+        let from = at_rest(&w, socket, &[body])[0];
         let mut hand = Hand::new(socket, &w, w.souls[1]);
         hand.sequence = 1_000 * (k + 1);
         hand.walk_to(w.ground, away);
         let got = socket_end(&mut hand.s);
-        let to = body_at(&w, body);
+        let to = at_rest(&w, socket, &[body])[0];
         println!(
             "{how:?}: away from {from:?}: {} {} {}; its feet at {to:?}",
             got.kind, got.reason, got.detail
