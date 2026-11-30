@@ -35,6 +35,11 @@ use replica::world_model::show;
 use sim::ground::scene::{Xz, within, xform_to};
 use sim::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
 
+#[path = "parts_ground.rs"]
+mod parts_ground;
+#[path = "parts_unreadable.rs"]
+mod parts_unreadable;
+
 /// The bay's middle in [`yard_world`], µm.
 const BAY: (i64, i64) = (65 * M, -24 * M);
 const BEAM: [i64; 3] = [51, 102, 2743];
