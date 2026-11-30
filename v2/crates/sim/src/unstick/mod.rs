@@ -847,7 +847,10 @@ impl Ladder {
             // #5642: one held to a pace makes its progress at that pace, and nobody is asked aside, stepped aside or
             // squeezed past for it.
             let paced = runner.paced(who);
-            let speed = paced.map_or(w.speed, |most| w.speed.min(most));
+            let mistake = crate::host::mistake;
+            let speed = paced.filter(|_| !mistake("own-pace"));
+            let speed = speed.map_or(w.speed, |most| w.speed.min(most));
+            let paced = paced.filter(|_| !mistake("moves"));
             let (order, wleg) = (w.order, w.leg);
             let p = body.pose.position;
             let gap = len(p, leg.to);
