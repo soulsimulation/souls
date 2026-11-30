@@ -835,11 +835,18 @@ fn the_ground_a_form_takes_a_thing_from_is_open_live_as_after_a_restart() {
         assert_eq!(got.kind, 1, "to 3 m east of it: {got:?}");
         hand.walk_to(w.ground, at);
         let got = socket_end(&mut hand.s);
+        // The log's last rows come after the answer (#5602: read at once, it was two rows short), so it is read at once
+        // for reading only, and again 2 s later: the place that is checked. The limit is as it was.
+        let early = body_at(&w, body_of(&w, w.souls[1]));
+        std::thread::sleep(Duration::from_secs(2));
         let p = body_at(&w, body_of(&w, w.souls[1]));
         let off = apart_mm(p, at);
         println!(
-            "{how:?}: {} {} {}; its feet at {p:?}, {off} mm from where the crate stood, {at:?}",
-            got.kind, got.reason, got.detail
+            "{how:?}: {} {} {}; its feet, read at once: {early:?}, {} mm off; 2 s later: {p:?}, {off} mm from where the crate stood, {at:?}",
+            got.kind,
+            got.reason,
+            got.detail,
+            apart_mm(early, at)
         );
         let body = body_of(&w, w.souls[1]);
         // Once it has stopped: the last end the world logged (field 7 is measured by the engine from its own place

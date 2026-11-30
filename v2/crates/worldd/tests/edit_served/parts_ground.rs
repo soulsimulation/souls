@@ -16,6 +16,12 @@
 //! creator places a crate (a kind with a box) in each square, and the crate's own middle must become ground that holds
 //! nobody, in the same square, or the test says the square wasn't cut again and fails. Then both places are read again.
 //!
+//! **The yard has no terrain, so its ground covers only the squares round its things.** A crate placed first and never
+//! touched ([`ANCHOR`]) keeps ground under every place read, whatever is taken. Each reading also reads [`CONTROLS`],
+//! one in each place's square, where nothing ever stands: each must hold a body by every reading, or the test stops
+//! there and says nothing. Before the part is placed, the very point its box will cut must hold a body too, built whole
+//! and by a walk: its square keeps its floor without it.
+//!
 //! Each restart is of a copy of the world's folder, taken while it runs, so the running world is never stopped and
 //! nothing is taken away from it: from the log alone (no checkpoint is copied), and from its newest checkpoint and the
 //! log after it. A restart's walk is made once the part has come to rest, as a carry is not stored.
@@ -143,6 +149,25 @@ impl Shadow {
 /// A place read: what it is and where.
 type Place = (&'static str, Vec3);
 
+/// Where the crate stands that keeps the ground there (x and z, µm), and where nothing ever stands.
+const ANCHOR: [i64; 2] = [40 * M, -46 * M];
+const CONTROLS: [Place; 2] = [
+    (
+        "control in the square it was in",
+        Vec3::new(52 * M, 0, -40 * M),
+    ),
+    (
+        "control in the square it goes to",
+        Vec3::new(52 * M, 0, -31 * M),
+    ),
+];
+/// Where Soul 3 waits, off every line.
+const WAITS: Vec3 = Vec3::new(52 * M, 0, -45 * M);
+
+/// The log's last rows of a walk come after its answer (run: up to two rows later, in the crate's test), so a place is
+/// read from it only this long after.
+const LOG_LATE: Duration = Duration::from_secs(2);
+
 /// The middle of the box at `post` (mm, its own x and z) of part `id`, on the open ground.
 fn post_at(w: &Seeded, id: Id, [x, z]: [i64; 2]) -> Vec3 {
     let (copy, _) = served_copy(w);
@@ -166,7 +191,7 @@ impl Prober {
         hand.walk_to(w.ground, p);
         let got = socket_end(&mut hand.s);
         self.sequence = hand.sequence;
-        still(w, soul);
+        std::thread::sleep(LOG_LATE);
         let body = body_of(w, soul);
         let (at, said) = (body_at(w, body), walk_ended_off(w, body));
         let off = apart_mm(at, p);
@@ -212,8 +237,15 @@ fn read_places(
     let (copy, rules) = served_copy(w);
     let mut whole = committed_town(&copy, rules, w.ground);
     let mut prober = prober;
-    for (name, p) in places {
+    let mut all = CONTROLS.to_vec();
+    all.extend_from_slice(places);
+    for (name, p) in &all {
         let built = holds(&mut whole, w.ground, *p);
+        let control = CONTROLS.iter().any(|c| c.0 == *name);
+        assert!(
+            built || !control,
+            "NO RESULT: {what}: the {name} holds nobody, built whole"
+        );
         println!(
             "  {what} | {name} ({}, {}) mm | built whole now, it holds a body: {built}; boxes near in the world's tree: {:?}",
             p.x / 1000,
@@ -228,6 +260,10 @@ fn read_places(
             );
             held
         });
+        assert!(
+            copied != Some(false) || !control,
+            "NO RESULT: {what}: the {name} holds nobody in the copied ground"
+        );
         let Some(soul) = prober.as_deref_mut() else {
             if let Some(held) = copied.filter(|h| *h != built) {
                 println!(
@@ -238,6 +274,10 @@ fn read_places(
         };
         let walked = soul.read(w, socket, *p);
         println!("      the running world's ground holds a body: {walked:?}");
+        assert!(
+            walked == Some(true) || !control,
+            "NO RESULT: {what}: the {name} isn't reached by a walk: {walked:?}"
+        );
         if walked != Some(built) {
             wrong.push(format!(
                 "{what}, {name}: the running world's ground holds a body: {walked:?}; built whole: {built}"
@@ -429,7 +469,7 @@ fn kind_is(w: &Seeded, id: Id, plain: &str) -> bool {
         .is_some_and(|n| n.kind().as_str().starts_with(&format!("{plain}@")))
 }
 
-/// One scenario: the part placed at home, its crew takes it and carries it 8 m north (along z), then `end`. Every reading in each
+/// One scenario: the part placed at home, its crew takes it and carries it 8 m south (along z), then `end`. Every reading in each
 /// state is printed, then what was wrong fails the test.
 fn at_each_change(case: &Case, end: End) {
     let tag = format!(
@@ -475,8 +515,65 @@ fn at_each_change(case: &Case, end: End) {
     let g = w.ground;
     // Carried along z, sideways to the frame's line: no carrier's way crosses where it stood ([`End::Over`]'s does).
     // The two places are in two squares.
-    let (home, there) = (v3(48 * M, 0, -29 * M), v3(48 * M, 0, -37 * M));
+    let (home, there) = (v3(48 * M, 0, -36 * M), v3(48 * M, 0, -28 * M));
+    let anchor = v3(ANCHOR[0], 0, ANCHOR[1]);
+    place(
+        &mut edit,
+        on_ground(1, &w, full_kind(&rules, "yard:crate"), anchor),
+    );
     let stand = case.holder == "mars:frame_stand";
+    // Nothing placed but the crate: where the part's box will be holds a body, and the crate is far from all of it.
+    let (px, pz) = (case.post[0] * 1000, case.post[1] * 1000);
+    let in_stand = if stand { 150_000 } else { 0 };
+    let expected = v3(home.x + px, 0, home.z + pz - in_stand);
+    for p in [
+        home,
+        there,
+        v3(home.x - 5 * M, 0, home.z),
+        CONTROLS[0].1,
+        CONTROLS[1].1,
+        WAITS,
+    ] {
+        assert!(
+            apart_mm(p, anchor) >= 5_000,
+            "the crate is {} mm from {p:?}",
+            apart_mm(p, anchor)
+        );
+    }
+    assert_eq!(
+        square(expected),
+        square(CONTROLS[0].1),
+        "the control's square"
+    );
+    assert_eq!(square(there), square(CONTROLS[1].1), "the control's square");
+    let mut soul = Prober { sequence: 0 };
+    let mut none = (Vec::new(), Vec::new());
+    read_places(
+        (&w, &socket),
+        "before the part is placed",
+        &[("where its box will be", expected)],
+        None,
+        Some(&mut soul),
+        (&mut none.0, &mut none.1),
+    );
+    assert!(
+        none.0.is_empty(),
+        "NO RESULT: its square has no floor without it: {:?}",
+        none.0
+    );
+    {
+        let (copy, rules) = served_copy(&w);
+        let mut whole = committed_town(&copy, rules, w.ground);
+        assert!(
+            holds(&mut whole, w.ground, expected),
+            "NO RESULT: no floor there without it, built whole"
+        );
+    }
+    assert_eq!(
+        soul.read(&w, &socket, WAITS),
+        Some(true),
+        "Soul 3 waits off every line"
+    );
     let part = if stand {
         let s = place(
             &mut edit,
@@ -515,9 +612,9 @@ fn at_each_change(case: &Case, end: End) {
     println!("  the part's boxes: {:?}", boxes_on(&w, part));
 
     let (mut wrong, mut differs) = (Vec::new(), Vec::new());
-    let mut soul = Prober { sequence: 0 };
     let mut shadow = Shadow::of(&w);
     let was: Place = ("where it was", post_at(&w, part, case.post));
+    assert_eq!(was.1, expected, "its box is where the floor was read");
     read_places(
         (&w, &socket),
         "placed",
@@ -526,7 +623,11 @@ fn at_each_change(case: &Case, end: End) {
         Some(&mut soul),
         (&mut wrong, &mut differs),
     );
-    soul.read(&w, &socket, v3(56 * M, 0, -33 * M));
+    assert_eq!(
+        soul.read(&w, &socket, WAITS),
+        Some(true),
+        "Soul 3 waits off every line"
+    );
 
     let mut hands: Vec<Hand> = (w.souls[..2].iter())
         .map(|s| Hand::new(&socket, &w, *s))
@@ -579,7 +680,7 @@ fn at_each_change(case: &Case, end: End) {
         None,
         (&mut wrong, &mut differs),
     );
-    still(&w, w.souls[1]);
+    std::thread::sleep(LOG_LATE);
     if end == End::Over {
         over(&w, &mut hands, crew, &mut shadow, home, case.half);
         return;
@@ -823,7 +924,7 @@ fn at_each_change(case: &Case, end: End) {
 /// one's straight way `far` µm east (points 10 mm apart).
 fn carriers(w: &Seeded, shadow: &mut Shadow, crew: Id, name: &str, far: i64) -> [Vec3; 2] {
     let node = crew_settled(w, crew).2;
-    std::thread::sleep(Duration::from_secs(1));
+    std::thread::sleep(LOG_LATE);
     let at = [0, 1].map(|k| body_at(w, body_of(w, w.souls[k])));
     let middle = v3((at[0].x + at[1].x) / 2, 0, (at[0].z + at[1].z) / 2);
     println!(
@@ -886,7 +987,7 @@ fn over(w: &Seeded, hands: &mut [Hand], crew: Id, shadow: &mut Shadow, from: Vec
     assert_eq!(got.kind, 1, "carried 8 m east: {got:?}");
 }
 
-/// One crew carries the part the same 12 m east twice, from 4 m west of the place's line: 8 m north of where it stood
+/// One crew carries the part the same 12 m east twice, from 4 m west of the place's line: 8 m south of where it stood
 /// (nothing stood there), then over where it stood. Between them Soul 3 reads the running world's ground where it stood
 /// (both its boxes), with the crew away, and each reading is compared with the copied ground.
 fn same_crew(
@@ -897,7 +998,7 @@ fn same_crew(
     part: Id,
     home: Vec3,
 ) {
-    let line = [v3(home.x, 0, home.z - 8 * M), home];
+    let line = [v3(home.x, 0, home.z + 8 * M), home];
     let west = |p: Vec3| v3(p.x - 4 * M, 0, p.z);
     let go = |hands: &mut [Hand], to: Vec3, what: &str| {
         let walk = heading_walk(v3(to.x + case.half, 0, to.z), v3(to.x - case.half, 0, to.z));
@@ -907,7 +1008,7 @@ fn same_crew(
         assert_eq!(got.kind, 1, "{what}: {got:?}");
         crew_settled(w, crew);
     };
-    go(hands, line[0], "8 m north of where it stood");
+    go(hands, line[0], "8 m south of where it stood");
     shadow.advance(w, part, crew, Way::None);
     let (mut wrong, mut differs) = (Vec::new(), Vec::new());
     let posts: Vec<Place> = vec![
@@ -922,7 +1023,11 @@ fn same_crew(
         Some(soul),
         (&mut wrong, &mut differs),
     );
-    soul.read(w, socket, v3(home.x, 0, home.z + 6 * M));
+    assert_eq!(
+        soul.read(w, socket, WAITS),
+        Some(true),
+        "Soul 3 waits off every line"
+    );
     println!("  the copied ground and the running world differ: {differs:#?}");
     let mut got = Vec::new();
     for (p, what) in line
