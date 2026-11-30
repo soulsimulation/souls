@@ -309,6 +309,12 @@ pub fn assign(
     if n < 2 {
         return Ok(Vec::new());
     }
+    // A load held by its grip line (#5521) is turned back by the carry's own inverse, which takes a half turn. Any
+    // other keeps [`conj`], which refuses one: what its crews are told is as it was.
+    let undo = |q: Quat| match load.level {
+        Some(_) => super::inverse(q),
+        None => conj(q),
+    };
     // Where along the carry, from its back toward its front, a point of the load lies as it is held.
     let x = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.x + held.0.x) };
     let (first, last) = (&grips[0], &grips[n - 1]);
@@ -361,7 +367,7 @@ pub fn assign(
             (middle_c.y - ext.y + STAND_HOLD).min(middle_c.y + ext.y),
             z,
         );
-        conj(held.1)?
+        undo(held.1)?
             .rotate(c.minus(held.0).map_err(pose_refusal)?)
             .map_err(pose_refusal)
     };
@@ -370,7 +376,7 @@ pub fn assign(
         let contact = match across {
             _ if standing => stood_at(g, across)?,
             Some(c) => {
-                let a = conj(held.1)?
+                let a = undo(held.1)?
                     .rotate(Vec3::new(0, 0, if c < 0 { -1_000_000 } else { 1_000_000 }))
                     .map_err(pose_refusal)?;
                 let (h, b) = load.box_axes(a)?;

@@ -2353,6 +2353,9 @@ mod unchanged {
                 ("taken-lying", taken(load.turn)),
             ] {
                 let f = facts(&im, &l, h, &g);
+                if let Some(r) = f.lines().find(|l| l.starts_with("Err(")) {
+                    println!("RECORDED-REFUSAL {name} {how}: {r}");
+                }
                 let hash = replica::encode::to_hex(&replica::ids::sha256(f.as_bytes()));
                 let _ = writeln!(out, "{name} {how} {} {}", l.carried, &hash[..32]);
             }
