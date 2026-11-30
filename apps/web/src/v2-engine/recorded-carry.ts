@@ -25,6 +25,10 @@ export class RecordedCarry{
  private grips=new Map<string,Timed<CarryGrips>[]>();
  private orders=new WeakMap<CarryGrips,Map<string,[number,number]|null>>();
  private floor=-Infinity;
+ /** #5584: each load whose removed frame is kept for it, from when to when. In between it is drawn on its way, and of
+  *  the hands on it only those the world says still hold it: no fade of a hold that ended, none reaching early. */
+ private kept=new Map<string,[number,number]>();
+ private inKept(load:string,time:number){const k=this.kept.get(load);return!!k&&time>=k[0]&&time<k[1];}
  /** #5568: ids that ever had a load kind in a kept revision, so a frame's carry page reads those, not every node. */
  private loadIds=new Set<string>();
  private readonly isLoad:(kind:string)=>boolean;
@@ -34,10 +38,17 @@ export class RecordedCarry{
  reindex(){this.loadIds.clear();for(const r of this.records.values())for(const x of r)if(x.value)this.index(x.value);}
  receive(m:{t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec}|{t:string}){
   if(m.t!=='part'&&m.t!=='snapshot')return;
-  if(m.t==='snapshot'){this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.poseStarts=new WeakMap();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
+  if(m.t==='snapshot'){this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.poseStarts=new WeakMap();this.kept.clear();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
   const p='p'in m?m.p as PartRec:null,s='s'in m?m.s as SnapshotRec:p!;
   const time=p?.from??-Infinity;
-  for(const id of s.removed){this.nodes.delete(id);const r=this.records.get(id)??[];put(r,time,null);this.records.set(id,r);}
+  // #5584: a removed frame is gone once the things (never bodies) that leave it in the same part have left it: a
+  // crew's node goes with its last member as its load comes to rest, and the load's pose is composed through it.
+  const left=new Map<string,number>();
+  if(p&&s.removed.length){const gone=new Set(s.removed);for(const n of s.nodes){const was=this.nodes.get(n.id)?.parent;
+   if(was==null||was===n.parent||!gone.has(was)||n.soul||/:(body|humanoid)(@|$)/.test(n.kind))continue;
+   const until=p.carryChanges?.find(c=>c.node===n.id&&c.pose)?.at??p.to;left.set(was,Math.max(left.get(was)??time,until));
+   if(until>time)this.kept.set(n.id,[time,until]);}}
+  for(const id of s.removed){this.nodes.delete(id);const r=this.records.get(id)??[];put(r,left.get(id)??time,null);this.records.set(id,r);}
   for(const n of s.nodes){const old=this.nodes.get(n.id),r=this.records.get(n.id)??[];this.nodes.set(n.id,n);
    // Snapshot/as-at state is never dated at a future bundle motion. Live changes with exact transfers below override it.
    const effective=old?(p?.to??time):p?time:n.at??time;
@@ -52,7 +63,7 @@ export class RecordedCarry{
   }
   if(!p)return;
   if(p.carryError)this.error=p.carryError;
-  for(const sample of p.samples){const list=this.samples.get(sample[0])??[];let i=list.findIndex(s=>s[3]>=sample[3]);if(i<0)i=list.length;if(list[i]?.[3]===sample[3])list[i]=sample;else list.splice(i,0,sample);this.samples.set(sample[0],list);}
+  for(const sample of p.removedSamples?.length?[...p.samples,...p.removedSamples]:p.samples){const list=this.samples.get(sample[0])??[];let i=list.findIndex(s=>s[3]>=sample[3]);if(i<0)i=list.length;if(list[i]?.[3]===sample[3])list[i]=sample;else list.splice(i,0,sample);this.samples.set(sample[0],list);}
   for(const c of p.carryChanges??[])this.change(c);
   if(p.to>p.from)this.trim(p.to-30000000);
  }
@@ -100,10 +111,10 @@ export class RecordedCarry{
    frames.push({id:key,record:n,recordAt:Number.isFinite(poseAt)?poseAt:Number.MIN_SAFE_INTEGER,bracket,slotPoint});key=parent;
   }return{source:'native-records',at:time,frames};
  }
- observations(time:number):CarryObservation[]{if(this.error)return[];const out:CarryObservation[]=[];for(const[id,h]of this.grips){const g=at(h,time);if(g&&(g.phase!=='souls:released'||time-g.sinceUs<300000))out.push({grips:g,members:at(this.members.get(id),time)??null,pose:this.pose(g.load,time),at:time});}return out;}
+ observations(time:number):CarryObservation[]{if(this.error)return[];const out:CarryObservation[]=[];for(const[id,h]of this.grips){const g=at(h,time);if(g&&(g.phase!=='souls:released'||time-g.sinceUs<300000))out.push({grips:g,members:at(this.members.get(id),time)??null,pose:g.phase==='souls:released'&&this.inKept(g.load,time)?null:this.pose(g.load,time),at:time});}return out;}
  /** Upcoming validated assignments can prepare on the page's existing behind-native clock, never become active early. */
  preparing(time:number){const out:{grips:CarryGrips;holds:CarryGrips['holds']}[]=[];for(const h of this.grips.values()){
-  const next=h.find(r=>r.at>time&&r.value.phase!=='souls:released');if(!next||next.at-time>300000)continue;
+  const next=h.find(r=>r.at>time&&r.value.phase!=='souls:released');if(!next||next.at-time>300000||this.inKept(next.value.load,time))continue;
   const prior=at(h,time),holds=next.value.holds.filter(hold=>!prior||prior.phase==='souls:released'||prior.load!==next.value.load||!prior.holds.some(p=>p.body===hold.body&&p.grip===hold.grip&&JSON.stringify(p.handsUm)===JSON.stringify(hold.handsUm)));
   if(holds.length)out.push({grips:next.value,holds});}return out;
  }
@@ -126,7 +137,7 @@ export class RecordedCarry{
  ownedBetween(body:string,from:number,to:number){for(const h of this.grips.values())for(let i=0;i<h.length;i++){const g=h[i].value;if(!g.holds.some(hold=>hold.body===body))continue;const end=g.phase==='souls:released'?g.sinceUs+300000:Math.min(h[i+1]?.at??Infinity,g.untilUs??Infinity)+300000;if(g.sinceUs-300000<=to&&end>=from)return true;}return false;}
  /** A member removed from field 6 releases its previous hands at that exact public boundary. This is depiction only;
   * independent field-4 membership and the active contact interval remain unchanged. */
- retiring(time:number):CarryGrips[]{const out:CarryGrips[]=[];for(const h of this.grips.values()){let i=h.length-1;while(i>=0&&h[i].at>time)i--;if(i<1||time-h[i].at>=300000)continue;const now=h[i],before=h[i-1].value;if(now.value.phase==='souls:released')continue;const holds=before.holds.filter(old=>!now.value.holds.some(next=>next.body===old.body));if(holds.length)out.push({...before,phase:'souls:released',sinceUs:now.at,untilUs:undefined,holds});}return out;}
+ retiring(time:number):CarryGrips[]{const out:CarryGrips[]=[];for(const h of this.grips.values()){let i=h.length-1;while(i>=0&&h[i].at>time)i--;if(i<1||time-h[i].at>=300000)continue;const now=h[i],before=h[i-1].value;if(now.value.phase==='souls:released'||this.inKept(before.load,time))continue;const holds=before.holds.filter(old=>!now.value.holds.some(next=>next.body===old.body));if(holds.length)out.push({...before,phase:'souls:released',sinceUs:now.at,untilUs:undefined,holds});}return out;}
  /** Recorded points are assigned once from the native boundary body facing, never from the current drawn facing. */
  anatomical(g:CarryGrips,body:string):[number,number]|null{
   const hold=g.holds.find(h=>h.body===body);if(!hold)return null;
@@ -149,6 +160,7 @@ export class RecordedCarry{
   for(const h of this.grips.values())for(const r of h)for(const hold of r.value.holds)this.anatomical(r.value,hold.body);
   const trim=<T>(h:Timed<T>[])=>{let k=0;while(k+1<h.length&&h[k+1].at<=floor)k++;if(k)h.splice(0,k);};
   for(const[id,h]of this.records){trim(h);if(h.length===1&&h[0].value===null&&h[0].at<floor){this.records.delete(id);this.loadIds.delete(id);this.samples.delete(id);this.members.delete(id);this.grips.delete(id);}}
+  for(const[id,k]of this.kept)if(k[1]<floor)this.kept.delete(id);
   for(const h of this.samples.values()){let k=0;while(k+1<h.length&&h[k+1][3]<=floor)k++;if(k)h.splice(0,k);}
   for(const h of this.members.values())trim(h);for(const h of this.grips.values())if(h.at(-1)?.value.phase==='souls:released'&&h.at(-1)!.at<floor)h.splice(0,h.length-1);this.floor=floor;
  }

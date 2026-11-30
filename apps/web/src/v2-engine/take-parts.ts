@@ -169,6 +169,16 @@ export class CarriedParts {
     return w;
   }
 
+  /** #5584: a record still drawn as it was, where it can be drawn: in its frame, or, when the stream has removed that
+   *  frame (a crew's node goes with its last member), where the recording has it in the world at `at`; without a
+   *  recorded pose, as it is now. */
+  private standing(n: PartNode, at: number): PartNode {
+    if (n.parent === null || this.nodes.has(n.parent)) return n;
+    const w = this.recorded.pose(n.id, at);
+    if (!w) return this.nodes.get(n.id) ?? n;
+    return { ...n, parent: null, slot: null, pos: w.p.map((v) => Math.round(v * 1e6)) as [number, number, number], rot: w.q.map((v) => Math.round(v * Q)) as [number, number, number, number] };
+  }
+
   /** The records of the moving frames that carry something, as they stand at world time `at` (µs): each its samples'
    *  place there and its record's turn, turned as its way has turned since that record. Then the parts the layer holds
    *  no entity for, without their origin, wherever the stream has them (on a stand, in a crew's slot, in a bay's). Then
@@ -179,7 +189,7 @@ export class CarriedParts {
     // on as it is now, once (the layer's own things then rest where world-state.ts has them)
     const held = new Map<string, PartNode>();
     for (const [id, p] of this.prior) {
-      if (at < p.until) { held.set(id, p.record); continue; }
+      if (at < p.until) { held.set(id, this.standing(p.record, at)); continue; }
       this.prior.delete(id);
       const n = this.nodes.get(id);
       if (n && !this.unheld.has(id)) out.push(n);
