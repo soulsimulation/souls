@@ -2365,7 +2365,9 @@ mod level {
 
     /// The load of an entry as it is to be carried.
     fn load_of(e: &Json) -> Load {
-        Load::of(e).expect("a load")
+        Load::level_of(e)
+            .expect("a load")
+            .expect("its grips not along one of its sides")
     }
 
     fn id(n: u64) -> replica::ids::Id {
@@ -2558,5 +2560,39 @@ mod level {
                 "{name}"
             );
         }
+    }
+
+    /// No load there was is held so: none states its size as held, and stating one does not change a load whose grips
+    /// lie along one of its sides. What a world carries ([`Load::of`]) does not read it yet.
+    #[test]
+    fn level_only_a_load_whose_grips_slope_is_held_so() {
+        for (name, e) in super::unchanged::loads() {
+            assert_eq!(Load::level_of(&e).expect("a load"), None, "{name}");
+        }
+        let flat = entry(
+            [2000, 100, 100],
+            &[[-900, 50, 0], [900, 50, 0]],
+            [2000, 50, 50, 100],
+        );
+        assert_eq!(Load::level_of(&flat).expect("a load"), None);
+        for (name, e) in cases() {
+            assert_eq!(Load::of(&e).expect("a load").level, None, "{name}");
+        }
+    }
+
+    /// An entry whose size as held cannot be right is no load, by its reason.
+    #[test]
+    fn level_a_size_that_cannot_be_held_is_refused() {
+        let grips = [[-1000, 0, 0], [1000, 800, 0]];
+        let why = |at: &[[i64; 3]], held| {
+            Load::level_of(&entry([2400, 900, 400], at, held)).expect_err("refused")
+        };
+        assert!(why(&grips, [2000, 50, 50, 400]).contains("at least as long"));
+        assert!(why(&grips, [2400, -1, 50, 400]).contains("[length, above, below, across]"));
+        // Between its ends along its length, but past one along its grip line.
+        let past = [[-1000, 0, 0], [990, 2050, 0], [1000, 1800, 0]];
+        let e = entry([2400, 2100, 400], &past, [3600, 50, 50, 400]);
+        let r = Load::level_of(&e).expect_err("refused");
+        assert!(r.contains("in order"), "{r}");
     }
 }

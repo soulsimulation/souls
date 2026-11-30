@@ -146,11 +146,7 @@ fn search_counted(
     budget: usize,
     tried: &mut usize,
 ) -> R<Vec<Ends>> {
-    let h = load.half;
-    let fat = Load {
-        half: Vec3::new(h.x + MARGIN, h.y + MARGIN, h.z + MARGIN),
-        ..*load
-    };
+    let fat = load.grown(MARGIN);
     let c0 = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
     let h0 = Vec3::new(front[0] - c0[0], 0, front[1] - c0[1]);
     let mut halves = Vec::new();
