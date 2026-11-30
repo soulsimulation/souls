@@ -57,21 +57,15 @@ fn near(c: [i64; 2], r: i64) -> impl Iterator<Item = [i64; 2]> {
 #[test]
 fn a_held_point_is_matched_within_line_off_of_any_small_piece() {
     // Every triangle with a corner at the origin and the others within 5 mm of it, and every point round them.
-    let (mut far, mut n, mut straight) = (0, 0, 0);
+    let (mut far, mut n) = (0, 0);
     for b in near([0, 0], 5) {
         for c in near([0, 0], 5) {
             let v = [[0, 0], b, c];
             let (d2, k) = most(v, near([0, 0], 7));
             (far, n) = (far.max(d2), n + k);
-            // With a flat and an upright side, only the slanted one can need any.
-            if d2 > 0 && (b[1] == 0 && c[0] == 0 || b[0] == 0 && c[1] == 0) {
-                straight += 1;
-            }
         }
     }
-    println!(
-        "{n} points, the furthest matched {far} mm² off; {straight} of them by a right angle's slant"
-    );
+    println!("{n} points, the furthest matched {far} mm² off");
     assert_eq!(far, 1, "some need the whole limit");
     // Flat and upright edges alone need none: a piece of two triangles, its sides on both axes.
     let [a, b, c, d] = [[0, 0], [5, 0], [5, 3], [0, 3]];
