@@ -858,6 +858,47 @@ fn sent(c: &mut StandCrew, to: Vec3) -> (Got, i64) {
     (got, plan(at, to))
 }
 
+/// How near another body may be to a point the third Soul is sent to, µm, for its walk to say how the ground is there:
+/// two bodies' radii and 0.14 m, which a granted standing spot keeps, and 0.1 m to spare.
+const NOBODY_NEAR: i64 = WIDTH + 240_000;
+
+/// Every Soul's body and how far it is from `to`, said; no body but the third Soul's is within [`NOBODY_NEAR`] of it,
+/// or the test stops: a walk stopped there could be stopped by a body.
+fn nobody_near(c: &StandCrew, to: Vec3, what: &str) {
+    for k in 0..c.hands.len() {
+        let body = body_of(&c.w, c.w.souls[k]);
+        let at = rest(&c.w, &[body])[0];
+        let off = plan(at, to);
+        say!("{what}: Soul {k}'s body is at {at:?}, {off} µm from {to:?}");
+        assert!(
+            k == 2 || off >= NOBODY_NEAR,
+            "SETUP: {what}: Soul {k} is {off} µm from the point, near enough to be in the way"
+        );
+    }
+}
+
+/// The third Soul walks to exactly `to` (whole millimetres), coming to it along x from `side` (1 east, -1 west): 0.3 m
+/// off first, then legs of one tick each ([`pair_exactly`]), so it ends on the point itself and not up to 50 mm short.
+/// How far from it it stands, and the last walk's answer.
+fn third_exactly(c: &mut StandCrew, to: Vec3, side: i64) -> (Got, i64) {
+    let third = body_of(&c.w, c.w.souls[2]);
+    let (got, off) = sent(c, v3(to.x + side * 300_000, 0, to.z));
+    say!("the third Soul, 0.3 m off {to:?}: {off} µm off that, {got:?}");
+    assert!(got.kind == 1 && off <= 60_000, "0.3 m off the point");
+    let from = rest(&c.w, &[third])[0];
+    let legs = plan(from, to) / 65_000 + 1;
+    let mut last = (got, 0);
+    for n in 1..=legs {
+        let at = |a: i64, b: i64| (a + (b - a) * n / legs + 500).div_euclid(1000) * 1000;
+        last = sent(c, v3(at(from.x, to.x), 0, at(from.z, to.z)));
+        if last.0.kind != 1 {
+            break;
+        }
+    }
+    let at = rest(&c.w, &[third])[0];
+    (last.0, plan(at, to))
+}
+
 /// Whether the running world's own ground is cut round the part a put has just put down, asked by a third Soul's walks
 /// (a town built again from the log could differ, #5583): sent to the middle of where the frame's east post goes and to a control
 /// 1.5 m beside it, it reaches both before the put, and after it the control alone. The walks say how the ground is
@@ -883,7 +924,7 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
     let held = grips(c);
     let got = put_up_to_three_times(c, 0, goes, &feet, &places);
     assert_eq!(got.kind, 1, "{what}: {got:?}");
-    stepped_clear(c, goes, &places, &held);
+    let ends = stepped_clear(c, goes, &places, &held);
     let (got, off) = sent(c, control);
     say!("{what}, after the put: sent to the control: {off} µm off, {got:?}");
     assert!(
@@ -899,7 +940,14 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
     nobody_walked_out(c, "the ground cut again, and still nobody walked out");
     // A stop short of the post can be the ground's or a body's: the carriers stood beside it. With each gone at least
     // 0.6 m further off (a 1 m walk was sent), it is still stopped, and reaches the control again.
+    let crew = c.crew;
+    for k in 0..2 {
+        let got = c.hands[k].act("activity:leave", crew, BTreeMap::new());
+        say!("{what}: carrier {k} leaves the crew: {got:?}");
+    }
     both_walk_off(c, goes.at);
+    nobody_near(c, control, "the control");
+    nobody_near(c, post, "the post");
     let (got, off) = sent(c, control);
     say!("{what}, the crew gone: sent to the control: {off} µm off, {got:?}");
     assert!(got.kind == 1 && off <= 60_000, "the control, the crew gone");
@@ -909,6 +957,36 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         off >= 370_000,
         "{what}: with the crew gone, the third Soul got to {off} µm from the post's middle: it was not the ground"
     );
+    // Each carrier's own point at the put's end, on the same running ground, with nobody near: the third Soul stands on
+    // it exactly (to the whole millimetre, rounded outward). This says the ground holds a body there now. It is not a
+    // reading of the ground while the carrier stood there. Beside each, a control 0.3 m further out.
+    for (k, end) in ends.iter().enumerate() {
+        let side = if end.x >= goes.at.x { 1 } else { -1 };
+        let whole = |v: i64| v.div_euclid(1000) * 1000;
+        let out = if side == 1 {
+            whole(end.x + 999)
+        } else {
+            whole(end.x)
+        };
+        let to = v3(out, 0, (end.z + 500).div_euclid(1000) * 1000);
+        let far = v3(to.x + side * 300_000, 0, to.z);
+        nobody_near(c, to, "a carrier's point");
+        let (got, off) = sent(c, far);
+        say!("{what}: the control beside carrier {k}'s point: {off} µm off, {got:?}");
+        assert!(got.kind == 1 && off <= 60_000, "the control beside it");
+        let (got, off) = third_exactly(c, to, side);
+        say!(
+            "{what}: carrier {k} ended at {end:?}; the third Soul sent to {to:?}, {} µm from it: {off} µm off, {got:?}",
+            plan(to, *end)
+        );
+        assert!(
+            got.kind == 1 && off <= 2,
+            "{what}: STOP: the third Soul cannot stand where carrier {k} ended, with nobody near"
+        );
+        let (got, off) = sent(c, v3(far.x + side * M, 0, far.z));
+        assert!(got.kind == 1 && off <= 60_000, "away again: {got:?}");
+    }
+    nobody_walked_out(c, "in all of it");
 }
 
 /// The ground is cut again after a put at a point, in the running world itself.
