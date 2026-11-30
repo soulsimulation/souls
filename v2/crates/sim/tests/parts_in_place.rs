@@ -189,14 +189,35 @@ fn under_a_beam_along_a_slope_no_body_stands_where_there_is_less_than_its_height
     );
 }
 
-/// The same beam 1 mm lower: 1 m downhill of its middle there are 1.809 m left, and at least 1.8 m across the width a
-/// body takes up there, so a body may stand under it.
+/// **This changes an earlier expectation** (that a body stands there): the same beam 1 mm lower, and 1 m downhill of its
+/// middle 1.809 m are left. What the ground does there is only recorded; it isn't a goal. The redesign of 30 Nov
+/// (#5583, comment 7273597390) allows a walk round it, in section 2c: "A part exactly 1,800 mm over flat ground is
+/// walked under, as today. Over ground that rises at all under it, it is walked round." Section 12 lists it among the
+/// allowed limits. On flat ground both sides of 1.8 m stay exact ([`on_flat_ground_a_box_blocks_by_the_height_it_is_at`]).
+///
+/// What must hold: no body stands where clearly less than 1.8 m is left. A beam 1.8 m over the ground at its middle, on
+/// ground that rises 10 cm a metre: 1 m uphill 1.7 m are left, and at most 1.728 m across the width a body takes up.
+/// Expected on main: fails there, as main reads the height under the middle alone. Beside each beam a body must stand,
+/// or the test says nothing.
 #[test]
-fn under_a_beam_along_a_slope_a_body_stands_where_there_is_its_height() {
-    let (t, _) = world([0, 0, 320, 320], [16_000, 160 + 1_799, 16_000], &beam_box());
+fn along_a_slope_near_1800_mm_is_recorded_and_no_body_stands_under_clearly_less() {
+    let (near, _) = world([0, 0, 320, 320], [16_000, 160 + 1_799, 16_000], &beam_box());
+    let (low, _) = world(
+        [0, 0, 3_200, 3_200],
+        [16_000, 1_600 + 1_800, 16_000],
+        &beam_box(),
+    );
     assert!(
-        stands(&t, 16_000, 15_000),
-        "no body may stand under the beam with 1.809 m left"
+        stands(&near, 17_000, 15_000) && stands(&low, 17_000, 17_000),
+        "NO RESULT: no body stands beside a beam"
+    );
+    println!(
+        "A RECORD, not a goal: with 1.809 m left under a beam along a slope, a body may stand: {}",
+        stands(&near, 16_000, 15_000)
+    );
+    assert!(
+        !stands(&low, 16_000, 17_000),
+        "a body's centre may stand under the beam with 1.7 m left"
     );
 }
 
