@@ -27,7 +27,10 @@ test("a world's facts give the camera the same solids as today's model of its ge
     let tick = 1;
     if (g.state) applyBatch(m, { ops: [{ op: 'world', state: g.state }], group: 'genesis' }, 'genesis', tick++, { trusted: true });
     for (const b of g.batches) applyBatch(m, correctKitDefines({ ops: b.ops, group: b.group ?? 'genesis' }).batch, 'genesis', tick++, { trusted: true });
-    const fromModel = obstaclesOf(m);
+    // The facts carry what blocks: a solid or surface thing's colliders, as today's engine bridge takes them
+    // (engine-bridge.ts). Scenery (decor) is walked through, so its colliders are no solids (5c3b8397f, #4574).
+    const blocks = (layer?: string) => layer === 'solid' || layer === 'surface';
+    const fromModel = obstaclesOf({ entities: new Map([...m.entities].filter(([, e]) => blocks(m.resolvedDef(e.def)?.layer))), footprint: (e) => m.footprint(e) });
 
     assert.ok(fromModel.length > 20, `hello-hamlet has solids: ${fromModel.length}`);
     assert.equal(fromFacts.length, fromModel.length, 'one solid for each of the model\'s');
