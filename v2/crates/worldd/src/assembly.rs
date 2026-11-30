@@ -681,6 +681,94 @@ fn others(
     Some(out)
 }
 
+/// The bodies round a crew's move, read when the first point of it is tried and never again ([`StepRule`]).
+#[derive(Default)]
+pub(crate) struct Seen(std::cell::OnceCell<Option<Vec<Other>>>);
+
+/// One move of a crew's part, as a step of a carrier just clear of it ([`clear_out`]) is judged in it ([`may_step`],
+/// #5612): the same for every carrier who steps in it.
+pub(crate) struct StepRule<'a> {
+    /// The crew's carriers, and which of them must reach their hold at every tick of the part's track.
+    pub(crate) carriers: &'a [Carrier],
+    pub(crate) holds: &'a dyn Fn(Id) -> bool,
+    /// The crew's node where its track starts and where it ends, and how long the track takes, µs.
+    pub(crate) from: (Vec3, Quat),
+    pub(crate) to: (Vec3, Quat),
+    pub(crate) track: Micros,
+    /// How long the crew's walks are paced for, µs ([`pace`]): all set off as the track starts. The track's own time,
+    /// unless they must be over before it ends.
+    pub(crate) walk: Micros,
+    pub(crate) tree: &'a Tree,
+    pub(crate) ground: Id,
+    pub(crate) now: Micros,
+    /// Whether a kind is a body's, and the bodies left out: the crew's own.
+    pub(crate) is_body: &'a dyn Fn(&str) -> bool,
+    pub(crate) crew: &'a [Id],
+    pub(crate) walkable: &'a dyn Fn(Id, Vec3, Vec3) -> bool,
+    pub(crate) around: &'a Around<'a>,
+    pub(crate) seen: Seen,
+}
+
+/// Whether carrier `c` may be stepped to `to` in the move `rule`, the crew's other carriers walking `walks` (each who
+/// has none stands): its whole walk from its feet, at every moment of it, judged against the crew's other carriers
+/// ([`keep_apart`]), its own hold, the ground ([`GROUND_STEP`]), every other body ([`others`]) and every box at a body's
+/// height ([`Around`]), in that order.
+pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -> R<bool> {
+    let moved = |feet: Vec3| Carrier { feet, ..*c };
+    let stepping = Walk {
+        body: c.body,
+        from: c.feet,
+        to,
+        speed: 0,
+    };
+    // Each tick of the track, as the world checks a holder then.
+    let holds_on_the_way = || -> R<bool> {
+        if !(rule.holds)(c.body) {
+            return Ok(true);
+        }
+        let tick = sim::activity::carry::HOIST_TICK;
+        for k in 0..=rule.track / tick {
+            let feet = walked_to(&stepping, rule.walk, k * tick);
+            let node = between(rule.from, rule.to, (0, rule.track), k * tick)?;
+            if out_of_reach(&[moved(feet)], node).is_err() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let room = |other: i64| i128::from(BODY_WIDTH / 2 + other);
+    let crew = rule.carriers.iter().filter(|o| o.body != c.body).all(|o| {
+        let w = walks.iter().find(|w| w.body == o.body);
+        let theirs = w.map_or((o.feet, o.feet), |w| (w.from, w.to));
+        keep_apart((c.feet, to), theirs, i128::from(BODY_WIDTH))
+    });
+    if !crew
+        || !holds_on_the_way()?
+        || !along(c.feet, to, GROUND_STEP)
+            .windows(2)
+            .all(|w| (rule.walkable)(c.body, w[0], w[1]))
+    {
+        return Ok(false);
+    }
+    let seen = rule.seen.0.get_or_init(|| {
+        let (tree, ground, now) = (rule.tree, rule.ground, rule.now);
+        others(
+            tree,
+            ground,
+            rule.crew,
+            now,
+            c.feet.y,
+            rule.is_body,
+            rule.around,
+        )
+    });
+    let clear = seen.as_ref().is_some_and(|seen| {
+        seen.iter()
+            .all(|o| off_segment(o.at, c.feet, to) >= room(o.reaches).min(on_plan(o.at, c.feet)))
+    });
+    Ok(clear && (rule.around.clear)(rule.tree, c.feet, to))
+}
+
 /// The parts a part put into assembly `th`'s place `k` joins by default, a Soul's `part:put` and a creator's place
 /// alike (E209): every part filling a place its plan lists a join with `k`, whichever of the two lists it
 /// ([`Structure::plan_joins`]), that `seated` keeps. So the finished assembly is joined the same whatever order it is
@@ -2596,57 +2684,29 @@ impl Assembly {
                 span = span.max(set_in_time(far.saturating_add(STEP_OUT)));
             }
         }
-        let others_here = std::cell::OnceCell::new();
+        let is_body = |k: &str| {
+            let kinds = &self.seating.rules.kinds;
+            kinds.get(k).is_some_and(|d| d.owner == "family")
+        };
+        let rule = StepRule {
+            carriers,
+            holds: &|b| rest.iter().any(|r| r.body == b),
+            from,
+            to: end,
+            track: span,
+            walk: span,
+            tree: &*tree,
+            ground,
+            now,
+            is_body: &is_body,
+            crew: &walking,
+            walkable,
+            around,
+            seen: Seen::default(),
+        };
         for (c, stands, there) in &cut_off {
             let bases: Vec<Vec3> = there.iter().copied().chain([*stands]).collect();
-            let stepping = |to: Vec3| Walk {
-                body: c.body,
-                from: c.feet,
-                to,
-                speed: 0,
-            };
-            // Each tick of the set-in, as the world checks a holder then.
-            let holds_on_the_way = |to: Vec3| -> R<bool> {
-                if !rest.iter().any(|r| r.body == c.body) {
-                    return Ok(true);
-                }
-                let tick = sim::activity::carry::HOIST_TICK;
-                for k in 0..=span / tick {
-                    let feet = walked_to(&stepping(to), span, k * tick);
-                    let node = between(from, end, (0, span), k * tick)?;
-                    if out_of_reach(&[moved(c, feet)], node).is_err() {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            };
-            let room = |other: i64| i128::from(BODY_WIDTH / 2 + other);
-            let step = |to: Vec3| -> R<bool> {
-                let crew = carriers.iter().filter(|o| o.body != c.body).all(|o| {
-                    let w = walks.iter().find(|w| w.body == o.body);
-                    let theirs = w.map_or((o.feet, o.feet), |w| (w.from, w.to));
-                    keep_apart((c.feet, to), theirs, i128::from(BODY_WIDTH))
-                });
-                if !crew
-                    || !holds_on_the_way(to)?
-                    || !along(c.feet, to, GROUND_STEP)
-                        .windows(2)
-                        .all(|w| walkable(c.body, w[0], w[1]))
-                {
-                    return Ok(false);
-                }
-                let seen = others_here.get_or_init(|| {
-                    let kinds = &self.seating.rules.kinds;
-                    let is_body = |k: &str| kinds.get(k).is_some_and(|d| d.owner == "family");
-                    others(&*tree, ground, &walking, now, c.feet.y, &is_body, around)
-                });
-                let clear = seen.as_ref().is_some_and(|seen| {
-                    seen.iter().all(|o| {
-                        off_segment(o.at, c.feet, to) >= room(o.reaches).min(on_plan(o.at, c.feet))
-                    })
-                });
-                Ok(clear && (around.clear)(&*tree, c.feet, to))
-            };
+            let step = |to: Vec3| may_step(&rule, c, &walks, to);
             let reaches = |p: Vec3| out_of_reach(&[moved(c, p)], end).is_ok();
             let Some(to) = clear_out(end.0, &bases, &inside, Some(&reaches), &step)? else {
                 let its = there.map_or("none".to_owned(), |p| {
@@ -2666,7 +2726,12 @@ impl Assembly {
                 ));
             };
             walks.retain(|w| w.body != c.body);
-            walks.push(stepping(to));
+            walks.push(Walk {
+                body: c.body,
+                from: c.feet,
+                to,
+                speed: 0,
+            });
         }
         // The seating as it would be committed, on a copy: the world's own rules refuse it now, not at the track's end.
         let mut copy = tree.frozen();
