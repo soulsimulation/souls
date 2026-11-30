@@ -2786,8 +2786,17 @@ fn w2_wandering_with_no_walk_led_since_the_take() {
 /// sockets are left out; `from` is only read. How many records its log keeps.
 fn kept_until(from: &Path, to: &Path, upto: u64) -> usize {
     std::fs::create_dir_all(to.join("w")).unwrap();
-    std::fs::copy(from.join("facts.json"), to.join("facts.json")).unwrap();
-    copy_all(&from.join("entries"), &to.join("entries"));
+    // A start from the base has no facts beside its world, only in it; the base's own folder has its entries in it too.
+    let or_in = |name: &str| {
+        let beside = from.join(name);
+        if beside.exists() {
+            beside
+        } else {
+            from.join("w").join(name)
+        }
+    };
+    std::fs::copy(or_in("facts.json"), to.join("facts.json")).unwrap();
+    copy_all(&or_in("entries"), &to.join("entries"));
     let skip = [
         "log",
         "tokens",
@@ -2947,4 +2956,267 @@ fn kept_tree_at_moments() {
             }
         }
     }
+}
+
+/// The kept world `from`, its log up to entry `upto` ([`kept_until`]), as a world to read at the new folder `d`.
+fn kept_world(from: &Path, d: &Path, upto: u64) -> Seeded {
+    kept_until(from, d, upto);
+    let facts = std::fs::read_to_string(d.join("facts.json")).unwrap();
+    let im = import_eden::load(&facts).unwrap();
+    let root = im.nodes["world"];
+    Seeded {
+        dir: d.join("w"),
+        souls: Vec::new(),
+        root,
+        zone: import_eden::header(root, &im.rules).expect("a header").zone,
+        ground: im.nodes["ground"],
+        wall: Name::new("unused").unwrap(),
+    }
+}
+
+/// Everything in a kept world's tree just after entry `KEPT_AT`, by the engine's replay of its log (not a live
+/// reading): a line for each node (its parent, slot, kind, place and fields), each link, and each body's last row with
+/// its whole pose. A reading to compare two starts by, never a pass or a fail.
+#[test]
+#[ignore = "reads a kept world named by KEPT_WORLD"]
+fn kept_state_dump() {
+    let from = PathBuf::from(std::env::var("KEPT_WORLD").expect("KEPT_WORLD"));
+    let upto: u64 = std::env::var("KEPT_AT").expect("KEPT_AT").parse().unwrap();
+    let d = scratch("hks");
+    let w = kept_world(&from, &d, upto);
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let mut lines = std::collections::BTreeSet::new();
+    let mut stack = vec![t.handle(w.root).unwrap()];
+    let mut count = 0;
+    while let Some(h) = stack.pop() {
+        let n = t.node(h).unwrap();
+        count += 1;
+        let fields: Vec<String> = (n.fields().iter())
+            .map(|(k, v)| format!("{k}: {}", said(v)))
+            .collect();
+        lines.insert(format!(
+            "NODE {} parent {:?} slot {:?} kind {} place {:?} fields {{{}}}",
+            show(n.id()),
+            n.parent().map(show),
+            n.slot(),
+            plain(n.kind().as_str()),
+            n.place()
+                .map(|p| (p.position, p.orientation.parts(), p.support)),
+            fields.join(", ")
+        ));
+        for e in t.links_at(n.id()) {
+            lines.insert(format!(
+                "LINK {} {} {:?}",
+                show(e.link),
+                t.ty(e).as_str(),
+                t.link(e.link).map(|l| l.1.map(show))
+            ));
+        }
+        stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+    }
+    let mut rows: BTreeMap<Id, String> = BTreeMap::new();
+    for p in all_parts(&w) {
+        if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, stance) in r.iter().filter_map(worldd::bodies::read_row) {
+                rows.insert(
+                    b,
+                    format!(
+                        "{:?} {:?} {stance:?}",
+                        pose.position,
+                        pose.orientation.parts()
+                    ),
+                );
+            }
+        }
+    }
+    for (b, r) in &rows {
+        lines.insert(format!("ROW {} {r}", show(*b)));
+    }
+    println!(
+        "DUMP {count} nodes, {} lines, {} bodies",
+        lines.len(),
+        rows.len()
+    );
+    for l in &lines {
+        println!("DUMP {l}");
+    }
+}
+
+/// Steps a copy of a body with the engine's own ground step ([`sim::mover::Surface::step`]), from `from` with the
+/// same velocity for `ticks` ticks: where it ends. None when it can't stand there.
+fn pushed(town: &mut Town, g: Id, from: Vec3, velocity: Vec3, ticks: i64) -> Option<Vec3> {
+    use replica::pose::{ControllerInput, Frame, Mode};
+    let view = town.view();
+    let surface = view.surfaces().get(&g)?;
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let id = Id::new(g.scope(), 999_999).unwrap();
+    let mut body = surface.place(id, frame, from, Quat::IDENTITY).ok()?;
+    for k in 1..=ticks {
+        let input = ControllerInput {
+            velocity,
+            mode: Mode::Surface,
+        };
+        surface
+            .step(&mut body, input, 50_000, k * 50_000)
+            .expect("a step");
+    }
+    Some(body.pose.position)
+}
+
+/// A follower's logged inputs ([`replay`]'s reading), from a **kept** world, on a ground built whole from that world
+/// just before the walk (`KEPT_AT`) and one built whole from `KEPT_BASE` (the west bay standing). **First, known
+/// answers on each ground, or it stops with NO RESULT:** steps over open ground move exactly as their inputs say, and a
+/// body pushed into the west face of a post that stands in both trees stops 341 mm from it (a body's radius, the
+/// ground's 60 mm and its 1 mm). It shows what the engine's own step does on these two grounds, built whole here. **It
+/// doesn't show which ground the live world had.** `KEPT_IDS`: the follower's body, then the standing frame.
+#[test]
+#[ignore = "reads a kept world named by KEPT_WORLD"]
+fn kept_replay_on_two_grounds() {
+    let var = |n: &str| std::env::var(n).unwrap_or_else(|_| panic!("{n}"));
+    let from = PathBuf::from(var("KEPT_WORLD"));
+    let base = PathBuf::from(var("KEPT_BASE"));
+    let at: u64 = var("KEPT_AT").parse().unwrap();
+    let ids = var("KEPT_IDS");
+    let (follower, post_of) = ids.split_once(',').unwrap();
+    let now = kept_world(&from, &scratch("hkn"), at);
+    let old = kept_world(&base, &scratch("hko"), u64::MAX);
+    let whole = kept_world(&from, &scratch("hkw"), u64::MAX);
+    let mut parts = all_parts(&whole);
+    let first = (parts.iter())
+        .position(|p| p.effects.iter().any(|e| e.envelope.sequence > at))
+        .expect("parts after KEPT_AT");
+    parts.drain(..first);
+    for (name, w) in [
+        (
+            "the ground built whole from the world just before the walk",
+            &now,
+        ),
+        (
+            "the ground built whole from the base, the west bay standing",
+            &old,
+        ),
+    ] {
+        let (copy, rules) = served_copy(w);
+        let t = copy.tree();
+        let gh = t.handle(w.ground).unwrap();
+        let mut find = BTreeMap::new();
+        let mut stack = vec![t.handle(w.root).unwrap()];
+        while let Some(h) = stack.pop() {
+            find.insert(show(t.node(h).unwrap().id()), h);
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+        }
+        let boxes = sim::ground::scene::solids_under(t, find[post_of], gh).expect("its boxes");
+        // The box whose west face is furthest west: a post of the frame.
+        let post = (boxes.iter())
+            .min_by_key(|s| s.ring.iter().map(|p| p[0]).min())
+            .expect("a box");
+        let face = post.ring.iter().map(|p| p[0]).min().unwrap();
+        let zs: Vec<i64> = post.ring.iter().map(|p| p[1]).collect();
+        let z = (zs.iter().min().unwrap() + zs.iter().max().unwrap()) / 2;
+        let mut town = committed_town(&copy, rules, w.ground);
+        // Known answer 1: over open ground, each tick moves by its input, to the µm.
+        let open = v3(58 * M, 0, -31 * M);
+        let v = v3(-1_400_000, 0, 300_000);
+        let got = pushed(&mut town, w.ground, open, v, 10);
+        let want = v3(open.x - 700_000, 0, open.z + 150_000);
+        say!("KNOWN {name}: 10 steps over open ground from {open:?}: {got:?}, should be {want:?}");
+        assert!(
+            got.is_some_and(|p| (p.x, p.z) == (want.x, want.z)),
+            "NO RESULT: {name}: the open-ground steps"
+        );
+        // Known answer 2: pushed east into that post's west face.
+        let start = v3(face - 1_000_000, 0, z);
+        let got = pushed(&mut town, w.ground, start, v3(1_400_000, 0, 0), 30);
+        say!(
+            "KNOWN {name}: pushed east from {start:?} into the post whose west face is at x {face}: {got:?}; it should stop at x {}",
+            face - 341_000
+        );
+        assert!(
+            got.is_some_and(|p| (p.x - (face - 341_000)).abs() <= 1_000),
+            "NO RESULT: {name}: the push into a standing post"
+        );
+        replay_rows(&parts, w.ground, follower, name, &mut town);
+    }
+}
+
+/// [`replay`]'s reading of follower `body` in `parts`, on one ground.
+fn replay_rows(parts: &[replica::effects::Part], g: Id, body: &str, name: &str, town: &mut Town) {
+    use replica::pose::{ControllerInput, Frame, Mode};
+    let mut rows: Vec<(i64, Vec3)> = Vec::new();
+    let mut inputs: BTreeMap<i64, Vec3> = BTreeMap::new();
+    let mut id = None;
+    for p in parts {
+        let Some(tick) = p.rest.get(&answers::TICK).map(num) else {
+            continue;
+        };
+        for e in p.effects.iter().filter(|e| show(e.envelope.node) == body) {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == "souls:order-input"
+                    && let Some(Value::Array(v)) = ev.fields.get(&2)
+                {
+                    inputs.insert(tick, v3(num(&v[0]), num(&v[1]), num(&v[2])));
+                }
+            }
+        }
+        if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
+                if show(b) == body {
+                    id = Some(b);
+                    rows.push((tick, pose.position));
+                }
+            }
+        }
+    }
+    let (Some(id), Some(&(t0, from))) = (id, rows.first()) else {
+        say!("REPLAY on {name}: NO RESULT: no rows of {body} after the moment");
+        return;
+    };
+    let view = town.view();
+    let surface = view.surfaces().get(&g).expect("the open ground's surface");
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let mut b = match surface.place(id, frame, from, Quat::IDENTITY) {
+        Ok(b) => b,
+        Err(r) => {
+            say!("REPLAY on {name}: it can't stand where its first row is: {r:?}");
+            return;
+        }
+    };
+    let logged: BTreeMap<i64, Vec3> = rows.iter().copied().collect();
+    let last = rows.last().unwrap().0;
+    let (mut same, mut first, mut most, mut seen) = (0, None, 0, 0);
+    for tick in t0 + 1..=last {
+        let input = ControllerInput {
+            velocity: inputs.get(&tick).copied().unwrap_or(Vec3::ZERO),
+            mode: Mode::Surface,
+        };
+        surface
+            .step(&mut b, input, 50_000, tick * 50_000)
+            .expect("a step");
+        let Some(want) = logged.get(&tick) else {
+            continue;
+        };
+        seen += 1;
+        let at = b.pose.position;
+        let off = (at.x - want.x).abs().max((at.z - want.z).abs());
+        most = most.max(off);
+        if off <= 2 {
+            same += 1;
+        } else if first.is_none() {
+            first = Some((tick - t0, at, *want));
+        }
+    }
+    say!(
+        "REPLAY of {body} on {name}: {} rows, {} inputs; {same} of {seen} later rows are the same to 2 µm, at most {most} µm off; the first that isn't (ticks on, replayed, logged): {first:?}; it ends at {:?}, the log at {:?}",
+        rows.len(),
+        inputs.len(),
+        b.pose.position,
+        rows.last().unwrap().1
+    );
 }
