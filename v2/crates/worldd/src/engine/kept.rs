@@ -74,9 +74,7 @@ impl Engine {
         }
         let holds = holds_on(tree, carry.activity)
             .filter(|h| {
-                h.phase == grips::CARRY
-                    && h.load == carry.board
-                    && h.holds.len() == members.len()
+                h.phase == grips::CARRY && h.load == carry.board && h.holds.len() == members.len()
             })
             .ok_or("its crew's holds are not a carry's of it")?;
         let held = tree
@@ -91,10 +89,7 @@ impl Engine {
                 .ok_or_else(|| format!("{} has no hold of it", replica::world_model::show(*b)))?;
             let [l, r] = hold.hands;
             let mid = Vec3::new((l.x + r.x) / 2, (l.y + r.y) / 2, (l.z + r.z) / 2);
-            let g = held
-                .orientation
-                .rotate(mid)
-                .map_err(|e| format!("{e:?}"))?;
+            let g = held.orientation.rotate(mid).map_err(|e| format!("{e:?}"))?;
             carriers.push(Carrier {
                 body: *b,
                 feet: at(*b)?,
