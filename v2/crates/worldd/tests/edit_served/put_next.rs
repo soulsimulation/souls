@@ -163,6 +163,14 @@ fn client_walks(
     (walks, text.contains("\"then\":true"))
 }
 
+/// A new folder for one world: never one that is there already, and nothing is removed.
+fn fresh(tag: &str) -> PathBuf {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 100_000_000;
+    let d = std::env::temp_dir().join(format!("{tag}-{now}"));
+    std::fs::create_dir(&d).expect("a folder of its own, not there already");
+    d
+}
+
 /// A creator's place of a thing of the kind `kind`, in a slot or on the open ground at (x, z) µm.
 fn thing(w: &Seeded, rules: &replica::tree::Rules, kind: &str, at: Result<(Id, u64), (i64, i64)>) -> Op {
     let full = rules.kinds.keys().find(|k| k.starts_with(&format!("{kind}@"))).unwrap_or_else(|| panic!("{kind}")).clone();
@@ -199,7 +207,8 @@ fn ground_points(w: &Seeded, part: Id, goes: (Id, Option<u64>, Vec3), mid: Vec3)
             }
         }
     }
-    std::fs::write(format!("{p}.points"), t).unwrap();
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(format!("{p}.points")).unwrap();
+    f.write_all(t.as_bytes()).unwrap();
 }
 
 struct Case {
@@ -213,7 +222,7 @@ struct Case {
 }
 
 async fn start(tag: &str, case: &Case) -> String {
-    let d = scratch(tag);
+    let d = fresh(tag);
     let (facts, _) = three_bays_world(&d);
     let w = seed_entries(&d, &facts, 2, (84, -27), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
@@ -509,7 +518,7 @@ fn put_next_probe() {
 #[ignore = "probe"]
 fn put_next_grips() {
     tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
-        let d = scratch("p5612g");
+        let d = fresh("p5612g");
         let (facts, _) = three_bays_world(&d);
         let w = seed_entries(&d, &facts, 2, (84, -27), Some(&d.join("entries")));
         let socket = d.join("s");
