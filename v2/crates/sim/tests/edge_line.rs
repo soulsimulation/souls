@@ -10,6 +10,8 @@
 #![allow(clippy::disallowed_methods)]
 
 mod common;
+#[path = "edge_line/probe.rs"]
+mod probe;
 
 use common::{arrived, dist, id, stand, town_of, walk};
 use replica::pose::{Frame, Pose, Quat, Vec3};

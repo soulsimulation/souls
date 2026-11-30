@@ -10,9 +10,11 @@ use super::*;
 use replica::effects::{Effect, Event, read_id};
 use replica::pose::{HandOff, Pose};
 
-/// "Out" is at least this far from where the walk began, µm, and a walk has reached its goal within [`REACHED`].
+/// "Out" is at least this far from where the walk began, µm, and a walk has reached its goal within [`REACHED`], µm.
+/// A walk's end says how far short it stopped (its field 7) in mm, at most [`SHORT`].
 const OUT: i64 = 900_000;
 const REACHED: i64 = 300_000;
+const SHORT: u64 = 300;
 /// Where the flight lies (x and z mm, its turn), #5647's, and the goal its Soul was refused.
 const FLIGHT: [i64; 4] = [287, 0, 5716, 69_095];
 
@@ -231,13 +233,38 @@ fn world(d: &Path) -> Seeded {
     seed_entries(d, &text, 1, (0, 12), Some(&root.join("content/kinds")))
 }
 
-/// How a walk ended: its answer, the word, place and field 7 (how far off, µm) of its end, and whether the world
-/// moved anyone.
+/// How a walk ended: its end's word, how far short it says it stopped (field 7, mm) and its field 11.
 #[derive(Debug)]
 struct Ended {
     word: String,
     off: Option<u64>,
     field_11: Option<Value>,
+}
+
+impl Ended {
+    /// It ended `done`, at most [`SHORT`] short, and not because another body stood there (field 11).
+    fn at_its_goal(&self) -> bool {
+        self.word == "done" && self.off.is_some_and(|o| o <= SHORT) && self.field_11.is_none()
+    }
+}
+
+/// Known answers, on made-up ends: field 7 is in mm, so a walk that stopped 301 mm or 1,422 mm short fails.
+#[test]
+fn edge_walk_an_end_too_far_short_fails() {
+    let end = |word: &str, off, field_11| Ended {
+        word: word.to_owned(),
+        off,
+        field_11,
+    };
+    for near in [0, 38, 300] {
+        assert!(end("done", Some(near), None).at_its_goal(), "{near} mm");
+    }
+    for far in [301, 1_422, 300_000] {
+        assert!(!end("done", Some(far), None).at_its_goal(), "{far} mm");
+    }
+    assert!(!end("done", None, None).at_its_goal());
+    assert!(!end("done", Some(38), Some(Value::Uint(1))).at_its_goal());
+    assert!(!end("goal-unreachable", Some(38), None).at_its_goal());
 }
 
 /// The ends of `body`'s walks after entry `after`.
@@ -338,14 +365,10 @@ impl Between {
             "{what}: NOT OUT, {gone} µm from its start: {answer:?}, {ended:?}"
         );
         assert!(
-            answer.kind == 1 && ended.len() == 1 && ended[0].word == "done",
+            answer.kind == 1 && ended.len() == 1 && ended[0].at_its_goal(),
             "{what}: {answer:?}, {ended:?}"
         );
         assert!(off <= REACHED, "{what}: {off} µm from its goal");
-        assert!(
-            ended[0].off.is_some_and(|o| o <= REACHED as u64) && ended[0].field_11.is_none(),
-            "{what}: its end's fields 7 and 11: {ended:?}"
-        );
     }
 }
 
