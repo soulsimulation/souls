@@ -214,7 +214,30 @@ fn go(
         out.moved,
         words(w, mark, &[body])
     );
+    let slept = sleeps(w, mark);
+    if !slept.is_empty() {
+        say!("{what}: SLEEP words during this walk: {slept:?}");
+    }
     Ok((body, out))
+}
+
+/// Each of the wind-down's words (`souls:asleep` and the others) in records `from` on, on any node: its name, world time
+/// in µs, node and fields. It is only printed (#5632).
+fn sleeps(w: &Seeded, from: usize) -> Vec<String> {
+    const WORDS: [&str; 4] = ["souls:awake", "souls:idle", "souls:zombie", "souls:asleep"];
+    let mut out = Vec::new();
+    for p in parts(w, from) {
+        for e in &p.effects {
+            for ev in e.events.iter().flatten() {
+                if WORDS.contains(&ev.name.as_str()) {
+                    let (at, node) = (e.envelope.at, show(e.envelope.node));
+                    let name = ev.name.as_str();
+                    out.push(format!("{name} at {at} on {node}: {:?}", ev.fields));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Every body a Soul of `w` has.
@@ -274,8 +297,9 @@ fn state(w: &Seeded, part: Id, bodies: &[Id], from: usize, what: &str) {
         );
     }
     say!(
-        "{what}: STATE every word since: {:?}",
-        words(w, from, bodies)
+        "{what}: STATE every word since: {:?}; SLEEP words in the whole log: {:?}",
+        words(w, from, bodies),
+        sleeps(w, 0)
     );
 }
 
