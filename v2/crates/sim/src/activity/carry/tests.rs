@@ -2302,7 +2302,8 @@ mod level {
     use replica::rules::json::{Value as Json, parse};
 
     use super::super::{
-        Carry, GRIP_REACH, HEIGHT, LOW_CLEAR, Load, TOP_CLEAR, between, grips, outline, overlap,
+        GRIP_REACH, HEIGHT, LOW_CLEAR, Load, TOP_CLEAR, between, grips, inverse, outline, overlap,
+        yaw_toward,
     };
     use crate::ground::HUMAN_RADIUS;
 
@@ -2405,8 +2406,35 @@ mod level {
         }
     }
 
-    /// Walked 10 m east and then round a quarter turn, a sample a tick: its lowest side is at least 50 mm up and its
-    /// top at most 2.1 m, and no carrier, at an end or at a side, is under any of it.
+    /// The first tick, if any, at which a body is under `load`: walked 10 m east and then round a quarter turn, a
+    /// sample a tick, the load drawn between its front and its back as the carry has it, and each carrier at its place
+    /// as a square of its body's width turned with the crew. Its place there, `[along, across]`.
+    fn under(load: &Load) -> Option<(i64, [i64; 2])> {
+        let (plan, _) = load.as_held().expect("held");
+        let [b, f] = load.places();
+        let mut bodies = vec![[f, 0], [b, 0]];
+        bodies.extend(load.side_places());
+        for tick in 0..=400i64 {
+            let (x, turn) = (tick.min(200) * 50_000, (tick - 200).max(0) * 450);
+            let q = Quat::from_yaw_mdeg(turn).unwrap();
+            let at = |[a, c]: [i64; 2]| {
+                let v = q.rotate(Vec3::new(a, 0, c)).unwrap();
+                [x + v.x, v.z]
+            };
+            let drawn = outline(at([f, 0]), at([b, 0]), &plan);
+            for p in &bodies {
+                let body = [[1, 1], [1, -1], [-1, -1], [-1, 1]]
+                    .map(|[u, v]| at([p[0] + u * BODY, p[1] + v * BODY]));
+                if overlap(&drawn, &body) {
+                    return Some((tick, *p));
+                }
+            }
+        }
+        None
+    }
+
+    /// Its lowest side is at least 50 mm up and its top at most 2.1 m, and no carrier, at an end or at a side, is
+    /// under any of it on any tick of a 10 m walk and a quarter turn.
     #[test]
     fn level_it_is_clear_of_the_ground_the_lintel_and_its_carriers_all_the_way() {
         for (name, e) in cases() {
@@ -2418,54 +2446,17 @@ mod level {
             );
             assert!(low >= LOW_CLEAR, "{name}: its lowest side {low}");
             assert!(top <= TOP_CLEAR, "{name}: its top {top}");
-            let length = Load::of(&e).map(|_| plan.half_length).unwrap();
-            let [b, f] = load.places();
-            let mut bodies = vec![[f, 0], [b, 0]];
-            bodies.extend(load.side_places());
-            for tick in 0..=400i64 {
-                let (c, turn) = match tick {
-                    0..=200 => ([tick * 50_000, 0], 0),
-                    t => ([10 * M, 0], (t - 200) * 450),
-                };
-                let q = Quat::from_yaw_mdeg(turn).unwrap();
-                let at = |[x, z]: [i64; 2]| {
-                    let v = q.rotate(Vec3::new(x, 0, z)).unwrap();
-                    Vec3::new(c[0] + v.x, 0, c[1] + v.z)
-                };
-                let (front, back) = (at([f, 0]), at([b, 0]));
-                let node = Carry::pose_at(front, back, load.carried).expect("posed");
-                assert_eq!(node.0.y, load.carried);
-                // The front and the back as they stand, about the load's own middle between its ends.
-                let mid = at([0, 0]);
-                let ahead = at([length, 0]);
-                let drawn = outline(
-                    [ahead.x, ahead.z],
-                    [2 * mid.x - ahead.x, 2 * mid.z - ahead.z],
-                    &plan,
-                );
-                for p in &bodies {
-                    let p = at(*p);
-                    let body = [
-                        [p.x - BODY, p.z - BODY],
-                        [p.x + BODY, p.z - BODY],
-                        [p.x + BODY, p.z + BODY],
-                        [p.x - BODY, p.z + BODY],
-                    ];
-                    if turn == 0 {
-                        assert!(
-                            !overlap(&drawn, &body),
-                            "{name}: a carrier under it at {p:?}"
-                        );
-                    }
-                }
-            }
-            assert!(
-                f - BODY >= plan.half_length && -b - BODY >= plan.half_length,
-                "{name}: an end carrier under it: places {:?}, half {}",
-                load.places(),
-                plan.half_length
-            );
+            assert_eq!(under(&load), None, "{name}: a carrier under it");
         }
+    }
+
+    /// What was wrong (#5521): the flight's old revision, gripped at its foot, has its carriers under it. Its bytes
+    /// are kept, so this stays.
+    #[test]
+    fn level_the_old_flights_carriers_are_under_it() {
+        let e = parse(include_str!("fixtures/stair_flight_r1.json")).expect("json");
+        let load = Load::of(&e).expect("a load");
+        assert_eq!(under(&load), Some((0, [1_350_000, 0])));
     }
 
     /// The line through its end grips runs along the carry, level, what lies across it level and its top side up.
@@ -2527,18 +2518,25 @@ mod level {
         }
     }
 
-    /// Lifted from where it stands as its entry states, blended up to its carriers' hands: on no sample is either
-    /// carrier, at its place, under it, nor any of its held box below where it started or ended.
+    /// Lifted from where it stands as its entry states, blended up to its carriers' hands: on no sample does it reach
+    /// either end carrier at its place.
     #[test]
     fn level_lifted_from_standing_it_never_meets_its_end_carriers() {
         for (name, e) in cases() {
             let load = load_of(&e);
             let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
-            let to = (Vec3::new(from.0.x, load.carried, from.0.z), Quat::IDENTITY);
+            // Its carriers stand along its line, so the crew's heading is its own.
+            let x = from.1.rotate(Vec3::new(M, 0, 0)).unwrap();
+            let heading = yaw_toward([x.x, x.z]).unwrap();
+            let to = (Vec3::new(from.0.x, load.carried, from.0.z), heading);
             let [b, f] = load.places();
             for k in 0..=24 {
                 let (_, q) = between(from, to, (0, 24), k).unwrap();
-                let o = q.then(load.turn).unwrap();
+                let o = inverse(heading)
+                    .unwrap()
+                    .then(q)
+                    .and_then(|q| q.then(load.turn))
+                    .unwrap();
                 let held = Load { turn: o, ..load };
                 let reach = held.held_half().unwrap().x;
                 assert!(
