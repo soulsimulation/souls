@@ -266,6 +266,30 @@ test('a wall on the camera side: the camera goes to the open side, at its height
 
 /** The map with its view rose, as the page gives it to the planner. */
 const rosed = (map: SpaceMap) => new OwnSpace(map, new ViewRoses(map));
+test('a post that only crosses the line for a moment is no failure of the shot; a wall that stays in it is', () => {
+  // C17: the walker goes east at 1.4 m/s with a camera travelling 5 m south of it; the line between them sweeps east
+  const s = { ...new SubjectModel().update(0, 1 / 60, input(along([[0, 0], [80, 0]]), 0)), moving: true, front: 0 };
+  const track = { kind: 'track' as const, az: 90 * DEG, frame: 0, dist: 5, height: 1.5, fov: 45, anchor: null };
+  const open = judge(mapOf(), s, track, null);
+  // a post where the line is half a second on, and nowhere else
+  const post = judge(mapOf(box('post', 0.7, 2.5, 0.1, 0.1, 4)), s, track, null);
+  assert.ok(post.ok && post.lasts === open.lasts, `a post going by: lasts ${post.lasts}, open ground ${open.lasts}`);
+  assert.ok(post.parts.seen < open.parts.seen, 'the moment it covers the walker still counts against the shot');
+  // a wall along the same line from there on
+  const wall = judge(mapOf(box('wall', 2.2, 2.5, 1.6, 0.1, 4)), s, track, null);
+  assert.ok(wall.ok && wall.lasts === 0.5, `a wall that stays: lasts ${wall.lasts}`);
+});
+
+test('a walk past a row of lamp posts: the camera does not step round each one', () => {
+  // C17: posts every 4 m, 2.5 m south of the walker's line; the camera starts on that side
+  const posts = Array.from({ length: 14 }, (_, i) => box(`post${i}`, 6 + 4 * i, 2.5, 0.1, 0.1, 4));
+  const space = mapOf(...posts), walk = along([[0, 0], [80, 0]]);
+  const { frames, planner } = run(space, walk, 40, { eye: [-2, 2, 7], look: [0, 1, 0], fov: 45, aspect: 16 / 9 });
+  const c = planner.stats.changes, moves = (c.ahead ?? 0) + (c.ease ?? 0) + (c.replan ?? 0) + (c.cut ?? 0);
+  assert.ok(moves <= 2, `changes of shot for the posts: ${JSON.stringify(c)}`);
+  assert.ok(jolt(frames) < 0.35, `jolt ${jolt(frames)}`);
+});
+
 const still: Walk = () => [0, 0, 0];
 /** The subject as the model has it after standing (or walking) for `seconds`. */
 function subjectOf(walk: Walk, seconds: number, extra: (t: number) => Partial<SubjectIn> = () => ({})) {

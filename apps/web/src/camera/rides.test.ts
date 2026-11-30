@@ -9,7 +9,7 @@ import type { MapNode } from './space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import { BAND, DEG } from './planner/shots.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
-import { CABIN, CAR_DOWN, Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject } from './rides.ts';
+import { CABIN, CAR_DOWN, CAR_REST, Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject } from './rides.ts';
 import type { Ride } from './world-facts.ts';
 
 const Q = 2 ** 30;
@@ -274,7 +274,7 @@ test('a rider the page draws sat in an open car is looked at from above the car\
   // a cable car's cabin standing 30 m out from its station; a Soul walks up, and from 5 s sits in it, 0.35 m lower
   const station = ride('station', 2, 2, 5, { seat: true, slot: 1 }), board = 5;
   const rider = (t: number): Vec3 => t < board ? [30 - 1.4 * (board - t), 0, 0] : [30, -0.35, 0];
-  assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), false, true).rider, { down: CAR_DOWN }, 'at rest, and in a car');
+  assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), false, true).rider, { down: CAR_REST }, 'at rest, and in a car: from higher still');
   assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), true, true).rider, { down: CAR_DOWN }, 'and when its cabin travels');
   assert.deepEqual(rideSubject(station, new Map(), 0, rider(9), false).rider, { down: 0 }, 'drawn in no car (a basket, a horse): eye level');
   const run = (spent?: number) => film({ frames: 30 * 60, facts: station, rider, board, facing: 0, view: { eye: [20, 2, 6], look: [24, 1, 0], fov: 45, aspect: 16 / 9 }, spent, car: true });

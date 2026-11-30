@@ -59,12 +59,18 @@ export const TUNING = {
   /** Candidates scored a frame while a decision is being made. */
   slice: 40,
   /** A shot forecast to fail within this many seconds hands over now. */
-  ahead: 1.5,
+  // (C17: 1.5 was past the second of its subject's future the page knows; what the forecast guesses after that, on
+  // a straight line, changed a walker's shot at every bend)
+  ahead: 1,
   /** …to a successor that stands for at least this much of the forecast (C17: one that outlasted the running shot by
    *  a second was taken, failed a second later and was handed on from in its turn, each blend begun inside the last:
    *  on a street corner the camera went 60° round its subject at 9 m/s). One that lasts less is taken only when the
    *  running shot fails within `aheadLate`. */
-  aheadLasts: 4, aheadLate: 0.5,
+  aheadLasts: 5, aheadLate: 0.5,
+  /** A shot younger than this is handed on from only when it fails within `aheadLate` (C17: while its subject turns,
+   *  the forecast past the second the page knows swings across the street, and a shot that stood for the whole of
+   *  it when taken was down to a second and a half 0.3 s later: four hand-overs in 1.3 s on the reel). */
+  aheadAge: 2,
   /** A cut view is waited out when the forecast clears it within this (§4.7). */
   wait: 1.5,
   /** Blind for this long, whatever was tried meanwhile, is answered by a cut (C12). */
@@ -74,7 +80,10 @@ export const TUNING = {
   // destination coming near, a first shot, and a shot older than `long` (walking) or `longStill`; `marginTurn` for
   // the `moment` seconds after a turn, a start or a stop: a moment allows a change, it does not ask for one, and a
   // jogger that turned about every few seconds had a new shot at every turn.)
-  margin: 0.07, marginMoment: 0.02, marginTurn: 0.04, steady: 0.9, age: 5, ageMoment: 2, moment: 6, long: 14, longStill: 24,
+  // (C17, round a walker: `margin` and `marginTurn` 0.12 and `marginWalk` in place of `marginMoment`: on a 40 s walk
+  // through a town the camera changed its shot ten times, and each change is a move round the walker. A still
+  // subject and a ride keep what they had: `marginCalm`, in the middle of a stretch and at a moment.)
+  margin: 0.12, marginCalm: [0.07, 0.04], marginMoment: 0.02, marginWalk: 0.05, marginTurn: 0.12, steady: 0.9, age: 5, ageMoment: 2, moment: 6, long: 14, longStill: 24,
   /** Round a still subject, beats or no (a talker nods and gestures all the time), moves of the camera's own choosing
    *  are this far apart; a close shot is the exception. */
   stillGap: 8,
@@ -205,7 +214,7 @@ export class FollowPlanner {
     this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
     else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
-    else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts >= TUNING.aheadLasts) this.take(t, this.next, 'ahead');
+    else if (this.next && t >= this.failAt - (t - this.since < TUNING.aheadAge ? TUNING.aheadLate : TUNING.ahead) && this.following && this.following.lasts >= TUNING.aheadLasts) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
     if (!this.pending && t >= this.decideAt) { this.decideAt = t + TUNING.decide; const ctx = this.scene(t, s, view); this.pending = { s, view, from: [this.rig.eye[0], this.rig.eye[1], this.rig.eye[2]], shots: candidates(s, lens.fov, lens.aspect, ctx), at: 0, out: [], ctx }; }
@@ -452,6 +461,7 @@ export class FollowPlanner {
     }
     // before the running shot fails: hand over to the successor, now
     if (cur.lasts <= T.ahead) {
+      if (age < T.aheadAge && cur.lasts > T.aheadLate) return;
       const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts >= T.aheadLasts) ?? (cur.lasts <= T.aheadLate ? this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1) : null);
       if (smooth) return this.take(t, smooth.shot, 'ahead');
       // (C12: not when the Soul is about to go into a room: the cut inside is coming, and this one fell 1.2 s before it)
@@ -491,7 +501,8 @@ export class FollowPlanner {
     const moment = (!s.roam && since(s.moment)) || (still && beat) || came;
     // (the first shot is the best from where the page's camera happened to be: the camera settles from it at once)
     const settling = this.reason === 'start' || this.reason === 'exit';
-    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? (shot.over ?? 0) + T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = covered ? -0.03 : tired ? 0.01 : settling || old || came || (still && moment) ? T.marginMoment : moment ? T.marginTurn : T.margin;
+    const walker = s.moving && s.kind !== 'ride' && !s.rider;
+    const old = !(s.roam && shot.anchor) && age >= (shot.kind === 'close' ? (shot.over ?? 0) + T.closeHold : shot.drop ? T.vistaLong : s.moving ? T.long : T.longStill), margin = covered ? -0.03 : tired ? 0.01 : walker ? (settling || old || came ? T.marginWalk : moment ? T.marginTurn : T.margin) : settling || old || came || (still && moment) ? T.marginMoment : moment ? T.marginCalm[1] : T.marginCalm[0];
     if (!tired && shot.over && age < shot.over + 1) { this.betterSince = null; return; }
     // a close shot is steady or it is not taken: it must stand through the whole forecast, with nothing in the line
     // (and the big-sky wide is drawn back to from near where the camera is, never cut to)

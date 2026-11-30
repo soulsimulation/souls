@@ -110,3 +110,31 @@ test('the log reads riding from the world\'s tree: a body on a boat on a course 
   assert.equal(treeFacts(tree, 'v2_stranger'), null, 'unknown: the page test');
   assert.equal(treeFacts(null, 'v2_sailor'), null, 'no tree: the page test');
 });
+
+// C17 (#5357): a close shot taken on purpose is not failed for size, and a body in the line to the followed Soul is
+// counted (the log's own hidden test casts against the world only, never against Souls).
+test('a close shot taken on purpose is good at any size; the same size in an ordinary shot is not', () => {
+  // a level camera 2 m off; the body's head at 0.85 and feet at -0.85 of the frame's half height (size 0.85, over the 0.8 bound)
+  const big = (name) => {
+    const l = logOf(40, () => [-2, 1.2, 0]);
+    for (const r of l.rows) { r[FRAME.length + SUBJECT.indexOf('hy')] = 0.85; r[FRAME.length + SUBJECT.indexOf('by')] = -0.85; }
+    l.shots = [name];
+    return scoreLog(l, scene).measures['good-angle'];
+  };
+  assert.equal(big('hold').value, 0);
+  assert.equal(big('close').value, 1);
+  assert.equal(big('close').withoutCloseAllowance, 0);
+  assert.equal(big('room-close').value, 1);
+});
+
+test('another Soul standing in the line from the camera to the followed Soul is counted', () => {
+  const withOther = (x, z) => {
+    const l = logOf(40, () => [-6, 1.5, 0]);
+    l.bodies.push('v2_other_0');
+    for (const r of l.rows) { r[FRAME.indexOf('n')] = 2; r.push(1, x, 0, z, 1, 0, 0, 0.3, 3, 0, 0.1, 3, 0, -0.2, 0, 0, 0, 0); }
+    return scoreLog(l, scene).measures['hidden-by-soul'].value;
+  };
+  assert.equal(withOther(-3, 0), 1, 'between the two');
+  assert.equal(withOther(-3, 1), 0, 'a metre beside the line');
+  assert.equal(withOther(3, 0), 0, 'behind the followed Soul');
+});
