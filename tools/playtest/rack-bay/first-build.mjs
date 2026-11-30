@@ -61,7 +61,7 @@ const BEAM_FROM = '0.76';
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
 /** The wide camera (both bays, the piles and the crews, from the south-east) and the closer one on bay 1 from the
  *  north-east, the stair beyond it, for stills; the old page's eye and at, metres. */
-export const CAMERAS = { wide: ['12.7,4.8,15.1', '4,1.1,8.5'], close: ['10,3.6,4', '3.5,1.4,7.5'] };
+export const CAMERAS = { wide: ['12.7,4.8,15.1', '4,1.1,8.5'], feed: ['8.6,2.3,10.2', '6,1.5,5.9'] };
 /** E305.2: what the driver had to know from outside `look`, `next` and `try` (each answer's own words). */
 export const OUTSIDE = [
   'where the creator lays each part (beams 2.4 and 3 m outside the row level with their places, 2x4s 4.7 m east, the flight 0.8 m west and 2.4 m south of its place): the plan names places, not piles',
@@ -314,23 +314,28 @@ async function main() {
       browsersPath();
       const { chromium } = resolvePlaywright();
       browser = await chromium.launch({ headless: true, args: launchArgs().args });
-      for (const [k, [eye, at]] of Object.entries(CAMERAS)) {
+      // #5659: one world, drawn by two pages at once. Both builds' scripts are in the served folder (their names are their
+      // contents), so only the first document differs.
+      const before = process.env.FILM_BEFORE ? readFileSync(join(process.env.FILM_BEFORE, 'index.html'), 'utf8') : null;
+      for (const [k, [eye, at], old] of Object.entries(CAMERAS).flatMap(([n, c]) => (before ? [[n, c, false], [`${n}-before`, c, true]] : [[n, c, false]]))) {
         mkdirSync(join(dir, k), { recursive: true });
-        const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...(k === 'wide' ? { recordVideo: { dir: join(dir, k), size: { width: 1280, height: 720 } } } : {}) });
+        const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, recordVideo: { dir: join(dir, k), size: { width: 1280, height: 720 } } });
+        if (old) await context.route('**/*', (r) => (r.request().resourceType() === 'document' ? r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: before }) : r.continue()));
         const page = await context.newPage(), url = new URL(world.page);
         url.searchParams.set('hour', '12:00'); url.searchParams.set('eye', eye); url.searchParams.set('at', at);
         out[`filmStart_${k}`] = Date.now();
         await page.goto(url.href);
         views[k] = { context, page };
+        out.scripts = { ...out.scripts, [k]: await page.evaluate(() => [...document.scripts].map((s) => s.src.split('/').at(-1)).filter(Boolean)) };
       }
       for (const v of Object.values(views)) await v.page.waitForFunction(() => !!window.__soulsEntity?.camera, null, { timeout: 180_000 });
       await sleep(8000);
       out.renderer = await views.wide.page.evaluate(() => { const g = window.__soulsEntity.renderer.getContext(); const d = g.getExtension('WEBGL_debug_renderer_info'); return d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : null; });
       log(`renderer: ${out.renderer}`);
-      const shoot = async (name) => { for (const [k, v] of Object.entries(views)) await v.page.screenshot({ path: join(dir, k, `${name}-${((Date.now() - out[`filmStart_${k}`]) / 1000).toFixed(1)}s.png`) }).catch(() => {}); };
+      const shoot = async (name) => { if (before) return; for (const [k, v] of Object.entries(views)) await v.page.screenshot({ path: join(dir, k, `${name}-${((Date.now() - out[`filmStart_${k}`]) / 1000).toFixed(1)}s.png`) }).catch(() => {}); };
       mark = async (name) => { out.marks.push({ name, at: Date.now(), filmS: (Date.now() - out.filmStart_wide) / 1000 }); save(); await shoot(name); };
       // a still of the wide view every 5 s, for the judge to pick frames between the named moments
-      stills = (async () => { let i = 0; while (!stop) { await views.wide.page.screenshot({ path: join(dir, 'wide', `t${String(i++).padStart(3, '0')}-${((Date.now() - out.filmStart_wide) / 1000).toFixed(1)}s.png`) }).catch(() => {}); await sleep(5000); } })();
+      if (!before) stills = (async () => { let i = 0; while (!stop) { await views.wide.page.screenshot({ path: join(dir, 'wide', `t${String(i++).padStart(3, '0')}-${((Date.now() - out.filmStart_wide) / 1000).toFixed(1)}s.png`) }).catch(() => {}); await sleep(5000); } })();
       await mark('before');
     }
     const d = driver(seats, out, log);
