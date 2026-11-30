@@ -163,6 +163,45 @@ fn client_walks(
     (walks, text.contains("\"then\":true"))
 }
 
+/// A creator's place of a thing of the kind `kind`, in a slot or on the open ground at (x, z) µm.
+fn thing(w: &Seeded, rules: &replica::tree::Rules, kind: &str, at: Result<(Id, u64), (i64, i64)>) -> Op {
+    let full = rules.kinds.keys().find(|k| k.starts_with(&format!("{kind}@"))).unwrap_or_else(|| panic!("{kind}")).clone();
+    let (parent, slot, position, support) = match at {
+        Ok((holder, k)) => (holder, Some(k), Vec3::ZERO, Support::Slot),
+        Err((x, z)) => (w.ground, None, v3(x, 0, z), Support::Surface { surface: w.ground, height: 0 }),
+    };
+    Op::Place {
+        name: 1,
+        kind: Name::new(&full).unwrap(),
+        parent: Ref::Node(parent),
+        at: Spot { slot, position, orientation: Quat::IDENTITY, support },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
+}
+
+/// Points out from the frame's east post where it goes, each a distance in µm from its box: across its face along the
+/// frame's line (0 degrees), across its other face (90) and from its corner between; for the engine's print.
+fn ground_points(w: &Seeded, part: Id, goes: (Id, Option<u64>, Vec3), mid: Vec3) {
+    let Ok(p) = std::env::var("PUT_PROBE") else { return };
+    let mut t = String::new();
+    for side in [1i64, -1] {
+        for deg in [0, 15, 22, 30, 45, 60, 67, 75, 90] {
+            for mm10 in [3400i64, 3405, 3410, 3415, 3420, 3425] {
+                let a = f64::from(deg).to_radians();
+                let d = (mm10 * 100) as f64;
+                let x = mid.x + side * (610_000 + (d * a.cos()).round() as i64);
+                let z = mid.z + if deg == 0 { 0 } else { 38_000 + (d * a.sin()).round() as i64 };
+                // At 90 degrees, off the middle of the post's side face.
+                let x = if deg == 90 { mid.x + side * 572_000 } else { x };
+                let cut = put_next_cut::cut(w, part, goes, v3(x, 0, z));
+                let _ = writeln!(t, "side{side}:{deg}deg:{}.{}mm:put-check-inside={cut:?} {x} {z}", mm10 / 10, mm10 % 10);
+            }
+        }
+    }
+    std::fs::write(format!("{p}.points"), t).unwrap();
+}
+
 struct Case {
     frame: String,
     mm: [i64; 4],
@@ -177,12 +216,40 @@ async fn start(tag: &str, case: &Case) -> String {
     let d = scratch(tag);
     let (facts, _) = three_bays_world(&d);
     let w = seed_entries(&d, &facts, 2, (84, -27), Some(&d.join("entries")));
+    let (creator_id, creator_actor) = creator(0xa8);
+    static_creator(&w, creator_id);
     let socket = d.join("s");
     let served = serve_with(&w, &socket, None);
     served.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let n = |k: &str| im.nodes[k];
+    let (_, rules) = served_copy(&w);
+    let mut world = connect_socket(&socket);
+    world.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let (mut edits, mut planned) = (0, 0);
+    let mut place = |op: Op| loop {
+        edits += 1;
+        let bytes = edit_intent(&w, creator_actor, edits, planned, op.clone());
+        world.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            assert_eq!(got.kind, 1, "placed: {got:?}");
+            return got.names[&1];
+        }
+    };
+    let row = case.frame == "row";
     let (part, stand, own) = match case.frame.as_str() {
+        // A stand and its frame as a creator places them; the row's middle place, at its middle, and its 12 ft frame.
+        "cs" => {
+            let stand = place(thing(&w, &rules, "mars:frame_stand", Err((84 * M, -28 * M))));
+            (place(thing(&w, &rules, "mars:rack_upright", Ok((stand, 1)))), stand, 1)
+        }
+        "row" => {
+            let stand = place(thing(&w, &rules, "mars:deck_row_2", Err((78 * M, -27_500_000))));
+            (place(thing(&w, &rules, "mars:rack_upright_12ft", Err((84 * M, -27 * M)))), stand, 2)
+        }
         "e1" => (n("yard-frame-e1"), n("yard-stand-e"), 1),
         "e2" => (n("yard-frame-e2"), n("yard-stand-e"), 2),
         _ => (n("yard-frame-e3"), n("yard-stand-e2"), 1),
@@ -227,13 +294,31 @@ async fn start(tag: &str, case: &Case) -> String {
     };
     println!("  slot {slot:?}; clear of the cut from {:?} west, {:?} east", edge(-1), edge(1));
     // Off the stand, on the side with ground (it ends 1.2 m south of the second stand).
+    let solids = |when: &str| {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let g = t.handle(w.ground).unwrap();
+        for h in t.children(g).unwrap() {
+            for s in sim::ground::scene::solids_under(t, *h, g).unwrap_or_default() {
+                let xs = s.ring.iter().map(|p| p[0] - slot.x);
+                let zs = s.ring.iter().map(|p| p[1] - slot.z);
+                let (x0, x1) = (xs.clone().min().unwrap(), xs.max().unwrap());
+                let (z0, z1) = (zs.clone().min().unwrap(), zs.max().unwrap());
+                if x0 < 1_300_000 && x1 > -1_300_000 && z0 < 700_000 && z1 > -700_000 {
+                    let n = t.node(*h).unwrap();
+                    println!("  solid {when}: under {} {}: x {x0}..{x1} z {z0}..{z1} y {}..{}", plain(n.kind().as_str()), show(n.id()), s.y0, s.y1);
+                }
+            }
+        }
+    };
+    solids("at the start");
     let out = if home.z < -27 * M { 3 * M } else { -3 * M };
     walk_two(&s, &mut a, &mut b, frame_ends(home), "to its edges").await;
     let c = crew_of(&s, &mut a, &mut b, w.ground).await;
     let got = a.act("part:take", c, part_of(part)).await;
     assert_eq!(got.kind, 1, "first take: {got:?}");
     // West of the stand, where a4's crew comes from.
-    let yard = v3(home.x - 8 * M, 0, if home.z < YARD_MID_Z { -28 * M } else { -20 * M });
+    let yard = if row { v3(84 * M, 0, -28_500_000) } else { v3(home.x - 8 * M, 0, if home.z < YARD_MID_Z { -28 * M } else { -20 * M }) };
     walk_two(&s, &mut a, &mut b, frame_ends(yard), "out").await;
     let got = a.act("carry:set-down", c, BTreeMap::new()).await;
     assert_eq!(got.kind, 1, "set down: {got:?}");
@@ -289,10 +374,25 @@ async fn start(tag: &str, case: &Case) -> String {
         );
     };
     show_at("before the put");
+    solids("before the put");
+    ground_points(&w, part, goes, slot);
     let got = a.act("part:put", c, put_to()).await;
     println!("  put: {} {} {}", got.kind, got.reason, got.detail);
     engine_said();
     if got.kind == 1 {
+        // The ground as it is once the part is in, asked by a take the crew need not be given.
+        still(&w, a.soul);
+        show_at("after the commit");
+        ground_points(&w, part, goes, slot);
+        let got = a.act("part:take", c, part_of(part)).await;
+        println!("  asked again for the ground: take {} {}", got.kind, got.reason);
+        engine_said();
+        for (who, soul) in [("front", &mut a), ("back", &mut b)] {
+            let me = if who == "front" { fb } else { bb };
+            let at = body_at(&w, me);
+            println!("  {who} in the end at {:?} from the middle", (at.x - slot.x, at.z - slot.z));
+            let _ = soul;
+        }
         return format!("half span {}: put at once", span / 2);
     }
     let first = got.reason.clone();
