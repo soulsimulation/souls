@@ -976,37 +976,87 @@ fn forgiving_2_a_walk_with_no_goal_on_the_ground_is_refused_as_today() {
     refused_as_today(&c, &went, "a walk with no goal on the ground");
 }
 
-/// What the world itself does to a crew that could be let through, and a Soul beside it, lets nobody through: a third
-/// Soul walks at the front where it stands, held by it. Prints which of the world's own moves came up: one that did
-/// not is not tested by this.
+/// A pocket on the crews' line, west of the part: 0.84 m wide, its one mouth at x 53.9 m, its walls 0.8 m high (a load is
+/// carried over them).
+fn pocket(batch: &mut PlaceEdit<'_>, w: &Seeded, rules: &replica::tree::Rules) {
+    let quarter = Quat::from_yaw_mdeg(90_000).unwrap();
+    for (at, turn) in [
+        ((52_700_000, Z - 500_000), Quat::IDENTITY),
+        ((52_700_000, Z + 500_000), Quat::IDENTITY),
+        ((51_420_000, Z), quarter),
+    ] {
+        batch(vec![thing(1, rules, "yard:lane", w.ground, None, at, turn)]);
+    }
+}
+
+/// What the world itself does to a carrier of a crew that could be let through lets nobody through: its front stands
+/// in the only way a third Soul has to where it is sent. The same is said with the switch off. Prints which of the
+/// world's own words came up of the front: one that did not is not tested by this.
 #[test]
 fn forgiving_2_the_worlds_own_moves_are_never_let_through() {
-    let mut start = Start::new("2f", true, vec![rail(X, 700)]);
-    start.souls = 3;
-    let mut c = refused_once(&start);
-    let [f, _] = c.at_rest();
-    let (from, g) = (read(&c.w).records, c.g);
-    for to in [
-        v3(f.x, 0, f.z - 1_500_000),
-        v3(f.x, 0, f.z + 1_500_000),
-        v3(f.x, 0, f.z),
-        v3(f.x, 0, f.z - 1_500_000),
-    ] {
-        c.hands[2].walk_to(g, to);
-        println!("the third to {to:?}: {:?}", socket_end(&mut c.hands[2].s));
+    let run = |tag: &str, on: bool| {
+        let mut start = Start::new(tag, on, vec![rail(X, 700)]);
+        start.souls = 3;
+        start.entries = vec![("yard_lane.json", LANE.to_owned())];
+        start.more = &pocket;
+        let mut c = refused_once(&start);
+        let (from, g) = (read(&c.w).records, c.g);
+        for to in [v3(X + 2_500_000, 0, Z), v3(52_500_000, 0, Z)] {
+            c.hands[2].walk_to(g, to);
+            println!("[{tag}] the third to {to:?}: {:?}", socket_end(&mut c.hands[2].s));
+        }
+        // A Soul has its body from its first act on.
+        let third = body_of(&c.w, c.w.souls[2]);
+        let at = rest(&c.w, &[c.f, c.b, third]);
+        let r = read(&c.w);
+        let said: Vec<String> = said_of_all(&c.w, &entries_now(&c.w))
+            .iter()
+            .map(super::step_out::Said::text)
+            .collect();
+        let names: Vec<String> = ladder(&r, from).iter().map(|n| (*n).to_owned()).collect();
+        println!("[{tag}] COVERED {names:?}; at rest {at:?}; {said:?}");
+        assert_eq!(r.named("souls:pass", 0).len(), 0, "{tag}: nothing let through");
+        (names, c.rows_in(&r, 0, (from, r.records)), set_down(&r, from))
+    };
+    let (on, off) = (run("2fn", true), run("2ff", false));
+    println!("carrier rows in the part, and set-downs: on {:?}, off {:?}", (on.1, &on.2), (off.1, &off.2));
+    assert!(on.0.iter().any(|n| n == "souls:make-way"), "NOT TESTED: {:?}", on.0);
+    assert_eq!(on, off, "the same on and off");
+}
+
+/// A follower that finishes a crew's turn once its walk is over, with no walk its agent sent under way, is stopped
+/// before the part, as today, and nothing is let through.
+#[test]
+fn forgiving_2_a_follower_with_no_agents_walk_is_never_let_through() {
+    let part = Seat {
+        north: false,
+        ..rail(X, 700)
+    };
+    let mut c = refused_once(&Start::new("2g", true, vec![part]));
+    let back = c.go(v3(52_000_000, 0, Z));
+    assert_eq!(back.got.kind, 1, "SETUP: back from it: {:?}", back.got);
+    let from = read(&c.w).records;
+    let (g, mut ends) = (c.g, Vec::new());
+    // Led by the back: the crew turned north, then, in a walk of 30 mm, east again.
+    for (x, heading) in [(50_800_000, [0, 1_000_000]), (50_830_000, [1_000_000, 0])] {
+        let p = BTreeMap::from([
+            (1, Value::Array(vec![int(x), int(0), int(Z)])),
+            (3, Value::Array(heading.iter().map(|v| int(*v)).collect())),
+        ]);
+        c.hands[1].send("eden:walk", g, p);
+        let got = socket_end(&mut c.hands[1].s);
+        let at = c.at_rest();
+        println!("led by the back to x {x}, heading {heading:?}: {got:?}; at rest {at:?}");
+        ends.push((got.kind, at));
     }
-    // A Soul has its body from its first act on.
-    let third = body_of(&c.w, c.w.souls[2]);
-    rest(&c.w, &[c.f, c.b, third]);
     let r = read(&c.w);
-    let said: Vec<String> = said_of_all(&c.w, &entries_now(&c.w))
-        .iter()
-        .map(super::step_out::Said::text)
-        .collect();
-    println!("COVERED by the world's own words since the start: {said:?}");
+    assert_eq!(ends[0].0, 1, "SETUP: turned north");
+    let off = gap(&c.seated[0].2, ends[1].1[0]);
     assert_eq!(r.named("souls:pass", 0).len(), 0, "nothing let through");
-    assert_eq!(c.rows_in(&r, 0, (from, r.records)), 0, "no carrier in it");
+    assert_eq!(c.rows_in(&r, 0, (from, r.records)), 0, "nobody in it");
+    assert!((R..R + 600_000).contains(&off), "NOT TESTED: its front stopped {off} µm from it");
     c.still_held(&r, 0);
+    no_world_move(&r, 0);
 }
 
 /// (a): a walk whose end leaves a carrier's place within a body's radius of the part is refused as today.
@@ -1655,7 +1705,9 @@ fn forgiving_5_a_blocked_pass_ends_and_moves_nobody() {
     assert_eq!(moved, 0, "the third, in any row");
     for (tick, at) in r.path(&[c.f, c.b], went.span) {
         for p in at {
-            assert!(plan_um(p, stood) >= 2 * R, "tick {tick}: {p:?} is squeezed past the third");
+            // The space a walk keeps from another Soul's middle; a shoulder turn keeps about half of it.
+            let room = 2 * skills::route::ROOM + skills::route::SLACK;
+            assert!(plan_um(p, stood) >= room, "tick {tick}: {p:?} is squeezed past the third");
         }
     }
     no_world_move(&r, 0);
