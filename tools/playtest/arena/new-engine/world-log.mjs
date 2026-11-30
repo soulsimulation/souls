@@ -58,7 +58,7 @@ export const WORDS = [
   /admitted with the crew's node at x=-?\d+ z=-?\d+ mm/, /it would be fed with the crew's node at x=-?\d+ z=-?\d+ mm/,
   /is \d+ mm off its place/, /would walk into/, /; still held; next: carry to/, /next: stand at \(-?\d+, -?\d+\) mm/,
   /take it down together first \(part:unseat\), or leave once another Soul holds it/, /lay it down first \(part:unseat\), then leave/,
-  /next: lay it with its foot at the slot/, /at most \d+ mm/,
+  /next: lay it nearer the slot/, /at most \d+ mm/,
 ];
 /** Verbs a world names by its own namespace: kept only as these. */
 const FORMS = /^(?:eden|mars):(?:walk|sit|rise|climb|look_at|point|wave)$/;
@@ -68,6 +68,28 @@ const idOf = (v) => (Array.isArray(v) && v.length === 2 && v[0] instanceof Uint8
 /** A Soul's id, shortened. Every Soul has a scope of its own and its first number, so the engine's own short form (two
  *  digits) could be the same for two of eight Souls; eight digits are kept. */
 export const short = (id) => (id ? `${id.slice(0, 8)}:${id.split('-')[1]}` : null);
+
+/** #5658: the world's records of a move let through a part or a Soul, counted by these fixed names and nothing else:
+ *  a crew's walk let through and its end, and a job's move (a put, a raise, a take) let through, by which. */
+export const PASSES = ['souls:pass', 'souls:passed', 'souls:through'];
+const HOWS = ['put', 'raise', 'take'];
+/** Counts each of PASSES among a part's entries (`value`: whatever the part's entries decode to), into `into`; a
+ *  `souls:through` is also counted by how (its event's field 2, when it is one of HOWS). No other text is read. */
+export function countPasses(value, into, depth = 0) {
+  if (depth > 12 || value === null || typeof value !== 'object' || value instanceof Uint8Array) return into;
+  const each = value instanceof Map ? [...value.values()] : Array.isArray(value) ? value : [];
+  for (const v of each) {
+    if (typeof v === 'string' && PASSES.includes(v)) {
+      into[v] = (into[v] ?? 0) + 1;
+      if (v === 'souls:through') {
+        const fields = each.find((x) => x instanceof Map && x.get(2) instanceof Uint8Array), how = fields ? Buffer.from(fields.get(2)).toString('latin1') : null;
+        const k = `souls:through ${HOWS.includes(how) ? how : 'other'}`;
+        into[k] = (into[k] ?? 0) + 1;
+      }
+    } else countPasses(v, into, depth + 1);
+  }
+  return into;
+}
 
 /** One refusal's kept words. */
 export const keptWords = (detail) => {
@@ -83,7 +105,7 @@ export const keptWords = (detail) => {
 export function readWorldLog(bytes, { codes }) {
   const note = 'the client\'s next and try are not in the world\'s log, nor what any Soul was shown, nor a refusal a client made itself';
   const name = (v) => (typeof v === 'string' && codes.has(v) ? v : 'other');
-  const verbs = new Map(), refusals = [], presence = [], here = new Map();
+  const verbs = new Map(), refusals = [], presence = [], here = new Map(), passes = {};
   let first = null, last = null, tick = null, leftBytes = 0, notSouls = 0;
   const at = (t) => ({ tick: t, s: Math.round(((t - (first ?? t)) / TICKS) * 100) / 100 });
   try {
@@ -106,6 +128,7 @@ export function readWorldLog(bytes, { codes }) {
         continue;
       }
       if (r.has(TICK)) { tick = whole(r.get(TICK)); first ??= tick; last = tick; }
+      countPasses(r.get(2), passes);
       for (const row of r.get(ANSWERED) ?? []) {
         const frame = row.get(4);
         if (!(frame instanceof Uint8Array)) throw new Error('an answer is not bytes');
@@ -124,5 +147,5 @@ export function readWorldLog(bytes, { codes }) {
   }
   const byCode = {};
   for (const x of refusals) byCode[x.code] = (byCode[x.code] ?? 0) + 1;
-  return { read: true, seconds: last === null ? 0 : at(last).s, leftBytes, refusals, byCode, notSouls, presence, note };
+  return { read: true, seconds: last === null ? 0 : at(last).s, leftBytes, refusals, byCode, passes, notSouls, presence, note };
 }

@@ -65,6 +65,8 @@ node -e '
 const o = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")), w = o.worldLog ?? {};
 console.log("ended:", o.ended, "| failed:", o.failed ?? null, "| film seats start s:", o.filmSeatsStart_s ?? null);
 console.log("by code:", JSON.stringify(w.byCode ?? w.why ?? null));
+console.log("let through, by the world records:", JSON.stringify(w.passes ?? "not read"));
+console.log("holders farthest from their hands, mm:", JSON.stringify(Object.values(o.holderFarthest ?? {}).map((h) => h.mm)));
 for (const r of (w.refusals ?? []).slice(-60)) console.log(JSON.stringify(r));
 for (const t of (o.timeline ?? [])) console.log("t", t.s, "filled", t.filled, JSON.stringify(t.places), "crews", t.crews?.length, "held", t.held);
 for (const r of (o.end?.souls ?? [])) console.log("soul", JSON.stringify(r));
