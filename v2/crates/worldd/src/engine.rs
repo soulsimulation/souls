@@ -6397,12 +6397,12 @@ impl Engine {
             let d = on_plan(*at, h);
             places.push([mid[0] + d[0], mid[1] + d[1]]);
         }
-        if boxes.any(|n| places.iter().any(|p| near(*p, n))) {
+        if !sim::host::mistake("a") && boxes.any(|n| places.iter().any(|p| near(*p, n))) {
             return None;
         }
         // (b)
         let h = tree.handle(part)?;
-        if leads_on(tree, h) {
+        if !sim::host::mistake("b") && leads_on(tree, h) {
             return None;
         }
         // Nothing that might be a wall or a fence: only a part walked over for its height alone, as it is seated.
@@ -6417,8 +6417,18 @@ impl Engine {
         }
         // (c)
         let but = carry.began_in.clone().unwrap_or_default();
-        swing_clear(fixed, &carry.load, now, end, leads, &but)
+        (sim::host::mistake("c") || swing_clear(fixed, &carry.load, now, end, leads, &but))
             .then(|| members.iter().map(|m| m.body).collect())
+    }
+
+    /// NEVER MERGE (#5642): where the two end carriers of `activity` stand at its led walk's goal, and their ground.
+    pub fn ends_at(&self, activity: Id) -> Option<(Id, [(Id, Vec3); 2])> {
+        let (carry, led) = (self.carries.get(&activity)?, self.led.get(&activity)?);
+        let m = self.activities.members(activity)?;
+        let (f, b) = (m.first()?.body, m.get(1)?.body);
+        let (end, _) = goal_ends(carry, led, f, carry.ends().ok().flatten()?)?;
+        let at = |p: [i64; 2]| Vec3::new(p[0], 0, p[1]);
+        Some((carry.ground, [(f, at(end.0)), (b, at(end.1))]))
     }
 
     /// `pass` is let through (#5642), until [`Engine::pass_over`].
@@ -6523,7 +6533,7 @@ fn walked_over(entry: Option<&Json>, turn: replica::pose::Quat) -> bool {
         };
         <[i64; 3]>::try_from(b.iter().map(side).collect::<Option<Vec<_>>>()?).ok()
     });
-    let Some(bounds_mm) = bounds.filter(|_| g.get("solids_mm").is_none()) else {
+    let Some(bounds_mm) = bounds.filter(|_| sim::host::mistake("ii") || g.get("solids_mm").is_none()) else {
         return false;
     };
     let geometry = Geometry {
@@ -6543,7 +6553,7 @@ fn walked_over(entry: Option<&Json>, turn: replica::pose::Quat) -> bool {
         };
         up = (up.0.min(p.y), up.1.max(p.y));
     }
-    up.1 - up.0 < FLAT * 1000
+    sim::host::mistake("i") || up.1 - up.0 < FLAT * 1000
 }
 
 /// Whether `part`, or what is part of it (a node under it that is in none of its slots), is a floor, a stair or a

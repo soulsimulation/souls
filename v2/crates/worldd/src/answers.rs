@@ -4891,9 +4891,53 @@ impl Clock {
         );
         let root = self.replica.header().zone;
         let mut entries = Vec::new();
+        // NEVER MERGE (#5642): the throwaway build's mistakes.
+        static LATE: std::sync::Mutex<Vec<Vec<Id>>> = std::sync::Mutex::new(Vec::new());
+        for carriers in LATE.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            b.pace(&carriers, engine::PASS_PACE);
+        }
+        let mistake = sim::host::mistake;
         for p in passes {
-            if b.pace(&p.carriers, engine::PASS_PACE) {
+            if mistake("late") {
+                LATE.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(p.carriers.clone());
+            }
+            if mistake("late") || b.pace(&p.carriers, engine::PASS_PACE) {
                 entries.push(p.entry(root, now, None));
+                if mistake("support") {
+                    let mut row = Clock::own(root, now);
+                    row.node = p.part;
+                    entries.push(Effect {
+                        envelope: row,
+                        body: Body::Changes(recs_of(vec![Change::Set {
+                            node: p.part,
+                            field: 199,
+                            to: Value::Uint(1),
+                            by: None,
+                        }])),
+                        events: None,
+                        rest: Rest::new(),
+                    });
+                }
+                if mistake("ignore")
+                    && let Some((ground, ends)) = e.ends_at(p.activity)
+                {
+                    // Straight to their places at the walk's goal: no ground, wall, water or drop is checked.
+                    for (body, to) in ends {
+                        let track = sim::controller::Track {
+                            link: None,
+                            line: vec![to],
+                            speed: engine::PASS_PACE,
+                            to: ground,
+                            arrive: None,
+                            hold: false,
+                        };
+                        if let Err(r) = b.runner.controller.carry(body, track) {
+                            eprintln!("worldd: the mistake did not carry a body: {r}");
+                        }
+                    }
+                }
                 e.pass(p);
             }
         }
