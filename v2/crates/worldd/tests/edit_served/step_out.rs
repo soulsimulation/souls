@@ -196,6 +196,36 @@ fn carried_to(c: &mut StandCrew, span: i64, goes: &Goes) -> ([Vec3; 2], [Vec3; 2
     ([feet[0], feet[1]], places)
 }
 
+/// The world's own word, since it started, that one of `bodies` was off its running ground and was walked back onto it
+/// (`worldd::unstick`'s last rung): its events' names. Read from what the running world did, not from a town built
+/// again from its log, which can differ (#5583).
+fn walked_out(w: &Seeded, bodies: &[Id]) -> Vec<String> {
+    logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| matches!(ev.name.as_str(), "souls:walk-out" | "souls:walked-out"))
+        .filter(|ev| {
+            bodies
+                .iter()
+                .any(|b| ev.fields.get(&1) == Some(&b.to_value()))
+        })
+        .map(|ev| format!("{} {:?}", ev.name.as_str(), ev.fields))
+        .collect()
+}
+
+/// [`walked_out`] has nothing of the two carriers, and the world printed no walk-out it could not make.
+fn nobody_walked_out(c: &StandCrew, what: &str) {
+    let said = walked_out(&c.w, &[c.fb, c.bb]);
+    assert!(said.is_empty(), "{what}: off the running ground: {said:?}");
+    let could_not: Vec<String> =
+        c._s.lines
+            .try_iter()
+            .filter(|l| l.contains("could not walk out"))
+            .collect();
+    assert!(could_not.is_empty(), "{what}: {could_not:?}");
+}
+
 /// Where each carrier holds the crew's part, in the part's frame (µm), as the world says its holds now.
 fn grips(c: &StandCrew) -> BTreeMap<Id, Vec3> {
     let (copy, _) = served_copy(&c.w);
@@ -244,6 +274,7 @@ fn stepped_clear(
         );
     }
     assert!(plan(ends[0], ends[1]) >= WIDTH, "the two are apart");
+    nobody_walked_out(c, "after the put");
     ends
 }
 
@@ -262,6 +293,7 @@ fn both_walk_off(c: &mut StandCrew, mid: Vec3) {
     for (k, (a, b)) in at.iter().zip(&off).enumerate() {
         assert!(plan(*a, *b) >= 600_000, "carrier {k} moved: {a:?} to {b:?}");
     }
+    nobody_walked_out(c, "after they walked off");
 }
 
 /// A crew whose carriers were sent to `sent` from the middle puts its frame at a point, carrier `k` sending.
@@ -400,6 +432,8 @@ fn step_out_blocked_is_refused_and_its_next_sets_the_part_down() {
         let got = socket_end(&mut c.hands[k].s);
         assert_eq!(got.kind, 1, "carrier {k} walks off: {got:?}");
     }
+    rest(&c.w, &[c.fb, c.bb]);
+    nobody_walked_out(&c, "after the set-down and the walks off");
 }
 
 /// A creator's place of a thing of the kind `kind` on the ground at (x, z) µm.
