@@ -224,6 +224,7 @@ fn forms_put_2_onto_a_soul_it_walks_out_live_then_after_restarts() {
         !moved[1],
         "STOP: the put moved the second Soul; nothing else is run"
     );
+    let socket = socket_of(&r.w);
     let put_by = records(&r.w.dir) as u64;
     let first = Place {
         w: &r.w,
