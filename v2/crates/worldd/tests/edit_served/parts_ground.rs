@@ -410,6 +410,9 @@ enum End {
     /// Carried 8 m and set down by the crew, which leaves and goes; no restart. Then Soul 3 is sent into its post and 1 m
     /// out, or (`lasts`) both places are read at [`TIMES`].
     Live { lasts: bool },
+    /// Seated in another stand's slot, in another square; its crew gone, each old post read by Soul 3's walks from both
+    /// sides with a control beside them, before any restart and after one from the log and one from a checkpoint.
+    SeatedElsewhere,
     /// Every walk of the crew's the client's own: each from about 2.5 m off by `carry grip`, then `carry to` 8 m east.
     Client,
     /// Held up as in [`End::Next`], then one way out that the refusal may not name ([`way_out`]), from its own start.
@@ -638,7 +641,7 @@ fn at_each_change(case: &Case, end: End) {
     };
     let home = where_is(&w, part).2;
     // What holds it at its end, and the slot's number and place: a stand's first, a deck bay's first frame's.
-    let slot = (end == End::Slot).then(|| {
+    let slot = matches!(end, End::Slot | End::SeatedElsewhere).then(|| {
         let at = if stand {
             v3(there.x, 0, there.z)
         } else {
@@ -823,6 +826,75 @@ fn at_each_change(case: &Case, end: End) {
         Some(&mut soul),
         (&mut wrong, &mut differs),
     );
+    if end == End::SeatedElsewhere {
+        let (holder, n, _) = slot.unwrap();
+        let p = BTreeMap::from([(1, holder.to_value()), (2, Value::Uint(n))]);
+        let got = hands[0].act("part:put", crew, p);
+        assert_eq!(got.kind, 1, "seated in the other stand: {got:?}");
+        let (parent, in_slot, at) = where_is(&w, part);
+        println!(
+            "  seated elsewhere: in {parent:?}, slot {in_slot:?}, at {at:?}; its old place's square {:?}, its new one's {:?}",
+            square(home),
+            square(at)
+        );
+        assert_eq!(
+            (parent, in_slot),
+            (Some(holder), Some(n)),
+            "in the other stand's slot"
+        );
+        assert_ne!(square(home), square(at), "in another square");
+        shadow.advance(&w, part, crew, Way::Put);
+        for (k, hand) in hands.iter_mut().enumerate() {
+            let got = hand.act("activity:leave", crew, BTreeMap::new());
+            assert_eq!(got.kind, 1, "Soul {} leaves: {got:?}", k + 1);
+            hand.walk_to(g, v3(56 * M + 2 * M * k as i64, 0, -30 * M));
+            let got = socket_end(&mut hand.s);
+            assert_eq!(got.kind, 1, "Soul {} walks off: {got:?}", k + 1);
+        }
+        let mut open = vec![(
+            "before any restart",
+            old_posts(
+                (&w, &socket),
+                "seated elsewhere, before any restart",
+                (case, home),
+                Some(&mut shadow),
+                &mut soul,
+                &mut differs,
+            ),
+        )];
+        println!("  the copy and the running world differ: {differs:#?}");
+        for (name, checkpoint) in [("log", false), ("checkpoint", true)] {
+            let c = copied(&w, &d, &format!("e{}", &name[..1]), checkpoint);
+            let s = d.join(format!("e{}s", &name[..1]));
+            let (_served, said) = start(&c, &s, checkpoint);
+            println!("  seated elsewhere, restarted from a {name}: {said}");
+            let want = if checkpoint {
+                "restart: checkpoint Some("
+            } else {
+                "restart: checkpoint None"
+            };
+            assert!(said.starts_with(want), "{name}: {said}");
+            let mut soul = Prober { sequence: 5_000 };
+            open.push((
+                name,
+                old_posts(
+                    (&c, &s),
+                    &format!("seated elsewhere, restarted from a {name}"),
+                    (case, home),
+                    None,
+                    &mut soul,
+                    &mut differs,
+                ),
+            ));
+        }
+        println!("  every old post, by walk: {open:#?}");
+        assert!(
+            open.iter()
+                .all(|(_, posts)| posts.iter().all(|(_, held)| *held == Some(true))),
+            "an old post's ground isn't open: {open:#?}"
+        );
+        return;
+    }
     if let End::Live { lasts } = end {
         let got = hands[0].act("carry:set-down", crew, BTreeMap::new());
         let answered = Instant::now();
@@ -1175,6 +1247,65 @@ fn approach(name: &str, side: &str, (start, goal): (Vec3, Vec3), route: &[Vec3],
     );
 }
 
+/// Soul 3's walk to each old post from both sides, and between them to a control beside them on the same line, the same
+/// way: every start must be reached, every approach straight ([`approach`]), and the control reached from both, held by
+/// the whole build too, or the test says nothing. Only the walks read the running world. Which posts held a body, by
+/// walk, is returned; where a copy of the walkers' ground is given, where it differs goes to `differs`.
+fn old_posts(
+    (w, socket): (&Seeded, &Path),
+    what: &str,
+    (case, home): (&Case, Vec3),
+    mut shadow: Option<&mut Shadow>,
+    soul: &mut Prober,
+    differs: &mut Vec<String>,
+) -> Vec<(String, Option<bool>)> {
+    let post = case.post[0] * 1000;
+    let beside: Place = ("a control beside them", v3(home.x + 3 * M, 0, home.z));
+    let places: [Place; 3] = [
+        ("its old east post", v3(home.x + post, 0, home.z)),
+        beside,
+        ("its old west post", v3(home.x - post, 0, home.z)),
+    ];
+    let mut out = Vec::new();
+    for (name, p) in places {
+        for (side, dz) in [("south", 2 * M), ("north", -2 * M)] {
+            let start = v3(p.x, 0, p.z + dz);
+            assert_eq!(
+                soul.read(w, socket, start),
+                Some(true),
+                "NO RESULT: {what}: Soul 3 isn't where its walk from the {side} starts"
+            );
+            let mark = all_parts(w).len();
+            let walked = soul.read(w, socket, p);
+            let body = body_of(w, w.souls[2]);
+            let route = way(w, body, mark);
+            let ends_at = at_rest(w, socket, &[body])[0];
+            approach(name, side, (start, p), &route, ends_at);
+            let (copy, rules) = served_copy(w);
+            let built = holds(&mut committed_town(&copy, rules, w.ground), w.ground, p);
+            let copied = shadow
+                .as_deref_mut()
+                .map(|s| holds(&mut s.town, w.ground, p));
+            println!(
+                "  ENGINE, {what}, by Soul 3's walk from the {side}: {name} ({}, {}) mm holds a body: {walked:?} | copy (not the engine): {copied:?} | built whole: {built}",
+                p.x / 1000,
+                p.z / 1000
+            );
+            assert!(
+                name != beside.0 || (walked == Some(true) && copied != Some(false) && built),
+                "NO RESULT: {what}: the control beside them: {walked:?}, copy {copied:?}, built whole {built}"
+            );
+            if copied.is_some() && walked != copied {
+                differs.push(format!("{what}, {name} from the {side}: the copy {copied:?}, the running world {walked:?}"));
+            }
+            if name != beside.0 {
+                out.push((format!("{name} from the {side}"), walked));
+            }
+        }
+    }
+    out
+}
+
 /// One crew carries the part the same 12 m east twice, from 4 m west of the place's line: 8 m south of where it stood
 /// (nothing stood there), then over where it stood. Between them Soul 3 reads the running world's ground where it stood
 /// (both its boxes), with the crew away, and each reading is compared with the copied ground.
@@ -1211,41 +1342,14 @@ fn same_crew(
         Some(soul),
         (&mut wrong, &mut differs),
     );
-    // Each old post from both sides, the crew still away, and between them a control beside them on the same line, the
-    // same way: every start must be reached, and the control reached from both, or the test says nothing.
-    let beside: Place = ("a control beside them", v3(home.x + 3 * M, 0, home.z));
-    for (name, p) in [posts[0], beside, posts[1]] {
-        for (side, dz) in [("south", 2 * M), ("north", -2 * M)] {
-            let start = v3(p.x, 0, p.z + dz);
-            assert_eq!(
-                soul.read(w, socket, start),
-                Some(true),
-                "NO RESULT: Soul 3 isn't where its walk from the {side} starts"
-            );
-            let mark = all_parts(w).len();
-            let walked = soul.read(w, socket, p);
-            let route = way(w, body_of(w, w.souls[2]), mark);
-            let ends_at = at_rest(w, socket, &[body_of(w, w.souls[2])])[0];
-            approach(name, side, (start, p), &route, ends_at);
-            let copied = holds(&mut shadow.town, w.ground, p);
-            let (copy, rules) = served_copy(w);
-            let built = holds(&mut committed_town(&copy, rules, w.ground), w.ground, p);
-            println!(
-                "  ENGINE, by Soul 3's walk from the {side}, the crew away: {name} ({}, {}) mm holds a body: {walked:?} | copy (not the engine): {copied} | built whole: {built}",
-                p.x / 1000,
-                p.z / 1000
-            );
-            assert!(
-                name != beside.0 || (walked == Some(true) && copied && built),
-                "NO RESULT: the control beside them: {walked:?}, copy {copied}, built whole {built}"
-            );
-            if walked != Some(copied) {
-                differs.push(format!(
-                    "{name} from the {side}: the copy {copied}, the running world {walked:?}"
-                ));
-            }
-        }
-    }
+    old_posts(
+        (w, socket),
+        "after the take, the crew away",
+        (case, home),
+        Some(&mut *shadow),
+        soul,
+        &mut differs,
+    );
     assert_eq!(
         soul.read(w, socket, WAITS),
         Some(true),
@@ -1735,6 +1839,13 @@ fn inside((w, d): (&Seeded, &Path), part: Id, post: [i64; 2], checkpoint: bool, 
         (Ok(()), Ok(())),
         "(before, after the second restart)"
     );
+}
+
+/// Shows: whether a frame taken off its stand and seated in another, in another square, leaves its old cut, read only
+/// by Soul 3's walks. Expected on main: not known.
+#[test]
+fn a_frame_seated_in_another_square_leaves_no_cut_at_its_old_posts() {
+    at_each_change(&FRAME, End::SeatedElsewhere);
 }
 
 /// Shows: whether a Soul inside a post the world set down at a restart can walk out on its own.
