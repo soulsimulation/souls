@@ -2780,3 +2780,171 @@ fn w1_wandering_after_a_finished_carry() {
 fn w2_wandering_with_no_walk_led_since_the_take() {
     wandering("hwb", false);
 }
+
+/// A copy of the kept world `from` (the folder that holds its `facts.json`, `entries` and `w`) at the new folder `to`,
+/// its log cut after the last record whose entries are all at most `upto`. Its tokens, checkpoints, stream copies and
+/// sockets are left out; `from` is only read. How many records its log keeps.
+fn kept_until(from: &Path, to: &Path, upto: u64) -> usize {
+    std::fs::create_dir_all(to.join("w")).unwrap();
+    std::fs::copy(from.join("facts.json"), to.join("facts.json")).unwrap();
+    copy_all(&from.join("entries"), &to.join("entries"));
+    let skip = [
+        "log",
+        "tokens",
+        "souls.tokens",
+        "checkpoints",
+        "stream-backup",
+        ".stream-recovery-store",
+        "history",
+        "removal.asks",
+        "log.text",
+    ];
+    for e in std::fs::read_dir(from.join("w")).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name();
+        if skip.iter().any(|s| name.to_str() == Some(*s)) {
+            continue;
+        }
+        let there = to.join("w").join(&name);
+        if e.file_type().unwrap().is_dir() {
+            copy_all(&e.path(), &there);
+        } else {
+            std::fs::copy(e.path(), there).unwrap();
+        }
+    }
+    let log = std::fs::read(from.join("w/log")).unwrap();
+    let (head, frame) = (sim::log::HEADER_LEN, sim::log::HEAD_LEN);
+    let (mut at, mut kept) = (head, 0);
+    while at + frame <= log.len() {
+        let n = u32::from_le_bytes(log[at..at + 4].try_into().unwrap()) as usize;
+        let end = at + frame + n;
+        if n == 0 || end > log.len() {
+            break;
+        }
+        let bytes = &log[at + frame..end];
+        let past = !sim::recorder::is_input(bytes)
+            && (replica::effects::Part::read(bytes).unwrap().effects.iter())
+                .any(|e| e.envelope.sequence > upto);
+        if past {
+            break;
+        }
+        (at, kept) = (end, kept + 1);
+    }
+    std::fs::write(to.join("w/log"), &log[..at]).unwrap();
+    kept
+}
+
+/// What the tree holds at chosen moments of a kept world, by the engine's own replay of its log up to each
+/// ([`kept_until`]), **not the live served tree**: the part's holder, pose and boxes on the ground, each body's place in
+/// that tree and by its last row, and how far each is from each box (a standard body overlaps one nearer than its
+/// radius). `KEPT_WORLD`: the kept folder; `KEPT_IDS`: the part, the crew, the front's and the back's body, as the
+/// world shows them; `KEPT_AT`: the last entry of each moment, or `last`. A reading, never a pass or a fail.
+#[test]
+#[ignore = "reads a kept world named by KEPT_WORLD"]
+fn kept_tree_at_moments() {
+    let from = PathBuf::from(std::env::var("KEPT_WORLD").expect("KEPT_WORLD"));
+    let ids = std::env::var("KEPT_IDS").expect("KEPT_IDS");
+    let ids: Vec<&str> = ids.split(',').collect();
+    let moments = std::env::var("KEPT_AT").expect("KEPT_AT");
+    for (k, m) in moments.split(',').enumerate() {
+        let upto = m.parse().unwrap_or(u64::MAX);
+        let d = scratch(&format!("hk{k}"));
+        let kept = kept_until(&from, &d, upto);
+        let facts = std::fs::read_to_string(d.join("facts.json")).unwrap();
+        let im = import_eden::load(&facts).unwrap();
+        let w = Seeded {
+            dir: d.join("w"),
+            souls: Vec::new(),
+            root: im.nodes["world"],
+            zone: import_eden::header(im.nodes["world"], &im.rules)
+                .expect("a header")
+                .zone,
+            ground: im.nodes["ground"],
+            wall: Name::new("unused").unwrap(),
+        };
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let gh = t.handle(w.ground).unwrap();
+        say!("TREE up to entry {m}: {kept} records replayed");
+        let mut nodes = BTreeMap::new();
+        let mut stack = vec![t.handle(w.root).unwrap()];
+        while let Some(h) = stack.pop() {
+            nodes.insert(show(t.node(h).unwrap().id()), h);
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+        }
+        let (Some(&part), Some(&crew)) = (nodes.get(ids[0]), nodes.get(ids[1])) else {
+            say!("  the part or the crew isn't in this tree: {ids:?}");
+            continue;
+        };
+        for (what, h) in [("the part", part), ("the crew", crew)] {
+            let n = t.node(h).unwrap();
+            let on = xform_to(t, h, gh);
+            say!(
+                "  {what} {}: parent {:?}, slot {:?}, its own place {:?}; on the open ground {:?}",
+                show(n.id()),
+                n.parent().map(show),
+                n.slot(),
+                n.place(),
+                on.as_ref().map(|x| (x.pos, x.rot.parts()))
+            );
+        }
+        let members: Vec<String> = (t.links_at(t.node(crew).unwrap().id()).iter())
+            .map(|e| {
+                format!(
+                    "{} {:?}",
+                    t.ty(e).as_str(),
+                    t.link(e.link).map(|l| l.1.map(show))
+                )
+            })
+            .collect();
+        say!("  links at the crew: {members:?}");
+        // The boxes of the thing on the open ground that the part is, or is held by.
+        let mut top = part;
+        while let Some(p) = t.node(top).unwrap().parent().and_then(|p| t.handle(p)) {
+            if p == gh {
+                break;
+            }
+            top = p;
+        }
+        let solids = match sim::ground::scene::solids_under(t, top, gh) {
+            Ok(s) => s,
+            Err(e) => {
+                say!(
+                    "  the boxes under {} can't be read from this tree: {e:?}",
+                    show(t.node(top).unwrap().id())
+                );
+                Vec::new()
+            }
+        };
+        for (n, s) in solids.iter().enumerate() {
+            say!(
+                "  box {n} under {}: {:?} from {} to {} mm",
+                show(t.node(top).unwrap().id()),
+                s.ring.map(|[x, z]| [x / 1000, z / 1000]),
+                s.y0 / 1000,
+                s.y1 / 1000
+            );
+        }
+        for (what, id) in [("the front", ids[2]), ("the back", ids[3])] {
+            let Some(&h) = nodes.get(id) else {
+                say!("  {what} {id} isn't in this tree");
+                continue;
+            };
+            let row = last_rows(&w, &[t.node(h).unwrap().id()])[0];
+            let tree = xform_to(t, h, gh).map(|x| x.pos).ok();
+            for (how, p) in [("by its last row", Some(row)), ("in the tree", tree)] {
+                let Some(p) = p else {
+                    say!("  {what} {how}: no place on the ground");
+                    continue;
+                };
+                let off: Vec<Option<i64>> = (solids.iter())
+                    .map(|s| (0..=3000).find(|mm| within(&s.ring, [p.x, p.z], mm * 1000)))
+                    .collect();
+                say!(
+                    "  {what} {id} {how}: {p:?}; from each box, on the plan, in mm (its radius is {}; none: over 3 m): {off:?}",
+                    sim::ground::HUMAN_RADIUS
+                );
+            }
+        }
+    }
+}
