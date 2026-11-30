@@ -1,12 +1,12 @@
 // Carrying together and building with parts (0.135 C, A): what each `carry` and `part` command sends, read from the
 // copy's poses and the kind entries, and what the asked Soul's `wait` shows.
 import { strict as assert } from 'node:assert';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { offerNote } from '../converse/converse.mjs';
 import { requestOf } from '../cli/souls.mjs';
-import { CREW_WALK, MOUTH_CLEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
+import { CREW_WALK, MOUTH_CLEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, levelOf, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
 import { newCrew, nextOf } from '../cli/souls.mjs';
 import { slotsCard } from '../together/members.mjs';
 // #5501: the strangers' own rule for the command a seat runs next (a refusal's `next` included)
@@ -539,6 +539,39 @@ test('racks T2: the deck kinds are loads: a 4x6 sheet and a 6 ft 2x4 carried by 
 test('E210: a load is carried with its grips at 1.05 m: the generator at 1.54 m, the stair flight by its middle (sim Load::of)', () => {
   const cases = { rack_beam: 1_050_000, plywood_sheet: 1_050_500, two_by_four: 1_050_500, rack_upright: 1_050_000, rack_upright_12ft: 1_050_000, rack_upright_6m: 1_050_000, generator: 1_540_000, pallet_crates: 1_525_000, timber_bundle: 1_050_000, stair_flight: 1_050_000 };
   for (const [f, node] of Object.entries(cases)) assert.equal(loadOf(entry('construction', `${f}.json`)).carried, node, f);
+});
+
+// #5521: the engine writes what it works out for every load to one file (sim's `every_load_is_as_the_client_works_it_out`
+// fails when it is out of date); the client works out the same.
+const FIXTURES = join(import.meta.dirname, '../../../crates/sim/src/activity/carry/fixtures');
+const engineLoads = JSON.parse(readFileSync(join(FIXTURES, 'loads.json'), 'utf8'));
+const library = Object.fromEntries(readdirSync(ROOT, { recursive: true }).filter((f) => f.endsWith('.json')).map((f) => [basename(f, '.json'), join(ROOT, f)]));
+
+test('#5521: every load is as the engine has it: its sizes, middle, height and every carrier\'s place', () => {
+  assert.equal(engineLoads.length, 20);
+  assert.equal(engineLoads.filter((l) => l.level).length, 4);
+  for (const want of engineLoads) {
+    const e = want.entry ?? JSON.parse(readFileSync(want.name === 'stair_flight_r1' ? join(FIXTURES, `${want.name}.json`) : library[want.name], 'utf8'));
+    const got = want.level ? levelOf(e) : loadOf(e);
+    assert.ok(got, want.name);
+    const sides = got.inner.map((_, k) => gripSpot({ pos: [0, 0, 0], rot: [ONE, 0, 0, 0] }, { ...got, middle: [0, 0, 0], long: [got.halfLength, 0, 0] }, `side${k + 1}`));
+    const has = { half_length: got.halfLength, half_width: got.halfWidth, inner: got.inner, middle: got.middle, long: got.long, reach: got.reach, places: got.places, sides, carried: got.carried };
+    for (const [k, v] of Object.entries(has)) {
+      const [a, b] = [[v].flat(2), [want[k]].flat(2)];
+      assert.equal(a.length, b.length, `${want.name} ${k}`);
+      // whole µm for a load held as it was; within 2 µm of the engine's rounding for one held level
+      a.forEach((c, n) => assert.ok(Math.abs(c - b[n]) <= (want.level ? 2 : 0), `${want.name} ${k}: ${JSON.stringify(v)}, the engine ${JSON.stringify(want[k])}`));
+    }
+  }
+});
+
+test('#5521: no load there was is held level, and no command reads the size an entry states as held', () => {
+  for (const l of engineLoads.filter((x) => !x.level && x.name !== 'stair_flight_r1')) assert.equal(levelOf(JSON.parse(readFileSync(library[l.name], 'utf8'))), null, l.name);
+  for (const { name, entry: e } of engineLoads.filter((x) => x.level)) {
+    const { held_mm: _, ...geometry } = e.geometry;
+    assert.deepEqual(loadOf(e), loadOf({ ...e, geometry }), name);
+    assert.equal(levelOf({ ...e, geometry }), null, name);
+  }
 });
 
 // #5501: a crew's carry starts clear. Any load, any thing: a board carried by two along its length, a post beside the
