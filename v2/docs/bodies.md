@@ -100,7 +100,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at
    all, or with no such point within 15 m, is refused `spot-none-free`. A target with no standing place on its 10 rings
    (the middle of a pond wider than they reach) has the rings go on out to 15 m, to the first with one: the walk ends on
-   its nearest bank, and only a target with none within 15 m is refused `spot-none-near` (0.133). A done walk's
+   its nearest bank, and only a target with none within 15 m is refused `spot-none-near` (0.133). Both refusals say
+   in their words (field 8) what keeps the walker from a place (no ground under it, no place there it can reach on
+   foot, no place there free to it; not yet which body or way keeps it off) and what to do next; so do a birth's
+   refusals, `birth-off-surface` and `birth-no-free-place` (#5582).
+   The open ground reaches as far as its terrain's tiles, whether or not anything stands there (#5582). A done walk's
    `souls:move-ended` carries field 7: how far from its target the body ended, mm (0 on or inside its area; to a body,
    from that body), which the client gives as `away_m` on the walk's receipt. A walk that ends any other way
    (refused, stopped, replaced, timed out) carries none. **A goal in a doorway or on a stair (#5254).** A point within

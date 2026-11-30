@@ -252,6 +252,9 @@ pub struct Bodies {
     /// its ground), how far, mm, and the passage it cleared (the thing it belongs to and its kind; none off the
     /// ground), until its answer is written.
     pub goal_moved: BTreeMap<Id, (u64, Option<(Id, sim::links::Kind)>)>,
+    /// Each walk refused every place it could be granted (`spot-none-near`, `spot-none-free`): why, and what to do next,
+    /// until its answer is written (#5582).
+    pub no_spot: BTreeMap<Id, Refusal>,
     /// Each walk done as near as the crowd allows (A2-4): the other body nearest its point there, until its answer is
     /// written (its end's field 11).
     pub held_off_by: BTreeMap<Id, Id>,
@@ -555,6 +558,7 @@ impl Bodies {
             short: BTreeSet::new(),
             stopped_short: BTreeMap::new(),
             goal_moved: BTreeMap::new(),
+            no_spot: BTreeMap::new(),
             held_off_by: BTreeMap::new(),
             walked_again: BTreeMap::new(),
             took: BTreeMap::new(),
@@ -1562,11 +1566,16 @@ impl Bodies {
         let (pitch, far) = (sim::spots::PITCH, sim::spots::PITCH * sim::spots::RINGS);
         let nearest = match view.standable_near(&b, p, pitch, far) {
             Some(s) => format!(
-                "the nearest point to stand on: x={} z={} mm",
+                "the nearest point to stand on: x={} z={} mm; next: act walk:{},{}",
                 s.x / 1000,
-                s.z / 1000
+                s.z / 1000,
+                (s.x / 1000) as f64 / 1000.0,
+                (s.z / 1000) as f64 / 1000.0
             ),
-            None => format!("no point to stand on within {} m of it", far / 1_000_000),
+            None => format!(
+                "no point to stand on within {} m of it; next: look, then walk to something it lists",
+                far / 1_000_000
+            ),
         };
         Err(Refusal {
             name: "walk.no-ground-there",
@@ -1770,6 +1779,32 @@ impl Bodies {
             .filter(|(d, _)| *d <= i128::from(HELD_OFF_NEAR))
             .min()
             .map(|(_, b)| b)
+    }
+
+    /// What walk `id` of `body`, refused a place to stand by `name`, answers (#5582): what keeps it from one, and what
+    /// to do next. `None` for a refusal by any other name.
+    fn no_spot_said(&mut self, id: Id, body: Id, name: &str) -> Option<Refusal> {
+        let (name, detail) = match name {
+            "spot-none-near" => (
+                "spot-none-near",
+                "there is no ground to stand on within 15 m of it; next: look, then walk to something else it lists",
+            ),
+            "spot-none-free" => {
+                let (t, point) = *self.walked_to.get(&id)?;
+                let to = self.goal(body, t, point).ok()?;
+                let from = self.pose(body)?;
+                let view = self.town.view_for(body).ok()?;
+                (
+                    "spot-none-free",
+                    view.why_none_free(from, (to.node, to.point())),
+                )
+            }
+            _ => return None,
+        };
+        Some(Refusal {
+            name,
+            detail: detail.to_owned(),
+        })
     }
 
     /// How far `body` stands from point `p` (µm, the frame of node `node`) on the level, mm; `None` when it stands in
@@ -2289,6 +2324,11 @@ impl Bodies {
                     None if self.runner.running(body) => continue,
                     None => Err("claim-taken".to_owned()),
                 };
+                if let Err(name) = &how
+                    && let Some(said) = self.no_spot_said(id, body, name)
+                {
+                    self.no_spot.insert(id, said);
+                }
                 // #5254: a walk to a point that ended short of it is sent again while bodies may be moving off its way,
                 // [`WALK_AGAIN`] times (some three seconds); then it answers how far short it stopped, and why.
                 // #5254: one that came to the place it was granted off the point it was sent to is done there and says

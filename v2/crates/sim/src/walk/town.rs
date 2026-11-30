@@ -3537,6 +3537,33 @@ impl<'a> View<'a> {
         None
     }
 
+    /// Why a walk from `from` was refused every place by `to` (`spot-none-free`; each a node and a point in its frame),
+    /// and what to do next (#5582): no ground under the walker, no way on foot to any place on the spot tables' rings
+    /// round `to`, else no place there is free to it, and which of the two keeps it off (a holder, a way shut) is not
+    /// known here. Map lookups only, no route search.
+    pub fn why_none_free(&self, from: (Id, Vec3), (node, to): (Id, Vec3)) -> &'static str {
+        if self.map.spot_near(from.0, from.1, AT_EDGE).is_none() {
+            return "no ground to walk on is under this body; next: act life:leave, then act life:join, to start again \
+                    where Souls arrive";
+        }
+        let reached = |k: i64| {
+            let n = (6_283 * k / 1_000).max(1);
+            (0..n).any(|j| {
+                Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, k * crate::spots::PITCH)))
+                    .and_then(|off| to.plus(off))
+                    .is_ok_and(|q| self.stand_reached(node, q, from).is_some())
+            })
+        };
+        if (0..=crate::spots::RINGS).any(reached) {
+            "no place there is free to this body: each is held, or no way to it was found; next: look, then walk to \
+             something else it lists"
+        } else {
+            "no place to stand within 7 m of it can be reached on foot from where this body stands; next: look, then \
+             walk to something else it lists"
+        }
+    }
+
     /// [`View::stand_near`] for a move at thing `door`: when it is a doorway's door, a place in that doorway counts
     /// (#3688), so a knock from a room whose floor stops short of the door reaches its panel.
     pub fn stand_near_door(
