@@ -2013,6 +2013,7 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
             let mut pos: BTreeMap<Id, Vec3> = BTreeMap::new();
             let mut third = None;
             let mut front_at_end = None;
+            let mut began = Vec::new();
             for (m, p) in parts.iter().enumerate().take(last + 1) {
                 pos.extend(rows_of(p));
                 if m + 1 < first {
@@ -2023,6 +2024,9 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
                 third = Some(all[2]);
                 if m == over {
                     front_at_end = Some(all[0]);
+                }
+                if m == first {
+                    began = c.bodies.iter().map(|b| pos[b]).collect();
                 }
                 say!(
                     "ROW {id}: tick {:?} ({} ticks of 50 ms from the set-in's first), part {m}: front {:?} back {:?} \
@@ -2043,6 +2047,17 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
                     }
                 );
             }
+            // Every pair of the four: which came under two radii, having been farther as the set-in began.
+            for a in 0..c.bodies.len() {
+                for b in a + 1..c.bodies.len() {
+                    let (then, now) = (plan(began[a], began[b]), rest_of(a, b));
+                    say!(
+                        "PAIR {id}: Souls {a} and {b}: {then} µm as the set-in began (rows as they move), {now} µm at \
+                         rest; came under two radii ({WIDTH}): {}",
+                        then >= WIDTH && now < WIDTH
+                    );
+                }
+            }
             let ended = front_at_end.map(|p| by(p, &goes));
             let same = ended.is_some_and(|e| agree(e, MATCH_END));
             say!(
@@ -2061,6 +2076,21 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
     say!("MATCHED {product} {kind:?} {into:?}: faults {faults:?}; not counted: {missing:?}");
     assert!(faults.is_empty(), "{faults:?}");
     assert!(missing.is_empty(), "NO RESULT for: {missing:?}");
+}
+
+/// The known case alone, with no start that counts: run on both products before any that does.
+#[test]
+fn step_known_walk() {
+    matched_known("p12kw", Kind::Walk);
+}
+
+#[test]
+fn step_known_step() {
+    if on_main() {
+        say!("main has no step: not run");
+        return;
+    }
+    matched_known("p12ks", Kind::Step);
 }
 
 #[test]
