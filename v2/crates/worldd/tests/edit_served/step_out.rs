@@ -1183,6 +1183,14 @@ fn step_out_home_to_its_stand_from_its_old_cuts_edge() {
     stepped_clear(&c, &goes, &feet, &places, &held);
 }
 
+/// A node's parent, slot, and place in it, as the log has them now.
+fn held_as(c: &StandCrew, id: Id) -> (Option<Id>, Option<u64>, Option<(Vec3, [i64; 4])>) {
+    let (copy, _) = served_copy(&c.w);
+    let n = copy.tree().node(copy.tree().handle(id).unwrap()).unwrap();
+    let place = n.place().map(|p| (p.position, p.orientation.parts()));
+    (n.parent(), n.slot(), place)
+}
+
 /// A crew of two on ground `on` (in the facts' names) takes a frame placed at its point `mid`, each exactly 935 mm from
 /// its middle, and puts it back down at the same point: both its places and both carriers are in the cut. Nothing is
 /// walked with the frame in hand. The crew, the put, where each stands and its places, and the put's answer.
@@ -1256,14 +1264,21 @@ fn taken_and_put_back(
         (2, Value::Text(Name::new("mars:front").unwrap())),
         (3, Value::Array(vec![bb.to_value()])),
     ]);
-    let got = c.hands[0].act("activity:offer", node, offer);
+    // On the open ground, wherever the two stand: an imported floor takes no crew of its own (`child-not-admitted`).
+    let g = c.w.ground;
+    let got = c.hands[0].act("activity:offer", g, offer);
     assert_eq!(got.kind, 1, "SETUP: offered: {got:?}");
     c.crew = created_by(&c.w, &got.entries, "mars:carry_activity@");
     let crew = c.crew;
     let got = c.hands[1].act("activity:accept", crew, BTreeMap::new());
     assert_eq!(got.kind, 1, "SETUP: accepted: {got:?}");
+    say!("{on}: before the take, the frame is {:?}", held_as(&c, fa));
     let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, fa.to_value())]));
+    say!("{on}: the take: {got:?}");
     assert_eq!(got.kind, 1, "SETUP: taken: {got:?}");
+    say!("{on}: at the take's answer, the frame is {:?}, the crew {:?}", held_as(&c, fa), held_as(&c, crew));
+    std::thread::sleep(Duration::from_secs(3));
+    say!("{on}: 3 s later, the frame is {:?}, the crew {:?}", held_as(&c, fa), held_as(&c, crew));
     let (copy, _) = served_copy(&c.w);
     for body in [fb, bb] {
         let n = copy.tree().handle(body).unwrap();
