@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
@@ -16,7 +16,8 @@ use replica::encode::{Name, Value, decode, encode};
 use replica::host::Progress;
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Intent, Target};
-use replica::pose::{Frame, Quat, Vec3};
+use replica::pose::{Frame, HandOff, Pose, Quat, Vec3};
+use replica::sync::{self, Copy, wire};
 use sim::links::Doors;
 use sim::spots::Target as Spot;
 use sim::walk::town::Town;
@@ -98,7 +99,8 @@ impl Drop for Served {
     }
 }
 
-/// Each body's last place in the world's log, by its id, µm.
+/// Each body's last place in the world's log, by its id, µm, of every body row: a record with no effects counts too
+/// (#5620). What it says counts only when [`rest`] agrees.
 fn places(dir: &Path) -> BTreeMap<Id, Vec3> {
     let bytes = std::fs::read(dir.join("log")).unwrap();
     let mut out = BTreeMap::new();
@@ -118,6 +120,87 @@ fn places(dir: &Path) -> BTreeMap<Id, Vec3> {
     out
 }
 
+/// `body` as the running world holds it now, by a whole sync over its socket and never from the log: where it is, and
+/// whether it moves.
+fn live(world: &Path, body: Id) -> Option<(Vec3, bool)> {
+    let mut s = UnixStream::connect(world.join("gateway.sock")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut ask = |m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        loop {
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).expect("a sync answer");
+            let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut frame).unwrap();
+            if let Value::Map(m) = decode(&frame).unwrap().value
+                && m.contains_key(&wire::ASK)
+            {
+                return m;
+            }
+        }
+    };
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut copy = Copy::default();
+    let mut d = copy.compare(&ids, hashes);
+    loop {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            copy.finish(d).expect("the sync finishes");
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(2)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("the records match their hashes");
+    }
+    copy.reach().expect("reached").into_iter().find_map(|h| {
+        let Ok(Value::Map(m)) = decode(copy.record(&h)?).map(|d| d.value) else {
+            return None;
+        };
+        if replica::effects::read_id(m.get(&1)?).ok()? != body {
+            return None;
+        }
+        // Its last motion sample, which is where it is now; a body that has not moved has its own place alone.
+        if let Some(h) = m.get(&8).and_then(|v| HandOff::from_value(v).ok()) {
+            return Some((h.pose.position, h.linear != Vec3::ZERO));
+        }
+        let pose = Pose::from_value(m.get(&7)?).ok()?;
+        Some((pose.position, false))
+    })
+}
+
+/// Where `body` stands, at rest: the running world ([`live`]) and the body's last row in its log ([`places`]) say the
+/// same, to the micrometre, it does not move, and two reads 0.6 s apart are the same. Never a moving body's row.
+fn rest(world: &Path, body: Id) -> Vec3 {
+    let from = Instant::now();
+    let mut last = None;
+    loop {
+        let (seen, row) = (live(world, body), places(world).get(&body).copied());
+        let good = row.filter(|&r| seen == Some((r, false)));
+        if let Some(at) = good
+            && last == good
+        {
+            return at;
+        }
+        assert!(
+            from.elapsed() < Duration::from_secs(30),
+            "not at rest, or the two differ, after 30 s: live {seen:?}, last row {row:?}"
+        );
+        last = good;
+        std::thread::sleep(Duration::from_millis(600));
+    }
+}
+
 /// The empty template (E105), as it is committed.
 fn empty() -> import_eden::Import {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
@@ -126,10 +209,10 @@ fn empty() -> import_eden::Import {
     import_eden::load(&text).expect("the empty template loads")
 }
 
-#[test]
-fn a_soul_born_on_the_grounds_edge_line_walks_away() {
+/// The empty template served, with Souls arriving at [`ENTRY`]: the world's folder, its ground and its lineage.
+fn serve(name: &str) -> (Served, PathBuf, Id, Scope) {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
-    let dir = std::env::temp_dir().join(format!("edge-birth-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("edge-birth-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = format!("{root}/worlds/templates/empty/facts.json");
@@ -156,22 +239,58 @@ fn a_soul_born_on_the_grounds_edge_line_walks_away() {
         .spawn()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
-    let _served = Served(child, dir);
+    let served = Served(child, dir);
     let mut line = String::new();
     while out.read_line(&mut line).unwrap() > 0 && !line.contains("listening ") {
         line.clear();
     }
     // The world's stdout stays read: with the pipe closed, its next line would panic the thread that wrote it.
     std::thread::spawn(move || for _ in out.lines().map_while(Result::ok) {});
+    (served, world, ground, lineage)
+}
 
+/// Soul `n` of `world`, born.
+fn join(world: &Path, lineage: Scope, n: u64) -> Client {
+    let s = UnixStream::connect(world.join("gateway.sock")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+    let mut soul = Client(s, Id::new(Scope([0xc1; 16]), n).unwrap(), 0, lineage);
+    soul.act(JOIN, None, BTreeMap::new()).expect("born");
+    soul
+}
+
+/// A walk to (`x`, `z`) µm, both 0 or more.
+fn walk_to(soul: &mut Client, ground: Id, x: u64, z: u64) -> Result<(), String> {
+    let to = Value::Array(vec![Value::Uint(x), Value::Uint(0), Value::Uint(z)]);
+    soul.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]))
+}
+
+/// The reader itself, on a case known without it, in a world of its own: the first Soul is born exactly where Souls
+/// arrive, and after a walk of 8.5 m it is read where it walked to.
+#[test]
+fn the_reader_gives_a_known_birth_and_the_end_of_a_known_walk() {
+    let (_served, world, ground, lineage) = serve("known");
+    let mut soul = join(&world, lineage, 1);
+    let bodies: Vec<Id> = places(&world).into_keys().collect();
+    let [body] = bodies[..] else {
+        panic!("one body: {bodies:?}")
+    };
+    let born = rest(&world, body);
+    println!("known case: born at {born:?}, Souls arrive at {ENTRY} m");
+    assert_eq!((born.x, born.z), (120_000_000, 0), "where Souls arrive");
+    assert_eq!(walk_to(&mut soul, ground, 114_000_000, 6_000_000), Ok(()));
+    let end = rest(&world, body);
+    println!("known case: walked to (114, 6) m, read at {end:?}");
+    let (dx, dz) = (end.x - 114_000_000, end.z - 6_000_000);
+    assert!((dx * dx + dz * dz).isqrt() <= 400_000, "at {end:?}");
+}
+
+#[test]
+fn a_soul_born_on_the_grounds_edge_line_walks_away() {
+    let (_served, world, ground, lineage) = serve("line");
     let mut souls = Vec::new();
     let mut on_line = None;
     for n in 1..=MOST {
-        let s = UnixStream::connect(world.join("gateway.sock")).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
-        let mut soul = Client(s, Id::new(Scope([0xc1; 16]), n).unwrap(), 0, lineage);
-        soul.act(JOIN, None, BTreeMap::new()).expect("born");
-        souls.push(soul);
+        souls.push(join(&world, lineage, n));
         if let Some((body, at)) = places(&world).into_iter().find(|(_, p)| p.x >= EDGE - 500) {
             println!("birth {n}: {body:?} at {at:?}, the edge at {EDGE}");
             on_line = Some((souls.len() - 1, body, at));
@@ -184,14 +303,11 @@ fn a_soul_born_on_the_grounds_edge_line_walks_away() {
             places(&world).len()
         )
     });
+    // The log found it; the running world, at rest, says whether it counts.
+    assert_eq!(rest(&world, body), at, "read again, at rest");
     assert_eq!(at.x, EDGE, "exactly on the line");
-    let to = Value::Array(vec![
-        Value::Uint(127_000_000),
-        Value::Uint(0),
-        Value::Uint(12_000_000),
-    ]);
-    let walked = souls[k].act("eden:walk", Some(ground), BTreeMap::from([(1, to)]));
-    let end = places(&world)[&body];
+    let walked = walk_to(&mut souls[k], ground, 127_000_000, 12_000_000);
+    let end = rest(&world, body);
     println!("its walk: {walked:?}, ended at {end:?}");
     assert_eq!(walked, Ok(()));
     let (dx, dz) = (end.x - 127_000_000, end.z - 12_000_000);
