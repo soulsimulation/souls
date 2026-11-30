@@ -2535,11 +2535,33 @@ ordinary_tests! {
 /// latest time to sleep (3,000 s) are the world's own.
 const WANDER: &str = "25,1800,120,240,3000";
 
+/// What [`wandering`] watches: the crew's node and the part's parent, the crew's members, and how far apart the
+/// carriers are by their last rows (mm).
+fn crew_now_is(c: &Crew) -> (Option<Vec3>, Option<Id>, usize, i64) {
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let node = t.handle(c.crew).and_then(|h| t.node(h));
+    let at = node.and_then(|n| n.place()).map(|p| p.position);
+    let members = (t.links_at(c.crew).iter())
+        .filter(|e| t.ty(e).as_str() == "souls:member")
+        .count();
+    let rows = last_rows(&c.w, &c.bodies);
+    let parent = where_is(&c.w, c.part).0;
+    (at, parent, members, apart_mm(rows[0], rows[1]))
+}
+
 /// A crew holds a frame on open ground and waits. When `led`, it waits after a finished carry led by its front; if not,
 /// no walk has been led since its take. The front's agent says a line every 8 s (set beforehand); **the back's agent is
-/// silent.** Watched until the back has been given two wander walks by the world, or for 10 minutes. The front must
-/// never have gone idle by the log. Then the front: the client's `carry to` 3 m on, its refusal's named next once if
-/// it has one, its set-down, and its walk of 5 m.
+/// silent.** Watched until the world has given the back two wander walks, or for 10 minutes.
+///
+/// **No result** when a gap between the front's acts is over 15 s, when the log says the front ever went idle, or when
+/// it has an act of the back's Soul (the world writes a follower's orders under its Soul too: those are told apart by
+/// name) or its body woken. Then the front: the client's `carry to` 3 m on, its refusal's named next once if it has
+/// one, its set-down, and its walk of 5 m.
+///
+/// **When the part leaves the crew, a carrier leaves it, its node moves 50 mm, or the carriers' distance changes by
+/// 0.5 m,** the watch ends 20 s later, and the `carry to` and its next are left out: the front's set-down (asked even
+/// when its crew holds nothing, for its answer) and its walk come first, so that it is known whether it can get free.
 fn wandering(tag: &str, led: bool) {
     use skills::wind_down::{KNOBS, WindDown};
     say!("CLOCKS, the world's own: {KNOBS:?}");
@@ -2556,23 +2578,59 @@ fn wandering(tag: &str, led: bool) {
     }
     let mark = all_parts(&c.w).len();
     c.state("the wait begins");
+    // Every order of the back's so far, by the log: whether one is open as the wait begins.
+    let back = c.bodies[1];
+    let mut open: BTreeMap<String, String> = BTreeMap::new();
+    for p in all_parts(&c.w) {
+        for e in p.effects.iter().filter(|e| e.envelope.node == back) {
+            for ev in e.events.iter().flatten() {
+                let id = ev.fields.get(&1).map(said).unwrap_or_default();
+                match ev.name.as_str() {
+                    "souls:order" => {
+                        let f = |k| ev.fields.get(&k).map(said);
+                        open.insert(id, format!("{:?} of {:?}, until {:?} µs", f(2), f(3), f(5)));
+                    }
+                    "souls:order-ended" => {
+                        open.remove(&id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    say!("THE BACK'S ORDERS with no end in the log as the wait begins: {open:?}");
+    let began = crew_now_is(&c);
+    say!("the crew as the wait begins (node, the part's parent, members, mm apart): {began:?}");
+    let back_soul = Actor::Soul(c.hands[1].soul);
     let t0 = Instant::now();
-    let (mut said_at, mut gap) = (Instant::now(), Duration::ZERO);
-    let (mut seen, mut two) = (String::new(), None);
+    let (mut acted, mut gap) = (None::<Instant>, Duration::ZERO);
+    let (mut seen, mut two, mut broke) = (String::new(), None, None::<Instant>);
+    let mut legs;
     loop {
         let words = Value::Map([(worldd::words::WORDS, Value::Bytes(b"here".to_vec()))].into());
-        gap = gap.max(said_at.elapsed());
-        said_at = Instant::now();
+        if let Some(t) = acted {
+            gap = gap.max(t.elapsed());
+        }
+        acted = Some(Instant::now());
         c.hands[0].send_to("eden:say", None, BTreeMap::from([(1, words)]));
         let got = socket_end(&mut c.hands[0].s);
-        if got.kind != 1 {
-            say!("WATCH: the front's line was refused: {got:?}");
-        }
-        let (mut legs, mut idle, mut words) = (0, Vec::new(), Vec::new());
+        assert_eq!(
+            got.kind, 1,
+            "NO RESULT: the front's act was refused: {got:?}"
+        );
+        legs = 0;
+        let (mut idle, mut words, mut not_silent) = (Vec::new(), Vec::new(), Vec::new());
         for p in all_parts(&c.w).iter().skip(mark) {
             for e in &p.effects {
+                if e.envelope.actor == back_soul && e.events.iter().flatten().next().is_none() {
+                    not_silent.push(format!("entry {} with no event", e.envelope.sequence));
+                }
                 for ev in e.events.iter().flatten() {
                     let name = ev.name.as_str();
+                    let order = name.starts_with("souls:order");
+                    if e.envelope.actor == back_soul && !order {
+                        not_silent.push(name.to_owned());
+                    }
                     let word = ["souls:idle", "souls:zombie", "souls:asleep", "souls:awake"];
                     if !word.contains(&name) {
                         continue;
@@ -2580,9 +2638,12 @@ fn wandering(tag: &str, led: bool) {
                     if e.envelope.node == c.bodies[0] && name != "souls:awake" {
                         idle.push(name.to_owned());
                     }
-                    if e.envelope.node == c.bodies[1] {
-                        words.push(name.to_owned());
+                    if e.envelope.node == back {
+                        words.push(format!("{name} {:?}", ev.fields.get(&1).map(said)));
                         legs += usize::from(ev.fields.get(&1) == Some(&Value::Uint(2)));
+                        if name == "souls:awake" {
+                            not_silent.push(name.to_owned());
+                        }
                     }
                 }
             }
@@ -2591,42 +2652,71 @@ fn wandering(tag: &str, led: bool) {
             idle.is_empty(),
             "NO RESULT: by the log, the front went {idle:?}"
         );
-        let at = last_rows(&c.w, &c.bodies);
-        let (parent, slot, place) = where_is(&c.w, c.part);
-        let now = format!(
-            "the part is in {:?}, slot {slot:?}, at {place:?}; front {:?}, back {:?}, {} mm apart; the back's words {words:?}, {legs} wander walks",
-            parent.map(show),
-            at[0],
-            at[1],
-            apart_mm(at[0], at[1])
+        assert!(
+            not_silent.is_empty(),
+            "NO RESULT: by the log, the back isn't silent: {not_silent:?}"
         );
-        if now != seen {
-            say!("WATCH at {} s: {now}", t0.elapsed().as_secs());
-            seen = now;
+        let now = crew_now_is(&c);
+        let rows = last_rows(&c.w, &c.bodies);
+        let line = format!(
+            "crew node {:?}, the part is in {:?}, {} members, {} mm apart; front {:?}, back {:?}; the back's words (with their phases) {words:?}, {legs} wander walks",
+            now.0,
+            now.1.map(show),
+            now.2,
+            now.3,
+            rows[0],
+            rows[1]
+        );
+        if line != seen {
+            say!("WATCH at {} s: {line}", t0.elapsed().as_secs());
+            seen = line;
+        }
+        let moved = match (began.0, now.0) {
+            (Some(a), Some(b)) => apart_mm(a, b) > 50,
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        let why = [
+            (now.1 != began.1, "the part left the crew"),
+            (now.2 != began.2, "a carrier left the crew"),
+            (moved, "the crew's node moved"),
+            ((now.3 - began.3).abs() > 500, "the carriers came apart"),
+        ];
+        if broke.is_none() && why.iter().any(|w| w.0) {
+            broke = Some(Instant::now());
+            let said: Vec<&str> = why.iter().filter(|w| w.0).map(|w| w.1).collect();
+            say!(
+                "BROKE at {} s: {said:?}; before {began:?}, now {now:?}",
+                t0.elapsed().as_secs()
+            );
         }
         if legs >= 2 && two.is_none() {
             two = Some(Instant::now());
         }
-        // The second walk's record is written as it begins: 20 s more lets it end.
-        if two.is_some_and(|t| t.elapsed() > Duration::from_secs(20))
-            || t0.elapsed() > Duration::from_secs(600)
-        {
+        let after = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() > Duration::from_secs(20));
+        if after(two) || after(broke) || t0.elapsed() > Duration::from_secs(600) {
             break;
         }
         std::thread::sleep(Duration::from_secs(8));
     }
     say!(
-        "WATCH ended after {} s, two wander walks: {}; the longest time between the front's lines: {} ms; by the log, the front never went idle",
+        "WATCH ended after {} s: {legs} wander walks of the back by the log; it broke: {}; the longest gap between the front's acts: {} ms; by the log, the front never went idle and the back's Soul did nothing",
         t0.elapsed().as_secs(),
-        two.is_some(),
+        broke.is_some(),
         gap.as_millis()
     );
-    let held = |c: &Crew| where_is(&c.w, c.part).0 == Some(c.crew);
+    assert!(
+        gap <= Duration::from_secs(15),
+        "NO RESULT: a gap of {} ms between the front's acts",
+        gap.as_millis()
+    );
     c.state("after the watch");
     c.events(mark, "in the watch");
     c.ways(mark, "in the watch");
+    let held = |c: &Crew| where_is(&c.w, c.part).0 == Some(c.crew);
     let before = held(&c);
-    if before {
+    if broke.is_some() {
+        say!("it broke, so the front's carry to and its next are left out");
+    } else {
         let at = c.stop("before the front's carry to");
         let to = format!(
             "{:.3},{:.3}",
@@ -2651,27 +2741,24 @@ fn wandering(tag: &str, led: bool) {
                 step.detail
             );
         } else if got.kind != 1 {
-            say!("the front's refusal names no `next: carry to`: it isn't followed");
+            say!("the front's refusal names no `next: carry to`, so none is followed");
         }
-    } else {
-        say!("the crew no longer holds its part, so the front sends no carry");
     }
-    if held(&c) {
-        let crew = c.crew;
-        c.step(
-            0,
-            false,
-            ("carry:set-down", crew, BTreeMap::new()),
-            "the front's set-down",
-        );
-    } else {
-        say!("the crew doesn't hold its part, so there is nothing to set down");
-    }
+    let crew = c.crew;
+    let down = c.step(
+        0,
+        false,
+        ("carry:set-down", crew, BTreeMap::new()),
+        "the front's set-down",
+    );
     let walked = c.walk_away(false);
     c.state("after the front's walk away");
     say!(
-        "VERDICT wandering, after a finished carry: {led}: two wander walks: {}; the part held to the end of the watch: {before}; the front by itself: {}; the part is now in {:?}",
-        two.is_some(),
+        "VERDICT wandering, after a finished carry: {led}: {legs} wander walks; it broke: {}; the part held at the watch's end: {before}; the set-down: {} {} {}; the front by itself: {}; the part is now in {:?}",
+        broke.is_some(),
+        down.kind,
+        down.reason,
+        down.detail,
         if walked {
             "WALKED AWAY"
         } else {
