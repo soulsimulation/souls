@@ -185,6 +185,36 @@ fn post_at(w: &Seeded, id: Id, [x, z]: [i64; 2]) -> Vec3 {
     v3(p.x, 0, p.z)
 }
 
+/// Where every Soul's body is in the running world now, by its live sync (none for a Soul with no body yet): whether it
+/// moves, and how far it is from `p` (mm). The world seeds no other bodies.
+fn bodies_now(w: &Seeded, socket: &Path, p: Vec3) -> Vec<String> {
+    let ids: Vec<(usize, Option<Id>)> = {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        (w.souls.iter().enumerate())
+            .map(|(k, s)| {
+                let body = (t.links_at(*s).iter())
+                    .filter(|e| t.ty(e).as_str() == "souls:body-of")
+                    .find_map(|e| Some(t.link(e.link)?.1[0]));
+                (k + 1, body)
+            })
+            .collect()
+    };
+    let known: Vec<Id> = ids.iter().filter_map(|(_, b)| *b).collect();
+    let seen = live(socket, &known);
+    (ids.iter())
+        .map(|(n, b)| match b.and_then(|b| seen.get(&b)) {
+            Some((at, moves)) => format!(
+                "Soul {n} ({}, {}) mm, moving {moves}, {} mm off",
+                at.x / 1000,
+                at.z / 1000,
+                apart_mm(*at, p)
+            ),
+            None => format!("Soul {n}: no body by the live sync"),
+        })
+        .collect()
+}
+
 /// Soul 3, which reads the running world's ground by walking.
 struct Prober {
     sequence: u64,
@@ -194,6 +224,10 @@ impl Prober {
     /// Whether the world's ground holds a body at `p`, by Soul 3's walk there; none when its end says neither.
     fn read(&mut self, w: &Seeded, socket: &Path, p: Vec3) -> Option<bool> {
         let soul = w.souls[2];
+        println!(
+            "      BODIES by the live sync, before this walk: {:?}",
+            bodies_now(w, socket, p)
+        );
         let mut hand = Hand::new(socket, w, soul);
         hand.sequence = self.sequence;
         hand.walk_to(w.ground, p);
@@ -221,6 +255,10 @@ impl Prober {
                 "NO RESULT: the checked reader has it {off} mm off, the engine {mm} mm"
             );
         }
+        println!(
+            "      BODIES by the live sync, after it: {:?}",
+            bodies_now(w, socket, p)
+        );
         match (got.kind, got.reason.as_str(), off) {
             (2, "walk.no-ground-there" | "walk.stopped-short", _) => Some(false),
             (1, _, 300..) => Some(false),
