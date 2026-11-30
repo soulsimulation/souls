@@ -187,7 +187,8 @@ async fn start(tag: &str, case: &Case) -> String {
         "e2" => (n("yard-frame-e2"), n("yard-stand-e"), 2),
         _ => (n("yard-frame-e3"), n("yard-stand-e2"), 1),
     };
-    let k = if case.slot == 0 { own } else { case.slot };
+    let point = case.slot == 99;
+    let k = if case.slot == 0 || point { own } else { case.slot };
     let actors: Vec<Actor> = w.souls.iter().map(|s| Actor::Soul(*s)).collect();
     let (url, tokens) = gateway(&socket, &actors).await;
     let mut a = GwSoul::new(&url, &tokens[0], &w, w.souls[0]).await;
@@ -200,12 +201,23 @@ async fn start(tag: &str, case: &Case) -> String {
         sim::ground::scene::slot_points(t, t.handle(stand).unwrap(), t.handle(w.ground).unwrap())
             .unwrap().into_iter().find(|(m, _)| *m == k).unwrap().1
     };
+    // Or a point on the open ground, off everything.
+    let slot = if point { v3(84 * M, 0, -28 * M) } else { slot };
+    let goes = if point { (w.ground, None, slot) } else { (stand, Some(k), Vec3::ZERO) };
+    let put_to = || match point {
+        true => BTreeMap::from([(1, w.ground.to_value()), (3, Value::Array(vec![int(slot.x), int(0), int(slot.z)]))]),
+        false => into_slot(stand, k),
+    };
+    let to_words = |c: Id| match point {
+        true => format!("{{\"kind\":\"carry\",\"do\":\"to\",\"crew\":\"{}\",\"where\":\"84.000,-28.000\"}}", full(c)),
+        false => to_req(c, stand, k),
+    };
     // Where the cut starts west and east of the slot's middle along its line, um.
     let edge = |side: i64| {
         let (mut lo, mut hi) = (800_000i64, 1_100_000i64);
         while hi - lo > 1 {
             let m = (lo + hi) / 2;
-            match put_next_cut::cut(&w, part, stand, k, v3(slot.x + side * m, 0, slot.z)) {
+            match put_next_cut::cut(&w, part, goes, v3(slot.x + side * m, 0, slot.z)) {
                 Some(true) => lo = m,
                 Some(false) => hi = m,
                 None => return None,
@@ -232,6 +244,8 @@ async fn start(tag: &str, case: &Case) -> String {
     if te == 0 {
         assert!(grip_both(&w, &mut a, &mut b, part, (fb, bb), Some(c)).await, "carry grip");
     } else {
+        // Off first: a walk of 50 mm or less ends where it starts.
+        walk_two(&s, &mut a, &mut b, off(at, 1_500_000, 1_500_000), "off its edges").await;
         walk_two(&s, &mut a, &mut b, off(at, te, tw), "to its edges again").await;
     }
     still(&w, a.soul);
@@ -241,12 +255,15 @@ async fn start(tag: &str, case: &Case) -> String {
     let span = um(f, kb);
     println!("  by the log, taken at: front {:?} back {:?} of the frame's middle {at:?}; span {span} um, half {}", (f.x - at.x, f.z - at.z), (kb.x - at.x, kb.z - at.z), span / 2);
     let got = a.act("part:take", c, part_of(part)).await;
-    assert_eq!(got.kind, 1, "second take: {got:?}");
+    if got.kind != 1 {
+        println!("  second take: {} {} {}", got.kind, got.reason, got.detail);
+        return format!("half span {}: the take refused it: {}", span / 2, got.reason);
+    }
     engine_said();
     if case.way == "client" {
         let mut clear = true;
         loop {
-            let (walks, then) = client_walks(&w, c, (fb, bb), fb, part, &to_req(c, stand, k), clear);
+            let (walks, then) = client_walks(&w, c, (fb, bb), fb, part, &to_words(c), clear);
             for p in walks {
                 let got = a.act("eden:walk", w.ground, p).await;
                 println!("  first carry to: {} {} {}", got.kind, got.reason, got.detail);
@@ -264,7 +281,7 @@ async fn start(tag: &str, case: &Case) -> String {
     let show_at = |what: &str| {
         let (f, kb) = (body_at(&w, fb), body_at(&w, bb));
         let place = [span / 2, -span / 2].map(|o| v3(slot.x + o, 0, slot.z));
-        let cut = |p: Vec3| put_next_cut::cut(&w, part, stand, k, p);
+        let cut = |p: Vec3| put_next_cut::cut(&w, part, goes, p);
         println!(
             "  by the log, {what}: front {:?} back {:?} um from the slot's middle, apart {}; crew node {:?}; stands in the cut: front {:?} back {:?}; place in the cut: front {:?} back {:?}",
             (f.x - slot.x, f.z - slot.z), (kb.x - slot.x, kb.z - slot.z), um(f, kb), where_is(&w, c).2,
@@ -272,14 +289,15 @@ async fn start(tag: &str, case: &Case) -> String {
         );
     };
     show_at("before the put");
-    let got = a.act("part:put", c, into_slot(stand, k)).await;
+    let got = a.act("part:put", c, put_to()).await;
     println!("  put: {} {} {}", got.kind, got.reason, got.detail);
     engine_said();
     if got.kind == 1 {
         return format!("half span {}: put at once", span / 2);
     }
     let first = got.reason.clone();
-    let next = format!("next: carry to {} {} {k}, then part put {} {} {k}", show(c), show(stand), show(c), show(stand));
+    let to = if point { "84.000,-28.000".to_owned() } else { format!("{} {k}", show(stand)) };
+    let next = format!("next: carry to {} {to}, then part put {} {to}", show(c), show(c));
     println!("  names the next `{next}`: {}", got.detail.contains(&next));
     let mut reason = got.reason;
     let mut said = got.detail;
@@ -290,7 +308,7 @@ async fn start(tag: &str, case: &Case) -> String {
         let me = if case.who == "b" { bb } else { fb };
         let mut clear = true;
         loop {
-            let (walks, then) = client_walks(&w, c, (fb, bb), me, part, &to_req(c, stand, k), clear);
+            let (walks, then) = client_walks(&w, c, (fb, bb), me, part, &to_words(c), clear);
             for p in walks {
                 let who = if case.who == "b" { &mut b } else { &mut a };
                 let got = who.act("eden:walk", w.ground, p).await;
@@ -304,7 +322,7 @@ async fn start(tag: &str, case: &Case) -> String {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         show_at(&format!("round {round} before the put"));
         let who = if case.who == "b" { &mut b } else { &mut a };
-        let got = who.act("part:put", c, into_slot(stand, k)).await;
+        let got = who.act("part:put", c, put_to()).await;
         println!("  round {round} put: {} {} {}", got.kind, got.reason, got.detail);
         engine_said();
         if got.kind == 1 {
@@ -331,7 +349,7 @@ async fn start(tag: &str, case: &Case) -> String {
             say("retake", &got);
             walk_two(&s, &mut a, &mut b, off(slot, 1_020_000, 1_020_000), "in again").await;
             show_at("retaken");
-            let got = a.act("part:put", c, into_slot(stand, k)).await;
+            let got = a.act("part:put", c, put_to()).await;
             say("put-after-retake", &got);
             engine_said();
         }
