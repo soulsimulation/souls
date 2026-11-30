@@ -1228,10 +1228,87 @@ fn start_copy(w: &Seeded, name: &str, log_only: bool) -> (Seeded, Served, String
     (w2, s, line)
 }
 
+/// Every Soul of `w` connected again, each going on from its last sequence, by the socket beside the world's folder.
+fn connected(w: &Seeded, sequences: &[u64]) -> Vec<Hand> {
+    let socket = w.dir.parent().unwrap().join("s");
+    w.souls
+        .iter()
+        .zip(sequences)
+        .map(|(soul, n)| {
+            let mut h = Hand::new(&socket, w, *soul);
+            h.sequence = *n;
+            h
+        })
+        .collect()
+}
+
+/// Whether the running world keeps a body out of the post of `part`, which it set down at its first tick (read by real
+/// walks, never by a ground this test builds): both carriers walk 2 m off along z, the third Soul walks to a control
+/// point 2 m from the post, then straight to the post. Its reading at each end is checked with the world's word of it.
+/// `None`, and why, when the walks before the post did not go as meant.
+fn post_blocks(w: &Seeded, sequences: &[u64], part: Id, both: &[Id; 2]) -> Result<bool, String> {
+    let mut hands = connected(w, sequences);
+    let g = w.ground;
+    let mut k = Checks::default();
+    let mut walk =
+        |n: usize, body: Option<Id>, to: Vec3, what: &str| -> Result<(u64, Id, Vec3), String> {
+            hands[n].crew = None;
+            hands[n].walk_to(g, to);
+            let got = socket_end(&mut hands[n].s);
+            // A Soul has a body from its first intent on.
+            let body = body.unwrap_or_else(|| body_of(w, w.souls[n]));
+            let at = rest(w, &[body]).ok_or(format!("{what}: not at rest"))?[0];
+            say!(
+                "{what}: {} {} {}; {} µm from its target",
+                got.kind,
+                got.reason,
+                got.detail,
+                plan(at, to)
+            );
+            if got.kind == 1 {
+                k.walk_end(w, body, to, at, what);
+            }
+            Ok((got.kind, body, at))
+        };
+    let at = rest(w, both).ok_or("the carriers are not at rest")?;
+    for n in 0..2 {
+        let to = v3(at[n].x, 0, at[n].z - 2 * M);
+        if walk(n, Some(both[n]), to, &format!("carrier {n} goes 2 m off"))?.0 != 1 {
+            return Err(format!("carrier {n} did not go off"));
+        }
+    }
+    let mid = where_is(w, part).2;
+    let post = v3(mid.x + 572_000, 0, mid.z);
+    let control = v3(post.x, 0, post.z + 2 * M);
+    if walk(2, None, control, "the third Soul goes to its control point")?.0 != 1 {
+        return Err("the control point was not reached".into());
+    }
+    let (kind, _, there) = walk(2, None, post, "the third Soul goes to the post")?;
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let p = t.node(t.handle(part).unwrap()).unwrap().place().unwrap();
+    let to = Frame {
+        node: g,
+        slot: None,
+    };
+    let its_feet_in = stands_in_at(t, g, part, to, p.position, p.orientation, 1, there)?;
+    say!(
+        "the third Soul ended {} µm from the post's middle, its feet within 1 mm of the part's boxes: {its_feet_in}; readings wrong: {:?}",
+        plan(there, post),
+        k.wrong
+    );
+    if !k.wrong.is_empty() {
+        return Err(format!("its readings failed their check: {:?}", k.wrong));
+    }
+    Ok(kind != 1 && !its_feet_in)
+}
+
 /// The world is stopped while a short crew still holds its frame at an open point, and started from its log. If that
 /// start's ground left the held frame uncut, neither carrier is moved then; the world sets the frame down at its first
 /// tick (`souls:world-restarted`). Started from its log again, the ground is cut round the frame, so on main that second
-/// start moves both. Checkpoints are not used here: this asks what one start's ground holds, not how it was read.
+/// start moves both. A first start that moves nobody shows nothing by itself: its running ground may not block the frame
+/// it set down. That is read in a copy of its own ([`post_blocks`]), so its walkers are in no world whose carriers are
+/// checked. Only log starts are used here.
 #[test]
 fn set_down_clear_a_part_still_held_at_a_restart() {
     let (mut c, _) = yard("s5618h", Side::Open);
@@ -1252,6 +1329,7 @@ fn set_down_clear_a_part_still_held_at_a_restart() {
         g,
         ..
     } = c;
+    let sequences: Vec<u64> = hands.iter().map(|h| h.sequence).collect();
     drop(hands);
     drop(_s);
     let stopped = records(&w).len();
@@ -1283,12 +1361,26 @@ fn set_down_clear_a_part_still_held_at_a_restart() {
         );
     }
     drop(s1);
+    // The same stopped world, started in a copy of its own only for the post.
+    let (w3, s3, line) = start_copy(&w, "post", true);
+    say!("the start for the post's reading, the frame held: {line}");
+    let t0 = Instant::now();
+    while where_is(&w3, fa).0 != Some(g) && t0.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let blocks = post_blocks(&w3, &sequences, fa, &both);
+    say!(
+        "whether the running ground blocks the post of the part the first start set down: {blocks:?}"
+    );
+    drop(s3);
     let again = records(&w1).len();
     let (w2, _s2, line) = start_copy(&w1, "again", true);
     say!("the second start, the frame down: {line}");
     assert!(line.starts_with("restart: checkpoint None"), "{line}");
     let second = moved(&w2, again, "the second start");
-    say!("RESULT: carriers moved by the first start {first}, by the second {second}");
+    say!(
+        "RESULT: carriers moved by the first start {first}, by the second {second}; the post blocks in the running world after the first: {blocks:?}; when it does not, the first start's result is no proof"
+    );
     assert_eq!(
         first, 0,
         "the first start moved a carrier: its ground was cut round a held part, or for another reason"
