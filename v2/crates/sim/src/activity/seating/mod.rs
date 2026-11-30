@@ -148,7 +148,32 @@ fn on(node: Id, position: Vec3, orientation: Quat, support: Support) -> Pose {
     }
 }
 
+/// Comparison only: everything in a [`Seating`] that can change but its `rebuild`, which can not be copied.
+#[derive(Clone, Debug)]
+pub struct SavedSeating {
+    ground: Id,
+    audience: Audience,
+    parts: Vec<Vec<Effect>>,
+    tracks: BTreeMap<Id, Owner>,
+}
+
 impl Seating {
+    pub fn saved(&self) -> SavedSeating {
+        SavedSeating {
+            ground: self.ground,
+            audience: self.audience,
+            parts: self.parts.clone(),
+            tracks: self.tracks.clone(),
+        }
+    }
+
+    pub fn put_back(&mut self, s: SavedSeating) {
+        self.ground = s.ground;
+        self.audience = s.audience;
+        self.parts = s.parts;
+        self.tracks = s.tracks;
+    }
+
     pub fn new(
         header: Header,
         rules: Rules,
