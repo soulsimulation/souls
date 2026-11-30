@@ -6277,7 +6277,8 @@ fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
 /// #5067 (raise into a slot): a creator places a rack bay and a rack frame lying with its foot 80 mm from the bay's
 /// `upright_a`, its length outward. Raised with no slot named it would stand on the ground; raised into `upright_a` it
 /// stands, slides the 80 mm into the slot a sample a tick, and is seated there, held by both: its holders' hands on its
-/// two ends at 1.05 and 1.35 m, in its plane, and they walk round to stand 0.35 m beyond its ends (E209). A raise into `upright_b`, 2.9 m off, is refused `raise.not-at-slot` before anything moves.
+/// two ends at 1.05 and 1.35 m, in its plane, and they walk round to stand 0.35 m beyond its ends (E209). (A raise into a
+/// place it does not lie at is [`a_frame_lying_off_its_place_and_turned_is_raised_and_walked_into_it_held`], #5658.)
 #[test]
 fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() {
     use replica::effects::{Body, Change};
@@ -6408,17 +6409,7 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
             (5, Value::Uint(k)),
         ])
     };
-    // Its foot 2.9 m from upright_b: refused by name, nothing moves.
-    let far = hands[0].act("part:raise", crew, into(slots["upright_b"]));
-    println!(
-        "raised into upright_b, {} mm off: {far:?}",
-        apart_mm(foot, ub)
-    );
-    assert_eq!(
-        (far.kind, far.reason.as_str()),
-        (2, "raise.not-at-slot"),
-        "{far:?}"
-    );
+    println!("upright_b is {} mm off", apart_mm(foot, ub));
     let got = hands[0].act("part:raise", crew, into(slots["upright_a"]));
     println!("raised into upright_a: {got:?}");
     assert_eq!(got.kind, 1, "the raise begins: {got:?}");
@@ -11418,10 +11409,12 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
 /// FOR-FABLE 10, a raise into a slot that declares a turn: the deck bay's `upright_b` declares a quarter turn (this
 /// test's copy of its entry). The 12 ft frame lies at it as [`a_frame_turned_a_half_turn_is_raised_into_upright_b_the_same_either_way`]
 /// lays it, which stood up faces as the bay's frames do (a half turn from them, the same either way): neither the
-/// slot's turn nor its half turn, so the raise is refused `raise.not-at-slot` before anything moves, naming the turn the
-/// slot expects.
+/// slot's turn nor its half turn. And it lies 2 m from the slot. #5658: it is raised all the same: stood up where it
+/// lies, its two walk it to its place standing, turning it as they go, and it is seated there, held by both, with no
+/// sample of its way more than 0.1 m from the last and each holder beside it at the end.
 #[test]
-fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_turn() {
+fn a_frame_lying_off_its_place_and_turned_is_raised_and_walked_into_it_held() {
+    use replica::effects::{Body, Change};
     use sim::activity::carry::raise::{SIDE, Spec};
     let d = scratch("raiseturned");
     let (facts, _) = yard_world(&d);
@@ -11520,7 +11513,7 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
         .unwrap()
         .then(Quat::new(half, -half, 0, 0).unwrap())
         .unwrap();
-    let foot = Vec3::new(ub.x + 80_000, spec.half_thick, ub.z);
+    let foot = Vec3::new(ub.x + 2_000_000, spec.half_thick, ub.z);
     let got = creator_edit(place("mars:rack_upright_12ft@", foot, lie));
     assert_eq!(got.kind, 1, "a frame lying: {got:?}");
     let frame = got.names[&1];
@@ -11563,15 +11556,51 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
         ])
     };
     let got = hands[0].act("part:raise", crew, into(slots["upright_b"]));
-    println!("raised into upright_b, which declares a quarter turn: {got:?}");
-    assert_eq!(
-        (got.kind, got.reason.as_str()),
-        (2, "raise.not-at-slot"),
-        "{got:?}"
+    println!("raised into upright_b, 2 m off, which declares a quarter turn: {got:?}");
+    assert_eq!(got.kind, 1, "the raise begins: {got:?}");
+    let t0 = std::time::Instant::now();
+    loop {
+        let (parent, slot, _) = where_is(&w, frame);
+        if (parent, slot) == (Some(bay), Some(slots["upright_b"])) {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(90),
+            "never seated: {:?}",
+            where_is(&w, frame)
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (_, _, pos) = where_is(&w, frame);
+    assert!(apart_mm(pos, ub) <= 2, "where the slot is: {pos:?} {ub:?}");
+    // Each holder beside it: within its half width and a step of its foot, on the plan.
+    for k in 0..2 {
+        let b = body_at(&w, body_of(&w, w.souls[k]));
+        let off = apart_mm(v3(b.x, 0, b.z), v3(ub.x, 0, ub.z));
+        println!("holder {k} is {off} mm from the frame's foot");
+        assert!(off <= (spec.half_width + SIDE) / 1000 + 300, "beside it: {off} mm");
+    }
+    // Never in a jump: no sample of the crew's node more than 0.1 m from the last, its walk to the slot included.
+    let samples: Vec<Vec3> = logged(&w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .filter_map(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                Change::Motion(h) if h.node == crew => Some(h.pose.position),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect();
+    let jump = samples
+        .windows(2)
+        .map(|p| apart_mm(p[0], p[1]))
+        .max()
+        .unwrap_or(0);
+    println!(
+        "{} samples of the crew's node, at most {jump} mm apart",
+        samples.len()
     );
-    assert!(
-        got.detail
-            .contains("turned 90000 millidegrees from the bay's frames"),
-        "names the slot's turn: {got:?}"
-    );
+    assert!(samples.len() > 20 && jump <= 100, "no jump: {jump} mm");
+    drop(s);
 }
