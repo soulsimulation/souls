@@ -2153,10 +2153,13 @@ fn start_a(c: &mut Crew, kind: Kind, mark: &mut usize, what: &str) -> Result<Vec
     );
     let moved = shifted(&c.w.dir, *mark, &c.bodies, (&before, &after), still, what);
     if moved[2] || after[2] != before[2] || !moves.is_empty() {
-        let name = if moves.is_empty() {
-            "MOVED, REASON NOT KNOWN"
-        } else {
+        let acts = acts_of(&all_parts(&c.w.dir), *mark, c.bodies[2]);
+        let name = if !moves.is_empty() {
             "MOVED BY THE WORLD"
+        } else if !acts.is_empty() {
+            "MOVED AFTER AN ACT OF ITS OWN"
+        } else {
+            "MOVED, REASON NOT KNOWN"
         };
         say!(
             "REPORT: {name}: {what}: the third Soul, {:?} to {:?}, {} µm: {moves:?}",
@@ -2567,22 +2570,64 @@ fn holds_id(v: &Value, id: &Value) -> bool {
         }
 }
 
-/// Every node the log creates of a kind that begins with `kind`.
-fn created_of(parts: &[replica::effects::Part], kind: &str) -> Vec<Id> {
+/// Every node the log creates of a kind that begins with `kind`, with the part and the node each was created on.
+fn created_of(parts: &[replica::effects::Part], kind: &str) -> Vec<(Id, usize, Id)> {
     use replica::effects::{Body, Change};
     let mut out = Vec::new();
-    for (_, e) in effects_of(parts, 0) {
+    for (n, e) in effects_of(parts, 0) {
         if let Body::Changes(cs) = &e.body {
             for c in cs {
                 if let Change::Create { node, kind: k, .. } = &c.change
                     && k.as_str().starts_with(kind)
                 {
-                    out.push(*node);
+                    out.push((*node, n, e.envelope.node));
                 }
             }
         }
     }
     out
+}
+
+/// The one crew and the one load that every `souls:carry-grips` in the log names, read by the engine's own reader.
+/// `Err` when there is none, one can't be read, or they name more than one crew or load.
+fn gripped_load(parts: &[replica::effects::Part]) -> Result<(Id, Id), String> {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let mut seen: Vec<(Id, Id)> = Vec::new();
+    let mut count = 0;
+    for (n, e) in effects_of(parts, 0) {
+        for ev in e
+            .events
+            .iter()
+            .flatten()
+            .filter(|ev| ev.name.as_str() == GRIPS)
+        {
+            count += 1;
+            let crew = ev
+                .fields
+                .get(&1)
+                .and_then(|v| replica::effects::read_id(v).ok());
+            let load = Holds::read(&Value::Map(ev.fields.clone())).map(|h| h.load);
+            let (Some(crew), Some(load)) = (crew, load) else {
+                return Err(format!(
+                    "a {GRIPS} that can't be read (part {n}): {}",
+                    said(&ev.fields)
+                ));
+            };
+            if !seen.contains(&(crew, load)) {
+                seen.push((crew, load));
+            }
+        }
+    }
+    match seen[..] {
+        [one] => Ok(one),
+        _ => Err(format!(
+            "{count} {GRIPS} events name {} pairs of a crew and a load: {:?}",
+            seen.len(),
+            seen.iter()
+                .map(|(c, l)| (show(*c), show(*l)))
+                .collect::<Vec<_>>()
+        )),
+    }
 }
 
 /// Whether the frame is held in `copy` (its parent is the crew, both carriers have `souls:member` links with the crew,
@@ -2674,19 +2719,37 @@ fn held_in(
     )
 }
 
-/// Reads one kept world: whether its frame is held at the end (the known answers), or (`asides`) around each step aside.
+/// Reads one kept world, whose frame is the load that its crew's own grips events name ([`gripped_load`]) and the only
+/// thing the crew's node ever has in it before the step aside: whether its frame is held at the end (the known answers), or (`asides`) around each step aside.
 /// Gives whether it is held and on the ground at the end, and what must be reported.
 fn read_held(dir: &Path, name: &str, asides: bool) -> (bool, bool, Vec<String>) {
     use replica::effects::{Body, Cause, Change};
     let w = kept_world(dir);
     let parts = all_parts(dir);
     let (full, _) = served_copy(&w);
-    let only = |what: &str| -> Id {
-        let all = created_of(&parts, what);
-        assert_eq!(all.len(), 1, "NO RESULT: {name}: nodes of {what}: {all:?}");
-        all[0]
-    };
-    let (part, crew) = (only("mars:rack_upright@"), only("mars:carry_activity@"));
+    let (uprights, crews) = (
+        created_of(&parts, "mars:rack_upright@"),
+        created_of(&parts, "mars:carry_activity@"),
+    );
+    for (id, n, on) in &uprights {
+        say!(
+            "HELD {name}: an upright created: {} in part {n}, on {}",
+            show(*id),
+            show(*on)
+        );
+    }
+    let (crew, part) = gripped_load(&parts).unwrap_or_else(|e| panic!("NO RESULT: {name}: {e}"));
+    assert!(
+        uprights.iter().any(|u| u.0 == part),
+        "NO RESULT: {name}: the load {} is no upright that the log creates",
+        show(part)
+    );
+    assert_eq!(
+        crews.iter().map(|c| c.0).collect::<Vec<_>>(),
+        [crew],
+        "NO RESULT: {name}: the grips' crew {} is not the only crew the log creates",
+        show(crew)
+    );
     let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
     say!(
         "HELD {name}: the frame {}, the crew {}; the bodies by each Soul's souls:body-of link: front {}, back {}, third {}, fourth {}",
@@ -2718,6 +2781,10 @@ fn read_held(dir: &Path, name: &str, asides: bool) -> (bool, bool, Vec<String>) 
     let (mut last, mut motion) = (None, None);
     let mut before = BTreeMap::new();
     let mut report = Vec::new();
+    // Each change in what the crew's node has in it, up to the part before the first step aside, or the whole log.
+    let upto = stops.first().copied().unwrap_or(parts.len());
+    let (mut inside, mut crew_seen): (Option<Vec<Id>>, bool) = (None, false);
+    let mut held_once = false;
     for (n, p) in parts.iter().enumerate() {
         if stops.contains(&n) {
             let state = held_in(&copy, w.ground, (part, crew), &bodies);
@@ -2756,6 +2823,49 @@ fn read_held(dir: &Path, name: &str, asides: bool) -> (bool, bool, Vec<String>) 
             }
         }
         let t = copy.tree();
+        if n < upto {
+            let has: Option<Vec<Id>> = t.handle(crew).map(|h| {
+                (t.children(h).unwrap_or(&[]).iter())
+                    .filter_map(|c| Some(t.node(*c)?.id()))
+                    .collect()
+            });
+            crew_seen |= has.is_some();
+            let has = has.unwrap_or_default();
+            if inside.as_ref() != Some(&has) {
+                say!(
+                    "HELD {name}: from part {n}: in the crew's node: {:?}",
+                    has.iter().map(|i| show(*i)).collect::<Vec<_>>()
+                );
+                assert!(
+                    has.iter().all(|i| *i == part),
+                    "NO RESULT: {name}: in part {n} the crew's node has something other than the frame {}: {has:?}",
+                    show(part)
+                );
+                held_once |= has.contains(&part);
+                inside = Some(has);
+            }
+            for e in &p.effects {
+                let names = |v: &Value| holds_id(v, &crew.to_value());
+                let moved: Vec<String> = match &e.body {
+                    Body::Changes(cs) => (cs.iter())
+                        .filter(|c| {
+                            matches!(c.change, Change::Reparent { .. }) && names(&c.to_value())
+                        })
+                        .map(|c| format!("{:?}", c.change))
+                        .collect(),
+                    Body::Transfer(x) if names(&x.to_value()) || e.envelope.node == crew => {
+                        vec![format!("{x:?}")]
+                    }
+                    _ => Vec::new(),
+                };
+                if !moved.is_empty() {
+                    say!(
+                        "HELD {name}: part {n}, written on {}: a reparent or transfer naming the crew: {moved:?}",
+                        show(e.envelope.node)
+                    );
+                }
+            }
+        }
         let now = (
             t.handle(part)
                 .and_then(|h| t.node(h))
@@ -2771,6 +2881,14 @@ fn read_held(dir: &Path, name: &str, asides: bool) -> (bool, bool, Vec<String>) 
             last = Some(now);
         }
     }
+    assert!(
+        crew_seen && held_once,
+        "NO RESULT: {name}: before part {upto}, the log doesn't show the crew's node ({crew_seen}) holding the frame ({held_once})"
+    );
+    say!(
+        "HELD {name}: ONE FRAME: before part {upto}, the crew's node only ever had the frame {}",
+        show(part)
+    );
     let (held, ground, end) = held_in(&copy, w.ground, (part, crew), &bodies);
     say!(
         "HELD {name}: AT THE END (after part {}): {end}",
