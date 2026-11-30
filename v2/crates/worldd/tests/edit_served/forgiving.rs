@@ -1232,6 +1232,7 @@ fn pit(of: [i64; 4]) -> Barrier {
 
 /// One run of a never-pass start: the crew refused once for the part, then sent on to each point past the barrier.
 struct Sent {
+    c: Crew,
     from: [Vec3; 2],
     /// How many of those walks were let through, and whether the first was before anyone was near the barrier.
     passes: usize,
@@ -1239,8 +1240,8 @@ struct Sent {
     /// The furthest any carrier's row, and any of the load's samples, is past the legal edge.
     past: [i64; 2],
     reasons: Vec<String>,
-    /// How the load was set down as the crew left it, once all of it was over.
-    down: Vec<String>,
+    /// Whether the load, as it is held, is in a box of the barrier, in any sample.
+    boxed: Option<u64>,
 }
 
 fn sent_past(start: &Start<'_>, on: bool, barrier: &Barrier) -> Sent {
@@ -1253,8 +1254,6 @@ fn sent_past(start: &Start<'_>, on: bool, barrier: &Barrier) -> Sent {
         reasons.push(format!("{} {}", went.got.kind, went.got.reason));
     }
     let r = read(&c.w);
-    c.still_held(&r, 0);
-    no_world_move(&r, 0);
     let passes = r.named("souls:pass", mark);
     let ours = |w: &&(usize, u64, Id, Vec3)| w.2 == c.f || w.2 == c.b;
     let furthest = |rows: &mut dyn Iterator<Item = Vec3>| rows.map(|p| (barrier.past)(p)).max();
@@ -1273,23 +1272,24 @@ fn sent_past(start: &Start<'_>, on: bool, barrier: &Barrier) -> Sent {
     let held = Load::of(&json::parse(&entry).unwrap()).unwrap();
     let (quads, heights) = barrier.boxes.iter().cloned().unzip();
     let fixed = Fixed::with_heights(quads, heights);
-    for (_, tick, _, at) in r.motions.iter().filter(|m| m.2 == c.crew) {
-        let (q, band) = outline_at(&held, *at, 0).unwrap();
-        assert!(fixed.hit_but(&q, band, &[]).is_none(), "tick {tick}: the load is in a box");
-    }
+    let mut boxed = r.motions.iter().filter(|m| m.2 == c.crew).filter(|m| {
+        let (q, band) = outline_at(&held, m.3, 0).unwrap();
+        fixed.hit_but(&q, band, &[]).is_some()
+    });
+    let boxed = boxed.next().map(|m| m.1);
     let passes = passes.len();
-    let down = c.leave_and_walk_out(if on { "on" } else { "off" });
     let out = Sent {
+        c,
         from,
         passes,
         before,
         past: [bodies.expect("NO RESULT: rows"), load.expect("NO RESULT: samples")],
         reasons,
-        down,
+        boxed,
     };
     println!(
-        "{}: {} let through (before it was near: {}), past the edge at most {:?} µm, {:?}, {:?}",
-        start.tag, out.passes, out.before, out.past, out.reasons, out.down
+        "{}: switch {on}, {} let through (before it was near: {}), past the edge at most {:?} µm, {:?}",
+        start.tag, out.passes, out.before, out.past, out.reasons
     );
     out
 }
@@ -1299,7 +1299,7 @@ fn sent_past(start: &Start<'_>, on: bool, barrier: &Barrier) -> Sent {
 /// same start, nor does its load, in any row (1 µm for the engine's rounding). Nobody is moved or set down on, and each
 /// carrier walks out. (A build whose let-through crew ignores the ground's and the walls' checks fails this.)
 fn never_by(make: &dyn Fn(&str, bool) -> Sent, tag: &str) {
-    let (on, off) = (make(&format!("{tag}n"), true), make(&format!("{tag}f"), false));
+    let (mut on, mut off) = (make(&format!("{tag}n"), true), make(&format!("{tag}f"), false));
     assert_eq!(on.from, off.from, "NO RESULT: two different starts");
     assert_eq!(off.passes, 0, "off: none let through");
     for (k, what) in ["a carrier", "the load"].iter().enumerate() {
@@ -1308,7 +1308,16 @@ fn never_by(make: &dyn Fn(&str, bool) -> Sent, tag: &str) {
     }
     assert!(on.passes > 0 && on.before, "NOT TESTED: not let through before it was near");
     assert!(on.past[0] > -1_000_000, "NOT TESTED: no carrier came within a metre of it");
-    assert_eq!(on.down, off.down, "STOP: a set-down of another kind");
+    assert_eq!((on.boxed, off.boxed), (None, None), "the load in a box, at the tick");
+    let mut down = Vec::new();
+    for (run, what) in [(&mut on, "on"), (&mut off, "off")] {
+        let r = read(&run.c.w);
+        run.c.still_held(&r, 0);
+        no_world_move(&r, 0);
+        down.push(run.c.leave_and_walk_out(what));
+    }
+    println!("{tag}: set down {down:?}");
+    assert_eq!(down[0], down[1], "STOP: a set-down of another kind");
 }
 
 fn never(tag: &str, barrier: &Barrier, facts: &dyn Fn(String) -> String) {
@@ -2099,7 +2108,7 @@ fn on(w: &Seeded, body: Id) -> (Id, Vec3) {
 /// One run of the floor's start: a third Soul stands on the sheet while the crew goes at the beam that holds up what
 /// holds it up, twice. What the second walk changed of the structure, and where the third was before and after it.
 fn over_a_floor(tag: &str, switch: bool) -> (Vec<String>, [(Id, Vec3); 2], usize) {
-    let (x, z) = (X, -25_600_000);
+    const AT: (i64, i64) = (X, -25_600_000);
     let mut start = Start::new(tag, switch, Vec::new());
     start.souls = 3;
     start.entries = vec![
@@ -2108,7 +2117,7 @@ fn over_a_floor(tag: &str, switch: bool) -> (Vec<String>, [(Id, Vec3); 2], usize
     ];
     start.more = &|batch, w, rules| {
         let straight = Quat::IDENTITY;
-        let deck = batch(vec![thing(1, rules, "yard:low_deck", w.ground, None, (x, z), straight)])[&1];
+        let deck = batch(vec![thing(1, rules, "yard:low_deck", w.ground, None, AT, straight)])[&1];
         let parts = [
             "mars:rack_upright_12ft",
             "mars:rack_upright_12ft",
@@ -2123,7 +2132,7 @@ fn over_a_floor(tag: &str, switch: bool) -> (Vec<String>, [(Id, Vec3); 2], usize
         let ops = ops.map(|(n, kind)| thing(n, rules, kind, deck, Some(n), (0, 0), straight));
         batch(ops.collect());
         let round = Quat::from_yaw_mdeg(180_000).unwrap();
-        let at = (x + 1_714_000, z - 612_000);
+        let at = (AT.0 + 1_714_000, AT.1 - 612_000);
         batch(vec![thing(1, rules, "yard:steps", w.ground, None, at, round)]);
     };
     let mut c = start.crew();
@@ -2161,7 +2170,7 @@ fn over_a_floor(tag: &str, switch: bool) -> (Vec<String>, [(Id, Vec3); 2], usize
     // The third Soul up the steps and onto the sheet.
     let third = {
         let (g, hand) = (c.g, &mut c.hands[2]);
-        hand.walk_to(g, v3(x + 3_300_000, 0, z - 612_000));
+        hand.walk_to(g, v3(AT.0 + 3_300_000, 0, AT.1 - 612_000));
         let got = socket_end(&mut hand.s);
         assert_eq!(got.kind, 1, "NOT TESTED: to the steps' foot: {got:?}");
         let p = BTreeMap::from([(1, Value::Array(vec![int(0), int(19_000), int(0)]))]);
