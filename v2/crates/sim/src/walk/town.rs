@@ -3797,7 +3797,7 @@ impl Town {
         goal: Option<Vec3>,
     ) -> Result<(Vec<Leg>, crate::routes::way::Points), Refusal> {
         let from = body.pose.position;
-        let pts = crate::routes::way::points(
+        let mut pts = crate::routes::way::points(
             &self.tree,
             self.geometry(self.size_of(body.id))?.0,
             self.ground,
@@ -3812,7 +3812,34 @@ impl Town {
         }
         let (mut legs, mut at, mut ground) = (Vec::new(), *body, Vec::new());
         let mut squares = Vec::new();
-        for (node, p) in stops {
+        for (k, (node, asked)) in stops.into_iter().enumerate() {
+            // A stop the map finds may lie up to half a millimetre off the mover's ground: the map rounds it (#5594).
+            // It is stopped at the millimetre the map found when only that one is held, and the points say so.
+            let size = self.size_of(body.id);
+            let held = |p: Vec3| {
+                let frame = Frame { node, slot: None };
+                self.surfaces_for(size)
+                    .and_then(|s| s.get(&node))
+                    .is_some_and(|s| s.place(body.id, frame, p, Quat::IDENTITY).is_ok())
+            };
+            let mut p = asked;
+            if !held(asked)
+                && let Some(s) = self.geometry(size)?.0.spot(node, asked)
+                && let q = Vec3::new(s.at[0] * 1000, asked.y, s.at[2] * 1000)
+                && held(q)
+            {
+                p = q;
+                if let (Some(on), Some(point)) = (pts.on.get_mut(k), pts.points.get_mut(k)) {
+                    on.1 = q;
+                    let frames = (self.tree.handle(node), self.tree.handle(self.ground));
+                    let w = match frames {
+                        (Some(n), Some(g)) => xform_to(&self.tree, n, g).and_then(|x| x.point(q)),
+                        _ => Err("a node that is gone".into()),
+                    }
+                    .map_err(|e| refusal("no-surface", e))?;
+                    *point = Vec3::new(w.x, 0, w.z);
+                }
+            }
             legs.extend(self.plan(&at, node, p)?);
             // The ground the whole walk crosses (G3): each route's, in order.
             ground.extend(self.planned.remove(&body.id).unwrap_or_default());

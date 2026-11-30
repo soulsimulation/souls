@@ -9,11 +9,14 @@ use std::collections::BTreeMap;
 
 use common::{id, stand, town_of};
 use import_eden::Import;
+use replica::host::Progress;
 use replica::ids::{Id, Scope};
 use replica::kinds::sizes::Build;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Vec3};
+use replica::walk::{Shape, Stop, Way};
 use sim::controller::Track;
 use sim::gaits::Ground;
+use sim::ground::scene::xform_to;
 use sim::ground::{HUMAN_RADIUS, OpenGround, SQUARE};
 use sim::host::Runner;
 use sim::life::{Birth, Life, Ring};
@@ -21,6 +24,7 @@ use sim::mover::Surface;
 use sim::routes::{ALL, HANDS, Map, Mask, SWIM, WADE, may_stand};
 use sim::spots::Target;
 use sim::unstick::{CLEAR, aside};
+use sim::walk::Leg;
 use sim::walk::town::Town;
 
 /// How far a walk's start may lie off the ground, mm (`walk::town`'s `AT_EDGE`).
@@ -740,6 +744,181 @@ fn walks_start_and_end_on_the_edge_line() {
         }
     }
     assert!(out.is_empty(), "{out:#?}");
+}
+
+/// Runs `legs` for a new body `n` standing at `from` on `node`: each tick's point, and how the walk ended. Every point
+/// is ground the mover holds, and nothing is refused.
+fn run_legs(t: &mut Town, n: u64, node: Id, from: Vec3, legs: &[Leg]) -> Vec3 {
+    let who = id(n);
+    let mut r = Runner::new(50_000);
+    let body = stand(t, who, node, from);
+    r.add_body(common::humanoid(), body).expect("added");
+    r.start(who, common::route(legs, 1_400_000, 50_000))
+        .expect("started");
+    for _ in 0..2_000 {
+        r.tick(t).expect("a tick");
+        assert!(r.refused.is_empty(), "{:?}", r.refused);
+        let at = r.controller.body(who).expect("the body").pose.position;
+        assert!(
+            t.surfaces[&node].holds([at.x, at.z]),
+            "off the ground: {at:?}"
+        );
+        if let Some((_, how)) = r.ended.get(&who) {
+            assert!(matches!(how, Progress::Done), "{how:?} at {at:?}");
+            return at;
+        }
+    }
+    panic!("still going");
+}
+
+fn via(stops: &[[i64; 2]]) -> Way {
+    Way {
+        shape: Shape::Via(stops.iter().map(|p| Stop::Point(*p)).collect()),
+    }
+}
+
+/// A stop up to half a millimetre off the ground, which the map finds at its millimetre and the mover does not hold:
+/// the walk goes by that millimetre, its points say so, and the rest of it starts there, as if it had been asked for
+/// itself. Beside a block past a line and one before it, and past and before an edge on no line, on x and on z. A
+/// stop the mover holds is not moved.
+#[test]
+fn a_walk_by_a_point_the_map_rounds_onto_the_ground_goes_by_that_millimetre() {
+    let home = Vec3::new(-10_000_000, 0, -10_000_000);
+    let mut n = 500;
+    for swap in [false, true] {
+        let turn = |p: [i64; 2]| if swap { [p[1], p[0]] } else { p };
+        let boxed = |x0: i64, x1: i64| {
+            let ([a, b], [c, d]) = (turn([x0, 2_000]), turn([x1, 8_000]));
+            world(&[[a, b, c, d]], None, None)
+        };
+        // Each block, and which side of the ground's edge the ground lies: -1 before it, 1 past it. The last two end
+        // the ground on a whole millimetre that is on no line.
+        for (what, im, side, on_line) in [
+            ("a block past a line", boxed(16_341, 22_341), -1, true),
+            ("a block before a line", boxed(9_659, 15_659), 1, true),
+            ("a block past no line", boxed(5_341, 9_341), -1, false),
+            ("a block before no line", boxed(2_659, 6_659), 1, false),
+        ] {
+            let (mut t, _) = town_of(im, b"square-edge-way");
+            let g = t.ground;
+            // The ground's last millimetre beside the block, walking towards it.
+            let holds = |t: &Town, x: i64| t.surfaces[&g].holds(turn([x * 1_000, 5_000_000]));
+            let from: i64 = if side < 0 { 1_000 } else { 25_000 };
+            let edge = (1..30_000)
+                .map(|k| from - k * side)
+                .take_while(|&x| holds(&t, x))
+                .last()
+                .expect("ground");
+            println!("{what}, swapped {swap}: the ground's edge is at {edge} mm");
+            assert_eq!(edge % SQUARE == 0, on_line, "{what}: {edge} mm");
+            let at = |um: i64| turn([edge * 1_000 + um, 5_000_000]);
+            let (q, beyond) = (at(0), turn([edge * 1_000 + side * 1_000_000, 5_000_000]));
+            // Off the ground by as much as rounds back onto it, half a millimetre away from zero.
+            let offs = if side < 0 { [1, 499] } else { [-1, -500] };
+            let mut body = stand(&t, id(400), g, home);
+            for um in offs {
+                let p = at(um);
+                assert!(!t.surfaces[&g].holds(p), "{what}: {p:?} is off the ground");
+                n += 1;
+                body.id = id(n);
+                let (legs, pts) = t
+                    .plan_way(&body, &via(&[p]), None)
+                    .unwrap_or_else(|e| panic!("{what}, {um} µm: {}: {}", e.name, e.detail));
+                let v = Vec3::new(q[0], 0, q[1]);
+                assert_eq!((&pts.points, &pts.on), (&vec![v], &vec![(g, v)]));
+                assert_eq!(legs.last().map(|l| l.to), Some(v), "where the walk goes");
+                let end = run_legs(&mut t, n, g, home, &legs);
+                println!("{what}, {um} µm off the edge: by {v:?}, ended {end:?}");
+                assert!(common::dist(end, v) <= 400_000, "{end:?}");
+                // On to another point, and as the goal: the same walk as one asked for the millimetre itself.
+                for (stops, like) in [
+                    ([p, beyond], [q, beyond]),
+                    ([beyond, p], [beyond, q]),
+                    ([p, p], [q, q]),
+                ] {
+                    let one = t.plan_way(&body, &via(&stops), None);
+                    let other = t.plan_way(&body, &via(&like), None);
+                    assert_eq!(one.expect("planned"), other.expect("planned"), "{stops:?}");
+                }
+                let (way, goal) = (via(&[beyond]), |p: [i64; 2]| Some(Vec3::new(p[0], 0, p[1])));
+                let one = t.plan_way(&body, &way, goal(p)).expect("planned");
+                assert_eq!(one, t.plan_way(&body, &way, goal(q)).expect("planned"));
+                assert_eq!(one.0.last().map(|l| l.to), Some(v), "the goal");
+            }
+            // Held stops are walked to as asked.
+            for um in [0, side, side * 499, side * 500, side * 1_000] {
+                let p = at(um);
+                assert!(t.surfaces[&g].holds(p), "{what}: {p:?}");
+                let (legs, pts) = t.plan_way(&body, &via(&[p]), None).expect("planned");
+                let v = Vec3::new(p[0], 0, p[1]);
+                assert_eq!((pts.points, pts.on), (vec![v], vec![(g, v)]));
+                assert_eq!(legs.last().map(|l| l.to), Some(v));
+            }
+            // Further off than the map rounds, a goal is refused as before: no ground is there.
+            let off = at(-side * 1_000);
+            let e = t
+                .plan_way(&body, &via(&[beyond]), Some(Vec3::new(off[0], 0, off[1])))
+                .expect_err("no ground there");
+            assert_eq!(e.name, "destination-gone");
+        }
+    }
+    // A stop with no ground anywhere near is refused as before.
+    let (mut t, _) = town_of(world(&[], None, None), b"square-edge-way-off");
+    let body = stand(&t, id(1), t.ground, home);
+    let e = t
+        .plan_way(&body, &via(&[[100_000_000, 0]]), None)
+        .expect_err("no ground there");
+    assert_eq!(e.name, "way-off-ground");
+}
+
+/// The same on a floor whose frame is moved and turned: the stop's millimetre is the floor's, and the point given in
+/// the ground's frame is that one, not the one asked for.
+#[test]
+fn a_walk_by_a_point_the_map_rounds_onto_a_turned_floor_says_where_it_goes() {
+    let r = "[[-3000, -3000], [3000, -3000], [3000, 3000], [-3000, 3000]]";
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+        "kinds": [{{"ref": "t@1", "hash": "aa", "name": "core:t", "form": "point"}}],
+        "things": [{{"id": "e_house", "def": "t@1", "ref": "t@1", "parent": null, "pose": [5123, 0, 4321, 30000],
+          "world": [5123, 0, 4321, 30000], "scale_ppm": 1000000, "floors": [{{"level": 0, "y": 0, "polygon": {r}}}],
+          "rooms": [{{"id": "room", "name": "Room", "floor": 0, "pose": [0, 0, 0, 0], "height": 2400,
+          "polygon": {r}}}]}}], "doors": [], "places": [{{"id": "park", "of": "area", "kind": "park", "name": "park",
+          "polygon": [[-32000, -32000], [31999, -32000], [31999, 31999], [-32000, 31999]]}}],
+        "bake": {{}}, "byRef": {{"t@1": 1}},
+        "ground": {{"tileM": 2, "tiles": [{{"tx": 0, "tz": 0, "heights": "{}", "classes": "AAAAAA=="}}]}}}}"#,
+        "A".repeat(48)
+    );
+    let im = import_eden::load(&text).expect("the house loads");
+    let (mut t, _) = town_of(im, b"square-edge-way-floor");
+    let g = t.ground;
+    let floor = *t.surfaces.keys().find(|&&k| k != g).expect("its floor");
+    let edge = (0..10_000)
+        .take_while(|&x| t.surfaces[&floor].holds([x * 1_000, 0]))
+        .last()
+        .expect("floor");
+    let of = |t: &Town, n: Id| t.tree.handle(n).expect("a node");
+    let x = xform_to(&t.tree, of(&t, floor), of(&t, g)).expect("the floor's frame");
+    let asked = x
+        .point(Vec3::new(edge * 1_000 + 400, 0, 0))
+        .expect("a point");
+    println!("the floor's edge is at {edge} mm; asked {asked:?} in the ground's frame, {x:?}");
+    let start = Vec3::ZERO;
+    let body = stand(&t, id(1), floor, start);
+    let stop = via(&[[asked.x, asked.z]]);
+    let (legs, pts) = t
+        .plan_way(&body, &stop, None)
+        .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+    let (node, on) = pts.on[0];
+    assert_eq!((node, on.x, on.z), (floor, edge * 1_000, 0));
+    let world = x.point(on).expect("a point");
+    assert_eq!(pts.points, vec![Vec3::new(world.x, 0, world.z)]);
+    assert!((300..=500).contains(&common::dist(pts.points[0], Vec3::new(asked.x, 0, asked.z))));
+    assert_eq!(legs.last().map(|l| l.to), Some(on));
+    let end = run_legs(&mut t, 2, floor, start, &legs);
+    assert!(
+        common::dist(end, Vec3::new(on.x, end.y, on.z)) <= 400_000,
+        "{end:?}"
+    );
 }
 
 /// Births whose rings reach the edge line (8 m from the entry): each is born where a walk can leave from.
