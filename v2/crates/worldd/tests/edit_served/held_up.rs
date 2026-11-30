@@ -1635,6 +1635,7 @@ async fn beam_one_out(
     beam: Id,
     (at, home): (Vec3, Vec3),
     lead: usize,
+    spare: Option<Id>,
     what: &str,
 ) -> bool {
     let (a, b) = pair;
@@ -1767,6 +1768,10 @@ async fn beam_one_out(
     let mut last = if sender == lead { x } else { y };
     crew.held(&last, lead, span);
     let goal = v3(home.x, 0, home.z);
+    if let Some(soul) = spare {
+        crew.after_held(last, [f, k], goal, soul);
+        return false;
+    }
     for (n, point) in [(sender, 0), (sender, 1), (1 - sender, 0), (1 - sender, 1)] {
         say!("FOLLOWING the named next: by the {}, point {point}", WHO[n]);
         if let Some(rounds) = crew.follow_on(&mut last, (goal, to[n]), (n, point, false)) {
@@ -1785,10 +1790,10 @@ async fn beam_one_out(
 }
 
 /// `a4` as it is at v0.152.0, every step, but for who leads beam 1's carry ([`beam_one_out`]) and its folder's name.
-async fn a4_whole(tag: &str, lead: usize) {
+async fn a4_whole(tag: &str, lead: usize, souls_made: u64) {
     let d = scratch(tag);
     let (facts, slots) = three_bays_world(&d);
-    let w = seed_entries(&d, &facts, 6, (59, -34), Some(&d.join("entries")));
+    let w = seed_entries(&d, &facts, souls_made, (59, -34), Some(&d.join("entries")));
     let socket = d.join("s");
     let served = serve_with(&w, &socket, None);
     served.line("listening ", 120);
@@ -1856,7 +1861,7 @@ async fn a4_whole(tag: &str, lead: usize) {
         println!("{what}: {got:?}");
         assert_eq!((got.kind, got.reason.as_str()), (2, name), "{what}");
     };
-    let [s1, s2, s3, s4, s5, s6] = &mut souls[..] else {
+    let [s1, s2, s3, s4, s5, s6, ..] = &mut souls[..] else {
         unreachable!()
     };
 
@@ -2205,7 +2210,7 @@ async fn a4_whole(tag: &str, lead: usize) {
         )
         .await;
         let what = "Souls 3 and 6 take beam 1 out of the middle bay";
-        if !beam_one_out(&s, &socket, &d, (&mut *s3, &mut *s6), beam[0], (m_l, home(6)), lead, what).await {
+        if !beam_one_out(&s, &socket, &d, (&mut *s3, &mut *s6), beam[0], (m_l, home(6)), lead, w.souls.get(6).copied(), what).await {
             return;
         }
         frame_home(
@@ -2267,18 +2272,395 @@ async fn a4_whole(tag: &str, lead: usize) {
     );
 }
 
+/// The last `a4` world's spare Soul: where it starts and waits, the points it goes by, the control and the point it
+/// reads (µm). Set before the run (#5625), and never changed to get a reading. The point is 328 mm past the edge at
+/// x = 61.938 and 404 mm from the old beam's other side, so a body stopped by that edge is the nearer one.
+const SPARE: [(i64, i64); 5] = [
+    (71_000_000, -34_000_000),
+    (66_000_000, -33_000_000),
+    (62_750_000, -27_500_000),
+    (62_750_000, -24_894_000),
+    (62_238_000, -24_894_000),
+];
+const SPARE_POINT: (i64, i64) = (61_610_000, -24_894_000);
+/// The nearest the spare Soul may be to any other body, on its walks and at their ends, mm.
+const SPARE_CLEAR: i64 = 1_500;
+
+/// How near `p` is to the straight line from `a` to `b` on the plan, mm.
+fn near_line(p: Vec3, (a, b): (Vec3, Vec3)) -> i64 {
+    let (dx, dz) = ((b.x - a.x) as f64, (b.z - a.z) as f64);
+    let (px, pz) = ((p.x - a.x) as f64, (p.z - a.z) as f64);
+    let t = ((px * dx + pz * dz) / (dx * dx + dz * dz).max(1.0)).clamp(0.0, 1.0);
+    ((px - t * dx).hypot(pz - t * dz) / 1e3) as i64
+}
+
+/// Known answers for [`near_line`] and [`nearest_on_the_way`]'s distances.
+#[test]
+fn known_how_near_a_line_is() {
+    let line = (v3(0, 0, 0), v3(4_000_000, 0, 0));
+    assert_eq!(near_line(v3(2_000_000, 0, 1_500_000), line), 1_500);
+    assert_eq!(near_line(v3(-3_000_000, 0, 4_000_000), line), 5_000);
+    assert_eq!(near_line(v3(7_000_000, 0, -4_000_000), line), 5_000);
+    assert_eq!(
+        near_line(v3(3_000_000, 0, 4_000_000), (line.0, line.0)),
+        5_000
+    );
+}
+
+/// The nearest body `who` came to another of `others` in any logged part from part `mark` on (mm), by every body's last
+/// row so far, and which. None when `who` has no row from there on.
+fn nearest_on_the_way(w: &Seeded, who: Id, others: &[Id], mark: usize) -> Option<(i64, Id)> {
+    let mut at: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let mut least: Option<(i64, Id)> = None;
+    for (k, p) in all_parts(w).iter().enumerate() {
+        let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        let rows: Vec<_> = rows.iter().filter_map(worldd::bodies::read_row).collect();
+        at.extend(rows.iter().map(|(b, pose, _)| (*b, pose.position)));
+        if k < mark || !rows.iter().any(|(b, ..)| *b == who) {
+            continue;
+        }
+        for o in others.iter().filter(|o| **o != who) {
+            if let Some(p) = at.get(o) {
+                let d = apart_mm(at[&who], *p);
+                if least.is_none_or(|(l, _)| d < l) {
+                    least = Some((d, *o));
+                }
+            }
+        }
+    }
+    least
+}
+
+/// The next end of an intent on `s`, as [`socket_end`] reads it, or none when the socket gives none in its time.
+fn end_or_none(s: &mut UnixStream) -> Option<Got> {
+    loop {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).ok()?;
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut frame).ok()?;
+        let got = read_answer(&decode(&frame).ok()?.value);
+        if got.kind != 3 {
+            return Some(got);
+        }
+    }
+}
+
+impl Crew {
+    /// The crew's node as the running world holds it, at rest: two live syncs in a row agree to the µm and it doesn't
+    /// move. None after 30 s.
+    fn node(&self) -> Option<Vec3> {
+        let t0 = Instant::now();
+        let mut last = None;
+        while t0.elapsed() < Duration::from_secs(30) {
+            let now = (live(&self.socket, &[self.crew]).get(&self.crew))
+                .filter(|(_, moves)| !moves)
+                .map(|(p, _)| *p);
+            if now.is_some() && now == last {
+                return now;
+            }
+            last = now;
+            std::thread::sleep(Duration::from_millis(600));
+        }
+        None
+    }
+
+    /// Every body there is, by its Soul's link: the carriers first.
+    fn everyone(&self) -> Vec<Id> {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let mut out = self.bodies.to_vec();
+        for s in &self.w.souls {
+            let body = (t.links_at(*s).iter())
+                .filter(|e| t.ty(e).as_str() == "souls:body-of")
+                .find_map(|e| Some(t.link(e.link)?.1[0]));
+            out.extend(body.filter(|b| !self.bodies.contains(b)));
+        }
+        out
+    }
+
+    /// Prints every walk's end from part `mark` on and what the world said of a body. True only when that can be read
+    /// and the world moved none of `ids`.
+    fn no_move_since(&self, mark: usize, ids: &[Id], what: &str) -> bool {
+        ends_since(&self.w, mark, what);
+        let effects: Vec<_> = (all_parts(&self.w).into_iter().skip(mark))
+            .flat_map(|p| p.effects)
+            .collect();
+        match world_said(effects.iter(), ids) {
+            Ok(told) => {
+                for s in &told {
+                    say!("  THE WORLD said (a move: {}): {}", s.moves, s.text);
+                }
+                !told.iter().any(|s| s.moves)
+            }
+            Err(e) => {
+                say!("  THE WORLD's entries can't be read, so nothing counts: {e}");
+                false
+            }
+        }
+    }
+
+    /// Spare Soul `soul` reads the live ground at [`SPARE_POINT`], by the rule in #5625, then goes back to where it
+    /// waits. It only says what happened: a reading that doesn't count is never tried again.
+    fn spare_reads(&self, soul: Id) {
+        let others = self.everyone();
+        let feet = at_rest(&self.w, &self.socket, &others);
+        let way = SPARE.map(|(x, z)| v3(x, 0, z));
+        let point = v3(SPARE_POINT.0, 0, SPARE_POINT.1);
+        let mut path = way.to_vec();
+        path.push(point);
+        for (leg, ends) in path.windows(2).enumerate() {
+            let near: Vec<i64> = (feet.iter())
+                .map(|p| near_line(*p, (ends[0], ends[1])))
+                .collect();
+            say!("SPARE leg {leg}, {ends:?}: its straight line is this near each body (mm): {near:?}");
+            if near.iter().any(|mm| *mm < SPARE_CLEAR) {
+                say!("VERDICT SPARE: NO READING: a leg is nearer than 1.5 m to a body; nothing was walked");
+                return;
+            }
+        }
+        let mut hand = Hand::new(&self.socket, &self.w, soul);
+        let mut from = way[0];
+        // One walk: where it ended and how far off, and whether it counts. None when it wasn't sent, or had no answer.
+        // Before each, everyone's live place against the straight line it is about to walk.
+        let mut walk = |to: Vec3, what: &str| -> Option<(i64, bool)> {
+            let live = at_rest(&self.w, &self.socket, &others);
+            let near: Vec<i64> = (live.iter()).map(|p| near_line(*p, (from, to))).collect();
+            say!("SPARE before {what}, from {from:?} to {to:?}: its straight line is this near each body now (mm): {near:?}");
+            if near.iter().any(|mm| *mm < SPARE_CLEAR) {
+                say!("VERDICT SPARE: {what}: NOT SENT: nearer than 1.5 m to a body");
+                return None;
+            }
+            let mark = all_parts(&self.w).len();
+            hand.walk_to(self.g, to);
+            let got = end_or_none(&mut hand.s);
+            say!("SPARE {what}, sent to {to:?}: {got:?}");
+            got?;
+            let body = body_of(&self.w, soul);
+            let mut all = others.clone();
+            all.push(body);
+            let now = at_rest(&self.w, &self.socket, &all);
+            from = now[others.len()];
+            let end = now[others.len()];
+            let still = now[..others.len()] == feet[..];
+            let quiet = self.no_move_since(mark, &all, what);
+            let near = nearest_on_the_way(&self.w, body, &others, mark);
+            let end_near = feet.iter().map(|p| apart_mm(end, *p)).min().unwrap();
+            let clear = end_near >= SPARE_CLEAR && near.is_none_or(|(mm, _)| mm >= SPARE_CLEAR);
+            say!(
+                "SPARE {what}: at rest at {end:?}, {} mm off; nearest to a body on the way {:?}, at its end {end_near} mm; the others are where they were: {still}; no move by the world: {quiet}; counts: {}",
+                apart_mm(end, to),
+                near.map(|(mm, b)| (mm, show(b))),
+                still && quiet && clear
+            );
+            Some((apart_mm(end, to), still && quiet && clear))
+        };
+        let mut reached = 0;
+        let mut open = true;
+        for (n, to) in way.iter().enumerate().skip(1) {
+            let what = if n + 1 == way.len() {
+                "to the control"
+            } else {
+                "on its way"
+            };
+            let got = walk(*to, what);
+            if !matches!(got, Some((off, true)) if off <= 200) {
+                say!("VERDICT SPARE: NO READING: {what}, to {to:?}, gave {got:?} (mm off, counts)");
+                open = false;
+                if got.is_none() {
+                    say!("SPARE: not sent or no answer, so it stays where it is");
+                    return;
+                }
+                break;
+            }
+            reached = n;
+        }
+        if open {
+            let got = walk(point, "to the point");
+            let reading = match got {
+                Some((off, true)) if off <= 200 => "OPEN",
+                Some((off, true)) if off >= 300 => "SHUT",
+                Some((_, true)) => "NEITHER (between 200 and 300 mm)",
+                _ => "NO READING: it doesn't count",
+            };
+            say!("VERDICT SPARE: the control is open; the point: {reading} {got:?} (mm off, counts)");
+            if got.is_none() {
+                return;
+            }
+        }
+        // Back by the points it came by, the control aside, to where it waits.
+        for to in way[..=reached.min(way.len() - 2)].iter().rev() {
+            if walk(*to, "going back").is_none() {
+                say!("SPARE: not sent or no answer, so it stays where it is");
+                return;
+            }
+        }
+    }
+
+    /// Whether the crew is out by #5625's rule: its node is within 50 mm of `to`, it still holds its part, the world has
+    /// moved nobody since part `mark`, and nobody but the carriers is elsewhere than at `before` (`ids`, the carriers
+    /// first). `done` isn't enough.
+    fn is_out(
+        &self,
+        to: Vec3,
+        (ids, before): (&[Id], &[Vec3]),
+        mark: usize,
+        (read, done): (bool, Option<bool>),
+        what: &str,
+    ) -> bool {
+        let now = at_rest(&self.w, &self.socket, ids);
+        let others = now[2..] == before[2..];
+        let quiet = self.no_move_since(mark, ids, what);
+        let node = self.node();
+        let off = node.map(|p| apart_mm(p, to));
+        let holds = where_is(&self.w, self.part).0 == Some(self.crew);
+        let out = read && done != Some(false) && quiet && others && holds && off.is_some_and(|mm| mm <= 50);
+        say!(
+            "VERDICT {what}: OUT: {out}: its last walk was done (none: its own lines say): {done:?}; the crew's node {node:?} is {off:?} mm from {to:?} (its reader's known answer passed: {read}); it holds its part: {holds}; no move by the world: {quiet}; nobody but the carriers is elsewhere: {others}; the carriers: {:?}",
+            &now[..2]
+        );
+        out
+    }
+
+    /// The last `a4` world, from its first hold-up (its folder already copied), by the order and rules in #5625: the
+    /// spare Soul's reading; the front's `carry to` to the first named point and then the back's to the second, for up
+    /// to 3 rounds each; then the ways out, until one gets the crew out. It only says what happened.
+    fn after_held(&mut self, held: Got, began: [Vec3; 2], goal: Vec3, spare: Id) {
+        let reading = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.spare_reads(spare);
+        }));
+        if reading.is_err() {
+            say!("VERDICT SPARE: NO READING: it stopped with the failure above; the next step goes on");
+        }
+        let at = self.stop("after the spare Soul, before the first carry");
+        let middle = |a: Vec3, b: Vec3| v3((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+        // The node's reader on a known case: at a hold-up, a crew of two's node is midway between its two carriers.
+        let node = self.node();
+        let read = node.is_some_and(|p| apart_mm(p, middle(at[0], at[1])) <= 1);
+        say!(
+            "KNOWN: the crew's node by the live sync {node:?}, midway between its carriers {:?}: {read}",
+            middle(at[0], at[1])
+        );
+        if !read {
+            say!("VERDICT: the crew's node can't be read, so nothing below can be called out: the first carry that is done ends this");
+        }
+        let metres = |p: Vec3| format!("{:.3},{:.3}", p.x as f64 / 1e6, p.z as f64 / 1e6);
+        let ids = self.everyone();
+        let mut last = held;
+        for (k, point) in [(0, 0), (1, 1)] {
+            for round in 1..=3 {
+                let Some((_, next)) = last.detail.split_once("next: carry to ") else {
+                    say!("NO NEXT to follow: {} {} {}", last.kind, last.reason, last.detail);
+                    break;
+                };
+                let points: Vec<String> = (next.split(", then on").next().unwrap())
+                    .split(" or ")
+                    .filter_map(|p| p.split_whitespace().last().map(str::to_owned))
+                    .collect();
+                let Some(to) = points.get(point).cloned() else {
+                    say!("NO such point: it names {points:?}");
+                    break;
+                };
+                let n: Vec<i64> = (to.split(','))
+                    .map(|v| (v.parse::<f64>().unwrap() * 1e6).round() as i64)
+                    .collect();
+                let what = format!(
+                    "round {round}, the {}'s client `carry to` {to} (point {point} of {points:?})",
+                    WHO[k]
+                );
+                say!("FOLLOWING {what}");
+                let before = at_rest(&self.w, &self.socket, &ids);
+                let mark = all_parts(&self.w).len();
+                let got = self.carry_to(k, &to);
+                let target = v3(n[0], 0, n[1]);
+                let all = (&ids[..], &before[..]);
+                let done = got.kind == 1;
+                if self.is_out(target, all, mark, (read, Some(done)), &what) {
+                    let mark = all_parts(&self.w).len();
+                    let before = at_rest(&self.w, &self.socket, &ids);
+                    let on = self.carry_to(k, &metres(goal));
+                    say!("THE CARRY ON to {}: {} {} {}", metres(goal), on.kind, on.reason, on.detail);
+                    let all = (&ids[..], &before[..]);
+                    let there = self.is_out(
+                        goal,
+                        all,
+                        mark,
+                        (read, Some(on.kind == 1)),
+                        "the carry on, sent once",
+                    );
+                    say!("VERDICT: OUT by its named next: {what}; the carry on got there: {there}; nothing after that was tried");
+                    return;
+                }
+                if done && !read {
+                    say!("VERDICT: NO RESULT for out: {what} was done, and the crew's node can't be read: STOP, and it goes to the coordinator");
+                    return;
+                }
+                if done {
+                    // Done, but not out: there's no new next, so this sender's rounds end.
+                    say!("DONE BUT NOT OUT: {what}: no new next to follow");
+                    break;
+                }
+                last = got;
+            }
+        }
+        for way in [WayOut::Back, WayOut::Round, WayOut::SetDown, WayOut::Leave] {
+            let what = format!("the way out {way:?}, by the back");
+            let before = at_rest(&self.w, &self.socket, &ids);
+            let mark = all_parts(&self.w).len();
+            let round = [v3(61 * M, 0, -31 * M), v3(52 * M, 0, -31 * M), goal];
+            let target = match way {
+                WayOut::Back => middle(began[0], began[1]),
+                _ => goal,
+            };
+            self.way_out(way, 1, began, &round);
+            let holding = where_is(&self.w, self.part).0 == Some(self.crew);
+            if matches!(way, WayOut::SetDown | WayOut::Leave) {
+                // Records only: neither is ever "out", and after one that worked there's no hold-up to leave.
+                let now = at_rest(&self.w, &self.socket, &ids);
+                let quiet = self.no_move_since(mark, &ids, &what);
+                say!(
+                    "VERDICT {what}: a record only: it holds its part: {holding}; no move by the world: {quiet}; the front is {} mm and the back {} mm from where they were",
+                    apart_mm(now[0], before[0]),
+                    apart_mm(now[1], before[1])
+                );
+                if !holding {
+                    break;
+                }
+                continue;
+            }
+            // Its walks' answers are printed by the way out itself; the node's place says whether it got there.
+            let all = (&ids[..], &before[..]);
+            if self.is_out(target, all, mark, (read, None), &what) {
+                say!("VERDICT: OUT by {what}; nothing after that was tried");
+                return;
+            }
+        }
+        say!("VERDICT: NOT OUT by anything tried: STOP, and it goes to the coordinator");
+    }
+}
+
+/// The last `a4` world (#5625): the back leads beam 1's carry, with a seventh Soul that has no body until it walks.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_last_the_back_leads_beam_one() {
+    known_the_body_the_world_moved_is_the_one_its_entry_is_on();
+    known_how_near_a_line_is();
+    a4_whole("hal", 1, 7).await;
+}
+
 /// `a4`, the back leading beam 1's carry: it only says what happened.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "#5625: a diagnosis, run by name"]
 async fn a4_whole_the_back_leads_beam_one() {
-    a4_whole("hab", 1).await;
+    a4_whole("hab", 1, 6).await;
 }
 
 /// `a4`, the front leading beam 1's carry: it only says what happened.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "#5625: a diagnosis, run by name"]
 async fn a4_whole_the_front_leads_beam_one() {
-    a4_whole("haf", 0).await;
+    a4_whole("haf", 0, 6).await;
 }
 
 /// What the world said of a body in an entry of its own (`worldd::unstick`), and whether it moved it.
