@@ -276,6 +276,26 @@ impl ItsWorld {
     }
 }
 
+/// The test process a test started, ended on drop, whatever happens: its stdin closes, which ends it and its world; past
+/// 10 s it is killed (this exact child).
+#[cfg(target_os = "linux")]
+struct TestProcess(Child);
+
+#[cfg(target_os = "linux")]
+impl Drop for TestProcess {
+    // A real process on the real clock.
+    #[allow(clippy::disallowed_methods)]
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let until = Instant::now() + Duration::from_secs(10);
+        while matches!(self.0.try_wait(), Ok(None)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// #5631: a served test's process is killed partway (SIGKILL: no `Drop` runs), and the world it serves ends with it.
 /// The world was started by a thread that had ended, as a test's own thread may: it serves on until its whole test
 /// process ends.
@@ -303,26 +323,36 @@ fn w5631_a_world_ends_when_its_test_process_is_killed() {
         return;
     }
     let d = scratch("5631-kill");
-    let mut test = Command::new(std::env::current_exe().expect("this test"))
-        .args([
-            "--exact",
-            "w5631_a_world_ends_when_its_test_process_is_killed",
-            "--nocapture",
-        ])
-        .env(CHILD, &d)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("the test process starts");
-    let pid: u32 = BufReader::new(test.stdout.take().expect("its stdout"))
-        .lines()
-        .map_while(Result::ok)
-        .find_map(|l| l.strip_prefix("serves ")?.parse().ok())
+    let mut test = TestProcess(
+        Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "--exact",
+                "w5631_a_world_ends_when_its_test_process_is_killed",
+                "--nocapture",
+            ])
+            .env(CHILD, &d)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the test process starts"),
+    );
+    let out = test.0.stdout.take().expect("its stdout");
+    let (tx, served) = channel();
+    std::thread::spawn(move || {
+        let pid: Option<u32> = BufReader::new(out)
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix("serves ")?.parse().ok());
+        let _ = tx.send(pid);
+    });
+    let pid = served
+        .recv_timeout(Duration::from_secs(90))
+        .expect("the test process says its world, or ends, within 90 s")
         .expect("the test process serves its world");
-    let world = ItsWorld::open(pid, test.id(), &d.join("w"));
+    let world = ItsWorld::open(pid, test.0.id(), &d.join("w"));
     assert!(!world.ended(Duration::ZERO), "the world runs");
-    test.kill().expect("SIGKILL to the test process alone");
-    test.wait().expect("it ends");
+    test.0.kill().expect("SIGKILL to the test process alone");
+    test.0.wait().expect("it ends");
     let from = Instant::now();
     let ended = world.ended(Duration::from_secs(10));
     println!(

@@ -130,6 +130,9 @@ fn d6_a_sigterm_or_sigint_leaves_one_line_and_ends_by_that_signal() {
 /// more. The world's unit is given the same 10 s.
 const STOP_WITHIN: Duration = Duration::from_secs(10);
 
+/// The longest a world may take to start: to listen, its stream's stop hook set.
+const START_WITHIN: Duration = Duration::from_secs(60);
+
 /// What becomes of a world's stderr before it is asked to stop.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stderr {
@@ -222,7 +225,9 @@ fn behind(dir: &Path) {
 /// Serves `dir` until its public stream has set the stop hook and it listens, makes its stderr `stderr`, then sends it
 /// `signal`. With a `store`, its stream is backed up there, and the store refuses every write before the signal, so
 /// the hook's drain takes all the time it has. How it ended and what it last said on stderr, or, still running, what a
-/// second signal then did.
+/// second signal then did. Every wait has its limit: past it this fails, and the world is ended as it is dropped.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
 fn asked_to_stop(
     dir: &Path,
     socket: &Path,
@@ -254,6 +259,8 @@ fn asked_to_stop(
             .spawn_world()
             .expect("worldd serve starts"),
     );
+    // It holds a copy of the pipe's write end: kept, the world's stderr would never end.
+    drop(serve);
     let (tx, lines) = channel();
     let out = world.0.stdout.take().expect("stdout");
     // Its stdout stays read in every case.
@@ -264,10 +271,11 @@ fn asked_to_stop(
     });
     // The stream's thread says this line after it has set the hook.
     let (mut hooked, mut listening) = (false, false);
+    let until = Instant::now() + START_WITHIN;
     while !(hooked && listening) {
         let l = lines
-            .recv_timeout(Duration::from_secs(60))
-            .expect("the world listens and its public stream starts, each line within 60 s");
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .expect("the world listens and its public stream starts, both within START_WITHIN");
         hooked |= l.starts_with("start-up: public stream at ");
         listening |= l.starts_with("listening ");
     }
@@ -302,7 +310,15 @@ fn asked_to_stop(
     if let Some((status, took)) = world.ended() {
         let mut all = String::new();
         if let (Stderr::Open, Some(mut said)) = (stderr, said) {
-            said.read_to_string(&mut all).expect("its stderr");
+            let (tx, read) = channel();
+            std::thread::spawn(move || {
+                let mut all = String::new();
+                let _ = tx.send(said.read_to_string(&mut all).map(|_| all));
+            });
+            all = read
+                .recv_timeout(STOP_WITHIN)
+                .expect("the ended world's stderr ends")
+                .expect("its stderr reads");
         }
         return Ok((status, took, all.lines().map(str::to_owned).collect()));
     }

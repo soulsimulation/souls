@@ -111,6 +111,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Read};
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Child, Command, Stdio};
+    use std::sync::mpsc::channel;
     use std::time::Instant;
 
     const CASE: &str = "SOULS_5631_STOP_CASE";
@@ -168,8 +169,19 @@ mod tests {
                     .expect("the hook's process starts"),
             );
             let out = child.0.stdout.take().expect("its stdout");
-            let mut lines = BufReader::new(out).lines().map_while(Result::ok);
-            assert!(lines.any(|l| l == "hooked"), "{case}: the hook is set");
+            // Each read has its limit: past it this fails, and the child is ended as it is dropped.
+            let (tx, hooked) = channel();
+            std::thread::spawn(move || {
+                for l in BufReader::new(out).lines().map_while(Result::ok) {
+                    let _ = tx.send(l);
+                }
+            });
+            let until = Instant::now() + ms(20_000);
+            while hooked
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|e| panic!("{case}: the hook is not set within 20 s: {e}"))
+                != "hooked"
+            {}
             // A limit counted from the hook's being set would end it 2 s early.
             std::thread::sleep(ms(2_000));
             let sent = Instant::now();
@@ -184,9 +196,16 @@ mod tests {
                 std::thread::sleep(ms(5));
             };
             let took = sent.elapsed();
-            let mut err = String::new();
             let mut pipe = child.0.stderr.take().expect("its stderr");
-            pipe.read_to_string(&mut err).expect("its stderr reads");
+            let (tx, read) = channel();
+            std::thread::spawn(move || {
+                let mut err = String::new();
+                let _ = tx.send(pipe.read_to_string(&mut err).map(|_| err));
+            });
+            let err = read
+                .recv_timeout(ms(10_000))
+                .unwrap_or_else(|e| panic!("{case}: its stderr does not end within 10 s: {e}"))
+                .expect("its stderr reads");
             println!("{case}: {status} after {} ms: {err:?}", took.as_millis());
             assert_eq!(status.signal(), Some(libc::SIGTERM), "{case}");
             assert!((from..to).contains(&took), "{case}: {took:?}");
