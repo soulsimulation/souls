@@ -1822,6 +1822,275 @@ fn step_proof_a_body_comes_onto_the_site_of_a_5528_walk() {
     comes_in("p12ws", Kind::Walk, Into::Site, &site());
 }
 
+// ---- 1b. A #5528 walk with the step's own start, end and put point, which main can take too. ----
+
+/// By the put point, µm: where the front's feet are at the put, in both arms; the step's base, its place; and where
+/// the front ends, in both arms (the walk's place; the step's first point out from its own). These are the commonest
+/// of the few angles a frame is set down at in the yard, as the step's own starts had them. A world at another angle
+/// is not this start, and is told before anyone else moves.
+const MATCH_FEET: (i64, i64) = (935_000, 0);
+const MATCH_BASE: (i64, i64) = (934_826, -18_048);
+const MATCH_END: (i64, i64) = (954_822, -18_434);
+/// How many worlds may be made for one that matches.
+const MATCH_TRIES: usize = 6;
+
+fn by(p: Vec3, goes: &Goes) -> (i64, i64) {
+    (p.x - goes.at.x, p.z - goes.at.z)
+}
+
+/// Whether the two agree to 1 µm along each axis.
+fn agree(a: (i64, i64), b: (i64, i64)) -> bool {
+    (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1
+}
+
+/// A world at the matched start, checked to 1 µm before anyone but its crew has moved: the put point, the front's feet
+/// at rest, its place as this test works it out, and the cut by the engine's own check. The engine's own place is read
+/// from where its put really ends ([`matched_known`], and after every start). `None` when its frame is at another
+/// angle: it is said, and is not a start.
+fn match_world(tag: &str, kind: Kind) -> Option<(Crew, Goes, Vec<Vec3>)> {
+    let half = match kind {
+        Kind::Step => 935_000,
+        Kind::Walk => 955_000,
+    };
+    let (mut c, _) = Crew::make(&Make {
+        tag,
+        souls: 4,
+        half,
+        ..Make::default()
+    });
+    // Both arms' fronts stand at the same point of the world, and the put goes to the same point.
+    let end = c.led(v3(GOAL.0 + MATCH_FEET.0, 0, GOAL.1), EAST);
+    assert_eq!(end.kind, 1, "SETUP: carried to where it goes: {end:?}");
+    let at = c.rest();
+    let goes = Goes {
+        node: c.w.ground,
+        slot: None,
+        at: v3(GOAL.0, 0, GOAL.1),
+    };
+    let places = c.places(&goes);
+    let got = needs(&c, &goes, &at, &places);
+    let want = match kind {
+        Kind::Step => MATCH_BASE,
+        Kind::Walk => MATCH_END,
+    };
+    let (feet, place) = (by(at[0], &goes), by(places[0], &goes));
+    let same = agree(feet, MATCH_FEET) && agree(place, want);
+    say!(
+        "MATCH {kind:?} world {tag}: span {} µm, feet {feet:?} (wanted {MATCH_FEET:?}), place {place:?} (wanted \
+         {want:?}); matches to 1 µm: {same}",
+        c.span
+    );
+    if !same {
+        return None;
+    }
+    match kind {
+        Kind::Step => assert!(got.0, "SETUP: it needs a step"),
+        Kind::Walk => assert!(got == (false, true), "SETUP: it takes #5528's walk"),
+    }
+    Some((c, goes, at))
+}
+
+/// Before any start that counts: the same put in a world that matches, the third Soul standing still 2.6 m off. Where
+/// the engine really took the front must be where both arms must end, to 1 µm, by the resting reads and by the row of
+/// the set-in's end. Otherwise nothing after it is run.
+fn matched_known(tag: &str, kind: Kind) {
+    let product = if on_main() { "main" } else { "branch" };
+    let (mut c, goes, _) = (1..=MATCH_TRIES)
+        .find_map(|t| match_world(&format!("{tag}k{t}"), kind))
+        .unwrap_or_else(|| panic!("NO RESULT: none of {MATCH_TRIES} worlds matched"));
+    let g = c.w.ground;
+    let wide = v3(goes.at.x + 4 * M, 0, goes.at.z + 4 * M);
+    go(&mut c.hands, g, &[(2, wide)], "the third Soul round");
+    c.exactly(2, v3(goes.at.x + 2_600_000, 0, goes.at.z));
+    let before = c.rest();
+    let mark = all_parts(&c.w.dir).len();
+    let crew = c.crew;
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    let after = c.rest();
+    let said = phases(&c.w.dir, crew, mark);
+    no_next(&mut c, &goes, &got);
+    let ends = said.iter().find(|(_, p)| p == FITTED).map(|p| p.0);
+    let row = ends.and_then(|e| {
+        let rows = film(&c.w.dir, mark, &c.bodies[..1]);
+        rows.iter().rev().find(|(m, _)| *m <= e).map(|r| r.1[0])
+    });
+    let (rest, row) = (by(after[0], &goes), row.map(|p| by(p, &goes)));
+    say!(
+        "KNOWN MATCH {product} {kind:?}: {got:?}; phases {said:?}; the front from {:?} (wanted {MATCH_FEET:?}) to \
+         {rest:?} at rest and {row:?} by the row of the set-in's end (wanted {MATCH_END:?}); the third {:?} to {:?}",
+        by(before[0], &goes),
+        before[2],
+        after[2]
+    );
+    assert_eq!(got.kind, 1, "NO RESULT: the known put: {got:?}");
+    assert!(
+        agree(by(before[0], &goes), MATCH_FEET)
+            && agree(rest, MATCH_END)
+            && row.is_some_and(|r| agree(r, MATCH_END))
+            && before[2] == after[2],
+        "STOP: the points do not agree to 1 µm: nothing after this is run"
+    );
+}
+
+/// Each start of `by_start` in two worlds that match: every tick's rows from just before the set-in to its end (and its
+/// way back), by the tick's own number, and everyone at rest, before anything else is sent. Nothing is judged here but
+/// that the start is the matched one, that the front ended where both arms must, and that nobody is inside the part:
+/// the distances are compared between the two products' logs, as the ruling says.
+fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
+    let product = if on_main() { "main" } else { "branch" };
+    matched_known(tag, kind);
+    let (mut faults, mut missing) = (Vec::new(), Vec::new());
+    for (n, how) in by_start.iter().enumerate() {
+        for world in 1..=2 {
+            let id = format!("{product} {kind:?} {into:?} start {n} world {world}");
+            let made =
+                (1..=MATCH_TRIES).find_map(|t| match_world(&format!("{tag}{n}{world}{t}"), kind));
+            let Some((mut c, goes, at)) = made else {
+                missing.push(format!("{id}: none of {MATCH_TRIES} worlds matched"));
+                continue;
+            };
+            let g = c.w.ground;
+            let point = |(x, z): (i64, i64)| v3(whole(goes.at.x + x), 0, whole(goes.at.z + z));
+            let wide = v3(goes.at.x + 4 * M, 0, goes.at.z + 4 * M);
+            go(&mut c.hands, g, &[(2, wide)], "the third Soul round");
+            c.exactly(2, point(how.from));
+            let before = c.rest();
+            assert_eq!(&before[..2], &at[..2], "SETUP: the carriers have not moved");
+            let mark = all_parts(&c.w.dir).len();
+            c.hands[2].walk_to(g, point(how.to));
+            std::thread::sleep(Duration::from_millis(how.lead));
+            let crew = c.crew;
+            let got = c.hands[0].act("part:put", crew, goes.params());
+            let came = socket_end(&mut c.hands[2].s);
+            let after = c.rest();
+            let seated = where_is(&c.w, c.part).0 == Some(goes.node);
+            say!("ANSWER {id}: {got:?}; the third Soul {came:?}; seated: {seated}");
+            let said = phases(&c.w.dir, crew, mark);
+            let first = said.iter().find(|(_, p)| p == FIT).map(|p| p.0);
+            let over = said
+                .iter()
+                .find(|(m, p)| Some(*m) > first && (p == FITTED || p == grips::RETURN))
+                .map(|p| p.0);
+            say!("PHASES {id}: {said:?}");
+            let rest_of = |a: usize, b: usize| plan(after[a], after[b]);
+            say!(
+                "REST {id}: front {:?} back {:?} third {:?} (by the put point); third-front {} third-back {} \
+                 front-back {} µm; the third's distance from a post: {:?}",
+                by(after[0], &goes),
+                by(after[1], &goes),
+                by(after[2], &goes),
+                rest_of(0, 2),
+                rest_of(1, 2),
+                rest_of(0, 1),
+                off_posts(&c.w, c.part, c.posts, after[2])
+            );
+            if seated {
+                for k in 0..3 {
+                    if off_posts(&c.w, c.part, c.posts, after[k]).is_some_and(|d| d < RADIUS) {
+                        faults.push(format!(
+                            "{id}: Soul {k} is in a post at rest, before any set-down"
+                        ));
+                    }
+                }
+            }
+            let (Some(first), Some(over)) = (first, over) else {
+                no_next(&mut c, &goes, &got);
+                missing.push(format!("{id}: no set-in that began and ended: {said:?}"));
+                continue;
+            };
+            // Each tick's rows, by its own number, from the tick before the set-in's first.
+            let parts = all_parts(&c.w.dir);
+            let tick = |p: &replica::effects::Part| match p.rest.get(&answers::TICK) {
+                Some(Value::Uint(t)) => Some(*t),
+                _ => None,
+            };
+            let t0 = tick(&parts[first]).expect("a set-in's first part has its tick");
+            let last = said
+                .iter()
+                .filter(|(m, _)| *m > over)
+                .find(|(_, p)| p == grips::CARRY)
+                .map_or(over, |p| p.0);
+            let mut pos: BTreeMap<Id, Vec3> = BTreeMap::new();
+            let mut third = None;
+            let mut front_at_end = None;
+            for (m, p) in parts.iter().enumerate().take(last + 1) {
+                pos.extend(rows_of(p));
+                if m + 1 < first {
+                    continue;
+                }
+                let all: Vec<Vec3> = c.bodies[..3].iter().map(|b| pos[b]).collect();
+                let moved = third.map_or(0, |q| plan(q, all[2]));
+                third = Some(all[2]);
+                if m == over {
+                    front_at_end = Some(all[0]);
+                }
+                say!(
+                    "ROW {id}: tick {:?} ({} ticks of 50 ms from the set-in's first), part {m}: front {:?} back {:?} \
+                     third {:?}; third-front {} third-back {} µm; the third moved {moved} µm since the row before{}",
+                    tick(p),
+                    tick(p).map_or(0, |t| t as i64 - t0 as i64),
+                    by(all[0], &goes),
+                    by(all[1], &goes),
+                    by(all[2], &goes),
+                    plan(all[0], all[2]),
+                    plan(all[1], all[2]),
+                    if m == first {
+                        " [the set-in begins]"
+                    } else if m == over {
+                        " [it ends]"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            let ended = front_at_end.map(|p| by(p, &goes));
+            let same = ended.is_some_and(|e| agree(e, MATCH_END));
+            say!(
+                "END {id}: the front ended its set-in at {ended:?} (wanted {MATCH_END:?}); agrees to 1 µm: {same}"
+            );
+            if !same {
+                missing.push(format!(
+                    "{id}: the front ended at {ended:?}, not {MATCH_END:?}"
+                ));
+            }
+            if no_next(&mut c, &goes, &got) {
+                faults.push(format!("{id}: refused with no next: {got:?}"));
+            }
+        }
+    }
+    say!("MATCHED {product} {kind:?} {into:?}: faults {faults:?}; not counted: {missing:?}");
+    assert!(faults.is_empty(), "{faults:?}");
+    assert!(missing.is_empty(), "NO RESULT for: {missing:?}");
+}
+
+#[test]
+fn step_matched_walk_path() {
+    matched("p12mwp", Kind::Walk, Into::Path, &path());
+}
+
+#[test]
+fn step_matched_walk_site() {
+    matched("p12mws", Kind::Walk, Into::Site, &site());
+}
+
+#[test]
+fn step_matched_step_path() {
+    if on_main() {
+        say!("main has no step: not run");
+        return;
+    }
+    matched("p12msp", Kind::Step, Into::Path, &path());
+}
+
+#[test]
+fn step_matched_step_site() {
+    if on_main() {
+        say!("main has no step: not run");
+        return;
+    }
+    matched("p12mss", Kind::Step, Into::Site, &site());
+}
+
 // ---- 2. A restart during the set-in. ----
 
 fn copy_world(from: &Path, to: &Path, checkpoints: bool) {
