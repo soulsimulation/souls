@@ -529,7 +529,7 @@ fn step_in(c: &Carrier, node: (Vec3, Quat)) -> Option<Vec3> {
 
 /// The farthest beyond its base point a carrier is stepped to be clear of the ground its crew's part will cut, µm
 /// (#5612): the world moves a body to a place its Soul did not name no farther than this.
-pub const STEP_OUT: i64 = 100_000;
+pub(crate) const STEP_OUT: i64 = 100_000;
 /// How far apart the points [`clear_out`] tries are, µm.
 const STEP_OUT_BY: i64 = 10_000;
 
@@ -539,7 +539,7 @@ const STEP_OUT_BY: i64 = 10_000;
 /// beyond it. A point is taken when it is not `inside`, the carrier `reaches` its hold from it (asked only when there
 /// is a hold to reach) and it may be `walked` to. The base itself is never taken: it is what the caller tried first. A
 /// base on the middle has no line out. None when there is no such point: nothing is moved here.
-pub fn clear_out(
+pub(crate) fn clear_out(
     middle: Vec3,
     bases: &[Vec3],
     inside: &dyn Fn(Vec3) -> R<bool>,
@@ -600,7 +600,7 @@ fn along(a: Vec3, b: Vec3, step: i64) -> Vec<Vec3> {
 /// Whether a body of [`sim::ground::HUMAN_RADIUS`] goes straight from `a` to `b` through none of `fixed`'s boxes at a
 /// body's height (`BODY_LOW` to `BODY_HIGH` above the floor) (#5612). Read every [`BOX_STEP`] with half of it added to
 /// the radius, so nothing between two points is missed.
-pub fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3) -> bool {
+pub(crate) fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3) -> bool {
     let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
     let r = sim::ground::HUMAN_RADIUS * 1000 + BOX_STEP / 2 + 1;
     along(a, b, BOX_STEP).iter().all(|p| {
@@ -614,7 +614,7 @@ pub fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3) -> bool {
 /// Whether two carriers walking at once, each from its first point to its second in the same time, keep their room
 /// (#5612): never nearer than two bodies' radii, or than they start when they start nearer, and at least two radii
 /// apart where they end. Their way past each other is a straight line, so its nearest point is every moment's.
-fn keep_apart(a: (Vec3, Vec3), b: (Vec3, Vec3), room: i128) -> bool {
+pub(crate) fn keep_apart(a: (Vec3, Vec3), b: (Vec3, Vec3), room: i128) -> bool {
     let past = |p: Vec3, q: Vec3| Vec3::new(p.x - q.x, 0, p.z - q.z);
     let (start, end) = (past(a.0, b.0), past(a.1, b.1));
     off_segment(Vec3::ZERO, start, end) >= room.min(on_plan(start, Vec3::ZERO))
@@ -624,16 +624,16 @@ fn keep_apart(a: (Vec3, Vec3), b: (Vec3, Vec3), room: i128) -> bool {
 /// Another body on the ground, as a new point is judged against it (#5612): where it is, on the ground's plan, and how
 /// far from there it reaches, µm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Other {
-    at: Vec3,
-    reaches: i64,
+pub(crate) struct Other {
+    pub(crate) at: Vec3,
+    pub(crate) reaches: i64,
 }
 
 /// Every body on `ground` but `crew`, at `now` ([`Other`]), within a body's height of `feet`: a moving one where its
 /// last sample has carried it since. One that lies, or is in a slot (seated, lying or riding), reaches its whole height
 /// and its radius from its node, whichever way it lies and wherever along it its node is; any other its radius. None
 /// when a body cannot be placed or the controller has none such: no new point is taken then, never a guess.
-fn others(
+pub(crate) fn others(
     tree: &Tree,
     ground: Id,
     crew: &[Id],
