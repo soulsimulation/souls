@@ -11,6 +11,7 @@ use std::process::{Child, Command};
 
 pub trait SpawnWorld {
     /// `spawn`, and the child ends with this process (Linux).
+    /// Each call adds another `pre_exec` closure (Linux), so a `Command` is not used twice.
     fn spawn_world(&mut self) -> io::Result<Child>;
 }
 

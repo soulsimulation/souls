@@ -161,16 +161,16 @@ impl World {
         assert_eq!(unsafe { libc::kill(self.0.id() as libc::pid_t, signal) }, 0);
     }
 
-    /// How it ended and how long that took, or none while it still runs after [`STOP_WITHIN`].
+    /// How it ended and how long that took from `sent`, or none while it still runs [`STOP_WITHIN`] after it. `sent` is
+    /// read before the signal goes: the world's own limit may start before the call that sends it returns.
     // A real process on the real clock.
     #[allow(clippy::disallowed_methods)]
-    fn ended(&mut self) -> Option<(std::process::ExitStatus, Duration)> {
-        let from = Instant::now();
+    fn ended(&mut self, sent: Instant) -> Option<(std::process::ExitStatus, Duration)> {
         loop {
             if let Some(status) = self.0.try_wait().expect("its state") {
-                return Some((status, from.elapsed()));
+                return Some((status, sent.elapsed()));
             }
-            if from.elapsed() > STOP_WITHIN {
+            if sent.elapsed() > STOP_WITHIN {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -306,8 +306,9 @@ fn asked_to_stop(
         world.0.try_wait().expect("its state").is_none(),
         "it runs until it is asked to stop"
     );
+    let sent = Instant::now();
     world.signal(signal);
-    if let Some((status, took)) = world.ended() {
+    if let Some((status, took)) = world.ended(sent) {
         let mut all = String::new();
         if let (Stderr::Open, Some(mut said)) = (stderr, said) {
             let (tx, read) = channel();
@@ -327,8 +328,9 @@ fn asked_to_stop(
         Some(false) => "gone",
         None => "not looked for",
     };
+    let sent = Instant::now();
     world.signal(signal);
-    let second = match world.ended() {
+    let second = match world.ended(sent) {
         Some((status, took)) => format!("ended it after {} ms ({status})", took.as_millis()),
         None => format!("left it running {} s more", STOP_WITHIN.as_secs()),
     };
