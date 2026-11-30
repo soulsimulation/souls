@@ -1878,10 +1878,21 @@ fn restarted_events(w: &Seeded, body: Id) -> Vec<String> {
 /// says nothing.
 fn into_post((w, socket): (&Seeded, &Path), soul: &mut Prober, at: Vec3) -> Id {
     let body = body_of(w, w.souls[2]);
-    let reached = soul.read(w, socket, at);
+    // A walk may end up to 40 mm short of its point, and a post is 76 mm square: sent to its middle, Soul 3 can stop just
+    // outside its box (it did once, in ground13). So it is sent 20 mm past the middle, along its way, to stop within
+    // about 20 mm of it. It must still be at rest inside the box.
+    let from = at_rest(w, socket, &[body])[0];
+    let (dx, dz) = ((at.x - from.x) as f64, (at.z - from.z) as f64);
+    let far = dx.hypot(dz).max(1.0);
+    let aim = v3(
+        at.x + (dx / far * 20_000.0) as i64,
+        0,
+        at.z + (dz / far * 20_000.0) as i64,
+    );
+    let reached = soul.read(w, socket, aim);
     let stood = at_rest(w, socket, &[body])[0];
     println!(
-        "  Soul 3 sent to the post at {at:?}: holds a body {reached:?}; at rest at {stood:?}; inside a box of the tree: {}",
+        "  Soul 3 sent to {aim:?}, 20 mm past the post's middle {at:?}: holds a body {reached:?}; at rest at {stood:?}; inside a box of the tree: {}",
         in_a_box(w, stood)
     );
     assert!(
