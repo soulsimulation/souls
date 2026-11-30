@@ -4807,3 +4807,7 @@ states! {
 // #5644: the seated-loop tests, which use this file's readers. Only these lines are added to #5623's file.
 #[path = "seated_loop.rs"]
 mod seated_loop;
+
+// #5646: the reader of the one-bay run's overlapping pair. Only these lines are added to #5644's copy.
+#[path = "crew_overlap.rs"]
+mod crew_overlap;
