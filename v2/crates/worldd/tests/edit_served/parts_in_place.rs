@@ -692,8 +692,15 @@ fn the_ground_a_form_takes_a_thing_from_is_open_live_as_after_a_restart() {
     let mut ends = Vec::new();
     in_each_start(&w, &d, served, |how, k, socket| {
         let from = v3(at.x + 3 * M, 0, at.z);
-        let soul = (w.souls[1], 1_000 * (k + 1));
-        let (got, _) = walked_into((&w, socket), soul, (from, at), &[]);
+        // Its own walks: one to where the crate stood may be refused before anyone moves, which is an answer here
+        // ([`walked_into`] takes only walks that were walked).
+        let mut hand = Hand::new(socket, &w, w.souls[1]);
+        hand.sequence = 1_000 * (k + 1);
+        hand.walk_to(w.ground, from);
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "to 3 m east of it: {got:?}");
+        hand.walk_to(w.ground, at);
+        let got = socket_end(&mut hand.s);
         let p = body_at(&w, body_of(&w, w.souls[1]));
         let off = apart_mm(p, at);
         println!(
