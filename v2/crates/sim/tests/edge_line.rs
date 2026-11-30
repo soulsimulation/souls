@@ -239,7 +239,7 @@ fn fence_and_crate() -> Town {
     let t = world(&[thing(
         1,
         [8_000, 0, -30_000],
-        &[[2_500, -750, 3_500, 50], [0, 1_200, 500, 500]],
+        &[[2_500, -750, 3_500, 50], [-500, 1_200, 1_000, 500]],
     )]);
     let gap: Vec<bool> = [7_200, 7_400, 8_000, 8_600, 8_800]
         .map(|x| held(&t, v(x, 0)))
@@ -329,7 +329,29 @@ fn a_line_past_an_edge_goes_only_where_a_body_can_walk() {
     }
 }
 
-/// What must stay as it was before #5650, to the micrometre: each walk's line and a hash of its rows.
+/// A line begun at the very middle of the stretch two squares share, where the first piece's line has no length left:
+/// what it goes on to is a way a body can walk too.
+#[test]
+fn a_line_begun_on_the_edge_itself_goes_only_where_a_body_can_walk() {
+    let mut t = fence_and_crate();
+    let (from, to) = (v(8_260, 150), v(11_000, -1_000));
+    let mut map = sim::routes::Map::build(&t.tree, t.ground, &|_| 0).expect("the map");
+    let spot = |p| map.spot(t.ground, p).expect("on the ground");
+    let (a, b) = (spot(from), spot(to));
+    let route = map
+        .route(&t.tree, a, b, sim::walk::water::WALKER)
+        .expect("a route");
+    let [x, z] = *route.first_line.last().expect("the edge");
+    assert_eq!(z, 0, "the edge between the two squares");
+    let (points, whole) = line(&mut t, v(x, z), to).expect("a line");
+    println!("from the middle of the edge, ({x}, {z}) mm: {points:?}, whole {whole}");
+    for s in points.windows(2) {
+        assert!(clear(&t, s[0], s[1]), "through a thing: {s:?}");
+    }
+}
+
+/// What must stay as it was before #5650, to the micrometre: each walk's line, whether it ends at its goal, and a
+/// hash of its rows, as main's code gave them (at 5cdcb3c2c).
 #[test]
 fn walks_with_a_clear_way_past_the_edge_are_as_they_were() {
     let block = || world(&[thing(1, [3_000, 5_000, 0], &[[0, 0, 500, 2_000]])]);
@@ -339,30 +361,43 @@ fn walks_with_a_clear_way_past_the_edge_are_as_they_were() {
             block(),
             v(-20_000, -3_000),
             v(20_000, -9_000),
+            vec![[-20_000_000, -3_000_000], [20_000_000, -9_000_000]],
+            true,
+            "3697c7b4aa2c821a",
         ),
         (
             "round a box in its own square, then across an edge to the goal",
             block(),
             v(4_500, 5_200),
             v(-5_000, 5_000),
+            vec![[4_500_000, 5_200_000], [4_013_572, 2_757_912], [3_717_536, 2_474_224], [2_282_464, 2_474_224], [1_992_978, 2_747_481], [62_228, 8_190_072], [-5_000_000, 5_000_000]],
+            true,
+            "d59877bd3016fd56",
         ),
         (
             "round a box in its own square, then across two edges",
             block(),
             v(4_500, 5_200),
             v(-20_000, 5_600),
+            vec![[4_500_000, 5_200_000], [4_013_572, 2_757_912], [3_717_536, 2_474_224], [2_282_464, 2_474_224], [1_992_978, 2_747_481], [110_707, 8_166_565], [-16_000_000, 8_000_000]],
+            false,
+            "ee80c57e997d184b",
         ),
         (
             "round a box inside one square",
             block(),
             v(4_500, 5_200),
             v(1_200, 5_100),
+            vec![[4_500_000, 5_200_000], [4_013_572, 2_757_912], [3_717_536, 2_474_224], [2_282_464, 2_474_224], [1_993_356, 2_746_920], [1_200_000, 5_100_000]],
+            true,
+            "f7594331216dba93",
         ),
     ];
-    for (what, mut t, from, to) in cases {
+    for (what, mut t, from, to, was, was_whole, rows) in cases {
         let (points, whole) = line(&mut t, from, to).expect("a line");
+        assert_eq!((&points, whole), (&was, was_whole), "{what}: its line");
         let w = reaches(what, &mut t, from, to, [1000, 0]);
-        println!("PIN {what}: {points:?}, {whole}, {:?}", w.digest());
+        assert_eq!(w.digest(), rows, "{what}: its rows");
         for s in points.windows(2) {
             assert!(clear(&t, s[0], s[1]), "{what}: through a thing: {s:?}");
         }

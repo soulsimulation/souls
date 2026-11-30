@@ -20,9 +20,10 @@ fn goal() -> Vec3 {
     v3(-2_200_000, 0, 2_500_000)
 }
 
+/// A point in the flight's own frame (mm: `along` from its foot, negative, to its top), to a whole mm.
 fn flight_point(along: i64, across: i64) -> Vec3 {
     let turn = Quat::from_yaw_mdeg(FLIGHT[3]).unwrap();
-    let p = turn.rotate(v3(along, 0, across)).unwrap();
+    let p = turn.rotate(v3(along * 1000, 0, across * 1000)).unwrap();
     let mm = |v: i64| (v + 500).div_euclid(1000) * 1000;
     v3(mm(FLIGHT[0] * 1000 + p.x), 0, mm(FLIGHT[2] * 1000 + p.z))
 }
@@ -299,7 +300,9 @@ fn between(tag: &str) -> Between {
         apart(start.position, inside),
         world_did(&entries, from)
     );
-    let sides = apart(start.position, flight_point(-600, 0)) <= 100_000;
+    // 600 mm toward the foot, worked out apart from `flight_point`.
+    assert!(apart(inside, v3(73_000, 0, 6_277_000)) <= 1_500, "{inside:?}");
+    let sides = apart(start.position, inside) <= 60_000;
     assert!(
         got.kind == 1 && start.frame.node == ground && sides && start.position.x > 0,
         "NOT TESTED: the Soul is not between the flight's sides, short of the edge"
