@@ -614,7 +614,7 @@ pub(crate) fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3) -> bool {
 /// Whether two carriers walking at once, each from its first point to its second in the same time, keep their room
 /// (#5612): never nearer than two bodies' radii, or than they start when they start nearer, and at least two radii
 /// apart where they end. Their way past each other is a straight line, so its nearest point is every moment's.
-pub(crate) fn keep_apart(a: (Vec3, Vec3), b: (Vec3, Vec3), room: i128) -> bool {
+fn keep_apart(a: (Vec3, Vec3), b: (Vec3, Vec3), room: i128) -> bool {
     let past = |p: Vec3, q: Vec3| Vec3::new(p.x - q.x, 0, p.z - q.z);
     let (start, end) = (past(a.0, b.0), past(a.1, b.1));
     off_segment(Vec3::ZERO, start, end) >= room.min(on_plan(start, Vec3::ZERO))
@@ -624,16 +624,16 @@ pub(crate) fn keep_apart(a: (Vec3, Vec3), b: (Vec3, Vec3), room: i128) -> bool {
 /// Another body on the ground, as a new point is judged against it (#5612): where it is, on the ground's plan, and how
 /// far from there it reaches, µm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Other {
-    pub(crate) at: Vec3,
-    pub(crate) reaches: i64,
+struct Other {
+    at: Vec3,
+    reaches: i64,
 }
 
 /// Every body on `ground` but `crew`, at `now` ([`Other`]), within a body's height of `feet`: a moving one where its
 /// last sample has carried it since. One that lies, or is in a slot (seated, lying or riding), reaches its whole height
 /// and its radius from its node, whichever way it lies and wherever along it its node is; any other its radius. None
 /// when a body cannot be placed or the controller has none such: no new point is taken then, never a guess.
-pub(crate) fn others(
+fn others(
     tree: &Tree,
     ground: Id,
     crew: &[Id],
