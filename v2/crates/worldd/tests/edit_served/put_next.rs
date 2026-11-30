@@ -11,9 +11,15 @@ fn full(id: Id) -> String {
     format!("{:032x}-{}", 1, id.counter())
 }
 
+/// A made-up holder of this probe's own: `mars:frame_stand`'s entry with one place, in its middle.
+const CRADLE: &str = r#"{"format": "souls-entry/1", "kind": "yard:cradle", "owner": "thing",
+  "slots": {"frame": {"admits": "thing", "kinds": ["mars:rack_upright"], "most": 1, "at_mm": [0, 100, 0]}},
+  "geometry": {"under": "open", "bounds_mm": [1419, 300, 600]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
 fn kinds_json() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
-    let mut out = Vec::new();
+    let mut out = vec![format!("\"yard:cradle\":{CRADLE}")];
     for f in std::fs::read_dir(root).unwrap() {
         let p = f.unwrap().path();
         if p.extension().is_none_or(|e| e != "json") {
@@ -151,6 +157,9 @@ fn client_walks(
         Some(json::Value::Arr(a)) => a
             .iter()
             .map(|p| {
+                if let Some(json::Value::Str(_)) = p.get("1") {
+                    return BTreeMap::from([(1, w.ground.to_value()), (3, arr(p.get("3").unwrap()))]);
+                }
                 let mut m = BTreeMap::from([(1, arr(p.get("1").unwrap()))]);
                 if let Some(h) = p.get("3") {
                     m.insert(3, arr(h));
@@ -224,6 +233,7 @@ struct Case {
 async fn start(tag: &str, case: &Case) -> String {
     let d = fresh(tag);
     let (facts, _) = three_bays_world(&d);
+    std::fs::write(d.join("entries/yard_cradle.json"), CRADLE).unwrap();
     let w = seed_entries(&d, &facts, 2, (84, -27), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
@@ -256,9 +266,10 @@ async fn start(tag: &str, case: &Case) -> String {
             (place(thing(&w, &rules, "mars:rack_upright", Ok((stand, 1)))), stand, 1)
         }
         "row" => {
-            let stand = place(thing(&w, &rules, "mars:deck_row_2", Err((78 * M, -27_500_000))));
-            (place(thing(&w, &rules, "mars:rack_upright_12ft", Err((84 * M, -27 * M)))), stand, 2)
+            let stand = place(thing(&w, &rules, "mars:deck_row_2", Err((78 * M, -26_500_000))));
+            (place(thing(&w, &rules, "mars:rack_upright_12ft", Ok((stand, 1)))), stand, 2)
         }
+        "cr" => (n("yard-frame-e3"), place(thing(&w, &rules, "yard:cradle", Err((84 * M, -28 * M)))), 1),
         "e1" => (n("yard-frame-e1"), n("yard-stand-e"), 1),
         "e2" => (n("yard-frame-e2"), n("yard-stand-e"), 2),
         _ => (n("yard-frame-e3"), n("yard-stand-e2"), 1),
@@ -323,9 +334,11 @@ async fn start(tag: &str, case: &Case) -> String {
     solids("at the start");
     let out = if home.z < -27 * M { 3 * M } else { -3 * M };
     walk_two(&s, &mut a, &mut b, frame_ends(home), "to its edges").await;
-    let c = crew_of(&s, &mut a, &mut b, w.ground).await;
-    let got = a.act("part:take", c, part_of(part)).await;
-    assert_eq!(got.kind, 1, "first take: {got:?}");
+    // Out of the row, as a4's crews take a frame out of a bay: a crew on the frame itself, then `part:unseat`.
+    let c = crew_of(&s, &mut a, &mut b, if row { part } else { w.ground }).await;
+    let first = if row { "part:unseat" } else { "part:take" };
+    let got = a.act(first, c, part_of(part)).await;
+    assert_eq!(got.kind, 1, "first {first}: {got:?}");
     // West of the stand, where a4's crew comes from.
     let yard = if row { v3(84 * M, 0, -28_500_000) } else { v3(home.x - 8 * M, 0, if home.z < YARD_MID_Z { -28 * M } else { -20 * M }) };
     walk_two(&s, &mut a, &mut b, frame_ends(yard), "out").await;
@@ -568,5 +581,145 @@ fn put_next_grips() {
             let got = a.act("carry:set-down", crew, BTreeMap::new()).await;
             println!("  set down: {} {} {}", got.kind, got.reason, got.detail);
         }
+    });
+}
+
+/// The span the engine last stored at a take, by its own print.
+fn last_span() -> i64 {
+    let t = std::fs::read_to_string(std::env::var("PUT_PROBE").expect("the engine's print")).unwrap();
+    let l = t.lines().rfind(|l| l.starts_with("ENGINE take")).expect("a take");
+    l.rsplit(' ').next().unwrap().parse().unwrap()
+}
+
+/// #5612, the two halves in one run: PUT_ROUNDS takes by the client's own `carry grip` in one world, every span said;
+/// each one short of the cut is carried to a point by the client's `carry to`, put there (or `here`), and, refused, its
+/// next is followed as written by the front or the back, three rounds at most. Then it is set down for the next take.
+#[test]
+#[ignore = "probe"]
+fn put_next_joined() {
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
+        let d = fresh("p5612j");
+        let (facts, _) = three_bays_world(&d);
+        let w = seed_entries(&d, &facts, 2, (84, -27), Some(&d.join("entries")));
+        let socket = d.join("s");
+        let served = serve_with(&w, &socket, None);
+        served.line("listening ", 120);
+        let im = import_eden::load(&facts).unwrap();
+        let actors: Vec<Actor> = w.souls.iter().map(|s| Actor::Soul(*s)).collect();
+        let (url, tokens) = gateway(&socket, &actors).await;
+        let mut a = GwSoul::new(&url, &tokens[0], &w, w.souls[0]).await;
+        let mut b = GwSoul::new(&url, &tokens[1], &w, w.souls[1]).await;
+        let s = Site { w: &w, g: w.ground, crew: pinned_activity(&w, "mars:carry_activity") };
+        let part = im.nodes["yard-frame-e3"];
+        let rounds: usize = std::env::var("PUT_ROUNDS").unwrap().parse().unwrap();
+        let mut c: Option<Id> = None;
+        let mut short = 0usize;
+        for n in 0..rounds {
+            let at = where_is(&w, part).2;
+            // The two start 1.6 to 3.2 m off, on sides that change every take.
+            let far = 1.6e6 + 0.4e6 * (n % 5) as f64;
+            let turn = |k: usize, more: f64| {
+                let t = std::f64::consts::TAU * k as f64 / 8.0 + more;
+                v3(at.x + (far * t.cos()) as i64, 0, at.z + (far * t.sin()) as i64)
+            };
+            let (p, q) = (turn(n, 0.1 * n as f64), turn(n + 3 + n / 8, 0.07 * n as f64));
+            for (soul, to) in [(&mut a, p), (&mut b, q)] {
+                let got = soul.act("eden:walk", w.ground, to_point(to)).await;
+                if got.kind != 1 {
+                    println!("  to its start: {} {} {}", got.kind, got.reason, got.detail);
+                }
+            }
+            let ids = (body_of(&w, a.soul), body_of(&w, b.soul));
+            if !grip_both(&w, &mut a, &mut b, part, ids, c).await {
+                println!("JOIN {n} => a grip walk was refused");
+                continue;
+            }
+            let crew = match c {
+                Some(c) => c,
+                None => crew_of(&s, &mut a, &mut b, w.ground).await,
+            };
+            c = Some(crew);
+            let got = a.act("part:take", crew, part_of(part)).await;
+            if got.kind != 1 {
+                println!("JOIN {n} => take refused {} {}", got.reason, got.detail);
+                continue;
+            }
+            engine_said();
+            let span = last_span();
+            if n == 0 {
+                walk_two(&s, &mut a, &mut b, frame_ends(v3(at.x - 8 * M, 0, -28 * M)), "out of the stand").await;
+            }
+            if span >= 2 * 952_001 {
+                println!("JOIN {n} => span {span}: not short, set down");
+                let got = a.act("carry:set-down", crew, BTreeMap::new()).await;
+                println!("  set down: {} {}", got.kind, got.reason);
+                continue;
+            }
+            // Short: the front's or the back's, at a point or `here`, in turn.
+            let (back, here) = (short % 2 == 1, short % 4 >= 2);
+            short += 1;
+            let goal = if at.x < 82 * M { (84, -28) } else { (80, -28) };
+            let to = format!("{}.000,{}.000", goal.0, goal.1);
+            let to_req = |to: &str| format!("{{\"kind\":\"carry\",\"do\":\"to\",\"crew\":\"{}\",\"where\":\"{to}\"}}", full(crew));
+            println!("SHORT {n}: span {span}, sender {}, {}", if back { "back" } else { "front" }, if here { "here" } else { "a point" });
+            let mut where_to = to.clone();
+            let (walks, _) = client_walks(&w, crew, ids, ids.0, part, &to_req(&to), true);
+            for p in walks {
+                let got = a.act("eden:walk", w.ground, p).await;
+                println!("  first carry to {to}: {} {} {}", got.kind, got.reason, got.detail);
+            }
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            let mut put = BTreeMap::from([
+                (1, w.ground.to_value()),
+                (3, Value::Array(vec![int(goal.0 * M), int(0), int(goal.1 * M)])),
+            ]);
+            if here {
+                let req = format!("{{\"kind\":\"part\",\"do\":\"put\",\"crew\":\"{}\",\"into\":\"here\"}}", full(crew));
+                let me = if back { ids.1 } else { ids.0 };
+                put = client_walks(&w, crew, ids, me, part, &req, true).0[0].clone();
+            }
+            let mut end = String::new();
+            for round in 0..=3 {
+                let me = if back { ids.1 } else { ids.0 };
+                let who = if back { &mut b } else { &mut a };
+                if round > 0 {
+                    let (walks, _) = client_walks(&w, crew, ids, me, part, &to_req(&where_to), true);
+                    for p in walks {
+                        let got = who.act("eden:walk", w.ground, p).await;
+                        println!("  round {round} carry to {where_to}: {} {} {}", got.kind, got.reason, got.detail);
+                    }
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+                let got = who.act("part:put", crew, put.clone()).await;
+                println!("  round {round} put: {} {} {}", got.kind, got.reason, got.detail);
+                engine_said();
+                if got.kind == 1 {
+                    end = if round == 0 { "PUT AT ONCE".into() } else { format!("CLEARED in round {round}") };
+                    break;
+                }
+                end = format!("NOT CLEARED after {round} rounds, last {}", got.reason);
+                // The next as it is written: `carry to <crew> x,z, then part put <crew> x,z` (the put's own words).
+                let next = format!("next: carry to {} ", show(crew));
+                let Some(rest) = got.detail.split(&next).nth(1) else {
+                    end = format!("{end}; its answer names no `carry to`: {}", got.detail);
+                    break;
+                };
+                where_to = rest.split(", then part put").next().unwrap().to_owned();
+                let xz: Vec<i64> = where_to
+                    .split(',')
+                    .map(|v| (v.parse::<f64>().unwrap() * 1e6).round() as i64)
+                    .collect();
+                put = BTreeMap::from([
+                    (1, w.ground.to_value()),
+                    (3, Value::Array(vec![int(xz[0]), int(0), int(xz[1])])),
+                ]);
+            }
+            println!("JOIN {n} => span {span} SHORT, {} {}: {end}", if back { "back sends" } else { "front sends" }, if here { "here" } else { "at a point" });
+            if where_is(&w, part).0 == Some(crew) {
+                let got = a.act("carry:set-down", crew, BTreeMap::new()).await;
+                println!("  set down: {} {}", got.kind, got.reason);
+            }
+        }
+        println!("JOINED: {short} of {rounds} takes were short");
     });
 }
