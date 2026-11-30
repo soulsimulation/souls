@@ -1908,7 +1908,10 @@ struct Follow {
     tick: u64,
     /// Each body's last row: the tick, and where.
     rows: BTreeMap<Id, (u64, Vec3)>,
-    /// Each Soul's last order in the log's inputs: the tick it was taken at, and its verb.
+    /// Each body's last order in the log's inputs, whose `soul` is its body's id (`answers.rs`): the tick it was taken
+    /// at, and its verb.
+    sent: BTreeMap<Id, (u64, String)>,
+    /// The same by Soul, by each body's `souls:body-of` link.
     orders: BTreeMap<Id, (u64, String)>,
     /// When each Soul's client was last said to come or go: the tick, and whether it's here.
     here: BTreeMap<Id, (u64, bool)>,
@@ -1922,7 +1925,7 @@ impl Follow {
                 for i in inputs {
                     match i {
                         Input::Intent { soul, verb, .. } => {
-                            self.orders.insert(*soul, (*tick, verb.as_str().to_owned()));
+                            self.sent.insert(*soul, (*tick, verb.as_str().to_owned()));
                         }
                         Input::Presence { here, away, whole } => {
                             if *whole {
@@ -1957,6 +1960,48 @@ impl Follow {
                 }
             }
         }
+        for (body, soul) in self.track.bodies() {
+            if let Some(o) = self.sent.get(&body) {
+                self.orders.insert(soul, o.clone());
+            }
+        }
+    }
+
+    /// What the grips of each crew that name `body` say, by the engine's own reader: each hold's body, grip, point and
+    /// hands, the middle of those hands (where its reach is measured to) and where a holder of it stands, all µm in the
+    /// load's own frame.
+    fn grips_of(&self, body: Id) -> Vec<String> {
+        (self.track.nodes.keys())
+            .filter_map(|crew| {
+                Some((
+                    crew,
+                    Holds::read(self.track.fields.get(&(*crew, FIELDS[2]))?)?,
+                ))
+            })
+            .filter(|(_, h)| h.holds.iter().any(|x| x.body == body))
+            .map(|(crew, h)| {
+                let holds: Vec<_> = (h.holds.iter())
+                    .map(|x| {
+                        let stand = sim::activity::carry::grips::stance(x).0;
+                        (
+                            show(x.body),
+                            &x.grip,
+                            x.at,
+                            x.hands,
+                            ("middle", x.middle()),
+                            ("stance", stand),
+                        )
+                    })
+                    .collect();
+                format!(
+                    "GRIPS of {} on {}, phase {}, since {}: {holds:?}",
+                    show(*crew),
+                    show(h.load),
+                    h.phase,
+                    h.since
+                )
+            })
+            .collect()
     }
 
     fn ago(&self, tick: u64) -> String {
@@ -2387,7 +2432,10 @@ fn loop_0_read_kept() {
                     ticks[*n],
                     show(*body)
                 );
-                for l in f.structure().iter().chain(&f.souls(f.rows[body].1)) {
+                for l in (f.structure().iter())
+                    .chain(&f.grips_of(*body))
+                    .chain(&f.souls(f.rows[body].1))
+                {
                     say!("{seed}: WORLD MOVE, JUST BEFORE part {n}: {l}");
                 }
             }
@@ -2400,7 +2448,7 @@ fn loop_0_read_kept() {
                     continue;
                 }
                 let off = (ticks[*n] as i64 - ticks[*m] as i64) * 50;
-                for (b, at) in rows_of(p).iter().filter(|r| r.0 == *body) {
+                for (b, at) in rows_of(p).iter() {
                     say!(
                         "{seed}: NEAR MOVE {m}: {off} ms: a row of {}: {at:?}",
                         show(*b)
@@ -2436,7 +2484,10 @@ fn loop_0_read_kept() {
                         .get(*n + 1)
                         .is_none_or(|t| t.abs_diff(ticks[*m]) > 100)
                 {
-                    for l in now.iter().chain(&f.souls(f.rows[body].1)) {
+                    for l in (now.iter())
+                        .chain(&f.grips_of(*body))
+                        .chain(&f.souls(f.rows[body].1))
+                    {
                         say!("{seed}: NEAR MOVE {m}: {off} ms: STATE: {l}");
                     }
                 }
