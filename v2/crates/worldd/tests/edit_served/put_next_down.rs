@@ -179,7 +179,9 @@ async fn walk_1m(soul: &mut GwSoul, ground: Id, body: Id, mid: Vec3, who: &str) 
 
 async fn down(tag: &str, t: &str) -> String {
     let f: Vec<&str> = t.split(',').collect();
-    let (place, back, mode) = (f[0], f[3] == "b", f[4]);
+    // `np<mode>`: no put before the set-down (a start of its own, never counted with the others).
+    let (place, back, mode) = (f[0], f[3] == "b", f[4].strip_prefix("np").unwrap_or(f[4]));
+    let no_put = f[4].starts_with("np");
     let [te, tw] = [1, 2].map(|k| f[k].parse::<i64>().unwrap() * 1000);
     let d = super::put_next::fresh(tag);
     let (facts, _) = three_bays_world(&d);
@@ -270,12 +272,19 @@ async fn down(tag: &str, t: &str) -> String {
     } else {
         BTreeMap::from([(1, w.ground.to_value()), (3, Value::Array(vec![int(mid.x), int(0), int(mid.z)]))])
     };
-    let got = a.act("part:put", c, put).await;
-    println!("  put: {} {} {}", got.kind, got.reason, got.detail);
-    if got.kind == 1 {
-        return format!("span {span}: the put went in, so there was nothing to set down here");
-    }
-    let refused = got.reason.clone();
+    let refused = if no_put {
+        println!("  no put is sent in this start");
+        "no put sent".to_owned()
+    } else {
+        let got = a.act("part:put", c, put).await;
+        println!("  put: {} {} {}", got.kind, got.reason, got.detail);
+        if got.kind == 1 {
+            return format!("span {span}: the put went in, so there was nothing to set down here");
+        }
+        got.reason.clone()
+    };
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    println!("  at rest before the set-down: front {:?} back {:?}, the part rides its crew: {}", now_at(fb), now_at(bb), where_is(&w, part).0 == Some(c));
     let both = [("front", fb), ("back", bb)];
     let (_, parts0) = parts_in(&w.dir);
     let mut from = probe_lines().len();
