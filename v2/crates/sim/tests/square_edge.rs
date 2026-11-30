@@ -588,9 +588,10 @@ fn ground_before_a_line_is_near_only_within_the_grids_rounding() {
 }
 
 /// Every point the mover holds that rounds onto a line is found within the millimetre the map's rounding can take it
-/// off its ground, however the ground before the line slants to it: a block past the line, and boxes turned by many
-/// angles whose sides cut the ground before it slantwise up to the line. Each place an edge of that ground meets the
-/// line is tried every 100 µm for 1.5 mm each way.
+/// off its ground, however the ground before the line slants to it: a block past the line, and boxes past it turned by
+/// many angles, a corner of each reaching over the line, so that the ground widens away from it and a held point beside
+/// the corner can round to the line off that ground. Each place an edge of that ground meets the line is tried every
+/// 100 µm for 1.5 mm each way along it.
 #[test]
 fn a_held_point_by_a_slanted_edge_on_a_line_is_found_within_a_millimetre() {
     let make = |s: i64| world(&[block(SQUARE, 2_000, 6_000, s)], None, None);
@@ -598,7 +599,7 @@ fn a_held_point_by_a_slanted_edge_on_a_line_is_found_within_a_millimetre() {
     let (mut corners, mut held, mut off_spot, mut most) = (0, 0, 0, 0);
     for turn in (1..90).step_by(4) {
         for dx in [0, 137, 411] {
-            let im = with_turned(flush, [15_300 - dx, 5_000], turn * 1_000);
+            let im = with_turned(flush, [16_400 + dx, 5_000], turn * 1_000);
             let (map, surface, g) = ground(&im);
             let open = OpenGround::of(&im.tree, g, HUMAN_RADIUS).expect("the ground");
             let on_line: std::collections::BTreeSet<i64> = open
