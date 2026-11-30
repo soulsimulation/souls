@@ -554,10 +554,19 @@ impl Case {
         ];
         let by = S.get(walk).copied().unwrap_or_else(|| {
             let d = [to[0] - self.middle[0], to[1] - self.middle[1]];
-            let l = dot(d, d).isqrt().max(1);
-            d.map(|v| (i128::from(v) * i128::from(ARRIVES) / l) as i64)
+            // Its length rounded up, so the walk never ends farther off than 50,000 µm.
+            let l = dot(d, d).isqrt() + 1;
+            let by = d.map(|v| (i128::from(v) * i128::from(ARRIVES) / l) as i64);
+            // On an axis it ends exactly 50,000 µm off.
+            match d {
+                [x, 0] => [x.signum() * ARRIVES, 0],
+                [0, z] => [0, z.signum() * ARRIVES],
+                _ => by,
+            }
         });
-        [to[0] + by[0], to[1] + by[1]]
+        let at = [to[0] + by[0], to[1] + by[1]];
+        assert!(!far(at, to), "{by:?}");
+        at
     }
 
     /// The whole run from `start`: how it ends, and its walks.
