@@ -66,16 +66,17 @@ const setup=()=>ready??=(async()=>{
   // the test tray: a 300 by 200 by 20 mm slab, gripped in the middle of its underside, with no bite
   tray.kind='eden:test_tray';tray.points={grip:{role:'grip',at_mm:[0,0,0]}};tray.geometry={bounds_mm:[300,20,200]};
   tray.looks.model='look:test_tray';tray.looks.shape={...tray.looks.shape,shapes:[{kind:'box',at:[0,10,0],size:[300,20,200],tint:'shell'}]};
+  const side=structuredClone(bowl);side.points.grip.at_mm=[120,60,0];
   const kinds=new CreatorKinds(),entry=(k:object)=>new TextEncoder().encode(JSON.stringify(k));
-  kinds.apply([{id:'entry:bowl',kind:'souls:kind',parent:null,defines:'eden:soup_bowl@aa',entry:entry(bowl)},{id:'entry:tray',kind:'souls:kind',parent:null,defines:'eden:test_tray@aa',entry:entry(tray)}],[]);
+  kinds.apply([{id:'entry:side',kind:'souls:kind',parent:null,defines:'eden:soup_bowl@bb',entry:entry(side)},{id:'entry:bowl',kind:'souls:kind',parent:null,defines:'eden:soup_bowl@aa',entry:entry(bowl)},{id:'entry:tray',kind:'souls:kind',parent:null,defines:'eden:test_tray@aa',entry:entry(tray)}],[]);
   setHeldKinds(kinds);setHumanGround(()=>0);
   templates={} as typeof templates;
   for(const rig of RIGS){const wire=CHARACTER_WIRE[rig],mesh=await load(wire.mesh);mesh.animations=(await load(wire.clips)).animations;templates[rig]=templateFromGltf(rig,mesh);}
 })();
 
-type Case={rig:Rig;posture:Posture;hand:Hand;thing:Thing|null};
+type Case={rig:Rig;posture:Posture;hand:Hand;thing:Thing|'side'|null};
 type Extra={gestures?:Gesture[];partner?:boolean;samples?:object[];seatMoves?:object[];held?:object[];consumes?:object[];seconds?:number;clock?:number};
-const held=(c:{thing:Thing|null},hand:Hand,soup=2)=>({id:'thing',kind:c.thing==='tray'?'eden:test_tray@aa':'eden:soup_bowl@aa',parent:native.body,slot:hand==='left'?7:4,pos:[0,0,0],rot:[Q,0,0,0],fields:{28:soup}});
+const held=(c:{thing:Thing|'side'|null},hand:Hand,soup=2)=>({id:'thing',kind:c.thing==='tray'?'eden:test_tray@aa':c.thing==='side'?'eden:soup_bowl@bb':'eden:soup_bowl@aa',parent:native.body,slot:hand==='left'?7:4,pos:[0,0,0],rot:[Q,0,0,0],fields:{28:soup}});
 const seat={height:465,lie:false,heading:.7},P=[2000,0,3000],ahead=(m:number)=>[Math.round(P[0]+1000*m*Math.cos(.7)),0,Math.round(P[2]+1000*m*Math.sin(.7))];
 type Wrist={extension:number;ulnar:number;bend:number;twist:number;forearm:number};
 const WRIST=['extension','ulnar','bend','twist','forearm'] as const;
@@ -83,7 +84,7 @@ type Snap={drawn:boolean;hand:Hand|null;tilt:number;thing:THREE.Vector3[];arm:TH
 const PARTS=['thing','arm','free','head'] as const;
 class Play{
   people:TakePeople;c:Case;clock:number;
-  private bound:ReturnType<Play['bind']>|undefined;
+  private bound=new Map<Arm,ReturnType<Play['bind']>>();
   constructor(c:Case,extra:Extra={}){
     this.c=c;this.clock=extra.clock??QUIET;const base=[{at:0,p:P,...(c.posture==='seat'?{seat}:{})}];
     const look={family:'humanoid',model:c.rig,params:{},nativeBody:native.body,nativeKindHash:native.kindHash,nativeResources:native.resources};
@@ -127,9 +128,12 @@ class Play{
       head:[V(.1,0,0),V(0,.1,0)].map(p=>p.applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion())).add(at(head)).sub(at(h))),
       palm:palm(mine),freePalm:palm(free),rigid:local?local.elements.slice():null,pitch:Math.asin(Math.max(-1,Math.min(1,gaze.y)))*DEG,yaw:Math.atan2(-gaze.z,gaze.x)*DEG};
   }
-  /** Degrees from the rig's bind pose, at the moment last shown. Extension (to the back of the hand) and ulnar are positive. */
-  wrist():Wrist{
-    const {h,arm}=this.parts(),a=arm(this.c.hand),b=this.bound??=this.bind(h,a),q=b.turn(a.hand.matrixWorld).multiply(b.hand);
+  /** Degrees from the rig's bind pose (neutral: the hand and forearm as bound), at the moment last shown. extension: the
+   * hand bent to its back is positive, to its palm (flexion) negative. ulnar: to the little finger positive, to the thumb
+   * negative. bend: the whole angle, never signed. twist and forearm: the hand within the forearm and the forearm within
+   * the upper arm, turned about the forearm's own axis, elbow to wrist, right-handed. */
+  wrist(hand:Hand=this.c.hand):Wrist{
+    const {h,arm}=this.parts(),a=arm(hand);if(!this.bound.has(a))this.bound.set(a,this.bind(h,a));const b=this.bound.get(a)!,q=b.turn(a.hand.matrixWorld).multiply(b.hand);
     const bent=(f:THREE.Vector3,F:THREE.Vector3,A:THREE.Vector3,N:THREE.Vector3)=>({extension:Math.atan2(f.dot(N),f.dot(F))*DEG,ulnar:-Math.asin(Math.max(-1,Math.min(1,f.dot(A))))*DEG});
     const f=at(a.hand).sub(at(a.lower)).normalize(),rest=bent(b.f0,b.F,b.A,b.N),now=bent(f,...([b.F,b.A,b.N].map(v=>v.clone().applyQuaternion(q)) as [THREE.Vector3,THREE.Vector3,THREE.Vector3]));
     const about=(r:THREE.Quaternion,parent:THREE.Object3D,bone:THREE.Object3D,axis:THREE.Vector3)=>{const d=r.clone().multiply(b.turn(parent.matrixWorld).invert().multiply(b.turn(bone.matrixWorld)));let x=2*Math.atan2(d.x*axis.x+d.y*axis.y+d.z*axis.z,d.w);if(x>Math.PI)x-=2*Math.PI;if(x<-Math.PI)x+=2*Math.PI;return x*DEG;};
@@ -246,19 +250,26 @@ const CHANGES:Change[]=[
   {name:'a consume move',extra:(t,c)=>({consumes:[{name:'souls:consume@1',body:native.body,target:'thing',run:'meal',limbs:[resource(c.hand),'souls:voice'],contact:'bite',start:t,ends:[t+800_000,t+2_000_000,t+2_600_000]}]})},
 ];
 // The arm and the thing step no more than the same body's empty-handed arm does there (20 um where it does not). The free
-// arm, the head and the rest of the body are the empty-handed body's, exactly, so any step of theirs is its own.
+// arm, the head and the rest of the body are exactly main's (strays), so any step of theirs is main's.
 const limit=(bad:string[],what:string,r:ReturnType<typeof stepsOf>,c:Case,extra:Extra)=>{
   if(r.step.arm<=2e-5&&r.step.thing<=2e-5)return;
   const bare=new Play({...c,thing:null},{...extra,held:undefined});
   try{for(const k of ['arm','thing'] as const){if(r.step[k]<=2e-5)continue;const t=r.where[k],own=between(bare.snap(t-1.2e-7),bare.snap(t+1.2e-7)).arm;
     if(r.step[k]>Math.max(2e-5,own+1e-5))bad.push(what+' steps the '+k+' '+mm(r.step[k])+' mm (empty-handed '+mm(own)+')');}}finally{bare.dispose();}
 };
-/** The first bone outside the arms that hold something that is not exactly the empty-handed body's, or ''. */
+/** The same body and moments with everything it holds held by its side: main's own drawing, which this change leaves
+ * alone. Empty hands are not main's drawing of a holder: when a seated press ends, main blends both arms' stored bases,
+ * their shoulders too, only for a body that holds something. */
+const aside=(c:Case,extra:Extra):[Case,Extra]=>[{...c,thing:'side'},{...extra,...(extra.held?{held:(extra.held as {observedAt:number;entries:object[]}[]).map(h=>({...h,entries:h.entries.map(e=>({...e,kind:'eden:soup_bowl@bb'}))}))}:{})}];
+/** The first bone outside the arms that hold something that is not exactly the side-held body's, or '', and a digest of
+ * those bones. Through a whole gesture main matches (checked below). When a seated body walks off, or a gesture is cut off
+ * by lying down, sitting, rising or a pick-up, main itself draws them a little differently for a thing in another place in
+ * the hand, so there the digest is compared with main's, case by case, in two checkouts. */
 function strays(play:Play,c:Case,extra:Extra,times:number[],both:boolean){
-  const bare=new Play({...c,thing:null},{...extra,held:undefined});
-  try{for(const t of times){const a=play.rest(t),b=bare.rest(t),skip=new Set<string>();if(both){play.parts().arm(other(c.hand)).upper.traverse(o=>skip.add(o.name));}
-    for(const [name,m] of a)if(!skip.has(name)&&m.some((v,k)=>v!==b.get(name)![k]))return name+' at '+round(t)+' s';}}finally{bare.dispose();}
-  return '';
+  const main=new Play(...aside(c,extra)),digest=createHash('sha1');let stray='';
+  try{for(const t of times){const a=play.rest(t),b=main.rest(t),skip=new Set<string>();if(both){play.parts().arm(other(c.hand)).upper.traverse(o=>skip.add(o.name));}
+    for(const [name,m] of a)if(!skip.has(name)){digest.update(name+Buffer.from(new Float64Array(m).buffer).toString('hex'));if(!stray&&m.some((v,k)=>v!==b.get(name)![k]))stray=name+' at '+round(t)+' s';}}}finally{main.dispose();}
+  return {stray,rest:digest.digest('hex')};
 }
 const record=(row:object,r:ReturnType<typeof stepsOf>)=>note({...row,step:Object.fromEntries(PARTS.map(k=>[k,um(r.step[k])])),at:Object.fromEntries(PARTS.map(k=>[k,round(r.where[k])])),fastest10:Object.fromEntries(PARTS.map(k=>[k,mm(r.most[k])])),hand50:mm(r.hand50)});
 part('no step',cases(),(c,bad)=>{
@@ -274,7 +285,7 @@ part('no step',cases(),(c,bad)=>{
     }
   }
   for(const change of CHANGES){const x=change.extra(G0,c,null),play=new Play(c,x);
-    try{const r=stepsOf(play,G0/1e6-.1,4.6,[G0/1e6,G0/1e6+.4,G0/1e6+.5,G0/1e6+.6]),stray=strays(play,c,x,[1.95,2.05,2.2,2.5,3],!!change.both);record({part:'step',...c,act:'(none)',change:change.name,stray},r);limit(bad,change.name,r,c,x);if(stray)bad.push(change.name+' changes '+stray);}finally{play.dispose();}}
+    try{const r=stepsOf(play,G0/1e6-.1,4.6,[G0/1e6,G0/1e6+.4,G0/1e6+.5,G0/1e6+.6]),{stray,rest}=strays(play,c,x,[1.95,2.05,2.2,2.5,3],!!change.both);record({part:'step',...c,act:'(none)',change:change.name,stray,rest},r);limit(bad,change.name,r,c,x);}finally{play.dispose();}}
 });
 
 // 2 and 6: a gesture cut off partway, at a quarter, half and three quarters of it, by everything; played and sought
@@ -289,55 +300,60 @@ part('cut off partway',cases(['bowl']),(c,bad)=>{
       try{
         const r=stepsOf(play,t-.05,t+.75,[t,t+.4]);
         let sought=0;for(const s of [t+.013,t+.21]){const cold=new Play(c,made);try{play.snap(s-.2);const a=play.snap(s),b=cold.snap(s);for(const k of PARTS)sought=Math.max(sought,a[k].length===b[k].length?apart(a[k],b[k]):Infinity);}finally{cold.dispose();}}
-        const stray=strays(play,c,made,[t+.02,t+.2,t+.5],CHANGES.some(x=>x.both&&what.endsWith(x.name)));
-        record({part:'cut',...c,act:act.name,share,change:what,seek:um(sought),stray},r);
-        limit(bad,act.name+' at '+share+' '+what,r,c,made);if(stray)bad.push(act.name+' at '+share+' '+what+' changes '+stray);if(sought>2e-5)bad.push(act.name+' at '+share+' '+what+': a seek is '+mm(sought)+' mm away');
+        const {stray,rest}=strays(play,c,made,[t+.02,t+.2,t+.5],CHANGES.some(x=>x.both&&what.endsWith(x.name)));
+        record({part:'cut',...c,act:act.name,share,change:what,seek:um(sought),stray,rest},r);
+        limit(bad,act.name+' at '+share+' '+what,r,c,made);if(sought>2e-5)bad.push(act.name+' at '+share+' '+what+': a seek is '+mm(sought)+' mm away');
       }finally{play.dispose();}
     }
   }
 });
 
 // 3: arriving, leaving and changing hands, with no gesture and 0.2 s into one: level at every 10 ms of the 0.4 s ease,
-// and no picture in a hand the thing has left
+// and no picture in a hand the thing has left. With no gesture the trace has, every 10 ms: ms, tilt, how far the thing, the
+// wrist and the palm moved from the shoulder in the last 10 ms (mm; -1: no thing in this hand then), and the wrist's angles.
 part('arriving, leaving and changing hands',cases(),(c,bad)=>{
   const hands:[string,object[],Hand|null][]=[['pick-up',[{observedAt:0,entries:[]},{observedAt:G0,entries:[held(c,c.hand)]}],c.hand],['put-down',[...first(c),{observedAt:G0,entries:[]}],null],['hand change',[...first(c),{observedAt:G0,entries:[held(c,other(c.hand))]}],other(c.hand)]];
   for(const [what,entries,hand] of hands)for(const act of [null,...acts(c.hand).filter(a=>!a.partner&&a.make(0).press===undefined)]){
     const x={held:entries,gestures:act?[act.make(G0-200_000)]:[],seconds:5},play=new Play(c,x);
     try{
-      let tilt=0;const tilts:number[]=[],before=play.snap(G0/1e6-5e-8),r=stepsOf(play,G0/1e6-.05,G0/1e6+.5,[G0/1e6,G0/1e6+.4]);
+      let tilt=0;const tilts:number[]=[],trace:number[][]=[],before=play.snap(G0/1e6-5e-8),r=stepsOf(play,G0/1e6-.05,G0/1e6+.5,[G0/1e6,G0/1e6+.4]);
       for(let i=0;i<=40;i++){const s=play.snap(G0/1e6+i*.01);if(!s.drawn!==!hand){bad.push(what+' '+(act?.name??'alone')+': '+(hand?'nothing':'a picture')+' drawn '+i*10+' ms after');break;}
+        if(!act){const own=what==='hand change'?other(c.hand):c.hand,now=G0/1e6+i*.01,p=play.snap(now-.01,own),o=play.snap(now,own),w=play.wrist(own);
+          trace.push([i*10,round(o.tilt),o.drawn&&p.drawn&&o.hand===p.hand?mm(o.thing[0].distanceTo(p.thing[0])):-1,mm(o.arm[1].distanceTo(p.arm[1])),mm(o.palm.distanceTo(p.palm)),...WRIST.map(k=>round(w[k]))]);}
         if(hand){if(play.parts().picture!.hand!==hand)bad.push(what+': in the wrong hand');tilt=Math.max(tilt,s.tilt);if(i%5===0)tilts.push(round(s.tilt));}}
-      record({part:'hands',...c,act:act?.name??'(none)',change:what,drawnBefore:before.drawn,tilt:round(tilt),tilts},r);
+      record({part:'hands',...c,act:act?.name??'(none)',change:what,drawnBefore:before.drawn,tilt:round(tilt),tilts,...(act?{}:{trace})},r);
       if(tilt>1)bad.push(what+' '+(act?.name??'alone')+' tilts '+tilt.toFixed(1)+' degrees');limit(bad,what+' '+(act?.name??'alone'),r,c,x);
     }finally{play.dispose();}
   }
 });
 
-// 4 and 5: no accepted gesture goes invisible. Every bone outside the holding arm is the empty-handed gesture's, exactly.
+// 4 and 5: no accepted gesture goes invisible. Every bone outside the holding arm is main's, exactly, and the head turns
+// as far as it does empty-handed.
 // Where the empty-handed gesture takes the holding arm's palm 0.15 m or more from where the idle body holds it, the palm
-// with the thing is, at the gesture's furthest, within a fifth of that travel of the empty hand's own place: so an arm that
+// with the thing is, at the gesture's furthest, within a fifth of that travel of where main puts the hand of the same body
+// holding a thing by its side (main draws sit-ups and stargaze differently with a thing than without one): so an arm that
 // stops making its gesture fails, whatever the other bones do. The ruling's own measure, a palm that goes 0.8 as far from
 // its carry, is its own test below.
 part('every gesture stays visible',cases(),(c,bad,ratio)=>{
   for(const act of acts(c.hand)){
     const end=G0/1e6+act.seconds,x={gestures:[act.make(G0)],partner:act.partner,seconds:Math.ceil(end+3)};
-    const gesture=new Play(c,x),still=new Play(c,{seconds:x.seconds}),empty=new Play({...c,thing:null},x),rest=new Play({...c,thing:null},{seconds:x.seconds});
+    const gesture=new Play(c,x),still=new Play(c,{seconds:x.seconds}),empty=new Play({...c,thing:null},x),rest=new Play({...c,thing:null},{seconds:x.seconds}),main=new Play(...aside(c,x));
     try{
-      const travel={held:0,empty:0,freeHeld:0,freeEmpty:0},peaks={pitch:[0,0],yaw:[0,0]};let furthest=G0/1e6,peak=G0/1e6,out=0,changed='',hidden=0,n=0;const digest=createHash('sha1');
+      const travel={held:0,empty:0,freeHeld:0,freeEmpty:0},peaks={pitch:[0,0],yaw:[0,0]};let furthest=G0/1e6,peak=G0/1e6,out=0,changed='',hidden=0,n=0,emptyOff=0,emptyBone='';const path:number[][]=[];const digest=createHash('sha1');
       for(let i=0;G0/1e6+i*.02<=end+1e-9;i++){const t=G0/1e6+i*.02,a=gesture.snap(t),b=still.snap(t),d=empty.snap(t),e=rest.snap(t);n++;if(!a.drawn)hidden++;
         travel.held=Math.max(travel.held,a.palm.distanceTo(b.palm));const went=d.palm.distanceTo(e.palm);if(went>travel.empty){travel.empty=went;furthest=t;}
         const all=went+d.freePalm.distanceTo(e.freePalm)+apart(d.head,e.head);if(all>out){out=all;peak=t;}
         travel.freeHeld=Math.max(travel.freeHeld,a.freePalm.distanceTo(b.freePalm));travel.freeEmpty=Math.max(travel.freeEmpty,d.freePalm.distanceTo(e.freePalm));
         for(const k of ['pitch','yaw'] as const){peaks[k][0]=Math.max(peaks[k][0],Math.abs(a[k]-b[k]));peaks[k][1]=Math.max(peaks[k][1],Math.abs(d[k]-e[k]));}}
-      for(let i=0;G0/1e6-.1+i*.05<=end+2.2;i++){const t=G0/1e6-.1+i*.05,a=gesture.rest(t),b=empty.rest(t);
-        for(const [name,m] of a){digest.update(name+Buffer.from(new Float64Array(m).buffer).toString('hex'));if(!changed&&m.some((v,k)=>v!==b.get(name)![k]))changed=name+' at '+round(t-G0/1e6)+' s';}}
-      const a=gesture.snap(furthest),d=empty.snap(furthest),off=a.palm.distanceTo(d.palm);
-      note({part:'visible',...c,act:act.name,travel:Object.fromEntries(Object.entries(travel).map(([k,v])=>[k,mm(v)])),off:mm(off),furthest:round(furthest-G0/1e6),peak:round(peak-G0/1e6),head:peaks,hidden:hidden/n,changed,rest:digest.digest('hex')});
+      for(let i=0;G0/1e6-.1+i*.05<=end+2.2;i++){const t=G0/1e6-.1+i*.05,a=gesture.rest(t),b=main.rest(t),e=empty.rest(t);path.push(gesture.snap(t).palm.toArray().map(x=>mm(x)));
+        for(const [name,m] of a){const off=Math.max(...m.map((v,k)=>Math.abs(v-e.get(name)![k])));if(off>emptyOff){emptyOff=off;emptyBone=name+' at '+round(t-G0/1e6)+' s';}digest.update(name+Buffer.from(new Float64Array(m).buffer).toString('hex'));if(!changed&&m.some((v,k)=>v!==b.get(name)![k]))changed=name+' at '+round(t-G0/1e6)+' s';}}
+      const off=gesture.snap(furthest).palm.distanceTo(main.snap(furthest).palm);
+      note({part:'visible',...c,act:act.name,travel:Object.fromEntries(Object.entries(travel).map(([k,v])=>[k,mm(v)])),off:mm(off),furthest:round(furthest-G0/1e6),peak:round(peak-G0/1e6),head:peaks,hidden:hidden/n,changed,emptyOff:um(emptyOff),emptyBone,path,rest:digest.digest('hex')});
       if(travel.empty>=.15&&travel.held<.8*travel.empty)ratio.push(act.name+': the palm goes '+mm(travel.held)+' of '+mm(travel.empty)+' mm');
-      if(travel.empty>=.15&&off>.2*travel.empty)bad.push(act.name+': at its furthest the palm is '+mm(off)+' mm from the gesture ('+mm(travel.empty)+' mm out)');
+      if(travel.empty>=.15&&off>.2*travel.empty)bad.push(act.name+': at its furthest the palm is '+mm(off)+' mm from where main puts it ('+mm(travel.empty)+' mm out)');
       if(changed)bad.push(act.name+' changes '+changed);
       for(const k of ['pitch','yaw'] as const)if(peaks[k][0]!==peaks[k][1])bad.push(act.name+' turns the head '+k+' '+round(peaks[k][0])+' of '+round(peaks[k][1])+' degrees');
-    }finally{gesture.dispose();still.dispose();empty.dispose();rest.dispose();}
+    }finally{gesture.dispose();still.dispose();empty.dispose();rest.dispose();main.dispose();}
   }
 });
 
@@ -355,6 +371,46 @@ part('a seek draws what playing draws',cases(['bowl']),(c,bad)=>{
       if(worst>2e-5)bad.push(act.name+' is '+mm(worst)+' mm off at '+round(when-G0/1e6)+' s');
     }finally{play.dispose();}
   }
+});
+
+// 7: the wrist angles on poses anyone can work out: the arm as bound is 0 in all five; then the one joint turned by a known
+// angle about a known line reads that angle and leaves the others at 0.
+test('E309 the wrist angles are right on poses worked out by hand',async()=>{
+  await setup();
+  for(const rig of RIGS)for(const hand of HANDS){
+    const play=new Play({rig,posture:'stand',hand,thing:null});
+    try{
+      play.show(3);const {h,arm}=play.parts(),a=arm(hand);let skinned:THREE.SkinnedMesh|undefined;
+      h.traverse(o=>{const m=o as THREE.SkinnedMesh;if(!skinned&&m.isSkinnedMesh&&[a.upper,a.lower,a.hand].every(b=>m.skeleton.bones.includes(b as THREE.Bone)))skinned=m;});
+      const sk=skinned!.skeleton,bind=(b:THREE.Object3D)=>sk.boneInverses[sk.bones.indexOf(b as THREE.Bone)].clone().invert();
+      const asBound=()=>{for(const b of [a.lower,a.hand])new THREE.Matrix4().copy(bind(b.parent!)).invert().multiply(bind(b)).decompose(V(),b.quaternion,V());a.upper.updateMatrixWorld(true);};
+      const turn=(b:THREE.Object3D,axis:THREE.Vector3,degrees:number)=>{const up=b.parent!.getWorldQuaternion(new THREE.Quaternion()),q=b.getWorldQuaternion(new THREE.Quaternion());
+        b.quaternion.copy(up.invert().multiply(new THREE.Quaternion().setFromAxisAngle(axis,degrees/DEG)).multiply(q));b.updateMatrixWorld(true);};
+      const check=(what:string,want:Partial<Wrist>,about=.6)=>{const w=play.wrist(hand);note({part:'angles',rig,hand,what,...w});
+        for(const k of WRIST)assert.ok(Math.abs(w[k]-(want[k]??0))<about,[rig,hand,what,k,w[k].toFixed(2),'not',want[k]??0].join(' '));};
+      const axes=()=>{const f=at(a.hand).sub(at(a.lower)).normalize(),F=at(a.fingers[5]).sub(at(a.hand)).normalize(),A=at(a.fingers[13]).sub(at(a.fingers[1]));A.addScaledVector(F,-A.dot(F)).normalize();return {f,F,A,N:V().crossVectors(F,A).multiplyScalar(a.side>0?-1:1)};};
+      asBound();check('as bound',{});
+      const about=(axis:THREE.Vector3)=>axis.clone().normalize();
+      asBound();turn(a.hand,axes().f,30);check('the hand turned 30 about the forearm',{twist:30});
+      asBound();turn(a.lower,axes().f,50);check('the forearm turned 50 about itself, the hand with it',{forearm:50});
+      // bent 40 about the line across the palm, the way that takes the fingers away from the palm's side: to its back
+      asBound();{const {F,A,N}=axes(),way=Math.sign(V().crossVectors(about(A),F).dot(N));turn(a.hand,about(A),-40*way);const w=play.wrist(hand);note({part:'angles',rig,hand,what:'bent 40 to its back',...w});
+        assert.ok(Math.abs(w.extension-40)<3,rig+' '+hand+' extension '+w.extension);assert.ok(Math.abs(w.bend-40)<3,rig+' '+hand+' bend '+w.bend);}
+      // bent 20 about the palm's own line, the way that takes the fingers toward the little finger
+      asBound();{const {F,A,N}=axes(),way=Math.sign(V().crossVectors(about(N),F).dot(A));turn(a.hand,about(N),20*way);const w=play.wrist(hand);note({part:'angles',rig,hand,what:'bent 20 to the little finger',...w});
+        assert.ok(Math.abs(w.ulnar-20)<3,rig+' '+hand+' ulnar '+w.ulnar);assert.ok(Math.abs(w.bend-20)<3,rig+' '+hand+' bend '+w.bend);}
+    }finally{play.dispose();}
+  }
+});
+
+// 7: the carry itself, with no gesture: the numbers beside the stills (only measured), and the skin inside the thing
+part('the plain carry',cases(),(c,bad)=>{
+  const list:[string,Extra,number][]=[[c.posture==='seat'?'seated':'standing',{},4],...(c.posture==='seat'?[]:[['walking',{samples:[{at:0,p:P},{at:2e6,p:P},{at:6e6,p:ahead(4.8)}]},3.6]] as [string,Extra,number][])];
+  for(const [what,extra,t] of list){const play=new Play(c,extra);
+    try{const s=play.snap(t),w=play.wrist(),{h,picture}=play.parts(),n=skinInside(h,picture!.picture.object);
+      note({part:'plain',...c,act:what,tilt:round(s.tilt),...Object.fromEntries(WRIST.map(k=>[k,round(w[k])])),inside:n.count,insideBones:n.bones});
+      if(s.tilt>1)bad.push(what+' tilts '+round(s.tilt)+' degrees');if(n.count)bad.push(what+' has '+n.count+' skin points inside the thing');
+    }finally{play.dispose();}}
 });
 
 // the sip is parked (#5607): a recorded consume move of the held thing, by the hand that holds it, draws nothing. Not one
