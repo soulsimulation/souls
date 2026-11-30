@@ -234,3 +234,28 @@ test('going in and out are cuts; the camera stands in the room while the Soul is
   assert.equal(frames.at(-1)!.fov, 45);
   assert.deepEqual([planner.stats.changes.enter, planner.stats.changes.exit], [1, 1]);
 });
+
+test('a hall hands over to the ordinary shots while the Soul is still in it (C16), though a room\'s vantage is otherwise left only out of every room (C15)', () => {
+  // a hall 24 m by 10 m, its door in the west wall; the Soul walks its length and stands at the far end
+  const st = new SpaceWorkerState(), map = new SpaceMap();
+  const u = st.receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]),
+    node('r', 'eden:room', [0, 0, 0], { outline: [[0, 0], [24000, 0], [24000, 10000], [0, 10000]], fields: { 9: 4000 } }),
+    node('doors', 'eden:house', [0, 0, 0], { doorways: [[0, 5000, 90000, 1000, 2100]] }),
+    wall('n', 12, -0.1, 12.2, 0.1), wall('s', 12, 10.1, 12.2, 0.1), wall('e', 24.1, 5, 0.1, 5.2), wall('w1', -0.1, 2.25, 0.1, 2.25), wall('w2', -0.1, 7.75, 0.1, 2.25)], removed: [] } });
+  if (u) map.apply(u);
+  const at = (t: number): Vec3 => [Math.min(22, -8 + t * 1.4), 0, 5];
+  const inp = (t: number): SubjectIn => { const future: number[] = []; for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) future.push(s, ...at(t + s)); return { kind: 'soul', members: [{ id: 'a', p: at(t), future }] }; };
+  const interior = new Interior(map), planner = new FollowPlanner(map, null, interior), dt = 1 / 60;
+  assert.equal(interior.plans.of(map.roomAt(12, 1, 5))?.size, 'hall');
+  let view: View = { eye: [-12, 2, 9], look: [-8, 1, 5], fov: 45, aspect: 16 / 9 }, last: Pose | null = null, room = 0;
+  for (let i = 0; i < 45 * 60; i++) {
+    const t = i * dt, pose = planner.update(t, dt, inp(t), view);
+    if (pose.shot.startsWith('room')) room++;
+    view = { ...view, eye: pose.eye, look: pose.look }; last = pose;
+  }
+  assert.ok(room > 60, 'the hall\'s vantage was taken as the Soul went in');
+  assert.equal(planner.stats.changes.exit, 1, 'handed over once, in the hall');
+  assert.ok(!last!.shot.startsWith('room'), last!.shot);
+  const e = last!.eye;
+  assert.ok(e[0] > 0 && e[0] < 24 && e[2] > 0 && e[2] < 10 && Math.hypot(e[0] - 22, e[2] - 5) < 12, `an ordinary shot inside the hall, near the Soul: ${e}`);
+});

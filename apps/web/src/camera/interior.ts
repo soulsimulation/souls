@@ -516,6 +516,9 @@ export class Interior {
   private seen = true; private askedAt = -Infinity;
   /** A hall whose ordinary shots have taken over (until the Soul is in another room). */
   private released = 0;
+  /** Whether the hall the Soul is in has been handed to the ordinary shots (the planner may then leave its vantage
+   *  with the Soul still indoors: everywhere else a room's vantage is left only once the Soul is out of every room). */
+  get handed(): boolean { return this.released !== 0; }
   /** Whether the camera stands at `held` yet (C12: the planner may make it wait its turn at the cut limiter). */
   private used = false;
 

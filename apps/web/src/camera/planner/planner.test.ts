@@ -4,7 +4,9 @@ import { BLOCKED, SpaceMap } from '../space-map/space-map.ts';
 import { SpaceWorkerState } from '../space-map/space-map.worker.ts';
 import type { MapNode } from '../space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner.ts';
-import { BAND, candidates, DEG, judge, kindOf } from './shots.ts';
+import { ViewRoses } from '../space-map/rose.ts';
+import { OwnSpace } from '../rides.ts';
+import { BAND, candidates, CLOSE, DEG, faceOf, judge, kindOf, sideOf, wrap, type Space } from './shots.ts';
 import { SubjectModel, type SubjectIn, type Vec3 } from './subject.ts';
 
 const Q = 2 ** 30;
@@ -34,19 +36,19 @@ function along(points: [number, number][], speed = 1.4): Walk {
   };
 }
 /** What the page gives: where the body is, and a second of its future in tenths. */
-function input(walk: Walk, t: number, known = 1): SubjectIn {
+function input(walk: Walk, t: number, known = 1, extra: Partial<SubjectIn> = {}): SubjectIn {
   const future: number[] = [];
   for (let s = 0.1; s <= known + 1e-9; s += 0.1) future.push(s, ...walk(t + s));
-  return { kind: 'soul', members: [{ id: 'a', p: walk(t), future }] };
+  return { kind: 'soul', members: [{ id: 'a', p: walk(t), future, facing: 0 }], ...extra };
 }
 
 type Frame = Pose & { t: number; p: Vec3 };
 /** Run the planner at 60 frames a second; the view handed in is the last pose it gave. */
-function run(space: SpaceMap, walk: Walk, seconds: number, start: View, planner = new FollowPlanner(space)): { frames: Frame[]; planner: FollowPlanner } {
+function run(space: Space, walk: Walk, seconds: number, start: View, planner = new FollowPlanner(space), extra: (t: number) => Partial<SubjectIn> = () => ({})): { frames: Frame[]; planner: FollowPlanner } {
   const frames: Frame[] = [], dt = 1 / 60;
   let view = start;
   for (let i = 0; i < seconds * 60; i++) {
-    const t = i * dt, pose = planner.update(t, dt, input(walk, t), view);
+    const t = i * dt, pose = planner.update(t, dt, input(walk, t, 1, extra(t)), view);
     frames.push({ ...pose, t, p: walk(t) });
     view = { ...view, eye: pose.eye, look: pose.look };
   }
@@ -175,12 +177,15 @@ test('the ladder under a cut view takes no higher camera', () => {
   // a wall drops between the camera and a still subject (the drawn scene says so; the map does not know)
   const space = mapOf();
   let blocked = false;
-  const planner = new FollowPlanner(space, (ax, _ay, az) => !(blocked && az > 0 && ax > -3 && ax < 3));
+  // (C15: the camera comes round to the subject's front first, so the wall drops wherever it has come to stand)
+  let at: Vec3 = [0, 0, 0];
+  const cutOff = (x: number, z: number) => Math.hypot(x - at[0], z - at[2]) < 2.5;
+  const planner = new FollowPlanner(space, (ax, _ay, az) => !(blocked && cutOff(ax, az)));
   const stand: Walk = () => [0, 0, 0];
   const first = run(space, stand, 8, { eye: [0, 2, 6], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, planner).frames;
   const before = first.at(-1)!;
   assert.equal(before.shot, 'hold');
-  blocked = true;
+  blocked = true; at = before.eye;
   const frames: Frame[] = [];
   let view: View = { eye: before.eye, look: before.look, fov: 45, aspect: 16 / 9 };
   for (let i = 0; i < 60 * 12; i++) {
@@ -188,7 +193,7 @@ test('the ladder under a cut view takes no higher camera', () => {
     frames.push({ ...pose, t, p: [0, 0, 0] }); view = { ...view, eye: pose.eye, look: pose.look };
   }
   const end = frames.at(-1)!;
-  assert.ok(!(end.eye[2] > 0 && end.eye[0] > -3 && end.eye[0] < 3), `it left the cut view: ${end.eye}`);
+  assert.ok(!cutOff(end.eye[0], end.eye[2]), `it left the cut view: ${end.eye}`);
   assert.ok(Math.max(...frames.map(heightOver)) <= heightOver(before) + 0.06, 'never higher than it was');
   assert.ok(frames.some((f) => f.reason === 'wait'), 'it waited first');
   const c = planner.stats.changes;
@@ -255,4 +260,145 @@ test('a wall on the camera side: the camera goes to the open side, at its height
   assert.ok(beside.at(-1)!.eye[2] < -1, `it ends on the open side: z ${beside.at(-1)!.eye[2]}`);
   assert.ok(climb(frames) < 1, `climb ${climb(frames)}`);
   assert.ok(Math.max(...frames.filter((f) => f.t > 8).map(heightOver)) <= BAND.high + 0.05);
+});
+
+// --- C15 (#5355): full shot scoring ----------------------------------------------------------------------------------
+
+/** The map with its view rose, as the page gives it to the planner. */
+const rosed = (map: SpaceMap) => new OwnSpace(map, new ViewRoses(map));
+const still: Walk = () => [0, 0, 0];
+/** The subject as the model has it after standing (or walking) for `seconds`. */
+function subjectOf(walk: Walk, seconds: number, extra: (t: number) => Partial<SubjectIn> = () => ({})) {
+  const m = new SubjectModel();
+  let s = m.update(0, 1 / 60, input(walk, 0, 1, extra(0)));
+  for (let i = 1; i < seconds * 60; i++) s = m.update(i / 60, 1 / 60, input(walk, i / 60, 1, extra(i / 60)));
+  return s;
+}
+const bearingOf = (f: Frame) => Math.atan2(f.eye[2] - f.p[2], f.eye[0] - f.p[0]);
+const hold = (s: ReturnType<typeof subjectOf>, deg: number, dist = 5) => ({ kind: 'hold' as const, az: deg * DEG, frame: s.front, dist, height: 1.5, fov: 45, anchor: [s.centre[0] + Math.cos(s.front + deg * DEG) * dist, 1.5, s.centre[2] + Math.sin(s.front + deg * DEG) * dist] as Vec3 });
+
+test('the face: three-quarter front, then front, profile, back', () => {
+  assert.ok(faceOf(40 * DEG) > faceOf(0) && faceOf(0) > faceOf(90 * DEG) && faceOf(90 * DEG) > faceOf(180 * DEG));
+  const s = subjectOf(still, 2), q = (deg: number) => judge(mapOf(), s, hold(s, deg), null).terms!.face!;
+  assert.ok(q(40) > q(0) && q(0) > q(90) && q(90) > q(180));
+});
+
+test('the background, from the rose: a wall close behind loses to depth and sky; the sun is kept out of the lens', () => {
+  // a wall 2 m south of the subject: seen from the north it is the background, seen from the south the open field is
+  const space = rosed(mapOf(box('wall', 0, 2.5, 8, 0.5, 6))), s = subjectOf(still, 2);
+  const north = judge(space, s, hold(s, -90), null).terms!.back!, east = judge(space, s, hold(s, 0), null).terms!.back!;
+  assert.ok(north < 0.2 && east > 0.9, `${north} ${east}`);
+  // the sun low in the east, behind the subject for a camera in the west looking east: in the lens
+  const open = rosed(mapOf()), sun: Vec3 = [Math.cos(20 * DEG), Math.sin(20 * DEG), 0];
+  const into = judge(open, s, hold(s, 180), null, 0, [], true, { sun }).terms!.back!, lit = judge(open, s, hold(s, 0), null, 0, [], true, { sun }).terms!.back!;
+  assert.ok(into < lit - 0.2, `${into} ${lit}`);
+});
+
+test('a thing in use shows beside the body: not in front of it, not behind it', () => {
+  // a table 1 m in front of a still Soul (it faces +x)
+  const s = subjectOf(still, 2, () => ({ things: [{ id: 'table', p: [1, 0, 0], radius: 0.5, height: 0.8 }] }));
+  const q = (deg: number) => judge(mapOf(), s, hold(s, deg, 6), null).terms!.thing!;
+  assert.ok(q(75) > q(0) && q(75) > q(180), `${q(75)} ${q(0)} ${q(180)}`);
+});
+
+test('company is never the subject: it is kept in frame where that costs the followed Soul nothing', () => {
+  const alone = subjectOf(still, 2), s = subjectOf(still, 2, () => ({ company: [{ id: 'b', p: [1.4, 0, 0], facing: Math.PI, weight: 1 }] }));
+  assert.deepEqual(s.centre, alone.centre); assert.equal(s.radius, alone.radius); assert.equal(s.height, alone.height);
+  assert.ok(s.line !== null && Math.abs(Math.sin(s.line)) < 1e-6, 'the line of action runs to the partner');
+  const q = (deg: number) => judge(mapOf(), s, hold(s, deg), null).terms!.company!;
+  // head-on the partner stands in the line to the Soul; from the side both show
+  assert.equal(q(0), 0); assert.ok(q(70) > 0.6, `${q(70)}`);
+  // and the candidates are the followed Soul's own: as many, as near, as without company
+  assert.deepEqual(candidates(s, 45, 16 / 9).map((c) => c.dist), candidates(alone, 45, 16 / 9).map((c) => c.dist));
+});
+
+test('a close shot at a beat: pushed in to from in front, steady, left again; none without a beat', () => {
+  const space = rosed(mapOf()), beat = (t: number): Partial<SubjectIn> => ({ things: t > 8 ? [{ id: 'bench', p: [0, 0, 0.3], radius: 0.8, height: 0.9 }] : [] });
+  const start: View = { eye: [5, 1.6, 3], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
+  const { frames } = run(space, still, 40, start, new FollowPlanner(space), beat);
+  const close = frames.filter((f) => f.shot === 'close');
+  assert.ok(close.length > 4 * 60 && close.length < 14 * 60, `a close shot for ${close.length / 60} s`);
+  assert.ok(close[0].t > 8 && close[0].t < 8 + 12, `it began at ${close[0].t}`);
+  for (const f of close) {
+    const d = Math.hypot(f.eye[0], f.eye[2]);
+    assert.ok(d >= CLOSE.least - 0.05 && d < 3.6, `distance ${d}`);
+    assert.ok(Math.abs(wrap(bearingOf(f))) <= 66 * DEG, `from in front: ${bearingOf(f) / DEG}`);
+    assert.ok(heightOver(f) >= BAND.low - 0.05 && heightOver(f) <= BAND.high);
+  }
+  // steady: it stands still, and nothing on the way in or out is a cut or a jolt
+  const a = close[0], b = close.at(-1)!;
+  assert.ok(Math.hypot(a.eye[0] - b.eye[0], a.eye[1] - b.eye[1], a.eye[2] - b.eye[2]) < 0.05);
+  assert.equal(frames.filter((f) => f.cut).length, 0);
+  assert.ok(jolt(frames) < 0.35, `jolt ${jolt(frames)}`);
+  assert.ok(frames.some((f) => f.shot === 'push' || f.shot === 'arc'), 'it is reached by a slow move of its own');
+  assert.notEqual(frames.at(-1)!.shot, 'close');
+  // and with no beat there is none
+  assert.ok(!run(space, still, 40, start).frames.some((f) => f.shot === 'close'));
+});
+
+test('no close shot where it could not be steady: between close walls, or while the subject moves', () => {
+  // a passage 1.2 m wide: no camera has the room a close shot asks
+  const space = rosed(mapOf(box('n', 0, -1.1, 12, 0.5, 4), box('s', 0, 1.1, 12, 0.5, 4))), s = subjectOf(still, 3);
+  for (const c of candidates(s, 45, 16 / 9, { close: true }).filter((c) => c.kind === 'close')) assert.ok(!judge(space, s, c, null, 0, [], true, { close: true, beat: 1 }).ok);
+  const walker = subjectOf(along([[0, 0], [40, 0]]), 3);
+  assert.equal(candidates(walker, 45, 16 / 9, { close: true }).filter((c) => c.kind === 'close').length, 0);
+});
+
+test('in front or behind: three-quarter front on a walk, behind as a destination comes near', () => {
+  const space = rosed(mapOf()), walk = along([[0, 0], [30, 0]]);
+  const { frames } = run(space, walk, 21, VIEW, new FollowPlanner(space), () => ({ goal: [30, 0, 0.5] }));
+  const off = (f: Frame) => Math.abs(wrap(bearingOf(f))) / DEG;
+  // the long walk: from the front quarter
+  for (const f of frames.filter((f) => f.t > 8 && f.t < 14)) assert.ok(off(f) < 80, `in front on the walk: ${off(f)} at ${f.t}`);
+  // the last metres: from behind, the destination ahead in the picture
+  assert.ok(off(frames.find((f) => f.t >= 20.5)!) > 120, `behind at the end: ${off(frames.find((f) => f.t >= 20.5)!)}`);
+  assert.equal(frames.filter((f) => f.cut).length, 0);
+});
+
+test('the same seed films the same way; ties are broken by the seed, not by chance', () => {
+  const space = rosed(mapOf()), walk = along([[0, 0], [60, 0]]), from: View = { eye: [-8, 2, 0], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
+  const sideAt = (seed: number) => Math.sign(Math.sin(bearingOf(run(space, walk, 14, from, new FollowPlanner(space, null, null, seed)).frames.at(-1)!)));
+  assert.equal(sideAt(7), sideAt(7));
+  assert.ok(new Set([1, 2, 3, 4, 5, 6, 7, 8].map(sideAt)).size === 2, 'some seeds take the left, some the right');
+});
+
+test('a subject that goes nowhere is held, not copied', () => {
+  const pts: [number, number][] = [];
+  for (let i = 0; i < 24; i++) pts.push([i % 2 ? 4 : 0, (i % 3) - 1]);
+  const space = rosed(mapOf()), { frames } = run(space, along(pts, 2.2), 36, VIEW);
+  const late = frames.filter((f) => f.t > 20);
+  assert.ok(late.filter((f) => f.shot === 'hold').length > 0.8 * late.length, 'a standing camera for most of it');
+});
+
+test('the high wide opens on a subject where it has a view, comes down by a move, and is no answer to a cut view', () => {
+  const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
+  const { frames } = run(space, along([[0, 0], [60, 0]]), 20, far);
+  assert.equal(frames[0].shot, 'wide'); assert.ok(frames[0].high && heightOver(frames[0]) > BAND.high);
+  assert.ok(down(frames[0]) < 25 * DEG, 'a wide, not an overhead view');
+  assert.equal(frames.filter((f) => f.cut && f.t > 0).length, 0, 'it comes down by a move of its own');
+  assert.ok(heightOver(frames.at(-1)!) <= BAND.high + 0.05 && !frames.at(-1)!.high);
+  assert.ok(climb(frames) < 0.5, `climb ${climb(frames)}`);
+  // between walls there is no view to open on
+  const street = rosed(mapOf(box('n', 20, -3, 40, 0.5, 9), box('s', 20, 3, 40, 0.5, 9)));
+  assert.notEqual(run(street, along([[0, 0], [60, 0]]), 2, far).frames[0].shot, 'wide');
+  // and it is never among the candidates of an ordinary decision
+  assert.ok(!candidates(subjectOf(still, 2), 45, 16 / 9, {}).some((c) => c.high));
+});
+
+test('the line of action has two sides, whichever way along it the subject goes', () => {
+  assert.equal(sideOf(null, 1), 0);
+  assert.equal(sideOf(0, 90 * DEG), sideOf(Math.PI, 90 * DEG));
+  assert.equal(sideOf(0, 90 * DEG), -sideOf(0, -90 * DEG));
+  assert.equal(sideOf(0, 10 * DEG), 0);
+});
+
+test('the skyline counts past the rose\'s reach: a ridge 300 m off closes the sky behind the subject', () => {
+  // ground 512 m across, flat but for a ridge 80 m high from x = 320 m on
+  const h = new Int32Array(65 * 65);
+  for (let j = 0; j < 65; j++) for (let i = 40; i < 65; i++) h[j * 65 + i] = 80000;
+  const map = mapOf(node('g', 'eden:ground', [0, 0, 0], { tileSize: 512000, tiles: [[0, 0, new Uint8Array(h.buffer), new Uint8Array(65 * 65)]] } as Partial<MapNode>));
+  const space = rosed(map), out = [0, 0, 0];
+  // a camera to the west looks east, at the ridge; a camera to the east looks west, at open ground
+  assert.ok(space.backdrop(10, 200, Math.PI, out)); assert.ok(out[2] > 10 && out[2] < 20, `skyline ${out[2]}`);
+  assert.ok(space.backdrop(10, 200, 0, out)); assert.ok(out[2] < 1, `skyline ${out[2]}`);
 });
