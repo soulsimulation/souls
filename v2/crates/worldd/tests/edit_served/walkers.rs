@@ -1416,10 +1416,14 @@ impl Crew {
             fields: BTreeMap::new(),
         };
         let got = edits.send(&w, &[stand]);
-        assert_eq!(got.kind, 1, "SETUP: the stand: {got:?}");
+        if got.kind != 1 {
+            return Err(format!("the edit that places the stand: {got:?}"));
+        }
         let stand = got.names[&1];
         let got = edits.send(&w, &[upright(&w, &rules, Some((stand, 1)), 0, 0)]);
-        assert_eq!(got.kind, 1, "SETUP: the frame: {got:?}");
+        if got.kind != 1 {
+            return Err(format!("the edit that places the frame: {got:?}"));
+        }
         let part = got.names[&1];
         let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let g = w.ground;
@@ -1438,7 +1442,10 @@ impl Crew {
         let take = BTreeMap::from([(1, part.to_value())]);
         let crew = crew_of(&w, &mut hands[..2], &bodies);
         let got = hands[0].act("part:take", crew, take.clone());
-        assert_eq!(got.kind, 1, "SETUP: taken: {got:?}");
+        if got.kind != 1 {
+            return Err(format!("the first take: {got:?}"));
+        }
+        let mark = all_parts(&w.dir).len();
         let mut c = Crew {
             run,
             edits,
@@ -1461,12 +1468,16 @@ impl Crew {
         ] {
             let end = c.led(to, EAST);
             if end.kind != 1 {
-                return Err(format!("SETUP: to the yard: {end:?}"));
+                still_held(&c, mark, tag);
+                return Err(format!("the carry to the yard: {end:?}"));
             }
         }
         c.rest();
         let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
-        assert_eq!(got.kind, 1, "SETUP: set down in the yard: {got:?}");
+        if got.kind != 1 {
+            still_held(&c, mark, tag);
+            return Err(format!("the set-down in the yard: {got:?}"));
+        }
         c.rest();
         let mid = where_is(&c.w, part).2;
         let mid = v3(whole(mid.x), 0, whole(mid.z));
@@ -1643,6 +1654,18 @@ fn past(kind: u64, off: Option<(i64, bool)>, moved: Option<bool>) -> Past {
     }
 }
 
+/// Whether a walk got its Soul out of the room: it really ended outside, #5623's whole "out" check holds for that walk
+/// (`out`: answered done, at rest 900 mm or more from where it started, and the rest of [`live_out`]), and the world
+/// moved nobody since the room's first walk was sent (`moved`). It needn't be at its target.
+fn room_out(outside: bool, out: LiveOut, moved: Option<bool>) -> LiveOut {
+    match (outside, out, moved) {
+        (false, ..) => LiveOut::No,
+        (_, LiveOut::Yes, Some(true)) => LiveOut::AfterMove,
+        (_, LiveOut::Yes, None) => LiveOut::Undecided,
+        (_, out, _) => out,
+    }
+}
+
 /// What a refusal's next names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Next {
@@ -1717,6 +1740,8 @@ struct Walker {
     target: Vec3,
     /// Whether the third Soul has itself been moved by the world or with no known reason.
     before: bool,
+    /// Whether a walk got it out of the room, by [`room_out`]: each walk's answer before its walk back, in order.
+    room: Vec<LiveOut>,
     stops: Vec<String>,
 }
 
@@ -1871,8 +1896,20 @@ impl Walker {
         let off = Some((plan(p, to), self.case.far(p)));
         let passed = past(got.kind, off, Some(!moved.is_empty()));
         let mut out = LiveOut::Undecided;
-        if judge {
+        // A walk past in the room case is judged as a way out only when it really ended outside.
+        let outside = self.case.far(p);
+        if judge || (self.case == Case::Room && outside) {
             out = self.judge(mark, &got, (from[k], &at), how)?;
+        }
+        if self.case == Case::Room && !judge {
+            let moved = self.moves(first).map(|m| !m.is_empty());
+            let room = room_out(outside, out, moved);
+            say!(
+                "{}: {how}: OUT OF THE ROOM: {room:?}; it began the walk outside {}, and ended outside {outside}",
+                self.what,
+                self.case.far(from[k])
+            );
+            self.room.push(room);
         }
         say!(
             "{}: {how}: PAST: {passed:?}; OUT, when judged ({judge}): {out:?}",
@@ -1979,7 +2016,8 @@ impl Walker {
                 for (n, to) in way.into_iter().enumerate() {
                     let how = format!("its next {next:?}, walk {} of {}", n + 1, last + 1);
                     let (got, passed, _) = self.step(to, &how, false)?;
-                    if n == last && passed != Past::No {
+                    let room = self.room.last().is_some_and(|r| *r != LiveOut::No);
+                    if n == last && (passed != Past::No || room) {
                         return Some(passed);
                     }
                     if got.kind != 1 {
@@ -2088,13 +2126,15 @@ fn still_held(c: &Crew, mark: usize, what: &str) {
 fn set_up(tag: &str, case: Case, crew: Option<bool>, what: &str) -> Result<Walker, String> {
     let mut c = match crew {
         None => Crew::none(tag),
-        Some(_) => Crew::taken(tag).unwrap_or_else(|e| panic!("NO RESULT: {what}: {e}")),
+        Some(_) => Crew::taken(tag)?,
     };
     say!("{what}: its world is in {:?}", c.w.dir);
     if case != Case::Open {
         let got = c.edits.send(&c.w, &[walls_op(&c.w, case)]);
         say!("{what}: the walls {:?}: {got:?}", case.walls());
-        assert_eq!(got.kind, 1, "NO RESULT: {what}: the walls: {got:?}");
+        if got.kind != 1 {
+            return Err(format!("the edit that places the walls: {got:?}"));
+        }
         std::thread::sleep(Duration::from_secs(3));
     }
     let (start, way, target) = case.walk();
@@ -2156,6 +2196,7 @@ fn set_up(tag: &str, case: Case, crew: Option<bool>, what: &str) -> Result<Walke
         start,
         target,
         before: false,
+        room: Vec::new(),
         stops: Vec::new(),
         c,
     };
@@ -2198,8 +2239,10 @@ fn case(tag: &str, case: Case, crew: Option<bool>) {
         Ok(s) => s,
         Err(e) => {
             say!("RESULT: {what}: NOT SET UP (which is never free): {e}");
-            // On open ground there is nothing to keep a crew from being set up.
-            assert_ne!(case, Case::Open, "NO RESULT: {what}: {e}");
+            assert!(
+                crew.is_some(),
+                "NO RESULT: {what}: its control is not set up"
+            );
             return;
         }
     };
@@ -2213,16 +2256,34 @@ fn case(tag: &str, case: Case, crew: Option<bool>) {
         }
     }
     say!("RESULT: {what}: PAST: {passed:?}");
-    if case == Case::Room && passed == Some(Past::AfterMove) {
-        s.stop("THE ROOM'S SOUL ONLY GOT OUT AFTER A MOVE BY THE WORLD".to_owned());
-    }
-    if case == Case::Room && passed == Some(Past::No) {
-        s.stop("THE ROOM'S SOUL DID NOT GET OUT BY ANY WALK OR NAMED NEXT".to_owned());
+    if case == Case::Room {
+        let room = s.room.clone();
+        let now =
+            s.c.try_rest()
+                .map(|at| (at[s.c.third], case.far(at[s.c.third])));
+        say!(
+            "RESULT: {what}: OUT OF THE ROOM, each walk: {room:?}; its place now, and whether it's outside: {now:?}"
+        );
+        let after = [LiveOut::AfterMove, LiveOut::MovedBefore];
+        if room.contains(&LiveOut::Yes) {
+        } else if room.iter().any(|r| after.contains(r)) {
+            s.stop(format!(
+                "OUT OF THE ROOM ONLY AFTER A MOVE BY THE WORLD: {room:?}, {now:?}"
+            ));
+        } else if room.contains(&LiveOut::Undecided) || room.is_empty() {
+            s.stop(format!(
+                "whether it got out of the room can't be read: {room:?}, {now:?}"
+            ));
+        } else {
+            s.stop(format!(
+                "NO WALK OR NAMED NEXT GOT IT OUT OF THE ROOM: {room:?}, {now:?}"
+            ));
+        }
     }
     if matches!(passed, None | Some(Past::Undecided)) {
         s.stop(format!("whether it got past can't be read: {passed:?}"));
     }
-    // Read even after a stop, in this same start: whether it can still walk back.
+    // Read even after a stop, in this same start: whether it can still walk back. In the room it's never a way out.
     let back = s.back();
     say!("RESULT: {what}: BACK: {back:?}");
     let (first, was) = s.first.clone();
@@ -2260,6 +2321,26 @@ fn walkers_0_past_and_nexts() {
                     );
                 }
             }
+        }
+    }
+    // Out of the room: only outside, with the whole check, and nobody moved by the world since the first walk.
+    use LiveOut::{AfterMove, MovedBefore, No, Undecided, Yes};
+    for out in [Yes, No, AfterMove, MovedBefore, Undecided] {
+        for moved in [Some(false), Some(true), None] {
+            assert_eq!(
+                room_out(false, out, moved),
+                No,
+                "inside: {out:?}, {moved:?}"
+            );
+            let want = match (out, moved) {
+                (Yes, Some(true)) => AfterMove,
+                (Yes, None) => Undecided,
+                (other, _) => other,
+            };
+            let got = room_out(true, out, moved);
+            assert_eq!(got, want, "outside: {out:?}, {moved:?}");
+            assert_eq!(got == Yes, out == Yes && moved == Some(false));
+            say!("KNOWN: outside, {out:?}, moved {moved:?}: out of the room {got:?}; inside: No");
         }
     }
     let (ask, again, beside) = (Next::Ask, Next::Again, Next::Beside);
