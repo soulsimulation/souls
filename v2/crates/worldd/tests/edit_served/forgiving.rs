@@ -526,10 +526,10 @@ impl Crew {
     /// How many of the rows of `span` have a carrier's body (a circle of its radius) in seated part `n`.
     pub fn rows_in(&self, r: &Read, n: usize, span: (usize, usize)) -> usize {
         let q = &self.seated[n].2;
-        let path = r.path(&[self.f, self.b], span);
-        let within_it = |p: &Vec3| within(q, [p.x, p.z], R - 1);
-        path.iter()
-            .filter(|(_, at)| at.iter().any(within_it))
+        let inside = |p: &Vec3| within(q, [p.x, p.z], R - 1);
+        let ours = r.rows.iter().filter(|w| w.0 >= span.0 && w.0 < span.1);
+        ours.filter(|w| w.2 == self.f || w.2 == self.b)
+            .filter(|w| inside(&w.3))
             .count()
     }
 
