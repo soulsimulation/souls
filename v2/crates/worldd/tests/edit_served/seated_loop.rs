@@ -1697,6 +1697,14 @@ impl Track {
         }
     }
 
+    /// Each node that another is in and that no record made. A log's records make every node but the root, which the
+    /// header makes (`Replica::start`), so on its own records alone this is the root, and nothing else.
+    fn unmade(&self) -> std::collections::BTreeSet<Id> {
+        (self.nodes.values().map(|n| n.1))
+            .filter(|p| !self.nodes.contains_key(p))
+            .collect()
+    }
+
     /// Each Soul's body, by its `souls:body-of` link: (body, Soul).
     fn bodies(&self) -> Vec<(Id, Id)> {
         (self.links.values())
@@ -2229,6 +2237,14 @@ fn loop_0_read_worlds() {
         let (full, _) = served_copy(&w);
         let mut copy = replica::apply::Replica::start(full.header().stored()).expect("a header");
         let mut f = Follow::default();
+        // The root is the header's, not a record's: the tracker starts with it as the replica does. A second tracker,
+        // on the records alone, as the kept logs are read, must find that the root is all they don't make.
+        let (root, kind) = {
+            let n = (copy.tree().node(copy.tree().root())).expect("the root");
+            (n.id(), n.kind().as_str().to_owned())
+        };
+        f.track.nodes.insert(root, (kind, root, None));
+        let mut bare = Track::default();
         let (mut parts, mut nodes) = (0, 0);
         let mut holders: Vec<(u64, Vec<Id>)> = vec![(0, Vec::new())];
         for r in read_log(dir) {
@@ -2240,6 +2256,13 @@ fn loop_0_read_worlds() {
             copy.apply(p).expect("the log's own part applies");
             let (wrong, all) = differs(&f.track, copy.tree());
             assert!(wrong.is_empty(), "{name}: part {n}: {wrong:?}");
+            p.effects.iter().for_each(|e| bare.apply(e));
+            let unmade: Vec<Id> = bare.unmade().into_iter().collect();
+            assert_eq!(
+                unmade,
+                [root],
+                "{name}: part {n}: not made by the log's records"
+            );
             (parts, nodes) = (parts + 1, all);
             let mut now: Vec<Id> = f.since.0.keys().map(|k| k.2).collect();
             now.sort();
@@ -2307,6 +2330,17 @@ fn loop_0_read_kept() {
                 Read::Inputs(..) => None,
             })
             .collect();
+        let mut bare = Track::default();
+        parts
+            .iter()
+            .flat_map(|p| &p.effects)
+            .for_each(|e| bare.apply(e));
+        let unmade = bare.unmade();
+        assert_eq!(
+            unmade.len(),
+            1,
+            "NO RESULT: {seed}: not only the root is unmade: {unmade:?}"
+        );
         let said = words(&parts);
         let at: Vec<(usize, Id)> = (said.iter().filter(|w| held_up(w)))
             .map(|w| (w.part, w.body().expect("NO RESULT: an end with no body")))
