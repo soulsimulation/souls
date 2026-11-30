@@ -1556,9 +1556,9 @@ const PEG: &str = r#"{"format": "souls-entry/1", "kind": "yard:peg", "owner": "t
 /// places the crate (it has a box on main) and the peg. Expected on main: not known. From the code, the put goes
 /// through, and a restart then cuts the ground from under the second Soul.
 ///
-/// Whether the world should refuse the put is for the redesign, so either answer to it is taken. What is asserted: if
-/// it goes through, it leaves no body in the crate, and the second Soul can walk away after each restart. That Soul
-/// does not walk before the first restart, and walks back toward the peg before the second.
+/// Whether the world should refuse the put is for the redesign: a refusal says what it answers and stops the test with
+/// `NO RESULT`. What is asserted: it leaves no body in the crate, and the second Soul can walk away after each restart.
+/// That Soul does not walk before the first restart, and walks back toward the peg before the second.
 #[test]
 fn a_soul_where_a_forms_put_stands_a_thing_can_still_walk_away() {
     let d = scratch("pipput");
@@ -1602,11 +1602,19 @@ fn a_soul_where_a_forms_put_stands_a_thing_can_still_walk_away() {
     hands[0].walk_to(w.ground, v3(peg_at.x - 800_000, 0, peg_at.z));
     let got = socket_end(&mut hands[0].s);
     assert_eq!(got.kind, 1, "the first Soul beside the peg: {got:?}");
-    let got = hands[0].act("yard:put", peg, BTreeMap::from([(1, crate_.to_value())]));
+    let item = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"item".to_vec()),
+        crate_.to_value(),
+    ])]);
+    let got = hands[0].act("yard:put", peg, BTreeMap::from([(1, item)]));
     let (holder, _, crate_is) = where_is(&w, crate_);
     println!(
         "the put: {} {} {}; the crate in {holder:?} at {crate_is:?}; the second Soul's feet at {stood:?}",
         got.kind, got.reason, got.detail
+    );
+    assert!(
+        got.kind == 1 && holder == Some(peg),
+        "NO RESULT: the crate isn't put: {got:?}"
     );
     let mut wrong = Vec::new();
     if holder == Some(peg) {

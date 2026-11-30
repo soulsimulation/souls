@@ -411,7 +411,8 @@ const FLIGHT: Case = Case {
     tag: "pgs",
     kind: "mars:stair_flight",
     post: [0, 431],
-    half: 1_350_000,
+    // Its boxes end 1.25 m out: 0.4 m past them, clear of their cut (341 mm).
+    half: 1_650_000,
     holder: "mars:deck_bay",
 };
 
