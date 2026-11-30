@@ -433,6 +433,101 @@ fn a_target_that_is_not_clear_and_is_cut_off_measures_no_more_failed_walks() {
     }
 }
 
+/// Standable but for a 2 m square hole at each of two targets, 60 m apart. Every walk is straight, or, while `shut`,
+/// there is none to the north of either hole. Keeps each walk measured.
+struct Kept {
+    shut: bool,
+    walks: Vec<(Vec3, Vec3)>,
+}
+
+fn holes() -> [Target; 2] {
+    [target(0), target(60_000_000)]
+}
+
+impl Ground for Kept {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let hole = |t: &Target| (p.x - t.at[0]).abs() < 1_000_000 && p.z.abs() < 1_000_000;
+        (!holes().iter().any(hole)).then_some((p, p))
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        self.walks.push((a, b));
+        (!self.shut || b.z <= 0).then(|| flat(a, b))
+    }
+}
+
+/// #5592: the walks an ask has measured are kept for that ask alone. None is measured twice in one ask; another ask in
+/// the same pass measures its own, so its answer and its walks are the same in either order; and an ask after the
+/// ground has changed, or after its first place was let go, measures them again.
+#[test]
+fn the_walks_measured_for_one_ask_are_not_kept_for_another_or_past_a_change_of_the_ground() {
+    let id = |n| Id::new(replica::ids::Scope([0x6c; 16]), n).unwrap();
+    let ask = |n: u64, t: Target, z: i64| Ask {
+        who: id(n),
+        order: id(n + 100),
+        node: node(),
+        from: Vec3::new(t.at[0], 0, z),
+        target: t,
+        carried: false,
+    };
+    let [near, far] = holes();
+    let (a, b) = (ask(1, near, 9_000_000), ask(2, far, 8_000_000));
+    let written = |shut: bool, asks: &[Ask]| {
+        let mut g = Kept {
+            shut,
+            walks: Vec::new(),
+        };
+        let mut spots = Spots::new();
+        spots.write(&mut g, asks, 0).unwrap();
+        let of = |w: &Ask| spots.of(w.who, &w.target);
+        let from = |w: &Ask| -> Vec<Vec3> {
+            let mine = g.walks.iter().filter(|x| x.0 == w.from);
+            mine.map(|x| x.1).collect()
+        };
+        asks.iter().map(|w| (of(w), from(w))).collect::<Vec<_>>()
+    };
+    for shut in [false, true] {
+        let (one, other) = (written(shut, &[a]), written(shut, &[b]));
+        for (place, walks) in one.iter().chain(&other) {
+            assert!(matches!(place, Some(Ok(_))), "a place: {place:?}");
+            let once: BTreeSet<_> = walks.iter().collect();
+            assert!(!walks.is_empty() && once.len() == walks.len(), "each once");
+        }
+        let (ab, ba) = (written(shut, &[a, b]), written(shut, &[b, a]));
+        assert_eq!(ab, [one.clone(), other.clone()].concat(), "as each alone");
+        assert_eq!(ba, [other, one].concat(), "in either order");
+    }
+    // One set of tables, the same body asking again: after its place is let go, then after a change of the ground.
+    let mut g = Kept {
+        shut: false,
+        walks: Vec::new(),
+    };
+    let mut spots = Spots::new();
+    let mut pass = |g: &mut Kept, asks: &[Ask], changed: bool| {
+        if changed {
+            spots.invalidate_geometry();
+        }
+        g.walks.clear();
+        spots.write(g, asks, 0).unwrap();
+        (spots.of(a.who, &a.target), g.walks.clone())
+    };
+    let first = pass(&mut g, &[a], false);
+    assert!(first.0.unwrap().unwrap().z > 0, "its own, north side");
+    pass(&mut g, &[], false);
+    assert_eq!(pass(&mut g, &[a], false), first, "measured again");
+    pass(&mut g, &[], false);
+    g.shut = true;
+    let shut = pass(&mut g, &[a], true);
+    assert!(shut.0.unwrap().unwrap().z <= 0, "the ground as it is now");
+    assert_eq!(
+        vec![(shut.0, shut.1.iter().map(|w| w.1).collect::<Vec<_>>())],
+        written(true, &[a]),
+        "as tables made on it"
+    );
+}
+
 /// #4171: a walk sent while the world carries its body across a link (part way up a stair, on no floor's ground) is
 /// not refused `spot-none-free` with every place free: its ask waits, unanswered, and is granted once the body has
 /// landed. An asker off the ground and not carried is refused as before.
