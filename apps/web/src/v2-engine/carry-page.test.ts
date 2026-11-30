@@ -60,3 +60,13 @@ test('a held frame seated half turned in its slot: the world\'s hold points go t
  for(const[who,x]of[['draw-a',-.5715],['draw-b',.5715]]as const)for(const p of[f.bodies[who].hands.left,f.bodies[who].hands.right]){
   assert(Math.abs(p[0]-x)<1e-9,`${who} x ${p[0]}`);assert(Math.abs(p[2]-(20+1.448+.038))<1e-9,`${who} on the outer face, beyond the slot: z ${p[2]}`);}
 });
+test('#5568: the carry page reads only load-kind nodes, and a kind defined after its node arrived joins them',()=>{
+ const parts=new CarriedParts({apply:()=>{}},bundledEntries({load:{kind:'fixture:part',points:{grip:{role:'grip',at_mm:[0,0,0]}},geometry:{bounds_mm:[1000,1000,3000]}}})),byBody=new Map<string,string>();
+ parts.receive({t:'snapshot',s:{nodes:[n('ground',null,{kind:'fixture:ground'}),n('beam','ground',{pos:[1000000,0,0]}),n('late','ground',{kind:'fixture:late@2',pos:[2000000,0,0]}),n('tree','ground',{kind:'fixture:tree'})],removed:[]}});
+ assert.deepEqual(Object.keys(carryPageAt(500000,byBody,parts)!.loads),[entityId('beam')]);
+ const entry=new TextEncoder().encode(JSON.stringify({kind:'fixture:late',points:{grip:{role:'grip',at_mm:[0,0,0]}}}));
+ parts.receive({t:'part',p:{number:1,from:0,to:1000000,nodes:[{...n('def-late','ground',{kind:'fixture:definition'}),defines:'fixture:late',entry}],removed:[],samples:[],hash:true}as unknown as PartRec});
+ const f=carryPageAt(500000,byBody,parts)!;assert.deepEqual(f.errors,[]);
+ assert.deepEqual(Object.keys(f.loads).sort(),[entityId('beam'),entityId('late')].sort());
+ assert.deepEqual(f.loads[entityId('late')].p,[2,0,0]);
+});
