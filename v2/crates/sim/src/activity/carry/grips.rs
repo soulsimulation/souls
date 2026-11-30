@@ -470,6 +470,67 @@ mod tests {
         }
     }
 
+    /// #5521: [`super::super::inverse`], used for a load held by its grip line only, gives [`conj`]'s own answer wherever
+    /// [`conj`] gives one, and [`conj`] refuses only a half turn (no w). Wherever there is an answer it undoes the turn: a
+    /// point turned and turned back is where it was, to the rounding. Yaws, pitches and rolls by every degree, and each
+    /// yaw with each of the others by fifteens.
+    #[test]
+    fn the_carrys_inverse_is_conj_wherever_conj_has_an_answer_and_always_undoes_the_turn() {
+        use super::super::inverse;
+        let lay = Quat::new(1 << 29, -(1 << 29), -(1 << 29), -(1 << 29)).unwrap();
+        let yaw = |d: i64| Quat::from_yaw_mdeg(d * 1000).unwrap();
+        // A yaw seen with the axes passed round once and twice: a turn about each of the other two.
+        let about = |d: i64, n: i64| {
+            let mut q = yaw(d);
+            for _ in 0..n {
+                q = lay
+                    .then(q)
+                    .and_then(|q| q.then(inverse(lay).unwrap()))
+                    .unwrap();
+            }
+            q
+        };
+        let mut turns: Vec<Quat> = (0..360)
+            .flat_map(|d| (0..3).map(move |n| (d, n)))
+            .map(|(d, n)| about(d, n))
+            .collect();
+        for a in (0..360).step_by(15) {
+            for b in (0..360).step_by(15) {
+                for n in [1, 2] {
+                    turns.push(yaw(a).then(about(b, n)).unwrap());
+                }
+            }
+        }
+        let (mut same, mut half) = (0, 0);
+        for q in &turns {
+            let back = inverse(*q).expect("an inverse");
+            match conj(*q) {
+                Ok(c) => {
+                    assert_eq!(c, back, "{q:?}");
+                    same += 1;
+                }
+                Err(_) => {
+                    assert_eq!(q.parts()[0], 0, "refused, not a half turn: {q:?}");
+                    half += 1;
+                }
+            }
+            for v in [
+                Vec3::new(1_000_000, 0, 0),
+                Vec3::new(0, 1_000_000, 0),
+                Vec3::new(300_000, -700_000, 1_100_000),
+            ] {
+                let w = back.rotate(q.rotate(v).unwrap()).unwrap();
+                let off = [(w.x - v.x).abs(), (w.y - v.y).abs(), (w.z - v.z).abs()];
+                assert!(off.iter().all(|d| *d <= 2), "{q:?}: {v:?} came back {w:?}");
+            }
+        }
+        println!(
+            "INVERSE {} turns: {same} as conj, {half} half turns conj refuses",
+            turns.len()
+        );
+        assert!(same > 0 && half > 0);
+    }
+
     fn names(h: &[Hold]) -> Vec<&str> {
         h.iter().map(|h| h.grip.as_str()).collect()
     }

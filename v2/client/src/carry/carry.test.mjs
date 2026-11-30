@@ -548,9 +548,10 @@ const engineLoads = JSON.parse(readFileSync(join(FIXTURES, 'loads.json'), 'utf8'
 const library = Object.fromEntries(readdirSync(ROOT, { recursive: true }).filter((f) => f.endsWith('.json')).map((f) => [basename(f, '.json'), join(ROOT, f)]));
 
 test('#5521: every load is as the engine has it: its sizes, middle, height and every carrier\'s place', () => {
-  assert.equal(engineLoads.length, 20);
-  assert.equal(engineLoads.filter((l) => l.level).length, 4);
-  for (const want of engineLoads) {
+  const loads = engineLoads.filter((l) => !l.outcome);
+  assert.equal(loads.length, 20);
+  assert.equal(loads.filter((l) => l.level).length, 4);
+  for (const want of loads) {
     const e = want.entry ?? JSON.parse(readFileSync(want.name === 'stair_flight_r1' ? join(FIXTURES, `${want.name}.json`) : library[want.name], 'utf8'));
     const got = want.level ? levelOf(e) : loadOf(e);
     assert.ok(got, want.name);
@@ -566,12 +567,24 @@ test('#5521: every load is as the engine has it: its sizes, middle, height and e
 });
 
 test('#5521: no load there was is held level, and no command reads the size an entry states as held', () => {
-  for (const l of engineLoads.filter((x) => !x.level && x.name !== 'stair_flight_r1')) assert.equal(levelOf(JSON.parse(readFileSync(library[l.name], 'utf8'))), null, l.name);
+  for (const l of engineLoads.filter((x) => x.level === false && x.name !== 'stair_flight_r1')) assert.equal(levelOf(JSON.parse(readFileSync(library[l.name], 'utf8'))), null, l.name);
   for (const { name, entry: e } of engineLoads.filter((x) => x.level)) {
     const { held_mm: _, ...geometry } = e.geometry;
     assert.deepEqual(loadOf(e), loadOf({ ...e, geometry }), name);
     assert.equal(levelOf({ ...e, geometry }), null, name);
   }
+});
+
+test('#5521: an entry the engine cannot hold level has the same outcome and reason here, and never a place', () => {
+  const rows = engineLoads.filter((l) => l.outcome), seen = {};
+  for (const { name, outcome, why, entry: e } of rows) {
+    const load = loadOf(e), level = levelOf(e);
+    const got = !load ? 'not-a-load' : level === null ? 'by-its-sides' : level.refused ? 'refused' : 'held-level';
+    assert.deepEqual([got, level?.refused ?? ''], [outcome, why], name);
+    assert.equal(level?.places, undefined, `${name}: no place`);
+    seen[outcome] = (seen[outcome] ?? 0) + 1;
+  }
+  assert.deepEqual(seen, { 'by-its-sides': 2, refused: 14, 'not-a-load': 4 });
 });
 
 // #5501: a crew's carry starts clear. Any load, any thing: a board carried by two along its length, a post beside the

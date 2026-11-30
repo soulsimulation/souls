@@ -2107,8 +2107,10 @@ mod unchanged {
 
     const M: i64 = 1_000_000;
 
-    /// Every load in `content/kinds`, by its file's name, in order; the stair flight as it was before #5521
-    /// (`fixtures/stair_flight_r1.json`, its old revision's bytes).
+    /// Every load in `content/kinds`, by its file's name, in order; the stair flight as it was before #5521.
+    /// `fixtures/stair_flight_r1.json` is `content/kinds/construction/stair_flight.json` copied byte for byte from main
+    /// at b7966e16e (SHA-1 540fa42d833682336cd86c7ecdf4a24d69bdb88c). It is kept because the flight's entry is to get a
+    /// new revision (#5601): these checks go on proving what the old one does, and no world reads it from here.
     pub(super) fn loads() -> Vec<(String, Json)> {
         fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for f in std::fs::read_dir(d).expect("the library") {
@@ -2452,6 +2454,89 @@ mod level {
 
     fn must(ok: bool, why: impl FnOnce() -> String) -> Result<(), String> {
         if ok { Ok(()) } else { Err(why()) }
+    }
+
+    /// Every way an entry is not held level: what it states as held missing, broken or too small, grips too far apart,
+    /// out of order, along a side or at one point, and no load at all. None may be held level.
+    fn not_level() -> Vec<(&'static str, Json)> {
+        let sloped = [[-1000, 0, 0], [1000, 800, 0]];
+        let bounds = [2400, 900, 400];
+        let ok = "[2400, 50, 50, 400]";
+        let with = |bounds: [i64; 3], at: &[[i64; 3]], held: &str| {
+            let e = entry(bounds, at, [0; 4]).to_json();
+            assert_eq!(e.matches("[0,0,0,0]").count(), 1, "{e}");
+            parse(&e.replace("[0,0,0,0]", held)).expect("json")
+        };
+        let without = parse(
+            &with(bounds, &sloped, "0")
+                .to_json()
+                .replace("\"held_mm\"", "\"other_mm\""),
+        );
+        let km = 1_000_001;
+        vec![
+            ("held-missing", without.expect("json")),
+            ("held-null", with(bounds, &sloped, "null")),
+            ("held-not-a-list", with(bounds, &sloped, "2400")),
+            ("held-empty", with(bounds, &sloped, "[]")),
+            ("held-three", with(bounds, &sloped, "[2400,50,50]")),
+            ("held-five", with(bounds, &sloped, "[2400,50,50,400,1]")),
+            (
+                "held-five-one-bad",
+                with(bounds, &sloped, "[2400,-1,50,50,400]"),
+            ),
+            ("held-below-none", with(bounds, &sloped, "[2400,50,-1,400]")),
+            ("held-a-word", with(bounds, &sloped, "[2400,50,\"50\",400]")),
+            (
+                "held-too-large",
+                with(bounds, &sloped, "[2000001,50,50,400]"),
+            ),
+            (
+                "held-past-an-i64",
+                with(bounds, &sloped, "[99999999999999999999,50,50,400]"),
+            ),
+            ("held-too-short", with(bounds, &sloped, "[2000,50,50,400]")),
+            (
+                "grips-too-far-along",
+                with(
+                    [2 * km, 900, 400],
+                    &[[0, 0, 0], [km, 1, 0]],
+                    "[2000000,0,0,0]",
+                ),
+            ),
+            (
+                "grips-too-far-up",
+                with(
+                    [900, 2 * km, 400],
+                    &[[0, 0, 0], [1, km, 0]],
+                    "[2000000,0,0,0]",
+                ),
+            ),
+            (
+                "grips-out-of-order",
+                with(
+                    [2400, 2100, 400],
+                    &[[-1000, 0, 0], [990, 2050, 0], [1000, 1800, 0]],
+                    "[3600,50,50,400]",
+                ),
+            ),
+            (
+                "grips-along-a-side",
+                with(bounds, &[[-1000, 50, 0], [1000, 50, 0]], ok),
+            ),
+            (
+                "grips-along-a-side-held-broken",
+                with(bounds, &[[-1000, 50, 0], [1000, 50, 0]], "[1]"),
+            ),
+            (
+                "one-end-grip-twice",
+                with(bounds, &[[-1000, 0, 0], [-1000, 0, 0]], ok),
+            ),
+            (
+                "grips-apart-only-across",
+                with(bounds, &[[0, 0, 0], [0, 800, 0]], ok),
+            ),
+            ("one-grip", with(bounds, &[[-1000, 0, 0]], ok)),
+        ]
     }
 
     /// The load of an entry as it is to be carried.
@@ -3065,6 +3150,18 @@ mod level {
         for (name, e) in cases() {
             let from = format!(r#""level": true, "entry": {}"#, e.to_json());
             row(name, from, &load_of(&e).unwrap());
+        }
+        for (name, e) in not_level() {
+            let (outcome, why) = match (Load::of(&e), Load::level_of(&e)) {
+                (Err(_), _) => ("not-a-load", String::new()),
+                (_, Ok(None)) => ("by-its-sides", String::new()),
+                (_, Err(why)) => ("refused", why),
+                (_, Ok(Some(_))) => ("held-level", String::new()),
+            };
+            rows.push(format!(
+                r#" {{"name": "{name}", "outcome": "{outcome}", "why": {why:?}, "entry": {}}}"#,
+                e.to_json()
+            ));
         }
         let now = format!("[\n{}\n]\n", rows.join(",\n"));
         let was = include_str!("fixtures/loads.json");

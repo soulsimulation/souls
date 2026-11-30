@@ -706,18 +706,22 @@ impl Load {
         let Some(v) = entry.get("geometry").and_then(|g| g.get("held_mm")) else {
             return Ok(None);
         };
-        let held: Vec<i64> = v
+        // Any value that is no whole millimetre from 0 to twice what a grip line may span refuses the whole list.
+        let held: Option<Vec<i64>> = v
             .arr()
             .unwrap_or(&[])
             .iter()
-            .filter_map(|v| match v {
-                Json::Int(n) => i64::try_from(*n).ok().filter(|n| *n >= 0),
+            .map(|v| match v {
+                Json::Int(n) => i64::try_from(*n)
+                    .ok()
+                    .filter(|n| (0..=2 * GRIPS_MOST / 1000).contains(n))
+                    .map(|n| n * 1000),
                 _ => None,
             })
-            .map(|n| n * 1000)
             .collect();
-        let held = <[i64; 4]>::try_from(held)
-            .map_err(|_| "geometry.held_mm is [length, above, below, across]".to_owned())?;
+        let held = held
+            .and_then(|h| <[i64; 4]>::try_from(h).ok())
+            .ok_or("geometry.held_mm is [length, above, below, across]")?;
         let grips = grips::grips_of(entry)?;
         let (Some(b), Some(f)) = (grips.first(), grips.last()) else {
             return Err("a load names its grips".into());
