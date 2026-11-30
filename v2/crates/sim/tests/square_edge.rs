@@ -835,12 +835,7 @@ fn a_point_on_a_line_is_sealed_only_when_shut_in() {
         [2 * LINE - 500, 5_000_000],
     ] {
         let p = Vec3::new(p[0], 0, p[1]);
-        assert!(
-            t.view()
-                .stand_reached(g, p, (g, entry))
-                .is_some(),
-            "{p:?}"
-        );
+        assert!(t.view().stand_reached(g, p, (g, entry)).is_some(), "{p:?}");
         assert!(!t.sealed(g, p, Build::STANDARD), "{p:?}: reached");
     }
     // Ground before the line x = 16 m shut in by blocks on its other three sides, and a block past the line.
