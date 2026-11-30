@@ -84,16 +84,17 @@ export function wristRestOf(arm: Arm, holder: THREE.Object3D): THREE.Quaternion 
   return q;
 }
 
-/** A4's forearm rule: turn the forearm about its own axis by `share` of the hand's turn about it from bind, so the skin
- * at the wrist is not wrung. The wrist joint stays where it is and the hand keeps its world rotation. */
+/** A4's forearm rule: turn the forearm about its own axis (elbow to wrist) by `share` of the hand's turn about it from
+ * bind, and the hand back by as much, so the wrist stays where it is and its skin is not wrung. In the bones' own frames,
+ * so a share near zero changes nothing. */
 export function shareForearmTwist(arm: Arm, rest: THREE.Quaternion, share: number): void {
-  if (share <= 0) return;
   const axis = arm.hand.position.clone().normalize(), d = arm.hand.quaternion.clone().multiply(rest.clone().invert());
   let twist = 2 * Math.atan2(d.x * axis.x + d.y * axis.y + d.z * axis.z, d.w);
   if (twist > Math.PI) twist -= 2 * Math.PI; else if (twist < -Math.PI) twist += 2 * Math.PI;
-  const hand = arm.hand.getWorldQuaternion(new THREE.Quaternion()), forearm = wp(arm.hand).sub(wp(arm.lower)).normalize();
-  turn(arm.lower, forearm, share * twist);
-  setWorldQuat(arm.hand, hand);
+  const q = new THREE.Quaternion().setFromAxisAngle(axis, share * twist);
+  arm.lower.quaternion.multiply(q);
+  arm.hand.quaternion.premultiply(q.invert());
+  arm.lower.updateMatrixWorld(true);
 }
 
 /** Copy the open hand onto the bones by `weight` (slerp from what they are now). */

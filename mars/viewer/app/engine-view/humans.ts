@@ -1351,9 +1351,20 @@ export class HumanViews {
     const waveRestOnset=v.waveRestAge===undefined?1:smooth(v.waveRestAge/IDLE_VARIETY_ONSET);
     const restOnset = waveActive ? waveRestOnset : singFade > 0 ? v.singOnset! : normalRestOnset;
     if (v.activity === 'idle') v.singOnset = restOnset; else if (v.activity !== 'sing') v.singOnset = undefined;
+    // E309 (#5439): the held pictures are made before the idle layers are weighed, so the first frame of a seek knows them.
+    const hands = lerpHands(a.hands, b.hands, alpha);
+    const hasHands = !!(hands.left || hands.right);
+    const part = v.grip ? this.parts.get(v.grip) : undefined;
+    const gripping = !hasHands && !!((reach || part) && v.grip && v.arms.length);
+    const heldArmBlocked=!!(hasHands || gripping || v.grip || v.on || v.itemPose || v.handActuator || v.transfer || v.watering || v.cup || v.letGo || v.lastHandActuator || v.instrument || v.handHold || v.rps || v.partner || v.formPress?.length || proneW || lib.sleep || fp || v.sleepPose);
+    const canonicalHeld = this.prepareHeld(v,heldArmBlocked);
+    const canonicalArmFree = !act?.hands && !clipBody && !waveClip && !interactClip;
+    // Nobody looks around with a bowl at the mouth: a sip from a thing resting on the palm fades the look-around clip by the
+    // sip's own weight, out and back (the ordinary idle takes its share). The clip keeps its clock; no other gesture changes.
+    const lookShare = (clip?: string) => clip === LOOK_AROUND && canonicalHeld && canonicalArmFree ? 1 - this.sipping(v) : 1;
     const neutralW = extra.idleNeutral && idleFree ? (1 - w) * neutralWeight(h.name, gT) * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
     const variant = idleFree ? idleVariant(h.name, gT) : null, variantA = variant ? libAction(v.rig, variant.clip) : null;
-    const variantW = variantA ? (1 - w - neutralW) * variant!.w * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
+    const variantW = variantA ? (1 - w - neutralW) * variant!.w * lookShare(variant!.clip) * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
     v.variety = neutralW + variantW;
     // A walk starting out of an idle gesture: the legs take the walk's own ease (WALK_EASE, 0.55 s), but folded arms opening
     // that fast swung a hand 0.28 m per 50 ms. On the arms alone (arms-only copies of the gesture clips) the gesture fades
@@ -1363,7 +1374,7 @@ export class HumanViews {
     const gv = idleVariant(h.name, tSec);
     if ((v.activity === 'idle' || GAIT_ACTS.has(v.activity)) && v.walkAge !== undefined && v.walkAge < GESTURE_FADE && b.sitW === 0 && !engineHands && freeBody && !lib.cur) {
       const g = 1 - smooth(v.walkAge / GESTURE_FADE), on = v.restAgeAtWalk === undefined ? 1 : smooth(Math.min(1, v.restAgeAtWalk / IDLE_VARIETY_ONSET));
-      const n0 = extra.idleNeutral ? neutralWeight(h.name, tSec) * on : 0, v0 = gv && libAction(v.rig, gv.clip) ? (1 - n0) * gv.w * on : 0;
+      const n0 = extra.idleNeutral ? neutralWeight(h.name, tSec) * on : 0, v0 = gv && libAction(v.rig, gv.clip) ? (1 - n0) * gv.w * lookShare(gv.clip) * on : 0;
       // entry 44: the gesture level at the walk start is what was shown then: a gesture let go before setting off (let-go,
       // then the walk) is not put back on the arms (folded arms reappeared at full weight in one frame as she set off)
       if (v.walkKey === undefined || v.walkAge < v.walkKey - 0.05) v.handoffAtWalk = v.walkAge < 0.25 ? v.idleLast ?? 1 : 1;
@@ -1424,10 +1435,6 @@ export class HumanViews {
     const sitW = a.sitW + (b.sitW - a.sitW) * alpha, warmW = a.warmW + (b.warmW - a.warmW) * alpha;
     const pz: Posture = { drop: lerp(a.pose.drop, b.pose.drop, alpha), bend: lerp(a.pose.bend, b.pose.bend, alpha), rise: lerp(a.pose.rise, b.pose.rise, alpha), kneel: lerp(a.pose.kneel, b.pose.kneel, alpha) };
     const posed = pz.drop > 1e-4 || pz.bend > 1e-4 || pz.rise > 1e-4 || pz.kneel > 1e-4;
-    const hands = lerpHands(a.hands, b.hands, alpha);
-    const hasHands = !!(hands.left || hands.right);
-    const part = v.grip ? this.parts.get(v.grip) : undefined;
-    const gripping = !hasHands && !!((reach || part) && v.grip && v.arms.length);
     const gait = sitW > 0 ? null : this.gaitOf(h.position,v);
     // A grounded cosmetic layer yields to every existing support/locomotion/grip pose.
     const expression = !lib.cur && w < .05 && sitW === 0 && warmW === 0 && !v.grip && !v.on && !gait && !fp && proneW === 0 && pz.kneel === 0 && pz.bend < .1
@@ -1437,8 +1444,6 @@ export class HumanViews {
     const waterOrigins=!lib.water&&!hasHands&&!gripping&&!v.grip&&!v.on&&!gait&&!fp&&proneW===0&&sitW===0&&warmW===0&&!posed&&v.waterTransition&&v.waterTransition.weight<1?v.waterTransition.origins:[];
     const waterFrom=waterOrigins.some(x=>x.pose!==null);
     // a carried item (engine human.prop) shows in the hand whenever it is set; an activity's own prop while it runs
-    const heldArmBlocked=!!(hasHands || gripping || v.grip || v.on || v.itemPose || v.handActuator || v.transfer || v.watering || v.cup || v.letGo || v.lastHandActuator || v.instrument || v.handHold || v.rps || v.partner || v.formPress?.length || proneW || lib.sleep || fp || v.sleepPose);
-    const canonicalHeld = this.prepareHeld(v,heldArmBlocked);
     // An observed empty native hand set cannot be replaced by a generic activity-default plate/book/tool.
     // Explicit instrument owners are independent; legacy worlds without a held observation keep their defaults.
     const propActivity=act || clipBody || lib.cur ? v.activity : '';
@@ -1447,7 +1452,6 @@ export class HumanViews {
     // a thing the body carries (the engine's prop) with no activity posing the hands is in one hand at the carry point,
     // standing or walking (below); a book is carried closed and read open
     const held = !!propKind && propKind === v.propWanted;
-    const canonicalArmFree = !act?.hands && !clipBody && !waveClip && !interactClip;
     v.heldArmOwner = !heldArmBlocked && canonicalArmFree && (canonicalHeld || !!v.heldArmOrigin);
     const carried = (held || canonicalHeld) && canonicalArmFree && (sitW === 0 || canonicalHeld) && !fp && !gait;
     if (!carried) v.carrySince = undefined; else if (v.carrySince === undefined || v.carrySince > tSec) v.carrySince = tSec;
@@ -2020,6 +2024,20 @@ export class HumanViews {
     return hands.get(arm) ?? null;
   }
 
+  /** The weight of a recorded sip from this thing, resting on this hand's palm, at a contact point it has; else 0. */
+  private sipOf(v: View, current: {picture:HeldPicture; hand:'left'|'right'}, id: string) {
+    const move = v.consumeMove, contact = move?.contact ? current.picture.points?.[move.contact] : undefined;
+    const sip = move && contact && current.picture.restsOnPalm && current.picture.solid && v.shoreTime !== undefined && move.target === id && move.body === v.nativeHands?.body
+      && move.limbs?.includes(current.hand === 'left' ? 'souls:hand-left' : 'souls:hand-right') ? sipWeight(move, v.shoreTime * 1e6) : 0;
+    return {sip, contact};
+  }
+  /** The weight of the sip this body takes now from a thing resting on its palm. */
+  private sipping(v: View) {
+    let most = 0;
+    for (const [id, current] of this.heldPictures.get(v.rig.holder.name) ?? []) most = Math.max(most, this.sipOf(v,current,id).sip);
+    return most;
+  }
+
   /** E309 A4/A5: the holding arm puts its open palm up under the thing at the carry target; a recorded consume of
    * this thing by this hand with a contact point the thing has brings that point to the mouth, the thing turned to the
    * head and tilted SIP.tilt, near rim down. The elbow comes in low under the hand, so the forearm lifts the thing and
@@ -2027,9 +2045,7 @@ export class HumanViews {
    * `weight`. */
   private restingHold(v: View, arm: Arm, current: {picture:HeldPicture; hand:'left'|'right'}, id: string, rest: THREE.Matrix4,
     carry: THREE.Vector3, out: number, weight: number, h: THREE.Object3D) {
-    const move = v.consumeMove, contact = move?.contact ? current.picture.points?.[move.contact] : undefined;
-    const sip = move && contact && v.shoreTime !== undefined && move.target === id && move.body === v.nativeHands?.body
-      && move.limbs?.includes(current.hand === 'left' ? 'souls:hand-left' : 'souls:hand-right') ? sipWeight(move, v.shoreTime * 1e6) : 0;
+    const {sip, contact} = this.sipOf(v,current,id);
     const carryGoal = handGoal(V().copy(_fwd).addScaledVector(_right,-out*Math.tan(.5)).normalize(), UP);
     let goal = carryGoal, mouth: THREE.Vector3 | null = null, hF: THREE.Vector3 | null = null;
     const head = v.spine?.head;
@@ -2048,7 +2064,7 @@ export class HumanViews {
       }
     }
     const pole = V().copy(_right).multiplyScalar(out*.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2);
-    if (mouth && hF) pole.lerp(V().copy(_right).multiplyScalar(out*Math.sin(SIP.elbow)).addScaledVector(UP,-Math.cos(SIP.elbow)),1-(1-sip)**2.6); // the elbow comes in ahead of the hand, so the wrist never swings wide on the way
+    if (mouth && hF) pole.lerp(V().copy(_right).multiplyScalar(out*Math.sin(SIP.elbow)).addScaledVector(UP,-Math.cos(SIP.elbow)),1-(1-sip)**3); // the elbow comes in ahead of the hand, so the wrist never swings wide on the way
     const bones = [arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb], attained = bones.map(b => b.quaternion.clone());
     applyOpenHand(arm,this.openHandOf(v,arm)!);
     const point = contact ? new THREE.Vector3(...contact) : null, target = V();
@@ -2061,8 +2077,8 @@ export class HumanViews {
       }
       armTo(arm,target,1,.98,h,pole);
     }
-    setHand(arm,goal);
     if (mouth && hF) { const wrist = wristRestOf(arm,h); if (wrist) shareForearmTwist(arm,wrist,SIP.twist*sip); }
+    setHand(arm,goal);
     if (weight < 1) bones.forEach((b,k) => b.quaternion.copy(attained[k].slerp(b.quaternion,weight)));
     h.updateMatrixWorld(true);
   }
@@ -2463,10 +2479,11 @@ type LibOne = { pick: LibraryPick; act: THREE.AnimationAction; clip: string; tim
 type LibPlan = { cur: LibOne | null; prev: LibOne | null; fade: number; sleep: boolean; still: boolean; water: boolean;
   /** posture-transition.ts: the posture change drawn now, and LayToIdle's standing fraction while getting up or lying down. */
   posture?: PostureNow | null; rise?: number };
+const LOOK_AROUND = 'Idle_LookAround_Loop';
 /** Playback rate of an idle variant clip. Idle_LookAround_Loop at the library's speed drops a hand from the head to the
  *  hip at up to 0.19 m per 50 ms (0.164–0.172 on 1.72 m bodies; entry 33, take 08: 0.158 m per 50 ms 1.2 s after a torch put-out; take 02:
  *  0.164), faster than any hand reach or release (≤ 0.15); at 0.7 it peaks at ≤ 0.14 on 1.65–1.85 m bodies (idle-gesture-speed.test.ts). */
-const VARIANT_RATE: Readonly<Record<string, number>> = { Idle_LookAround_Loop: 0.7 };
+const VARIANT_RATE: Readonly<Record<string, number>> = { [LOOK_AROUND]: 0.7 };
 /** Clip time of a person's idle variant at depicted seconds t (a per-person offset, at the clip's rate). */
 export const variantTime = (clip: string, id: string, t: number) => (t + (hashId(id) % 7)) * (VARIANT_RATE[clip] ?? 1);
 /** Idle variety from the library: about 9 s in every 37 s (per person, offset from Idle_Neutral) a person looks around
