@@ -27,6 +27,7 @@
 //! | the ground a form takes a thing from | the yard's; a creator places the crate | fails live, not after a restart |
 //! | a Soul where a form's put stands a thing | the yard's; a creator places the crate and peg | not known |
 //! | the beams in the Mars camp's old pallet racks | the real Mars camp's, exported | passes: a record of main |
+//! | a Mars camp beam a crew seats in its bay | the same; a creator places the rest of the bay | fails |
 //! | the Mars camp's own frames | the same | passes if a walk meets a brace: a record, not a rule |
 //!
 //! Whether braces block is not settled, so no test here expects it either way: the records keep what main does.
@@ -279,6 +280,47 @@ fn walk_ended_off(w: &Seeded, body: Id) -> Option<u64> {
             Some(Value::Uint(mm)) => Some(*mm),
             _ => None,
         })
+}
+
+/// Body `body`'s last two walks' ends as logged: the world time (µs), how each ended, and field 7 (mm).
+fn ended(w: &Seeded, body: Id) -> Vec<(i64, String, Option<Value>)> {
+    let all: Vec<_> = (logged(w).iter())
+        .flat_map(|p| p.effects.clone())
+        .flat_map(|e| {
+            let at = e.envelope.at;
+            e.events.into_iter().flatten().map(move |ev| (at, ev))
+        })
+        .filter(|(_, ev)| {
+            ev.name.as_str() == answers::MOVE_ENDED && ev.fields.get(&1) == Some(&body.to_value())
+        })
+        .map(|(at, ev)| {
+            let how = match ev.fields.get(&2) {
+                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                other => format!("{other:?}"),
+            };
+            (at, how, ev.fields.get(&7).cloned())
+        })
+        .collect();
+    all[all.len().saturating_sub(2)..].to_vec()
+}
+
+/// The last `n` places logged of `body`: each part's tick and, when it has entries, their world time (µs), and where.
+fn last_places(w: &Seeded, body: Id, n: usize) -> Vec<(Option<Value>, Option<i64>, Vec3)> {
+    let log = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap()).unwrap();
+    let mut out = Vec::new();
+    for record in log.records.iter().filter(|r| !sim::recorder::is_input(r)) {
+        let p = replica::effects::Part::read(record).unwrap();
+        let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            if b == body {
+                let at = p.effects.last().map(|e| e.envelope.at);
+                out.push((p.rest.get(&answers::TICK).cloned(), at, pose.position));
+            }
+        }
+    }
+    out.split_off(out.len().saturating_sub(n))
 }
 
 /// The stopped world with no checkpoint left, so that its next start is from its log alone. Its seed leaves one
@@ -800,12 +842,29 @@ fn the_ground_a_form_takes_a_thing_from_is_open_live_as_after_a_restart() {
             got.kind, got.reason, got.detail
         );
         let body = body_of(&w, w.souls[1]);
-        let said = walk_ended_off(&w, body);
+        // Once it has stopped: the last end the world logged (field 7 is measured by the engine from its own place
+        // of the body), then every place logged of it since the start, 2 s later. The running world has no answer that
+        // says where a body is, so the engine's place itself is read only by field 7: here, and of the same walk
+        // asked again once the body has stopped.
+        println!("{how:?}: ends logged, newest last: {:?}", ended(&w, body));
         std::thread::sleep(Duration::from_secs(2));
-        let later = body_at(&w, body);
         println!(
-            "{how:?}: for reading only: the world says its last ended walk was {said:?} mm off; 2 s later the last logged feet are {later:?}, {} mm off",
-            apart_mm(later, at)
+            "{how:?}: the last places logged 2 s later: {:?}",
+            last_places(&w, body, 4)
+        );
+        hand.walk_to(w.ground, at);
+        let again = socket_end(&mut hand.s);
+        println!(
+            "{how:?}: the same walk again: {} {} {}; ends logged: {:?}",
+            again.kind,
+            again.reason,
+            again.detail,
+            ended(&w, body)
+        );
+        std::thread::sleep(Duration::from_secs(2));
+        println!(
+            "{how:?}: the last places logged 2 s after that: {:?}",
+            last_places(&w, body, 4)
         );
         ends.push((how, got.kind, got.reason, p, off));
     });
@@ -833,6 +892,16 @@ fn library(from: &Path, to: &Path) {
 /// The Mars camp itself, from its exported facts (`MARS_CAMP_FACTS`), whose hash it prints, with its Soul beginning at
 /// `at` (x and z, m): the world, what serves it, its scratch folder and the facts.
 fn mars_camp(tag: &str, at: (i64, i64)) -> (Seeded, Served, PathBuf, String) {
+    mars_camp_of(tag, 1, at, None)
+}
+
+/// [`mars_camp`] with `souls` Souls, and `creator` as its creator.
+fn mars_camp_of(
+    tag: &str,
+    souls: u64,
+    at: (i64, i64),
+    creator: Option<Id>,
+) -> (Seeded, Served, PathBuf, String) {
     let facts = std::env::var("MARS_CAMP_FACTS").expect("MARS_CAMP_FACTS");
     let facts = std::fs::read_to_string(facts).expect("the Mars camp's facts");
     println!(
@@ -846,7 +915,10 @@ fn mars_camp(tag: &str, at: (i64, i64)) -> (Seeded, Served, PathBuf, String) {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
         &entries,
     );
-    let w = seed_entries(&d, &facts, 1, at, Some(&entries));
+    let w = seed_entries(&d, &facts, souls, at, Some(&entries));
+    if let Some(creator) = creator {
+        static_creator(&w, creator);
+    }
     let (served, _) = start(&w, &d.join("s"), false);
     (w, served, d, facts)
 }
@@ -972,6 +1044,131 @@ fn main_walks_through_the_mars_camps_old_pallet_rack_beams_that_need_entries() {
             );
         }
     }
+}
+
+/// Shows: one of the Mars camp's own loose library beams (`mars:rack_beam`), seated by a crew in the camp's own rack
+/// bay, is in no walk. Facts: the real Mars camp's, unchanged. A creator places the bay's two library frames and three
+/// of its beams, as a part seated in a bay needs them; the fourth beam is the camp's, taken from its pile and carried 8 m
+/// by two Souls. Only that beam is looked at. Expected on main: fails, live and after both restarts (it has no box).
+#[test]
+#[ignore = "needs the Mars camp's facts file (MARS_CAMP_FACTS; sim's tests/loading_yard.rs)"]
+fn no_walk_goes_through_a_mars_camp_beam_a_crew_seats_in_its_rack_bay() {
+    const REACH: i64 = 1_097_000 + 350_000;
+    let (creator_id, actor) = creator(0xa2);
+    let (w, served, d, _) = mars_camp_of("pipcamps", 3, (-4, 14), Some(creator_id));
+    let (copy, rules) = served_copy(&w);
+    let of_kind = |kind: &str| -> Vec<Id> {
+        let t = copy.tree();
+        let mut all = vec![t.root()];
+        let mut k = 0;
+        while k < all.len() {
+            all.extend(t.children(all[k]).unwrap_or(&[]).iter().copied());
+            k += 1;
+        }
+        (all.into_iter().filter_map(|h| t.node(h)))
+            .filter(|n| import_eden::entry_name(n.kind().as_str(), n.fields()) == kind)
+            .map(|n| n.id())
+            .collect()
+    };
+    let (bays, beams) = (of_kind("mars:rack_bay"), of_kind("mars:rack_beam"));
+    assert_eq!((bays.len(), beams.len()), (1, 4), "the camp's rack yard");
+    let bay = bays[0];
+    let at = where_is(&w, bay).2;
+    // The camp's beam nearest the bay, and its slot on the side it comes from (west): 863 mm up, 572 mm off the middle.
+    let beam = *(beams.iter())
+        .max_by_key(|b| where_is(&w, **b).2.x)
+        .unwrap();
+    let from = where_is(&w, beam).2;
+    assert!(
+        from.x < at.x,
+        "the pile is west of the bay: {from:?} {at:?}"
+    );
+    assert_eq!(boxes_on(&w, beam), None, "as the exporter gives it");
+    let points = {
+        let t = copy.tree();
+        let h = t.handle(bay).unwrap();
+        sim::ground::scene::slot_points(t, h, t.handle(w.ground).unwrap()).unwrap()
+    };
+    let slot = |x: i64, y: i64, z: i64| -> u64 {
+        let want = v3(at.x + x * 1000, at.y + y * 1000, at.z + z * 1000);
+        (points.iter().find(|(_, p)| *p == want))
+            .unwrap_or_else(|| panic!("a slot at {want:?} in {points:?}"))
+            .0
+    };
+    let (seat, others) = (slot(-572, 863, 0), [(572, 863), (-572, 254), (572, 254)]);
+    placed(&w, &d.join("s"), actor, |rules| {
+        ([-1_448, 1_448].iter())
+            .map(|z| ("mars:rack_upright", slot(0, 0, *z)))
+            .chain(
+                others
+                    .iter()
+                    .map(|(x, y)| ("mars:rack_beam", slot(*x, *y, 0))),
+            )
+            .enumerate()
+            .map(|(k, (kind, n))| into(k as u64 + 1, rules, kind, bay, n))
+            .collect()
+    });
+    drop((copy, rules));
+    let mut hands: Vec<Hand> = (w.souls[..2].iter())
+        .map(|s| Hand::new(&d.join("s"), &w, *s))
+        .collect();
+    let ends = |x: i64, z: i64| [v3(x, 0, z - REACH), v3(x, 0, z + REACH)];
+    let g = w.ground;
+    for (hand, p) in hands.iter_mut().zip(ends(from.x, from.z)) {
+        hand.walk_to(g, p);
+    }
+    for (k, hand) in hands.iter_mut().enumerate() {
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "Soul {} to the beam's end: {got:?}", k + 1);
+    }
+    let back = body_of(&w, w.souls[1]).to_value();
+    let offer = BTreeMap::from([
+        (1, pinned_activity(&w, "mars:carry_activity")),
+        (2, Value::Text(Name::new("mars:front").unwrap())),
+        (3, Value::Array(vec![back])),
+    ]);
+    let got = hands[0].act("activity:offer", g, offer);
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let crew = created_by(&w, &got.entries, "mars:carry_activity@");
+    let got = hands[1].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "accepted: {got:?}");
+    let got = hands[0].act("part:take", crew, BTreeMap::from([(1, beam.to_value())]));
+    assert_eq!(got.kind, 1, "the camp's beam taken: {got:?}");
+    still(&w, w.souls[1]);
+    let [f, b] = ends(at.x - 572_000 - 450_000, at.z);
+    hands[0].send("eden:walk", g, heading_walk(f, b));
+    let got = socket_end(&mut hands[0].s);
+    assert_eq!(got.kind, 1, "carried to the bay's west mouth: {got:?}");
+    println!("the crew's node: {:?}", crew_settled(&w, crew));
+    let put = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(seat))]);
+    let got = hands[0].act("part:put", crew, put);
+    assert_eq!(got.kind, 1, "the camp's beam seated: {got:?}");
+    let (parent, in_slot, is) = where_is(&w, beam);
+    assert_eq!((parent, in_slot), (Some(bay), Some(seat)), "in its slot");
+    let boxed = boxes_on(&w, beam);
+    println!(
+        "the camp's beam {} seated at {is:?}; boxes: {boxed:?}",
+        show(beam)
+    );
+    for (k, hand) in hands.iter_mut().enumerate() {
+        let got = hand.act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {} leaves: {got:?}", k + 1);
+    }
+    drop(hands);
+    let part = [box_of(&w, beam, "the camp's beam".into(), [0; 3], BEAM)];
+    let ends = (v3(at.x - 3 * M, 0, at.z), v3(at.x + 3 * M, 0, at.z));
+    let mut hits = Vec::new();
+    in_each_start(&w, &d, served, |how, k, socket| {
+        let soul = (w.souls[2], 1_000 * (k + 1));
+        let (got, met) = walked_into((&w, socket), soul, ends, &part);
+        println!(
+            "{how:?}: {} {} {}; met {met:?}",
+            got.kind, got.reason, got.detail
+        );
+        assert_eq!(got.kind, 1, "{how:?}: the walk ends done: {got:?}");
+        hits.extend(met.into_iter().map(|h| format!("{how:?}: {h}")));
+    });
+    none_met(&hits, &format!("boxes on the camp's beam: {boxed:?}"));
 }
 
 /// A record of what main does, not a rule: in the real Mars camp, a walk between the posts of the two frames in its
