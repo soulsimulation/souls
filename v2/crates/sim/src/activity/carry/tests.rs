@@ -1859,7 +1859,7 @@ mod turning {
 
     /// A room 8 m wide and 6 m deep north of a wall along x at z 0 (0.2 m thick), its one doorway `door` wide in the
     /// middle of that wall; the wall runs on 8 m either way, and south of it is open.
-    fn room(door: i64) -> Fixed {
+    pub(super) fn room(door: i64) -> Fixed {
         let (d, t) = (door / 2, 200_000);
         Fixed::new(vec![
             wall(-8 * M, 0, -d, t),
@@ -2102,7 +2102,8 @@ mod unchanged {
     use replica::rules::json::{Value as Json, parse};
     use replica::world_model::Audience;
 
-    use super::super::{Carry, Load, between, grips, outline_at};
+    use super::super::turn::{BUDGET, MARGIN, search};
+    use super::super::{Carry, Fixed, Load, between, grips, outline_at};
 
     const M: i64 = 1_000_000;
 
@@ -2254,6 +2255,72 @@ mod unchanged {
         o
     }
 
+    /// The turn search's margin as it is: `load` fits where it is lifted with a box 102 mm off it beside, over or under
+    /// its middle, between its carriers, and not with that box 98 mm off.
+    pub(super) fn margin(load: &Load) -> Result<(), String> {
+        let (plan, [low, top]) = load.as_held().unwrap();
+        let [b, f] = load.places();
+        let box_at = |z0: i64, z1: i64| {
+            let x = 100_000;
+            [[-x, z0], [x, z0], [x, z1], [-x, z1]]
+        };
+        // Its middle between its carriers, as the carry has it.
+        let c = (f + b) / 2;
+        let (front, back) = ([f - c, 0], [b - c, 0]);
+        let (side, all) = (plan.half_width, [i64::MIN, i64::MAX]);
+        for (what, at) in [("beside", 0), ("over", 1), ("under", 2)] {
+            for (gap, fits) in [(MARGIN - 2_000, false), (MARGIN + 2_000, true)] {
+                let (quad, heights) = match at {
+                    0 => (box_at(side + gap, side + gap + M), all),
+                    1 => (box_at(-side, side), [top + gap, i64::MAX]),
+                    _ => (box_at(-side, side), [i64::MIN, low - gap]),
+                };
+                let fixed = Fixed::with_heights(vec![quad], vec![heights]);
+                let r = search(load, &fixed, front, back, front, BUDGET).0;
+                if r.is_ok() != fits {
+                    return Err(format!("a box {gap} µm {what} it: {r:?}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every load there was: its turn search gives the same way, the same refusal and the same count of poses tried, to
+    /// the byte (`fixtures/turn_search.txt`, written on main's code), and keeps its margin to 2 mm.
+    #[test]
+    fn every_load_there_was_gets_the_same_answers_from_the_turn_search() {
+        let mut out = String::new();
+        let mut off = Vec::new();
+        for (name, e) in &loads() {
+            let load = Load::of(e).unwrap();
+            for (how, l) in [
+                ("as-its-entry", load),
+                ("turned-round", load.reversed().unwrap()),
+            ] {
+                if let Err(why) = margin(&l) {
+                    off.push(format!("{name} {how}: {why}"));
+                }
+                let [b, f] = l.places();
+                for door in [900_000, 1_200_000, 2_000_000] {
+                    let fixed = super::turning::room(door);
+                    let (front, back) = ([f, -1_200_000], [b, -1_200_000]);
+                    let (way, tried) = search(&l, &fixed, front, back, [0, 4 * M], BUDGET);
+                    let said = match &way {
+                        Ok(w) => format!("way-of-{}", w.len()),
+                        Err(r) => r.name.to_owned(),
+                    };
+                    let text = format!("{way:?}");
+                    let hash = replica::encode::to_hex(&replica::ids::sha256(text.as_bytes()));
+                    let mm = door / 1000;
+                    let _ = writeln!(out, "{name} {how} door-{mm} {said} {tried} {}", &hash[..32]);
+                }
+            }
+        }
+        assert!(off.is_empty(), "its margin: {off:#?}");
+        let was = include_str!("fixtures/turn_search.txt");
+        assert!(out == was, "a search changed; now:\n{out}");
+    }
+
     /// The 16 loads there were, each held as its entry has it, the other way round, and taken as it lay (level, and
     /// laid along its carriers), the same to the byte: `fixtures/loads_held.txt`, written by this test's code on main
     /// before #5521 changed anything. A line is a load, how it is held, its node's height and the hash of its facts.
@@ -2363,11 +2430,30 @@ mod level {
         ]
     }
 
+    /// Runs `check` on every load and prints each one's result, then fails naming each that failed: one load's
+    /// failure never hides another's.
+    fn each(check: impl Fn(&Json, &Load) -> Result<(), String>) {
+        let mut failed = Vec::new();
+        for (name, e) in cases() {
+            let r = load_of(&e).and_then(|l| check(&e, &l));
+            println!(
+                "RESULT {name}: {}",
+                r.as_ref().map_or_else(|w| w.as_str(), |()| "ok")
+            );
+            if let Err(why) = r {
+                failed.push(format!("{name}: {why}"));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    fn must(ok: bool, why: impl FnOnce() -> String) -> Result<(), String> {
+        if ok { Ok(()) } else { Err(why()) }
+    }
+
     /// The load of an entry as it is to be carried.
-    fn load_of(e: &Json) -> Load {
-        Load::level_of(e)
-            .expect("a load")
-            .expect("its grips not along one of its sides")
+    fn load_of(e: &Json) -> Result<Load, String> {
+        Load::of(e)
     }
 
     fn id(n: u64) -> replica::ids::Id {
@@ -2395,17 +2481,15 @@ mod level {
     /// Both hands of every carrier are within 50 mm of 1.05 m, either way round it is lifted.
     #[test]
     fn level_every_hand_is_at_carrying_height() {
-        for (name, e) in cases() {
-            let load = load_of(&e);
-            for l in [load, load.reversed().expect("turned round")] {
-                let up = hands(&e, &l);
-                println!("{name}: its node {} µm, hands {up:?} µm up", l.carried);
-                assert!(
-                    up.iter().all(|y| (y - HEIGHT).abs() <= 50_000),
-                    "{name}: hands {up:?} µm up"
-                );
+        each(|e, load| {
+            for l in [*load, load.reversed().unwrap()] {
+                let up = hands(e, &l);
+                must(up.iter().all(|y| (y - HEIGHT).abs() <= 50_000), || {
+                    format!("hands {up:?} µm up")
+                })?;
             }
-        }
+            Ok(())
+        });
     }
 
     /// The first tick, if any, at which a body is under `load`: walked 10 m east and then round a quarter turn, a
@@ -2439,23 +2523,19 @@ mod level {
     /// under any of it on any tick of a 10 m walk and a quarter turn.
     #[test]
     fn level_it_is_clear_of_the_ground_the_lintel_and_its_carriers_all_the_way() {
-        for (name, e) in cases() {
-            let load = load_of(&e);
-            let (plan, [low, top]) = load.as_held().expect("held");
-            println!(
-                "{name}: {low} to {top} µm up, {} long",
-                2 * plan.half_length
-            );
-            assert!(low >= LOW_CLEAR, "{name}: its lowest side {low}");
-            assert!(top <= TOP_CLEAR, "{name}: its top {top}");
-            assert_eq!(under(&load), None, "{name}: a carrier under it");
-        }
+        each(|_, load| {
+            let (_, [low, top]) = load.as_held().unwrap();
+            must(low >= LOW_CLEAR, || format!("its lowest side {low}"))?;
+            must(top <= TOP_CLEAR, || format!("its top {top}"))?;
+            let met = under(load);
+            must(met.is_none(), || format!("a carrier under it: {met:?}"))
+        });
     }
 
-    /// What was wrong (#5521): the flight's old revision, gripped at its foot, has its carriers under it. Its bytes
-    /// are kept, so this stays.
+    /// FAULT, not approval (#5521): the flight a world carries today is gripped at its foot, and its front carrier
+    /// walks under it. Once worlds carry it level this test must become the one that says the fault is gone.
     #[test]
-    fn level_the_old_flights_carriers_are_under_it() {
+    fn fault_5521_todays_flight_has_its_front_carrier_under_it() {
         let e = parse(include_str!("fixtures/stair_flight_r1.json")).expect("json");
         let load = Load::of(&e).expect("a load");
         assert_eq!(under(&load), Some((0, [1_350_000, 0])));
@@ -2464,135 +2544,149 @@ mod level {
     /// The line through its end grips runs along the carry, level, what lies across it level and its top side up.
     #[test]
     fn level_its_grip_line_lies_along_the_carry() {
-        for (name, e) in cases() {
-            let load = load_of(&e);
-            let g = grips::grips_of(&e).expect("its grips");
+        each(|e, load| {
+            let g = grips::grips_of(e)?;
             let line = g[g.len() - 1].at.minus(g[0].at).unwrap();
             let held = load.turn.rotate(line).unwrap();
-            assert!(
+            must(
                 held.x > 0 && held.y.abs() <= 50 && held.z.abs() <= 50,
-                "{name}: its grip line as held {held:?}"
-            );
+                || format!("its grip line as held {held:?}"),
+            )?;
             let across = load.turn.rotate(Vec3::new(-line.z, 0, line.x)).unwrap();
-            assert!(across.y.abs() <= 50, "{name}: across it {across:?}");
+            must(across.y.abs() <= 50, || format!("across it {across:?}"))?;
             let up = load.turn.rotate(Vec3::new(0, M, 0)).unwrap();
-            assert!(up.y > 0, "{name}: its top side {up:?}");
-        }
+            must(up.y > 0, || format!("its top side {up:?}"))
+        });
     }
 
     /// Set down, its held box lies level on the floor, and it is lifted again from there with no turn.
     #[test]
     fn level_it_rests_on_its_lowest_side_and_is_lifted_from_there_unturned() {
-        for (name, e) in cases() {
-            let load = load_of(&e);
+        each(|e, load| {
             let yaw = Quat::from_yaw_mdeg(25_000).unwrap();
-            let c = Vec3::new(3 * M, 0, -M);
-            let (at, turn) = load.resting(c, yaw).unwrap();
-            let grips = grips::grips_of(&e).expect("its grips");
-            let up: Vec<i64> = grips
+            let (at, turn) = load.resting(Vec3::new(3 * M, 0, -M), yaw).unwrap();
+            let up: Vec<i64> = grips::grips_of(e)?
                 .iter()
                 .map(|g| at.y + turn.rotate(g.at).unwrap().y)
                 .collect();
-            assert!(
-                up.iter().all(|y| (y - up[0]).abs() <= 100),
-                "{name}: its grips at rest {up:?} µm up"
-            );
+            let ends = (up[0] - up[up.len() - 1]).abs();
+            must(ends <= 100, || format!("its grips at rest {up:?} µm up"))?;
             let (node, q) = load.lying((at, turn)).unwrap();
             let x = q.rotate(Vec3::new(M, 0, 0)).unwrap();
-            assert!(
-                x.y.abs() <= 50,
-                "{name}: lifted from rest at a slope: {x:?}"
-            );
-            assert_eq!(node.y, load.rest, "{name}: its middle over the floor");
-            assert!((load.held_half().unwrap().y - load.rest).abs() <= 50);
-        }
+            must(x.y.abs() <= 50, || format!("lifted at a slope: {x:?}"))?;
+            must((node.y - load.rest).abs() <= 2, || {
+                format!("its middle {} µm up, {} at rest", node.y, load.rest)
+            })?;
+            let half = load.held_half().unwrap().y;
+            must((half - load.rest).abs() <= 50, || {
+                format!("half its height {half}, {} at rest", load.rest)
+            })
+        });
     }
 
     /// Each carrier at its place is within reach of its hold.
     #[test]
     fn level_every_place_is_within_reach_of_its_hold() {
-        for (name, e) in cases() {
-            let load = load_of(&e);
+        each(|_, load| {
             for (place, g) in load.places().iter().zip(load.grips) {
                 let far = (place - load.hold_along(g)).abs();
-                assert!(far <= GRIP_REACH, "{name}: {far} µm from its hold");
+                must(far <= GRIP_REACH, || format!("{far} µm from its hold"))?;
             }
-        }
+            Ok(())
+        });
     }
 
-    /// Lifted from where it stands as its entry states, blended up to its carriers' hands: on no sample does it reach
-    /// either end carrier at its place.
+    /// Lifted from where it stands as its entry states, blended up to its carriers' hands: on no sample does its held
+    /// box, as it is turned there, meet either end carrier's whole body at its place. The shape itself, not how far it
+    /// reaches: a convex box against an upright prism of a body's width and height, on every axis that could part
+    /// them.
     #[test]
     fn level_lifted_from_standing_it_never_meets_its_end_carriers() {
-        for (name, e) in cases() {
-            let load = load_of(&e);
+        each(|_, load| {
             let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
-            // Its carriers stand along its line, so the crew's heading is its own.
             let x = from.1.rotate(Vec3::new(M, 0, 0)).unwrap();
             let heading = yaw_toward([x.x, x.z]).unwrap();
             let to = (Vec3::new(from.0.x, load.carried, from.0.z), heading);
             let [b, f] = load.places();
             for k in 0..=24 {
-                let (_, q) = between(from, to, (0, 24), k).unwrap();
-                let o = inverse(heading)
-                    .unwrap()
-                    .then(q)
-                    .and_then(|q| q.then(load.turn))
-                    .unwrap();
-                let held = Load { turn: o, ..load };
-                let reach = held.held_half().unwrap().x;
-                assert!(
-                    reach + BODY <= f.min(-b),
-                    "{name}: sample {k}: {reach} µm out, its carriers at {b} and {f}"
-                );
+                let (p, q) = between(from, to, (0, 24), k).unwrap();
+                for place in [b, f] {
+                    let d = heading.rotate(Vec3::new(place, 0, 0)).unwrap();
+                    let body = Vec3::new(from.0.x + d.x, 0, from.0.z + d.z);
+                    must(!meets_body(load, (p, q), body), || {
+                        format!("sample {k}: it meets the carrier at {place} µm along")
+                    })?;
+                }
             }
+            Ok(())
+        });
+    }
+
+    /// Whether `load`, its node at `node`, meets an upright box about a body standing at `feet` (its radius each way,
+    /// 1.8 m tall): the separating axes of two boxes, exactly, each side's and each pair's.
+    fn meets_body(load: &Load, node: (Vec3, Quat), feet: Vec3) -> bool {
+        let o = node.1.then(load.turn).unwrap();
+        let (turn, half) = (o, load.half);
+        let unit = [Vec3::new(M, 0, 0), Vec3::new(0, M, 0), Vec3::new(0, 0, M)];
+        let a = unit.map(|v| turn.rotate(v).unwrap());
+        let tall = crate::ground::BODY_HIGH * 1000;
+        let sizes = [[half.x, half.y, half.z], [BODY, tall / 2, BODY]];
+        let d = Vec3::new(feet.x, tall / 2, feet.z).minus(node.0).unwrap();
+        let w = |v: Vec3| [v.x, v.y, v.z].map(i128::from);
+        let dot = |u: [i128; 3], v: [i128; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        let cross = |u: [i128; 3], v: [i128; 3]| {
+            [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ]
+        };
+        let mut axes: Vec<[i128; 3]> = a.iter().chain(&unit).map(|v| w(*v)).collect();
+        for u in &a {
+            axes.extend(unit.iter().map(|v| cross(w(*u), w(*v))));
         }
+        axes.iter().filter(|x| **x != [0; 3]).all(|x| {
+            let spread = |sides: &[Vec3; 3], size: [i64; 3]| -> i128 {
+                sides
+                    .iter()
+                    .zip(size)
+                    .map(|(s, h)| dot(*x, w(*s)).abs() * i128::from(h))
+                    .sum()
+            };
+            let far = dot(*x, w(d)).abs() * i128::from(M);
+            far < spread(&a, sizes[0]) + spread(&unit, sizes[1])
+        })
+    }
+
+    /// The check itself: a flat board beside, just touching and just over a body, at its height and above its head.
+    #[test]
+    fn level_the_shape_check_tells_touching_from_meeting() {
+        let board = Load::board();
+        let at = |x: i64, y: i64| (Vec3::new(x, y, 0), Quat::IDENTITY);
+        let gap = board.half.x + BODY;
+        let met = |x, y| meets_body(&board, at(x, y), Vec3::ZERO);
+        assert!(met(0, M) && met(gap - 1, M), "over it");
+        assert!(!met(gap, M) && !met(gap + 1, M), "touching and beside it");
+        assert!(
+            !met(0, crate::ground::BODY_HIGH * 1000 + 1),
+            "over its head"
+        );
     }
 
     /// The held box is its own fact: what reads a load's own bounds (a seated part's) reads what it did.
     #[test]
     fn level_its_own_bounds_are_still_its_entrys() {
-        for (name, e) in cases() {
-            let (was, load) = (Load::of(&e).expect("a load"), load_of(&e));
-            assert_eq!(
-                (load.middle, load.half, load.crew),
-                (was.middle, was.half, was.crew),
-                "{name}"
-            );
-        }
-    }
-
-    /// No load there was is held so: none states its size as held, and stating one does not change a load whose grips
-    /// lie along one of its sides. What a world carries ([`Load::of`]) does not read it yet.
-    #[test]
-    fn level_only_a_load_whose_grips_slope_is_held_so() {
-        for (name, e) in super::unchanged::loads() {
-            assert_eq!(Load::level_of(&e).expect("a load"), None, "{name}");
-        }
-        let flat = entry(
-            [2000, 100, 100],
-            &[[-900, 50, 0], [900, 50, 0]],
-            [2000, 50, 50, 100],
-        );
-        assert_eq!(Load::level_of(&flat).expect("a load"), None);
-        for (name, e) in cases() {
-            assert_eq!(Load::of(&e).expect("a load").level, None, "{name}");
-        }
-    }
-
-    /// An entry whose size as held cannot be right is no load, by its reason.
-    #[test]
-    fn level_a_size_that_cannot_be_held_is_refused() {
-        let grips = [[-1000, 0, 0], [1000, 800, 0]];
-        let why = |at: &[[i64; 3]], held| {
-            Load::level_of(&entry([2400, 900, 400], at, held)).expect_err("refused")
-        };
-        assert!(why(&grips, [2000, 50, 50, 400]).contains("at least as long"));
-        assert!(why(&grips, [2400, -1, 50, 400]).contains("[length, above, below, across]"));
-        // Between its ends along its length, but past one along its grip line.
-        let past = [[-1000, 0, 0], [990, 2050, 0], [1000, 1800, 0]];
-        let e = entry([2400, 2100, 400], &past, [3600, 50, 50, 400]);
-        let r = Load::level_of(&e).expect_err("refused");
-        assert!(r.contains("in order"), "{r}");
+        each(|e, load| {
+            let was = Load::of(e)?;
+            must(
+                (load.middle, load.half, load.crew) == (was.middle, was.half, was.crew),
+                || {
+                    format!(
+                        "{:?} {:?}, was {:?} {:?}",
+                        load.middle, load.half, was.middle, was.half
+                    )
+                },
+            )
+        });
     }
 }

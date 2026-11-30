@@ -251,15 +251,9 @@ fn blend(a: Quat, b: Quat, n: i128, d: i128) -> R<Quat> {
     }
     let raw: [i128; 4] =
         std::array::from_fn(|i| i128::from(pa[i]) * (d - n) + i128::from(pb[i]) * n);
-    Ok(unit(raw).unwrap_or(if 2 * n < d { a } else { b }))
-}
-
-/// The turn of the direction `raw` (w, x, y, z of any scale), scaled to unit length in its one byte form (rule 4);
-/// none when it is nothing, or rounds to a form a reader would refuse.
-fn unit(raw: [i128; 4]) -> Option<Quat> {
     let root = raw.iter().map(|v| v * v).sum::<i128>().isqrt();
     if root == 0 {
-        return None;
+        return Ok(if 2 * n < d { a } else { b });
     }
     let unit = i128::from(replica::pose::UNIT);
     let mut q = raw.map(|v| {
@@ -270,69 +264,13 @@ fn unit(raw: [i128; 4]) -> Option<Quat> {
         q = q.map(|v| -v);
     }
     let part = |v: i128| i64::try_from(v).unwrap_or(0);
-    Quat::new(part(q[0]), part(q[1]), part(q[2]), part(q[3])).ok()
-}
-
-/// The box a load takes up held with the line through its two end grips level (#5521): its carry line. For a load
-/// whose grips do not lie along one of its sides (one at the foot and one at the head of a slope), whose own bounds so
-/// turned would take up far more than it does. Its bounds stay its own ([`Load::middle`], [`Load::half`]): what it
-/// takes up standing as its entry states.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Level {
-    /// The turn from its own frame to its box's: its grip line along the box's +x, what lies across it level.
-    pub tilt: Quat,
-    /// The middle of the box in its own frame, µm.
-    pub middle: Vec3,
-    /// Half the box along its grip line (x), up (y) and across (z), µm.
-    pub half: Vec3,
-}
-
-impl Level {
-    /// The box of a load whose end grips are at `back` and `front` (its own frame, µm) and whose entry states its size
-    /// as held, `[length, above, below, across]` µm about its grip line, its length about the grips' middle. None when
-    /// the grips lie along one of its sides, or at one point.
-    pub fn of(back: Vec3, front: Vec3, held: [i64; 4]) -> Result<Option<Level>, String> {
-        let pose = |e| format!("a load's grip line: {e:?}");
-        let g = front.minus(back).map_err(pose)?;
-        if [g.x, g.y, g.z].iter().filter(|v| **v != 0).count() < 2 {
-            return Ok(None);
-        }
-        // About the upright first, so what lies across it stays level, then down by its slope: the turn by half the
-        // angle between the line and its own +x, whose direction is their sum.
-        let mut tilt = Quat::IDENTITY;
-        if g.z != 0 || g.x < 0 {
-            tilt = yaw_toward([g.x, g.z])
-                .and_then(inverse)
-                .map_err(|e| format!("a load's grip line: {}", e.detail))?;
-        }
-        let v = tilt.rotate(g).map_err(pose)?;
-        if v.y != 0 {
-            let (x, y) = (i128::from(v.x), i128::from(v.y));
-            let pitch = unit([(x * x + y * y).isqrt() + x, 0, 0, -y])
-                .ok_or("a load's grip line: no turn lays it level")?;
-            tilt = pitch.then(tilt).map_err(pose)?;
-        }
-        let [length, above, below, across] = held;
-        let back_again = inverse(tilt).map_err(|e| format!("a load's grip line: {}", e.detail))?;
-        let up = back_again
-            .rotate(Vec3::new(0, (above - below) / 2, 0))
-            .map_err(pose)?;
-        Ok(Some(Level {
-            tilt,
-            middle: Vec3::new(
-                (back.x + front.x) / 2 + up.x,
-                (back.y + front.y) / 2 + up.y,
-                (back.z + front.z) / 2 + up.z,
-            ),
-            half: Vec3::new(length / 2, (above + below) / 2, across / 2),
-        }))
-    }
-
-    /// How far along its box `p` lies from its middle, µm (`p` in its own frame).
-    fn along(&self, p: Vec3) -> R<i64> {
-        let d = p.minus(self.middle).map_err(pose_refusal)?;
-        Ok(self.tilt.rotate(d).map_err(pose_refusal)?.x)
-    }
+    Ok(
+        Quat::new(part(q[0]), part(q[1]), part(q[2]), part(q[3])).unwrap_or(if 2 * n < d {
+            a
+        } else {
+            b
+        }),
+    )
 }
 
 /// The pose `at` of the way from `from` at `t0` to `to` at `t1` (#5067): its position in a straight line, its turn
@@ -395,9 +333,6 @@ pub struct Load {
     /// The middle of its two end grips ([`Load::grips`]) from its middle, in its own frame, µm (E210): how far its
     /// grips are above its middle as it is held is this turned as it is held.
     pub grip_mid: Vec3,
-    /// Held with its grip line level (#5521): the box it takes up so. None for a load whose grips lie along one of its
-    /// sides, held by its own bounds.
-    pub level: Option<Level>,
 }
 
 impl Load {
@@ -417,64 +352,7 @@ impl Load {
             carried: HEIGHT,
             above: 0,
             grip_mid: Vec3::ZERO,
-            level: None,
         }
-    }
-
-    /// The middle of what it takes up as it is held, in its own frame, µm: its box's when it is held by its grip line
-    /// ([`Level`]), else its bounds' ([`Load::middle`]).
-    pub fn centre(&self) -> Vec3 {
-        self.level.map_or(self.middle, |l| l.middle)
-    }
-
-    /// Half of what it takes up as it is held, µm, along axes that are its own turned by [`Load::box_turn`].
-    fn box_half(&self) -> Vec3 {
-        self.level.map_or(self.half, |l| l.half)
-    }
-
-    /// The load taking up `by` µm more on every side (a search's margin).
-    fn grown(&self, by: i64) -> Load {
-        let more = |h: Vec3| Vec3::new(h.x + by, h.y + by, h.z + by);
-        Load {
-            half: more(self.half),
-            level: self.level.map(|l| Level {
-                half: more(l.half),
-                ..l
-            }),
-            ..*self
-        }
-    }
-
-    /// The turn of the box it takes up, the load turned `turn`.
-    fn box_turn(&self, turn: Quat) -> R<Quat> {
-        match self.level {
-            Some(l) if l.tilt == turn => Ok(Quat::IDENTITY),
-            Some(l) => turn.then(inverse(l.tilt)?).map_err(pose_refusal),
-            None => Ok(turn),
-        }
-    }
-
-    /// Half of what it takes up, and the direction `v` of its own frame, both along the axes of the box it takes up.
-    fn box_axes(&self, v: Vec3) -> R<(Vec3, Vec3)> {
-        let v = match self.level {
-            Some(l) => l.tilt.rotate(v).map_err(pose_refusal)?,
-            None => v,
-        };
-        Ok((self.box_half(), v))
-    }
-
-    /// What the load takes up turned `turn`, half its extent along each axis, µm: the bounds of its turned corners.
-    fn extent(&self, turn: Quat) -> R<Vec3> {
-        let (q, h) = (self.box_turn(turn)?, self.box_half());
-        let mut e = Vec3::ZERO;
-        for k in 0..8 {
-            let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
-            let c = q
-                .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
-                .map_err(pose_refusal)?;
-            e = Vec3::new(e.x.max(c.x.abs()), e.y.max(c.y.abs()), e.z.max(c.z.abs()));
-        }
-        Ok(e)
     }
 
     /// Its long axis on the plan, lying turned `o` (µm, from its middle to the + end of its length); none when that
@@ -503,7 +381,7 @@ impl Load {
     /// Where the load is held in the carry's slot (0.135 C4): its middle at the slot's origin, its long axis between
     /// the carriers. Its position and orientation in the carry's frame.
     pub fn held(&self) -> R<(Vec3, Quat)> {
-        let m = self.turn.rotate(self.centre()).map_err(pose_refusal)?;
+        let m = self.turn.rotate(self.middle).map_err(pose_refusal)?;
         Ok((Vec3::new(-m.x, -m.y, -m.z), self.turn))
     }
 
@@ -516,7 +394,7 @@ impl Load {
     pub fn held_at(&self, position: Vec3, turn: Quat) -> R<Load> {
         let mut l = Load { turn, ..*self };
         l.rest = l.held_half()?.y;
-        l.above = position.y + turn.rotate(self.centre()).map_err(pose_refusal)?.y;
+        l.above = position.y + turn.rotate(self.middle).map_err(pose_refusal)?.y;
         l.carried = if self.lies_along(turn)?.is_none() {
             STAND_LIFT
         } else {
@@ -547,7 +425,7 @@ impl Load {
     /// and its long axis along `q`'s +x. Its position and orientation in the floor's frame.
     pub fn resting(&self, c: Vec3, q: Quat) -> R<(Vec3, Quat)> {
         let o = q.then(self.turn).map_err(pose_refusal)?;
-        let m = o.rotate(self.centre()).map_err(pose_refusal)?;
+        let m = o.rotate(self.middle).map_err(pose_refusal)?;
         Ok((Vec3::new(c.x - m.x, c.y + self.rest - m.y, c.z - m.z), o))
     }
 
@@ -555,7 +433,7 @@ impl Load {
     /// position and turn in the node's frame): its middle, turned so the held load keeps its turn (#5067: where a
     /// lift's track starts).
     pub fn lying(&self, lay: (Vec3, Quat)) -> R<(Vec3, Quat)> {
-        let m = lay.1.rotate(self.centre()).map_err(pose_refusal)?;
+        let m = lay.1.rotate(self.middle).map_err(pose_refusal)?;
         let q = lay.1.then(inverse(self.turn)?).map_err(pose_refusal)?;
         Ok((Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z), q))
     }
@@ -660,7 +538,6 @@ impl Load {
                 (b_at.y + f_at.y) / 2 - h * 500,
                 (b_at.z + f_at.z) / 2,
             ),
-            level: None,
         };
         load.carried = load
             .carried_at()
@@ -668,82 +545,20 @@ impl Load {
         Ok(load)
     }
 
-    /// The load of an entry that states its size as held (`geometry.held_mm`, `[length, above, below, across]` about
-    /// the line through its two end grips) and whose end grips do not lie along one of its sides: [`Load::of`] held
-    /// with that line level along the carry ([`Level`]), its grips, its length and its width measured so. None for any
-    /// other entry. Not yet what a world carries (#5521): [`Load::of`] does not read it.
-    pub fn level_of(entry: &Json) -> Result<Option<Load>, String> {
-        let load = Load::of(entry)?;
-        let Some(v) = entry.get("geometry").and_then(|g| g.get("held_mm")) else {
-            return Ok(None);
-        };
-        let held: Vec<i64> = v
-            .arr()
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|v| match v {
-                Json::Int(n) => i64::try_from(*n).ok().filter(|n| *n >= 0),
-                _ => None,
-            })
-            .map(|n| n * 1000)
-            .collect();
-        let held = <[i64; 4]>::try_from(held)
-            .map_err(|_| "geometry.held_mm is [length, above, below, across]".to_owned())?;
-        let grips = grips::grips_of(entry)?;
-        let (Some(b), Some(f)) = (grips.first(), grips.last()) else {
-            return Err("a load names its grips".into());
-        };
-        let Some(level) = Level::of(b.at, f.at, held)? else {
-            return Ok(None);
-        };
-        let pose = |e: Refusal| format!("a load's grip line: {}", e.detail);
-        let along = grips
-            .iter()
-            .map(|g| level.along(g.at))
-            .collect::<R<Vec<i64>>>()
-            .map_err(pose)?;
-        let (back, front) = (along[0], along[along.len() - 1]);
-        // `grips::assign` gives a side its grip by the entry's own order, so the two must be one order.
-        if along.windows(2).any(|w| w[0] > w[1]) {
-            return Err("a load's grips are in order along its grip line".into());
-        }
-        if back < -level.half.x || front > level.half.x {
-            return Err("geometry.held_mm is at least as long as its grips are apart".into());
-        }
-        let mut inner = [None; INNER];
-        for (k, g) in along[1..along.len() - 1].iter().take(INNER).enumerate() {
-            inner[k] = Some(*g);
-        }
-        let own = inverse(level.tilt)
-            .and_then(|q| {
-                q.rotate(Vec3::new(level.half.x, 0, 0))
-                    .map_err(pose_refusal)
-            })
-            .map_err(pose)?;
-        let mut l = Load {
-            half_length: level.half.x,
-            half_width: level.half.y.max(level.half.z),
-            grips: [back, front],
-            inner,
-            turn: level.tilt,
-            rest: level.half.y,
-            long: own,
-            grip_mid: Vec3::new(
-                (b.at.x + f.at.x) / 2 - level.middle.x,
-                (b.at.y + f.at.y) / 2 - level.middle.y,
-                (b.at.z + f.at.z) / 2 - level.middle.z,
-            ),
-            level: Some(level),
-            ..load
-        };
-        l.carried = l.carried_at().map_err(pose)?;
-        Ok(Some(l))
-    }
-
     /// What it takes up as it is held turned [`Load::turn`] (0.135 C7), about its middle at the carry's slot: half its
     /// extent along the carry (x), up (y) and across (z), µm, the bounds of its turned corners.
     pub fn held_half(&self) -> R<Vec3> {
-        self.extent(self.turn)
+        let h = self.half;
+        let mut e = Vec3::ZERO;
+        for k in 0..8 {
+            let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
+            let c = self
+                .turn
+                .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
+                .map_err(pose_refusal)?;
+            e = Vec3::new(e.x.max(c.x.abs()), e.y.max(c.y.abs()), e.z.max(c.z.abs()));
+        }
+        Ok(e)
     }
 
     /// Its outline as it is held, as a load to draw on the plan ([`outline`]), and the heights it spans, µm above its
@@ -1694,7 +1509,16 @@ impl Carry {
     /// node's origin.
     pub fn low(&self, (p, q): (Vec3, Quat)) -> R<i64> {
         let o = q.then(self.load.turn).map_err(pose_refusal)?;
-        Ok(p.y + self.load.above - self.load.extent(o)?.y)
+        let h = self.load.half;
+        let mut e = 0;
+        for k in 0..8 {
+            let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
+            let c = o
+                .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
+                .map_err(pose_refusal)?;
+            e = e.max(-c.y);
+        }
+        Ok(p.y + self.load.above - e)
     }
 
     /// The node's pose `(p, q)` raised, if need be, so the held load's lowest corner is no lower than `floor` (#5067).

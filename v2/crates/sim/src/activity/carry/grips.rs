@@ -320,9 +320,8 @@ pub fn assign(
     // The grips between, as many as `Load::of` keeps, in the load's own order.
     let inner: Vec<&Grip> = grips[1..n - 1].iter().take(INNER).collect();
     let unit = {
-        // Its whole length, not its largest part: a load held by its grip line has a slanted one (#5521).
         let l = load.long;
-        let m = load.half_length.max(1);
+        let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
         Vec3::new(
             l.x * 1_000_000 / m,
             l.y * 1_000_000 / m,
@@ -341,9 +340,22 @@ pub fn assign(
     let standing = load.lies_along(held.1)?.is_none();
     let middle_c = held
         .0
-        .plus(held.1.rotate(load.centre()).map_err(pose_refusal)?)
+        .plus(held.1.rotate(load.middle).map_err(pose_refusal)?)
         .map_err(pose_refusal)?;
-    let ext = load.extent(held.1)?;
+    let mut ext = Vec3::ZERO;
+    for k in 0..8 {
+        let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
+        let h = load.half;
+        let c = held
+            .1
+            .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
+            .map_err(pose_refusal)?;
+        ext = Vec3::new(
+            ext.x.max(c.x.abs()),
+            ext.y.max(c.y.abs()),
+            ext.z.max(c.z.abs()),
+        );
+    }
     let stood_at = |g: &Grip, across: Option<i64>| -> R<Vec3> {
         let z = match across {
             Some(c) if c < 0 => middle_c.z - ext.z,
@@ -373,10 +385,10 @@ pub fn assign(
                 let a = conj(held.1)?
                     .rotate(Vec3::new(0, 0, if c < 0 { -1_000_000 } else { 1_000_000 }))
                     .map_err(pose_refusal)?;
-                let (h, b) = load.box_axes(a)?;
-                let e = (i128::from(h.x) * i128::from(b.x).abs()
-                    + i128::from(h.y) * i128::from(b.y).abs()
-                    + i128::from(h.z) * i128::from(b.z).abs())
+                let h = load.half;
+                let e = (i128::from(h.x) * i128::from(a.x).abs()
+                    + i128::from(h.y) * i128::from(a.y).abs()
+                    + i128::from(h.z) * i128::from(a.z).abs())
                     / 1_000_000;
                 let s = |v: i64| i64::try_from(i128::from(v) * e / 1_000_000).unwrap_or(0);
                 Vec3::new(g.at.x + s(a.x), g.at.y + s(a.y), g.at.z + s(a.z))
@@ -384,7 +396,7 @@ pub fn assign(
             None => g.at,
         };
         // Its hands either side along the long axis, kept within the load's length.
-        let middle = i64::try_from(dot(load.centre(), unit)).unwrap_or(0);
+        let middle = i64::try_from(dot(load.middle, unit)).unwrap_or(0);
         let t = i64::try_from(dot(contact, unit)).unwrap_or(0) - middle;
         let half = load.half_length;
         let hand = |d: i64| {
