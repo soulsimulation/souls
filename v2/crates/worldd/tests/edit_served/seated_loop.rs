@@ -513,14 +513,20 @@ impl Hold {
     }
 }
 
-/// Every crew on the open ground that its node's grips say anything of ([`Hold`]).
+/// Every crew in the tree that its node's grips say anything of ([`Hold`]), wherever its node is: seating a part moves
+/// its crew's node under it.
 fn holds(w: &Seeded, bodies: &[Id]) -> Vec<Hold> {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
-    let g = t.handle(w.ground).expect("the ground");
     let mut out = Vec::new();
-    for h in t.children(g).expect("its children") {
-        let crew = t.node(*h).expect("a node").id();
+    let mut stack = vec![t.root()];
+    while let Some(h) = stack.pop() {
+        stack.extend_from_slice(t.children(h).expect("its children"));
+        let n = t.node(h).expect("a node");
+        if !n.kind().as_str().starts_with("mars:carry_activity@") {
+            continue;
+        }
+        let crew = n.id();
         let Some(said) = worldd::engine::holds_on(t, crew) else {
             continue;
         };
