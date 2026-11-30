@@ -352,8 +352,12 @@ impl Crew {
         let (facts, _) = yard_world(&d);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
         if m.load.is_some_and(|(kind, _)| kind == "mars:timber_bent") {
-            let to = d.join("entries/timber_bent.json");
-            std::fs::copy(root.join("carpentry/timber_bent.json"), to).unwrap();
+            // A kind is a part only where another kind's link names it (the bent's is its rail's): the whole family.
+            for f in std::fs::read_dir(root.join("carpentry")).unwrap() {
+                let f = f.unwrap().path();
+                let to = d.join("entries").join(f.file_name().unwrap());
+                std::fs::copy(&f, to).unwrap();
+            }
         }
         for (file, text) in m.entries {
             std::fs::write(d.join("entries").join(file), text).unwrap();
@@ -406,6 +410,16 @@ impl Crew {
         } else {
             1_000_000
         };
+        if m.yard != YARD {
+            // From the west the straight way to its east edge runs into it: round its north side first.
+            let north = |d: i64| v3(mid.x + d, 0, mid.z + 3 * M);
+            go(
+                &mut hands,
+                g,
+                &[(0, north(2 * M)), (1, north(-2 * M))],
+                "north of the part",
+            );
+        }
         go(
             &mut hands,
             g,
@@ -1265,16 +1279,28 @@ fn panel() -> String {
     e.to_json()
 }
 
+/// The library beam's entry as a kind of this test's own whose link names the panel, so that the panel is a part.
+/// Nothing places one.
+fn panel_beam() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let text = std::fs::read_to_string(root.join("construction/rack_beam.json")).unwrap();
+    let mut e = json::parse(&text).unwrap();
+    *field(&mut e, "kind") = json::Value::s("yard:panel_beam");
+    let joint = field(field(&mut e, "links"), "joint");
+    *field(joint, "from") = json::Value::s("yard:panel");
+    e.to_json()
+}
+
 /// A crew of three, only its side carrier inside the cut: the front and the back stand 1 m out, the side by a post.
 #[test]
 fn step_proof_a_side_carrier() {
     let side = (400_000, 345_000);
-    let panel = panel();
+    let (panel, beam) = (panel(), panel_beam());
     let (mut c, _) = Crew::make(&Make {
         tag: "p12side",
         souls: 4,
         load: Some(("yard:panel", FRAME_POSTS)),
-        entries: &[("yard_panel.json", &panel)],
+        entries: &[("yard_panel.json", &panel), ("yard_panel_beam.json", &beam)],
         half: 1_000_000,
         sides: &[side],
         ..Make::default()
