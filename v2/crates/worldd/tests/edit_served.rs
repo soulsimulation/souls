@@ -2390,6 +2390,8 @@ mod put_holders;
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
+#[path = "edit_served/parts_in_place.rs"]
+mod parts_in_place;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/two_bays.rs"]
@@ -5918,8 +5920,21 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
+    stand_crew_on(tag, souls, bay_at, &|facts| facts, entries, build)
+}
+
+/// [`stand_crew_by`] on the yard's facts as `came` leaves them (#5583: a part as the exporter gives it).
+fn stand_crew_on(
+    tag: &str,
+    souls: u64,
+    bay_at: Option<(i64, i64)>,
+    came: &dyn Fn(String) -> String,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
+    let facts = came(facts);
     entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
