@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
@@ -18,6 +18,7 @@ use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::pose::{Frame, HandOff, Pose, Quat, Vec3};
 use replica::sync::{self, Copy, wire};
+use sim::life::{Ring, Standing};
 use sim::links::Doors;
 use sim::spots::Target as Spot;
 use sim::walk::town::Town;
@@ -182,9 +183,9 @@ fn live(world: &Path, body: Id) -> Option<(Vec3, bool)> {
 /// Where `body` stands, at rest: the running world ([`live`]) and the body's last row in its log ([`places`]) say the
 /// same, to the micrometre, it does not move, and two reads 0.6 s apart are the same. Never a moving body's row.
 fn rest(world: &Path, body: Id) -> Vec3 {
-    let from = Instant::now();
     let mut last = None;
-    loop {
+    let mut said = (None, None);
+    for _ in 0..50 {
         let (seen, row) = (live(world, body), places(world).get(&body).copied());
         let good = row.filter(|&r| seen == Some((r, false)));
         if let Some(at) = good
@@ -192,13 +193,10 @@ fn rest(world: &Path, body: Id) -> Vec3 {
         {
             return at;
         }
-        assert!(
-            from.elapsed() < Duration::from_secs(30),
-            "not at rest, or the two differ, after 30 s: live {seen:?}, last row {row:?}"
-        );
-        last = good;
+        (last, said) = (good, (seen, row));
         std::thread::sleep(Duration::from_millis(600));
     }
+    panic!("not at rest, or the two differ, after 50 reads: live and last row {said:?}");
 }
 
 /// The empty template (E105), as it is committed.
@@ -264,8 +262,9 @@ fn walk_to(soul: &mut Client, ground: Id, x: u64, z: u64) -> Result<(), String> 
     soul.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]))
 }
 
-/// The reader itself, on a case known without it, in a world of its own: the first Soul is born exactly where Souls
-/// arrive, and after a walk of 8.5 m it is read where it walked to.
+/// The reader itself, on a case known without it, in a world of its own: the first Soul is born at the first place
+/// births try, by their rule (`worldd`'s rings round where Souls arrive, 1 m apart from 1 m out), and after a walk of
+/// about 9 m it is read where it walked to.
 #[test]
 fn the_reader_gives_a_known_birth_and_the_end_of_a_known_walk() {
     let (_served, world, ground, lineage) = serve("known");
@@ -275,8 +274,24 @@ fn the_reader_gives_a_known_birth_and_the_end_of_a_known_walk() {
         panic!("one body: {bodies:?}")
     };
     let born = rest(&world, body);
-    println!("known case: born at {born:?}, Souls arrive at {ENTRY} m");
-    assert_eq!((born.x, born.z), (120_000_000, 0), "where Souls arrive");
+    let first = {
+        let (entry, at) = (id(1), Vec3::new(120_000_000, 0, 0));
+        let ring = Ring {
+            entries: BTreeMap::from([(entry, (ground, at))]),
+            radius: 1_000_000,
+            gap: 1_000_000,
+            rings: 8,
+        };
+        ring.spot(entry, 0).expect("the first place").1
+    };
+    println!(
+        "known case: born at {born:?}, the rule's first place {first:?}, Souls arrive at {ENTRY} m"
+    );
+    assert_eq!(
+        (born.x, born.z),
+        (first.x, first.z),
+        "the first place births try"
+    );
     assert_eq!(walk_to(&mut soul, ground, 114_000_000, 6_000_000), Ok(()));
     let end = rest(&world, body);
     println!("known case: walked to (114, 6) m, read at {end:?}");
