@@ -1,0 +1,128 @@
+// What a stopped world's own log says it refused, and whose clients came and went (#5442): a few fixed fields, and
+// nothing else. The log is the engine's (sim's `log`, `recorder`; worldd's `answers.rs`), never a seat's. It holds:
+//   - each order it gave an id to, as an input record: its id, its body and its verb (`Input::Intent`). One refused
+//     before that has no id and no verb here: its act is "not in the log".
+//   - each answer, on its tick's part (`ANSWERED`): the Soul it answered (the answer's own actor), and for a refusal
+//     its code and its words. The row's key (who the agent is) and its intent are never taken.
+//   - whose clients are connected (`Input::Presence`).
+// Not in it: the client's `next` or `try`, or what any Soul was shown. A client's own refusals never reach the world.
+//
+// Kept of a refusal: the tick and seconds, the Soul's short id, the act and the code (each only when it is a name in
+// the engine's or the client's source, else "other"), and of its words only the engine's fixed words with their
+// numbers (WORDS). A name, an id, a kind, a message or any other text in the words is never kept. The engine cuts its
+// words at 240 bytes, so a refusal may end before some of them.
+//
+// The bytes are checked as the engine checks them (CRC-32C, each record chained to the one before). A log that doesn't
+// read from its start, as one the world has cut to give its space back, is "not read": never read in part as if whole.
+import { decode } from '../../../../apps/web/src/v2-engine/source/profile.ts';
+
+/** The engine's ticks a second (worldd's clock). */
+export const TICKS = 20;
+const HEADER = 32, HEAD = 12, MOST = 64 << 20, MAGIC = 'souls-lg';
+const ANSWERED = 3, TICK = 5, REFUSED = 2, INTENT = 4, PRESENCE = 6;
+
+const TABLE = Uint32Array.from({ length: 256 }, (_, i) => { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1; return c >>> 0; });
+/** CRC-32C of each piece in turn, as sim's `crc32c` continued. */
+export function crc32c(...pieces) {
+  let c = 0xffffffff;
+  for (const bytes of pieces) for (let i = 0; i < bytes.length; i++) c = TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
+
+/** A log's records' bytes, in order, each checked; `end(left)` is told how many bytes at its end don't check (a torn
+ *  last record). Throws a fixed reason for a log that doesn't read from its start. */
+export function* records(bytes, end = () => {}) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < HEADER || Buffer.from(bytes.subarray(0, 8)).toString('latin1') !== MAGIC || view.getUint32(8, true) !== 1) throw new Error('its header is not a log\'s');
+  const salt = crc32c(bytes.subarray(0, 28));
+  if (view.getUint32(28, true) !== salt) throw new Error('its header doesn\'t check');
+  let at = HEADER, prev = salt;
+  while (at < bytes.length) {
+    const len = at + HEAD <= bytes.length ? view.getUint32(at, true) : 0, to = at + HEAD + len;
+    const ok = len > 0 && len <= MOST && to <= bytes.length && view.getUint32(at + 4, true) === prev
+      && crc32c(u32(salt), u32(len), u32(prev), bytes.subarray(at + HEAD, to)) === view.getUint32(at + 8, true);
+    if (!ok) break;
+    prev = view.getUint32(at + 8, true);
+    yield bytes.subarray(at + HEAD, to);
+    at = to;
+  }
+  if (at === HEADER && bytes.length > HEADER) throw new Error('it doesn\'t read from its start (the world may have cut it)');
+  end(bytes.length - at);
+}
+
+/** The engine's fixed refusal words: each matches only those words and their numbers, and what it matches is kept. */
+export const WORDS = [
+  /would stand held by \d+ of the \d+ it needs/, /would stand held by nobody/, /it is joined at \d+ on left and \d+ on right/,
+  /would stand \d+ mm from its grip, -?\d+ mm below it; at most \d+ mm and \d+ mm/, /foot is \d+ mm from slot \d+ of/,
+  /admitted with the crew's node at x=-?\d+ z=-?\d+ mm/, /it would be fed with the crew's node at x=-?\d+ z=-?\d+ mm/,
+  /is \d+ mm off its place/, /would walk into/, /; still held; next: carry to/, /next: stand at \(-?\d+, -?\d+\) mm/,
+  /take it down together first \(part:unseat\), or leave once another Soul holds it/, /lay it down first \(part:unseat\), then leave/,
+  /next: lay it with its foot at the slot/, /at most \d+ mm/,
+];
+/** Verbs a world names by its own namespace: kept only as these. */
+const FORMS = /^(?:eden|mars):(?:walk|sit|rise|climb|look_at|point|wave)$/;
+
+const whole = (v) => (typeof v === 'bigint' ? Number(v) : v);
+const idOf = (v) => (Array.isArray(v) && v.length === 2 && v[0] instanceof Uint8Array && v[0].length === 16 && /^\d+$/.test(String(v[1])) ? `${Buffer.from(v[0]).toString('hex')}-${v[1]}` : null);
+/** A Soul's id, shortened. Every Soul has a scope of its own and its first number, so the engine's own short form (two
+ *  digits) could be the same for two of eight Souls; eight digits are kept. */
+export const short = (id) => (id ? `${id.slice(0, 8)}:${id.split('-')[1]}` : null);
+
+/** One refusal's kept words. */
+export const keptWords = (detail) => {
+  const text = detail instanceof Uint8Array ? Buffer.from(detail).toString('utf8') : '';
+  return WORDS.map((w) => w.exec(text)?.[0]).filter(Boolean).filter((w, k, all) => !all.some((o, j) => j !== k && o !== w && o.includes(w)));
+};
+
+/**
+ * A log's refusals and presence. `codes`: the names in the source (raise-check.mjs `namesInSource`).
+ * → {read: true, seconds, leftBytes, refusals: [{tick, s, soul, act, code, words}], byCode, answered: refusals with no
+ *   Soul of their own, presence: [{tick, s, soul, here}], note}, or {read: false, why}
+ */
+export function readWorldLog(bytes, { codes }) {
+  const note = 'the client\'s next and try are not in the world\'s log, nor what any Soul was shown, nor a refusal a client made itself';
+  const name = (v) => (typeof v === 'string' && codes.has(v) ? v : 'other');
+  const verbs = new Map(), refusals = [], presence = [], here = new Map();
+  let first = null, last = null, tick = null, leftBytes = 0, notSouls = 0;
+  const at = (t) => ({ tick: t, s: Math.round(((t - (first ?? t)) / TICKS) * 100) / 100 });
+  try {
+    for (const bytesOf of records(bytes, (n) => { leftBytes = n; })) {
+      const r = decode(bytesOf);
+      if (!(r instanceof Map)) throw new Error('a record is not a map');
+      if (r.get(0) === 'souls:input') {
+        const t = whole(r.get(1));
+        first ??= t; last = t;
+        for (const i of r.get(2) ?? []) {
+          const kind = whole(i.get(1));
+          if (kind === INTENT) verbs.set(idOf(i.get(2)), i.get(4));
+          if (kind !== PRESENCE) continue;
+          const say = (soul, is) => { if (soul && here.get(soul) !== is) { here.set(soul, is); presence.push({ ...at(t), soul: short(soul), here: is }); } };
+          const [come, go] = [i.get(2), i.get(3)].map((list) => (list ?? []).map(idOf));
+          if (whole(i.get(4)) === 1) for (const [soul, is] of here) if (is && !come.includes(soul)) say(soul, false);
+          for (const soul of go) say(soul, false);
+          for (const soul of come) say(soul, true);
+        }
+        continue;
+      }
+      if (r.has(TICK)) { tick = whole(r.get(TICK)); first ??= tick; last = tick; }
+      for (const row of r.get(ANSWERED) ?? []) {
+        const frame = row.get(4);
+        if (!(frame instanceof Uint8Array)) throw new Error('an answer is not bytes');
+        const answer = decode(frame)?.get?.(2);
+        if (!(answer instanceof Map)) throw new Error('an answer is not a map');
+        if (whole(answer.get(3)) !== REFUSED) continue;
+        const actor = answer.get(1), soul = whole(actor?.get?.(1)) === 1 ? idOf(actor.get(2)) : null;
+        if (!soul) { notSouls++; continue; }
+        const id = row.has(3) ? idOf(row.get(3)) : null, verb = id ? verbs.get(id) : undefined;
+        refusals.push({ ...at(tick), soul: short(soul), act: verb === undefined ? 'not in the log' : FORMS.test(verb) || codes.has(verb) ? verb : 'other', code: name(answer.get(4)), words: keptWords(answer.get(8)) });
+      }
+    }
+  } catch (e) {
+    const known = /^(its header|it doesn't read|a record|an answer)/.test(e.message);
+    return { read: false, why: `not read: ${known ? e.message : 'a record could not be decoded'}`, note };
+  }
+  const byCode = {};
+  for (const x of refusals) byCode[x.code] = (byCode[x.code] ?? 0) + 1;
+  return { read: true, seconds: last === null ? 0 : at(last).s, leftBytes, refusals, byCode, notSouls, presence, note };
+}
