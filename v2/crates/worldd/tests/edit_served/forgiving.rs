@@ -984,7 +984,6 @@ fn forgiving_2_the_worlds_own_moves_are_never_let_through() {
     let mut start = Start::new("2f", true, vec![rail(X, 700)]);
     start.souls = 3;
     let mut c = refused_once(&start);
-    let third = body_of(&c.w, c.w.souls[2]);
     let [f, _] = c.at_rest();
     let (from, g) = (read(&c.w).records, c.g);
     for to in [
@@ -996,6 +995,8 @@ fn forgiving_2_the_worlds_own_moves_are_never_let_through() {
         c.hands[2].walk_to(g, to);
         println!("the third to {to:?}: {:?}", socket_end(&mut c.hands[2].s));
     }
+    // A Soul has its body from its first act on.
+    let third = body_of(&c.w, c.w.souls[2]);
     rest(&c.w, &[c.f, c.b, third]);
     let r = read(&c.w);
     let said: Vec<String> = said_of_all(&c.w, &entries_now(&c.w))
