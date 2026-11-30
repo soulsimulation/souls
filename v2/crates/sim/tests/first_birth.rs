@@ -9,6 +9,7 @@ use common::{id, town_of};
 use replica::ids::Scope;
 use replica::kinds::sizes::Build;
 use replica::pose::Vec3;
+use sim::ground::{HUMAN_RADIUS, OpenGround, Scene};
 use sim::host::Runner;
 use sim::life::{Birth, Life, Ring};
 use sim::spots::Target;
@@ -92,5 +93,72 @@ fn the_first_births_on_the_empty_template_stand_by_the_entry_and_walk() {
                 k + 1
             );
         }
+    }
+}
+
+/// The squares of 16 m the empty template's open ground is cut into are its terrain's, 256 m each way, and none past
+/// its far edges.
+#[test]
+fn the_empty_templates_squares_are_its_terrains() {
+    let im = empty();
+    let open = OpenGround::of(&im.tree, im.nodes["ground"], HUMAN_RADIUS).expect("its ground");
+    let squares = open.squares();
+    assert_eq!(squares.len(), 16 * 16);
+    assert_eq!((squares[0], squares[255]), ((-8, -8), (7, 7)));
+}
+
+/// Eden's open ground is cut as it was before its terrain's tiles counted (#5582): the same squares, and byte for byte
+/// the same pieces in each. From `v2/`, with Eden's generated facts file (`tools/import-eden/README.md`; `EDEN_FACTS`
+/// names another file): `cargo test --release -p sim --test first_birth -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (EDEN_FACTS)"]
+fn edens_squares_and_pieces_are_unchanged() {
+    let path = std::env::var("EDEN_FACTS").unwrap_or_else(|_| {
+        let root = env!("CARGO_MANIFEST_DIR");
+        format!("{root}/../../../.local/import-eden/eden-2026.facts.json")
+    });
+    let text = std::fs::read_to_string(path).expect("Eden's facts");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut scene = Scene::of(&im.tree, im.nodes["ground"]).expect("its ground");
+    let cut = |s: &Scene| {
+        let mut open = OpenGround::prepare(s, HUMAN_RADIUS).expect("prepared");
+        if let Some(t) = &s.terrain {
+            open = open.on(t.clone());
+        }
+        let pieces: Vec<_> = open
+            .cut_all(8)
+            .into_iter()
+            .map(|(square, p)| (square, open.on_terrain(&p.pieces), p.pieces))
+            .collect();
+        (pieces.len(), format!("{pieces:?}"))
+    };
+    let (n, now) = cut(&scene);
+    // The terrain's box is the last of the areas.
+    assert_eq!(
+        scene.areas.pop().expect("the terrain's box")[0],
+        [-512_000_000, -512_000_000]
+    );
+    let (before, was) = cut(&scene);
+    println!("Eden: {n} squares, {} bytes of pieces; before {before}, {}", now.len(), was.len());
+    assert_eq!(n, before);
+    assert!(now == was, "the same pieces, byte for byte");
+}
+
+/// A walk refused `spot-none-free` says what keeps it from a place, and what to do next (#5582).
+#[test]
+fn why_no_place_is_free_and_what_to_do_next() {
+    let (mut t, _) = town_of(empty(), b"why-none-free");
+    let g = t.ground;
+    let (here, off) = (Vec3::ZERO, Vec3::new(300_000_000, 0, 0));
+    let v = t.view();
+    for (from, to, says, next) in [
+        (off, here, "no ground to walk on is under", "next: act life:leave"),
+        (here, off, "no way on foot leads there", "next: walk to"),
+        (here, here, "is held by another body", "next: walk there again"),
+    ] {
+        let why = v.why_none_free((g, from), (g, to));
+        assert!(why.contains(says) && why.contains(next), "{why}");
+        // The whole of it fits in an answer.
+        assert_eq!(replica::intents::answer_detail(why).as_deref(), Some(why));
     }
 }

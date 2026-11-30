@@ -3,8 +3,9 @@
 //! facts, the first three Souls born each walk to three points on the open ground, in turn.
 //!
 //! The empty template's facts are in the repository: `cargo test -p worldd --test first_walk -- --nocapture` from
-//! `v2/`. Eden and the Mars camp need their generated facts files (`EDEN_FACTS`, `MARS_FACTS`; see `tests/eden.rs` and
-//! `tests/mars.rs`) and run with `-- --ignored`.
+//! `v2/`. Eden, the Mars camp and the Mars campus need their generated facts files (`EDEN_FACTS`,
+//! `MARS_CAMP_FACTS`, `MARS_FACTS`; see `tests/eden.rs`, `sim`'s `tests/loading_yard.rs` and `tests/mars.rs`) and run
+//! with `-- --ignored`.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -79,7 +80,14 @@ impl Client {
                 .iter()
                 .map(|v| if let Value::Uint(n) = v { *n } else { 0 })
                 .collect()),
-            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => Err(t.as_str().to_owned()),
+            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
+                // The refusal's words (field 8), what blocks and what to do next.
+                let why = match a.get(&8) {
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    _ => "no words".to_owned(),
+                };
+                Err(format!("{}: {why}", t.as_str()))
+            }
             other => panic!("an answer: {other:?}"),
         }
     }
@@ -190,12 +198,23 @@ fn the_first_soul_born_in_eden_walks() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// The Mars camp is the `mars-camp` template, the one New world makes a Mars camp from.
 #[test]
-#[ignore = "needs the Mars template's facts file (MARS_FACTS; tests/mars.rs)"]
+#[ignore = "needs the Mars camp's facts file (MARS_CAMP_FACTS; sim's tests/loading_yard.rs)"]
 fn the_first_soul_born_in_the_mars_camp_walks() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = std::env::var("MARS_CAMP_FACTS")
+        .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-camp.facts.json"));
+    let failed = three_born_walk(&facts, (0.0, 0.0), 4.0, "mars-camp");
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+#[ignore = "needs the Mars campus's facts file (MARS_FACTS; tests/mars.rs)"]
+fn the_first_soul_born_on_the_mars_campus_walks() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = std::env::var("MARS_FACTS")
         .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-two.facts.json"));
-    let failed = three_born_walk(&facts, (-6.0, -30.0), 4.0, "mars");
+    let failed = three_born_walk(&facts, (-6.0, -30.0), 4.0, "mars-campus");
     assert!(failed.is_empty(), "{failed:#?}");
 }

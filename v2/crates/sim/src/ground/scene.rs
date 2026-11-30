@@ -1559,9 +1559,9 @@ impl Scene {
                     s.add(part);
                 }
                 // The terrain's tiles widen the squares cut, as a named place does (#5582): its far edges are not on
-                // it, so a tile edge on a square's edge adds no square past it.
+                // it, so a tile edge on a square's edge adds no square past it (1 mm, the unit the ground is cut in).
                 if let Some([x0, z0, x1, z1]) = Terrain::extent(tree, id)? {
-                    let (x1, z1) = (x1 - 1, z1 - 1);
+                    let (x1, z1) = (x1 - 1_000, z1 - 1_000);
                     s.areas.push(vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
                 }
                 doorways_at(tree, &[h], h, &mut s)?;
