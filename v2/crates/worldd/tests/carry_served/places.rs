@@ -183,8 +183,7 @@ fn at_place(mid: Vec3, axis: [i64; 2], place: [i64; 2]) -> Vec3 {
 /// naming the front at its own place, or the back at its own. The front walks there, its walk ending within 50 mm of
 /// it, and the take is admitted; on a second beam the back walks instead, and it is.
 #[tokio::test(flavor = "multi_thread")]
-async fn every_carryable_kind_is_taken_from_its_places_and_either_end_takes_from_the_place_it_is_named()
-{
+async fn every_load_is_taken_from_its_places_and_either_end_from_the_place_it_is_named() {
     let d = scratch("p5580");
     let facts = library_world(&d);
     let socket = d.join("s");
@@ -244,10 +243,7 @@ async fn every_carryable_kind_is_taken_from_its_places_and_either_end_takes_from
             .map(|(n, out)| {
                 let (p, q) = (at[&bodies[n]], places[n]);
                 let (x, z) = (p.x - q.x, p.z - q.z);
-                [
-                    out * (x * axis[0] + z * axis[1]),
-                    z * axis[0] - x * axis[1],
-                ]
+                [out * (x * axis[0] + z * axis[1]), z * axis[0] - x * axis[1]]
             })
             .collect();
         let target = BTreeMap::from([(1, thing.to_value())]);
