@@ -291,3 +291,19 @@ test('#5658: part put asked of a crew that holds nothing yet takes its part firs
   assert.equal(refused.code, 'part.grip-out-of-reach');
   assert.equal(asked.length, 1, 'a take refused puts nothing');
 });
+
+test('#5658: a put refused with no way on named frees its part and its crew: set it down (then let go), or let go', async () => {
+  const { nextOf } = await import('../cli/souls.mjs');
+  const req = { op: 'carry', kind: 'part', do: 'put', crew, into: bay, slot: 'upright_a' };
+  const list = (holds) => async (r) => (r.do === 'list' ? { ok: true, crews: [{ id: crew, holds }] } : null);
+  const held = { ok: false, code: 'off-surface' };
+  await nextOf(list([{ id: frame }]), req, held);
+  assert.equal(commandIn(held.next), `carry set-down ${crew}`);
+  const empty = { ok: false, code: 'part.grip-out-of-reach', note: 'the part was not taken, so nothing was put' };
+  await nextOf(list([]), req, empty);
+  assert.equal(commandIn(empty.next), `carry leave ${crew}`);
+  // a refusal that names its own way on keeps it
+  const tried = { ok: false, code: 'part.out-of-reach', try: 'walk 1,2 --wait' };
+  await nextOf(list([{ id: frame }]), req, tried);
+  assert.equal(tried.next, undefined);
+});

@@ -834,6 +834,13 @@ export async function nextOf(ask, req, answer) {
     if (req.kind === 'part' && req.do === 'put' && (answer.code ?? answer.receipt?.answers?.at(-1)?.reason) === 'site.occupied' && req.slot && / holds .* would stand where it goes/.test(why) && /next: carry to /.test(why)) {
       delete answer.try; delete answer.receipt?.try; answer.next = `one of this crew stands where it goes: the crew walks to its places at the slot, then seats it: \`carry to ${req.crew} ${req.into} ${req.slot}\``;
     }
+    // #5658: a put refused with no way on named: the job ends with its part free and its crew free, so that anyone
+    // (this Soul too) can bring it again. A crew that holds its part sets it down first; one that never took it lets go.
+    if (req.kind === 'part' && req.do === 'put' && req.crew && !answer.next && !(answer.try ?? answer.receipt?.try)) {
+      const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
+      if (crew) answer.next = crew.holds?.length ? `it was not put: set it down, then let go, so that anyone can bring it again: \`carry set-down ${req.crew}\``
+        : `it was not put, and your crew holds nothing: let go, so that anyone can bring it again: \`carry leave ${req.crew}\``;
+    }
     return; }
   if (req.do === 'offer' && answer.crew) answer.next = nextStep({ ...req, crew: answer.crew });
   // A walk that ended while the crew holds nothing: the carry broke off on the way, and the load lies where it was.
