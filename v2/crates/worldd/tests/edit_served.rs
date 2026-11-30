@@ -2388,9 +2388,12 @@ mod put_holders;
 
 #[path = "edit_served/carry_blocked.rs"]
 mod carry_blocked;
-
+#[path = "edit_served/carry_round.rs"]
+mod carry_round;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
+#[path = "edit_served/two_bays.rs"]
+mod two_bays;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
@@ -5885,8 +5888,39 @@ fn stand_crew(tag: &str) -> StandCrew {
 
 /// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
 fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew {
+    stand_crew_by(tag, souls, bay_at, &|_| {}, &mut |_, _| None)
+}
+
+/// A creator's batch of edits, the names it gave: what [`stand_crew_by`]'s `build` places with.
+type PlaceEdit<'a> = dyn FnMut(Vec<Op>) -> BTreeMap<u64, Id> + 'a;
+
+/// What [`stand_crew_by`] runs before the crew is made: it places with the creator's batch, and may name another load
+/// and where its front and back stand to take it.
+type BuildYard<'a> = dyn FnMut(&mut PlaceEdit<'_>, Yard<'_>) -> Option<(Id, Vec3, Vec3)> + 'a;
+
+/// What [`stand_crew_by`]'s `build` is given besides the creator's place: the served rules, the world, the bay (if
+/// placed) and the yard's slot numbers by name.
+struct Yard<'a> {
+    rules: &'a replica::tree::Rules,
+    w: &'a Seeded,
+    bay: Option<Id>,
+    slots: &'a BTreeMap<String, u64>,
+}
+
+/// [`stand_crew_in`] with `entries` run on the entries folder before the world is seeded (more kinds), and `build` run
+/// with the creator's place and the [`Yard`], before the crew is made (#5571: parts seated in the bay, an assembly of
+/// other kinds). When `build` names a load and where its front and back stand to take it, the crew takes that instead
+/// of frame A (its `fa`).
+fn stand_crew_by(
+    tag: &str,
+    souls: u64,
+    bay_at: Option<(i64, i64)>,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
+    entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
@@ -5960,9 +5994,35 @@ fn stand_crew_in(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> StandCrew
             fields: BTreeMap::new(),
         })
     });
+    let mut batch = |ops: Vec<Op>| loop {
+        edits += 1;
+        let bytes = edit_batch_intent(&w, creator_actor, edits, planned, ops.clone());
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            assert_eq!(got.kind, 1, "placed: {got:?}");
+            return got.names;
+        }
+    };
+    let other = build(
+        &mut batch,
+        Yard {
+            rules: &rules,
+            w: &w,
+            bay,
+            slots: &slots,
+        },
+    );
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let (front, back) = frame_ends(where_is(&w, fa).2);
+    let (fa, (front, back)) = match other {
+        Some((load, f, b)) => (load, (f, b)),
+        None => (fa, frame_ends(where_is(&w, fa).2)),
+    };
     hands[0].walk_to(g, front);
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
@@ -11183,6 +11243,160 @@ fn a_holder_who_retires_leaves_its_crew_and_the_part_is_laid_down_and_the_crew_e
     assert_eq!(tree_members(&w, c), None, "no crew left after the restart");
     assert_eq!(where_is(&w, fa).0, Some(g), "frame A where it was laid");
     drop(s2);
+}
+
+/// #5378 T8.4: a part that would fall stays held, and the world names who is missing. Frame A is seated in
+/// `upright_a` by Souls 1 and 2, both holding it (its hold crew is two). A gateway tells the world every Soul is here,
+/// then that Soul 1's client went (the test world's time away is 1.5 s). Soul 1 is taken out of the crew (the tree
+/// says one member) with its share of the hold kept, so frame A stays standing in its slot, never laid down; the world
+/// says the hold is kept, naming Soul 1 (`souls:hold-kept`, why `souls:member-gone`), and tells the crew
+/// (`souls:member-gone`). Then Soul 2's client goes: it is frame A's only holder left, so it stays in the crew holding
+/// it, and the world names it missing too. Nobody is moved.
+#[test]
+fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
+    let d = scratch("gonecrew");
+    let (facts, slots) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 4, (36, -20), Some(&d.join("entries")));
+    let socket = d.join("s");
+    let s = serve_env(&w, &socket, None, &[("WORLDD_GONE_AFTER_MS", "1500")]);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let (bay, fa) = (im.nodes["site-bay"], im.nodes["yard-frame-1"]);
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let both = |hands: &mut [Hand], (pa, pb): (Vec3, Vec3), what: &str| {
+        let legs = frame_legs(crew_now(&w, hands[0].soul, hands[1].soul), (pa, pb));
+        let led = legs.len() > 1;
+        for (pa, pb) in legs {
+            if led {
+                hands[0].send("eden:walk", g, heading_walk(pa, pb));
+                let x = socket_end(&mut hands[0].s);
+                assert_eq!(x.kind, 1, "{what}: {x:?}");
+                settled(&w, hands[1].soul, pb, what);
+                hands[1].walk_to(g, pb);
+                let y = socket_end(&mut hands[1].s);
+                assert_eq!(y.kind, 1, "{what}: {y:?}");
+                continue;
+            }
+            hands[0].walk_to(g, pa);
+            hands[1].walk_to(g, pb);
+            let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
+            assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
+        }
+    };
+    let slot_at = |k: &str| {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        sim::ground::scene::slot_points(t, t.handle(bay).unwrap(), t.handle(g).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| *n == slots[k])
+            .unwrap()
+            .1
+    };
+    both(&mut hands, frame_ends_of(&w, fa), "to frame A");
+    let got = hands[0].act(
+        "activity:offer",
+        g,
+        BTreeMap::from([
+            (1, pinned_activity(&w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![body_of(&w, w.souls[1]).to_value()])),
+        ]),
+    );
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let c = created_by(&w, &got.entries, "mars:carry_activity@");
+    assert_eq!(hands[1].act("activity:accept", c, BTreeMap::new()).kind, 1);
+    let got = hands[0].act("part:take", c, BTreeMap::from([(1, fa.to_value())]));
+    assert_eq!(got.kind, 1, "taken: {got:?}");
+    both(&mut hands, frame_ends(slot_at("upright_a")), "to upright_a");
+    let got = hands[0].act(
+        "part:put",
+        c,
+        BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots["upright_a"]))]),
+    );
+    assert_eq!(got.kind, 1, "put in upright_a: {got:?}");
+    assert_eq!(tree_members(&w, c), Some(2), "two hold frame A");
+    let stood: Vec<Vec3> = (0..2)
+        .map(|k| where_is(&w, body_of(&w, w.souls[k])).2)
+        .collect();
+
+    // The gateway: every Soul here, then Soul 1's client goes.
+    let grant = |soul: Id| {
+        let scope = replica::encode::to_hex(&soul.scope().0);
+        format!("soul-{scope}-{}", soul.counter())
+    };
+    let mut gw = connect_socket(&socket);
+    let tell = |gw: &mut UnixStream, rows: &[(usize, bool)], whole: bool| {
+        let rows: Vec<(String, bool)> =
+            rows.iter().map(|(k, h)| (grant(w.souls[*k]), *h)).collect();
+        let f = worldd::away::frame(&rows, whole);
+        gw.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+            .unwrap();
+        gw.write_all(&f).unwrap();
+    };
+    tell(&mut gw, &[(0, true), (1, true), (2, true), (3, true)], true);
+    tell(&mut gw, &[(0, false)], false);
+    let kept_naming = |soul: Id| {
+        logged(&w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|ev| {
+                ev.name.as_str() == "souls:hold-kept"
+                    && ev.fields.get(&3)
+                        == Some(&Value::Text(Name::new("souls:member-gone").unwrap()))
+                    && ev
+                        .fields
+                        .get(&4)
+                        .and_then(|v| replica::effects::read_id(v).ok())
+                        == Some(soul)
+            })
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < end, "{what}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    wait("the hold kept, naming Soul 1", &|| kept_naming(w.souls[0]));
+    assert_eq!(tree_members(&w, c), Some(1), "Soul 1 is out of the crew");
+    assert_eq!(
+        where_is(&w, fa).0,
+        Some(bay),
+        "frame A still stands in its bay"
+    );
+    let gone: Vec<Id> = logged(&w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
+        .filter_map(|ev| replica::effects::read_id(&ev.fields[&3]).ok())
+        .collect();
+    assert_eq!(gone, vec![w.souls[0]], "the crew is told Soul 1 is gone");
+    println!("t8.4: Soul 1 out of the crew, frame A held on by Soul 2 and the kept share");
+
+    // Soul 2, the only holder left, goes too: it stays holding, named missing; frame A stays.
+    tell(&mut gw, &[(1, false)], false);
+    wait("the hold kept, naming Soul 2", &|| kept_naming(w.souls[1]));
+    assert_eq!(tree_members(&w, c), Some(1), "Soul 2 still holds frame A");
+    assert_eq!(
+        where_is(&w, fa).0,
+        Some(bay),
+        "frame A still stands in its bay"
+    );
+    let now: Vec<Vec3> = (0..2)
+        .map(|k| where_is(&w, body_of(&w, w.souls[k])).2)
+        .collect();
+    // Not walked anywhere: a holder's stance settles by millimetres as its hold ends (as at its own leave).
+    for (a, b) in now.iter().zip(&stood) {
+        let off = ((a.x - b.x).pow(2) + (a.z - b.z).pow(2)).isqrt();
+        assert!(off < 50_000, "nobody was moved: {now:?} {stood:?}");
+    }
+    println!("t8.4: Soul 2 stays holding frame A, named missing");
+    drop(gw);
+    drop(s);
 }
 
 /// FOR-FABLE 10, a raise into a slot that declares a turn: the deck bay's `upright_b` declares a quarter turn (this

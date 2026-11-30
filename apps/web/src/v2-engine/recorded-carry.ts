@@ -25,9 +25,16 @@ export class RecordedCarry{
  private grips=new Map<string,Timed<CarryGrips>[]>();
  private orders=new WeakMap<CarryGrips,Map<string,[number,number]|null>>();
  private floor=-Infinity;
+ /** #5568: ids that ever had a load kind in a kept revision, so a frame's carry page reads those, not every node. */
+ private loadIds=new Set<string>();
+ private readonly isLoad:(kind:string)=>boolean;
+ constructor(isLoad:(kind:string)=>boolean=()=>false){this.isLoad=isLoad;}
+ private index(n:NodeRec){if(!this.loadIds.has(n.id)&&this.isLoad(n.kind))this.loadIds.add(n.id);}
+ /** The load kinds changed (a new part kind was defined): index the kept revisions again. */
+ reindex(){this.loadIds.clear();for(const r of this.records.values())for(const x of r)if(x.value)this.index(x.value);}
  receive(m:{t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec}|{t:string}){
   if(m.t!=='part'&&m.t!=='snapshot')return;
-  if(m.t==='snapshot'){this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.poseStarts=new WeakMap();this.nodes.clear();this.records.clear();this.samples.clear();this.members.clear();this.grips.clear();}
+  if(m.t==='snapshot'){this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.poseStarts=new WeakMap();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
   const p='p'in m?m.p as PartRec:null,s='s'in m?m.s as SnapshotRec:p!;
   const time=p?.from??-Infinity;
   for(const id of s.removed){this.nodes.delete(id);const r=this.records.get(id)??[];put(r,time,null);this.records.set(id,r);}
@@ -38,7 +45,7 @@ export class RecordedCarry{
    const poseChanged=!old||JSON.stringify([old.parent,old.slot,old.pos,old.rot])!==JSON.stringify([n.parent,n.slot,n.pos,n.rot]);
    if(!exactTransfer&&(!old||!same(old,n))){
     // Metadata has its own boundary (slot points, kind/origin), but cannot restart an existing motion track.
-    const prior=this.record(n.id,effective);this.poseStarts.set(n,poseChanged?effective:prior?this.poseStarts.get(prior)??r.at(-1)?.at??effective:effective);put(r,effective,n);
+    const prior=this.record(n.id,effective);this.poseStarts.set(n,poseChanged?effective:prior?this.poseStarts.get(prior)??r.at(-1)?.at??effective:effective);put(r,effective,n);this.index(n);
    }this.records.set(n.id,r);
    if(n.crewMembers){const h=this.members.get(n.id)??[];put(h,effective,n.crewMembers);this.members.set(n.id,h);}
    if(n.carryGrips&&!p?.carryChanges?.some(c=>c.node===n.id&&c.grips)){const h=this.grips.get(n.id)??[];putGrips(h,n.carryGrips.sinceUs,n.carryGrips);this.grips.set(n.id,h);}
@@ -52,11 +59,14 @@ export class RecordedCarry{
  private change(c:CarryChange){
   if(c.members){const h=this.members.get(c.node)??[];put(h,c.at,c.members);this.members.set(c.node,h);}
   if(c.grips){const h=this.grips.get(c.node)??[];putGrips(h,c.at,c.grips);this.grips.set(c.node,h);}
-  if(c.pose){const n=this.nodes.get(c.node),h=this.records.get(c.node)??[];if(n){const value={...n,...c.pose};this.poseStarts.set(value,c.at);put(h,c.at,value);this.records.set(c.node,h);}}
+  if(c.pose){const n=this.nodes.get(c.node),h=this.records.get(c.node)??[];if(n){const value={...n,...c.pose};this.poseStarts.set(value,c.at);put(h,c.at,value);this.index(value);this.records.set(c.node,h);}}
  }
  private record(id:string,time:number):NodeRec|null|undefined{return at(this.records.get(id),time);}
  nodeAt(id:string,time:number){return this.record(id,time)??null;}
  *nodesAt(time:number){for(const id of this.records.keys()){const node=this.record(id,time);if(node)yield node;}}
+ /** The nodes at `time` that have a load kind, and those of `also` (ids), each once: `nodesAt` narrowed by the index. */
+ *loadNodesAt(time:number,also:ReadonlySet<string>=new Set()){for(const id of this.loadIds){const node=this.record(id,time);if(node&&(also.has(id)||this.isLoad(node.kind)))yield node;}
+  for(const id of also){if(this.loadIds.has(id))continue;const node=this.record(id,time);if(node)yield node;}}
  hasSamples(id:string){return !!this.samples.get(id)?.length;}
  localPose(id:string,time:number){
   if(time<this.floor)return null;const n=this.record(id,time);if(!n)return null;
@@ -138,7 +148,7 @@ export class RecordedCarry{
   // playback horizon. The history reader has a separate window recording; it never guesses older poses from this one.
   for(const h of this.grips.values())for(const r of h)for(const hold of r.value.holds)this.anatomical(r.value,hold.body);
   const trim=<T>(h:Timed<T>[])=>{let k=0;while(k+1<h.length&&h[k+1].at<=floor)k++;if(k)h.splice(0,k);};
-  for(const[id,h]of this.records){trim(h);if(h.length===1&&h[0].value===null&&h[0].at<floor){this.records.delete(id);this.samples.delete(id);this.members.delete(id);this.grips.delete(id);}}
+  for(const[id,h]of this.records){trim(h);if(h.length===1&&h[0].value===null&&h[0].at<floor){this.records.delete(id);this.loadIds.delete(id);this.samples.delete(id);this.members.delete(id);this.grips.delete(id);}}
   for(const h of this.samples.values()){let k=0;while(k+1<h.length&&h[k+1][3]<=floor)k++;if(k)h.splice(0,k);}
   for(const h of this.members.values())trim(h);for(const h of this.grips.values())if(h.at(-1)?.value.phase==='souls:released'&&h.at(-1)!.at<floor)h.splice(0,h.length-1);this.floor=floor;
  }

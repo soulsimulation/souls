@@ -30,7 +30,8 @@
 // `--no-mark` leaves watcher.json alone: a look by hand that must change nothing.
 // With WATCH_TOKEN set, a look needs `Authorization: Bearer $WATCH_TOKEN`. The answer carries world ids and trouble
 // codes only: no Soul, account, token or words.
-import { isMain } from '../../../../tools/lib/is-main.mjs';
+// is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the release installs this look with it (install.sh watch).
+import { isMain } from '../is-main.mjs';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';

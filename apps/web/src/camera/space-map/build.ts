@@ -13,12 +13,15 @@ export type Floor = { t: 'floor'; y: number; ring: Float64Array };
 export type Water = { t: 'water'; level: number; ring?: Float64Array; line?: Float64Array; width?: number };
 /** A room: its outline, floor and ceiling; `roof` the top of what covers it. */
 export type Room = { t: 'room'; id: string; ring: Float64Array; y0: number; y1: number; roof: number };
-/** A doorway: centre, yaw, width. */
-export type Door = { t: 'door'; x: number; z: number; yaw: number; width: number };
+/** A doorway: centre, yaw, width; `y` its sill and `height` its opening over it (with both, the opening is drawn
+ *  clear: see drawTile). */
+export type Door = { t: 'door'; x: number; z: number; yaw: number; width: number; y?: number; height?: number };
 export type Item = Box | Floor | Water | Room | Door;
 
 /** Floors this close above the terrain are the ground there (a ground floor's slab). */
 const GROUND_FLOOR = 1.5;
+/** A doorway's opening is cut from a span that starts no higher than this over its sill. */
+const DOOR_SILL = 0.4;
 
 /** An item's plan bounds [x0, z0, x1, z1]. */
 export function boundsOf(it: Item): [number, number, number, number] {
@@ -149,6 +152,21 @@ export function drawTile(tx: number, tz: number, items: readonly Item[], terrain
         const px = ox + (i + 0.5) * CELL - it.x, pz = oz + (j + 0.5) * CELL - it.z;
         if (Math.abs(px * c - pz * s) <= it.width / 2 && Math.abs(px * s + pz * c) <= CELL) flags[j * N + i] |= DOOR;
       }
+    }
+  }
+  // C16 (#5356): a doorway's opening is clear. A wall drawn whole across its doorway (and widened to a cell) stood in
+  // the opening from the floor to its top, so no look through any such door passed. The cells the opening's own line
+  // crosses (half a cell in from each jamb, so the jambs and a wall that meets one stay closed) keep only what is over
+  // the opening: the lintel and the wall above. A doorway on a floor the cell's one span does not start at (an upper
+  // storey's, over a wall that runs from the ground) is left as it is: one span cannot hold two openings.
+  for (const it of items) {
+    if (it.t !== 'door' || it.y === undefined || !it.height) continue;
+    const c = Math.cos(it.yaw), s = Math.sin(it.yaw), top = it.y + it.height, [i0, j0, i1, j1] = cellRange(...boundsOf(it));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const px = ox + (i + 0.5) * CELL - it.x, pz = oz + (j + 0.5) * CELL - it.z, k = j * N + i;
+      if (!any[k] || Math.abs(px * c - pz * s) > it.width / 2 - CELL / 2 || Math.abs(px * s + pz * c) > CELL / 2 + 1e-6) continue;
+      if (lo[k] > it.y + DOOR_SILL || lo[k] >= top) continue;
+      if (hi[k] > top) lo[k] = top; else { any[k] = 0; hard[k] = 0; lo[k] = Infinity; hi[k] = -Infinity; }
     }
   }
   const ground = new Int16Array(C), bottom = new Int16Array(C), top = new Int16Array(C);

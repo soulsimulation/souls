@@ -110,7 +110,7 @@ function wordsFrom(copy, frame, read) {
     if (!r) continue;
     const audience = r.m.get(5), fields = r.m.get(6);
     if (!(audience instanceof Map && audience.get(1) === 1 && fields instanceof Map)) continue;
-    for (const v of fields.values()) if (v instanceof Map && Array.isArray(v.get(21))) held.add(idText(v.get(21)));
+    for (const v of fields.values()) { const ref = wordsRef(v); if (ref) held.add(ref); }
   }
   const kept = publicWordsOf(copy);
   let fresh = false;
@@ -151,7 +151,7 @@ export const forgetTaken = (copy) => TAKEN.delete(copy);
 function saidAt(copy, fields) {
   const out = {};
   for (const [n, v] of fields) {
-    const ref = v instanceof Map && Array.isArray(v.get(21)) ? idText(v.get(21)) : null;
+    const ref = wordsRef(v);
     const words = ref && publicWordsOf(copy).get(ref)?.trim();
     if (words) out[Number(n)] = words;
   }
@@ -181,7 +181,7 @@ export const asName = (words) => (typeof words === 'string' && words.length <= N
 /** A field's public words given beside its record (`{21: id}`, key 27), or null when there are none. */
 function wordsAt(copy, fields, n) {
   const v = fields.get(n) ?? fields.get(BigInt(n));
-  const ref = v instanceof Map && Array.isArray(v.get(21)) ? idText(v.get(21)) : null;
+  const ref = wordsRef(v);
   return (ref && publicWordsOf(copy).get(ref)?.trim()) || null;
 }
 
@@ -214,6 +214,8 @@ export function allFields(copy, m) {
 
 /** An id `[scope, counter]` as text: `<scope hex>-<counter>`. */
 export const idText = (v) => `${hex(v[0])}-${v[1]}`;
+/** A field's words reference (`{21: [scope, counter]}`) as id text, else null: a map whose 21 holds other numbers is not one. */
+const wordsRef = (v) => (v instanceof Map && Array.isArray(v.get(21)) && v.get(21)[0] instanceof Uint8Array ? idText(v.get(21)) : null);
 /** A kind `namespace:name@hash` as its plain name. */
 /** A node's course field (replica `schedule::F_COURSE`): a thing that moves on its own track. */
 export const F_COURSE = 80;

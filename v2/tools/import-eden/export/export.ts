@@ -85,9 +85,14 @@ const WATER_KINDS = /^core-(lake|river|pond)$/;
 
 const kinds = new Map<string, { ref: string; hash: string; name: string; form: string; layer: string | null; door: boolean; mesh: boolean; slots: number }>();
 /** The defs the world defines itself (a template's `define`), which no page carries: each kept once, by ref, on the open
- *  ground (`ground.defs`, the tree's field 102), so removing any thing of one never loses it. */
+ *  ground (`ground.defs`, the tree's field 102), so removing any thing of one never loses it. Each is the def as the
+ *  world stores it, whose bytes its hash is of (not resolvedDef's, which adds a generator's params and a parent's
+ *  fields), with the defs it extends; a def that only shares a ref with the core library, not its hash, is the world's. */
 const CORE = coreLibrary(), ownDefs = new Map<string, string>();
-const keepOwn = (d: { ref: string }) => { if (!CORE.get(d.ref) && !ownDefs.has(d.ref)) ownDefs.set(d.ref, JSON.stringify(d)); };
+const keepOwn = (ref: string, depth = 0): void => {
+  const d = m.def(ref); if (!d || depth > 9 || ownDefs.has(d.ref) || CORE.get(d.ref)?.hash === d.hash) return;
+  ownDefs.set(d.ref, JSON.stringify(d)); if (d.extends) keepOwn(d.extends, depth + 1);
+};
 const defOf = (e: Entity) => { const d = m.resolvedDef(e.def); if (!d) throw new Error(`${e.id}: def ${e.def} unresolved`); return d; };
 const bakeOf = (e: Entity) => m.bake(defOf(e), e.params ?? {}, e.seed ?? 0, e.shape);
 // Each thing's slots numbered as the entry it goes by numbers them (with.ts `slotNumbers`): the engine's seat `n` is the
@@ -135,7 +140,7 @@ for (const e of m.entities.values()) {
   if (isBody(e)) { residents.push({ id: e.id, ...(e.name ? { name: e.name } : {}), world: out(world.get(e.id)!) }); continue; }
   const d = defOf(e), b = bakeOf(e), s = scale.get(e.id)!, wp = world.get(e.id)!;
   const ref = d.ref;
-  keepOwn(d);
+  keepOwn(e.def);
   if (!kinds.has(ref)) kinds.set(ref, { ref, hash: d.hash, name: kindOf(ref) ?? kindName(d.name), form: d.form, layer: (d as { layer?: string }).layer ?? null, door: isDoorDef(d as never), mesh: d.make.kind === 'mesh', slots: d.slots.length });
   // Its tree parent: the room it sits in (a room slot), else its parent thing (with the slot, if any), else the ground.
   const parent = e.in.parent === 'world' ? null : e.in.parent;

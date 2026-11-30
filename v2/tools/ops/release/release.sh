@@ -11,7 +11,8 @@
 #                                                      client.tar is the served client (v2/client/served/build.mjs,
 #                                                      R17 #2818), each served file a `served` line of the manifest;
 #                                                      directoryd, origin.tar (install.sh origin) and units.tar (their
-#                                                      two unit files) are the directory and the viewers' origin;
+#                                                      unit files) are the directory and the viewers' origin;
+#                                                      watch.tar (install.sh watch) the watcher's look (M10);
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
 #                                                      Eden's stock with its libraries (reseed/stock, #4837); ops/
 #                                                      the placement scripts (install.sh ops), for `placement`;
@@ -28,8 +29,10 @@
 #   move <sha> [<canary world>|@eden]   the canary's pin by `deploy` (O7), then every other world's, then the gateway by
 #                                  `gateway-upgrade` (O16), then the page, then the served client
 #                                  ($LIB/client, which a world's address serves), then the directory (souls-directory)
-#                                  and the viewers' origin (souls-origin), each restarted once on the release's program
-#                                  and unit and checked healthy, else put back on its previous ones; each step done
+#                                  and the viewers' origin (souls-origin), then the watcher's look (souls-watch-look,
+#                                  $LIB/watch) where $ETC/watch.env says the operator installed it, each restarted once
+#                                  on the release's program and unit and checked healthy, else put back on its previous
+#                                  ones; each step done
 #                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
@@ -83,10 +86,13 @@ ETC=${RELEASE_ETC:-/etc/souls}
 UNITS=${RELEASE_UNITS:-/etc/systemd/system}
 export WORLDS_ROOT
 # The artifacts of a release, by their names under builds/<hash>/; worldd's hash is its build (O1, O7). directoryd,
-# origin.tar and units.tar (souls-directory.service, souls-origin.service) are the directory and the viewers' origin.
-ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar)
-# The two services the move restarts after the worlds and the gateway; the scratch machine runs neither (scratch.sh).
-SERVICES=${RELEASE_SERVICES-directory origin}
+# origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service) are the directory,
+# the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
+# production checkout, so each release refreshes this copy).
+ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar)
+# The services the move restarts after the worlds and the gateway; the scratch machine runs none (scratch.sh). The
+# look moves only where the operator installed it ($ETC/watch.env, v2/docs/runbook/alerts.md).
+SERVICES=${RELEASE_SERVICES-directory origin watch}
 # What moves them, carried with the release; world-aside sets a world's store objects aside for a reseed (0.133 R13);
 # assets-check, the gateway's uploads checker (#1960), goes in beside the gateway when the gateway moves; store-copy is
 # store-switch.sh's copy tool (v2/docs/runbook/store-switch.md), carried so the host need not build it; templates is
@@ -160,9 +166,12 @@ bundle() {
   bash "$(dirname "$0")/../install.sh" origin "$out/origin"
   COPYFILE_DISABLE=1 tar -C "$out/origin" -cf "$out/artifacts/origin.tar" .
   mkdir -p "$out/units"
-  cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" "$out/units/"
+  cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" \
+    "$(dirname "$0")/../units/souls-watch-look.service" "$out/units/"
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
-  rm -rf "$out/origin" "$out/units"
+  bash "$(dirname "$0")/../install.sh" watch "$out/watch"
+  COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
+  rm -rf "$out/origin" "$out/units" "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$page" -cf "$out/artifacts/page.tar" .
   # The served client (R17): its files by name, version, length and hash, as soul-client.json gives them. Its version
   # is x.y.z (build.mjs), so a minor release's (0.132) is stamped 0.132.0; a patch's (0.131.1) is its own.
@@ -606,6 +615,14 @@ move() {
       origin)
         service "$rel" origin souls-origin.service origin.tar 200 \
           "${RELEASE_ORIGIN_URL:-http://localhost:7320}$(stream_path "${order[@]}")"
+        ;;
+      watch)
+        # Its token is set (the runbook makes one), so a look asked without it answers 401: up, and still guarded.
+        if [ -f "$ETC/watch.env" ]; then
+          service "$rel" watch souls-watch-look.service watch.tar 401 "${RELEASE_WATCH_URL:-http://127.0.0.1:8091}/ops/watch"
+        else
+          echo "move: no $ETC/watch.env: the watcher's look is not installed on this machine"
+        fi
         ;;
     esac
   done

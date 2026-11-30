@@ -79,6 +79,150 @@ const FIXTURES: Record<string, string> = { rowing_punt: 'rowing-punt' };
 
 export type RecordedChunk = { fromTick: number; toTick: number; take: Record<string, unknown> };
 
+/** E205: a face's ladder the world climbs (a floor's `eden:ladder` row whose foot is given twice, `NodeRec.ways`), world
+ *  mm: its link, its foot (x, z), the face it is climbed against (x, z, its last point) and its bottom and top heights.
+ *  The world carries a climber straight up at the foot, then across to the face and onto the floor there. */
+export type Ladder = { link: string; foot: [number, number]; face: [number, number]; y0: number; y1: number };
+
+/** E205: the take's `on` for a climb (mars/viewer/app/engine-view/frame-gait.ts `ladderOf` reads it; kept here so the
+ *  take's chunk does not load the renderer's pose code): `ladder:<link>|ax,az,hx,hz,ground,top,ex,ez`, metres, world. */
+export function ladderOn(link: string, l: { axis: [number, number]; hold: [number, number]; ground: number; top: number; exit: [number, number] }): string {
+  const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
+  return `ladder:${link}|${[...l.axis, ...l.hold, l.ground, l.top, ...l.exit].map(f).join(',')}`;
+}
+
+/** How far (mm) a body's place may be from a ladder's line and still be on it: the world writes its place on the line. */
+const ON_LINE = 60;
+/** How far above the row's top (mm) the climb may still rise at the foot: to the floor it lands on (a deck 0.21 m over
+ *  a frame's beam level, `sim::links` `up_rungs`). */
+const LAND_RISE = 400;
+/** How far past the face (mm) the step across may go onto that floor. */
+const PAST_FACE = 600;
+
+/** E205: the ladders of these nodes' floors, in world mm. `world(id)`: a node's world transform (µm, [w, x, y, z]), null
+ *  where the copy cannot place it. A row whose foot is not given twice (a ladder leaning along its run) is not drawn as
+ *  one here. */
+export function laddersOf(nodes: Iterable<{ id: string; ways?: readonly { link: string; kind: string; y0: number; y1: number; points: readonly (readonly [number, number])[] }[] }>,
+  world: (id: string) => { p: readonly number[]; q: readonly number[] } | null): Ladder[] {
+  const out: Ladder[] = [];
+  for (const n of nodes) {
+    for (const r of n.ways ?? []) {
+      const pts = r.points;
+      if (r.kind.split('@')[0] !== 'eden:ladder' || pts.length < 3 || pts[0][0] !== pts[1][0] || pts[0][1] !== pts[1][1]) continue;
+      const w = world(n.id);
+      if (!w) continue;
+      const at = (x: number, y: number, z: number) => { const v = turn(w.q, [x * 1000, y * 1000, z * 1000]); return [(w.p[0] + v[0]) / 1000, (w.p[1] + v[1]) / 1000, (w.p[2] + v[2]) / 1000]; };
+      const foot = at(pts[0][0], r.y0, pts[0][1]), face = at(pts[pts.length - 1][0], r.y1, pts[pts.length - 1][1]);
+      out.push({ link: r.link, foot: [foot[0], foot[2]], face: [face[0], face[2]], y0: foot[1], y1: face[1] });
+    }
+  }
+  return out;
+}
+
+/** Vector `v` turned by unit quaternion `q` ([w, x, y, z]). */
+function turn(q: readonly number[], v: readonly number[]): number[] {
+  const [w, x, y, z] = q, [a, b, c] = v;
+  const tx = 2 * (y * c - z * b), ty = 2 * (z * a - x * c), tz = 2 * (x * b - y * a);
+  return [a + w * tx + (y * tz - z * ty), b + w * ty + (z * tx - x * tz), c + w * tz + (x * ty - y * tx)];
+}
+
+/** E205: where a place (mm) is on a ladder's line, or null when it is not on it (ON_LINE): `up` how far it has climbed
+ *  (mm up the foot, then across toward the face), `across` how far from the foot across, `y` its height. */
+function onLine(l: Ladder, p: readonly number[]): { up: number; across: number } | null {
+  const fx = l.face[0] - l.foot[0], fz = l.face[1] - l.foot[1], run = Math.hypot(fx, fz) || 1;
+  const dx = p[0] - l.foot[0], dz = p[2] - l.foot[1];
+  const along = (dx * fx + dz * fz) / run, off = Math.abs(dx * fz - dz * fx) / run;
+  const rise = l.y1 - l.y0;
+  // up the rungs at the foot
+  if (Math.hypot(dx, dz) <= ON_LINE && p[1] >= l.y0 - ON_LINE && p[1] <= l.y1 + LAND_RISE) return { up: p[1] - l.y0, across: 0 };
+  // across at the top, from the foot to the face and onto the floor past it
+  if (off <= ON_LINE && along >= 0 && along <= run + PAST_FACE && p[1] >= l.y1 - ON_LINE && p[1] <= l.y1 + LAND_RISE) return { up: rise + along, across: along };
+  return null;
+}
+
+/** E205: the link a body's place is on and how far along it, in millionths of its line (foot, up to its top, across to
+ *  the face), as the world's row says it (#5304), or null when the place is on no ladder's line. */
+export function ladderAt(ladders: readonly Ladder[], p: readonly number[]): { link: string; along: number } | null {
+  for (const l of ladders) {
+    const o = onLine(l, p);
+    if (!o) continue;
+    const all = l.y1 - l.y0 + Math.hypot(l.face[0] - l.foot[0], l.face[1] - l.foot[1]);
+    return { link: l.link, along: Math.round(Math.max(0, Math.min(1, o.up / all)) * 1_000_000) };
+  }
+  return null;
+}
+
+/** One climb: a run of a body's samples on one ladder's line that went up its rungs, with what the drawing needs:
+ *  `facing` the way the ladder faces (foot to face, radians, atan2(dz, dx)), `off` its last sample on the ladder (off
+ *  the foot, not past the face). */
+type Climb = { ladder: Ladder; from: number; to: number; off: number; facing: number; on: string };
+
+/** How high (mm) off the ladder's bottom a body is before it is drawn on the rungs: at its foot it stands. */
+const OFF_FOOT = 20;
+
+/** Whether a place on a ladder's line is on the ladder itself: off its foot, and not past its face (on the floor). */
+const onLadder = (l: Ladder, o: { up: number; across: number }) => o.up > OFF_FOOT && o.across <= Math.hypot(l.face[0] - l.foot[0], l.face[1] - l.foot[1]);
+
+/** E205: the climbs in a body's samples. A run of samples on one ladder's line is a climb only when one of them is on
+ *  its rungs (at the foot, clear of its bottom and its top): a body that walks past a foot, or stands on the floor at
+ *  the face, is not climbing. The climb's top is the highest it rose at the foot; it is left at the face. */
+function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[]): Climb[] {
+  const out: Climb[] = [];
+  if (!ladders.length) return out;
+  let run: { l: Ladder; from: number; to: number; off: number; rungs: boolean; top: number } | null = null;
+  const close = () => {
+    if (run?.rungs) {
+      const l = run.l;
+      out.push({ ladder: l, from: run.from, to: run.to, off: run.off, facing: Math.atan2(l.face[1] - l.foot[1], l.face[0] - l.foot[0]),
+        on: ladderOn(l.link, { axis: [l.foot[0] / 1000, l.foot[1] / 1000], hold: [l.face[0] / 1000, l.face[1] / 1000],
+          ground: l.y0 / 1000, top: Math.max(l.y1, run.top) / 1000, exit: [l.face[0] / 1000, l.face[1] / 1000] }) });
+    }
+    run = null;
+  };
+  for (const x of s) {
+    if (x.seat) { close(); continue; }
+    const l: Ladder | undefined = run && onLine(run.l, x.p) ? run.l : ladders.find((c) => onLine(c, x.p));
+    if (!l) { close(); continue; }
+    if (run && run.l !== l) close();
+    const o = onLine(l, x.p)!;
+    run ??= { l, from: x.at, to: x.at, off: x.at, rungs: false, top: l.y0 };
+    run.to = x.at;
+    if (onLadder(l, o)) run.off = x.at;
+    if (o.across === 0) { run.top = Math.max(run.top, x.p[1]); if (x.p[1] > l.y0 + 150 && x.p[1] < l.y1 - 150) run.rungs = true; }
+  }
+  close();
+  return out;
+}
+
+/** The climb drawn at world time t, and which way it goes (+1 up, -1 down, 0 still): the body's place on its line now
+ *  and how it moves along it. A place off the ladder's line (ON_LINE) is never drawn climbing: the drawing follows the
+ *  world. */
+function climbAt(climbs: readonly Climb[], s: readonly WorldSample[], t: number): { on: string; way: number } | null {
+  const c = climbs.find((x) => x.from <= t && t <= x.to);
+  if (!c) return null;
+  const here = positionAt(s, t), o = here && onLine(c.ladder, here);
+  if (!o || !onLadder(c.ladder, o)) return null;
+  const was = positionAt(s, t - 100_000), next = positionAt(s, t + 100_000);
+  const a = was && onLine(c.ladder, was), b = next && onLine(c.ladder, next);
+  return { on: c.on, way: Math.sign((b?.up ?? o.up) - (a?.up ?? o.up)) };
+}
+
+/** The heading a climb draws at t, or null: from the run's start the body turns to face the ladder (at TURN_RATE, as a
+ *  standing body turns to the world's facing), and once off it turns from there to `ordinary`, its heading as drawn
+ *  without the climb, so neither stepping onto the rungs nor off them turns it in one picture. */
+function climbHeading(climbs: readonly Climb[], s: readonly WorldSample[], t: number, heading: number, ordinary: number): number | null {
+  let c: Climb | undefined;
+  for (const x of climbs) if (x.from <= t) c = x;
+  if (!c) return null;
+  if (t <= c.off) {
+    const from = motionAt(s, c.from, heading).heading;
+    return turnFrom({ at: c.from, from, to: c.facing }, from, t);
+  }
+  const d = Math.abs(Math.atan2(Math.sin(ordinary - c.facing), Math.cos(ordinary - c.facing)));
+  if ((t - c.off) / 1e6 * TURN_RATE >= d) return null;
+  return turnFrom({ at: c.off, from: c.facing, to: ordinary }, c.facing, t);
+}
+
 /** Position (mm) at world time t, between the samples around it; the first before any, the newest after all. */
 export function positionAt(s: readonly WorldSample[], t: number): [number, number, number] | null {
   if (!s.length) return null;
@@ -299,7 +443,7 @@ export type Frame = { rulesVersion: string; datetime: string | null; renderScene
  * The recorded chunk [fromTick, fromTick + ticks] (TICKS unless given) for these bodies, in the shape the old server streams (mars-take/4).
  * A body with no sample at or before the chunk's end is not in it, nor one the copy stopped placing before it began.
  */
-export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame, ticks = TICKS, things: readonly Thing[] = []): RecordedChunk {
+export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame, ticks = TICKS, things: readonly Thing[] = [], ladders: readonly Ladder[] = []): RecordedChunk {
   const tracks: Record<string, number[][]> = {}, changes: [number, string, string, unknown][] = [], entities: Record<string, unknown> = {};
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
@@ -321,6 +465,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined;
+    // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
+    const climbs = climbsOf(b.samples, ladders);
+    let on: string | null | undefined, way = 1;
     for (let k = 0; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
       p = positionAt(b.samples, t)!;
@@ -357,7 +504,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
-      track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round(drawn * ANG_Q)]);
+      // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
+      const climbed = climbs.length && !seatHere ? climbHeading(climbs, b.samples, t, b.heading, drawn) : null;
+      track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); }
       const seat = walking ? null : seatHere, nextSeat = seat && !seat.ride ? seat.height / POS_Q : null, nextProp = heldAt(b.held, t);
       if (k < ticks && nextSeat !== (seatH ?? null)) { changes.push([k, b.entity, 'seatHeight', nextSeat]); seatH = nextSeat; }
@@ -370,7 +519,11 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const posture = postureOf(seat);
       const nextBase = posture === 'sit' ? 'sit' : null;
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
-      const nextActivity = walking ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
+      const climb = climbs.length ? climbAt(climbs, b.samples, t) : null;
+      if (climb?.way) way = climb.way;
+      const nextOn = climb?.on ?? null;
+      if (k < ticks && nextOn !== (on ?? null)) { changes.push([k, b.entity, 'on', nextOn]); on = nextOn; }
+      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : walking ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
       const q = walking ? Math.round(m.speed * SPEED_Q) : null;
       if (k < ticks && (q === null ? speedQ !== null : speedQ === null || Math.abs(q - speedQ) > 2)) { changes.push([k, b.entity, 'speed', q]); speedQ = q; }
@@ -382,7 +535,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       pose: { p: [p[0] / POS_Q, p[1] / POS_Q, p[2] / POS_Q], yaw: heading },
       provenance: { origin: 'simulation', confidence: 'hypothetical' },
       human: { activity: activity || 'idle', level: 0, soul: b.soul, ...(speedQ !== null && speedQ >= 0 ? { speed: speedQ / SPEED_Q } : {}),
-        ...(seatH ? { seatHeight: seatH } : {}), ...(prop ? { prop } : {}) },
+        ...(seatH ? { seatHeight: seatH } : {}), ...(prop ? { prop } : {}), ...(on ? { on } : {}) },
     };
   }
   for (const th of things) {

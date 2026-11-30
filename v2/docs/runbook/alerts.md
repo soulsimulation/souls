@@ -83,25 +83,18 @@ Run as the release owner, from the operator's machine, once the release carrying
 host and of the watcher's machine (Saturn: always on, not the production host); set them in your shell first. Nothing
 here restarts a world.
 
-1. The look on production: a token, a unit as the `souls` user (it reads the worlds root, writes `watcher.json` there
-   and reads the cgroup files), started now and at boot. Port 8091 must be free (`ss -ltn 'sport = :8091'`).
+1. The look on production: a token, its files in `/usr/local/lib/souls/watch` (`install.sh watch`: the souls user
+   cannot read the production checkout, so the unit runs this copy) and its unit (`v2/tools/ops/units/souls-watch-look.service`,
+   as the `souls` user: it reads the worlds root, writes `watcher.json` there and reads the cgroup files), started now
+   and at boot. Port 8091 must be free (`ss -ltn 'sport = :8091'`). From then on each release's move refreshes the
+   files and the unit (`release.sh` `watch.tar`, on a machine with `/etc/souls/watch.env`), restarts the look once and
+   wants `401` from it without the token, else puts the previous ones back and stops (`release.watch-unhealthy`).
 
    ```bash
    ssh "$PROD" 'set -e; umask 077; [ -s /etc/souls/watch.env ] || echo "WATCH_TOKEN=$(openssl rand -hex 24)" > /etc/souls/watch.env
-   cat > /etc/systemd/system/souls-watch-look.service <<UNIT
-   [Unit]
-   Description=Souls watcher look, GET /ops/watch from files only (O15, M10 #5490)
-   After=network-online.target
-   [Service]
-   User=souls
-   EnvironmentFile=/etc/souls/watch.env
-   ExecStart=/usr/bin/node /srv/sim-worlds/production/v2/tools/ops/watch/look.mjs --root /var/lib/souls/worlds --port 8091 --host 127.0.0.1
-   Restart=always
-   RestartSec=2
-   MemoryMax=256M
-   [Install]
-   WantedBy=multi-user.target
-   UNIT
+   umask 022; P=/srv/sim-worlds/production/v2/tools/ops
+   bash $P/install.sh watch /usr/local/lib/souls/watch
+   install -m 644 $P/units/souls-watch-look.service /etc/systemd/system/souls-watch-look.service
    systemctl daemon-reload; systemctl enable --now souls-watch-look; sleep 2; . /etc/souls/watch.env
    curl -s -o /dev/null -w "look %{http_code}" -H "Authorization: Bearer $WATCH_TOKEN" http://127.0.0.1:8091/ops/watch; echo'
    ```

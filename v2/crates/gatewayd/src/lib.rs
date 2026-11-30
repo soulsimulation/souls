@@ -395,6 +395,7 @@ impl Gateway {
         if free && held {
             return None;
         }
+        let was = held;
         let (tx, rx) = mpsc::channel(OUTBOUND);
         let (mail_tx, mail_rx) = mpsc::channel(OUTBOUND);
         let behind = Arc::new(tokio::sync::Notify::new());
@@ -421,6 +422,11 @@ impl Gateway {
             &grant.key(),
             mailbox::agent(grant, true, held.said_listening),
         );
+        // #5378: the world is told a Soul's client is here, when none was.
+        if !was && !shared(grant) {
+            self.link
+                .tell(world_link::presence_frame(&[(grant, true)], false));
+        }
         let newest = if shared(grant) { 0 } else { held.newest };
         let (outcome, replay) = match cursor {
             None => (resume::STARTED, Vec::new()),
@@ -452,6 +458,23 @@ impl Gateway {
                 .is_some_and(|h| h.sessions.keys().any(|s| *s > session))
     }
 
+    /// #5378: every Soul whose client has a socket signed in now, as here (the world's whole presence word).
+    pub fn present(&self) -> Vec<(Grant, bool)> {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        hub.grants
+            .iter()
+            .filter(|(_, h)| h.sessions.values().any(|l| !l.frames.is_closed()))
+            .filter_map(|(key, _)| {
+                let Value::Map(m) = replica::encode::decode(key).ok()?.value else {
+                    return None;
+                };
+                let soul = replica::effects::read_id(m.get(&2)?).ok()?;
+                let grant = Grant::Actor(replica::effects::Actor::Soul(soul));
+                (m.get(&1) == Some(&Value::Uint(1)) && grant.key() == *key).then_some((grant, true))
+            })
+            .collect()
+    }
+
     /// Lets a socket go (if it was not let go already). With none signed in for the grant after, the view sockets
     /// that watch the grant are told its agent is gone (also after a slow socket was let go).
     pub fn detach(&self, grant: Grant, session: u64) {
@@ -461,6 +484,11 @@ impl Gateway {
             if held.sessions.is_empty() {
                 held.said_listening = false;
                 self.tell_watchers(&grant.key(), mailbox::agent(grant, false, false));
+                // #5378: the world is told a Soul's client is away.
+                if !shared(grant) {
+                    self.link
+                        .tell(world_link::presence_frame(&[(grant, false)], false));
+                }
             } else if held.said_listening != held.listening() {
                 held.said_listening = !held.said_listening;
                 self.tell_watchers(
