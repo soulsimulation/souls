@@ -326,6 +326,10 @@ enum End {
     Point,
     /// `part:put` in a holder's slot.
     Slot,
+    /// No end: the crew carries it 8 m east straight over where it stood, as far as it gets.
+    Over,
+    /// The same 8 m east, from 8 m south of where it stood: a control, over ground nothing stood on.
+    Elsewhere,
 }
 
 /// The world restarted from copies of its folder, in state `what`: the part's place read there once it rests.
@@ -418,10 +422,10 @@ fn kind_is(w: &Seeded, id: Id, plain: &str) -> bool {
         .is_some_and(|n| n.kind().as_str().starts_with(&format!("{plain}@")))
 }
 
-/// One scenario: the part placed at home, its crew takes it and carries it 8 m east, then `end`. Every reading in each
+/// One scenario: the part placed at home, its crew takes it and carries it 8 m north (along z), then `end`. Every reading in each
 /// state is printed, then what was wrong fails the test.
 fn at_each_change(case: &Case, end: End) {
-    let tag = format!("{}{}", case.tag, &format!("{end:?}")[..1]);
+    let tag = format!("{}{}", case.tag, &format!("{end:?}")[..2]);
     let d = scratch(&tag);
     let (facts, _) = yard_world(&d);
     std::fs::write(d.join("entries/crate.json"), CRATE).unwrap();
@@ -458,7 +462,9 @@ fn at_each_change(case: &Case, end: End) {
         got.names[&1]
     }
     let g = w.ground;
-    let (home, there) = (v3(48 * M, 0, -36 * M), v3(56 * M, 0, -36 * M));
+    // Carried along z, sideways to the frame's line: no carrier's way crosses where it stood ([`End::Over`]'s does).
+    // The two places are in two squares.
+    let (home, there) = (v3(48 * M, 0, -29 * M), v3(48 * M, 0, -37 * M));
     let stand = case.holder == "mars:frame_stand";
     let part = if stand {
         let s = place(
@@ -509,7 +515,7 @@ fn at_each_change(case: &Case, end: End) {
         Some(&mut soul),
         (&mut wrong, &mut differs),
     );
-    soul.read(&w, &socket, v3(48 * M, 0, -28 * M));
+    soul.read(&w, &socket, v3(56 * M, 0, -33 * M));
 
     let mut hands: Vec<Hand> = (w.souls[..2].iter())
         .map(|s| Hand::new(&socket, &w, *s))
@@ -563,10 +569,20 @@ fn at_each_change(case: &Case, end: End) {
         (&mut wrong, &mut differs),
     );
     still(&w, w.souls[1]);
+    if end == End::Over {
+        over(&w, &mut hands, crew, &mut shadow, home, case.half);
+        return;
+    }
     let [f, b] = ends(to);
     hands[0].send("eden:walk", g, heading_walk(f, b));
     let got = socket_end(&mut hands[0].s);
     assert_eq!(got.kind, 1, "carried: {got:?}");
+    if end == End::Elsewhere {
+        crew_settled(&w, crew);
+        shadow.advance(&w, part, crew, Way::None);
+        over(&w, &mut hands, crew, &mut shadow, to, case.half);
+        return;
+    }
     let node = crew_settled(&w, crew).2;
     println!(
         "  carried: the crew's node at ({}, {}) mm, sent to ({}, {})",
@@ -707,7 +723,7 @@ fn at_each_change(case: &Case, end: End) {
     );
     // Both places' squares cut again in the running world: a crate 2.5 m from each, in its square.
     for (name, p) in [was, is] {
-        let beside = [2_500_000, -2_500_000]
+        let beside = [-2_500_000, 2_500_000]
             .map(|dz| v3(p.x, 0, p.z + dz))
             .into_iter()
             .find(|c| square(*c) == square(p))
@@ -773,6 +789,65 @@ fn at_each_change(case: &Case, end: End) {
         wrong.join("\n"),
         differs.join("\n")
     );
+}
+
+/// The crew's front leads it 8 m east from `from`. First, which points (10 mm apart) of the back's straight way there
+/// hold a body, in the copied walkers' ground and in the ground built whole. Then the walk must end done. Its refusal's
+/// next is only printed: it is the client's `carry to`, which this test doesn't have.
+fn over(w: &Seeded, hands: &mut [Hand], crew: Id, shadow: &mut Shadow, from: Vec3, half: i64) {
+    let feet = body_at(w, body_of(w, w.souls[1]));
+    let (copy, rules) = served_copy(w);
+    let mut whole = committed_town(&copy, rules, w.ground);
+    for (name, town) in [
+        ("the copied walkers' ground", &mut shadow.town),
+        ("the ground built whole", &mut whole),
+    ] {
+        let off: Vec<i64> = (0..=800)
+            .map(|k| feet.x + k * 10_000)
+            .filter(|x| !holds(town, w.ground, v3(*x, 0, feet.z)))
+            .map(|x| x / 1000)
+            .collect();
+        // Each run of points as its first and last, x in mm.
+        let mut runs: Vec<[i64; 2]> = Vec::new();
+        for x in off {
+            match runs.last_mut() {
+                Some(r) if x - r[1] <= 10 => r[1] = x,
+                _ => runs.push([x, x]),
+            }
+        }
+        println!(
+            "  the back's way, x from {} mm east 8 m at z {} mm: {name} holds nobody at x {runs:?}",
+            feet.x / 1000,
+            feet.z / 1000
+        );
+    }
+    let to = v3(from.x + 8 * M, 0, from.z);
+    let walk = heading_walk(v3(to.x + half, 0, to.z), v3(to.x - half, 0, to.z));
+    hands[0].send("eden:walk", w.ground, walk);
+    let got = socket_end(&mut hands[0].s);
+    println!(
+        "  carried 8 m east from ({}, {}) mm: {} {} {}; the crew's node: {:?}; the back was logged at {:?} then",
+        from.x / 1000,
+        from.z / 1000,
+        got.kind,
+        got.reason,
+        got.detail,
+        crew_settled(w, crew).2,
+        body_at(w, body_of(w, w.souls[1]))
+    );
+    assert_eq!(got.kind, 1, "carried 8 m east: {got:?}");
+}
+
+/// Shows: whether a crew can carry a frame over where it stood. One start at b3d32386b was held up there.
+#[test]
+fn a_crew_carries_a_frame_over_where_it_stood() {
+    at_each_change(&FRAME, End::Over);
+}
+
+/// The same carry where nothing stood: a control.
+#[test]
+fn a_crew_carries_a_frame_the_same_way_where_nothing_stood() {
+    at_each_change(&FRAME, End::Elsewhere);
 }
 
 /// Shows: what the ground does when a crew takes a frame from a stand, carries it, sets it down, and a creator removes
