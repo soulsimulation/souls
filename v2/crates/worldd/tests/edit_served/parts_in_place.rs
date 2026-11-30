@@ -26,7 +26,7 @@
 //! | the same for a beam the world came with | the yard's, that beam given no box | fails |
 //! | the ground a form takes a thing from | the yard's; a creator places the crate | fails live, not after a restart |
 //! | a Soul where a form's put stands a thing | the yard's; a creator places the crate and peg | not known |
-//! | beams seated in the Mars camp's racks | the real Mars camp's, exported | fails |
+//! | the beams in the Mars camp's old pallet racks | the real Mars camp's, exported | passes: a record of main |
 //! | the Mars camp's own frames | the same | passes if a walk meets a brace: a record, not a rule |
 //!
 //! Whether braces block is not settled, so no test here expects it either way: the records keep what main does.
@@ -210,14 +210,13 @@ enum Start {
     Checkpoint,
 }
 
-/// Soul `soul` walks to `from`, then to `to`, and the parts of `parts` its body met on the second walk: each once, with
-/// where it first met it. The answer to the second walk too. `sequence` is past every one the Soul has used.
-fn walked_into(
+/// Soul `soul` walks to `from`, then to `to`: the second walk's answer and every place it was logged at. `sequence` is
+/// past every one the Soul has used. A walk that logged fewer than two places is no walk.
+fn walk_way(
     (w, socket): (&Seeded, &Path),
     (soul, sequence): (Id, u64),
     (from, to): (Vec3, Vec3),
-    parts: &[Part],
-) -> (Got, Vec<String>) {
+) -> (Got, Vec<Vec3>) {
     let mut hand = Hand::new(socket, w, soul);
     hand.sequence = sequence;
     hand.walk_to(w.ground, from);
@@ -229,6 +228,11 @@ fn walked_into(
     let got = socket_end(&mut hand.s);
     let rows = way(w, body, mark);
     assert!(rows.len() > 1, "the walk was logged: {got:?}");
+    (got, rows)
+}
+
+/// The parts of `parts` a body met along `rows`: each once, with where it first met it.
+fn met_along(rows: &[Vec3], parts: &[Part]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for pair in rows.windows(2) {
         for (what, ring, [y0, y1]) in met(parts, pair[0], pair[1]) {
@@ -240,7 +244,36 @@ fn walked_into(
             }
         }
     }
-    (got, out)
+    out
+}
+
+/// [`walk_way`], and what it met of `parts` ([`met_along`]).
+fn walked_into(
+    world: (&Seeded, &Path),
+    soul: (Id, u64),
+    ends: (Vec3, Vec3),
+    parts: &[Part],
+) -> (Got, Vec<String>) {
+    let (got, rows) = walk_way(world, soul, ends);
+    let met = met_along(&rows, parts);
+    (got, met)
+}
+
+/// How far from its target the world itself says body `body`'s last walk ended, mm (`souls:move-ended`'s field 7).
+fn walk_ended_off(w: &Seeded, body: Id) -> Option<u64> {
+    let ended = logged(w)
+        .iter()
+        .flat_map(|p| p.effects.clone())
+        .collect::<Vec<_>>();
+    (ended.iter().rev())
+        .flat_map(|e| e.events.iter().flatten().rev())
+        .find(|ev| {
+            ev.name.as_str() == answers::MOVE_ENDED && ev.fields.get(&1) == Some(&body.to_value())
+        })
+        .and_then(|ev| match ev.fields.get(&7) {
+            Some(Value::Uint(mm)) => Some(*mm),
+            _ => None,
+        })
 }
 
 /// The stopped world with no checkpoint left, so that its next start is from its log alone. Its seed leaves one
@@ -761,6 +794,14 @@ fn the_ground_a_form_takes_a_thing_from_is_open_live_as_after_a_restart() {
             "{how:?}: {} {} {}; its feet at {p:?}, {off} mm from where the crate stood, {at:?}",
             got.kind, got.reason, got.detail
         );
+        let body = body_of(&w, w.souls[1]);
+        let said = walk_ended_off(&w, body);
+        std::thread::sleep(Duration::from_secs(2));
+        let later = body_at(&w, body);
+        println!(
+            "{how:?}: for reading only: the world says its last ended walk was {said:?} mm off; 2 s later the last logged feet are {later:?}, {} mm off",
+            apart_mm(later, at)
+        );
         ends.push((how, got.kind, got.reason, p, off));
     });
     assert!(
@@ -826,26 +867,43 @@ fn camp_walks(
             served = s;
         }
         let soul = (w.souls[0], 1_000 * (k + 1));
-        let (got, met) = walked_into((w, &socket), soul, ends, parts);
+        let (got, rows) = walk_way((w, &socket), soul, ends);
+        let met = met_along(&rows, parts);
         println!(
-            "{when}: {} {} {}; met {met:?}",
+            "{when}: {} {} {}; its way {rows:?}; met {met:?}",
             got.kind, got.reason, got.detail
         );
         assert_eq!(got.kind, 1, "{when}: the walk ends done: {got:?}");
+        for (what, ring, _) in parts {
+            let over = |a: Xz, b: Xz| (0..4).any(|k| near(a, b, ring[k], ring[(k + 1) % 4], 1));
+            let crossed = (rows.windows(2)).any(|p| over([p[0].x, p[0].z], [p[1].x, p[1].z]));
+            println!("{when}: the middle of its body crossed {what}: {crossed}");
+            if crossed {
+                hits.push(format!("{when}: crossed {what}"));
+            }
+        }
         hits.extend(met.into_iter().map(|h| format!("{when}: {h}")));
     }
     drop(served);
     hits
 }
 
-/// Shows: the beams seated in the racks of a world people make today are in no walk. Facts: the real Mars camp's. Its
-/// first pallet rack holds two of `core-rack-beam@1` in its slots, 152 and 305 mm up, each centred on a post, so half of
-/// it is out over open ground. Drawn, its body is 2676 by 26 mm, 12 to 108 mm above its origin
-/// (`packages/world-compiler/src/core-kit/work.json`, version 1); its end clips are left out. The walk crosses that
-/// half, 700 mm from the post. Expected on main: fails, live and after the restart.
+/// A record of what main does, not an acceptance test: Souls walk through the beams seated in the Mars camp's two old
+/// pallet racks. **Those need a content change before any rule that reads entries can give them a box**: the facts call
+/// them `core:rack_beam` and `core:pallet_rack`, the import names them `eden:rack_beam` and `eden:pallet_rack`
+/// (checked here), and the library has no entry for either kind (checked here too). It would take entries for those
+/// kinds, or a template that uses the library's. The camp's library beams (`mars:rack_beam`) lie loose, so a library
+/// beam seated in the real camp needs a crew to seat it: no test here does that.
+///
+/// Facts: the real Mars camp's. Its first pallet rack holds two of `core-rack-beam@1` in its slots, 152 and 305 mm up,
+/// each centred on a post, so half of it is out over open ground. Each is taken here as drawn: its body, 2676 by 26 mm
+/// and 12 to 108 mm above its origin (`packages/world-compiler/src/core-kit/work.json`, version 1), so its top is at
+/// 260 or 413 mm; its end clips are left out. The redesign's numbers differ, and neither is chosen here. The walk
+/// crosses that half, 700 mm from the post. It counts only if it ends done and the middle of its body crosses that half
+/// of each beam, so it was not turned aside; its way is printed. Expected on main: passes, live and after the restart.
 #[test]
 #[ignore = "needs the Mars camp's facts file (MARS_CAMP_FACTS; sim's tests/loading_yard.rs)"]
-fn no_walk_goes_through_the_beams_seated_in_the_mars_camps_racks() {
+fn main_walks_through_the_mars_camps_old_pallet_rack_beams_that_need_entries() {
     let (w, served, d, facts) = mars_camp("pipcampb", (-24, -2));
     let im = import_eden::load(&facts).unwrap();
     let f = json::parse(&facts).unwrap();
@@ -861,25 +919,54 @@ fn no_walk_goes_through_the_beams_seated_in_the_mars_camps_racks() {
         .filter(|t| text(t, "parent").as_deref() == Some(rack.as_str()))
         .map(|t| im.nodes[&text(t, "id").unwrap()])
         .collect();
+    let library = seeded_entries(&w);
+    assert!(library.len() > 400, "the whole library: {}", library.len());
+    let named = |id: Id| {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let n = t.node(t.handle(id).unwrap()).unwrap();
+        import_eden::entry_name(n.kind().as_str(), n.fields()).to_owned()
+    };
+    for (id, kind) in (beams.iter().map(|b| (*b, "eden:rack_beam")))
+        .chain([(im.nodes[&rack], "eden:pallet_rack")])
+    {
+        assert_eq!(named(id), kind, "its kind after the import");
+        assert!(
+            !library.iter().any(|(k, _)| k == kind),
+            "the library has an entry for {kind} now: this is no longer what the test records"
+        );
+    }
     let mut up: Vec<i64> = beams.iter().map(|b| where_is(&w, *b).2.y / 1000).collect();
     up.sort_unstable();
-    assert_eq!(up, [152, 305], "its two beams and how far up they are");
+    assert_eq!(
+        up,
+        [152, 305],
+        "its two beams and how far up their origins are"
+    );
     let parts: Vec<Part> = (beams.iter())
         .map(|b| {
             let (parent, slot, at) = where_is(&w, *b);
             assert_eq!(parent, Some(im.nodes[&rack]), "in the rack");
             assert!(slot.is_some(), "in a slot of it");
             assert_eq!(boxes_on(&w, *b), None, "as the exporter gives it");
-            let name = format!("the beam {} mm up", at.y / 1000);
-            box_of(&w, *b, name, [0, 12, 0], [2676, 96, 26])
+            // The half that sticks out past its post, toward -x.
+            let name = format!("the old beam seated {} mm up, its outer half", at.y / 1000);
+            box_of(&w, *b, name, [-669, 12, 0], [1338, 96, 26])
         })
         .collect();
-    println!("the seated beams: {parts:?}");
+    println!("the seated beams' outer halves, as drawn: {parts:?}");
     let at = where_is(&w, beams[0]).2;
     let x = at.x - 700_000;
     let ends = (v3(x, 0, at.z - 1_400_000), v3(x, 0, at.z + 1_400_000));
     let hits = camp_walks((&w, &d), served, ends, &parts);
-    none_met(&hits, "the real Mars camp's seated beams carry no box");
+    for when in ["live", "restarted"] {
+        for (what, ..) in &parts {
+            assert!(
+                hits.contains(&format!("{when}: crossed {what}")),
+                "{when}: the walk crossed {what}: {hits:#?}"
+            );
+        }
+    }
 }
 
 /// A record of what main does, not a rule: in the real Mars camp, a walk between the posts of the two frames in its
