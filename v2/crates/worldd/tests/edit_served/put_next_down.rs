@@ -308,7 +308,8 @@ async fn down(tag: &str, t: &str) -> String {
         ("back-old-feet", b0[0], b0[2]),
         ("frame-east-post", mid_part.x + 572_000, mid_part.z),
         ("frame-west-post", mid_part.x - 572_000, mid_part.z),
-        ("new-part-post", new.x + 572_000, new.z),
+        // A frame in slot 1 of a stand at `new` stands 150 mm off the stand's middle line.
+        ("new-part-post", new.x + 572_000, new.z - 150_000),
         ("open-control", mid_part.x, mid_part.z + 2 * M),
     ]);
     tokio::time::sleep(Duration::from_millis(600)).await;
@@ -325,11 +326,10 @@ async fn down(tag: &str, t: &str) -> String {
             // A creator's frame 4 m off, in the same 16 m square of the ground: only the ground is changed, nobody's way.
             let lines2 = probe_lines().len();
             let (_, rules) = served_copy(&w);
-            let op = super::put_next::thing(&w, &rules, "mars:rack_upright", Err((new.x, new.z)));
             let mut world = connect_socket(&socket);
             world.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
             let (mut planned, mut n) = (0, 0);
-            loop {
+            let mut edit = |op: Op| loop {
                 n += 1;
                 let bytes = edit_intent(&w, creator_actor, n, planned, op.clone());
                 world.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
@@ -337,9 +337,16 @@ async fn down(tag: &str, t: &str) -> String {
                 let got = socket_answer(&mut world);
                 planned = planned.max(got.version);
                 if got.reason != "edit.stale" {
-                    println!("  THE LIVE EDIT, a frame at {new:?}: {} {} {}", got.kind, got.reason, got.detail);
-                    break;
+                    return got;
                 }
+            };
+            // A stand, then a frame standing in it: a frame placed on the open ground alone cut nothing (r6).
+            let got = edit(super::put_next::thing(&w, &rules, "mars:frame_stand", Err((new.x, new.z))));
+            println!("  THE LIVE EDIT 1, a stand at {new:?}: {} {} {}", got.kind, got.reason, got.detail);
+            if got.kind == 1 {
+                let holder = got.names[&1];
+                let got = edit(super::put_next::thing(&w, &rules, "mars:rack_upright", Ok((holder, 1))));
+                println!("  THE LIVE EDIT 2, a frame in its slot 1: {} {} {}", got.kind, got.reason, got.detail);
             }
             tokio::time::sleep(Duration::from_secs(3)).await;
             println!("  the ground after it:");
