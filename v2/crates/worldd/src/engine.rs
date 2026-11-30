@@ -985,9 +985,8 @@ fn way_is_ground(
 }
 
 /// [`way_is_ground`], forgiving the parts on the ground (#5658): a step that is not ground `body` stands on is let by
-/// only where a part's own box cuts the ground (`seated.soft`: within a body's width of it) and the body there meets
-/// nothing else fixed (`seated.hard`). Never off the ground's edge, into water, a wall or a building: none of those
-/// is a part's box.
+/// only where [`past_part`] holds. Never off the ground's edge, into water, over a drop, or into a wall or a building.
+/// For a caller that has found passing on ([`Engine::passing`]): off, nothing goes through a part.
 fn way_past_parts(
     c: &Controller,
     town: &sim::walk::town::Town,
@@ -1004,17 +1003,186 @@ fn way_past_parts(
     let Some(floor) = floor else {
         return false;
     };
-    let r = sim::ground::HUMAN_RADIUS * 1000 + 150_000;
     let n = (apart(a, b) / WALK_STEP).max(1);
     (0..=n).all(|k| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
-        let (x, z) = (at(a.x, b.x), at(a.z, b.z));
-        if floor.holds([x, z]) {
-            return true;
-        }
-        let q = [[x + r, z + r], [x + r, z - r], [x - r, z - r], [x - r, z + r]];
-        seated.soft.hit(&q).is_some() && seated.hard.hit(&q).is_none()
+        past_part(&|p| floor.holds(p), &seated.soft, &seated.hard, [at(a.x, b.x), at(a.z, b.z)])
     })
+}
+
+/// How far beyond a part's cut of the floor the floor is read all round it ([`past_part`]), µm, and how far apart
+/// along each side.
+const RING_OUT: i64 = 80_000;
+const RING_STEP: i64 = 150_000;
+
+/// Whether a standard body may stand at `p` on the plan (µm) on its way past a part (#5658), its floor as the walkers
+/// have it `holds`: where the floor holds it; else only where (a) it meets nothing fixed that is no part's own box
+/// (`hard`), (b) it is in the cut one part's box makes in the floor (`soft`, [`sim::ground::cut_round`]: nowhere else
+/// is a floor missing because of a part), and (c) the floor is whole all the way round that cut ([`ring_round`]): every
+/// point just outside it is floor, or in the cut of another part's box. So a cut that reaches water, the floor's edge, a
+/// drop or anything else the floor is missing for is never stepped into: what is beside the part decides, not the
+/// part. A part that is itself a floor changes nothing here: only its boxes' cuts are read, never its floor.
+fn past_part(
+    holds: &dyn Fn([i64; 2]) -> bool,
+    soft: &Fixed,
+    hard: &Fixed,
+    p: [i64; 2],
+) -> bool {
+    if holds(p) {
+        return true;
+    }
+    let radius = sim::ground::HUMAN_RADIUS;
+    let r = radius * 1000 + 150_000;
+    let q = [
+        [p[0] + r, p[1] + r],
+        [p[0] + r, p[1] - r],
+        [p[0] - r, p[1] - r],
+        [p[0] - r, p[1] + r],
+    ];
+    if hard.hit(&q).is_some() {
+        return false;
+    }
+    // The boxes a body meets: those at a body's height above their floor, as the walkers' floor is cut.
+    let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
+    let met = |n: usize| soft.heights[n][0] < band[1] && soft.heights[n][1] > band[0];
+    let cut = |n: usize, at: [i64; 2]| met(n) && sim::ground::cut_round(&soft.quads[n], at, radius);
+    let out = (radius + sim::ground::CUT_ROOM) * 1000 + RING_OUT;
+    (0..soft.quads.len()).any(|n| {
+        cut(n, p)
+            && ring_round(&soft.quads[n], out)
+                .into_iter()
+                .all(|at| holds(at) || (0..soft.quads.len()).any(|m| m != n && cut(m, at)))
+    })
+}
+
+/// Points all round the box `ring` on the plan, `out` µm outside its sides and corners, [`RING_STEP`] apart along each
+/// side: where [`past_part`] reads the floor round a part's cut.
+fn ring_round(ring: &sim::activity::carry::Quad, out: i64) -> Vec<[i64; 2]> {
+    let c = ring.iter().fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
+    let scale = |v: [i64; 2], by: i64, len: i64| {
+        [
+            (i128::from(v[0]) * i128::from(by) / i128::from(len)) as i64,
+            (i128::from(v[1]) * i128::from(by) / i128::from(len)) as i64,
+        ]
+    };
+    let mut pts = Vec::new();
+    for k in 0..4 {
+        let (a, b) = (ring[k], ring[(k + 1) % 4]);
+        let e = [b[0] - a[0], b[1] - a[1]];
+        let len = plan_len(e).max(1);
+        let mid = [(a[0] + b[0]) / 2 - c[0], (a[1] + b[1]) / 2 - c[1]];
+        let n = [-e[1], e[0]];
+        let side = i128::from(n[0]) * i128::from(mid[0]) + i128::from(n[1]) * i128::from(mid[1]);
+        // A box of no width has no outside of its own: both sides of the side are read.
+        let ways: &[i64] = match side {
+            0 => &[1, -1],
+            s if s > 0 => &[1],
+            _ => &[-1],
+        };
+        let along = scale(e, out, len);
+        for way in ways {
+            let off = scale(n, out * way, len);
+            let steps = (len / RING_STEP).max(1);
+            for j in 0..=steps {
+                let on = scale(e, j, steps);
+                pts.push([a[0] + on[0] + off[0], a[1] + on[1] + off[1]]);
+            }
+            // The corners beyond each end of the side.
+            pts.push([b[0] + along[0] + off[0], b[1] + along[1] + off[1]]);
+            pts.push([a[0] - along[0] + off[0], a[1] - along[1] + off[1]]);
+        }
+    }
+    pts
+}
+
+#[cfg(test)]
+mod past_part_tests {
+    use super::*;
+
+    /// A post 76 mm square at the origin, 2.4 m high.
+    fn post() -> Fixed {
+        let h = 38_000;
+        Fixed::with_heights(vec![[[h, h], [h, -h], [-h, -h], [-h, h]]], vec![[0, 2_400_000]])
+    }
+    fn none() -> Fixed {
+        Fixed::with_heights(Vec::new(), Vec::new())
+    }
+    /// The floor as the walkers have it round the post: everywhere but the post's own cut, and `but`.
+    fn floor(but: &'static dyn Fn([i64; 2]) -> bool) -> impl Fn([i64; 2]) -> bool {
+        let post = post();
+        move |p| !sim::ground::cut_round(&post.quads[0], p, sim::ground::HUMAN_RADIUS) && !but(p)
+    }
+    /// A point in the post's cut, 0.2 m east of it.
+    const IN_CUT: [i64; 2] = [200_000, 0];
+
+    /// The rule at fba0e257f, kept here as the deliberate mistake: near a part's box and clear of every other box,
+    /// whatever the floor is missing for.
+    fn without_the_ring(holds: &dyn Fn([i64; 2]) -> bool, soft: &Fixed, hard: &Fixed, p: [i64; 2]) -> bool {
+        let r = sim::ground::HUMAN_RADIUS * 1000 + 150_000;
+        let q = [[p[0] + r, p[1] + r], [p[0] + r, p[1] - r], [p[0] - r, p[1] - r], [p[0] - r, p[1] + r]];
+        holds(p) || (soft.hit(&q).is_some() && hard.hit(&q).is_none())
+    }
+
+    /// #5658: on open floor, a step into a post's cut is let by, and one the floor holds is as ever.
+    #[test]
+    fn a_step_into_a_parts_cut_on_whole_floor_is_let_by() {
+        let open = floor(&|_| false);
+        assert!(!open(IN_CUT), "SETUP: the floor is cut there");
+        assert!(past_part(&open, &post(), &none(), IN_CUT));
+        assert!(past_part(&open, &post(), &none(), [2_000_000, 0]), "floor");
+        // With no part there, a missing floor is never forgiven.
+        assert!(!past_part(&|_| false, &none(), &none(), IN_CUT));
+    }
+
+    /// #5658, never allowed: water, the floor's edge or a deck's drop beside the post (each: no floor east of
+    /// x = 0.3 m, which the post's cut reaches) lets nobody into the cut, on the water's side or the other: the floor is
+    /// not whole round the part. The rule without the ring lets them in: the mistake this test is for.
+    #[test]
+    fn never_into_a_cut_that_reaches_water_an_edge_or_a_drop() {
+        let beside = floor(&|p| p[0] > 300_000);
+        for p in [IN_CUT, [-200_000, 0], [0, 250_000], [330_000, 0]] {
+            assert!(!beside(p), "SETUP: no floor at {p:?}");
+            assert!(!past_part(&beside, &post(), &none(), p), "{p:?}");
+        }
+        assert!(without_the_ring(&beside, &post(), &none(), IN_CUT), "the old rule let it by");
+        assert!(without_the_ring(&beside, &post(), &none(), [330_000, 0]), "and into the water itself");
+        // A small hole in the floor right beside the cut, on one side only.
+        let hole = floor(&|p| (400_000..500_000).contains(&p[0]) && p[1].abs() < 100_000);
+        assert!(!past_part(&hole, &post(), &none(), IN_CUT));
+    }
+
+    /// #5658, never allowed: a wall beside the post. The walkers' floor is cut round the wall too, so the ring is not
+    /// whole; and a body that would meet the wall's box is refused whatever the floor says.
+    #[test]
+    fn never_into_a_cut_beside_a_wall() {
+        let wall = Fixed::with_heights(
+            vec![[[500_000, 2_000_000], [500_000, -2_000_000], [400_000, -2_000_000], [400_000, 2_000_000]]],
+            vec![[0, 2_400_000]],
+        );
+        let open = floor(&|_| false);
+        assert!(!past_part(&open, &post(), &wall, IN_CUT), "it would meet the wall");
+        let cut_by_wall = floor(&|p| p[0] > 50_000);
+        assert!(!past_part(&cut_by_wall, &post(), &none(), IN_CUT), "the floor is cut for the wall");
+    }
+
+    /// Two posts whose cuts meet (a frame's, or a stair's two sides) are passed as one: a point outside one's cut and in
+    /// the other's counts as whole. A box no body meets (wholly under a step) forgives nothing.
+    #[test]
+    fn two_parts_whose_cuts_meet_and_a_box_under_a_step() {
+        let h = 38_000;
+        let at = |x: i64| [[x + h, h], [x + h, -h], [x - h, -h], [x - h, h]];
+        let two = Fixed::with_heights(vec![at(0), at(600_000)], vec![[0, 2_400_000]; 2]);
+        let radius = sim::ground::HUMAN_RADIUS;
+        let cut = move |p: [i64; 2]| two_cut(p, radius);
+        fn two_cut(p: [i64; 2], radius: i64) -> bool {
+            let h = 38_000;
+            let at = |x: i64| [[x + h, h], [x + h, -h], [x - h, -h], [x - h, h]];
+            sim::ground::cut_round(&at(0), p, radius) || sim::ground::cut_round(&at(600_000), p, radius)
+        }
+        assert!(past_part(&|p| !cut(p), &two, &none(), [300_000, 0]));
+        let low = Fixed::with_heights(vec![at(0)], vec![[0, 100_000]]);
+        assert!(!past_part(&|_| false, &low, &none(), IN_CUT));
+    }
 }
 
 /// The holds said for a part being fed in or on its way back (FOR-FABLE 6): of `full`, its holds at the put, each of a
@@ -2026,14 +2194,24 @@ impl Engine {
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
                     // #5658: or past a part's own box in its way (a frame's post beside the place), never anything else.
+                    // Only with passing on, and each time it is what lets the put by is recorded (`through`).
                     let bodies: &Controller = c;
-                    let parts = fixed_seated(&tree, &self.loads, ground).ok().map(|s| s.1);
+                    let passing = self.passes.is_some();
+                    let read = fixed_seated(&tree, &self.loads, ground).ok();
+                    let through = std::cell::Cell::new(false);
                     let walkable = |body: Id, a: Vec3, b: Vec3| {
-                        !bodies.carried(body)
-                            && (way_is_ground(bodies, town, ground, body, a, b)
-                                || parts.as_ref().is_some_and(|s| {
-                                    way_past_parts(bodies, town, ground, body, a, b, s)
-                                }))
+                        if bodies.carried(body) {
+                            return false;
+                        }
+                        if way_is_ground(bodies, town, ground, body, a, b) {
+                            return true;
+                        }
+                        let past = passing
+                            && read.as_ref().is_some_and(|(_, s)| {
+                                way_past_parts(bodies, town, ground, body, a, b, s)
+                            });
+                        through.set(through.get() || past);
+                        past
                     };
                     // FOR-FABLE 6: what a feed over the parts it rests on asks of the ground's fixed geometry, read
                     // only when the straight set-in is not admitted.
@@ -2102,9 +2280,16 @@ impl Engine {
                                 .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b))
                         },
                         // #5658: the part's straight way in from further off meets nothing but parts.
+                        // First the way that meets nothing; with passing on, the same way through parts' boxes.
                         far: &|_, a, b| {
-                            parts.as_ref().is_some_and(|s| {
-                                sim::activity::carry::node_way(&s.hard, &load, floor, a, b).is_ok()
+                            let way = sim::activity::carry::node_way;
+                            read.as_ref().is_some_and(|(all, s)| {
+                                if way(all, &load, floor, a, b).is_ok() {
+                                    return true;
+                                }
+                                let past = passing && way(&s.hard, &load, floor, a, b).is_ok();
+                                through.set(through.get() || past);
+                                past
                             })
                         },
                     };
@@ -2141,6 +2326,12 @@ impl Engine {
                         Some(&feed),
                         &around,
                     )?;
+                    if through.get() {
+                        let span = asm.set_in_times(activity).map_or(0, |(_, t0, due)| due - t0);
+                        let part = holds_on(&tree, activity).map_or(activity, |h| h.load);
+                        self.out
+                            .push(through_entry(ground, now, activity, "put", part, (from.0, None), span));
+                    }
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
                     {
@@ -2292,18 +2483,27 @@ impl Engine {
                         {
                             let mut started = false;
                             // Past a part's own box at need (a loose part with boxes lying by), never anything else.
-                            let parts = fixed_seated(&tree, &self.loads, ground).ok().map(|s| s.1);
+                            let parts = match self.passes.is_some() {
+                                true => fixed_seated(&tree, &self.loads, ground).ok().map(|s| s.1),
+                                false => None,
+                            };
                             for (body, feet, to) in places {
                                 let goal = Vec3::new(to[0], feet.y, to[1]);
                                 let far = apart(feet, goal);
-                                if far > WALK_IN_NEAR
-                                    && far <= WALK_IN_FAR
-                                    && !c.carried(body)
-                                    && (way_is_ground(c, town, ground, body, feet, goal)
-                                        || parts.as_ref().is_some_and(|s| {
-                                            way_past_parts(c, town, ground, body, feet, goal, s)
-                                        }))
-                                {
+                                let near = far > WALK_IN_NEAR && far <= WALK_IN_FAR && !c.carried(body);
+                                let clear = near && way_is_ground(c, town, ground, body, feet, goal);
+                                let past = near
+                                    && !clear
+                                    && parts.as_ref().is_some_and(|s| {
+                                        way_past_parts(c, town, ground, body, feet, goal, s)
+                                    });
+                                if past {
+                                    let span = far * 1_000_000 / WALK_IN_PACE;
+                                    let way = (feet, Some(goal));
+                                    self.out
+                                        .push(through_entry(ground, now, activity, "take", part, way, span));
+                                }
+                                if clear || past {
                                     let track = sim::controller::Track {
                                         link: None,
                                         line: vec![goal],
@@ -6721,6 +6921,57 @@ pub const HELD_SLACK: i64 = 100_000;
 pub const SEATED_AHEAD: Micros = 100_000;
 /// The pace a crew's carrier is looked ahead at from rest (#5571, [`Engine::walking_into_seated`]), µm a second: a walk's.
 pub const CREW_PACE: i64 = 1_400_000;
+
+/// #5658: the event of a job's move let through a part's own box ([`through_entry`]).
+pub const THROUGH: &str = "souls:through";
+
+/// The world's record of one move of a job let through a part's own box (#5658), on `ground` at `at`: only ever with
+/// passing on ([`Engine::passing`]). Its event's fields: 1 the crew, 2 how (`put`, `raise`, `take`), 3 the part
+/// moved, 4 from and 5 to (each [x, y, z] µm on the ground; 5 left out where the move's end is the part's place), 6 how
+/// long the move is, µs. A crew's walk let through is [`PASS`]'s record.
+fn through_entry(
+    ground: Id,
+    at: Micros,
+    crew: Id,
+    how: &str,
+    part: Id,
+    (from, to): (Vec3, Option<Vec3>),
+    span: Micros,
+) -> Effect {
+    let int = |v: i64| match u64::try_from(v) {
+        Ok(n) => Value::Uint(n),
+        Err(_) => Value::Nint(v.unsigned_abs() - 1),
+    };
+    let point = |p: Vec3| Value::Array(vec![int(p.x), int(p.y), int(p.z)]);
+    let mut fields = BTreeMap::from([
+        (1, crew.to_value()),
+        (2, Value::Bytes(how.as_bytes().to_vec())),
+        (3, part.to_value()),
+        (4, point(from)),
+        (6, int(span)),
+    ]);
+    if let Some(to) = to {
+        fields.insert(5, point(to));
+    }
+    Effect {
+        envelope: replica::effects::Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: ground,
+        },
+        body: replica::effects::Body::Changes(Vec::new()),
+        events: Some(vec![replica::effects::Event {
+            name: Name::new(THROUGH).unwrap_or_else(|| unreachable!("a name")),
+            fields,
+            changes: Vec::new(),
+            rest: replica::effects::Rest::new(),
+        }]),
+        rest: replica::effects::Rest::new(),
+    }
+}
 
 /// The most a carrier walks at while its crew's walk is let through a seated part (#5642), µm a second.
 pub const PASS_PACE: i64 = 300_000;

@@ -1624,6 +1624,8 @@ impl Runner {
             .map(|(id, _)| *id)
             .collect();
         queued.extend(&self.staying);
+        // #5658: and so is one whose hands are on a part (set only where passing is on).
+        queued.extend(&self.hands_on);
         refused.extend(carry_past(&staged, &mut self.controller, town, at, &queued));
         // The tick's end: each skill's own entries set its body's fields.
         for e in &staged.emits {

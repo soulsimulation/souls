@@ -374,13 +374,23 @@ impl Engine {
         if let Some((_, _, slot)) = ra.into {
             let stood = ra.geo.node(0)?;
             if apart(stood.0, slot.0) > INTO_NEAR {
-                let seated = super::fixed_seated(tree, &self.loads, ground)
-                    .map_err(|e| refusal("carry-geometry", e))?
-                    .1;
-                let from = [(lifter, ra.geo.lifter_at(0)), (footer, ra.geo.footer_at())];
+                // Past a part's own box only with passing on ([`Engine::passing`]); the part's foot goes the same way.
+                let seated = match self.passes.is_some() {
+                    true => super::fixed_seated(tree, &self.loads, ground).ok().map(|s| s.1),
+                    false => None,
+                };
+                let from = [
+                    (lifter, ra.geo.lifter_at(0)),
+                    (footer, ra.geo.footer_at()),
+                    (footer, stood.0),
+                ];
                 for (b, at) in from {
                     let goal = beside(stood, slot, at)?;
-                    if !super::way_past_parts(c, town, ground, b, at, goal, &seated) {
+                    let clear = way_is_ground(c, town, ground, b, at, goal)
+                        || seated.as_ref().is_some_and(|s| {
+                            super::way_past_parts(c, town, ground, b, at, goal, s)
+                        });
+                    if !clear {
                         return Err(refusal(
                             "raise.way-blocked",
                             format!(
@@ -1212,18 +1222,29 @@ impl Engine {
                 // stands at its slot. A part walked further than a step goes only with both its crew: one with no way
                 // there now (the ground has changed since it was asked) lays it down again where it stands.
                 let long = apart(from.0, to.0) > INTO_NEAR;
-                let seated = match long {
+                let seated = match long && self.passes.is_some() {
                     true => super::fixed_seated(tree, &self.loads, ra.ground).ok().map(|s| s.1),
                     false => None,
                 };
-                let mut goals = Vec::new();
+                let (mut goals, mut through) = (Vec::new(), false);
                 for (b, at) in [(ra.lifter, lf), (ra.footer, ff)] {
                     let goal = at.and_then(|at| Some((at, beside(from, to, at).ok()?)));
-                    let clear = goal.is_some_and(|(at, goal)| match &seated {
-                        Some(s) => super::way_past_parts(c, town, ra.ground, b, at, goal, s),
-                        None => way_is_ground(c, town, ra.ground, b, at, goal),
+                    let clear = goal.is_some_and(|(at, goal)| {
+                        if way_is_ground(c, town, ra.ground, b, at, goal) {
+                            return true;
+                        }
+                        let past = seated.as_ref().is_some_and(|s| {
+                            super::way_past_parts(c, town, ra.ground, b, at, goal, s)
+                        });
+                        through |= past;
+                        past
                     });
                     goals.push((b, goal, clear));
+                }
+                if long && through && goals.iter().all(|g| g.2) {
+                    let way = (from.0, Some(to.0));
+                    let e = super::through_entry(ra.ground, now, activity, "raise", ra.part, way, t1 - t0);
+                    self.out.push(e);
                 }
                 if long && goals.iter().any(|g| !g.2) {
                     ra.slide = None;
