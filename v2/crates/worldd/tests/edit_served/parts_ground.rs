@@ -2012,7 +2012,7 @@ fn walk_out(w: &Seeded, socket: &Path, body: Id, soul: &mut Prober) -> Result<()
 }
 
 /// Everything the world itself (no Soul, no intent) has written on `body` in the parts after the first `from` with
-/// effects: when (µs), and each event's name and fields, its moves and changes by how many. Read from every log entry.
+/// effects: when (µs), each event's name and fields, and each change. Read from every log entry.
 fn by_the_world(w: &Seeded, body: Id, from: usize) -> Vec<String> {
     use replica::effects::Cause;
     (all_parts(w).into_iter().skip(from))
@@ -2022,7 +2022,25 @@ fn by_the_world(w: &Seeded, body: Id, from: usize) -> Vec<String> {
             let events: Vec<String> = (e.events.iter().flatten())
                 .map(|ev| format!("{} {:?}", ev.name.as_str(), ev.fields))
                 .collect();
-            format!("at {}: events {events:?}", e.envelope.at)
+            // A body's ordinary motion is the world's own entry too, with no event (`write_motion`): shown with its
+            // velocity (µm a second), so that anything else on the body stands out.
+            let changes: Vec<String> = match &e.body {
+                Body::Changes(cs) => (cs.iter())
+                    .map(|c| match &c.change {
+                        Change::Motion(h) => {
+                            format!("motion: at {:?}, velocity {:?}", h.pose.position, h.linear)
+                        }
+                        other => format!("NOT MOTION: {other:?}"),
+                    })
+                    .collect(),
+                other => vec![format!("NOT MOTION: {other:?}")],
+            };
+            let odd = !events.is_empty() || changes.iter().any(|c| c.starts_with("NOT"));
+            format!(
+                "{}at {}: events {events:?}; {changes:?}",
+                if odd { "NOT ONLY MOTION " } else { "" },
+                e.envelope.at
+            )
         })
         .collect()
 }
