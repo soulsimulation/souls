@@ -1126,6 +1126,8 @@ struct Tries {
     worked: bool,
     /// It was moved before them, or the world moved someone during one.
     moved: bool,
+    /// The world moved someone during one.
+    during: bool,
     undecided: bool,
     last: Option<Facts>,
     said: Vec<String>,
@@ -1320,7 +1322,8 @@ impl Place<'_> {
             Some(out) => out == LiveOut::Undecided,
             None => f.walked.is_none(),
         };
-        t.moved |= f.moved == Some(true);
+        t.during |= f.moved == Some(true);
+        t.moved |= t.during;
         t.last = Some(f);
         t.said.push(format!(
             "{how}{after}: {} {:?}: out {out:?}, walked {:?}",
@@ -1336,6 +1339,7 @@ impl Place<'_> {
         let mut t = Tries {
             worked: false,
             moved: before,
+            during: false,
             undecided: false,
             last: None,
             said: Vec::new(),
@@ -1384,6 +1388,47 @@ fn worked(f: Facts, judge: bool) -> bool {
         Some(out) => !matches!(out, LiveOut::No | LiveOut::Undecided),
         None => f.walked == Some(true),
     }
+}
+
+/// Whether a judged body's tries need no report: a try's facts all hold, none was undecided, the world moved nobody
+/// during one, and it wasn't moved before them, unless a restart's own recorded move did that (`excused`). Then it is
+/// still never out: its result is moved by the world.
+fn goes_on(t: &Tries, excused: bool) -> bool {
+    t.worked && !t.undecided && !t.during && (!t.moved || excused)
+}
+
+/// The file beside a restart copy's world, never in it, that has the restart's own moves as the test read them.
+const TEST_RECORD: &str = "restart-moves-the-test-read.txt";
+
+/// What the test records of a restart's `moves`: its own named ones (`souls:restarted`) in full, only when the kind's
+/// live tries all went on (`live`), so that they don't stop the job. Nothing else is ever recorded.
+fn restart_record(live: bool, moves: &[(usize, Id, String)]) -> Vec<String> {
+    let own = format!("{} ", worldd::unstick::RESTARTED);
+    (moves.iter())
+        .filter(|m| live && m.2.starts_with(&own))
+        .map(|m| m.2.clone())
+        .collect()
+}
+
+/// What stops the job of named moves by the world, read from a log, against the test's own `record` of them: each that
+/// is not a restart's own, each that the record does not have as often, and each in the record that the log does not
+/// have as often.
+fn unrecorded(moves: &[(usize, Id, String)], record: &[String]) -> Vec<String> {
+    let own = format!("{} ", worldd::unstick::RESTARTED);
+    let mut left = record.to_vec();
+    let mut out = Vec::new();
+    for (_, _, full) in moves {
+        match left.iter().position(|l| l == full) {
+            Some(n) if full.starts_with(&own) => {
+                left.remove(n);
+            }
+            _ => out.push(format!(
+                "MOVED BY THE WORLD, and not an allowed recorded restart: {full}"
+            )),
+        }
+    }
+    out.extend((left.iter()).map(|l| format!("THE TEST'S RECORD HAS WHAT THE LOG DOESN'T: {l}")));
+    out
 }
 
 /// The walks that the refusal `got` of a walk to `to`, the way `(x, z)`, names as its next, each to be followed once: the
@@ -1491,8 +1536,14 @@ fn walk_out_stops(outs: &[(Id, WalkOut, String)], lines: &[String]) -> Vec<Strin
 }
 
 /// What is read at the end of a state, of the whole log and what the world printed: how walks ended, every walk-out,
-/// and the world's moves from part `mark` on. Gives what must be reported ([`State`]).
-fn closing(p: &Place<'_>, run: &mut Run, mark: usize, what: &str) -> Vec<String> {
+/// and the world's moves from part `mark` on, against the test's `record` of a restart's own ([`unrecorded`]). Gives
+/// what must be reported ([`State`]).
+fn closing(
+    p: &Place<'_>,
+    run: &mut Run,
+    (mark, record): (usize, &[String]),
+    what: &str,
+) -> Vec<String> {
     let heard = run.heard(p.bodies);
     let parts = all_parts(&p.w.dir);
     let mut report = Vec::new();
@@ -1517,9 +1568,7 @@ fn closing(p: &Place<'_>, run: &mut Run, mark: usize, what: &str) -> Vec<String>
             say!(
                 "{what}: CLOSING: named moves by the world from part {mark} on {moves:?}; {words:?}"
             );
-            if !moves.is_empty() {
-                report.push(format!("MOVED BY THE WORLD: {moves:?}"));
-            }
+            report.extend(unrecorded(&moves, record));
         }
         Err(e) => report.push(e),
     }
@@ -1537,7 +1586,7 @@ fn close(c: &mut Crew, mark: usize, what: &str) -> Vec<String> {
         crew: c.crew,
         bodies: &c.bodies,
     };
-    closing(&p, &mut c.run, mark, what)
+    closing(&p, &mut c.run, (mark, &[]), what)
 }
 
 /// Where the crew, its part and the third Soul are, as the log and the tree say it. Gives what must be reported: a part
@@ -1708,9 +1757,8 @@ fn put_down(mut c: Crew, before: &[Vec3], what: &str) -> Result<(Down, Kind), No
         }
     }
     if got.kind != 1 {
-        // With no next, what its crew can do is diagnosed, and it is reported first.
-        let stop = !got.detail.contains("next:");
-        if stop {
+        // It is reported first, always. With no next, what its crew can do is diagnosed too.
+        if !got.detail.contains("next:") {
             say!(
                 "{what}: REFUSED WITH NO NEXT (#5616), {got:?}; what its crew can still do, for diagnosis only:"
             );
@@ -1733,8 +1781,7 @@ fn put_down(mut c: Crew, before: &[Vec3], what: &str) -> Result<(Down, Kind), No
             report.extend(close(&mut c, mark, &format!("{what}: after the diagnosis")));
         }
         let why = format!("the set-down was refused: {got:?}; to report {report:?}");
-        let stop = stop || !report.is_empty();
-        return Err(Not { why, stop });
+        return Err(Not { why, stop: true });
     }
     let off = off_posts(&c.w, c.part, FRAME_POSTS, after[2]);
     let boxed = off_a_box(&c.w, after[2]);
@@ -1829,6 +1876,9 @@ fn each(tag: &str, kind: Kind, start: Start, state: &str, run: &State) {
     }
     say!("{kind:?}, {state}: TO REPORT: {report:?}");
     assert!(report.is_empty(), "{kind:?}, {state}: {report:?}");
+    if !counted {
+        say!("NOT REACHED, with nothing to report: {kind:?}, {state}");
+    }
     assert!(counted, "NO RESULT: {kind:?}, {state}: no try was {kind:?}");
 }
 
@@ -1849,11 +1899,12 @@ fn moved_before(dir: &Path, mark: usize, bodies: &[Id], what: &str) -> Vec<bool>
 /// What everyone does in the state under test: the third Soul tries to leave with the carriers where they are, judged by
 /// [`live_out`]; then each carrier leaves its crew and walks, which is never judged, so never called out or free. In the
 /// control, the third Soul walks every direction from its spot and back. `mark` is the part of the log that the world's
-/// moves count from. Gives what must be reported ([`State`]).
+/// moves count from. `excused` marks the ones that a restart's own recorded move moved: that isn't reported by itself,
+/// but nothing they do after it is out. Gives what must be reported ([`State`]).
 fn everyone(
     p: &Place<'_>,
     hands: &mut [Hand],
-    (mark, shifted): (usize, [bool; 3]),
+    (mark, shifted, excused): (usize, [bool; 3], [bool; 3]),
     kind: Kind,
     what: &str,
 ) -> Vec<String> {
@@ -1861,13 +1912,20 @@ fn everyone(
     let mut moved = moved_before(&p.w.dir, mark, &p.bodies[..3], what);
     for (k, m) in moved.iter_mut().enumerate() {
         *m |= shifted[k];
-        if *m {
+        if excused[k] {
+            say!("{what}: RESULT, Soul {k}: MOVED BY THE WORLD AT THE RESTART, so it is never out");
+        } else if *m {
             report.push(format!("MOVED before its tries: Soul {k}"));
         }
     }
     if kind == Kind::Clear {
         let mut faults = Vec::new();
         let mut before = moved[2];
+        // After a restart's own move, its walks must still all work, but none is out.
+        let want = match excused[2] {
+            true => LiveOut::MovedBefore,
+            false => LiveOut::Yes,
+        };
         match p.rest() {
             Err(e) => faults.push(format!("UNDECIDED: the control is not at rest: {e}")),
             Ok(all) => {
@@ -1877,7 +1935,7 @@ fn everyone(
                     let said = format!("{what}: CONTROL, {way}");
                     let (f, got) = p.walk(&mut hands[2], 2, to, &said, (true, before));
                     before |= f.moved == Some(true);
-                    if live_out(f) != LiveOut::Yes {
+                    if live_out(f) != want {
                         faults.push(format!("CONTROL FAILED, {way}: {got:?}: {f:?}"));
                     }
                     let said = format!("{what}: CONTROL, back from {way}");
@@ -1896,7 +1954,7 @@ fn everyone(
         let t = p.leave(&mut hands[2], 2, (true, moved[2]), &name);
         let (result, stop) = verdict(t.moved, t.worked, t.undecided);
         say!("{what}: RESULT, the third Soul: {result:?}: {t:?}");
-        if result != Verdict::Out {
+        if !goes_on(&t, excused[2]) {
             let at = p.rest();
             let class = if stop { "STOP-CLASS" } else { "REPORT" };
             let now = format!(
@@ -1936,7 +1994,7 @@ fn everyone(
         let fine = (t.last).is_some_and(|f| {
             [f.rest, f.boxes, f.posts, f.apart] == [Some(true); 4] && f.moved == Some(false)
         });
-        if t.undecided || t.moved || !fine {
+        if !goes_on(&t, excused[k]) || !fine {
             report.push(format!("carrier {k}'s walks: {t:?}"));
         }
     }
@@ -1952,12 +2010,18 @@ fn live_tries(mut d: Down, real: Kind, what: &str) -> Vec<String> {
         crew: c.crew,
         bodies: &c.bodies,
     };
-    let mut report = everyone(&p, &mut c.hands, (d.mark, d.shifted), real, what);
+    let mut report = everyone(
+        &p,
+        &mut c.hands,
+        (d.mark, d.shifted, [false; 3]),
+        real,
+        what,
+    );
     say!(
         "{what}: written since the set-down: {:?}",
         acts_on(&c.w.dir, d.mark, &c.bodies[..3])
     );
-    report.extend(closing(&p, &mut c.run, d.mark, what));
+    report.extend(closing(&p, &mut c.run, (d.mark, &[]), what));
     report
 }
 
@@ -2039,15 +2103,17 @@ fn rebuilt_state(tag: &str, kind: Kind, start: Start) {
             what,
         );
         let moved = [0, 1, 2].map(|k| d.shifted[k] || since[k]);
-        report.extend(everyone(&p, &mut d.c.hands, (d.mark, moved), real, what));
-        report.extend(closing(&p, &mut d.c.run, d.mark, what));
+        let seen = (d.mark, moved, [false; 3]);
+        report.extend(everyone(&p, &mut d.c.hands, seen, real, what));
+        report.extend(closing(&p, &mut d.c.run, (d.mark, &[]), what));
         report
     });
 }
 
 /// One world, stopped after the set-down with a checkpoint from after it. A fresh copy starts from its log alone (its
 /// checkpoints left out), and another from its newest checkpoint. The second isn't started if the first has anything
-/// to report.
+/// to report. A restart's own named move (`souls:restarted`) isn't reported, only recorded, when `ONTO_LIVE` names the
+/// kind, as it does once the kind's live test has passed. It is its own result, never out.
 fn restarted_states(tag: &str, kind: Kind, start: Start) {
     each(tag, kind, start, "restarted", &restarts);
 }
@@ -2082,6 +2148,9 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
     let stopped = records(&w.dir);
     let parts = all_parts(&w.dir).len();
     let mut report = Vec::new();
+    let live = std::env::var("ONTO_LIVE").unwrap_or_default();
+    let live = live.split(',').any(|k| k == format!("{kind:?}"));
+    say!("{name}: the kind's live test passed in this job: {live}");
     for (start, with) in [("log", false), ("checkpoint", true)] {
         if !report.is_empty() {
             say!(
@@ -2135,6 +2204,21 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
             "{what}: written on or naming the three since the stop: {:?}",
             acts_on(&w2.dir, parts, &bodies[..3])
         );
+        let now_parts = all_parts(&w2.dir);
+        let moves = moves_in(effects_of(&now_parts, parts));
+        let moves = moves.unwrap_or_else(|e| panic!("NO RESULT: {e}"));
+        let record = restart_record(live, &moves);
+        let file = home.join(TEST_RECORD);
+        std::fs::write(&file, record.join("\n")).expect("the test's record of the restart");
+        say!(
+            "{what}: THE TEST'S RECORD of the restart's own moves: {record:?}; all its named moves {moves:?}"
+        );
+        report.extend(unrecorded(&moves, &record));
+        let excused = [0, 1, 2].map(|k| {
+            moves
+                .iter()
+                .any(|m| m.1 == bodies[k] && record.contains(&m.2))
+        });
         for k in 0..3 {
             let moved = moved_by_world(&w2.dir, parts, &bodies[k..=k]);
             say!(
@@ -2144,7 +2228,6 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
                 plan(now[k], there[k])
             );
             if !moved.is_empty() {
-                report.push(format!("MOVED BY THE WORLD: {what}: Soul {k}"));
                 // Even with its walk and the mover taken as holding, it is never out.
                 let h = &mut Hand::new(&socket, &w2, w2.souls[k]);
                 let after = (Some(true), false, parts);
@@ -2170,6 +2253,10 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
             &what,
         );
         let moved = [0, 1, 2].map(|k| before[k] || since[k]);
+        // Moved, with no named reason.
+        for k in (0..3).filter(|k| since[*k] && !excused[*k]) {
+            report.push(format!("MOVED since the stop: {what}: Soul {k}"));
+        }
         report.extend(describe(&p, &there, &what));
         let mut hands: Vec<Hand> = w2
             .souls
@@ -2183,9 +2270,9 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
             .collect();
         // Any move since the stop is one before its tries.
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            everyone(&p, &mut hands, (parts, moved), kind, &what)
+            everyone(&p, &mut hands, (parts, moved, excused), kind, &what)
         }));
-        report.extend(closing(&p, &mut run, parts, &what));
+        report.extend(closing(&p, &mut run, (parts, &record), &what));
         match ran {
             Ok(more) => report.extend(more.into_iter().map(|m| format!("{what}: {m}"))),
             Err(_) => report.push(format!("{what}: ended early: its panic is above")),
@@ -2899,6 +2986,112 @@ fn onto_0_walk_outs() {
         );
     }
     say!("KNOWN: finished, unfinished and failed walk-outs, and none, are told apart");
+}
+
+/// KNOWN ANSWERS for a restart's own moves, by the very functions that the restarts and the whole-log reader call
+/// ([`restart_record`], [`unrecorded`] and [`goes_on`]), on events made with the engine's own functions and never
+/// written to a world. This tests these decisions, not the world.
+#[test]
+fn onto_0_restart_moves() {
+    use sim::unstick::{Record, Rung};
+    use worldd::unstick::{entry, restarted, stepped_aside};
+    let id = |n| Id::new(Scope([7; 16]), n).expect("an id");
+    let (ground, a, b) = (id(1), id(2), id(3));
+    let (from, to) = (v3(M, 0, M), v3(2 * M, 0, M));
+    let placed = |who| restarted(1, who, "resume-placed", ground, from, to);
+    let read = |all: &[(usize, replica::effects::Effect)]| {
+        moves_in(all.iter().map(|(n, e)| (*n, e))).expect("the reader reads it")
+    };
+    let aside = stepped_aside(1, a, b, ground, from, to);
+    let out = entry(&Record {
+        at: 1,
+        who: a,
+        order: a,
+        rung: Rung::WalkOut {
+            node: ground,
+            from,
+            to,
+        },
+    });
+    let (one, two) = (read(&[(9, placed(a))]), read(&[(9, placed(b))]));
+    let record = restart_record(true, &one);
+    assert_eq!(record, [one[0].2.clone()]);
+    // A restart's own move that the record has stops nothing; one that it doesn't have does, as does any difference.
+    assert!(unrecorded(&one, &record).is_empty());
+    for (why, moves) in [
+        ("not recorded", unrecorded(&one, &[])),
+        ("of another body", unrecorded(&two, &record)),
+        (
+            "in another part",
+            unrecorded(&read(&[(8, placed(a))]), &record),
+        ),
+        (
+            "twice",
+            unrecorded(&read(&[(9, placed(a)), (9, placed(a))]), &record),
+        ),
+        ("missing from the log", unrecorded(&[], &record)),
+    ] {
+        say!("KNOWN: a restart's own move, {why}: {moves:?}");
+        assert!(!moves.is_empty(), "THE READER CAN'T FAIL: {why}");
+    }
+    // Any other move is never recorded, and stops the job even when a record has it.
+    for e in [&aside, &out] {
+        let other = read(&[(9, e.clone())]);
+        assert!(restart_record(true, &other).is_empty(), "{e:?}");
+        let has = vec![other[0].2.clone()];
+        for record in [&has[..], &[]] {
+            let found = unrecorded(&other, record);
+            say!(
+                "KNOWN: another move, against a record of {}: {found:?}",
+                record.len()
+            );
+            assert!(found[0].starts_with("MOVED BY THE WORLD"), "{found:?}");
+        }
+    }
+    let mixed = read(&[(9, placed(a)), (9, aside.clone())]);
+    assert_eq!(restart_record(true, &mixed), record);
+    assert_eq!(unrecorded(&mixed, &record).len(), 1);
+    // Nothing is recorded unless the kind's live test passed, so then a restart's own move stops the job too.
+    assert!(restart_record(false, &one).is_empty());
+    assert_eq!(unrecorded(&one, &restart_record(false, &one)).len(), 1);
+    assert!(unrecorded(&[], &[]).is_empty());
+    // As written beside a copy and read back.
+    let both = restart_record(true, &read(&[(9, placed(a)), (9, placed(b))]));
+    let back: Vec<String> = both.join("\n").lines().map(str::to_owned).collect();
+    assert_eq!((back.len(), &back), (2, &both));
+    assert_eq!(String::new().lines().count(), 0);
+    // Which tries need no report: they worked, with nothing undecided and no move during them, and no move before them
+    // but a restart's own. Such a move still makes the result moved by the world, never out.
+    let mut on = 0;
+    for n in 0..32 {
+        let bit = |i: u32| n >> i & 1 == 1;
+        let (during, excused) = (bit(3), bit(4));
+        let t = Tries {
+            worked: bit(0),
+            undecided: bit(1),
+            moved: bit(2) || during,
+            during,
+            last: None,
+            said: Vec::new(),
+        };
+        let go = goes_on(&t, excused);
+        let want = t.worked && !t.undecided && !during && (!t.moved || excused);
+        assert_eq!(go, want, "{t:?}, excused {excused}");
+        if go {
+            on += 1;
+            let result = verdict(t.moved, t.worked, t.undecided).0;
+            let wanted = match t.moved {
+                true => Verdict::Moved,
+                false => Verdict::Out,
+            };
+            assert_eq!(result, wanted, "{t:?}, excused {excused}");
+            say!("KNOWN: goes on: {t:?}, moved by a restart's own move {excused}: {result:?}");
+        }
+    }
+    assert_eq!(on, 3);
+    say!(
+        "KNOWN: a recorded restart's own move is told apart from every other move, and from one not recorded"
+    );
 }
 
 /// KNOWN ANSWERS for a move with no known reason, and for what a move does to a result, by the very functions that the
@@ -3924,18 +4117,27 @@ fn onto_0_kept_logs() {
             parts.len(),
             rows.len()
         );
-        match moves_in(effects_of(&parts, 0)) {
+        match &moves_in(effects_of(&parts, 0)) {
             Ok(moves) => {
-                for (part, body, full) in &moves {
+                for (part, body, full) in moves {
                     say!(
                         "KEPT {name}: REPORT: MOVED BY THE WORLD: {} in part {part}: {full}",
                         show(*body)
                     );
                 }
-                say!("KEPT {name}: {} moves by the world", moves.len());
-                if !moves.is_empty() {
-                    wrong.push(format!("{name}: {} moves by the world", moves.len()));
-                }
+                // What the test itself recorded of a restart, when it wrote it beside this copy.
+                let file = home.join(TEST_RECORD);
+                let record = match file.is_file() {
+                    true => std::fs::read_to_string(&file).expect("NO RESULT: the test's record"),
+                    false => String::new(),
+                };
+                let record: Vec<String> = record.lines().map(str::to_owned).collect();
+                let found = unrecorded(moves, &record);
+                say!(
+                    "KEPT {name}: {} moves by the world; the test's record of a restart's own {record:?}; not matched {found:?}",
+                    moves.len()
+                );
+                wrong.extend(found.into_iter().map(|f| format!("{name}: {f}")));
             }
             Err(e) => {
                 say!("KEPT {name}: REPORT: {e}");
