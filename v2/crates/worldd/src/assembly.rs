@@ -854,7 +854,7 @@ impl Crew<'_> {
         let beside: Vec<_> = at
             .iter()
             .filter(|(c, ..)| !is_end(c))
-            .map(|(c, _, grip, _)| (xz(c.feet), *grip))
+            .map(|(c, _, grip, _)| [xz(c.feet), *grip])
             .collect();
         // How far aside of the load's axis a point stands, + to its left.
         let across = |p: [i64; 2]| {
@@ -866,7 +866,7 @@ impl Crew<'_> {
         let dir = axis.filter(|_| as_lies).map(|_| a);
         let targets = [(0, f), (1, k)].map(|(end, other)| {
             let square = Load::stand_at(middle, a, [places[end], across(other)]);
-            self.target(end, [own[end], square], (along, &beside), dir)
+            self.target(end, [own[end], square], along, &beside, dir)
         });
         // The end (the front when as far) that stands farther from its of `to`.
         let farther = |to: [[i64; 2]; 2]| usize::from(plan(f, to[1]) >= plan(k, to[0]));
@@ -961,7 +961,8 @@ impl Crew<'_> {
     fn sure(
         &self,
         ends: [[i64; 2]; 2],
-        (along, beside): ([i64; 2], &[([i64; 2], [i64; 2])]),
+        along: [i64; 2],
+        beside: &[[[i64; 2]; 2]],
         dir: Option<[i64; 2]>,
     ) -> bool {
         let mid = |[k, f]: [[i64; 2]; 2]| [(f[0] + k[0]) / 2, (f[1] + k[1]) / 2];
@@ -971,7 +972,7 @@ impl Crew<'_> {
         (0..2).all(|e| near(ends[e], Load::stand_at(is, dir, [along[e], 0])))
             && beside
                 .iter()
-                .all(|(p, h)| near(*p, [h[0] + is[0] - was[0], h[1] + is[1] - was[1]]))
+                .all(|[p, h]| near(*p, [h[0] + is[0] - was[0], h[1] + is[1] - was[1]]))
     }
 
     /// Where end `end` (0 the back, 1 the front) stands so that its move alone is enough: the first of `places` that is
@@ -980,13 +981,14 @@ impl Crew<'_> {
         &self,
         end: usize,
         places: [[i64; 2]; 2],
-        holds: ([i64; 2], &[([i64; 2], [i64; 2])]),
+        along: [i64; 2],
+        beside: &[[[i64; 2]; 2]],
         dir: Option<[i64; 2]>,
     ) -> Option<[i64; 2]> {
         places.into_iter().find(|p| {
             let mut ends = [xz(self.back.feet), xz(self.front.feet)];
             ends[end] = *p;
-            self.sure(ends, holds, dir)
+            self.sure(ends, along, beside, dir)
         })
     }
 }
