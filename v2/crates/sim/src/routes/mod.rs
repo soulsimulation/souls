@@ -112,6 +112,9 @@ pub fn may_stand(ground: Ground, has: Mask) -> bool {
 
 /// How far two edges may lie apart and still be one shore, mm (the grid's rounding).
 const SHORE_OFF: i64 = 2;
+/// How far a point on a line between squares may lie off the ground before the line and still be found there by
+/// [`Map::spot_near`], mm: the grid's rounding of the point and of the ground's edge (#5594).
+const LINE_OFF: i64 = 2;
 /// The shortest stretch of edge two pieces share that is a portal or a shore, mm.
 const SHORE_MIN: i64 = 10;
 
@@ -1390,8 +1393,9 @@ impl Map {
     /// ground `p` is in, its edges included. A point on a line between squares is in up to four of them: the one past
     /// it, the one before it in x, in z, then in both, always in that order. A body on the ground stands in a square
     /// with its edges, and rounding to a millimetre never takes it out of that square, so the square is one of these
-    /// (#5594: ground that ended on such a line was looked for only past it).
-    fn lists(&self, node: Id, p: [i64; 2]) -> impl Iterator<Item = &Vec<u32>> {
+    /// (#5594: ground that ended on such a line was looked for only past it). Each with whether it is a square before a
+    /// line.
+    fn lists(&self, node: Id, p: [i64; 2]) -> impl Iterator<Item = (bool, &Vec<u32>)> {
         let floor = self.by_patch.get(&(node, None));
         let [i, j] = p.map(|v| v.div_euclid(SQUARE) as i32);
         let [x, z] = p.map(|v| v.rem_euclid(SQUARE) == 0);
@@ -1402,11 +1406,14 @@ impl Map {
             (x && z, (i - 1, j - 1)),
         ];
         let open = floor.is_none();
-        floor.into_iter().chain(
+        floor.into_iter().map(|l| (false, l)).chain(
             squares
                 .into_iter()
                 .filter(move |(on, _)| open && *on)
-                .filter_map(move |(_, sq)| self.by_patch.get(&(node, Some(sq)))),
+                .filter_map(move |(_, sq)| {
+                    let list = self.by_patch.get(&(node, Some(sq)))?;
+                    Some((sq != (i, j), list))
+                }),
         )
     }
 
@@ -1414,7 +1421,7 @@ impl Map {
     /// a line between squares, the first of them ([`Map::lists`]) with such ground there.
     pub fn spot_for(&self, node: Id, at: Vec3, has: Mask) -> Option<Spot> {
         let p = [mm(at.x), mm(at.z)];
-        self.lists(node, p).find_map(|list| {
+        self.lists(node, p).find_map(|(_, list)| {
             list.iter()
                 .filter(|&&q| may_stand(self.pieces[q as usize].piece.ground, has))
                 .filter_map(|&q| {
@@ -1435,8 +1442,10 @@ impl Map {
     }
 
     /// As [`Map::spot`], or, for a point within `tol` mm of a piece of the patch at its height (a link's end on the
-    /// piece's edge), the piece's nearest point. On a line between squares, the nearest piece of any of them, the first
-    /// square's of two as near ([`Map::lists`]).
+    /// piece's edge), the piece's nearest point. On a line between squares, a square before the line counts only within
+    /// the grid's rounding ([`LINE_OFF`]), however far `tol` reaches: that finds a body on its ground, and never takes
+    /// ground across a wall for nearer than what its own square has. The nearest piece, the first square's of two as
+    /// near ([`Map::lists`]).
     pub fn spot_near(&self, node: Id, at: Vec3, tol: i64) -> Option<Spot> {
         if let Some(s) = self.spot(node, at) {
             return Some(s);
@@ -1447,16 +1456,16 @@ impl Map {
         // The open ground is one level, its plan at 0; a body on it stands at the terrain's height (N11a, #2735).
         self.lists(node, p)
             .enumerate()
-            .flat_map(|(n, list)| list.iter().map(move |&q| (n, q)))
-            .filter(|&(_, q)| self.dry(q))
-            .filter(|&(_, q)| {
+            .flat_map(|(n, (before, list))| list.iter().map(move |&q| (n, before, q)))
+            .filter(|&(_, _, q)| self.dry(q))
+            .filter(|&(_, _, q)| {
                 open || self.pieces[q as usize]
                     .piece
                     .vertices
                     .first()
                     .is_some_and(|v| i64::from(v[1]) == y)
             })
-            .map(|(n, q)| {
+            .map(|(n, before, q)| {
                 let (t, d2, mut near) = self.gap(q, p);
                 // Rounded onto the grid, the nearest point of a slanted edge may lie just off the piece: it is taken
                 // a millimetre at a time towards its triangle's middle until it stands on it.
@@ -1471,11 +1480,12 @@ impl Map {
                         near[1] + (m[1] - near[1]).signum(),
                     ];
                 }
-                (d2, n, q, near)
+                (d2, n, q, near, before)
             })
+            .filter(|&(d2, .., before)| !before || d2 <= sq(LINE_OFF))
             .min()
             .filter(|&(d2, ..)| d2 <= sq(tol))
-            .map(|(_, _, q, near)| Spot {
+            .map(|(_, _, q, near, _)| Spot {
                 piece: q,
                 at: [near[0], y, near[1]],
             })

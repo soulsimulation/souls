@@ -537,14 +537,15 @@ fn a_body_is_found_on_the_ground_it_may_stand_on_whatever_lies_past_the_line() {
     assert!(out.is_empty(), "{out:#?}");
 }
 
-/// A point on a line whose ground before it ends `k` mm short of it, and with none past it, is near that ground within
-/// the tolerance, measured from the point (to its millimetre), and is never on it.
+/// On a line, ground before it counts as near only within the grid's rounding (2 mm), however far the caller's
+/// tolerance reaches: ground that ends further off, with none past the line, is not near. Both are measured from the
+/// point to its millimetre, as before.
 #[test]
-fn how_near_is_measured_from_the_point_across_a_line_too() {
+fn ground_before_a_line_is_near_only_within_the_grids_rounding() {
     let make = |s: i64| world(&[block(SQUARE, 2_000, 6_000, s)], None, None);
     let at = [SQUARE, 5_000];
     let (flush, _) = flush(make, at, (0, 0), (1, 0));
-    for k in [1, 5, 19, 20, 21, 40] {
+    for k in [1, 2, 3, 19, 20, 21, 40] {
         // The block, from `k` mm before the line.
         let (map, surface, g) = ground(&make(flush - k));
         let p = Vec3::new(LINE, 0, 5_000_000);
@@ -552,7 +553,26 @@ fn how_near_is_measured_from_the_point_across_a_line_too() {
         assert!(map.spot(g, p).is_none(), "{k} mm: on it");
         let near = map.spot_near(g, p, AT_EDGE).map(|s| s.at);
         println!("ground ends {k} mm before the line: near {near:?}");
-        assert_eq!(near, (k <= AT_EDGE).then_some([SQUARE - k, 0, 5_000]));
+        assert_eq!(near, (k <= 2).then_some([SQUARE - k, 0, 5_000]));
+    }
+}
+
+/// A wall a metre thick that a line runs through, its middle past the line: a point on the line inside it lies nearer
+/// the ground before the wall than the ground past it. Asked with a long reach, the point is still found past the line,
+/// on its own square's side, never across the wall.
+#[test]
+fn a_long_reach_never_takes_ground_across_a_wall_on_a_line() {
+    let im = world(&[[SQUARE - 100, -10_000, SQUARE + 900, 14_000]], None, None);
+    let (map, surface, g) = ground(&im);
+    let p = Vec3::new(LINE, 0, 5_000_000);
+    assert!(!surface.holds([p.x, p.z]));
+    assert!(map.spot_near(g, p, AT_EDGE).is_none());
+    // The ground past the wall: 900 mm of wall and the 341 mm the ground is cut back from it. Before it: 441 mm.
+    for (tol, found) in [(1_200, None), (6_000, Some(1_241)), (20_000, Some(1_241))] {
+        let s = map.spot_near(g, p, tol);
+        let got = s.map(|s| (map.patch_of(s.piece).square, s.at[0] - SQUARE));
+        println!("{tol} mm: {got:?}");
+        assert_eq!(got, found.map(|off| (Some((1, 0)), off)), "{tol} mm");
     }
 }
 
