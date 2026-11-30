@@ -3501,7 +3501,12 @@ mod tests {
             let ([b, f], crew, axis) = (ends, 2 + sides.len(), Some([1, 0]));
             let beside: Vec<_> = (3..)
                 .zip(sides)
-                .map(|(n, at)| (Id::new(replica::ids::Scope([1; 16]), n).expect("an id"), *at))
+                .map(|(n, at)| {
+                    (
+                        Id::new(replica::ids::Scope([1; 16]), n).expect("an id"),
+                        *at,
+                    )
+                })
                 .collect();
             let (l, names) = (&self.load, &self.grips[..]);
             l.check_lift(crew, f, b, [0, 0], axis, names)?;
@@ -3613,12 +3618,20 @@ mod tests {
         let frame = Lies::construction("rack_upright_12ft.json");
         let [b, f] = frame.load.places();
         let at = |back: i64, front: i64| [[b - back, 0], [f + front, 0]];
-        let r = frame.take(at(70_000, 30_000)).expect_err("100 mm too far apart");
-        assert!(r.detail.starts_with("the back stands 709 mm from "), "{}", r.detail);
+        let r = frame
+            .take(at(70_000, 30_000))
+            .expect_err("100 mm too far apart");
+        assert!(
+            r.detail.starts_with("the back stands 709 mm from "),
+            "{}",
+            r.detail
+        );
         assert_eq!(stands(&r.detail), [[b, 0]], "{}", r.detail);
         assert_eq!(frame.take(at(50_000, 30_000)), Ok(()), "the back's walk");
         assert_eq!(frame.take(at(70_000, 0)), Ok(()), "the front at its place");
-        let r = frame.take(at(70_000, 50_000)).expect_err("the front's walk");
+        let r = frame
+            .take(at(70_000, 50_000))
+            .expect_err("the front's walk");
         assert!(r.detail.contains(" stands 719 mm from "), "{}", r.detail);
     }
 
@@ -3750,7 +3763,12 @@ mod tests {
         let ends = [[back, aside], [front, aside]];
         let off = lies.load.half_width + sim::activity::carry::SIDE_REACH;
         let sides: Vec<[i64; 2]> = (0..sides)
-            .map(|n| [lies.load.inner_own()[n], if n % 2 == 0 { -off } else { off }])
+            .map(|n| {
+                [
+                    lies.load.inner_own()[n],
+                    if n % 2 == 0 { -off } else { off },
+                ]
+            })
             .collect();
         let r = if take {
             lies.by(true, ends, &sides)
@@ -3764,7 +3782,9 @@ mod tests {
         } else if detail.starts_with("the back ") {
             ends[0]
         } else {
-            let id = |n: usize| show(Id::new(replica::ids::Scope([1; 16]), 3 + n as u64).expect("an id"));
+            let id = |n: usize| {
+                show(Id::new(replica::ids::Scope([1; 16]), 3 + n as u64).expect("an id"))
+            };
             let n = (0..sides.len()).find(|n| detail.contains(&id(*n)));
             sides[n.expect("a side")]
         };
