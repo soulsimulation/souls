@@ -146,8 +146,14 @@ export class NewFollow {
   /** The planner's own time: ms in all, frames, and the worst frame. */
   private spent = 0; private frames = 0; private worst = 0;
 
+  /** Rooms and their vantages (interior.ts); told each frame where the followed Soul is headed. */
+  readonly interior: Interior;
+
   constructor() {
     this.space = new OwnSpace(this.world.space.map);
+    this.interior = new Interior(this.world.space.map);
+    // C16: the small-room fallbacks' order, for the reel (`?camera-small=high` puts the high view first)
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
     this.planner = new FollowPlanner(this.space, (ax, ay, az, bx, by, bz) => {
       try {
         // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
@@ -155,7 +161,7 @@ export class NewFollow {
         // the ride itself never blocks (rides.ts): all of it, or at rest what is at the rider's own place and what is thin
         return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
-    }, new Interior(this.world.space.map));
+    }, this.interior);
     (window as unknown as { __soulsNewFollow?: unknown }).__soulsNewFollow = this;
   }
 
@@ -171,6 +177,7 @@ export class NewFollow {
     const w = this.world, node = nodeFor(w, f.id), facts = node ? w.facts.of(node) : null;
     let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'], rider: SubjectIn['rider'];
     this.own = []; this.through = [];
+    this.interior.goal = facts?.reserved?.p ?? null;
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
         const id = entityFor(f.entities, other), e = id ? f.entities[id] : null;
