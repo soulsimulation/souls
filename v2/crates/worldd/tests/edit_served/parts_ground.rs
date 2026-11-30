@@ -1224,12 +1224,36 @@ fn carriers(w: &Seeded, shadow: &mut Shadow, crew: Id, name: &str, far: i64) -> 
     at
 }
 
+/// Both carriers' ways since part `mark` of the log, by every row, once they are at rest: how many rows, how long, how
+/// far each went either side of the z it began at, and every row itself (mm). Straight lines between rows aren't read.
+fn carried_ways(w: &Seeded, mark: usize, what: &str) {
+    let ids = [0, 1].map(|k| body_of(w, w.souls[k]));
+    at_rest(w, &w.dir.parent().unwrap().join("s"), &ids);
+    for (which, body) in ["front", "back"].into_iter().zip(ids) {
+        let rows = way(w, body, mark);
+        let z0 = rows.first().map_or(0, |p| p.z);
+        let aside = |sign: i64| rows.iter().map(|p| sign * (p.z - z0) / 1000).max();
+        println!(
+            "    WAY of the {which}, {what}: {} rows, {} mm long, at most {:?} mm south and {:?} mm north of its first z; all of it (mm): {:?}",
+            rows.len(),
+            rows.windows(2).map(|p| apart_mm(p[0], p[1])).sum::<i64>(),
+            aside(1),
+            aside(-1),
+            rows.iter()
+                .map(|p| [p.x / 1000, p.z / 1000])
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
 /// The crew's front leads it `far` µm east from `from`, kept turned as it is: its answer.
 fn lead_east(w: &Seeded, hands: &mut [Hand], from: Vec3, far: i64, half: i64) -> Got {
     let to = v3(from.x + far, 0, from.z);
     let walk = heading_walk(v3(to.x + half, 0, to.z), v3(to.x - half, 0, to.z));
+    let mark = all_parts(w).len();
     hands[0].send("eden:walk", w.ground, walk);
     let got = socket_end(&mut hands[0].s);
+    carried_ways(w, mark, "the carry east");
     println!(
         "  carried {} m east from ({}, {}) mm: {} {} {}",
         far / M,
@@ -1569,7 +1593,9 @@ fn carry_to((w, crew, part): (&Seeded, Id, Id), hands: &mut [Hand], k: usize, wh
         assert!(!walks.is_empty(), "the client sends a walk for `{req}`");
         let mut last = None;
         for p in walks {
+            let mark = all_parts(w).len();
             let got = hands[k].act("eden:walk", w.ground, p);
+            carried_ways(w, mark, &format!("carry to {where_}"));
             println!(
                 "  Soul {}: carry to {where_}: {} {} {}",
                 k + 1,
