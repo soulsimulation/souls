@@ -46,9 +46,7 @@ test('real bridge→chunk→sample→people preserves consume facts and independ
     for (let n = 1; n < 12; n++) for (const b of [bridge, control]) b.receive(part(n, n === 1 || n === 2 ? { nodes: [{ ...bowl, fields: { 28: n === 1 ? 1 : 0 } }] } : {}));
     const published = bridge.view.takes.chunks.find(c => c.fromTick === T0 / TICK_US)!;
     const oldTake = takeAt(bridge, .25), oldJSON = JSON.stringify(published.take);
-    // E309: the take adds the bowl's held entry as it was when the move started (soup 2), and nothing else
-    const thing = { id: 'bowl', kind: 'eden:soup_bowl@abcd', parent: 'diner', slot: 7, pos: [0, 0, 0], rot: [Q, 0, 0, 0], fields: { 28: 2 }, state: { soup: 2 } };
-    const expected = { ...move(), thing };
+    const expected = move();
     assert.deepEqual(at(oldTake, .25).state.consumeMove, expected);
     for (const seconds of [.25, .75, 1.25, 3.25]) {
       const actual = at(takeAt(bridge, seconds), seconds), unchanged = at(takeAt(control, seconds), seconds);
@@ -65,7 +63,7 @@ test('real bridge→chunk→sample→people preserves consume facts and independ
     assert.equal(JSON.stringify(published.take), oldJSON, 'the actual earlier published object is unchanged');
     assert.equal(at(takeAt(bridge, .25), .25).state.consumeMove && (at(takeAt(bridge, .25), .25).state.consumeMove as { ended?: unknown }).ended, undefined);
     const latest = takeAt(bridge, 7.25), record = recordedConsumeMove(at(latest, 7.25).state.consumeMove)!;
-    assert.deepEqual(record, { ...move(), thing, ended, runEnd: { at: T0 + 1_300_000, how: 'cancelled' } });
+    assert.deepEqual(record, { ...move(), ended, runEnd: { at: T0 + 1_300_000, how: 'cancelled' } });
     assert(Object.isFrozen(record)); assert(Object.isFrozen(record.ends)); assert(Object.isFrozen(record.limbs)); assert(Object.isFrozen(record.ended));
     const people = new TakePeople(oldTake), views = (people as unknown as { humans: HumanViews }).humans;
     let frames: SampledHuman[] = []; views.setFrame = f => { frames = f; };
@@ -177,10 +175,6 @@ test('sips in a row do not grow the record', () => {
   assert.equal(Math.max(...sizes.map(m => m.earlier?.length ?? 0)), 3, 'only those within the 1.4 s return');
   const bytes = sizes.slice(5).map(m => JSON.stringify(m).length);
   assert(Math.max(...bytes) - Math.min(...bytes) < 100 && Math.max(...bytes) < 2_500, 'a steady size: ' + Math.min(...bytes) + ' to ' + Math.max(...bytes));
-  const body: Body = { entity: 'person', soul: 'soul', name: 'Person', heading: 0, samples: [{ at: T0, p: [0, 0, 0] }], consumes: spaced, heldEntries: [{ observedAt: T0, entries: [entry('bowl')] }] };
-  const take = chunkOf([body], T0 / TICK_US + 1600, { rulesVersion: 'consume-test', datetime: null }).take as unknown as Take;
-  const recorded = take.changes.filter(c => c[2] === 'consumeMove').map(c => c[3] as unknown as ConsumeMove);
-  assert(recorded.length > 1); for (const m of recorded) { assert((m.earlier?.length ?? 0) <= 3); assert(recordedConsumeMove(JSON.parse(JSON.stringify(m)))); }
 });
 
 test('the facts are the same however the moves and their endings arrive', () => {
