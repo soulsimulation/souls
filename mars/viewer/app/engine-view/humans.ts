@@ -945,7 +945,10 @@ export class HumanViews {
     const carried = v.carryWeight !== undefined && !!hands && !!(hands.left || hands.right);
     // #5648: a load held above the shoulders (a part fed up to a deck) is reached for as overhead work is: heels up, leaning in.
     const overhead = carried && ts.length > 0 && ts.every((t) => t.up > d.pivotH + d.sh.up);
-    const pz = solvePosture(d, ts, v.transfer && v.transfer.endTick === undefined && v.activity === 'reach' && !walking ? 'lean' : standing ? 'stand' : overhead ? 'up' : carried && walking ? styleFor(v.activity, false) : style, carried ? CARRY_PLAN : undefined);
+    // #5659: one held at or above the hips (a beam at 1.1 m) is reached for standing, leaning in, as a switch that high is:
+    // under 'knees' its carriers walked in an 18-23 cm squat. A load below the hips keeps its bent knees.
+    const upright = carried && ts.length > 0 && ts.every((t) => t.up >= d.hipH);
+    const pz = solvePosture(d, ts, v.transfer && v.transfer.endTick === undefined && v.activity === 'reach' && !walking ? 'lean' : standing ? 'stand' : overhead ? 'up' : upright ? 'stand' : carried && walking ? styleFor(v.activity, false) : style, carried ? CARRY_PLAN : undefined);
     // A low latch may need a small bend as well as a hand reach. Ease the whole
     // solved posture on the same timeline so the torso cannot pop in/out.
     if(v.handActuator){const k=handActuatorFrame(v.handActuator,(v.handActuatorTime??0)-v.handActuator.startTick*DT).weight;for(const key of ['drop','bend','rise','kneel'] as const)pz[key]*=k;}
