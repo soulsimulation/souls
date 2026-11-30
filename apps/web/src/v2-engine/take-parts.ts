@@ -69,7 +69,7 @@ export function sampleAt(s: readonly Sample[], at: number): Sample | null {
 }
 
 export class CarriedParts {
-  readonly recorded=new RecordedCarry(k=>this.isLoadKind(k));
+  readonly recorded=new RecordedCarry(k=>this.isLoadKind(k),isBody);
   isLoadKind(kind:string){const at=kind.indexOf('@');return this.partKinds.has(at<0?kind:kind.slice(0,at));}
   /** A part kind's height (its entry's `geometry.bounds_mm` y), µm; null when its entry does not say. */
   heightUm(kind:string):number|null{const e=this.partKinds.get(plain(kind)),b=e&&(read(e)?.geometry as {bounds_mm?:unknown}|undefined)?.bounds_mm;return Array.isArray(b)&&typeof b[1]==='number'&&b[1]>0?b[1]*1000:null;}

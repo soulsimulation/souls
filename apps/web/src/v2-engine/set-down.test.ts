@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { encode, decode } from 'cborg';
 import { WorldModel, coreLibrary } from '@souls/world-compiler';
 import { arrivalMark } from '../arrival-marks.ts';
-import { carryPageAt } from './carry-page.ts';
+import { carryHeadingAt, carryPageAt } from './carry-page.ts';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
 import { V2Bridge } from './bridge.ts';
 import { PERIOD_US } from './source/clock.ts';
@@ -65,8 +65,8 @@ const row = (n: number, kind: string, parent: number | null, pos: number[], rot:
 const FRONT = 5, BACK = 6, NEXT = 7, hold = (n: number, x: number) => m({ 1: idv(n), 2: `point:end_${n}`, 3: [x, 0, 0], 4: [[x, 0, -200_000], [x, 0, 200_000]] });
 const HOLDS = [hold(FRONT, 1_000_000), hold(BACK, -1_000_000)];
 /** The world's word of who holds the load, as a crew's node has it (field 6) and as its event says it. */
-const grips = (phase: string, ms: number, holds = HOLDS, crew = CREW) => m({ 1: idv(crew), 2: idv(LOAD), 3: phase, 4: T0 + ms * 1000, 6: holds });
-const said = (phase: string, ms: number, holds = HOLDS, crew = CREW): Row => m({ 2: T0 + ms * 1000, 6: idv(crew), 8: [m({ 1: 'souls:carry-grips', 2: grips(phase, ms, holds, crew) })] });
+const grips = (phase: string, ms: number, holds = HOLDS, crew = CREW, load = LOAD) => m({ 1: idv(crew), 2: idv(load), 3: phase, 4: T0 + ms * 1000, 6: holds });
+const said = (phase: string, ms: number, holds = HOLDS, crew = CREW, load = LOAD): Row => m({ 2: T0 + ms * 1000, 6: idv(crew), 8: [m({ 1: 'souls:carry-grips', 2: grips(phase, ms, holds, crew, load) })] });
 const member = (role: string, n: number) => [role, idv(n), idv(n + 100), idv(n + 200), idv(n + 300)];
 /** The bytes of a part with these entries, packed as the stream packs it (one run of literals). */
 function partOf(entries: Row[]): Uint8Array {
@@ -81,12 +81,14 @@ const height = (ms: number) => (HELD_UM / 1e6) * Math.max(0, Math.min(1, (REST -
 const FLAT = [Math.round(Math.SQRT1_2 * Q), 0, 0, -Math.round(Math.SQRT1_2 * Q)], UPRIGHT = [Q, 0, 0, 0];
 type Change = { at: number; set?: Row[]; remove?: number[]; entries?: Row[]; samples?: unknown[][] };
 type Hands = Record<string, { weight: number; left: number[]; right: number[]; phase: string }>;
-type Frame = { ms: number; hands: Hands } & ({ y: number; scale: number; quaternion: number[] } | { gone: true });
+type Bodies = Record<string, { pose: unknown; heading: number | null }>;
+type Frame = { ms: number; hands: Hands; bodies: Bodies } & ({ y: number; scale: number; quaternion: number[] } | { gone: true });
 type Msg = { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'pointer' };
 /** `released`: when the world says the crew let go (its load's rest). `from`: the time drawn when the page opens, with
  *  the parts it would have by then. `late`: part `k` is not served until `ms` is drawn. `baseline`: at `ms`, a new
- *  generation whose baseline is the world at the start of part `k` (the parts before it are never played). */
-type How = { flat?: boolean; released?: number; from?: number; late?: { k: number; ms: number }; baseline?: { k: number; ms: number }; nodes?: Row[] };
+ *  generation whose baseline is the world at the start of part `k` (the parts before it are never played).
+ *  `releasedHolds`: the holds the release lists. `under`: the frame the crew's node is in. */
+type How = { flat?: boolean; released?: number; releasedHolds?: Row[]; under?: number; from?: number; late?: { k: number; ms: number }; baseline?: { k: number; ms: number }; nodes?: Row[] };
 
 const BODIES = new Map([[key(FRONT), 'front'], [key(BACK), 'back'], [key(NEXT), 'next']]);
 
@@ -94,17 +96,17 @@ const layerModule = import('../WorldEntityLayer.ts').then(async (l) => { await i
 let workers = 0;
 
 /** Plays the set-down of a `kind` and what else happens (`more`), and draws it. */
-async function play(kind: string, more: Change[], { flat = false, released = REST, from = 0, late, baseline: jump, nodes: others = [] }: How = {}) {
+async function play(kind: string, more: Change[], { flat = false, released = REST, releasedHolds = HOLDS, under = GROUND, from = 0, late, baseline: jump, nodes: others = [] }: How = {}) {
   const { WorldEntityLayer } = await layerModule;
   const turn = flat ? FLAT : UPRIGHT, loadKind = `${kind}@1220aa`;
-  const crew = row(CREW, 'mars:carry_activity@1220ab', GROUND, [X, HELD_UM, Z], UPRIGHT, undefined, { 4: [member('souls:front', FRONT), member('souls:back', BACK)], 6: grips('souls:carry', 0), 15: [[1, 0, 0, 0]] });
+  const crew = row(CREW, 'mars:carry_activity@1220ab', under, [X, HELD_UM, Z], UPRIGHT, undefined, { 4: [member('souls:front', FRONT), member('souls:back', BACK)], 6: grips('souls:carry', 0), 15: [[1, 0, 0, 0]] });
   const body = (n: number, x: number) => row(n, 'souls:body@1', GROUND, [X + x, 0, Z], UPRIGHT);
   const nodes = new Map([row(ROOT, 'souls:place@1', null, [0, 0, 0], UPRIGHT), row(GROUND, 'eden:ground@2', ROOT, [0, 0, 0], UPRIGHT), crew,
     row(LOAD, loadKind, CREW, [0, 0, 0], turn, 1), body(FRONT, 1_500_000), body(BACK, -1_500_000), body(NEXT, 2_500_000), ...others].map((r) => [(r.get(1) as [Uint8Array, number])[1], r]));
   // the load's change of parent at its rest (a transfer's leave, with its exact pose and time), then what else happens
   const changes: Change[] = [{ at: REST, set: [row(LOAD, loadKind, GROUND, [X, 0, Z], turn)],
     entries: [m({ 2: T0 + REST * 1000, 9: m({ 1: 1, 3: idv(LOAD), 6: m({ 1: [idv(GROUND)], 2: [X, 0, Z], 3: turn }) }) })] },
-    { at: released, entries: [said('souls:released', released)] }, ...more].sort((a, b) => a.at - b.at);
+    { at: released, entries: [said('souls:released', released, releasedHolds)] }, ...more].sort((a, b) => a.at - b.at);
   const inPart = (at: number, k: number) => at > k * 500 && at <= (k + 1) * 500;
   const changed = new Map<number, number>(), raw: unknown[][][] = [], drawable: Set<string>[] = [];
   const world = {
@@ -115,7 +117,7 @@ async function play(kind: string, more: Change[], { flat = false, released = RES
         for (const n of c.remove ?? []) { nodes.delete(n); changed.set(n, k + 1); }
       }
       this.samples = Array.from({ length: 10 }, (_, i) => k * 500 + (i + 1) * 50).filter((ms) => ms <= REST)
-        .map((ms) => [key(CREW), key(GROUND), null, T0 + ms * 1000, X, Math.round(height(ms) * 1e6), Z, UPRIGHT]);
+        .map((ms) => [key(CREW), key(under), null, T0 + ms * 1000, X, Math.round(height(ms) * 1e6), Z, UPRIGHT]);
       this.samples.push(...changes.filter((c) => inPart(c.at, k)).flatMap((c) => c.samples ?? []));
       raw[k] = this.samples;
       const up = (n: number): boolean => { const r = nodes.get(n); return !!r && (!r.has(3) || up(Number((r.get(3) as [Uint8Array, number])[1]))); };
@@ -202,9 +204,10 @@ async function play(kind: string, more: Change[], { flat = false, released = RES
       const page = carryPageAt(at, BODIES, parts)!;
       layer.nativeTransportPoses(page.loads);
       const hands: Hands = Object.fromEntries(Object.entries(page.bodies).map(([b, h]) => [b, { weight: h.weight, ...h.hands, phase: h.phase }]));
+      const bodies: Bodies = Object.fromEntries([...BODIES].map(([k, e]) => [e, { pose: parts.recorded.pose(k, at), heading: carryHeadingAt(e, at, BODIES, parts) }]));
       layer.update(0.05, now);
       const d = inner.drawn.get(id);
-      frames.push(d && !d.removing ? { ms, hands, y: d.obj.position.y, scale: d.obj.scale.x, quaternion: d.obj.quaternion.toArray() } : { ms, hands, gone: true });
+      frames.push(d && !d.removing ? { ms, hands, bodies, y: d.obj.position.y, scale: d.obj.scale.x, quaternion: d.obj.quaternion.toArray() } : { ms, hands, bodies, gone: true });
     }
     assert.deepEqual(errors, []);
     assert.equal(parts.recorded.error, null, 'the carry rows decode');
@@ -408,6 +411,11 @@ test('in those frames no hand the world says is off the load is drawn: released 
     assert.deepEqual(between(hands(early, who), 5100, REST).filter(([, b]) => b), [], `${who}: none from the release to the load's rest`);
   }
   lowered(early, false, 'released early');
+  // a limit, as it is now: from the load's rest the page goes on with the fade of that release, where base does too
+  for (const who of ['front', 'back']) {
+    const late = between(hands(early, who), REST, 9999).filter(([, b]) => b).map(([ms, b]) => [ms, +b!.weight.toFixed(3), b!.phase]);
+    assert.deepEqual(late, [[5300, 0.333, 'souls:released'], [5350, 0.167, 'souls:released']], `${who}: the rest of the fade, and no more`);
+  }
   // the front's hold alone ends at 5.1 s (it left), and the back's goes on
   const one = await play('mars:stair_flight', [crewGone(REST), { at: 5100, entries: [said('souls:carry', 5100, [HOLDS[1]]),
     m({ 2: T0 + 5_100_000, 6: idv(CREW), 7: [m({ 1: 4, 2: idv(CREW), 3: 4, 4: [member('souls:back', BACK)] })] })] }]);
@@ -437,4 +445,134 @@ test('a body that leaves a removed frame is recorded as before: its frame is gon
   assert.equal(r.nodeAt('boat', 1e6), null);
   assert.equal(r.pose('rider', 1_200_000), null);
   assert.deepEqual(held(r).kept, []);
+});
+
+// ---- the independent read of 4306eab9d ----
+
+/** The front's hold on the load ends at 5.1 s, the load rests at 5.3 s, and its hold on another (node 9) begins at 5.4 s. */
+const OTHER = 9, CREW_B = 8;
+const onToAnother = () => {
+  const held = [hold(FRONT, 1_000_000)];
+  return {
+    nodes: [row(OTHER, 'mars:stair_flight@1220aa', GROUND, [X + 6_000_000, 0, Z], UPRIGHT)],
+    changes: [crewGone(REST), { at: 5100, entries: [said('souls:carry', 5100, [HOLDS[1]])] },
+      { at: 5400, set: [row(CREW_B, 'mars:carry_activity@1220ab', GROUND, [X + 6_000_000, 0, Z], UPRIGHT, undefined, { 4: [member('souls:front', FRONT)], 6: grips('souls:carry', 5400, held, CREW_B, OTHER), 15: [[1, 0, 0, 0]] })],
+        entries: [m({ 2: T0 + 5_400_000, 7: [m({ 1: 4, 2: idv(CREW_B), 3: 4, 4: [member('souls:front', FRONT)] })] }), said('souls:carry', 5400, held, CREW_B, OTHER)] }] as Change[],
+  };
+};
+
+test('a hold that has ended is not drawn on its way to the next load, while the first is only there because it is kept', async () => {
+  const { nodes, changes } = onToAnother();
+  const r = await play('mars:stair_flight', changes, { nodes });
+  assert.ok(between(hands(r, 'front'), FROM, 5000).every(([, b]) => b?.weight === 1), 'held before');
+  assert.deepEqual(between(hands(r, 'front'), 5100, REST).filter(([, b]) => b), [], 'none from the end of the hold to the load\'s rest');
+  assert.ok(between(hands(r, 'front'), 5400, 5900).every(([, b]) => b?.weight === 1), 'and the next hold from its start');
+  lowered(r, false, 'the load still comes down');
+});
+
+test('a kept frame is only for the thing that left it: no body\'s pose changes, riding in the frame or on the thing', () => {
+  const rot = UPRIGHT as [number, number, number, number];
+  const n = (id: string, kind: string, parent: string | null, extra: object = {}) => ({ id, kind, parent, slot: null, pos: [0, 0, 0], rot, at: null, ...extra }) as unknown as NodeRec;
+  const left = (id: string) => ({ at: 1_300_000, node: id, pose: { parent: 'ground', slot: null, pos: [0, 0, 0] as [number, number, number], rot } });
+  const start = [n('ground', 'test:ground', null), n('frame', 'test:frame', 'ground'), n('load', 'test:load', 'frame'),
+    n('rider', 'souls:body', 'frame', { soul: 's1' }), n('sleeper', 'souls:body', 'frame'), n('standing', 'souls:body', 'load', { soul: 's2' })];
+  const part = { number: 1, from: 1e6, to: 1_500_000, hash: true, samples: [], removed: ['frame'],
+    nodes: [n('load', 'test:load', 'ground'), n('rider', 'souls:body', 'ground', { soul: 's1' }), n('sleeper', 'souls:body', 'ground')],
+    carryChanges: ['load', 'rider', 'sleeper'].map(left) } as PartRec;
+  const parts = new CarriedParts(new CreatorKinds());
+  parts.receive({ t: 'snapshot', s: { nodes: start, removed: [] } } as never);
+  parts.receive({ t: 'part', p: part } as never);
+  for (const at of [1e6, 1_100_000, 1_200_000, 1_299_999]) {
+    assert.ok(parts.recorded.pose('load', at), `the load is placed at ${at}`);
+    for (const body of ['rider', 'sleeper', 'standing']) assert.equal(parts.recorded.pose(body, at), null, `${body} at ${at}: as on base`);
+    assert.equal(parts.recorded.nodeAt('frame', at), null, 'and the frame itself is gone from the start of the part');
+  }
+  for (const body of ['rider', 'sleeper', 'standing']) assert.ok(parts.recorded.pose(body, 1_300_000), `${body} from its own change on`);
+});
+
+/** What the films of #5584 show: the front leaves the crew as the load comes down, and lets go; the back's leave waits and
+ *  is taken as the load lands, when the crew's node goes and the release lists the back's hold alone. Both bodies turn. */
+const turning = (n: number, x: number): unknown[][] => Array.from({ length: 160 }, (_, k) => k * 50).map((ms) => {
+  const a = (ms / 8000) * Math.PI + n;
+  return [key(n), key(GROUND), null, T0 + ms * 1000, X + x + ms * 10, 0, Z, [Math.round(Math.cos(a / 2) * Q), 0, Math.round(Math.sin(a / 2) * Q), 0]];
+});
+const bodiesMoving = (): Change[] => [...turning(FRONT, 1_500_000), ...turning(BACK, -1_500_000)].map((s) => ({ at: ((s[3] as number) - T0) / 1000, samples: [s] })).filter((c) => c.at > 0);
+const FRONT_LEFT = 5150;
+const asFilmed = (): Change[] => [...bodiesMoving(), crewGone(REST),
+  { at: FRONT_LEFT, entries: [m({ 2: T0 + FRONT_LEFT * 1000, 6: idv(CREW), 7: [m({ 1: 4, 2: idv(CREW), 3: 4, 4: [member('souls:back', BACK)] })] })] }];
+
+test('the order of the films: one carrier leaves on the way down, the other as the load lands', async () => {
+  const r = await play('mars:stair_flight', asFilmed(), { releasedHolds: [HOLDS[1]] });
+  assert.deepEqual(r.events, FIRST);
+  lowered(r, false, 'as filmed');
+  const front = hands(r, 'front'), back = hands(r, 'back');
+  assert.ok(between(front, FROM, FRONT_LEFT).every(([, b]) => b?.weight === 1), 'the front holds until it leaves');
+  assert.deepEqual(between(front, FRONT_LEFT, 9999).filter(([, b]) => b), [], 'and has no hands on it after, nor a fade');
+  assert.ok(between(back, FROM, REST).every(([, b]) => b?.weight === 1 && b.phase === 'souls:carry'), 'the back holds until the release');
+  assert.ok(between(back, REST, REST + 300).every(([, b]) => b?.phase === 'souls:released'), 'then fades, with no gap');
+  assert.ok(between(back, REST + 300, 9999).every(([, b]) => !b));
+  const at = (ms: number) => r.frames.find((f) => f.ms === ms)!.bodies as Record<string, { pose: { p: number[] }; heading: number | null }>;
+  for (const ms of [4000, 5000, 5250, 5300, 5600]) for (const [who, x] of [['front', 1.5], ['back', -1.5]] as const) {
+    assert.ok(Math.abs(at(ms)[who].pose.p[0] - (X_M + x + ms / 1e5)) < 1e-6, `${who} is where its samples have it at ${ms} ms`);
+  }
+});
+
+test('a limit, as it is now: the crew\'s node goes with the frame it is in, so the load has no way down: not taken out, but late, then dropped to its rest', async () => {
+  const PLATFORM = 10;
+  const both: Change = { at: REST, remove: [CREW, PLATFORM] };
+  const r = await play('mars:stair_flight', [both], { under: PLATFORM, nodes: [row(PLATFORM, 'test:platform@1', GROUND, [0, 0, 0], UPRIGHT)] });
+  assert.deepEqual(r.events, FIRST, 'never taken out and drawn again');
+  const ys = r.frames.filter((f) => f.ms >= FROM).map((f) => ('gone' in f ? null : [f.ms, +f.y.toFixed(3), f.scale])) as [number, number, number][];
+  assert.ok(ys.every((y) => y && y[2] === 1), 'drawn at its whole size in every frame');
+  assert.ok(ys.filter(([ms]) => ms < 5000).every(([ms, y]) => Math.abs(y - height(ms)) < 1e-3), 'on its way until the part that removes both');
+  assert.ok(ys.filter(([ms]) => ms >= REST).every(([, y]) => y === 0), 'at rest from its rest on');
+  // the layer eases it towards its rest from where it was last placed
+  assert.deepEqual(ys.filter(([ms]) => ms >= 5000 && ms <= REST).map(([ms, y]) => [ms, y]), [[5000, 0.63], [5050, 0.593], [5100, 0.557], [5150, 0.523], [5200, 0.491], [5250, 0.459], [5300, 0]]);
+});
+
+test('a crew\'s node that is only hidden posts no samples: its load stays drawn, waits where they end, and rests on time', async () => {
+  const r = await play('mars:stair_flight', [{ at: REST, set: [row(CREW, 'mars:carry_activity@1220ab', 99, [X, 0, Z], UPRIGHT, undefined, { 15: [[1, 0, 0, 0]] })] }]);
+  const parts = r.messages.filter((x) => x.t === 'part').map((x) => (x as { p: PartRec }).p);
+  assert.ok(parts[10].removed.includes(key(CREW)) && !parts.some((p) => 'removedSamples' in p), 'not drawn any more, with no samples of its own');
+  assert.deepEqual(r.events, FIRST);
+  const ys = new Map(r.frames.map((f) => [f.ms, 'gone' in f ? null : +f.y.toFixed(6)]));
+  assert.deepEqual([4950, 5000, 5100, 5250, 5300, 5500].map((ms) => ys.get(ms)), [0.63, 0.54, 0.54, 0.54, 0, 0]);
+});
+
+const at1 = (id: string, parent: string, at: number, y: number): SampleRec => [id, parent, null, at, 0, y, 0, UPRIGHT as [number, number, number, number]];
+const unit = (id: string, parent: string | null, pos: number[] = [0, 0, 0]) => ({ id, kind: 'test:thing', parent, slot: null, pos, rot: UPRIGHT, at: null }) as unknown as NodeRec;
+
+test('two things that leave a removed frame are each placed through it until each has left, and where no time is given until the part\'s end', () => {
+  const r = new RecordedCarry(), rot = UPRIGHT as [number, number, number, number];
+  r.receive({ t: 'snapshot', s: { nodes: [unit('ground', null), unit('frame', 'ground'), unit('a', 'frame'), unit('b', 'frame', [0, 1_000_000, 0]), unit('c', 'frame')], removed: [] } });
+  r.receive({ t: 'part', p: { number: 0, from: 500_000, to: 1e6, nodes: [], removed: [], samples: [at1('frame', 'ground', 1e6, 1_000_000)], hash: true } });
+  const leaves = (node: string, at: number) => ({ at, node, pose: { parent: 'ground', slot: null, pos: [0, 0, 0] as [number, number, number], rot } });
+  r.receive({ t: 'part', p: { number: 1, from: 1e6, to: 1_500_000, nodes: [unit('a', 'ground'), unit('b', 'ground'), unit('c', 'ground')], removed: ['frame'], samples: [], hash: true,
+    removedSamples: [at1('frame', 'ground', 1_500_000, 0)], carryChanges: [leaves('a', 1_200_000), leaves('b', 1_400_000)] } });
+  const y = (id: string, at: number) => { const p = r.pose(id, at); return p && +p.p[1].toFixed(6); };
+  assert.deepEqual([1_100_000, 1_199_999, 1_200_000].map((t) => y('a', t)), [0.8, +(1 - 0.199999 * 2).toFixed(6), 0], 'a: until 1.2 s');
+  assert.deepEqual([1_100_000, 1_300_000, 1_400_000].map((t) => y('b', t)), [1.8, 1.4, 0], 'b: until 1.4 s');
+  assert.deepEqual([1_100_000, 1_400_000, 1_500_000].map((t) => y('c', t)), [0.8, 0.2, 0], 'c: until the part\'s end');
+});
+
+test('a load of the captured world, which the layer draws itself, comes down with its crew and rests when it is drawn to', () => {
+  const ws = new WorldState(), parts = new CarriedParts({ apply: () => {} }), entities = new Map<string, { id: string; p: number[] }>([['e_couch1', { id: 'e_couch1', in: { parent: 'world' }, p: [10, 0.9, 0], r: 0 } as never]]);
+  const layer = { seq: 1, model: { entities } }, removed: string[] = [];
+  const rec = (id: string, parent: string | null, pos: number[], extra: object = {}) => ({ id, kind: 'test:thing', parent, slot: null, pos, rot: UPRIGHT, at: null, ...extra });
+  const both = (msg: object) => { ws.receive(msg as never); parts.receive(msg as never); };
+  const step = (ms: number) => {
+    ws.frames(parts.frames(ms * 1000) as never);
+    const d = ws.next(layer as never, 0);
+    if (d) { layer.seq = d.seq; removed.push(...d.diff.removes); for (const e of d.diff.upserts as { id: string; p: number[] }[]) entities.set(e.id, e); }
+    return +entities.get('e_couch1')!.p[1].toFixed(6);
+  };
+  const couch = rec('load', 'crew', [0, 0, 0], { origin: 'e_couch1' });
+  both({ t: 'snapshot', s: { nodes: [rec('ground', null, [0, 0, 0]), rec('crew', 'ground', [10_000_000, 900_000, 0]), couch], removed: [] } });
+  both({ t: 'part', p: { number: 0, from: 0, to: 500_000, nodes: [], removed: [], samples: [at1('crew', 'ground', 0, 900_000)].map((s) => { s[4] = 10_000_000; return s; }), hash: true } });
+  assert.equal(step(400), 0.9);
+  const down = (t: number, yy: number): SampleRec => { const s = at1('crew', 'ground', t, yy); s[4] = 10_000_000; return s; };
+  both({ t: 'part', p: { number: 1, from: 500_000, to: 1e6, nodes: [{ ...couch, parent: 'ground', pos: [10_000_000, 0, 0] }], removed: ['crew'], samples: [], hash: true,
+    removedSamples: [down(500_000, 900_000), down(800_000, 0)], carryChanges: [{ at: 800_000, node: 'load', pose: { parent: 'ground', slot: null, pos: [10_000_000, 0, 0], rot: UPRIGHT } }] } });
+  assert.deepEqual([500, 600, 700, 800, 1200].map(step), [0.9, 0.6, 0.3, 0, 0]);
+  assert.deepEqual(removed, []);
 });
