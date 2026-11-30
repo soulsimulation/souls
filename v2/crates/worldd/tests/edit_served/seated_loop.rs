@@ -6,6 +6,7 @@
 //! [`try_rest`]. A walk's answer alone never says out.
 use super::*;
 use sim::activity::carry::grips::{GRIPS, Holds};
+use std::collections::BTreeSet;
 
 /// How far the engine looks ahead from rest: `CREW_PACE` for `SEATED_AHEAD`, µm.
 const AHEAD: i64 = worldd::engine::CREW_PACE * worldd::engine::SEATED_AHEAD / 1_000_000;
@@ -736,6 +737,8 @@ const TOUCH: i64 = 300_000;
 enum Failed {
     NotReached(String),
     Stop(String),
+    /// The world moved someone, and nobody who may have held a part: it ends that world only.
+    World(String),
 }
 
 /// Whether a Soul is out, by the plan's rule: its own walk worked ([`walked`]), and the log has no named move by the
@@ -1151,6 +1154,10 @@ struct Loop {
     named: bool,
     /// Everyone whose middle the load landed within 280 mm of, nearest first, and how far (µm).
     under: Vec<(usize, i64)>,
+    /// Everyone who may have held a part since the last check that found no move by the world ([`Loop::unmoved`]).
+    held: BTreeSet<Id>,
+    /// Where the seated parts were when the carried beam was taken ([`Loop::structure`]).
+    base: Vec<(Id, (Option<Id>, Option<u64>, Vec3))>,
 }
 
 /// What came of a Soul's own ways ([`Loop::alone`]), with every try and what needs others.
@@ -1209,6 +1216,8 @@ impl Loop {
             overlaps: Vec::new(),
             named: false,
             under: Vec::new(),
+            held: BTreeSet::new(),
+            base: Vec::new(),
         };
         l.record("SETUP: before the first beam's take")?;
         l.take("the first beam")?;
@@ -1424,6 +1433,7 @@ impl Loop {
             );
         }
         let all = holds(&self.w, &self.bodies);
+        self.held.extend(all.iter().flat_map(Hold::by));
         say!(
             "{}: RECORD: {when}: who holds what, by the tree's links and grips {all:?}; the seated frames and beam {:?}",
             self.what,
@@ -1651,7 +1661,22 @@ impl Loop {
             )),
             e => e,
         })?;
+        let taken = l.mark;
+        l.base = l.structure();
         let reached = l.reach(what);
+        say!("{what}: THE START GAVE: {reached:?}");
+        // Reached or not: a holder of a seated frame moved at any time, or a carrier since the take, is a stop.
+        let moves = moves_in(effects_of(&all_parts(&l.w.dir), 0))
+            .map_err(|e| Failed::Stop(format!("the world's moves can't be read: {e}")))?;
+        let holder = moves.iter().find(|(part, body, _)| {
+            l.bodies[2..].contains(body) || (*part >= taken && l.bodies[..2].contains(body))
+        });
+        if let Some(moved) = holder {
+            return Err(Failed::Stop(format!(
+                "REPORT FIRST: A HOLDER MAY HAVE BEEN MOVED BY THE WORLD in the start: {moved:?}; reached {reached:?}"
+            )));
+        }
+        l.kept_up(&l.base, "after the start")?;
         say!(
             "{what}: the follower's overlaps at rest by the start's end, with someone who holds a load: {:?}",
             l.overlaps
@@ -1753,17 +1778,31 @@ impl Loop {
         }
     }
 
-    /// The world's moves of anyone since the second refusal: none, or a stop.
-    fn unmoved(&self, when: &str) -> Result<(), Failed> {
-        match moves_in(effects_of(&all_parts(&self.w.dir), self.mark)) {
-            Ok(moves) if moves.is_empty() => Ok(()),
-            Ok(moves) => Err(Failed::Stop(format!(
-                "{when}: moved by the world: {moves:?}"
-            ))),
-            Err(e) => Err(Failed::Stop(format!(
-                "{when}: the world's moves can't be read: {e}"
-            ))),
+    /// The world's moves of anyone since the second refusal: none, or it fails. It's a stop if one is of anyone who may
+    /// have held a part ([`Loop::held`]), or if a part has lost its support ([`Loop::kept_up`]); otherwise it ends this
+    /// world only.
+    fn unmoved(&mut self, when: &str) -> Result<(), Failed> {
+        let now: BTreeSet<Id> = (holds(&self.w, &self.bodies).iter())
+            .flat_map(Hold::by)
+            .collect();
+        self.held.extend(&now);
+        let moves = moves_in(effects_of(&all_parts(&self.w.dir), self.mark))
+            .map_err(|e| Failed::Stop(format!("{when}: the world's moves can't be read: {e}")))?;
+        if moves.is_empty() {
+            self.held = now;
+            return Ok(());
         }
+        if moves.iter().any(|m| self.held.contains(&m.1)) {
+            return Err(Failed::Stop(format!(
+                "REPORT FIRST: {when}: A HOLDER WAS MOVED BY THE WORLD: {moves:?}; who may have held a part {:?}",
+                self.held
+            )));
+        }
+        self.kept_up(&self.base, when)?;
+        Err(Failed::World(format!(
+            "{when}: the world moved someone, and nobody who may have held a part ({:?}): {moves:?}",
+            self.held
+        )))
     }
 
     /// Soul `k`'s own walk to `to`, with no crew named: its whole answer is said, and whether it is out.
@@ -1786,9 +1825,8 @@ impl Loop {
             ends_in(effects_of(&parts, sent))
         );
         match out {
-            LiveOut::AfterMove | LiveOut::Undecided => {
-                Err(Failed::Stop(format!("{what}: {out:?}")))
-            }
+            LiveOut::Undecided => Err(Failed::Stop(format!("{what}: {out:?}"))),
+            // After a move by the world, this fails.
             _ => {
                 self.unmoved(&what)?;
                 Ok((out, got))
@@ -1870,7 +1908,8 @@ impl Loop {
 
     /// Says each upright's holders as the structure rule counts them (its crew's member links and its kept shares), who
     /// holds it by its links and grips, and its joints. It's a stop if a seated frame or beam is anywhere else than in
-    /// `before`, or an upright has no holder at all.
+    /// `before`, or an upright has no holder at all, or fewer than 2 with fewer than 2 joints. It also says how far each
+    /// holder is on the plan from the middle of its hands, by this world's grips and frame, which decides nothing.
     fn kept_up(
         &self,
         before: &[(Id, (Option<Id>, Option<u64>, Vec3))],
@@ -1878,6 +1917,7 @@ impl Loop {
     ) -> Result<(), Failed> {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
+        let at = self.rest()?;
         let crews = crews_in(t, &self.bodies);
         let mut none = Vec::new();
         for frame in self.frames {
@@ -1895,14 +1935,34 @@ impl Loop {
                 show(frame),
                 on.iter().map(|c| (c.links, c.kept)).collect::<Vec<_>>()
             );
-            if count == 0 {
+            let ends = t.handle(frame).zip(t.handle(self.w.ground));
+            let x = ends.and_then(|(f, g)| xform_to(t, f, g).ok());
+            let said = on
+                .iter()
+                .filter_map(|c| worldd::engine::holds_on(t, c.crew));
+            let hands: Vec<_> = said
+                .flat_map(|s| s.holds)
+                .map(|hold| {
+                    let k = self.bodies.iter().position(|b| *b == hold.body);
+                    let hands = x.as_ref().and_then(|x| x.point(hold.middle()).ok());
+                    (k, hands, k.zip(hands).map(|(k, h)| plan(at[k], h)))
+                })
+                .collect();
+            say!(
+                "{}: HANDS: {when}: {} is at {:?}, turned {:?}; each holder by its grips (Soul, the middle of its hands, µm from it on the plan) {hands:?}",
+                self.what,
+                show(frame),
+                x.as_ref().map(|x| x.pos),
+                x.as_ref().map(|x| x.rot)
+            );
+            if count == 0 || (count < 2 && joints < 2) {
                 none.push(show(frame));
             }
         }
         let after = self.structure();
         if after != before || !none.is_empty() {
             return Err(Failed::Stop(format!(
-                "REPORT FIRST: {when}: a seated part lost its holders or moved: none counted for {none:?}; {before:?} to {after:?}"
+                "REPORT FIRST: {when}: a seated part lost its support or moved: too few holders and joints for {none:?}; {before:?} to {after:?}"
             )));
         }
         Ok(())
@@ -2112,6 +2172,7 @@ fn run_case(l: &mut Loop, case: Case, n: usize) -> Result<String, Failed> {
             )));
         }
     }
+    l.kept_up(&l.base, "after the carriers' own steps")?;
     let mut said = match l.overlaps.is_empty() {
         true => "both carriers out; overlap not reached".to_owned(),
         false => format!("both carriers out; OVERLAP REACHED {:?}", l.overlaps),
@@ -2128,12 +2189,86 @@ fn run_case(l: &mut Loop, case: Case, n: usize) -> Result<String, Failed> {
             format!("after the case's own steps and Souls {tested:?}'s (not independent of them)");
         tested.push(j);
         match l.alone(j, &after)? {
-            Alone::NotOut(tries) => {
+            Alone::Out(tries) => said = format!("{said}; Soul {j}: out: {tries}"),
+            other => {
                 return Err(Failed::Stop(format!(
-                    "Soul {j} is NOT OUT IN THE WAYS TRIED: {tries}; before it {said}"
+                    "Soul {j} is NOT OUT IN THE WAYS TRIED: {other:?}; before it {said}"
                 )));
             }
-            other => said = format!("{said}; Soul {j}: {other:?}"),
+        }
+    }
+    Ok(said)
+}
+
+/// Soul 3's one point, posted before its world: chosen from World A's kept places at the set-down.
+const POINT_3: (i64, i64) = (57_490_000, -27_397_000);
+
+/// Soul 3's world: after only the set-down, whatever its landing, Soul 3 walks to [`POINT_3`] and in no other direction.
+/// If it's refused, each walk its refusal names is sent once; then, if it names its leave, that is, once, and if it's
+/// accepted, the same walk again. Not out is a stop. Only if it's out, Souls 0, 2 and 4 try their own ways
+/// ([`Loop::alone`]), after others' acts, and one who isn't out is a stop.
+fn world_3(l: &mut Loop) -> Result<String, Failed> {
+    l.land()?;
+    l.kept_up(&l.base, "after only the set-down")?;
+    let to = v3(POINT_3.0, 0, POINT_3.1);
+    let from = l.rest()?[3];
+    let far = plan(from, to).max(1);
+    let way = ((to.x - from.x) * M / far, (to.z - from.z) * M / far);
+    let crew = (l.holders.iter().find(|h| h.0 == 3)).expect("Soul 3").1;
+    let (mut out, first) = l.walk(3, to, "first, after only the set-down")?;
+    l.kept_up(&l.base, "after Soul 3's walk")?;
+    let mut said = format!(
+        "its walk: {} {:?}, {out:?}; landed on {:?}",
+        first.kind, first.reason, l.under
+    );
+    if out != LiveOut::Yes && first.kind != 1 {
+        for (next, p) in nexts_of(&first, to, way) {
+            let got;
+            (out, got) = l.walk(3, p, &format!("its next: {next}"))?;
+            l.kept_up(&l.base, "after Soul 3's next")?;
+            said = format!(
+                "{said}; its next ({next}): {} {:?}, {out:?}",
+                got.kind, got.reason
+            );
+            if out == LiveOut::Yes {
+                break;
+            }
+        }
+        if out != LiveOut::Yes && first.detail.contains("activity:leave") {
+            let left = l.hands[3].act("activity:leave", crew, BTreeMap::new());
+            say!("{}: Soul 3's own leave: {left:?}", l.what);
+            l.landed("after Soul 3's own leave")?;
+            l.kept_up(&l.base, "after Soul 3's own leave")?;
+            said = format!("{said}; its leave: {} {:?}", left.kind, left.reason);
+            if left.kind == 1 {
+                let got;
+                (out, got) = l.walk(3, to, "again, after its own leave")?;
+                l.kept_up(&l.base, "after Soul 3's walk after its leave")?;
+                said = format!(
+                    "{said}; its walk again: {} {:?}, {out:?}",
+                    got.kind, got.reason
+                );
+            }
+        }
+    }
+    if out != LiveOut::Yes {
+        return Err(Failed::Stop(format!(
+            "Soul 3 is NOT OUT IN THE WAYS TRIED: {said}"
+        )));
+    }
+    said = format!("SOUL 3 OUT ALONE, ONE WORLD: {said}");
+    say!("{}: {said}", l.what);
+    let mut tested = vec![3];
+    for j in [0, 2, 4] {
+        let after = format!("after others' acts: Souls {tested:?}'s (not independent of them)");
+        tested.push(j);
+        match l.alone(j, &after)? {
+            Alone::Out(tries) => said = format!("{said}; Soul {j}: out: {tries}"),
+            other => {
+                return Err(Failed::Stop(format!(
+                    "Soul {j} is NOT OUT IN THE WAYS TRIED: {other:?}; before it {said}"
+                )));
+            }
         }
     }
     Ok(said)
@@ -2209,9 +2344,10 @@ fn world_b(l: &mut Loop) -> Result<String, Failed> {
     Ok(said)
 }
 
-/// The four last worlds, all at K2: A and B ([`world_a`], [`world_b`]), then the posted cases (b) and (c), as
-/// `LOOP_WORLDS` names them in order (`A`, `B`, `b` and `c`), each made once. A start that isn't reached, or a refused
-/// setup step, ends only that world; any other stop ends the job.
+/// The last worlds, all at K2: A, B and Soul 3's ([`world_a`], [`world_b`], [`world_3`]), then the posted cases (b) and
+/// (c), as `LOOP_WORLDS` names them in order (`A`, `B`, `3`, `b` and `c`), each made once. A start that isn't reached, or
+/// a move by the world of someone who held no part, ends only that world; a stop ends the job, and a refused setup step
+/// is one.
 #[test]
 #[ignore = "the worlds after a landing: LOOP_WORLDS names them, and its known answers must have passed"]
 fn loop_2_landing() {
@@ -2219,7 +2355,7 @@ fn loop_2_landing() {
     let mut results: Vec<String> = Vec::new();
     for (n, world) in worlds.split(',').enumerate() {
         assert!(
-            ["A", "B", "b", "c"].contains(&world),
+            ["A", "B", "3", "b", "c"].contains(&world),
             "NO RESULT: world {world:?}"
         );
         let what = format!("WORLD {world}, K2");
@@ -2229,18 +2365,17 @@ fn loop_2_landing() {
                 let done = match world {
                     "A" => world_a(&mut l),
                     "B" => world_b(&mut l),
+                    "3" => world_3(&mut l),
                     "b" => run_case(&mut l, Case::B, 1),
                     _ => run_case(&mut l, Case::C, 1),
                 };
                 match done {
                     Ok(said) => format!("{}: {said}", l.what),
+                    Err(Failed::World(why)) => format!("{}: ENDED THIS WORLD ONLY: {why}", l.what),
                     Err(why) => panic!("STOP: {}: {why:?}; before it {results:?}", l.what),
                 }
             }
             Err(Failed::NotReached(why)) => format!("{what}: NOT REACHED: {why}"),
-            Err(Failed::Stop(why)) if why.starts_with("A SETUP STEP WAS REFUSED") => {
-                format!("{what}: NOT REACHED: {why}")
-            }
             Err(why) => panic!("STOP: {what}: in the start: {why:?}; before it {results:?}"),
         };
         say!("RESULT: {result}");
@@ -2273,8 +2408,8 @@ fn loop_1_cases() {
                     }
                 }
                 Err(Failed::NotReached(why)) => format!("{what}: NOT REACHED: {why}"),
-                Err(Failed::Stop(why)) => {
-                    panic!("STOP: {what}: in the start: {why}; before it {results:?}")
+                Err(why) => {
+                    panic!("STOP: {what}: in the start: {why:?}; before it {results:?}")
                 }
             };
             say!("RESULT: {result}");
