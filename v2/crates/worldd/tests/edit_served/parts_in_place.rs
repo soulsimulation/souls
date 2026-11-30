@@ -397,8 +397,69 @@ fn walk_way(
         at_rest(w, socket, &[body]);
     }
     let rows = way(w, body, mark);
+    // What its rows can't show: where it was inside a gap. A row holds no velocity, so a straight line across one is
+    // the check's assumption, not a reading. The gaps are printed so each result says how long they were, in ticks.
+    let ticks: Vec<u64> = (all_parts(w)[mark..].iter())
+        .filter(|p| match p.rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => (rows.iter().filter_map(worldd::bodies::read_row))
+                .any(|(b, pose, _)| b == body && pose.frame.node == w.ground),
+            _ => false,
+        })
+        .filter_map(|p| match p.rest.get(&answers::TICK) {
+            Some(Value::Uint(t)) => Some(*t),
+            _ => None,
+        })
+        .collect();
+    let gaps: Vec<u64> = ticks
+        .windows(2)
+        .map(|t| t[1].saturating_sub(t[0]))
+        .collect();
+    println!(
+        "  its way: {} rows, {} with a tick; most ticks from one to the next: {:?}; {} gaps longer than one tick",
+        rows.len(),
+        ticks.len(),
+        gaps.iter().max(),
+        gaps.iter().filter(|g| **g > 1).count()
+    );
     assert!(rows.len() > 1, "the walk was logged: {got:?}");
+    if got.kind == 1 {
+        sees_a_crossing(&rows, from, to);
+    }
     (got, rows)
+}
+
+/// The control for a walk that ended done: the same rows, read from the same log, must show the middle of the body
+/// crossing a made-up bar (no thing of the world's) 4 m wide across its way, 0.6 m short of its goal, and not one 3 m
+/// past it. If they don't, this reader can't see a body cross a part, and the test says nothing.
+fn sees_a_crossing(rows: &[Vec3], from: Vec3, to: Vec3) {
+    let (dx, dz) = ((to.x - from.x) as f64, (to.z - from.z) as f64);
+    let far = dx.hypot(dz);
+    assert!(
+        far > 2_000_000.0,
+        "NO RESULT: too short a walk for the control"
+    );
+    let (ux, uz) = (dx / far, dz / far);
+    let bar = |along: f64| -> [Xz; 4] {
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, w): (f64, f64)| {
+            let (a, w) = (along + a * 10_000.0, w * 2_000_000.0);
+            [
+                to.x + (ux * a - uz * w) as i64,
+                to.z + (uz * a + ux * w) as i64,
+            ]
+        })
+    };
+    let crossed = |ring: [Xz; 4]| {
+        rows.windows(2).any(|p| {
+            let (a, b) = ([p[0].x, p[0].z], [p[1].x, p[1].z]);
+            (0..4).any(|k| near(a, b, ring[k], ring[(k + 1) % 4], 1))
+        })
+    };
+    let (seen, past) = (crossed(bar(-600_000.0)), crossed(bar(3_000_000.0)));
+    println!("  control: a bar across its way is seen crossed: {seen}; one past its goal: {past}");
+    assert!(
+        seen && !past,
+        "NO RESULT: the log's rows show the bar across its way crossed: {seen}, the one past its goal: {past}"
+    );
 }
 
 /// The parts of `parts` a body met along `rows`: each once, with where it first met it.
