@@ -363,6 +363,42 @@ test('recovery: it does not wait for the cuts-a-minute limit, and with nothing c
   assert.ok(b.frames.filter((f) => f.t > 16).every((f) => space.clearance(f.eye[0], f.eye[1], f.eye[2], 1) > 0.2), 'never in the ground');
 });
 
+test('recovery, the confirmed cut alone: the drawn scene shows the Soul only from higher than the stuck camera, and the last resort is not free', () => {
+  // The slope again, with a hedge over the Soul's own track: no line of sight from within a metre of it (z = 0), so a
+  // camera travelling behind the Soul on that track sees nothing and the last resort cannot act. The drawn scene
+  // confirms nothing until 20 s (`open`), then only views from more than a metre higher than the camera stands.
+  const base = hill(), space: Space = { ...base, sight: (ax, ay, az, bx, by, bz) => (Math.abs(az) < 1 ? BLOCKED : base.sight(ax, ay, az, bx, by, bz)) };
+  let open = false, floor = Infinity, shut = 20, reopen = Infinity;
+  const planner = new FollowPlanner(space, (_ax, ay) => open && ay > floor + 1);
+  // two cuts already made this minute: the ladder's own cuts are refused
+  const rig = (planner as unknown as { rig: { cuts: { record(t: number): void } } }).rig; rig.cuts.record(1); rig.cuts.record(5.9);
+  const P = planner as unknown as { resort: boolean; subject: Parameters<typeof judge>[1] };
+  const dt = 1 / 60, frames: Frame[] = [], recoveries: { t: number; eye: Vec3; resort: boolean; trailFree: boolean; side: number; sideBefore: number }[] = [];
+  let view: View = { eye: [-4, 1.5, 3], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
+  for (let i = 0; i < 44 * 60; i++) {
+    const t = i * dt, p = climb1(Math.min(t, 24)), before = view.eye;
+    open = (t >= shut && t < 23) || t >= reopen; if (t < shut) floor = view.eye[1];
+    if (Math.abs(t - 23) < dt / 2) reopen = 26; // lost again 3 s after the first recovery, for 3 s
+    const pose = planner.update(t, dt, input((u) => climb1(Math.min(u, 24)), t), view);
+    view = { ...view, eye: pose.eye, look: pose.look }; frames.push({ ...pose, t, p });
+    if (pose.reason === 'recover' && pose.cut) {
+      const s = P.subject, trail = { kind: 'trail' as const, az: Math.PI, frame: s.front, dist: 3.5, height: 1.5, fov: 45, anchor: null };
+      const side = (e: Vec3) => sideOf(s.line, Math.atan2(e[2] - s.centre[2], e[0] - s.centre[0]));
+      recoveries.push({ t, eye: pose.eye, resort: P.resort, trailFree: judge(space, s, trail, null).ok, side: side(pose.eye), sideBefore: side(before) });
+    }
+  }
+  const first = recoveries[0];
+  assert.ok(first, 'a recovery cut was made');
+  assert.ok(first.t >= shut && first.t <= shut + 1, `as soon as a shot is confirmed (the Soul had been lost since about 6.5 s): at ${first?.t.toFixed(1)} s`);
+  assert.equal(first.resort, false, 'the confirmed shot, not the last resort');
+  assert.equal(first.trailFree, false, 'the last resort was not free: it could not have acted');
+  assert.ok(first.eye[1] > floor + 1, `set down at the shot's own height, higher than it stood: ${first.eye[1].toFixed(1)} m against ${floor.toFixed(1)} m`);
+  assert.ok(first.side * first.sideBefore >= 0, `on its side of the line of action: ${first.sideBefore} then ${first.side}`);
+  assert.ok(climb(frames) < 1, `set down, not climbed to: ${climb(frames)}`);
+  // lost again 3 s later: no second recovery cut inside 8 s of the first
+  for (const r of recoveries.slice(1)) assert.ok(r.t - first.t >= 8 - 1e-6, `the next recovery cut is ${(r.t - first.t).toFixed(1)} s after the first`);
+});
+
 const still: Walk = () => [0, 0, 0];
 /** The subject as the model has it after standing (or walking) for `seconds`. */
 function subjectOf(walk: Walk, seconds: number, extra: (t: number) => Partial<SubjectIn> = () => ({})) {
