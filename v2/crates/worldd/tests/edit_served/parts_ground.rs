@@ -369,6 +369,19 @@ const FLIGHT: Case = Case {
     holder: "mars:deck_bay",
 };
 
+/// A way out for a crew held up over where its part stood.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Out {
+    /// Back the way they came, 3 m west.
+    Back,
+    /// Round where it stood: 3 m south, 8 m east, then onto the line they were held up on.
+    Round,
+    /// `carry:set-down`. Its answer and where it leaves everyone only: it isn't safe across a restart (#5612).
+    Down,
+    /// Both leave, which has the world set the part down: the same holds.
+    Leave,
+}
+
 /// How the crew ends its carry.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum End {
@@ -383,6 +396,8 @@ enum End {
     /// The client's own `carry to` 8 m east over where it stood, sent by the crew's first or second, and each refusal's
     /// named next followed by the point it names first (0) or second (1).
     Next(usize, usize),
+    /// Held up as in [`End::Next`], then one way out that the refusal may not name ([`way_out`]), from its own start.
+    Out(Out),
     /// One crew carries it 12 m east twice, along two lines 8 m apart: where nothing stood, then over where it stood.
     Same,
     /// The same 8 m east, from 8 m south of where it stood: a control, over ground nothing stood on.
@@ -712,6 +727,10 @@ fn at_each_change(case: &Case, end: End) {
             home,
             (sender, point),
         );
+        return;
+    }
+    if let End::Out(out) = end {
+        way_out((&w, &mut shadow), &mut hands, (crew, part), home, out);
         return;
     }
     if end == End::Same {
@@ -1352,6 +1371,98 @@ fn the_back_following_the_second_point_named_gets_over_where_its_frame_stood() {
 #[test]
 fn a_crew_carries_a_frame_the_same_way_where_nothing_stood() {
     at_each_change(&FRAME, End::Elsewhere);
+}
+
+/// The client's own `carry to` 8 m east over where the part stood, sent by the front; once it is held up, `out` alone.
+/// It says whether the last refusal named that way, and (but for a set-down or a leave, which prove nothing here) the
+/// crew must get where it was sent. When it isn't held up, the test says nothing.
+fn way_out(
+    (w, shadow): (&Seeded, &mut Shadow),
+    hands: &mut [Hand],
+    (crew, part): (Id, Id),
+    home: Vec3,
+    out: Out,
+) {
+    let metres = |x: i64, z: i64| {
+        let (x, z) = (home.x + x * M, home.z + z * M);
+        format!("{:.3},{:.3}", x as f64 / 1e6, z as f64 / 1e6)
+    };
+    let of = (w, crew, part);
+    let held = carry_to(of, hands, 0, &metres(8, 0));
+    carriers(w, shadow, crew, "held up", 2 * M);
+    assert_eq!(
+        held.reason, "souls:crew-held-up",
+        "NO RESULT: not held up: {held:?}"
+    );
+    println!(
+        "  the refusal's words, to compare with {out:?}: {}",
+        held.detail
+    );
+    let steps = match out {
+        Out::Back => vec![metres(-3, 0)],
+        Out::Round => vec![metres(0, 3), metres(8, 3), metres(8, 0)],
+        Out::Down | Out::Leave => Vec::new(),
+    };
+    for to in &steps {
+        let got = carry_to(of, hands, 0, to);
+        carriers(
+            w,
+            shadow,
+            crew,
+            &format!("{out:?}, after carry to {to}"),
+            2 * M,
+        );
+        assert_eq!(got.kind, 1, "{out:?}: carry to {to}: {got:?}");
+    }
+    if out == Out::Down {
+        let got = hands[0].act("carry:set-down", crew, BTreeMap::new());
+        println!("  set down: {} {} {}", got.kind, got.reason, got.detail);
+    }
+    if out == Out::Leave {
+        for (k, hand) in hands.iter_mut().enumerate() {
+            let got = hand.act("activity:leave", crew, BTreeMap::new());
+            println!(
+                "  Soul {} leaves: {} {} {}",
+                k + 1,
+                got.kind,
+                got.reason,
+                got.detail
+            );
+        }
+    }
+    if steps.is_empty() {
+        std::thread::sleep(Duration::from_secs(3));
+        let ids = [0, 1].map(|k| body_of(w, w.souls[k]));
+        let at = at_rest(w, &w.dir.parent().unwrap().join("s"), &ids);
+        println!(
+            "  {out:?}: the part is in {:?}; the two at rest at {at:?}. This says nothing of a restart.",
+            where_is(w, part)
+        );
+    }
+}
+
+/// Shows: whether a held-up crew gets out back the way it came. The refusal doesn't name it.
+#[test]
+fn a_crew_held_up_over_where_its_frame_stood_carries_it_back() {
+    at_each_change(&FRAME, End::Out(Out::Back));
+}
+
+/// The same, round where the frame stood.
+#[test]
+fn a_crew_held_up_over_where_its_frame_stood_carries_it_round() {
+    at_each_change(&FRAME, End::Out(Out::Round));
+}
+
+/// A record of a set-down's answer while held up. A pass isn't a safe way out.
+#[test]
+fn a_crew_held_up_over_where_its_frame_stood_sets_it_down_as_a_record() {
+    at_each_change(&FRAME, End::Out(Out::Down));
+}
+
+/// A record of both leaving while held up. A pass isn't a safe way out.
+#[test]
+fn a_crew_held_up_over_where_its_frame_stood_leaves_as_a_record() {
+    at_each_change(&FRAME, End::Out(Out::Leave));
 }
 
 /// Shows: what the ground does when a crew takes a frame from a stand, carries it, sets it down, and a creator removes
