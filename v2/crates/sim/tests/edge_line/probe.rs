@@ -122,19 +122,62 @@ fn made(t: &Town, map: &mut Map, at: Vec3, goal: Vec3, fixed: bool) -> Made {
     Made { points, code, past }
 }
 
-/// [`made`], which must be the engine's own line before its corners are moved out, and that line.
+const UNIT: i128 = 1_000_000;
+
+/// `walk::town`'s `outward`, copied as it is.
+fn outward(a: P, c: P, n: P) -> Option<[i128; 2]> {
+    let unit = |v: [i128; 2]| {
+        let l = (v[0] * v[0] + v[1] * v[1]).isqrt();
+        (l > 0).then(|| [v[0] * UNIT / l, v[1] * UNIT / l])
+    };
+    let i = unit([i128::from(c[0] - a[0]), i128::from(c[1] - a[1])])?;
+    let o = unit([i128::from(n[0] - c[0]), i128::from(n[1] - c[1])])?;
+    let v = [i[0] - o[0], i[1] - o[1]];
+    let (l2, tiny) = (v[0] * v[0] + v[1] * v[1], (UNIT / 1_000).pow(2));
+    if l2 < tiny || l2 > 4 * UNIT * UNIT - tiny {
+        return None;
+    }
+    unit(v)
+}
+
+/// `line` with its corners moved out, as `View::round` moves them, copied as it is.
+fn moved_out(t: &Town, line: &[P]) -> Vec<P> {
+    let mut points = line.to_vec();
+    for k in 1..line.len().saturating_sub(1) {
+        let Some(u) = outward(line[k - 1], line[k], line[k + 1]) else {
+            continue;
+        };
+        let c = line[k];
+        for r in [ROUND, AT_CORNER] {
+            let o = [
+                c[0] + (u[0] * i128::from(r) / UNIT) as i64,
+                c[1] + (u[1] * i128::from(r) / UNIT) as i64,
+            ];
+            let frame = Frame {
+                node: t.ground,
+                slot: None,
+            };
+            if t.surfaces[&t.ground]
+                .place(t.ground, frame, Vec3::new(o[0], 0, o[1]), Quat::IDENTITY)
+                .is_ok()
+            {
+                points[k] = o;
+                break;
+            }
+        }
+    }
+    points
+}
+
+/// [`made`], and the engine's line from the same place, which must be exactly it with its corners moved out
+/// ([`moved_out`]): every point the same, to the micrometre (#5650's comment after the first measurement).
 fn checked(t: &mut Town, map: &mut Map, at: Vec3, goal: Vec3, fixed: bool) -> (Made, Vec<P>) {
     let m = made(t, map, at, goal, fixed);
     let (points, _) = line(t, at, goal).expect("a line");
-    let last = points.len() - 1;
-    let same = m.points.len() == points.len()
-        && m.code.len() == last
-        && m.points[0] == points[0]
-        && m.points[last] == points[last]
-        && (1..last).all(|k| off(m.points[k], points[k]) <= ROUND + 2);
+    let rebuilt = moved_out(t, &m.points);
     assert!(
-        same,
-        "NO RESULT: from {at:?} to {goal:?}: rebuilt {:?}, the engine's {points:?}",
+        rebuilt == points && m.code.len() == points.len() - 1,
+        "NO RESULT: from {at:?} to {goal:?}: unrounded {:?}, rebuilt {rebuilt:?}, the engine's {points:?}",
         m.points
     );
     (m, points)
