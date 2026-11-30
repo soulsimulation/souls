@@ -897,6 +897,18 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         "{what}: the running ground is not cut round the part: the third Soul got to {off} µm from the post's middle"
     );
     nobody_walked_out(c, "the ground cut again, and still nobody walked out");
+    // A stop short of the post can be the ground's or a body's: the carriers stood beside it. With both gone off at
+    // least 1 m more, 1.9 m from the post, it is still stopped, and reaches the control again.
+    both_walk_off(c, goes.at);
+    let (got, off) = sent(c, control);
+    say!("{what}, the crew gone: sent to the control: {off} µm off, {got:?}");
+    assert!(got.kind == 1 && off <= 60_000, "the control, the crew gone");
+    let (got, off) = sent(c, post);
+    say!("{what}, the crew gone: sent to the post: {off} µm off, {got:?}");
+    assert!(
+        off >= 370_000,
+        "{what}: with the crew gone, the third Soul got to {off} µm from the post's middle: it was not the ground"
+    );
 }
 
 /// The ground is cut again after a put at a point, in the running world itself.
@@ -912,6 +924,109 @@ fn step_out_the_running_ground_is_cut_again_after_a_put_at_a_point() {
 fn step_out_the_running_ground_is_cut_again_after_a_put_into_a_place() {
     let (mut c, span, goes) = short_crew_and_cradle("p5612j", 3);
     cut_again_after_the_put(&mut c, span, &goes, "a put into a place");
+}
+
+/// How far out along its line (east and west of the put's middle) and off it each carrier stands, µm.
+fn say_where(c: &StandCrew, goes: &Goes, what: &str) -> Vec<Vec3> {
+    let at = rest(&c.w, &[c.fb, c.bb]);
+    for (who, p) in ["front", "back"].iter().zip(&at) {
+        say!(
+            "{what}: the {who} at {p:?}: {} µm out along the line, {} µm off it",
+            (p.x - goes.at.x).abs(),
+            p.z - goes.at.z
+        );
+    }
+    at
+}
+
+/// A carrier at exactly 951.000 mm on clean ground: the span is 1.902 m, so the front's place, and where its walk ends,
+/// is 951 mm out, a millimetre inside the cut as the put judges it. Nothing has stood at the point before, shown by the
+/// third Soul, who walks to where the post goes. The put goes in, the front stepped clear.
+#[test]
+fn step_out_from_951_mm_on_clean_ground() {
+    let (mut c, span) = short_crew("p5612x", 3, 951_000, &|_| {}, &mut |_, _| None);
+    let goes = Goes::point(c.g);
+    let post = v3(goes.at.x + 572_000, 0, goes.at.z);
+    let (got, off) = sent(&mut c, post);
+    say!("before the put, the third Soul sent to the post: {off} µm off, {got:?}");
+    assert!(got.kind == 1 && off <= 60_000, "SETUP: no cut there before");
+    let (got, off) = sent(&mut c, v3(post.x, 0, goes.at.z + 3 * M));
+    assert!(got.kind == 1 && off <= 60_000, "SETUP: away again: {got:?}");
+    let (feet, places) = carried_to(&mut c, span, &goes);
+    let at = say_where(&c, &goes, "at the put, clean ground");
+    assert_eq!(plan(at[0], goes.at), 951_000, "SETUP: the front at 951 mm");
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
+    assert_eq!(
+        got.kind, 1,
+        "put from 951 mm, the set-in and the commit: {got:?}"
+    );
+    stepped_clear(&c, &goes, &places, &held);
+    both_walk_off(&mut c, goes.at);
+}
+
+/// The frame carried home to the stand it was taken from, whose place the running ground is still cut round (a take is
+/// not written to the walkers' map, #5583): shown by the third Soul, who cannot get to where its post stood while the
+/// frame is in the crew's hands. The stored span (1.87 m) has its places inside the cut, and not to be walked to, so a
+/// carrier is stopped at the old cut's edge, 951 mm out. What the put does from there is this test's finding: it goes in
+/// with each carrier stepped clear and on the ground, or it fails here with its whole refusal, and nothing is loosened.
+#[test]
+fn step_out_home_to_its_stand_from_its_old_cuts_edge() {
+    let (mut c, span) = short_crew("p5612y", 3, 935_000, &|_| {}, &mut |_, _| None);
+    let goes = {
+        let (copy, _) = served_copy(&c.w);
+        let t = copy.tree();
+        let (stand, g) = (t.handle(c.stand).unwrap(), t.handle(c.g).unwrap());
+        let held: Vec<u64> = t
+            .children(stand)
+            .unwrap()
+            .iter()
+            .filter_map(|h| t.node(*h).unwrap().slot())
+            .collect();
+        let points = slot_points(t, stand, g).unwrap();
+        say!("the stand's places: {points:?}; filled just before the put: {held:?}");
+        let (slot, at) = *points.iter().find(|(k, _)| !held.contains(k)).unwrap();
+        Goes {
+            node: c.stand,
+            slot: Some(slot),
+            at: v3(at.x, 0, at.z),
+        }
+    };
+    let post = v3(goes.at.x + 572_000, 0, goes.at.z);
+    let (got, off) = sent(&mut c, post);
+    say!("the frame in hand, the third Soul sent to where its post stood: {off} µm off, {got:?}");
+    assert!(
+        off >= 300_000,
+        "SETUP: its old cut is still in the running ground"
+    );
+    let (got, off) = sent(&mut c, v3(goes.at.x, 0, goes.at.z - 3_500_000));
+    assert!(got.kind == 1 && off <= 60_000, "SETUP: away again: {got:?}");
+    // In from the frame's outer side, as a crew brings one home.
+    for to in [
+        v3(goes.at.x + span / 2, 0, goes.at.z - FRAME_OUT),
+        v3(goes.at.x + span / 2, 0, goes.at.z),
+    ] {
+        let (end, _) = c.led(to, span);
+        say!("the crew's walk home to {to:?}: {end:?}");
+    }
+    let feet = say_where(&c, &goes, "at the put, home");
+    let places = places_at(&c, span, &goes);
+    for (who, (f, p)) in ["front", "back"].iter().zip(feet.iter().zip(&places)) {
+        say!(
+            "the {who}: feet in the cut: {}; its place {p:?}, {} µm out, in the cut: {}",
+            goes.cuts(&c.w, c.fa, *f),
+            plan(*p, goes.at),
+            goes.cuts(&c.w, c.fa, *p)
+        );
+    }
+    assert!(
+        feet.iter().any(|f| (f.x - goes.at.x).abs() == 951_000),
+        "SETUP: a carrier is stopped 951 mm out along the line"
+    );
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &[feet[0], feet[1]], &places);
+    assert_eq!(got.kind, 1, "put home, the set-in and the commit: {got:?}");
+    stepped_clear(&c, &goes, &places, &held);
 }
 
 /// Every `souls:asleep` the world has said of `body` (its wind-down's own record, B16).
@@ -959,11 +1074,12 @@ fn lies(w: &Seeded, body: Id) -> bool {
 fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
     let envs = [("WORLDD_WIND_DOWN", "25,2,3600,3600,3")];
     let (mut c, span) = short_crew_env(tag, 3, 935_000, &|_| {}, &mut |_, _| None, &envs);
-    let third = body_of(&c.w, c.w.souls[2]);
     let g = c.g;
     c.hands[2].walk_to(g, v3(GOAL.0 + 955_000, 0, GOAL.1 + 2_600_000));
     let got = socket_end(&mut c.hands[2].s);
     assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
+    // It has a body only once it has acted.
+    let third = body_of(&c.w, c.w.souls[2]);
     let t0 = Instant::now();
     while !(asleep(&c.w, third) && lies(&c.w, third)) {
         let waited = t0.elapsed();
@@ -1022,13 +1138,13 @@ fn step_out_past_a_sleeper_just_clear() {
 #[test]
 fn step_out_past_a_soul_standing_where_the_sleeper_lies() {
     let (mut c, span) = short_crew("p5612u", 3, 935_000, &|_| {}, &mut |_, _| None);
-    let third = body_of(&c.w, c.w.souls[2]);
     let g = c.g;
     for z in [3_500_000, 1_500_000] {
         c.hands[2].walk_to(g, v3(GOAL.0 + 955_000, 0, GOAL.1 + z));
         let got = socket_end(&mut c.hands[2].s);
         assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
     }
+    let third = body_of(&c.w, c.w.souls[2]);
     let at = rest(&c.w, &[third])[0];
     assert!(!lies(&c.w, third), "SETUP: it stands");
     let goes = Goes::point(c.g);
