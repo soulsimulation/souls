@@ -4165,7 +4165,6 @@ fn kept_replay_with_and_without_old_boxes() {
 
     let now = kept_world(&from, &scratch("hkn"), at);
     let then = kept_world(&from, &scratch("hko"), stood);
-    let whole = kept_world(&from, &scratch("hkw"), to);
     let g = now.ground;
     let ((now_copy, now_rules), (then_copy, _)) = (served_copy(&now), served_copy(&then));
     let (now_tree, then_tree) = (now_copy.tree(), then_copy.tree());
@@ -4300,7 +4299,7 @@ fn kept_replay_with_and_without_old_boxes() {
     say!("VERDICT: every check passed");
 
     // The walk's parts, from the first with an entry after `at` to the one that holds entry `to`, and no further.
-    let mut parts = all_parts(&whole);
+    let mut parts = parts_in(&from.join("w/log"));
     let holds_entry = |p: &replica::effects::Part, yes: &dyn Fn(u64) -> bool| {
         p.effects.iter().any(|e| yes(e.envelope.sequence))
     };
@@ -4312,7 +4311,28 @@ fn kept_replay_with_and_without_old_boxes() {
         .expect("the part with the walk's last entry");
     parts.truncate(last + 1);
     parts.drain(..first);
-    say!("the walk's parts: {first} to {last}");
+    // The kept parts are unbroken: each tick and each entry follows the one before, from just after `at`.
+    let numbers = |p: &replica::effects::Part| -> Vec<u64> {
+        p.effects.iter().map(|e| e.envelope.sequence).collect()
+    };
+    let ticks: Vec<i64> = (parts.iter())
+        .map(|p| num(p.rest.get(&answers::TICK).expect("a tick")))
+        .collect();
+    let entries: Vec<u64> = parts.iter().flat_map(numbers).collect();
+    say!(
+        "THE CARRY'S PARTS: {first} (tick {}, entries {:?}) to {last} (tick {}, entries {:?})",
+        ticks[0],
+        numbers(&parts[0]),
+        ticks[ticks.len() - 1],
+        numbers(&parts[parts.len() - 1])
+    );
+    assert!(
+        ticks.windows(2).all(|t| t[1] == t[0] + 1)
+            && entries.windows(2).all(|e| e[1] == e[0] + 1)
+            && entries[0] == at + 1
+            && numbers(&parts[parts.len() - 1]).contains(&to),
+        "NO RESULT: the kept parts are broken, or don't start and end where they should"
+    );
     for (name, surface) in grounds {
         replay_rows(&parts, g, follower, name, surface, edge);
     }
@@ -4413,4 +4433,105 @@ fn replay_rows(
         b.pose.position,
         rows.last().unwrap().1
     );
+}
+
+/// What the world said of any body in each kept log, by [`world_said`], its known answers first: each move with the
+/// body it moved (always the entry's own node, or it is an error), where from, where to and when, and whether that was
+/// before, during or after that log's carry. `KEPT_LOGS`: `name=file=first:last`, `+` between them, the carry's first
+/// and last entries. `KEPT_CARRIERS`: its two carriers. How often the raw bytes hold each event's name must be how many
+/// the reader has, the entries' numbers must follow on, and the log must not be torn, or there is no result.
+#[test]
+#[ignore = "reads kept logs named by KEPT_LOGS"]
+fn kept_logs_world_moves() {
+    known_the_body_the_world_moved_is_the_one_its_entry_is_on();
+    let carriers = std::env::var("KEPT_CARRIERS").expect("KEPT_CARRIERS");
+    let carriers: Vec<&str> = carriers.split(',').collect();
+    for one in std::env::var("KEPT_LOGS").expect("KEPT_LOGS").split('+') {
+        let [name, file, carry] = one.split('=').collect::<Vec<_>>()[..] else {
+            panic!("KEPT_LOGS: {one}");
+        };
+        let (first, last) = carry.split_once(':').expect("first:last");
+        let (first, last): (u64, u64) = (first.parse().unwrap(), last.parse().unwrap());
+        let bytes = std::fs::read(file).unwrap();
+        let found = sim::log::recover(&bytes).unwrap();
+        assert!(found.torn.is_none(), "NO RESULT: {name}: a torn end");
+        let parts = parts_in(Path::new(file));
+        let mut bodies: Vec<Id> = Vec::new();
+        for p in &parts {
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (b, ..) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if !bodies.contains(&b) {
+                        bodies.push(b);
+                    }
+                }
+            }
+        }
+        let all = || parts.iter().flat_map(|p| p.effects.iter());
+        let entries: Vec<u64> = all().map(|e| e.envelope.sequence).collect();
+        assert!(
+            entries.windows(2).all(|e| e[1] == e[0] + 1),
+            "NO RESULT: {name}: the entries don't follow on"
+        );
+        for event in [
+            "souls:step-aside",
+            "souls:walk-out",
+            "souls:walked-out",
+            "souls:restarted",
+            "souls:make-way",
+            "souls:shoulder-turn",
+        ] {
+            let raw = (bytes.windows(event.len()))
+                .filter(|b| *b == event.as_bytes())
+                .count();
+            let read = (all().flat_map(|e| e.events.iter().flatten()))
+                .filter(|e| e.name.as_str() == event)
+                .count();
+            say!("{name}: {event}: {raw} in the raw bytes, {read} read");
+            assert_eq!(raw, read, "NO RESULT: {name}: {event}");
+        }
+        let (mut moves, mut said_only, mut carriers_before) = (0, 0, 0);
+        for (k, p) in parts.iter().enumerate() {
+            let tick = p.rest.get(&answers::TICK).map(said);
+            for e in &p.effects {
+                let told = world_said([e].into_iter(), &bodies);
+                for s in told.unwrap_or_else(|e| panic!("NO RESULT: {name}: {e}")) {
+                    let n = e.envelope.sequence;
+                    let when = if n < first {
+                        "before"
+                    } else if n <= last {
+                        "during"
+                    } else {
+                        "after"
+                    };
+                    let carrier = carriers.contains(&show(s.body).as_str());
+                    let fields: Vec<String> = (e.events.iter().flatten())
+                        .flat_map(|ev| ev.fields.iter())
+                        .map(|(k, v)| format!("{k}: {}", said(v)))
+                        .collect();
+                    say!(
+                        "{name}: part {k}, tick {tick:?}, entry {n} ({when} the carry {first}:{last}), at {} µs: {} {}, a carrier: {carrier}; on {}; {{{}}}: {}",
+                        e.envelope.at,
+                        if s.moves { "MOVED" } else { "said of" },
+                        show(s.body),
+                        show(e.envelope.node),
+                        fields.join(", "),
+                        s.text
+                    );
+                    if s.moves {
+                        moves += 1;
+                    } else {
+                        said_only += 1;
+                    }
+                    if s.moves && carrier && when == "before" {
+                        carriers_before += 1;
+                    }
+                }
+            }
+        }
+        say!(
+            "VERDICT {name}: {} entries, {} bodies; moves by the world: {moves}, of a carrier before its carry: {carriers_before}; other things it said: {said_only}",
+            entries.len(),
+            bodies.len()
+        );
+    }
 }
