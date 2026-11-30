@@ -189,7 +189,7 @@
    "id": "good-angle",
    "name": "Good-angle time",
    "unit": "share of frames",
-   "formula": "A valid frame is good when all five hold. (1) visible. (2) head_in. (3) Eye-level band: -10 <= down <= 25; for a rider -30 <= down <= 45; waived while high = 1. (4) Size: 0.12 to 0.80 in landscape and 0.08 to 0.60 in portrait; for a group 0.08 to 0.80 of the group's size, with head_in for at least 80% of its members; for a rider 0.02 to 0.60; each lower bound is halved while high = 1. (5) Not from behind for long: a frame is behind when face > 120; the frames of a behind run after its first 6 s fail. For a group that is not moving, the frame is behind when more than half its members are. Not applied to a rider.",
+   "formula": "A valid frame is good when all five hold. (1) visible. (2) head_in. (3) Eye-level band: -10 <= down <= 25; for a rider -30 <= down <= 45; waived while high = 1. (4) Size: 0.12 to 0.80 in landscape and 0.08 to 0.60 in portrait; for a group 0.08 to 0.80 of the group's size, with head_in for at least 80% of its members; for a rider 0.02 to 0.60; each lower bound is halved while high = 1. A close shot taken on purpose (shot `close`, `room-close` or `room-near`) has no upper bound; the share without this allowance is printed beside it. (5) Not from behind for long: a frame is behind when face > 120; the frames of a behind run after its first 6 s fail. For a group that is not moving, the frame is behind when more than half its members are. Not applied to a rider.",
    "applies": "Every subject and mode, with the per-type bounds above.",
    "target": "90% or more"
   },
