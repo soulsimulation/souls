@@ -1821,9 +1821,10 @@ export class WorldEntityLayer {
   private material(key: string, make: () => THREE.Material) { let m = this.materials.get(key); if (!m) { m = make(); this.materials.set(key, m); } return m; }
 }
 
-/** E309: a held picture's solid, named points and whether it rests on the palm (D3), from its drawn mesh. */
+/** E309: whether a held picture rests on the palm (D3) and, only then, its solid and named points, from its drawn mesh. */
 function heldSolid(object: THREE.Object3D, resolved: NonNullable<ReturnType<typeof heldKindOf>>, box: THREE.Box3) {
-  return { solid: solidOf(object), points: Object.fromEntries(Object.entries(resolved.points).map(([k, p]) => [k, p.at])), restsOnPalm: restsOnPalm(resolved.grip, box.min.y) };
+  if (!restsOnPalm(resolved.grip, box.min.y)) return { restsOnPalm: false };
+  return { solid: solidOf(object), points: Object.fromEntries(Object.entries(resolved.points).map(([k, p]) => [k, p.at])), restsOnPalm: true };
 }
 
 const BUILD_SLICE_MS = 50;

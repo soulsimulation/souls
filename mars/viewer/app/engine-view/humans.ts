@@ -653,7 +653,7 @@ export class HumanViews {
   private readonly heldPictures = new Map<string, Map<string, {key:string; picture:HeldPicture; hand:'left'|'right'; rest?:THREE.Matrix4}>>();
   /** E309: whether a sipped thing rests on the palm, by its recorded entry and contact (its kind's facts, not a view's). */
   private readonly palmThings = new Map<string, boolean>();
-  setHeldPictureFactory(factory: HeldPictureFactory | undefined) { this.clearHeldPictures(); this.heldPictureFactory = factory; }
+  setHeldPictureFactory(factory: HeldPictureFactory | undefined) { this.clearHeldPictures(); this.palmThings.clear(); this.heldPictureFactory = factory; }
   private clearHeldPictures(id?: string) { for (const [actor, pictures] of this.heldPictures) if (id === undefined || id === actor) { for (const p of pictures.values()) p.picture.dispose(); this.heldPictures.delete(actor); } }
 
   private readonly humanPresets: boolean;
