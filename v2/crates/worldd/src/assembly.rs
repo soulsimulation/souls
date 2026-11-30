@@ -4123,21 +4123,34 @@ mod tests {
         assert!(!w.asm.busy(w.crew), "{why}: nobody set moving");
     }
 
-    /// #5612: a step goes exactly as far as its cap, and no further: past it the put is refused as before.
+    /// #5612: a step goes exactly as far as its cap, and no further: just inside it and exactly at it the put goes in;
+    /// a micrometre past it, and from the shortest place measured (851.770 mm out, its furthest point 0.231 mm short of
+    /// the cut's edge), it is refused as before, its next and all, and nobody moves.
     #[test]
     fn a_put_steps_a_carrier_to_its_cap_and_no_further() {
-        let mut w = PutWorld::new();
-        let feet = [852_001, 852_001];
-        let walks = w.put(1_704_002, feet).expect("at the cap");
-        assert_eq!(w.ends(feet, &walks), [952_001, 952_001], "{walks:?}");
-        assert!(walks.iter().all(|k| on_plan(k.from, k.to) == 100_000));
-        let mut w = PutWorld::new();
-        let before = w.tree.to_state();
-        let r = w
-            .put(1_704_000, [852_000, 852_000])
-            .expect_err("a micrometre past it");
-        assert_eq!(r.name, "site.occupied");
-        assert_eq!(w.tree.to_state(), before, "nothing written");
+        for (place, want) in [(853_000, 953_000), (852_002, 952_002), (852_001, 952_001)] {
+            let mut w = PutWorld::new();
+            let feet = [place, place];
+            let walks = w.put(2 * place, feet).expect("within the cap");
+            assert_eq!(w.ends(feet, &walks), [want, want], "{place}: {walks:?}");
+            assert!(walks.iter().all(|k| on_plan(k.from, k.to) == 100_000));
+        }
+        for (place, at) in [(852_000, "5.852"), (851_770, "5.851")] {
+            let mut w = PutWorld::new();
+            let before = w.tree.to_state();
+            let r = w.put(2 * place, [place, place]).expect_err("past the cap");
+            let (body, part, crew) = (show(w.bodies[0]), show(w.asm.held[&w.crew]), show(w.crew));
+            let said = format!(
+                "{body} holds {part} and would stand where it goes (at {at},0.000 m; its place {at},0.000 m); next: \
+                 carry to {crew} 5.000,0.000, then part put {crew} 5.000,0.000"
+            );
+            assert_eq!(
+                (r.name, r.detail.as_str()),
+                ("site.occupied", said.as_str())
+            );
+            assert_eq!(w.tree.to_state(), before, "{place}: nothing written");
+            assert!(!w.asm.busy(w.crew), "{place}: nobody set moving");
+        }
     }
 
     /// #5612: a step is judged against the other bodies: one standing is kept two radii from, one lying its whole
