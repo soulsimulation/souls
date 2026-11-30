@@ -4865,10 +4865,10 @@ impl Clock {
     /// from its next step. Before the crews' orders are kept, so nobody has moved since the walk started.
     fn let_through(&mut self, now: Micros) {
         let going = self.engine.as_ref().map(Engine::passes_going);
-        for (walk, front) in going.unwrap_or_default() {
-            let b = self.bodies.as_ref();
-            if front.zip(b).and_then(|(f, b)| b.moving(f)) != Some(walk) {
-                self.pass_over(walk, "souls:crew-over", now);
+        for (walk, leader) in going.unwrap_or_default() {
+            // Only once its walk is over, however: one whose crew is over first keeps its pace to its end.
+            if self.bodies.as_ref().and_then(|b| b.moving(leader)) != Some(walk) {
+                self.pass_over(walk, "souls:walk-over", now);
             }
         }
         let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {

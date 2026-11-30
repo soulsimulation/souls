@@ -438,7 +438,7 @@ pub struct Engine {
 struct Passes {
     /// The part each carry was last refused for.
     kept: BTreeMap<Id, Kept>,
-    /// Each carry's walk let through.
+    /// Each walk let through, until it ends, whatever becomes of its crew.
     going: BTreeMap<Id, Pass>,
 }
 
@@ -461,6 +461,8 @@ type PartAt = (Option<Id>, Option<u64>, Vec3, replica::pose::Quat);
 pub struct Pass {
     pub activity: Id,
     pub walk: Id,
+    /// The body that walks it.
+    pub leader: Id,
     pub soul: Id,
     pub part: Id,
     pub carriers: Vec<Id>,
@@ -6197,7 +6199,8 @@ impl Engine {
             let into = match &self.passes {
                 None => self.walking_into_seated(c, *a, led, carry, walking),
                 Some(p) => {
-                    let through = p.going.get(a).filter(|g| walking && g.walk == led.walk);
+                    let through = p.going.get(&led.walk);
+                    let through = through.filter(|g| walking && g.activity == *a);
                     // Only while the part is still where the carry was refused for it.
                     let through = through.map(|g| g.part);
                     let through =
@@ -6336,7 +6339,7 @@ impl Engine {
                     .map(|i| i.1)
             };
             if led.walk != kept.walk
-                && passes.going.get(a).is_none_or(|g| g.walk != led.walk)
+                && !passes.going.contains_key(&led.walk)
                 && moving(led.front) == Some(led.walk)
                 && stopped(None) == Some(part)
                 && stopped(Some(part)).is_none()
@@ -6346,6 +6349,7 @@ impl Engine {
                 out.push(Pass {
                     activity: *a,
                     walk: led.walk,
+                    leader: led.front,
                     soul,
                     part,
                     carriers,
@@ -6420,29 +6424,24 @@ impl Engine {
     /// `pass` is let through (#5642), until [`Engine::pass_over`].
     pub fn pass(&mut self, pass: Pass) {
         if let Some(p) = self.passes.as_mut() {
-            p.going.insert(pass.activity, pass);
+            p.going.insert(pass.walk, pass);
         }
     }
 
-    /// Walk `walk` has ended (#5642): the pass it was let through, over now, if it was.
+    /// Walk `walk` has ended (#5642): the pass it was let through, over now, if it was, its carriers only those no
+    /// other pass still holds to its pace.
     pub fn pass_over(&mut self, walk: Id) -> Option<Pass> {
         let going = &mut self.passes.as_mut()?.going;
-        let a = going
-            .iter()
-            .find(|(_, g)| g.walk == walk)
-            .map(|(a, _)| *a)?;
-        going.remove(&a)
+        let mut pass = going.remove(&walk)?;
+        pass.carriers
+            .retain(|b| !going.values().any(|g| g.carriers.contains(b)));
+        Some(pass)
     }
 
-    /// The walks let through now (#5642), each with the body that leads its carry by it now, if it still does.
-    pub fn passes_going(&self) -> Vec<(Id, Option<Id>)> {
-        let going = self.passes.iter().flat_map(|p| &p.going);
-        going
-            .map(|(a, g)| {
-                let led = self.led.get(a).filter(|l| l.walk == g.walk);
-                (g.walk, led.map(|l| l.front))
-            })
-            .collect()
+    /// The walks let through now (#5642), each with the body that walks it: its crew may be over.
+    pub fn passes_going(&self) -> Vec<(Id, Id)> {
+        let going = self.passes.iter().flat_map(|p| p.going.values());
+        going.map(|g| (g.walk, g.leader)).collect()
     }
 
     /// The led carries that are over (set down, put, or broken off) since the last call, forgotten here: for each that
