@@ -178,7 +178,10 @@ fn a_soul_born_on_the_grounds_edge_line_walks_away() {
         }
     }
     let (k, body, at) = on_line.unwrap_or_else(|| {
-        panic!("none born on the line; the log's bodies: {:?}", places(&world).len())
+        panic!(
+            "none born on the line; the log's bodies: {:?}",
+            places(&world).len()
+        )
     });
     assert_eq!(at.x, EDGE, "exactly on the line");
     let to = Value::Array(vec![
