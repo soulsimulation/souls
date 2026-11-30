@@ -3865,13 +3865,7 @@ mod tests {
             let exact = ask([ends[0], front], &beside);
             println!("{file}, once its front has moved exactly: {exact:?}");
             assert_eq!(exact.is_ok(), one, "{file}: {exact:?}");
-            let ended = [
-                [0, 0],
-                [50_000, 0],
-                [-50_000, 0],
-                [0, 50_000],
-                [0, -50_000],
-            ];
+            let ended = [[0, 0], [50_000, 0], [-50_000, 0], [0, 50_000], [0, -50_000]];
             let by = |[x, z]: [i64; 2], [dx, dz]: [i64; 2]| [x + dx, z + dz];
             let mut twice = 0;
             for f in ended {
@@ -3910,7 +3904,7 @@ mod tests {
             .flat_map(|x| [0, 500_000].map(|z| [x, z]))
             .collect();
         let mut loads = 0;
-        let mut broken = Vec::new();
+        let mut broken = BTreeMap::new();
         for (p, lies) in Lies::library() {
             let l = &lies.load;
             let grips = l.inner_own();
@@ -3945,6 +3939,7 @@ mod tests {
                                 let mut moves = [0, 0];
                                 let mut moved = vec![0; crew];
                                 let mut said = Vec::new();
+                                let (mut over, mut stuck) = (false, 0);
                                 loop {
                                     let (e, sides) = ([at[0], at[1]], &at[2..]);
                                     let first = match take {
@@ -3952,7 +3947,8 @@ mod tests {
                                         false => lies.lift_first(e, sides),
                                     };
                                     let early = first.is_err();
-                                    let Err(r) = first.and_then(|()| lies.by(take, e, sides)) else {
+                                    let Err(r) = first.and_then(|()| lies.by(take, e, sides))
+                                    else {
                                         ok += i32::from(said.is_empty());
                                         break;
                                     };
@@ -3966,8 +3962,12 @@ mod tests {
                                     }
                                     let named = stands(&r.detail);
                                     let id = |n: usize| {
-                                        let id = Id::new(replica::ids::Scope([1; 16]), n as u64 + 1);
-                                        format!("the side carrier {} stands", show(id.expect("an id")))
+                                        let id =
+                                            Id::new(replica::ids::Scope([1; 16]), n as u64 + 1);
+                                        format!(
+                                            "the side carrier {} stands",
+                                            show(id.expect("an id"))
+                                        )
                                     };
                                     let who = if r.detail.starts_with("the back ") {
                                         Some(0)
@@ -3978,16 +3978,15 @@ mod tests {
                                     };
                                     said.push(r.detail);
                                     let (Some(who), Some(to)) = (who, named.first()) else {
-                                        broken.push(format!("{file}, {take}, {start:?}: no place, {said:?}"));
+                                        stuck = 2;
                                         break;
                                     };
                                     moved[who] += 1;
                                     moves[usize::from(who >= 2)] += 1;
+                                    over |= moves[0] > 2 || who >= 2 && moved[who] > 1;
                                     let again = plan(at[who], *to) <= 1_500;
-                                    if again || moves[0] > 2 || who >= 2 && moved[who] > 1 {
-                                        broken.push(format!(
-                                            "{file}, take {take}, {crew}, from {start:?}, again {again}: {said:#?}"
-                                        ));
+                                    if again || said.len() > 12 {
+                                        stuck = if again { 1 } else { 2 };
                                         break;
                                     }
                                     at[who] = *to;
@@ -3995,23 +3994,32 @@ mod tests {
                                 if moves[0] + moves[1] > most[0] + most[1] {
                                     most = moves;
                                 }
+                                // Named where it stands, never admitted, or admitted by too many moves.
+                                if stuck > 0 || over {
+                                    let how = ["too many moves", "named where it stands", "no end"];
+                                    let placed = *s == [0, 0] && (crew == 3 || *t == [0, 0]);
+                                    let key = (file.clone(), take, crew, how[stuck], placed);
+                                    let case = format!("from {start:?}: {said:#?}");
+                                    broken.entry(key).or_insert((0, case)).0 += 1;
+                                }
                             }
                         }
                     }
                 }
                 println!(
                     "{file}, {} by {crew}: {ok} admitted, {rule} refused by this rule, {before} by the lift's first \
-                     checks, {size} for the crew's size; most moves {most:?} (ends, sides); broken so far {}",
+                     checks, {size} for the crew's size; most moves {most:?} (ends, sides)",
                     if take { "taken" } else { "lifted" },
-                    broken.len()
                 );
             }
         }
         assert_eq!(loads, 8, "the library's loads with a grip between the ends");
-        for b in broken.iter().take(12) {
-            println!("BROKEN {b}");
+        for ((file, take, crew, how, placed), (n, case)) in &broken {
+            println!(
+                "BROKEN {n} of {file}, take {take}, crew {crew}, {how}, sides first at their places {placed}; one: {case}"
+            );
         }
-        assert!(broken.is_empty(), "{} broken", broken.len());
+        assert!(broken.is_empty(), "{} kinds of broken case", broken.len());
     }
 
     /// #5580: the 2.4 m and the 12 ft frame have no grip between their ends: a side carrier has no hold of one, so it
