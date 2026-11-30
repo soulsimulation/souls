@@ -60,6 +60,9 @@ export const TUNING = {
   slice: 40,
   /** A shot forecast to fail within this many seconds hands over now. */
   ahead: 1.5,
+  /** A standing camera is in its subject's way when the forecast brings the subject, or its company moving with
+   *  it, this near the camera (metres). */
+  inWay: 2.2,
   /** A cut view is waited out when the forecast clears it within this (§4.7). */
   wait: 1.5,
   /** Blind for this long, whatever was tried meanwhile, is answered by a cut (C12). */
@@ -382,6 +385,18 @@ export class FollowPlanner {
     const list = all.filter((c) => c.shot.kind !== 'close');
     this.stats.decisions++;
     const cur = this.current = judge(this.space, s, shot, eye, t, this.distrust, true, ctx);
+    // (C17: a camera that stands, or is on its way to where it will stand, is judged where it is too. The shot is judged
+    // at its own place, and a camera still on a slow arc to it stood in the way of a crew that set off with its load:
+    // a box and the back of a head filled the frame. Where the forecast brings the subject, or one of its company
+    // moving with it, within `inWay` metres of the camera, the shot is about to fail, and is handed on from as any is.)
+    if (shot.anchor && s.moving && s.kind !== 'ride') {
+      for (let k = 1; k * STEP <= T.ahead + 1e-9 && cur.lasts > k * STEP; k++) {
+        const mx = s.path[k * 3] - s.centre[0], mz = s.path[k * 3 + 2] - s.centre[2];
+        let near = Math.hypot(s.centre[0] + mx - eye[0], s.centre[2] + mz - eye[2]);
+        for (let i = 0; i < s.company.length; i += 4) near = Math.min(near, Math.hypot(s.company[i] + mx - eye[0], s.company[i + 1] + mz - eye[2]));
+        if (near < T.inWay) cur.lasts = k * STEP;
+      }
+    }
     // the drawn scene's word on the running shot, where the camera is now
     let cutNow = !cur.ok;
     if (!cutNow && this.probe) {

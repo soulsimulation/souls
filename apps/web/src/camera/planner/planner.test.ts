@@ -290,6 +290,27 @@ test('a walk past a row of lamp posts: the camera does not step round each one',
   assert.ok(jolt(frames) < 0.35, `jolt ${jolt(frames)}`);
 });
 
+test('a camera on a slow arc to where it will stand gets out of the way of a Soul that sets off towards it', () => {
+  // C17: the Soul stands for 4 s and the camera comes to rest in front of it. The camera is then sent on a 7 s arc to
+  // a place a quarter turn round the Soul (as at a beat), and the Soul walks at where the camera is now, a partner
+  // 1.8 m ahead of it (a load between them). The shot's own place is never in their way; the camera on its way to it is.
+  const space = mapOf(), planner = new FollowPlanner(space), dt = 1 / 60;
+  let view = VIEW, eye: Vec3 = [0, 0, 0], dir: Vec3 = [1, 0, 0], nearest = Infinity;
+  const at = (t: number): Vec3 => { const g = Math.max(0, t - 4.5) * 1.2; return [dir[0] * g, 0, dir[2] * g]; };
+  for (let i = 0; i < 12 * 60; i++) {
+    const t = i * dt, p = at(t), future: number[] = [];
+    for (let k = 0.1; k <= 1 + 1e-9; k += 0.1) future.push(k, ...at(t + k));
+    if (i === 4 * 60) {
+      const d = Math.hypot(eye[0], eye[2]); dir = [eye[0] / d, 0, eye[2] / d];
+      planner.shot = { kind: 'hold', az: 0, frame: 0, dist: d, height: 1.5, fov: 45, anchor: [-dir[2] * d, 1.5, dir[0] * d], over: 7, move: 'arc' };
+    }
+    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p, future, facing: Math.atan2(dir[2], dir[0]) }], company: [{ id: 'b', p: [p[0] + dir[0] * 1.8, 0, p[2] + dir[2] * 1.8], facing: 0, weight: 1 }] }, view);
+    eye = pose.eye; view = { ...view, eye: pose.eye, look: pose.look };
+    if (t > 4.5) for (const q of [p, [p[0] + dir[0] * 1.8, 0, p[2] + dir[2] * 1.8]]) nearest = Math.min(nearest, Math.hypot(eye[0] - q[0], eye[2] - q[2]));
+  }
+  assert.ok(nearest > 2, `nearest the Soul or its partner came to the camera: ${nearest.toFixed(2)} m`);
+});
+
 const still: Walk = () => [0, 0, 0];
 /** The subject as the model has it after standing (or walking) for `seconds`. */
 function subjectOf(walk: Walk, seconds: number, extra: (t: number) => Partial<SubjectIn> = () => ({})) {
