@@ -478,6 +478,44 @@ pub struct Engine {
     /// The seated-part trial (#5642, [`Engine::with_passes`]): none unless this process was started with it on. Never
     /// kept in the world.
     passes: Option<Passes>,
+    /// #5658: the takes waiting while the world walks a carrier to its place at the part ([`walk_in_places`]): by
+    /// crew, the take's intent and for how many ticks it has waited.
+    walk_ins: BTreeMap<Id, (Id, u32)>,
+}
+
+/// #5658: how far off its place at a part a carrier may stand for a take to walk it there (further, the take is
+/// refused naming where to stand, as before), how near counts as there, the pace it is walked at (µm a second), and for
+/// how many ticks a take waits for it.
+const WALK_IN_FAR: i64 = 3_000_000;
+const WALK_IN_NEAR: i64 = 50_000;
+const WALK_IN_PACE: i64 = 700_000;
+const WALK_IN_TICKS: u32 = 200;
+
+/// Where the front and the back of `crew` stand to take `part` as it lies on `ground` (#5658), as a refused take
+/// names them ([`crate::assembly::Crew::reach`]): each body, where it stands now, and its place on the plan, beyond
+/// its end of the part along its length, the front at the end it stands nearer. None for a part that does not lie.
+fn walk_in_places(
+    tree: &Tree,
+    crew: &crate::assembly::Crew<'_>,
+    part: Id,
+    ground: Id,
+) -> Option<[(Id, Vec3, [i64; 2]); 2]> {
+    let at = sim::ground::scene::xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()?;
+    let axis = crew.load.lies_along(at.rot).ok()??;
+    let off = at.rot.rotate(crew.load.middle).ok()?;
+    let middle = [at.pos.x + off.x, at.pos.z + off.z];
+    let (f, k) = (crew.front.feet, crew.back.feet);
+    let line = [i128::from(f.x - k.x), i128::from(f.z - k.z)];
+    let back = i128::from(axis[0]) * line[0] + i128::from(axis[1]) * line[1] < 0;
+    let (load, a) = match back {
+        true => (crew.load.reversed().ok()?, [-axis[0], -axis[1]]),
+        false => (*crew.load, axis),
+    };
+    let [b, fr] = load.places();
+    Some([
+        (crew.front.body, f, Load::stand_at(middle, a, [fr, 0])),
+        (crew.back.body, k, Load::stand_at(middle, a, [b, 0])),
+    ])
 }
 
 /// The seated-part trial's state (#5642): a led carry refused for a seated part ([`Engine::walking_into_seated`]) is
@@ -1297,6 +1335,7 @@ impl Engine {
             marked: BTreeMap::new(),
             ready: BTreeSet::new(),
             passes: None,
+            walk_ins: BTreeMap::new(),
         }
     }
 
@@ -2209,6 +2248,63 @@ impl Engine {
                             sides: &beside,
                         })
                     });
+                    // #5658: a carrier that stands a little off its place at the part is walked there by the world,
+                    // slowly, as part of this take, which waits for it and is judged as before once it is there.
+                    if a.verb == Verb::Take
+                        && let Some(cr) = crew.as_ref()
+                    {
+                        let short = asm
+                            .take_check(
+                                &tree,
+                                &self.activities,
+                                activity,
+                                part,
+                                (f, k),
+                                ground,
+                                false,
+                                slots.reach_of(front).min(slots.reach_of(back)),
+                                Some(cr),
+                            )
+                            .is_err_and(|r| r.name == "part.grip-out-of-reach");
+                        let waited = self.walk_ins.get(&activity).filter(|w| w.0 == a.id);
+                        if let Some((_, ticks)) = waited.copied() {
+                            let going = c.carried(front) || c.carried(back);
+                            if short && going && ticks < WALK_IN_TICKS {
+                                self.walk_ins.insert(activity, (a.id, ticks + 1));
+                                self.rerun.push(a.clone());
+                                return Ok(());
+                            }
+                            self.walk_ins.remove(&activity);
+                        } else if short
+                            && let Some(places) = walk_in_places(&tree, cr, part, ground)
+                        {
+                            let mut started = false;
+                            for (body, feet, to) in places {
+                                let goal = Vec3::new(to[0], feet.y, to[1]);
+                                let far = apart(feet, goal);
+                                if far > WALK_IN_NEAR
+                                    && far <= WALK_IN_FAR
+                                    && !c.carried(body)
+                                    && way_is_ground(c, town, ground, body, feet, goal)
+                                {
+                                    let track = sim::controller::Track {
+                                        link: None,
+                                        line: vec![goal],
+                                        speed: WALK_IN_PACE,
+                                        to: ground,
+                                        arrive: None,
+                                        hold: false,
+                                    };
+                                    started |= c.carry_on(body, track).is_ok();
+                                }
+                            }
+                            if started {
+                                self.walk_ins.insert(activity, (a.id, 0));
+                                self.rerun.push(a.clone());
+                                return Ok(());
+                            }
+                        }
+                    }
                     let taken = asm.take(
                         &mut tree,
                         &self.activities,
