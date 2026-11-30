@@ -2058,7 +2058,7 @@ impl Crew {
     /// The front's own walk of 5 m (no crew named): east, then, only if that isn't done, north. Where it must end is
     /// set from where it is before the first. A refusal's named next is followed as it says, once for each next, then
     /// the walk is asked once more and this stops. Whether the front walked there by its own act.
-    fn walk_away(&mut self) -> bool {
+    fn walk_away(&mut self, silent: bool) -> bool {
         let at = at_rest(&self.w, &self.socket, &self.bodies)[0];
         let (g, crew) = (self.g, self.crew);
         for (name, to) in [
@@ -2067,7 +2067,7 @@ impl Crew {
         ] {
             self.hands[0].crew = None;
             let what = format!("the front's walk {name}");
-            let mut got = self.step(0, true, ("eden:walk", g, to_point_at(to)), &what);
+            let mut got = self.step(0, silent, ("eden:walk", g, to_point_at(to)), &what);
             if got.kind != 1 {
                 let words = got.detail.clone();
                 let leave = words.contains("activity:leave") || words.contains("carry leave");
@@ -2079,7 +2079,7 @@ impl Crew {
                 if down {
                     self.step(
                         0,
-                        true,
+                        silent,
                         ("carry:set-down", crew, BTreeMap::new()),
                         "the next named, set-down",
                     );
@@ -2087,7 +2087,7 @@ impl Crew {
                 if leave {
                     self.step(
                         0,
-                        true,
+                        silent,
                         ("activity:leave", crew, BTreeMap::new()),
                         "the next named, leave",
                     );
@@ -2095,7 +2095,7 @@ impl Crew {
                 if leave || down {
                     self.hands[0].crew = None;
                     let again = format!("{what}, after the next");
-                    got = self.step(0, true, ("eden:walk", g, to_point_at(to)), &again);
+                    got = self.step(0, silent, ("eden:walk", g, to_point_at(to)), &again);
                 }
             }
             let there = at_rest(&self.w, &self.socket, &self.bodies)[0];
@@ -2162,7 +2162,7 @@ fn alone(tag: &str, verb: &str) {
             }
         }
     }
-    let walked = c.walk_away();
+    let walked = c.walk_away(true);
     let asleep = c.state("after the front's walk away");
     say!(
         "VERDICT {verb}: the front by itself: {}; {verb} was answered {} {}; the part is in {:?}; the back still asleep: {asleep}",
@@ -2211,21 +2211,6 @@ fn p1_start_a_the_front_sets_it_down() {
 #[ignore = "#5632: a diagnosis, run by name"]
 fn p1_start_b_the_front_leaves() {
     alone("hzb", "activity:leave");
-}
-
-/// #5632, part 3: a crew holding its frame whose agents are both silent, **every wind-down clock divided by 144**, so
-/// the stages come in their normal order (25 s, then walks 1 to 2 s apart, 12 s later the walk to a place to sleep,
-/// asleep at the latest 21 s after the first; the walks' lengths aren't shortened). Nothing is sent for 70 s. It only
-/// says what the world did to them and where the part is.
-#[test]
-#[ignore = "#5632: a diagnosis, run by name"]
-fn p3_a_silent_crew_with_every_clock_divided_by_144() {
-    let (c, _) = ready("hzc", Some("25,12,1,2,21"));
-    let mark = all_parts(&c.w).len();
-    std::thread::sleep(Duration::from_secs(70));
-    c.state("after 70 s with nothing sent");
-    c.events(mark, "in the 70 s");
-    c.ways(mark, "in the 70 s");
 }
 
 /// An integer of a logged value.
@@ -2543,4 +2528,168 @@ ordinary_tests! {
     o6_plain_walk_beside_start_2: "hq6", 1, 1, true;
     o7_plain_walk_beside_start_3: "hq7", 0, 1, true;
     o8_plain_walk_beside_start_4: "hq8", 0, 0, true;
+}
+
+/// #5632: the wandering stage. **Only the first idle time is shortened, from 3,600 s to 25 s.** The time to the walk to
+/// a place to sleep (1,800 s), the gaps between the world's walks (120 to 240 s), their lengths (5 to 15 m) and the
+/// latest time to sleep (3,000 s) are the world's own.
+const WANDER: &str = "25,1800,120,240,3000";
+
+/// A crew holds a frame on open ground and waits. When `led`, it waits after a finished carry led by its front; if not,
+/// no walk has been led since its take. The front's agent says a line every 8 s (set beforehand); **the back's agent is
+/// silent.** Watched until the back has been given two wander walks by the world, or for 10 minutes. The front must
+/// never have gone idle by the log. Then the front: the client's `carry to` 3 m on, its refusal's named next once if
+/// it has one, its set-down, and its walk of 5 m.
+fn wandering(tag: &str, led: bool) {
+    use skills::wind_down::{KNOBS, WindDown};
+    say!("CLOCKS, the world's own: {KNOBS:?}");
+    say!(
+        "CLOCKS, in this run ({WANDER}): {:?}",
+        WindDown::knobs_from(WANDER)
+    );
+    let (mut c, span) = ready(tag, Some(WANDER));
+    if led {
+        let at = c.stop("before the finished carry");
+        let to = v3(at[0].x + 3 * M, 0, at[0].z);
+        let got = led_east(&mut c, to, span, "the finished carry");
+        assert_eq!(got.kind, 1, "NO RESULT: the carry before the wait: {got:?}");
+    }
+    let mark = all_parts(&c.w).len();
+    c.state("the wait begins");
+    let t0 = Instant::now();
+    let (mut said_at, mut gap) = (Instant::now(), Duration::ZERO);
+    let (mut seen, mut two) = (String::new(), None);
+    loop {
+        let words = Value::Map([(worldd::words::WORDS, Value::Bytes(b"here".to_vec()))].into());
+        gap = gap.max(said_at.elapsed());
+        said_at = Instant::now();
+        c.hands[0].send_to("eden:say", None, BTreeMap::from([(1, words)]));
+        let got = socket_end(&mut c.hands[0].s);
+        if got.kind != 1 {
+            say!("WATCH: the front's line was refused: {got:?}");
+        }
+        let (mut legs, mut idle, mut words) = (0, Vec::new(), Vec::new());
+        for p in all_parts(&c.w).iter().skip(mark) {
+            for e in &p.effects {
+                for ev in e.events.iter().flatten() {
+                    let name = ev.name.as_str();
+                    let word = ["souls:idle", "souls:zombie", "souls:asleep", "souls:awake"];
+                    if !word.contains(&name) {
+                        continue;
+                    }
+                    if e.envelope.node == c.bodies[0] && name != "souls:awake" {
+                        idle.push(name.to_owned());
+                    }
+                    if e.envelope.node == c.bodies[1] {
+                        words.push(name.to_owned());
+                        legs += usize::from(ev.fields.get(&1) == Some(&Value::Uint(2)));
+                    }
+                }
+            }
+        }
+        assert!(
+            idle.is_empty(),
+            "NO RESULT: by the log, the front went {idle:?}"
+        );
+        let at = last_rows(&c.w, &c.bodies);
+        let (parent, slot, place) = where_is(&c.w, c.part);
+        let now = format!(
+            "the part is in {:?}, slot {slot:?}, at {place:?}; front {:?}, back {:?}, {} mm apart; the back's words {words:?}, {legs} wander walks",
+            parent.map(show),
+            at[0],
+            at[1],
+            apart_mm(at[0], at[1])
+        );
+        if now != seen {
+            say!("WATCH at {} s: {now}", t0.elapsed().as_secs());
+            seen = now;
+        }
+        if legs >= 2 && two.is_none() {
+            two = Some(Instant::now());
+        }
+        // The second walk's record is written as it begins: 20 s more lets it end.
+        if two.is_some_and(|t| t.elapsed() > Duration::from_secs(20))
+            || t0.elapsed() > Duration::from_secs(600)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(8));
+    }
+    say!(
+        "WATCH ended after {} s, two wander walks: {}; the longest time between the front's lines: {} ms; by the log, the front never went idle",
+        t0.elapsed().as_secs(),
+        two.is_some(),
+        gap.as_millis()
+    );
+    let held = |c: &Crew| where_is(&c.w, c.part).0 == Some(c.crew);
+    c.state("after the watch");
+    c.events(mark, "in the watch");
+    c.ways(mark, "in the watch");
+    let before = held(&c);
+    if before {
+        let at = c.stop("before the front's carry to");
+        let to = format!(
+            "{:.3},{:.3}",
+            ((at[0].x + at[1].x) / 2 + 3 * M) as f64 / 1e6,
+            ((at[0].z + at[1].z) / 2) as f64 / 1e6
+        );
+        let got = c.carry_to(0, &to);
+        say!(
+            "THE FRONT'S CARRY TO {to}: {} {} {}",
+            got.kind,
+            got.reason,
+            got.detail
+        );
+        if let Some((_, next)) = got.detail.split_once("next: carry to ") {
+            let first = next.split(" or ").next().unwrap().split(", then on").next();
+            let point = first.unwrap().split_whitespace().last().unwrap();
+            let step = c.carry_to(0, point);
+            say!(
+                "THE FRONT'S NAMED NEXT ({point}): {} {} {}",
+                step.kind,
+                step.reason,
+                step.detail
+            );
+        } else if got.kind != 1 {
+            say!("the front's refusal names no `next: carry to`: it isn't followed");
+        }
+    } else {
+        say!("the crew no longer holds its part, so the front sends no carry");
+    }
+    if held(&c) {
+        let crew = c.crew;
+        c.step(
+            0,
+            false,
+            ("carry:set-down", crew, BTreeMap::new()),
+            "the front's set-down",
+        );
+    } else {
+        say!("the crew doesn't hold its part, so there is nothing to set down");
+    }
+    let walked = c.walk_away(false);
+    c.state("after the front's walk away");
+    say!(
+        "VERDICT wandering, after a finished carry: {led}: two wander walks: {}; the part held to the end of the watch: {before}; the front by itself: {}; the part is now in {:?}",
+        two.is_some(),
+        if walked {
+            "WALKED AWAY"
+        } else {
+            "DIDN'T WALK AWAY"
+        },
+        where_is(&c.w, c.part).0.map(show)
+    );
+    assert!(walked, "NOT FREE: the front didn't walk away");
+}
+
+#[test]
+#[ignore = "#5632: a diagnosis, run by name"]
+fn w1_wandering_after_a_finished_carry() {
+    wandering("hwa", true);
+}
+
+#[test]
+#[ignore = "#5632: a diagnosis, run by name"]
+fn w2_wandering_with_no_walk_led_since_the_take() {
+    wandering("hwb", false);
 }
