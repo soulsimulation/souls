@@ -84,11 +84,12 @@ wait for the `restarting` message, and are told one by one if that message never
 learns the restarts. A look from before #5640 doesn't give them, so nothing is told until its machine has the release
 that updates the look, and no older restart is told then.
 
-**How many, and why, since a release:** run this on the machine, with the time the release began. It prints JSON. It
-opens no port, writes nothing and wakes no world.
+**How many, and why, since a release:** run this on the machine, with the time the release began. Where the look is
+installed, run its copy, `/usr/local/lib/souls/watch/watch/look.mjs`, instead. It prints JSON. It opens no port, writes
+nothing and wakes no world.
 
 ```text
-node /usr/local/lib/souls/watch/watch/look.mjs --restarts --root /var/lib/souls/worlds --since 2026-11-30T12:00:00Z
+node v2/tools/ops/watch/look.mjs --restarts --root /var/lib/souls/worlds --since 2026-11-30T12:00:00Z
 ```
 
 For each world it gives `unplanned` (the count), `reasons` (the count of each) and `restarts` (when each ended and
