@@ -6,7 +6,11 @@ import {pathToFileURL} from 'node:url';
 import {defSchema,hashOf,coreLibrary} from '../../packages/world-compiler/src/index.ts';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fail=why=>{throw Error('canonical-appearance.'+why);};
-const read=file=>{const s=lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.size>8*1024*1024)fail('source');return readFileSync(file);};
+// A kind's entry is small; a world's boot facts and kinds are not (Eden-2026's facts are 12.4 MB), so they have their own bound.
+const ENTRY_MAX=8*1024*1024;
+export const WORLD_SOURCE_MAX=256*1024*1024;
+export const readSource=(file,max=WORLD_SOURCE_MAX)=>{const s=lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.size>max)fail('source');return readFileSync(file);};
+const read=readSource;
 const plain=full=>full.split('@')[0];
 const native=/^[a-z][a-z0-9-]*:[a-z][a-z0-9_]*@1220[a-f0-9]{64}$/;
 /** Pure projection used by ordinary boot and source controls. editKinds is the existing pinned replica export. */
@@ -46,7 +50,7 @@ export function canonicalAppearance({world,stream,facts,kinds,entries,editKinds}
 export async function publishCanonicalAppearance({world,stream,directory,pkg,out,factsFile=join(directory,'genesis.facts.json')}) {
   const wire=await import(pathToFileURL(join(pkg,'replica.js')).href);
   wire.initSync({module:readFileSync(join(pkg,'replica_bg.wasm'))});
-  const files=[];const walk=dir=>{for(const name of readdirSync(dir).sort()){const p=join(dir,name),s=lstatSync(p);if(s.isSymbolicLink())fail('source');if(s.isDirectory())walk(p);else if(name.endsWith('.json')){if(files.length>=2048)fail('limit');files.push(read(p));}}};walk(join(directory,'world','entries'));
+  const files=[];const walk=dir=>{for(const name of readdirSync(dir).sort()){const p=join(dir,name),s=lstatSync(p);if(s.isSymbolicLink())fail('source');if(s.isDirectory())walk(p);else if(name.endsWith('.json')){if(files.length>=2048)fail('limit');files.push(read(p,ENTRY_MAX));}}};walk(join(directory,'world','entries'));
   const data=canonicalAppearance({world,stream,facts:read(factsFile).toString(),kinds:read(join(directory,'world','world.kinds')).toString(),entries:files,editKinds:wire.editKinds});
   const bytes=Buffer.from(JSON.stringify(data)),sha256=sha(bytes);if(bytes.length>8*1024*1024)fail('limit');mkdirSync(out,{recursive:true});const file=resolve(out,`${sha256}.json`);writeFileSync(file,bytes,{flag:'wx'});
   return {file,sha256,world,stream};
