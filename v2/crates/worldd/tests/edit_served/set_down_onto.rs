@@ -406,31 +406,110 @@ fn moved_by_world(dir: &Path, from: usize, bodies: &[Id]) -> Vec<String> {
         .collect()
 }
 
-/// Says, as a move with no known reason, each of the first three Souls whose place changed at rest with no act or walk
-/// of its own, and no named move by the world: whether each moved at all, whatever the reason.
+/// What a body's places before and after a window say, with the world's named moves in it ([`a_shift`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shift {
+    /// Its place changed, with no named move of its own, and it isn't marked as still.
+    NotJudged,
+    NotMoved,
+    ByWorld,
+    ReasonNotKnown,
+}
+
+/// Whether `body` was moved: by the world when `moves` ([`moves_in`]) has a move of its own body, whatever its places
+/// say (a move there and back leaves them the same); else by its places, to the µm on every axis. A change with no
+/// named move is of no known reason when it is marked as `still` (no act or walk of its own), and not judged when not.
+fn a_shift(body: Id, (was, is): (Vec3, Vec3), still: bool, moves: &[(usize, Id, String)]) -> Shift {
+    if moves.iter().any(|m| m.1 == body) {
+        Shift::ByWorld
+    } else if was == is {
+        Shift::NotMoved
+    } else if still {
+        Shift::ReasonNotKnown
+    } else {
+        Shift::NotJudged
+    }
+}
+
+/// A body's result over all its tries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Out,
+    NoTryGotOut,
+    Moved,
+    Undecided,
+}
+
+/// A body's result, whether it was `moved` (by the world or with no known reason), whether a try got it `out` and
+/// whether a reading was `undecided`; and whether that stops the job: no try got it out, and none was undecided. One
+/// that was moved is never out.
+fn verdict(moved: bool, out: bool, undecided: bool) -> (Verdict, bool) {
+    let result = match (moved, out, undecided) {
+        (true, ..) => Verdict::Moved,
+        (_, true, _) => Verdict::Out,
+        (_, _, true) => Verdict::Undecided,
+        _ => Verdict::NoTryGotOut,
+    };
+    (result, !out && !undecided)
+}
+
+/// Each entry in `parts` from `from` on that an intent caused and that is on `body` or names it in an event's field 1:
+/// an act or a walk of its own, or one that was asked of it. An intent that wrote no entry is not seen.
+fn acts_of(parts: &[replica::effects::Part], from: usize, body: Id) -> Vec<String> {
+    use replica::effects::Cause;
+    let own = body.to_value();
+    effects_of(parts, from)
+        .filter(|(_, e)| matches!(e.envelope.cause, Cause::Intent(_)))
+        .filter(|(_, e)| {
+            e.envelope.node == body
+                || (e.events.iter().flatten()).any(|ev| ev.fields.get(&1) == Some(&own))
+        })
+        .map(|(n, e)| {
+            let names: Vec<&str> = (e.events.iter().flatten())
+                .map(|ev| ev.name.as_str())
+                .collect();
+            format!("part {n}, by {:?}: {names:?}", e.envelope.actor)
+        })
+        .collect()
+}
+
+/// Which of the first three Souls were moved in a window, from part `from` on, by [`a_shift`]: each one's answer is
+/// said. `still` marks the ones the test sent nothing in it, and `sent` is every intent it sent in it. One that acted in
+/// it after all is said, and not judged by its places. A change undone between the readings is not seen, unless a named
+/// move shows it, and nothing here shows that one marked as still was.
 fn shifted(
     dir: &Path,
     from: usize,
     bodies: &[Id],
     (was, is): (&[Vec3], &[Vec3]),
-    still: [bool; 3],
+    (still, sent): ([bool; 3], &str),
     what: &str,
 ) -> [bool; 3] {
     let parts = all_parts(dir);
     for word in asked_in(effects_of(&parts, from), &bodies[..3]) {
         say!("{what}: {word}");
     }
+    let moves = moves_in(effects_of(&parts, from)).unwrap_or_else(|e| panic!("NO RESULT: {e}"));
+    say!("{what}: the intents this test sent in this window: {sent}");
     [0, 1, 2].map(|k| {
-        let moved = still[k] && was[k] != is[k];
-        if moved && moved_by_world(dir, from, &bodies[k..=k]).is_empty() {
+        let acts = acts_of(&parts, from, bodies[k]);
+        if still[k] && !acts.is_empty() {
+            say!("{what}: Soul {k} acted in this window, so it isn't judged by its places: {acts:?}");
+        }
+        let still = still[k] && acts.is_empty();
+        let shift = a_shift(bodies[k], (was[k], is[k]), still, &moves);
+        let off = v3(is[k].x - was[k].x, is[k].y - was[k].y, is[k].z - was[k].z);
+        say!(
+            "{what}: Soul {k}, marked as still {still}: {shift:?}; {:?} to {:?} (by {off:?} µm)",
+            was[k],
+            is[k]
+        );
+        if shift == Shift::ReasonNotKnown {
             say!(
-                "REPORT: MOVED, REASON NOT KNOWN: {what}: Soul {k}, {:?} to {:?}, {} µm, with no act or walk of its own",
-                was[k],
-                is[k],
-                plan(was[k], is[k])
+                "REPORT: MOVED, REASON NOT KNOWN: {what}: Soul {k}, by {off:?} µm, with no act or walk of its own that the log shows"
             );
         }
-        moved
+        matches!(shift, Shift::ByWorld | Shift::ReasonNotKnown)
     })
 }
 
@@ -1164,14 +1243,17 @@ impl Place<'_> {
             }
         }
         let said = format!("{all:?}");
-        if moved && !left && !undecided {
-            say!("STOP-CLASS: {what}: the world moved it, and no try got it out");
+        let (result, stop) = verdict(moved, left, undecided);
+        if stop {
+            say!(
+                "STOP-CLASS: {what}: no try got it out; it was moved before or during them: {moved}"
+            );
         }
-        match (moved, left, undecided) {
-            (true, ..) => Left::Moved(format!("after it, a try got it out: {left}; {said}")),
-            (_, true, _) => Left::Out(said),
-            (_, _, true) => Left::Undecided(said),
-            _ => Left::NoTryGotOut(said),
+        match result {
+            Verdict::Moved => Left::Moved(format!("after it, a try got it out: {left}; {said}")),
+            Verdict::Out => Left::Out(said),
+            Verdict::Undecided => Left::Undecided(said),
+            Verdict::NoTryGotOut => Left::NoTryGotOut(said),
         }
     }
 }
@@ -1323,7 +1405,7 @@ fn try_down(
         return Err("the part has no place on the ground".to_owned());
     };
     // The carriers lower the part: only the third Soul has no act here.
-    let still = [false, false, true];
+    let still = ([false, false, true], "the front's carry:set-down");
     let shifted = shifted(&c.w.dir, mark, &c.bodies, (&before, &after), still, what);
     let down = Down {
         shifted,
@@ -1410,7 +1492,6 @@ fn everyone(
         match left {
             Left::Out(_) => {}
             Left::NoTryGotOut(_) => {
-                say!("STOP-CLASS: {what}: {who}: no try got it out, and the world did not move it");
                 report.push(format!("STOP-CLASS: {who}: no try got it out"));
             }
             Left::Moved(how) => report.push(format!("MOVED BY THE WORLD: {who}: {how}")),
@@ -1549,7 +1630,15 @@ fn rebuilt_state(tag: &str, kind: Kind) {
         );
         describe(w, d.c.part, d.c.crew, &d.c.bodies, &now, what);
         // Nobody here has acted since the set-down but the reader.
-        let since = shifted(dir, edited, &d.c.bodies, (&d.at, &now), [true; 3], what);
+        let sent = "the creator's crate, then the fourth Soul's walks to read the crate's middle";
+        let since = shifted(
+            dir,
+            edited,
+            &d.c.bodies,
+            (&d.at, &now),
+            ([true; 3], sent),
+            what,
+        );
         let moved = [0, 1, 2].map(|k| d.shifted[k] || since[k]);
         let (part, crew) = (d.c.part, d.c.crew);
         let p = Place { w, part };
@@ -1651,7 +1740,15 @@ fn restarts(mut d: Down, kind: Kind, name: &str) -> Vec<String> {
                 assert!(matches!(out, Out::Moved(_)), "THE CHECK MISSED A MOVE");
             }
         }
-        let since = shifted(&w2.dir, parts, &bodies, (&now, &there), [true; 3], &what);
+        let sent = "none, between the last reading before the stop and this one";
+        let since = shifted(
+            &w2.dir,
+            parts,
+            &bodies,
+            (&now, &there),
+            ([true; 3], sent),
+            &what,
+        );
         let moved = [0, 1, 2].map(|k| before[k] || since[k]);
         describe(&w2, part, crew, &bodies, &there, &what);
         let mut hands: Vec<Hand> = w2
@@ -2049,7 +2146,13 @@ fn start_a(c: &mut Crew, kind: Kind, mark: &mut usize, what: &str) -> Result<Vec
         "{what}: THE CARRY: {got:?}; everyone {after:?}; world moves of the third Soul {moves:?}; its rows: {:?}",
         rows_since(&c.w.dir, *mark, &c.bodies)
     );
-    if after[2] != before[2] || !moves.is_empty() {
+    // The crew carries the frame: only the third Soul has no act here.
+    let still = (
+        [false, false, true],
+        "the front's `carry to`, by the client's own walks",
+    );
+    let moved = shifted(&c.w.dir, *mark, &c.bodies, (&before, &after), still, what);
+    if moved[2] || after[2] != before[2] || !moves.is_empty() {
         let name = if moves.is_empty() {
             "MOVED, REASON NOT KNOWN"
         } else {
@@ -2217,6 +2320,129 @@ fn onto_0_move_reader() {
         );
     }
     say!("KNOWN: the reader's every answer is as it must be");
+}
+
+/// KNOWN ANSWERS for a move with no known reason, and for what a move does to a result, by the very functions that the
+/// counted starts call ([`a_shift`] and [`verdict`]). Its events are made with the engine's own functions, and never
+/// written to a world. This tests these decisions, not the world.
+#[test]
+fn onto_0_unknown_move() {
+    use sim::unstick::{Record, Rung};
+    use worldd::unstick::{entry, restarted, stepped_aside};
+    let id = |n| Id::new(Scope([9; 16]), n).expect("an id");
+    let (ground, body, other) = (id(1), id(2), id(3));
+    let (at, to) = (v3(M, 5, M), v3(2 * M, 5, M));
+    let of = |who: Id, rung: Rung| {
+        entry(&Record {
+            at: 1,
+            who,
+            order: who,
+            rung,
+        })
+    };
+    let aside = |walker: Id, body: Id| {
+        of(
+            walker,
+            Rung::StepAside {
+                body,
+                node: ground,
+                from: at,
+                to,
+            },
+        )
+    };
+    let out = |who: Id| {
+        of(
+            who,
+            Rung::WalkOut {
+                node: ground,
+                from: at,
+                to,
+            },
+        )
+    };
+    // Each named move of `who`, in the four words and in both ways the engine writes a step aside.
+    let moves_of = |who: Id, by: Id| {
+        vec![
+            ("a step aside", aside(by, who)),
+            (
+                "a step aside for a form",
+                stepped_aside(1, by, who, ground, at, to),
+            ),
+            ("a walk-out", out(who)),
+            ("a walked-out", of(who, Rung::WalkedOut { at: to })),
+            (
+                "a restart",
+                restarted(1, who, "resume-placed", ground, at, to),
+            ),
+        ]
+    };
+    let read = |e: &replica::effects::Effect| {
+        moves_in(std::iter::once((0, e))).expect("the reader reads it")
+    };
+    let way = |to: Id, who: Id| of(who, Rung::MakeWay { to });
+    let words = [
+        ("a make-way to it", way(body, other)),
+        ("a make-way from it", way(other, body)),
+        ("its own shoulder turn", of(body, Rung::Shoulder)),
+    ];
+    // The same place, then 1 µm off on each axis.
+    let same = (at, at);
+    let off = [
+        (at, v3(at.x + 1, at.y, at.z)),
+        (at, v3(at.x, at.y + 1, at.z)),
+        (at, v3(at.x, at.y, at.z + 1)),
+    ];
+    for still in [true, false] {
+        let changed = if still {
+            Shift::ReasonNotKnown
+        } else {
+            Shift::NotJudged
+        };
+        assert_eq!(a_shift(body, same, still, &[]), Shift::NotMoved);
+        for places in off {
+            assert_eq!(a_shift(body, places, still, &[]), changed, "{places:?}");
+        }
+        // A named move of its own body is the world's, its place the same or not.
+        for (what, e) in moves_of(body, other) {
+            let moves = read(&e);
+            for places in std::iter::once(same).chain(off) {
+                let got = a_shift(body, places, still, &moves);
+                assert_eq!(got, Shift::ByWorld, "{what}, still {still}, {places:?}");
+            }
+        }
+        // Another body's is not its own, a step aside done for this body among them; nor is either word.
+        let others = moves_of(other, body).into_iter().chain(words.clone());
+        for (what, e) in others {
+            let moves = read(&e);
+            assert_eq!(
+                a_shift(body, same, still, &moves),
+                Shift::NotMoved,
+                "{what} of another, still {still}"
+            );
+            for places in off {
+                let got = a_shift(body, places, still, &moves);
+                assert_eq!(got, changed, "{what} of another, still {still}, {places:?}");
+            }
+        }
+    }
+    // Every combination: moved, a try got it out, a reading was undecided; its result, and whether it stops the job.
+    let all = [
+        ((false, false, false), (Verdict::NoTryGotOut, true)),
+        ((false, false, true), (Verdict::Undecided, false)),
+        ((false, true, false), (Verdict::Out, false)),
+        ((false, true, true), (Verdict::Out, false)),
+        ((true, false, false), (Verdict::Moved, true)),
+        ((true, false, true), (Verdict::Moved, false)),
+        ((true, true, false), (Verdict::Moved, false)),
+        ((true, true, true), (Verdict::Moved, false)),
+    ];
+    for ((moved, out, undecided), want) in all {
+        let got = verdict(moved, out, undecided);
+        assert_eq!(got, want, "moved {moved}, out {out}, undecided {undecided}");
+        say!("KNOWN: moved {moved}, out {out}, undecided {undecided}: {got:?}");
+    }
+    say!("KNOWN: every case of a move with no known reason, and every result, is as it must be");
 }
 
 /// Reads kept worlds' logs, and changes nothing: each run folder named in `ONTO_KEPT` (joined by `:`) holds its worlds
