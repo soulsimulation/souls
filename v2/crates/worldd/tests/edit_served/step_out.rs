@@ -646,7 +646,10 @@ fn step_out_a_second_window_and_one_left_open_fail() {
     assert!(left.is_err(), "one left open fails");
     assert!(WINDOW.with_borrow(Option::is_none), "and is not kept");
     WINDOW.set(Some((1, Vec::new())));
-    assert!(std::panic::catch_unwind(none_open).is_err(), "nor opened on");
+    assert!(
+        std::panic::catch_unwind(none_open).is_err(),
+        "nor opened on"
+    );
     WINDOW.set(None);
     none_open();
     no_window_left_open();
@@ -655,9 +658,10 @@ fn step_out_a_second_window_and_one_left_open_fail() {
 /// A known answer for [`every_entry`] and [`world_said`] on a real world's whole log, 4.7 MB, too big to keep here: the
 /// first run of `step_out_real_grips_short_spans_go_in` with counted puts (at c8e308441, 30 Nov). Read by hand, it has
 /// one step aside, entry 9366: the walker 95:2, the body moved and the entry's own node 95:0. The make-way that came
-/// with it is entry 9365, of 95:0. Its three puts each have a `souls:fit` and a `souls:fitted`. How often the raw bytes
-/// hold each event's name, counted apart from any reader, is how many of it the reader has. With its last byte left
-/// off, its end is torn, and with one changed in its middle, it can't be read: both are errors.
+/// with it is entry 9365, of 95:0. Its three puts each have a carry track that says `souls:fit` (its field 3) and one
+/// that says `souls:fitted`. How often the raw bytes hold each event's name, or what a track says, counted apart from
+/// any reader, is how many of it the reader has. With its last byte left off, its end is torn, and with one changed in
+/// its middle, it can't be read: both are errors.
 #[test]
 #[ignore = "reads a kept world's whole log: STEP_OUT_KEPT_LOG is its path"]
 fn step_out_the_kept_logs_step_aside_is_found() {
@@ -666,18 +670,30 @@ fn step_out_the_kept_logs_step_aside_is_found() {
     let entries = every_entry(&log).expect("every record");
     let numbers = (entries[0].envelope.sequence, last_entry(&entries));
     say!("{} entries, {numbers:?}", entries.len());
-    let count = |name: &str| {
-        let events = entries.iter().flat_map(|e| e.events.iter().flatten());
-        let read = events.filter(|ev| ev.name.as_str() == name).count();
-        // As the log's bytes have a name: a text of its length, then its letters.
+    let events = || entries.iter().flat_map(|e| e.events.iter().flatten());
+    // As the log's bytes have a name: a text of its length, then its letters.
+    let raw = |name: &str| {
         let mut raw = vec![0x60 + u8::try_from(name.len()).unwrap()];
         raw.extend_from_slice(name.as_bytes());
-        let bytes = log.windows(raw.len()).filter(|w| *w == raw).count();
-        say!("{name}: {read} read, {bytes} in the raw bytes");
-        assert_eq!(read, bytes, "{name}");
+        log.windows(raw.len()).filter(|w| *w == raw).count()
+    };
+    let says = |track: &str| {
+        let tracks = events().filter(|ev| ev.name.as_str() == "souls:carry-track");
+        let says = |v: Option<&Value>| matches!(v, Some(Value::Text(n)) if n.as_str() == track);
+        let read = tracks.filter(|ev| says(ev.fields.get(&3))).count();
+        say!(
+            "a carry track that says {track}: {read} read, {} in the raw bytes",
+            raw(track)
+        );
+        (read, raw(track))
+    };
+    assert_eq!((says("souls:fit"), says("souls:fitted")), ((3, 3), (3, 3)));
+    let count = |name: &str| {
+        let read = events().filter(|ev| ev.name.as_str() == name).count();
+        say!("{name}: {read} read, {} in the raw bytes", raw(name));
+        assert_eq!(read, raw(name), "{name}");
         read
     };
-    assert_eq!((count("souls:fit"), count("souls:fitted")), (3, 3));
     assert_eq!((count("souls:step-aside"), count("souls:make-way")), (1, 1));
     for none in ["souls:walk-out", "souls:walked-out", "souls:restarted"] {
         assert_eq!(count(none), 0);
@@ -713,7 +729,10 @@ fn step_out_the_kept_logs_step_aside_is_found() {
     changed[log.len() / 2] ^= 1;
     let e = every_entry(&changed).expect_err("a byte changed in its middle");
     assert_ne!(e, TORN, "damage, not a torn end");
-    say!("with a byte changed in its middle: {}", &e[..e.len().min(160)]);
+    say!(
+        "with a byte changed in its middle: {}",
+        &e[..e.len().min(160)]
+    );
 }
 
 /// Known answers for [`world_said`], in the entries the engine itself writes. In a step aside, the walker (field 1) is
@@ -887,8 +906,7 @@ fn stepped_clear(
 }
 
 /// Each carrier walks 1 m further out from `mid`, answered done: nobody is left unable to move.
-fn both_walk_off(c: &mut StandCrew, mid: Vec3) {
-    open_window(&c.w);
+fn walk_both_off(c: &mut StandCrew, mid: Vec3) {
     let at = rest(&c.w, &[c.fb, c.bb]);
     let g = c.g;
     for (k, p) in at.iter().enumerate() {
@@ -902,6 +920,13 @@ fn both_walk_off(c: &mut StandCrew, mid: Vec3) {
     for (k, (a, b)) in at.iter().zip(&off).enumerate() {
         assert!(plan(*a, *b) >= 600_000, "carrier {k} moved: {a:?} to {b:?}");
     }
+}
+
+/// [`walk_both_off`] in a window of its own: the world moves nobody meanwhile. Inside another window, that one covers
+/// [`walk_both_off`] alone.
+fn both_walk_off(c: &mut StandCrew, mid: Vec3) {
+    open_window(&c.w);
+    walk_both_off(c, mid);
     close_window(c, "as they walked off");
 }
 
@@ -1367,7 +1392,7 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         let got = c.hands[k].act("activity:leave", crew, BTreeMap::new());
         say!("{what}: carrier {k} leaves the crew: {got:?}");
     }
-    both_walk_off(c, goes.at);
+    walk_both_off(c, goes.at);
     nobody_near(c, control, "the control");
     nobody_near(c, post, "the post");
     let (got, off) = sent(c, control);
@@ -1408,7 +1433,10 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         let (got, off) = sent(c, v3(far.x + side * M, 0, far.z));
         assert!(got.kind == 1 && off <= 60_000, "away again: {got:?}");
     }
-    close_window(c, "from the put to the end of the running ground's readings");
+    close_window(
+        c,
+        "from the put to the end of the running ground's readings",
+    );
 }
 
 /// The ground is cut again after a put at a point, in the running world itself.
