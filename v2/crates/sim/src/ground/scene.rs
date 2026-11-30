@@ -1134,6 +1134,29 @@ pub fn stands_in_at(
     Ok(body_in(&boxes, at, radius))
 }
 
+/// [`stands_in_at`] as the walkers' ground is cut round the part (#5547, [`super::cut_round`]): whether a body of
+/// `radius` mm whose feet are at `at` would be left off the ground once `part` stands with the pose `place`, `turn` in
+/// the frame `to`.
+#[allow(clippy::too_many_arguments)]
+pub fn cut_at(
+    tree: &Tree,
+    ground: Id,
+    part: Id,
+    to: Frame,
+    place: Vec3,
+    turn: Quat,
+    radius: i64,
+    at: Vec3,
+) -> Result<bool, String> {
+    let g = tree.handle(ground).ok_or("no such ground")?;
+    let boxes = site_boxes(tree, g, part, to, place, turn)?;
+    Ok(boxes.iter().any(|s| {
+        s.y1 > at.y + BODY_LOW * 1000
+            && s.y0 < at.y + BODY_HIGH * 1000
+            && super::cut_round(&s.ring, [at.x, at.z], radius)
+    }))
+}
+
 /// The boxes of `part` with the pose `place`, `turn` in the frame `to`, in the frame of the ground `g`.
 fn site_boxes(
     tree: &Tree,
