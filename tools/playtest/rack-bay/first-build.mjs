@@ -61,7 +61,7 @@ const BEAM_FROM = '0.76';
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
 /** The wide camera (both bays, the piles and the crews, from the south-east) and the closer one on bay 1 from the
  *  north-east, the stair beyond it, for stills; the old page's eye and at, metres. */
-export const CAMERAS = { wide: ['14.5,5.5,16.5', '4,1.3,8.5'], close: ['10,3.6,4', '3.5,1.4,7.5'] };
+export const CAMERAS = { wide: ['12.7,4.8,15.1', '4,1.1,8.5'], close: ['10,3.6,4', '3.5,1.4,7.5'] };
 /** E305.2: what the driver had to know from outside `look`, `next` and `try` (each answer's own words). */
 export const OUTSIDE = [
   'where the creator lays each part (beams 2.4 and 3 m outside the row level with their places, 2x4s 4.7 m east, the flight 0.8 m west and 2.4 m south of its place): the plan names places, not piles',
