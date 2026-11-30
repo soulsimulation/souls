@@ -2394,6 +2394,8 @@ mod carry_round;
 mod put_off_surface;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/step_out_proof.rs"]
+mod step_out_proof;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
