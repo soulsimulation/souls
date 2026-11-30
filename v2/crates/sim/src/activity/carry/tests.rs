@@ -2188,7 +2188,7 @@ mod unchanged {
                 load.lies_along(turn)
             );
         }
-        let id = |n| replica::ids::Id::new(im.nodes["world"].scope(), 900_000 + n).unwrap();
+        let id = |n: u64| replica::ids::Id::new(im.nodes["world"].scope(), 900_000 + n).unwrap();
         let sides = [
             (id(3), [200_000, load.half_width + 450_000]),
             (id(4), [-300_000, -load.half_width - 450_000]),
