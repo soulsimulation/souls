@@ -1,12 +1,12 @@
 //! #5580 on a served world, by Souls' own intents through a real gateway: a crew place is within reach of its grip,
-//! for every carryable kind in the library (`content/kinds`, each a load by `Load::of`), and a carrier sent to the place
-//! a refusal names takes the part from there, wherever the rest of its crew stands.
+//! for every carryable kind in the library (`content/kinds`, each a load by `Load::of`), and whichever end goes to the
+//! place a refused take gives it, the take is admitted from there.
 //!
 //! N2's test world with, on its square, one of each such kind as a creator places it (one whose length is its height
-//! laid flat along +x, its foot at its spot), and one more rack beam for T7c's r14 case.
+//! laid flat along +x, its foot at its spot), and two more rack beams for T7c's r14 case.
 
 use super::grips::{crew_at, said};
-use super::lying::{next_place, walk_all};
+use super::lying::walk_all;
 use super::*;
 
 /// Every carryable kind in the library: its entry's file, its kind, and its entry.
@@ -67,11 +67,12 @@ fn placed(dir: &Path, ground: Id, kind: &str, at: Vec3) -> Id {
     })
 }
 
-/// Waits until each of `bodies` stands within 20 mm of its place, at most 20 s each: how far each stood then, µm.
+/// Waits until each of `bodies` stands within 20 mm of its place, at most 2 s each (a walk may end within 50 mm of it,
+/// and is under way until then): how far each stood then, µm.
 async fn settled(dir: &Path, bodies: &[Id], places: &[Vec3]) -> Vec<i64> {
     let mut off = Vec::new();
     for (b, p) in bodies.iter().zip(places) {
-        off.push(close_to(dir, *b, *p, 20_000, 20).await);
+        off.push(close_to(dir, *b, *p, 20_000, 2).await);
     }
     off
 }
@@ -82,13 +83,13 @@ fn spot_of(k: usize) -> Vec3 {
     Vec3::new((col * 14 - 24) * M, 0, (row * 12 - 26) * M)
 }
 
-/// The rack beam for r14, along z.
-fn r14_at() -> Vec3 {
-    Vec3::new(-24 * M, 0, 24 * M)
+/// The two rack beams for r14, along z.
+fn r14_at() -> [Vec3; 2] {
+    [-24, -10].map(|x| Vec3::new(x * M, 0, 24 * M))
 }
 
 /// [`world`] with every carryable kind's entry, one of each placed at [`spot_of`] (laid flat when its length is its
-/// height) and a rack beam at [`r14_at`].
+/// height) and a rack beam at each of [`r14_at`].
 fn library_world(d: &Path) -> String {
     let mut f = json::parse(&world(d)).unwrap();
     let json::Value::Obj(top) = &mut f else {
@@ -100,13 +101,11 @@ fn library_world(d: &Path) -> String {
         std::fs::copy(p, d.join("entries").join(p.file_name().unwrap())).unwrap();
     }
     let reference = |kind: &str| format!("p5580-{}@1", plain(kind).replace('_', "-"));
-    let mut things = vec![(
-        "r14-beam".to_owned(),
-        reference("mars:rack_beam"),
-        r14_at(),
-        0,
-        false,
-    )];
+    let mut things = Vec::new();
+    for (n, at) in r14_at().into_iter().enumerate() {
+        let id = format!("r14-beam-{n}");
+        things.push((id, reference("mars:rack_beam"), at, 0, false));
+    }
     for (k, (_, kind, e)) in kinds.iter().enumerate() {
         let b = e
             .get("geometry")
@@ -180,8 +179,9 @@ fn at_place(mid: Vec3, axis: [i64; 2], place: [i64; 2]) -> Vec3 {
 /// `part:take`) or lifted (`carry:lift`) by a crew of its own size, each carrier at the place the world gives it
 /// (`Load::places`, `Load::side_places`): within reach of its grip, so admitted, and set down. Then
 /// T7c's r14: a rack beam's front stands 0.25 m beyond its place and its back 0.2 m beyond its own, so the crew,
-/// holding the beam between them, leaves the front 0.74 m from its grip: the take is refused `part.grip-out-of-reach`,
-/// naming the front and a place reckoned from where its back stands; it walks there and the take is admitted.
+/// holding the beam between them, leaves the front out of its reach: the take is refused `part.grip-out-of-reach`,
+/// naming the front at its own place, or the back at its own. The front walks there, its walk ending within 50 mm of
+/// it, and the take is admitted; on a second beam the back walks instead, and it is.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place_takes_from_there()
 {
@@ -242,7 +242,9 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
             Err((name, _)) if name == "part.not-a-part" => {
                 let got = souls[0].act_why("carry:lift", carry, target).await;
                 said(&served);
-                got.unwrap_or_else(|r| panic!("{kind} lifted from its places, {off:?} µm off: {r:?}"));
+                got.unwrap_or_else(|r| {
+                    panic!("{kind} lifted from its places, {off:?} µm off: {r:?}")
+                });
                 "carry:lift"
             }
             Err(r) => {
@@ -269,40 +271,46 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
         "the library's carryable kinds: {taken:?}"
     );
 
-    // r14: the beam along z, its front north.
-    let beam = placed(&dir, ground, "mars:rack_beam", r14_at());
+    // r14: each beam along z, its front north; on the first the front walks, on the second the back.
     let l = Load::of(&construction("rack_beam.json")).unwrap();
     let [back, front] = l.places();
-    let (f, k) = (
-        at_place(r14_at(), [0, 1], [front + 250_000, -30_000]),
-        at_place(r14_at(), [0, 1], [back - 200_000, 0]),
-    );
-    let carry = crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &[f, k]).await;
-    settled(&dir, &bodies[..2], &[f, k]).await;
-    let target = BTreeMap::from([(1, beam.to_value())]);
-    let got = souls[0].act_why("part:take", carry, target.clone()).await;
-    said(&served);
-    println!("r14: the front 0.25 m beyond its place, the back 0.2 m beyond its own: {got:?}");
-    let (name, detail) = got.expect_err("the front out of reach");
-    assert_eq!(name, "part.grip-out-of-reach");
-    assert!(detail.starts_with("the front stands "), "{detail}");
-    let to = next_place(&detail);
-    // Reckoned from where the back stands: about 0.2 m short of its place off the beam's middle (as near as the back's
-    // walk ended).
-    let want = at_place(r14_at(), [0, 1], [front - 200_000, 0]);
-    assert!(
-        (to.x - want.x).abs() <= 300_000 && (to.z - want.z).abs() <= 300_000,
-        "the place reckoned from the back: {to:?}, near {want:?}: {detail}"
-    );
-    walk_all(&mut souls, &dir, ground, &bodies, &[0], &[to]).await;
-    settled(&dir, &bodies[..1], &[to]).await;
-    souls[0]
-        .act_why("part:take", carry, target)
-        .await
-        .unwrap_or_else(|r| panic!("r14: taken from the place the front was named: {r:?}"));
-    souls[1]
-        .act("carry:set-down", carry, BTreeMap::new())
-        .await
-        .expect("set down");
+    for (walks, at) in r14_at().into_iter().enumerate() {
+        let beam = placed(&dir, ground, "mars:rack_beam", at);
+        let (f, k) = (
+            at_place(at, [0, 1], [front + 250_000, -30_000]),
+            at_place(at, [0, 1], [back - 200_000, 0]),
+        );
+        let carry = crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &[f, k]).await;
+        let off = settled(&dir, &bodies[..2], &[f, k]).await;
+        let target = BTreeMap::from([(1, beam.to_value())]);
+        let got = souls[0].act_why("part:take", carry, target.clone()).await;
+        said(&served);
+        println!("r14, {off:?} µm off the offsets: {got:?}");
+        let (name, detail) = got.expect_err("the front out of reach");
+        assert_eq!(name, "part.grip-out-of-reach");
+        assert!(detail.starts_with("the front stands "), "{detail}");
+        // The front's own place first, then the back's, both 0.34 m beyond the beam's ends, in whole millimetres.
+        let own = [front, back].map(|p| at_place(at, [0, 1], [p, 0]));
+        let mm = |v: Vec3| format!("stand at ({}, {}) mm", v.x / 1000, v.z / 1000);
+        let words = format!("next: {}; or the back {}", mm(own[0]), mm(own[1]));
+        assert!(detail.ends_with(&words), "{detail}, not {words}");
+        walk_all(&mut souls, &dir, ground, &bodies, &[walks], &[own[walks]]).await;
+        let off = settled(&dir, &bodies[walks..=walks], &[own[walks]]).await[0];
+        println!("r14: carrier {walks} ended its walk {off} µm from its place");
+        assert!(off <= 50_000, "its walk ended {off} µm from its place");
+        souls[0]
+            .act_why("part:take", carry, target)
+            .await
+            .unwrap_or_else(|r| panic!("r14: taken once carrier {walks} walked there: {r:?}"));
+        souls[1]
+            .act("carry:set-down", carry, BTreeMap::new())
+            .await
+            .expect("set down");
+        for s in souls.iter_mut().take(2) {
+            s.act("activity:leave", carry, BTreeMap::new())
+                .await
+                .expect("a leave is always accepted");
+        }
+    }
     drop(served);
 }

@@ -748,36 +748,45 @@ impl Setting {
 
 impl Crew<'_> {
     /// [`out_of_reach`] for the crew's carriers ([`Crew::carriers`]), the load held at `held` with the crew's node at
-    /// `node`, its refusal in E103 D3's words (E202, #5424): the carrier by its role, its grip by its point name, how far
-    /// it stands from its hold, and `; next: stand at (x, z) mm` on the ground's plan: an end carrier at its place
-    /// beyond its grip ([`Load::places`]; for a load that stands, [`sim::activity::carry::REACH`] beyond its edge on the
-    /// carriers' line), a side beside its grip, [`sim::activity::carry::SIDE_REACH`] off the load's side it stands on.
-    /// Each place is reckoned from where the rest of the crew stands (#5580), as the crew will hold the load, centred
-    /// between its front and its back: an end the crew's span (between [`Load::places`]) from the other end along the
-    /// load's axis, a side beside its grip from the middle of the front and the back. So a carrier at its place reaches
-    /// its hold wherever the others stand (the other end within a walk's end, 0.3 m, of its own place off the load's
-    /// middle; farther, the named end's place is its own off the middle). One whose walk ends off that place moves the
-    /// crew's middle, and so its hold, half as far: it still reaches within twice what its place leaves of
-    /// [`GRIP_REACH`] (a rack beam: 0.37 m; a lying 2.4 m or 12 ft frame: 82 mm). The carrier named is the one farthest
-    /// from its place when one stands more than [`PLACED`] off it (the front and the back are as far off theirs, one
-    /// end too far off taking the other's hold out of its reach as well: the one farther from its place off the load's
-    /// middle is named, so the crew stays on the load), else the first out of reach. One out of reach only above its standing reach is refused as
-    /// [`out_of_reach`] says, with no place: walking does not reach it. The load's middle on the plan at `middle`, its
-    /// long axis there `axis` (none when it stands).
+    /// `node`, its refusal in E103 D3's words (E202, #5424), naming the member whose own move is enough and where it
+    /// stands for it (#5580): its role, its grip by its point name, how far it stands from its hold, and
+    /// `; next: stand at (x, z) mm` on the ground's plan. The crew holds the load centred between its front and its
+    /// back, so one end too far off takes the other's hold out of its reach as well: the member named may be within
+    /// reach itself, and the words then say who is not. The load's middle on the plan is at `middle`, its long axis
+    /// there `axis` (none when it stands); held `as_lies` (a take) it keeps that axis, else (a lift) it is held along
+    /// the line from its back to its front.
+    ///
+    /// - **An end's place** is off the load's middle, where the load is ([`Load::places`]; for a load that stands,
+    ///   [`sim::activity::carry::REACH`] beyond its edge on the carriers' line), so never nearer a low load's end than
+    ///   [`sim::activity::carry::END_CLEAR`]: its own, or as far along and as far aside as the other end stands.
+    ///   Whichever first is **sure** is its target ([`Crew::target`]): from there, all others where they are, every
+    ///   carrier reaches ([`Crew::sure`]).
+    /// - **An end or a side out of reach:** the end with a target; of two, the one farther from its own, the front when
+    ///   as far, and the other's move too (`; or the back stand at (x, z) mm`). When an end is out of reach and neither
+    ///   has a target, the end farther from its own place is named there. This can repeat on a load with less than
+    ///   [`ARRIVES`] of reach left at its places (the lying 2.4 m and 12 ft frames, 41 mm): a walk does not move an end
+    ///   already that near its place, and both can be, too far apart.
+    /// - **A side out of reach and no end's move enough:** that side, beside its grip,
+    ///   [`sim::activity::carry::SIDE_REACH`] off the load's side it stands on, from the middle of the front and the
+    ///   back, where the load is held; from the load's own middle when that is nearer the side of the load as it lies
+    ///   than [`sim::activity::carry::END_CLEAR`].
+    /// - **Out of reach only above standing reach:** refused as [`out_of_reach`] says, with no place: walking does not
+    ///   reach it.
     pub fn reach(
         &self,
         held: (Vec3, Quat),
         node: (Vec3, Quat),
         middle: [i64; 2],
         axis: Option<[i64; 2]>,
+        as_lies: bool,
     ) -> R<()> {
-        use sim::activity::carry::{REACH, SIDE_REACH};
+        use sim::activity::carry::{END_CLEAR, REACH, SIDE_REACH};
         let carriers = self.carriers(held)?;
         let Err(r) = out_of_reach(&carriers, node) else {
             return Ok(());
         };
-        let (f, k) = (self.front.feet, self.back.feet);
-        let line = [f.x - k.x, f.z - k.z];
+        let (f, k) = (xz(self.front.feet), xz(self.back.feet));
+        let line = [f[0] - k[0], f[1] - k[1]];
         let dot = |a: [i64; 2], b: [i64; 2]| {
             i128::from(a[0]) * i128::from(b[0]) + i128::from(a[1]) * i128::from(b[1])
         };
@@ -796,103 +805,139 @@ impl Crew<'_> {
             &self
                 .sides
                 .iter()
-                .map(|s| (s.body, Carry::place_of(f, k, s.feet)))
+                .map(|s| (s.body, Carry::place_of(self.front.feet, self.back.feet, s.feet)))
                 .collect::<Vec<_>>(),
         )?;
-        let end = |front: bool| -> R<i64> {
-            Ok(match axis {
-                Some(_) => load.places()[usize::from(front)],
-                None => {
-                    let e = load.held_at(held.0, held.1)?.held_half()?.x + REACH;
-                    if front { e } else { -e }
-                }
-            })
-        };
-        let plan = |p: [i64; 2], q: [i64; 2]| {
-            (i128::from(p[0] - q[0]).pow(2) + i128::from(p[1] - q[1]).pow(2)).isqrt()
-        };
-        // #5580: the crew's span, the front's place from the back's, and the middle of the two, where the load is held.
-        let span = end(true)? - end(false)?;
-        let mid = [(f.x + k.x) / 2, (f.z + k.z) / 2];
-        let ends = plan([f.x, f.z], Load::stand_at([k.x, k.z], a, [span, 0]));
-        // The front's and the back's places off the load's middle; an end's place is reckoned from the other end only
-        // while that one stands within a walk's end of its own (else the crew would drift off the load: it is named
-        // its place off the middle, and the other end next if still out of reach).
-        let own = |front: bool| -> R<[i64; 2]> { Ok(Load::stand_at(middle, a, [end(front)?, 0])) };
-        let near = |at: Vec3, front: bool| -> R<bool> {
-            Ok(plan([at.x, at.z], own(front)?) <= i128::from(STEP_IN))
-        };
-        // Each carrier with its role, its grip's name, its place from where the rest of its crew stands, how far it is
-        // from it, and how far from its place off the load's middle.
-        let mut placed = Vec::new();
+        // Each carrier, the name of its grip, where it holds the load on the plan with the crew's node at `node`, and
+        // how far it stands from there.
+        let mut at = Vec::new();
         for c in &carriers {
             let name = holds
                 .iter()
                 .find(|h| h.body == c.body)
-                .map_or("its grip".to_owned(), |h| h.grip.clone());
-            let (role, place, at) = if c.body == self.front.body {
-                let at = match near(k, false)? {
-                    true => Load::stand_at([k.x, k.z], a, [span, 0]),
-                    false => own(true)?,
-                };
-                ("the front".to_owned(), [end(true)?, 0], Some(at))
+                .map_or("its grip", |h| h.grip.as_str());
+            let g = node
+                .1
+                .rotate(c.grip)
+                .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
+            let grip = [node.0.x + g.x, node.0.z + g.z];
+            at.push((c, name, grip, plan(xz(c.feet), grip)));
+        }
+        let is_end = |c: &Carrier| c.body == self.front.body || c.body == self.back.body;
+        let out = |off: i128| off > i128::from(GRIP_REACH);
+        // Out of reach above it, not on the plan: no place on the ground reaches it.
+        let Some(first) = at.iter().find(|(.., off)| out(*off)) else {
+            return Err(r);
+        };
+        let role = |c: &Carrier| {
+            if c.body == self.front.body {
+                "the front".to_owned()
             } else if c.body == self.back.body {
-                let at = match near(f, true)? {
-                    true => Load::stand_at([f.x, f.z], a, [-span, 0]),
-                    false => own(false)?,
-                };
-                ("the back".to_owned(), [end(false)?, 0], Some(at))
+                "the back".to_owned()
             } else {
-                // Its grip between the ends, by its own order (the kind's grips: its ends first and last).
-                let k = self.grips[1..]
-                    .iter()
-                    .position(|g| g.name == name)
-                    .unwrap_or(0);
-                let along = load.inner_own().get(k).copied().unwrap_or(0);
-                let d = [c.feet.x - middle[0], c.feet.z - middle[1]];
-                let plus =
-                    i128::from(a[0]) * i128::from(d[1]) - i128::from(a[1]) * i128::from(d[0]) > 0;
-                let off = load.half_width + SIDE_REACH;
-                (
-                    format!("the side carrier {}", show(c.body)),
-                    [along, if plus { off } else { -off }],
-                    None,
-                )
-            };
-            let feet = [c.feet.x, c.feet.z];
-            let to = at.unwrap_or_else(|| Load::stand_at(mid, a, place));
-            let off = if at.is_some() { ends } else { plan(feet, to) };
-            let canon = plan(feet, Load::stand_at(middle, a, place));
-            placed.push((c, role, name, to, off, canon));
-        }
-        let farthest = placed
+                format!("the side carrier {}", show(c.body))
+            }
+        };
+        // The back's and the front's places along the load from its middle, and where they hold it.
+        let (places, along) = match axis {
+            Some(_) => (load.places(), load.grips.map(|g| load.hold_along(g))),
+            None => {
+                let e = load.held_at(held.0, held.1)?.held_half()?.x;
+                ([-e - REACH, e + REACH], [-e, e])
+            }
+        };
+        let beside: Vec<_> = at
             .iter()
-            .max_by_key(|p| (p.4, p.5))
-            .filter(|p| p.4 > i128::from(PLACED));
-        let first = placed.iter().find(|p| out_of_reach(&[*p.0], node).is_err());
-        let Some((c, role, name, to, _, _)) = farthest.or(first) else {
-            return Err(r);
+            .filter(|(c, ..)| !is_end(c))
+            .map(|(c, _, grip, _)| (xz(c.feet), *grip))
+            .collect();
+        // How far aside of the load's axis a point stands, + to its left.
+        let across = |p: [i64; 2]| {
+            let d = [p[0] - middle[0], p[1] - middle[1]];
+            let l = dot(a, a).isqrt().max(1);
+            i64::try_from(dot([-a[1], a[0]], d) / l).unwrap_or(0)
         };
-        // Where it holds the load, on the plan, with the crew's node at `node`.
-        let g = node
-            .1
-            .rotate(c.grip)
-            .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
-        let grip = [node.0.x + g.x, node.0.z + g.z];
-        let off = plan([c.feet.x, c.feet.z], grip);
-        if off <= i128::from(GRIP_REACH) && farthest.is_none() {
-            // Out of reach above it, not on the plan: no place on the ground reaches it.
-            return Err(r);
-        }
-        let between = if role.starts_with("the side") {
-            ", the nearest free grip between its ends,"
-        } else {
+        let own = places.map(|p| Load::stand_at(middle, a, [p, 0]));
+        let dir = axis.filter(|_| as_lies).map(|_| a);
+        let targets = [(0, f), (1, k)].map(|(end, other)| {
+            let square = Load::stand_at(middle, a, [places[end], across(other)]);
+            self.target(end, [own[end], square], (along, &beside), dir)
+        });
+        // The end (the front when as far) that stands farther from its of `to`.
+        let farther = |to: [[i64; 2]; 2]| usize::from(plan(f, to[1]) >= plan(k, to[0]));
+        let ends_out = at.iter().any(|(c, .., off)| is_end(c) && out(*off));
+        let named = match targets {
+            [Some(back), Some(front)] => {
+                let to = [back, front];
+                let end = farther(to);
+                Some((end, to[end], Some((1 - end, to[1 - end]))))
+            }
+            [Some(to), None] => Some((0, to, None)),
+            [None, Some(to)] => Some((1, to, None)),
+            [None, None] if ends_out => {
+                let end = farther(own);
+                Some((end, own[end], None))
+            }
+            [None, None] => None,
+        };
+        let (who, to, or) = match named {
+            Some((end, to, or)) => {
+                let body = [self.back.body, self.front.body][end];
+                let Some(who) = at.iter().find(|(c, ..)| c.body == body) else {
+                    return Err(r);
+                };
+                (who, to, or)
+            }
+            None => {
+                // Its grip between the ends, by its own order (the kind's grips: its ends first and last).
+                let n = self.grips[1..]
+                    .iter()
+                    .position(|g| g.name == first.1)
+                    .unwrap_or(0);
+                let mid = [(f[0] + k[0]) / 2, (f[1] + k[1]) / 2];
+                let off = load.half_width + SIDE_REACH;
+                let plus = across(xz(first.0.feet)) > across(mid);
+                let place = [
+                    load.inner_own().get(n).copied().unwrap_or(0),
+                    if plus { off } else { -off },
+                ];
+                let to = Load::stand_at(mid, a, place);
+                let near = axis.is_some() && across(to).abs() - load.half_width < END_CLEAR;
+                let to = if near {
+                    Load::stand_at(middle, a, place)
+                } else {
+                    to
+                };
+                (first, to, None)
+            }
+        };
+        let (c, name, grip, off) = who;
+        let between = if is_end(c) {
             ""
+        } else {
+            ", the nearest free grip between its ends,"
         };
+        let within = if out(*off) {
+            String::new()
+        } else {
+            format!(
+                ", within reach, but {} is not while it stands there",
+                role(first.0)
+            )
+        };
+        let or = or.map_or(String::new(), |(end, p)| {
+            let other = ["the back", "the front"][end];
+            format!(
+                "; or {other} stand at ({}, {}) mm",
+                p[0] / 1000,
+                p[1] / 1000
+            )
+        });
         Err(refusal(
             r.name,
             format!(
-                "{role} stands {} mm from {name}{between} at ({}, {}) mm; at most {} mm; next: stand at ({}, {}) mm",
+                "{} stands {} mm from {name}{between} at ({}, {}) mm{within}; at most {} mm; next: stand at ({}, {}) mm{or}",
+                role(c),
                 off / 1000,
                 grip[0] / 1000,
                 grip[1] / 1000,
@@ -902,11 +947,58 @@ impl Crew<'_> {
             ),
         ))
     }
+
+    /// Whether every carrier would reach its hold on the plan, half of [`ARRIVES`] to spare (an end that ends its walk
+    /// that far off moves the crew's middle, and so every hold, at most half as far), with the back and the front at
+    /// `ends` and the rest where they are: the ends' holds `along` the load from the crew's middle, the back's first,
+    /// on its axis `dir` (none: the line between the ends); `beside`, each side's feet and its hold now, which moves
+    /// as the crew's middle does.
+    fn sure(
+        &self,
+        ends: [[i64; 2]; 2],
+        (along, beside): ([i64; 2], &[([i64; 2], [i64; 2])]),
+        dir: Option<[i64; 2]>,
+    ) -> bool {
+        let mid = |[k, f]: [[i64; 2]; 2]| [(f[0] + k[0]) / 2, (f[1] + k[1]) / 2];
+        let (was, is) = (mid([xz(self.back.feet), xz(self.front.feet)]), mid(ends));
+        let dir = dir.unwrap_or([ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]]);
+        let near = |p, hold| plan(p, hold) <= i128::from(GRIP_REACH - ARRIVES / 2);
+        (0..2).all(|e| near(ends[e], Load::stand_at(is, dir, [along[e], 0])))
+            && beside
+                .iter()
+                .all(|(p, h)| near(*p, [h[0] + is[0] - was[0], h[1] + is[1] - was[1]]))
+    }
+
+    /// Where end `end` (0 the back, 1 the front) stands so that its move alone is enough: the first of `places` that is
+    /// [`Crew::sure`], if any.
+    fn target(
+        &self,
+        end: usize,
+        places: [[i64; 2]; 2],
+        holds: ([i64; 2], &[([i64; 2], [i64; 2])]),
+        dir: Option<[i64; 2]>,
+    ) -> Option<[i64; 2]> {
+        places.into_iter().find(|p| {
+            let mut ends = [xz(self.back.feet), xz(self.front.feet)];
+            ends[end] = *p;
+            self.sure(ends, holds, dir)
+        })
+    }
 }
 
-/// How far a carrier may stand off the place a refusal gives it and still count as standing there, µm (E202): a
-/// walk ends within a body's width of where it was sent.
-pub const PLACED: i64 = 150_000;
+/// A point's place on the plan, µm.
+fn xz(v: Vec3) -> [i64; 2] {
+    [v.x, v.z]
+}
+
+/// How far two points are apart on the plan, µm.
+fn plan(p: [i64; 2], q: [i64; 2]) -> i128 {
+    (i128::from(p[0] - q[0]).pow(2) + i128::from(p[1] - q[1]).pow(2)).isqrt()
+}
+
+/// How far from the place it was sent to a walk to it may end, µm (#5580): a walk to a granted spot ends so near it,
+/// and the spot is the place itself when a body may stand there and nobody holds it.
+const ARRIVES: i64 = skills::route::AT_SPOT;
 
 /// A crew's node on its set-in track or its way back (#5067 item 3, [`Assembly::tracks`]): its crew, where the node is
 /// on its ground (µm), when the track ends, whether it is the way back, and its carriers, held to their reach on it.
@@ -1875,7 +1967,7 @@ impl Assembly {
         if let Some(c) = crew {
             let axis = c.load.lies_along(at.rot)?;
             let m = [at.pos.x + off.x, at.pos.z + off.z];
-            c.reach((slot, inside), (frame, turn), m, axis)?;
+            c.reach((slot, inside), (frame, turn), m, axis, true)?;
         }
         out_of_reach(&carriers, (frame, turn))?;
         // The crew's node is set where the part is, so its change of parent moves nothing (#5067): from there the
@@ -3327,6 +3419,7 @@ mod tests {
                 (Vec3::new((f + b) / 2, HEIGHT, 0), Quat::IDENTITY),
                 [0, 0],
                 Some([1, 0]),
+                true,
             )
         };
         assert_eq!(take(front, back), Ok(()));
@@ -3342,85 +3435,247 @@ mod tests {
         );
     }
 
-    /// #5580 (T7c, r14 seed 1): a rack beam lying along x, its middle at the origin, taken by a front 0.25 m beyond its
-    /// place and a back 0.2 m beyond its own: the crew holds the beam between them, so the front stands 0.74 m from its
-    /// grip, out of reach; it is named, with a place reckoned from where the back stands (0.2 m short of its own place
-    /// off the beam's middle), and from there, or anywhere within 0.3 m of it (where a walk there ends), the take is
-    /// admitted. Named from the beam's middle as before, its walk would end where it stood and be refused again.
-    #[test]
-    fn a_front_at_the_place_it_is_named_takes_the_part_wherever_its_back_stands() {
-        use replica::rules::json;
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../content/kinds/construction/rack_beam.json");
-        let e = json::parse(&std::fs::read_to_string(p).expect("the entry")).expect("json");
-        let (load, grips) = (
-            Load::of(&e).expect("a load"),
-            grips::grips_of(&e).expect("grips"),
-        );
-        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
-        let stood = |n, at: [i64; 2]| Stood {
-            body: id(n),
-            feet: Vec3::new(at[0], 0, at[1]),
-            reach: 2_060_000,
-        };
-        let [back, front] = load.places();
-        // As `Assembly::take_check` holds it: the crew's node between them, turned from the back toward the front, the
-        // beam in its slot turned as it lies, its middle at the node.
-        let take = |f: [i64; 2], b: [i64; 2]| {
+    /// A library load at the origin lying along x, to take and to lift (#5580).
+    struct Lies {
+        load: Load,
+        grips: Vec<Grip>,
+    }
+
+    impl Lies {
+        fn of(e: &replica::rules::json::Value) -> Option<Lies> {
+            let (load, grips) = (Load::of(e).ok()?, grips::grips_of(e).expect("grips"));
+            Some(Lies { load, grips })
+        }
+
+        fn construction(file: &str) -> Lies {
+            let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../content/kinds/construction")
+                .join(file);
+            let e = std::fs::read_to_string(p).expect("the entry");
+            Lies::of(&replica::rules::json::parse(&e).expect("json")).expect("a load")
+        }
+
+        /// The reach check of its take (`take`: as `Assembly::take_check` holds it, turned as it lies) or its lift (as
+        /// the engine holds it) by the back and the front at `ends` and sides at `sides`.
+        fn by(&self, take: bool, [b, f]: [[i64; 2]; 2], sides: &[[i64; 2]]) -> R<()> {
+            let stood = |n: u64, [x, z]: [i64; 2]| Stood {
+                body: Id::new(replica::ids::Scope([1; 16]), n).expect("an id"),
+                feet: Vec3::new(x, 0, z),
+                reach: 2_060_000,
+            };
+            let beside: Vec<_> = (3..).zip(sides).map(|(n, at)| stood(n, *at)).collect();
             let crew = Crew {
-                grips: &grips,
-                load: &load,
+                grips: &self.grips,
+                load: &self.load,
                 front: stood(1, f),
                 back: stood(2, b),
-                sides: &[],
+                sides: &beside,
             };
-            let turn = yaw_toward([f[0] - b[0], f[1] - b[1]]).expect("a turn");
-            let inside = conj(turn).expect("conj").then(load.turn).expect("turned");
-            let m = inside.rotate(load.middle).expect("its middle");
-            let node = Vec3::new((f[0] + b[0]) / 2, HEIGHT, (f[1] + b[1]) / 2);
-            crew.reach(
-                (Vec3::new(-m.x, 0, -m.z), inside),
-                (node, turn),
-                [0, 0],
-                Some([1, 0]),
-            )
-        };
-        assert_eq!(take([front, 0], [back, 0]), Ok(()), "at their places");
-        let (f, b) = ([front + 250_000, 30_000], [back - 200_000, 0]);
-        let r = take(f, b).expect_err("the front out of reach");
+            let axis = Some([1, 0]);
+            if !take {
+                let node = Carry::pose_at(crew.front.feet, crew.back.feet, self.load.carried)?;
+                return crew.reach(self.load.held()?, node, [0, 0], axis, false);
+            }
+            let turn = yaw_toward([f[0] - b[0], f[1] - b[1]])?;
+            let inside = conj(turn)?.then(self.load.turn).expect("turned");
+            let m = inside.rotate(self.load.middle).expect("its middle");
+            let slot = Vec3::new(-m.x, 0, -m.z);
+            let height = self.load.held_at(slot, inside)?.carried;
+            let node = Vec3::new((f[0] + b[0]) / 2, height, (f[1] + b[1]) / 2);
+            crew.reach((slot, inside), (node, turn), [0, 0], axis, true)
+        }
+
+        fn take(&self, ends: [[i64; 2]; 2]) -> R<()> {
+            self.by(true, ends, &[])
+        }
+    }
+
+    /// Every `stand at (x, z) mm` in a refusal's words, µm.
+    fn stands(detail: &str) -> Vec<[i64; 2]> {
+        detail
+            .split("stand at (")
+            .skip(1)
+            .map(|s| {
+                let (xz, _) = s.split_once(") mm").expect("(x, z) mm");
+                let (x, z) = xz.split_once(", ").expect("x, z");
+                [x, z].map(|v| v.parse::<i64>().expect("mm") * 1000)
+            })
+            .collect()
+    }
+
+    /// #5580 (T7c, r14 seed 1): a rack beam taken by a front 0.25 m beyond its place and a back 0.2 m beyond its own:
+    /// the crew holds the beam between them, so the front stands 0.74 m from its grip. It is named, at its own place,
+    /// 0.34 m beyond the beam's end, and the back's move is offered too; either alone, ending within 50 mm of its place
+    /// (where a walk to it ends), is admitted.
+    #[test]
+    fn r14_either_end_takes_the_beam_from_the_place_it_is_named() {
+        let beam = Lies::construction("rack_beam.json");
+        let (b, f) = ([-1_711_500, 0], [1_711_500, 0]);
+        assert_eq!(beam.load.places(), [b[0], f[0]]);
+        assert_eq!(beam.take([b, f]), Ok(()), "at their places");
+        let (back, front) = ([-1_911_500, 0], [1_961_500, 30_000]);
+        let r = beam
+            .take([back, front])
+            .expect_err("the front out of reach");
         assert_eq!(r.name, "part.grip-out-of-reach");
-        assert!(
-            r.detail.starts_with("the front stands 739 mm from grip_r"),
-            "{}",
-            r.detail
+        assert_eq!(
+            r.detail,
+            "the front stands 739 mm from grip_r at (1221, 15) mm; at most 700 mm; next: stand at (1711, 0) mm; or the \
+             back stand at (-1711, 0) mm"
         );
-        // Its place: the crew's span on from where the back stands, 0.2 m short of its own off the beam's middle.
-        let to = [front - 200_000, 0];
-        assert!(
-            r.detail
-                .ends_with(&format!("next: stand at ({}, 0) mm", to[0] / 1000)),
-            "{}",
-            r.detail
+        assert_eq!(
+            f[0] - beam.load.half_length,
+            sim::activity::carry::END_CLEAR
         );
         for (dx, dz) in [
             (0, 0),
-            (300_000, 0),
-            (-300_000, 0),
-            (0, 300_000),
-            (212_000, -212_000),
+            (50_000, 0),
+            (-50_000, 0),
+            (0, 50_000),
+            (35_000, -35_000),
         ] {
-            assert_eq!(
-                take([to[0] + dx, to[1] + dz], b),
-                Ok(()),
-                "the front {dx} µm, {dz} µm off the place it was named"
+            let off = |[x, z]: [i64; 2]| [x + dx, z + dz];
+            assert_eq!(beam.take([back, off(f)]), Ok(()), "the front, {dx}, {dz}");
+            assert_eq!(beam.take([off(b), front]), Ok(()), "the back, {dx}, {dz}");
+        }
+    }
+
+    /// #5580: a rack beam whose back is 0.6 m beyond its place is out of its front's reach too, which stands at its
+    /// own place: the back alone is named. With its front 1 m aside instead, either end's move is enough: the front's
+    /// to its own place, or the back's as far aside as the front.
+    #[test]
+    fn the_end_whose_move_is_enough_is_named() {
+        let beam = Lies::construction("rack_beam.json");
+        let (b, f) = ([-1_711_500, 0], [1_711_500, 0]);
+        let r = beam.take([[-2_311_500, 0], f]).expect_err("the back");
+        assert_eq!(
+            r.detail,
+            "the back stands 815 mm from grip_l at (-1496, 0) mm; at most 700 mm; next: stand at (-1711, 0) mm"
+        );
+        assert_eq!(beam.take([b, f]), Ok(()));
+        let aside = [1_711_500, 1_000_000];
+        let r = beam.take([b, aside]).expect_err("the front aside");
+        assert_eq!(
+            r.detail,
+            "the front stands 717 mm from grip_r at (1196, 500) mm; at most 700 mm; next: stand at (1711, 0) mm; or the \
+             back stand at (-1711, 1000) mm"
+        );
+        assert_eq!(beam.take([[-1_711_500, 1_000_000], aside]), Ok(()));
+    }
+
+    /// #5580: every load in `content/kinds`, each end off its place by each of 8 offsets (along, + outward, and aside):
+    /// no place a refusal names for a low load is nearer its end than 0.34 m (its words round down to a millimetre);
+    /// the subject moved exactly to its place, the take is admitted or names another; within two moves it is admitted.
+    #[test]
+    fn every_load_is_taken_within_two_named_moves_none_over_its_ends() {
+        fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for f in std::fs::read_dir(d).expect("the library") {
+                let p = f.expect("a file").path();
+                if p.is_dir() {
+                    files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "json") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        files(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
+            &mut all,
+        );
+        all.sort();
+        let offsets: Vec<[i64; 2]> = [-300_000, 0, 50_000, 300_000]
+            .into_iter()
+            .flat_map(|along| [0, 300_000].map(|aside| [along, aside]))
+            .collect();
+        let mut loads = 0;
+        for p in all {
+            let e = std::fs::read_to_string(&p).expect("read");
+            let Some(lies) = replica::rules::json::parse(&e)
+                .ok()
+                .and_then(|e| Lies::of(&e))
+            else {
+                continue;
+            };
+            loads += 1;
+            let l = &lies.load;
+            let low = l.rest > 0 && 2 * l.rest <= sim::ground::BODY_LOW * 1000;
+            let [back, front] = l.places();
+            let (mut refused, mut two) = (0, 0);
+            for b in &offsets {
+                for f in &offsets {
+                    let mut ends = [[back - b[0], b[1]], [front + f[0], f[1]]];
+                    let mut last = None;
+                    let mut moves = 0;
+                    while let Err(r) = lies.take(ends) {
+                        let at = format!(
+                            "{}, the back off {b:?}, the front off {f:?}, move {moves}: {}",
+                            p.display(),
+                            r.detail
+                        );
+                        let named = stands(&r.detail);
+                        for to in &named {
+                            let clear = to[0].abs() - l.half_length;
+                            assert!(!low || clear >= 339_000, "{clear} µm beyond its end: {at}");
+                        }
+                        let who = usize::from(r.detail.starts_with("the front "));
+                        assert!(
+                            who == 1 || r.detail.starts_with("the back "),
+                            "an end is named: {at}"
+                        );
+                        assert_ne!(last, Some(who), "another is named: {at}");
+                        assert!(moves < 2, "not within two moves: {at}");
+                        ends[who] = named[0];
+                        last = Some(who);
+                        moves += 1;
+                    }
+                    refused += i32::from(moves > 0);
+                    two += i32::from(moves > 1);
+                }
+            }
+            println!(
+                "{}: {refused} of 64 refused, {two} twice",
+                p.file_stem().unwrap_or_default().display()
             );
         }
-        // The part lies too low to block a walker: no named place is nearer its end than a whole body's clearance.
-        let clear = to[0] - load.half_length;
+        assert!(loads >= 16, "the library's loads: {loads}");
+    }
+
+    /// #5580: three lift the generator. Its ends at their places and its side 1 m from its hold, the side is named,
+    /// beside its grip from the crew's middle, and from there it is admitted. Its side in place and its ends too far
+    /// apart, an end is named, never the side.
+    #[test]
+    fn a_side_is_named_only_when_no_ends_move_is_enough() {
+        let g = Lies::construction("generator.json");
+        let [back, front] = g.load.places();
+        let off = g.load.half_width + sim::activity::carry::SIDE_REACH;
+        let ends = [[back, 0], [front, 0]];
+        let grip = g.load.inner_own()[0];
+        let out = [grip, g.load.half.x + 1_000_000];
+        let r = g.by(false, ends, &[out]).expect_err("the side");
         assert!(
-            clear >= sim::activity::carry::END_CLEAR,
-            "the front is named a place {clear} µm beyond the beam's end"
+            r.detail
+                .starts_with("the side carrier ")
+                && r.detail
+                    .contains(" stands 1000 mm from grip_2, the nearest free grip between its ends,"),
+            "{}",
+            r.detail
         );
+        assert_eq!(stands(&r.detail), [[grip, off]], "{}", r.detail);
+        let side = [grip, off];
+        assert_eq!(g.by(false, ends, &[side]), Ok(()));
+        // 0.5 m too far apart in all, each end is 0.65 m from its hold.
+        let apart = |d: i64| [[back - d, 0], [front + d, 0]];
+        assert_eq!(g.by(false, apart(250_000), &[side]), Ok(()));
+        let r = g
+            .by(false, apart(500_000), &[side])
+            .expect_err("each end 0.5 m beyond its place");
+        assert!(
+            r.detail.starts_with("the front stands 900 mm from "),
+            "{}",
+            r.detail
+        );
+        assert_eq!(stands(&r.detail), [[front, 0], [back, 0]], "{}", r.detail);
     }
 
     /// #5067: on a set-in track that moves the part on the plan, its side carriers walk beside it and its front and its

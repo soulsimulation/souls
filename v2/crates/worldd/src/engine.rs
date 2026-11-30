@@ -4217,7 +4217,7 @@ impl Engine {
             // E210: at the load's own height, its grips where a standing body holds it.
             let node = Carry::pose_at(f, k, load.carried)?;
             lifted
-                .reach(load.held()?, node, xz(middle), axis)
+                .reach(load.held()?, node, xz(middle), axis, false)
                 .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
             crate::assembly::out_of_reach(&holding, node)
                 .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;

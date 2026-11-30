@@ -131,7 +131,7 @@ impl Soul {
 }
 
 /// The place a refusal ends with, `; next: stand at (x, z) mm`, on the ground's plan (µm).
-pub(super) fn next_place(detail: &str) -> Vec3 {
+fn next_place(detail: &str) -> Vec3 {
     let (_, rest) = detail
         .rsplit_once("next: stand at (")
         .unwrap_or_else(|| panic!("a place to stand: {detail}"));
