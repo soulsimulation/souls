@@ -448,6 +448,9 @@ enum End {
     /// Carried 8 m and set down by the crew, which leaves and goes; no restart. Then Soul 3 is sent into its post and 1 m
     /// out, or (`lasts`) both places are read at [`TIMES`].
     Live { lasts: bool },
+    /// One 8 m carry east over where it stood, by the same walk: from where the take leaves the two, either side of it
+    /// (`one_side` false, no carry first), or both west of it. The number only makes each start its own.
+    From { one_side: bool, n: u8 },
     /// Seated in another stand's slot, in another square; its crew gone, each old post read by Soul 3's walks from both
     /// sides with a control beside them, before any restart and after one from the log and one from a checkpoint.
     SeatedElsewhere,
@@ -567,6 +570,7 @@ fn at_each_change(case: &Case, end: End) {
             .replace("checkpoint", "c")
             .replace("again", "a")
             .replace("lasts", "l")
+            .replace("one_side", "o")
     );
     let d = scratch(&tag);
     let (facts, _) = yard_world(&d);
@@ -802,6 +806,68 @@ fn at_each_change(case: &Case, end: End) {
         &socket,
         &[body_of(&w, w.souls[0]), body_of(&w, w.souls[1])],
     );
+    if let End::From { one_side, .. } = end {
+        assert_eq!(
+            (home.x, home.z),
+            (OLD.x, OLD.z),
+            "where by_old_posts takes the frame to have stood"
+        );
+        // A take always leaves its two either side of the part, so to have both west of it the crew must carry it round
+        // first: 8 m south, 4 m west, 8 m north, clear of where it stood. The other start has no carry before its own.
+        let begin = if one_side {
+            let round =
+                [(0, 8), (-4, 8), (-4, 0)].map(|(x, z)| v3(home.x + x * M, 0, home.z + z * M));
+            for (k, p) in round.into_iter().enumerate() {
+                let [f, b] = ends(p);
+                let mark = all_parts(&w).len();
+                hands[0].send("eden:walk", g, heading_walk(f, b));
+                let got = socket_end(&mut hands[0].s);
+                println!(
+                    "  getting both to one side, step {}: {} {} {}",
+                    k + 1,
+                    got.kind,
+                    got.reason,
+                    got.detail
+                );
+                assert_eq!(got.kind, 1, "NO RESULT: not brought to one side: {got:?}");
+                carried_ways(&w, mark, &format!("getting to one side, step {}", k + 1));
+            }
+            shadow.advance(&w, part, crew, Way::None);
+            round[2]
+        } else {
+            home
+        };
+        let at = carriers(&w, &mut shadow, crew, "START", 8 * M);
+        println!(
+            "  START: {}; span {} mm; off its line (z, mm): front {}, back {}; east of the old middle (x, mm): front {}, back {}",
+            if one_side {
+                "both west of where it stood, after 3 carries round it"
+            } else {
+                "either side of where it stood, no carry first"
+            },
+            apart_mm(at[0], at[1]),
+            (at[0].z - OLD.z) / 1000,
+            (at[1].z - OLD.z) / 1000,
+            (at[0].x - OLD.x) / 1000,
+            (at[1].x - OLD.x) / 1000
+        );
+        println!(
+            "      BODIES by the live sync, before the carry: {:?}",
+            bodies_now(&w, &socket, OLD)
+        );
+        let got = lead_east(&w, &mut hands, begin, 8 * M, case.half);
+        carriers(&w, &mut shadow, crew, "END", 2 * M);
+        println!(
+            "      BODIES by the live sync, after the carry: {:?}",
+            bodies_now(&w, &socket, OLD)
+        );
+        println!(
+            "  RESULT one_side {one_side}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
+        assert_eq!(got.kind, 1, "carried 8 m east over where it stood: {got:?}");
+        return;
+    }
     if end == End::Over {
         over(&w, &mut hands, crew, &mut shadow, home, case.half);
         return;
@@ -822,7 +888,15 @@ fn at_each_change(case: &Case, end: End) {
             (home.x + 8 * M) as f64 / 1e6,
             home.z as f64 / 1e6
         );
-        carriers(&w, &mut shadow, crew, "taken by carry grip, before", 8 * M);
+        let at = carriers(&w, &mut shadow, crew, "taken by carry grip, before", 8 * M);
+        println!(
+            "  START by the client's own grips: front {} mm and back {} mm east of the old frame's middle, {} and {} mm off its line; span {} mm",
+            (at[0].x - OLD.x) / 1000,
+            (at[1].x - OLD.x) / 1000,
+            (at[0].z - OLD.z) / 1000,
+            (at[1].z - OLD.z) / 1000,
+            apart_mm(at[0], at[1])
+        );
         let got = carry_to((&w, crew, part), &mut hands, 0, &goal);
         carriers(&w, &mut shadow, crew, "after the client's carry to", 2 * M);
         assert_eq!(got.kind, 1, "the client's carry to {goal}: {got:?}");
@@ -1224,6 +1298,40 @@ fn carriers(w: &Seeded, shadow: &mut Shadow, crew: Id, name: &str, far: i64) -> 
     at
 }
 
+/// Where the frame tests' frame stands in its stand, its middle on the plan (µm).
+const OLD: Vec3 = Vec3 {
+    x: 48 * M,
+    y: 0,
+    z: -36_150_000,
+};
+/// How far a body's middle is kept from a box by the walkers' ground, µm (its radius, 60 mm and the cut's 1 mm).
+const KEPT: i64 = 341_000;
+
+/// How `rows` pass each of the old frame's two posts ([`OLD`], 76 mm square, 572 mm either side): the nearest row to
+/// its box, how many rows are within the cut it had ([`KEPT`]), and, where two rows in order are either side of its x,
+/// their z from the frame's line (mm, + south). What a body does between two rows isn't read.
+fn by_old_posts(rows: &[Vec3]) -> String {
+    let mut out = String::new();
+    for (name, x) in [("west", OLD.x - 572_000), ("east", OLD.x + 572_000)] {
+        let off = |p: &Vec3| {
+            let dx = ((p.x - x).abs() - 38_000).max(0);
+            let dz = ((p.z - OLD.z).abs() - 38_000).max(0);
+            (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64
+        };
+        let nearest = rows.iter().map(off).min().map(|um| um / 1000);
+        let inside = rows.iter().filter(|p| off(p) < KEPT).count();
+        let passes: Vec<[i64; 2]> = (rows.windows(2))
+            .filter(|p| (p[0].x < x) != (p[1].x < x))
+            .map(|p| [(p[0].z - OLD.z) / 1000, (p[1].z - OLD.z) / 1000])
+            .collect();
+        let _ = write!(
+            out,
+            "{name} post: nearest row {nearest:?} mm from its box, {inside} rows in its old cut, passed at z off its line {passes:?}; "
+        );
+    }
+    out
+}
+
 /// Both carriers' ways since part `mark` of the log, by every row, once they are at rest: how many rows, how long, how
 /// far each went either side of the z it began at, and every row itself (mm). Straight lines between rows aren't read.
 fn carried_ways(w: &Seeded, mark: usize, what: &str) {
@@ -1242,6 +1350,10 @@ fn carried_ways(w: &Seeded, mark: usize, what: &str) {
             rows.iter()
                 .map(|p| [p.x / 1000, p.z / 1000])
                 .collect::<Vec<_>>()
+        );
+        println!(
+            "    WAY of the {which}, {what}, by the old frame's posts: {}",
+            by_old_posts(&rows)
         );
     }
 }
@@ -1430,6 +1542,28 @@ fn same_crew(
         carriers(w, shadow, crew, &format!("before, {what}"), 12 * M);
         let g = lead_east(w, hands, west(p), 12 * M, case.half);
         carriers(w, shadow, crew, &format!("after, {what}"), 2 * M);
+        // The old posts again once the crew has got past: it ends 8 m east of their middle, so it isn't in the way.
+        if g.kind == 1 {
+            let read = format!("after the carry {what}");
+            let held = old_posts(
+                (w, socket),
+                &read,
+                (case, home),
+                Some(&mut *shadow),
+                soul,
+                &mut differs,
+            );
+            println!("  OLD POSTS {read}: {held:?}");
+            assert_eq!(
+                soul.read(w, socket, WAITS),
+                Some(true),
+                "Soul 3 waits off every line"
+            );
+        } else {
+            println!(
+                "  OLD POSTS after the carry {what}: not read: the crew is held up, maybe beside them"
+            );
+        }
         got.push((what, g.kind, g.reason));
     }
     assert!(differs.is_empty(), "{differs:#?}");
@@ -1902,6 +2036,52 @@ fn inside((w, d): (&Seeded, &Path), part: Id, post: [i64; 2], checkpoint: bool, 
         (first, second),
         (Ok(()), Ok(())),
         "(before, after the second restart)"
+    );
+}
+
+/// The start on its own, four starts set beforehand: the carriers either side of where the frame stood, twice, and both
+/// west of it, twice. Each carries it 8 m east over that place by the same walk. Any of them may be held up.
+#[test]
+fn start_a_either_side_of_where_its_frame_stood_first() {
+    at_each_change(
+        &FRAME,
+        End::From {
+            one_side: false,
+            n: 1,
+        },
+    );
+}
+
+#[test]
+fn start_b_either_side_of_where_its_frame_stood_second() {
+    at_each_change(
+        &FRAME,
+        End::From {
+            one_side: false,
+            n: 2,
+        },
+    );
+}
+
+#[test]
+fn start_c_both_west_of_where_its_frame_stood_first() {
+    at_each_change(
+        &FRAME,
+        End::From {
+            one_side: true,
+            n: 1,
+        },
+    );
+}
+
+#[test]
+fn start_d_both_west_of_where_its_frame_stood_second() {
+    at_each_change(
+        &FRAME,
+        End::From {
+            one_side: true,
+            n: 2,
+        },
     );
 }
 
