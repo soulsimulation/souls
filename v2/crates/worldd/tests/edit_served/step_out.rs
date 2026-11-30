@@ -897,8 +897,8 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         "{what}: the running ground is not cut round the part: the third Soul got to {off} µm from the post's middle"
     );
     nobody_walked_out(c, "the ground cut again, and still nobody walked out");
-    // A stop short of the post can be the ground's or a body's: the carriers stood beside it. With both gone off at
-    // least 1 m more, 1.9 m from the post, it is still stopped, and reaches the control again.
+    // A stop short of the post can be the ground's or a body's: the carriers stood beside it. With each gone at least
+    // 0.6 m further off (a 1 m walk was sent), it is still stopped, and reaches the control again.
     both_walk_off(c, goes.at);
     let (got, off) = sent(c, control);
     say!("{what}, the crew gone: sent to the control: {off} µm off, {got:?}");
