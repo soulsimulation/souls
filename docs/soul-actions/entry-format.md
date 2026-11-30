@@ -212,14 +212,14 @@ own hold, measured from its feet to the middle of its two hands as they are said
 standing reach above its feet. No carrier is exempt, at any step:
 
 - **Take** (`part:take`, `part:unseat`): refused `part.grip-out-of-reach`, naming the carrier, its grip by its point
-  name and how far it stands, and ending `; next: stand at (x, z) mm` (on the ground's plan:
+  name and how far it stands, then `; next: stand at (x, z) mm` and any other end's move (on the ground's plan:
   an end carrier's place above, a side's beside its grip 0.45 m off the load's side it is on, from the crew's middle,
   or the load's own when that is nearer its side than 0.34 m; a side is named only when no end's move is enough), before anything is written, when any carrier would not reach its hold as the crew will hold the part. A part that
   stands is held at its edges along its carriers' line, so it is taken from beside its edges, along its wider side
   (0.35 m beyond each, within arm's reach of both hands: the client's `carry grip <part> front|back`), not from off its
   faces. A part that lies is measured, and held, by its middle.
 - **Lift** (`carry:lift`): the same check against the same holds, refused `carry-grip-out-of-reach`, naming the grip and
-  ending `; next: stand at (x, z) mm` the same way.
+  where to stand the same way.
 - **Put** (`part:put`): refused `part.grip-out-of-reach` before anyone moves when any carrier is out of reach where the
   set-in track starts. A carrier who stepped away walks back to its grip and the crew puts again. A carrier only off
   its place in the crew (the front half the span ahead of the load's middle, the back half behind, a side where it
