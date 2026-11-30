@@ -650,6 +650,14 @@ fn a5_a_join_no_place_can_hold_is_refused_by_name_and_a_second_is_too() {
     let joined = a.act(JOIN, None, p(&[(1, words("Ada"))]));
     println!("A5 join off the ground: {joined:?}");
     assert_eq!(joined, Err("birth-off-surface".to_owned()));
+    // Its words say what keeps it out and what to do next (#5582).
+    a.send(JOIN, None, p(&[(1, words("Ada"))]));
+    let why = a.answer_why().2.expect("the refusal's words");
+    println!("A5 why: {why}");
+    assert!(
+        why.contains("no ground this body can stand on") && why.contains("next: act life:join"),
+        "{why}"
+    );
     assert!(run.body_of(ada()).is_none(), "no body");
     // The birth was withdrawn, not left waiting: a join sent again is asked and answered again, as is another Soul's.
     assert_eq!(
@@ -660,6 +668,38 @@ fn a5_a_join_no_place_can_hold_is_refused_by_name_and_a_second_is_too() {
         b.act("activity:propose", Some(ground()), BTreeMap::new()),
         Err("birth-off-surface".to_owned())
     );
+    run.stop();
+}
+
+/// #5582: a walk refused every place to stand says what keeps it from one and what to do next. The next it gives a
+/// body off all ground, leave and join again, gives its Soul a body where Souls arrive.
+#[test]
+fn a_walk_with_nowhere_to_stand_says_why_and_what_next() {
+    let (run, mut a, _) = serve("nowhere");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    let w = testworld::generate(1, 0).expect("the test world");
+    let floor = import_eden::load(&w.text).expect("it loads").nodes["building/floor-0"];
+    let far = Value::Array(vec![
+        Value::Uint(900_000_000),
+        Value::Uint(0),
+        Value::Uint(900_000_000),
+    ]);
+    a.send("eden:walk", Some(floor), BTreeMap::from([(1, far)]));
+    let (_, r, why) = a.answer_why();
+    println!("a walk far off a floor: {r:?}, {why:?}");
+    assert_eq!(r, Err("spot-none-near".to_owned()));
+    let why = why.expect("the refusal's words");
+    assert!(
+        why.contains("no ground to stand on") && why.contains("next: look"),
+        "{why}"
+    );
+    let first = run.body_of(ada()).expect("her body");
+    a.act(LEAVE, None, BTreeMap::new()).expect("Ada leaves");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins again");
+    let again = run.body_of(ada()).expect("a body again");
+    assert_ne!(first, again, "a new body");
     run.stop();
 }
 

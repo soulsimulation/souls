@@ -81,7 +81,7 @@ test('a world visit sends one page view, then one enter event when the card goes
 });
 
 test('wired: the page, the two pairings and the god approval count; the build default is simeden; the CSP stays open to it', () => {
-  assert.match(src('./main.tsx'), /countPage\(BASE\);[^\n]*\ncreateRoot\(/);
+  assert.match(src('./main.tsx'), /countPage\(BASE\);[^\n]*\nmountRoot\(root=>createRoot\(/);
   // the approval card counts its own pairing (fixup 2026-10-21; behaviour in visitor-counts-pairing.test.ts), the same
   // card on the new worlds (GodPanel) and the older ones (OldWorldApprovals); the older pair-code page by its code
   assert.match(src('./god-ui/ApprovalDialog.tsx'), /useEffect\(\(\) => \{ if \(pairingTaken\(pressed\.current, a\?\.status\)\) countPairing\(id\); \}, \[a\?\.status, id\]\);/);
