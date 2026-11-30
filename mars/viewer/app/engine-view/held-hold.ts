@@ -44,8 +44,8 @@ export function openHand(arm: Arm): void {
   arm.hand.updateMatrixWorld(true);
 }
 
-/** Local quaternions of the open hand: fingers (16) then thumb (3). */
-export type OpenHand = readonly THREE.Quaternion[];
+/** Local quaternions of the open hand: fingers (16) then thumb (3); `arm`: the upper arm, forearm and hand as bound. */
+export type OpenHand = readonly THREE.Quaternion[] & { readonly arm?: readonly THREE.Quaternion[] };
 const handBones = (arm: Arm) => [...arm.fingers, ...arm.thumb];
 
 /** The skinned body meshes that draw `bone`. */
@@ -62,14 +62,20 @@ function skinsOf(holder: THREE.Object3D, bone: THREE.Object3D): THREE.SkinnedMes
 export function openHandOf(arm: Arm, holder: THREE.Object3D): OpenHand | null {
   const skin = skinsOf(holder, arm.hand)[0]; if (!skin || arm.fingers.length < 16) return null;
   const bones = handBones(arm), saved = bones.map(b => b.quaternion.clone()), sk = skin.skeleton;
+  const chain = [arm.upper, arm.lower, arm.hand], bound: THREE.Quaternion[] = [];
   const bindWorld = (b: THREE.Object3D) => { const i = sk.bones.indexOf(b as THREE.Bone); return i < 0 ? null : sk.boneInverses[i].clone().invert(); };
   for (const b of bones) {
     const own = bindWorld(b), parent = b.parent && bindWorld(b.parent); if (!own || !parent) continue;
     new THREE.Matrix4().copy(parent).invert().multiply(own).decompose(new THREE.Vector3(), b.quaternion, new THREE.Vector3());
   }
+  for (const b of chain) {
+    const own = bindWorld(b), parent = b.parent && bindWorld(b.parent), q = b.quaternion.clone();
+    if (own && parent) new THREE.Matrix4().copy(parent).invert().multiply(own).decompose(new THREE.Vector3(), q, new THREE.Vector3());
+    bound.push(q);
+  }
   arm.hand.updateMatrixWorld(true);
   openHand(arm);
-  const open = bones.map(b => b.quaternion.clone());
+  const open = Object.assign(bones.map(b => b.quaternion.clone()), { arm: bound });
   bones.forEach((b, i) => b.quaternion.copy(saved[i])); arm.hand.updateMatrixWorld(true);
   return open;
 }
@@ -102,6 +108,17 @@ export function applyOpenHand(arm: Arm, open: OpenHand, weight = 1): void {
   handBones(arm).forEach((b, i) => { if (open[i]) weight >= 1 ? b.quaternion.copy(open[i]) : b.quaternion.slerp(open[i], weight); });
   arm.hand.updateMatrixWorld(true);
 }
+
+/** Put the arm as bound, so a solve from it depends on nothing that posed the arm before. */
+export function bindArm(arm: Arm, open: OpenHand): void {
+  [arm.upper, arm.lower, arm.hand].forEach((b, i) => { if (open.arm?.[i]) b.quaternion.copy(open.arm[i]); });
+  arm.upper.updateMatrixWorld(true);
+}
+
+/** Where a hanging hand's palm is: the pose goals' rest, from the shoulder (forward, outward, up; metres). */
+export const HANGING = [0.05, 0.02, -0.6] as const;
+/** How much of an arm a pose uses, from how far it takes the palm from where it hangs (m) and the pose's age (s). */
+export const armUse = (away: number, age: number) => smooth((away - 0.1) / 0.25) * smooth(age / 0.3);
 
 /** A goal for the hand: its fingers' direction and its palm side, world space. As a rotation x → F, y → N. */
 export const handGoal = (F: THREE.Vector3, N: THREE.Vector3, out = new THREE.Quaternion()) =>
