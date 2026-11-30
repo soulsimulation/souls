@@ -3,7 +3,9 @@ import type {NodeRec,PartRec,SnapshotRec,SampleRec} from './source/source.ts';
 import type {CarryChange,CarryGrips,CrewMember,Q4,V3} from './source/carry-record.ts';
 export type NativePose={p:V3;q:Q4}; // world metres, unit quaternion [w,x,y,z]
 type Timed<T>={at:number;value:T};
-type Kept={from:number;until:number;frame:string;record:Timed<NodeRec|null>};
+/** A removed frame's last record, and its samples from `start` (the last it had before the part that removed it). */
+type Kept={from:number;until:number;start:number;frame:string;record:Timed<NodeRec|null>;samples:SampleRec[]};
+function putSample(list:SampleRec[],sample:SampleRec){let i=list.findIndex(s=>s[3]>=sample[3]);if(i<0)i=list.length;if(list[i]?.[3]===sample[3])list[i]=sample;else list.splice(i,0,sample);}
 // Public kind fields may contain exact i64 big integers; JSON serialization is not node equality.
 const same=(a:unknown,b:unknown):boolean=>{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;if(a instanceof Uint8Array||b instanceof Uint8Array)return a instanceof Uint8Array&&b instanceof Uint8Array&&a.length===b.length&&a.every((v,i)=>v===b[i]);const x=a as Record<string,unknown>,y=b as Record<string,unknown>,keys=Object.keys(x);return keys.length===Object.keys(y).length&&keys.every(k=>Object.hasOwn(y,k)&&same(x[k],y[k]));};
 const Q=2**30;
@@ -32,6 +34,10 @@ export class RecordedCarry{
   *  (nor a hand on its way from one to another load), none reaching early. */
  private kept=new Map<string,Kept>();
  private keptAt(id:string,time:number){const k=this.kept.get(id);return k&&time>=k.from&&time<k.until?k:undefined;}
+ /** What places thing `id` at `time`: also from its frame's last sample before the part, which its next ones follow. */
+ private placing(id:string,time:number){const k=this.kept.get(id);return k&&time>=k.start&&time<k.until?k:undefined;}
+ /** Whether a node is a body, or a frame it is in, at any depth, is one. */
+ private inBody(id:string){for(let n=this.nodes.get(id),depth=0;n&&depth<=32;depth++){if(this.isBody(n))return true;n=n.parent===null?undefined:this.nodes.get(n.parent);}return false;}
  /** #5568: ids that ever had a load kind in a kept revision, so a frame's carry page reads those, not every node. */
  private loadIds=new Set<string>();
  private readonly isLoad:(kind:string)=>boolean;
@@ -46,12 +52,15 @@ export class RecordedCarry{
   if(m.t==='snapshot'){this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.poseStarts=new WeakMap();this.kept.clear();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
   const p='p'in m?m.p as PartRec:null,s='s'in m?m.s as SnapshotRec:p!;
   const time=p?.from??-Infinity;
-  // #5584: a removed frame is gone from the part's start, but its last record is kept for each thing that leaves it in
-  // the same part, until it has left: a crew's node goes with its last member as its load comes to rest.
+  // #5584: a removed frame is gone from the part's start, but its last record and samples are kept for each thing that
+  // leaves it in the same part, until it has left: a crew's node goes with its last member as its load comes to rest.
+  // Not for a frame that is a body or in one: what a body holds is not drawn from here. Nothing else has the samples.
   if(p&&s.removed.length){const gone=new Set(s.removed);for(const n of s.nodes){const frame=this.nodes.get(n.id)?.parent;
-   if(frame==null||frame===n.parent||!gone.has(frame)||this.isBody(n))continue;
+   if(frame==null||frame===n.parent||!gone.has(frame)||this.isBody(n)||this.inBody(frame))continue;
    const until=p.carryChanges?.find(c=>c.node===n.id&&c.pose)?.at??p.to,record=this.records.get(frame)?.at(-1);
-   if(until>time&&record?.value)this.kept.set(n.id,{from:time,until,frame,record});}}
+   if(until>time&&record?.value){const last=this.samples.get(frame)?.at(-1),samples=last?[last]:[];
+    for(const s of p.removedSamples??[])if(s[0]===frame)putSample(samples,s);
+    this.kept.set(n.id,{from:time,until,start:Math.min(time,last?.[3]??time),frame,record,samples});}}}
   for(const id of s.removed){this.nodes.delete(id);const r=this.records.get(id)??[];put(r,time,null);this.records.set(id,r);}
   for(const n of s.nodes){const old=this.nodes.get(n.id),r=this.records.get(n.id)??[];this.nodes.set(n.id,n);
    // Snapshot/as-at state is never dated at a future bundle motion. Live changes with exact transfers below override it.
@@ -67,7 +76,7 @@ export class RecordedCarry{
   }
   if(!p)return;
   if(p.carryError)this.error=p.carryError;
-  for(const sample of p.removedSamples?.length?[...p.samples,...p.removedSamples]:p.samples){const list=this.samples.get(sample[0])??[];let i=list.findIndex(s=>s[3]>=sample[3]);if(i<0)i=list.length;if(list[i]?.[3]===sample[3])list[i]=sample;else list.splice(i,0,sample);this.samples.set(sample[0],list);}
+  for(const sample of p.samples){const list=this.samples.get(sample[0])??[];putSample(list,sample);this.samples.set(sample[0],list);}
   for(const c of p.carryChanges??[])this.change(c);
   if(p.to>p.from)this.trim(p.to-30000000);
  }
@@ -76,17 +85,17 @@ export class RecordedCarry{
   if(c.grips){const h=this.grips.get(c.node)??[];putGrips(h,c.at,c.grips);this.grips.set(c.node,h);}
   if(c.pose){const n=this.nodes.get(c.node),h=this.records.get(c.node)??[];if(n){const value={...n,...c.pose};this.poseStarts.set(value,c.at);put(h,c.at,value);this.index(value);this.records.set(c.node,h);}}
  }
- private record(id:string,time:number,kept?:Kept):NodeRec|null|undefined{return kept?.frame===id?kept.record.value:at(this.records.get(id),time);}
+ private record(id:string,time:number,kept?:Kept):NodeRec|null|undefined{return kept?.frame===id&&time>=kept.from?kept.record.value:at(this.records.get(id),time);}
  nodeAt(id:string,time:number){return this.record(id,time)??null;}
  *nodesAt(time:number){for(const id of this.records.keys()){const node=this.record(id,time);if(node)yield node;}}
  /** The nodes at `time` that have a load kind, and those of `also` (ids), each once: `nodesAt` narrowed by the index. */
  *loadNodesAt(time:number,also:ReadonlySet<string>=new Set()){for(const id of this.loadIds){const node=this.record(id,time);if(node&&(also.has(id)||this.isLoad(node.kind)))yield node;}
   for(const id of also){if(this.loadIds.has(id))continue;const node=this.record(id,time);if(node)yield node;}}
- hasSamples(id:string){return !!this.samples.get(id)?.length;}
+ hasSamples(id:string){if(this.samples.get(id)?.length)return true;for(const k of this.kept.values())if(k.frame===id&&k.samples.length)return true;return false;}
  localPose(id:string,time:number,kept?:Kept){
   if(time<this.floor)return null;const n=this.record(id,time,kept);if(!n)return null;
   let p=n.pos,q=n.rot,parent=n.parent,slot=n.slot;
-  const samples=this.samples.get(id);let before=-1;if(samples)for(let i=samples.length-1;i>=0;i--)if(samples[i][3]<=time){before=i;break;}
+  const samples=kept?.frame===id?kept.samples:this.samples.get(id);let before=-1;if(samples)for(let i=samples.length-1;i>=0;i--)if(samples[i][3]<=time){before=i;break;}
   let recordAt=-Infinity;const revisions=this.records.get(id);if(revisions)for(let i=revisions.length-1;i>=0;i--)if(revisions[i].at<=time){recordAt=revisions[i].at;break;}
   recordAt=this.poseStarts.get(n)??(kept?.frame===id?kept.record.at:recordAt);
   if(samples&&before>=0&&samples[before][3]>=recordAt){const a=samples[before],b=samples[before+1];if(!a[7])return null;
@@ -96,7 +105,7 @@ export class RecordedCarry{
   try{return{parent,slot,p:p.map(x=>x/1e6)as V3,q:norm(q.map(x=>x/Q)as Q4)};}catch{return null;}
  }
  /** A slot translates in its parent's axes; it does not add the slot metadata's display yaw. */
- pose(id:string,time:number,seen=new Set<string>(),kept=seen.size?undefined:this.keptAt(id,time)):NativePose|null{
+ pose(id:string,time:number,seen=new Set<string>(),kept=seen.size?undefined:this.placing(id,time)):NativePose|null{
   if(seen.has(id)||seen.size>=32)return null;seen.add(id);const local=this.localPose(id,time,kept);if(!local)return null;
   if(local.parent===null)return{p:local.p,q:local.q};
   const up=this.record(local.parent,time,kept);if(!up)return null;
@@ -105,10 +114,10 @@ export class RecordedCarry{
  }
  /** Raw, independently composable native brackets for the final-draw oracle. No drawn matrices enter this value. */
  evidence(id:string,time:number){
-  const frames:{id:string;record:NodeRec;recordAt:number;bracket:SampleRec[];slotPoint:number[]|null}[]=[],seen=new Set<string>(),kept=this.keptAt(id,time);
+  const frames:{id:string;record:NodeRec;recordAt:number;bracket:SampleRec[];slotPoint:number[]|null}[]=[],seen=new Set<string>(),kept=this.placing(id,time);
   for(let key:string|null=id;key!==null;){if(seen.has(key)||seen.size>=32)return null;seen.add(key);
-   const list=this.records.get(key);let r:Timed<NodeRec|null>|undefined;if(list)for(let i=list.length-1;i>=0;i--)if(list[i].at<=time){r=list[i];break;}if(kept?.frame===key)r=kept.record;if(!r?.value)return null;
-   const n:NodeRec=r.value,ss:SampleRec[]=this.samples.get(key)??[];let k=-1;for(let i=ss.length-1;i>=0;i--)if(ss[i][3]<=time){k=i;break;}
+   const list=this.records.get(key);let r:Timed<NodeRec|null>|undefined;if(list)for(let i=list.length-1;i>=0;i--)if(list[i].at<=time){r=list[i];break;}if(kept?.frame===key&&time>=kept.from)r=kept.record;if(!r?.value)return null;
+   const n:NodeRec=r.value,ss:SampleRec[]=kept?.frame===key?kept.samples:this.samples.get(key)??[];let k=-1;for(let i=ss.length-1;i>=0;i--)if(ss[i][3]<=time){k=i;break;}
    const bracket:SampleRec[]=k<0?[]:ss.slice(k,k+2),poseAt:number=this.poseStarts.get(n)??r.at,use:boolean=!!bracket.length&&bracket[0][3]>=poseAt,parent:string|null=use?bracket[0][1]:n.parent,slot:number|null=use?bracket[0][2]:n.slot;
    const up=parent===null?null:this.record(parent,time,kept),slotPoint=slot===null?null:up?.slots?.find(s=>s[0]===slot)??null;
    if(slot!==null&&!slotPoint)return null;

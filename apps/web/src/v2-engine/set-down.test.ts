@@ -19,6 +19,8 @@ import { registerHooks } from 'node:module';
 import * as THREE from 'three';
 import { encode, decode } from 'cborg';
 import { WorldModel, coreLibrary } from '@souls/world-compiler';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { arrivalMark } from '../arrival-marks.ts';
 import { carryHeadingAt, carryPageAt } from './carry-page.ts';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
@@ -27,6 +29,7 @@ import { PERIOD_US } from './source/clock.ts';
 import { RecordedCarry, worldPoint } from './recorded-carry.ts';
 import type { NodeRec, PartRec, SampleRec } from './source/source.ts';
 import { CarriedParts, bundledEntries } from './take-parts.ts';
+import { DT, TICK_US } from './takes.ts';
 import { WorldState } from './world-state.ts';
 
 arrivalMark('card-done');
@@ -82,13 +85,16 @@ const FLAT = [Math.round(Math.SQRT1_2 * Q), 0, 0, -Math.round(Math.SQRT1_2 * Q)]
 type Change = { at: number; set?: Row[]; remove?: number[]; entries?: Row[]; samples?: unknown[][] };
 type Hands = Record<string, { weight: number; left: number[]; right: number[]; phase: string }>;
 type Bodies = Record<string, { pose: unknown; heading: number | null }>;
-type Frame = { ms: number; hands: Hands; bodies: Bodies } & ({ y: number; scale: number; quaternion: number[] } | { gone: true });
+/** What else is drawn of each thing asked for (`things`): by the layer, with its place and size, and in a body's hand. */
+type Things = Record<number, { layer: { p: number[]; scale: number } | null; inHand: boolean }>;
+type Frame = { ms: number; hands: Hands; bodies: Bodies; things: Things } & ({ y: number; scale: number; quaternion: number[] } | { gone: true });
 type Msg = { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'pointer' };
 /** `released`: when the world says the crew let go (its load's rest). `from`: the time drawn when the page opens, with
  *  the parts it would have by then. `late`: part `k` is not served until `ms` is drawn. `baseline`: at `ms`, a new
  *  generation whose baseline is the world at the start of part `k` (the parts before it are never played).
- *  `releasedHolds`: the holds the release lists. `under`: the frame the crew's node is in. */
-type How = { flat?: boolean; released?: number; releasedHolds?: Row[]; under?: number; from?: number; late?: { k: number; ms: number }; baseline?: { k: number; ms: number }; nodes?: Row[] };
+ *  `things`: other nodes to look at in each frame. `step`: the time between frames, ms. `releasedHolds`: the holds the
+ *  release lists. `under`: the frame the crew's node is in. */
+type How = { step?: number; things?: number[]; flat?: boolean; released?: number; releasedHolds?: Row[]; under?: number; from?: number; late?: { k: number; ms: number }; baseline?: { k: number; ms: number }; nodes?: Row[] };
 
 const BODIES = new Map([[key(FRONT), 'front'], [key(BACK), 'back'], [key(NEXT), 'next']]);
 
@@ -96,7 +102,7 @@ const layerModule = import('../WorldEntityLayer.ts').then(async (l) => { await i
 let workers = 0;
 
 /** Plays the set-down of a `kind` and what else happens (`more`), and draws it. */
-async function play(kind: string, more: Change[], { flat = false, released = REST, releasedHolds = HOLDS, under = GROUND, from = 0, late, baseline: jump, nodes: others = [] }: How = {}) {
+async function play(kind: string, more: Change[], { step = 50, things: asked = [], flat = false, released = REST, releasedHolds = HOLDS, under = GROUND, from = 0, late, baseline: jump, nodes: others = [] }: How = {}) {
   const { WorldEntityLayer } = await layerModule;
   const turn = flat ? FLAT : UPRIGHT, loadKind = `${kind}@1220aa`;
   const crew = row(CREW, 'mars:carry_activity@1220ab', under, [X, HELD_UM, Z], UPRIGHT, undefined, { 4: [member('souls:front', FRONT), member('souls:back', BACK)], 6: grips('souls:carry', 0), 15: [[1, 0, 0, 0]] });
@@ -136,10 +142,12 @@ async function play(kind: string, more: Change[], { flat = false, released = RES
   // the page (use-v2-souls.ts): the worker's messages to the world's state, the kinds and the parts, in that order
   const state = new WorldState(), kinds = new CreatorKinds(), file = `${kind.split(':')[1]}.json`;
   const parts = new CarriedParts(kinds, bundledEntries({ [file]: JSON.parse(readFileSync(new URL(`../../../../content/kinds/construction/${file}`, import.meta.url), 'utf8')) }));
-  const errors: string[] = [], messages: Msg[] = [];
+  const errors: string[] = [], messages: Msg[] = [], bridge = new V2Bridge({ rulesVersion: 'test/1' });
+  bridge.wallNow = () => 0;
   const receive = (msg: Msg) => {
     messages.push(msg);
     if (msg.t === 'error') errors.push(msg.message);
+    bridge.receive(structuredClone(msg) as never);
     state.receive(msg as never);
     if (msg.t === 'part' || msg.t === 'snapshot') { const c = msg.t === 'part' ? msg.p : msg.s; kinds.apply(c.nodes as never, c.removed); }
     parts.receive(msg as never);
@@ -173,7 +181,7 @@ async function play(kind: string, more: Change[], { flat = false, released = RES
     assert.deepEqual(errors, []);
     assert.ok(ticks.length, 'the worker started');
 
-    for (let ms = from; ms <= 7800; ms += 50) {   // the time drawn
+    for (let ms = from; ms <= 7800; ms += step) {   // the time drawn
       drawnNow = ms;
       if (jump && ms === jump.ms) {
         for (let k = newest + 1; k < jump.k; k++) world.play(k);
@@ -206,8 +214,13 @@ async function play(kind: string, more: Change[], { flat = false, released = RES
       const hands: Hands = Object.fromEntries(Object.entries(page.bodies).map(([b, h]) => [b, { weight: h.weight, ...h.hands, phase: h.phase }]));
       const bodies: Bodies = Object.fromEntries([...BODIES].map(([k, e]) => [e, { pose: parts.recorded.pose(k, at), heading: carryHeadingAt(e, at, BODIES, parts) }]));
       layer.update(0.05, now);
+      // a body draws what it holds as humans.ts does: a prop, unless its held set says its hands are empty
+      const tick = Math.round(at / TICK_US), chunk = bridge.view.takes.chunks.find((c) => c.fromTick <= tick && tick < c.toTick);
+      const drawn = chunk ? Object.values(sampleTake(chunk.take as unknown as Take, (tick - chunk.fromTick) * DT).entities) : [];
+      const inHands = drawn.flatMap((e) => (e.state.prop ? ((e.state.heldEntries as { entries: { id: string }[] } | undefined)?.entries ?? []).map((x) => x.id) : []));
+      const things: Things = Object.fromEntries(asked.map((n) => { const t = inner.drawn.get(entityId(key(n))); return [n, { layer: t && !t.removing ? { p: t.obj.position.toArray().map((v) => +v.toFixed(6)), scale: +t.obj.scale.x.toFixed(6) } : null, inHand: inHands.includes(key(n)) }]; }));
       const d = inner.drawn.get(id);
-      frames.push(d && !d.removing ? { ms, hands, bodies, y: d.obj.position.y, scale: d.obj.scale.x, quaternion: d.obj.quaternion.toArray() } : { ms, hands, bodies, gone: true });
+      frames.push(d && !d.removing ? { ms, hands, bodies, things, y: d.obj.position.y, scale: d.obj.scale.x, quaternion: d.obj.quaternion.toArray() } : { ms, hands, bodies, things, gone: true });
     }
     assert.deepEqual(errors, []);
     assert.equal(parts.recorded.error, null, 'the carry rows decode');
@@ -576,3 +589,134 @@ test('a load of the captured world, which the layer draws itself, comes down wit
   assert.deepEqual([500, 600, 700, 800, 1200].map(step), [0.9, 0.6, 0.3, 0, 0]);
   assert.deepEqual(removed, []);
 });
+
+// ---- a Soul that leaves the world with something in its hands (the read of a04edc16a) ----
+
+/** answers.rs `leave`: in one write, each thing the body holds (its own children) is put down on the ground where the body
+ *  stands, then the body's node goes. What a held thing has in it stays in it. The body walks until then. */
+const HOLDER = 12, ONE = 13, TWO = 14, WITHIN = 15, HELD_KIND = 'mars:two_by_four@1220aa', STOOD = [X - 5_000_000, 0, Z];
+const holderWalks = (): Change[] => Array.from({ length: 106 }, (_, k) => k * 50).filter((ms) => ms > 0 && ms <= REST)
+  .map((ms) => ({ at: ms, samples: [[key(HOLDER), key(GROUND), null, T0 + ms * 1000, STOOD[0] - (REST - ms) * 500, 0, Z, UPRIGHT]] }));
+const putDown = (n: number): Change => ({ at: REST, set: [row(n, HELD_KIND, GROUND, STOOD, UPRIGHT)],
+  entries: [m({ 2: T0 + REST * 1000, 9: m({ 1: 1, 3: idv(n), 6: m({ 1: [idv(GROUND)], 2: STOOD, 3: UPRIGHT }) }) })] });
+const bodyGone = (at: number): Change => ({ at, remove: [HOLDER], entries: [m({ 2: T0 + at * 1000, 6: idv(HOLDER), 7: [m({ 1: 2, 2: idv(HOLDER) })] })] });
+/** What the body holds: its own children by hand slot, and (`within`) a thing in the first of them. */
+const HELD: [string, { slots: [number, number][]; within?: boolean }][] = [
+  ['one thing in one hand', { slots: [[ONE, 1]] }],
+  ['a thing in each hand', { slots: [[ONE, 1], [TWO, 2]] }],
+  ['one thing in both hands', { slots: [[ONE, 3]] }],
+  ['a held thing with another in it', { slots: [[ONE, 1]], within: true }],
+];
+const LEAVES: [string, number | null][] = [['in the same write', REST], ['in the part after', 5700], ['never: the body stays', null]];
+/** Plays it, with or without the body's hand points. */
+function leaving(held: { slots: [number, number][]; within?: boolean }, gone: number | null, points: boolean) {
+  const body = row(HOLDER, 'souls:body@1', GROUND, [STOOD[0] - REST * 500, 0, Z], UPRIGHT, undefined, points ? { 13: [[1, 300, 1000, 0, 0], [2, -300, 1000, 0, 0], [3, 0, 1000, 0, 0]] } : {});
+  const things = [...held.slots.map(([n]) => n), ...(held.within ? [WITHIN] : [])];
+  return play('mars:two_by_four', [...holderWalks(), ...held.slots.map(([n]) => putDown(n)), ...(gone === null ? [] : [bodyGone(gone)])], { things,
+    nodes: [body, ...held.slots.map(([n, slot]) => row(n, HELD_KIND, HOLDER, [0, 0, 0], UPRIGHT, slot)), ...(held.within ? [row(WITHIN, HELD_KIND, ONE, [0, 100_000, 0], UPRIGHT)] : [])] });
+}
+
+for (const [what, held] of HELD) for (const [when, gone] of LEAVES) for (const points of [false, true]) {
+  test(`a leaving Soul's ${what}, its body removed ${when}${points ? ', with hand points' : ''}: drawn once at most, and by the layer only once it lies on the ground`, async () => {
+    const r = await leaving(held, gone, points), at = (n: number) => r.frames.map((f) => [f.ms, f.things[n]] as const);
+    for (const n of Object.keys(r.frames[0].things).map(Number)) {
+      assert.ok(at(n).some(([ms, t]) => ms > 3500 && ms < 5000 && t.inHand), `${n} is drawn in the hand while it is held`);
+      const twice = at(n).filter(([, t]) => t.inHand && t.layer).map(([ms]) => ms);
+      assert.deepEqual(twice, [], `${n}: never in the hand and by the layer at once`);
+      const early = at(n).filter(([ms, t]) => ms < REST && t.layer).map(([ms]) => ms);
+      assert.deepEqual(early, [], `${n}: the layer does not draw it before it is put down`);
+      const last = at(n).at(-1)![1];
+      const up = n === WITHIN ? 0.1 : 0;
+      assert.ok(last.layer && !last.inHand && Math.hypot(last.layer.p[0] - STOOD[0] / 1e6, last.layer.p[1] - up, last.layer.p[2] - Z_M) < 1e-3, `${n} ends on the ground where the body stood: ${JSON.stringify(last)}`);
+    }
+  });
+}
+
+test('a removed body\'s samples change nothing recorded of it, nor do a removed frame\'s for a body that rode in it', () => {
+  const body = (id: string, parent: string) => ({ ...unit(id, parent), kind: 'souls:body', soul: 's' }) as NodeRec;
+  const start = [unit('ground', null), unit('boat', 'ground'), body('walker', 'ground'), body('rider', 'boat'), unit('cargo', 'boat')];
+  const poses = (removedSamples: SampleRec[]) => {
+    const parts = new CarriedParts(new CreatorKinds());
+    parts.receive({ t: 'snapshot', s: { nodes: start, removed: [] } } as never);
+    // the last samples before the part that removes them, 0.2 s before its start
+    parts.receive({ t: 'part', p: { number: 0, from: 500_000, to: 1e6, nodes: [], removed: [], hash: true, samples: [at1('walker', 'ground', 800_000, 0), at1('boat', 'ground', 800_000, 0)] } } as never);
+    parts.receive({ t: 'part', p: { number: 1, from: 1e6, to: 1_500_000, nodes: [body('rider', 'ground'), unit('cargo', 'ground')], removed: ['walker', 'boat'], hash: true, samples: [], removedSamples,
+      carryChanges: [{ at: 1_200_000, node: 'cargo', pose: { parent: 'ground', slot: null, pos: [0, 0, 0], rot: UPRIGHT } }] } } as never);
+    return [800_000, 900_000, 999_999, 1e6, 1_100_000].map((t) => ['walker', 'rider', 'boat'].map((id) => parts.recorded.pose(id, t)?.p ?? null));
+  };
+  assert.deepEqual(poses([at1('walker', 'ground', 1_200_000, 4_000_000), at1('boat', 'ground', 1_200_000, 4_000_000)]), poses([]));
+});
+
+test('a thing that leaves a frame that is a body, or is in one, is never placed through it', () => {
+  const start = [unit('ground', null), { ...unit('body', 'ground'), kind: 'souls:body' }, unit('basket', 'body'), unit('held', 'body'), unit('in', 'basket')] as NodeRec[];
+  const parts = new CarriedParts(new CreatorKinds());
+  parts.receive({ t: 'snapshot', s: { nodes: start, removed: [] } } as never);
+  const leaves = (node: string) => ({ at: 1_300_000, node, pose: { parent: 'ground', slot: null, pos: [0, 0, 0] as [number, number, number], rot: UPRIGHT as [number, number, number, number] } });
+  parts.receive({ t: 'part', p: { number: 1, from: 1e6, to: 1_500_000, nodes: [unit('held', 'ground'), unit('in', 'ground')], removed: ['body', 'basket'], samples: [], hash: true, carryChanges: ['held', 'in'].map(leaves) } } as never);
+  for (const id of ['held', 'in']) {
+    assert.deepEqual([1e6, 1_200_000].map((t) => parts.recorded.pose(id, t)), [null, null], `${id}: no pose until it is put down, as on base`);
+    assert.ok(parts.recorded.pose(id, 1_300_000), id);
+  }
+  assert.deepEqual(held(parts.recorded).kept, []);
+});
+
+// ---- the limits, as they are now ----
+// Each is played in 10 ms steps on this file's own rows, so the numbers are these local cases', not a live world's; nobody has
+// shown whether a live world can do any of them. Every frame from 3.5 s on is measured, in three windows: before, while and
+// after the time in which base (5cdcb3c2c) draws nothing. Base's results are stated here: they are the same measure on the same
+// rows, from a local run of base's page files. Each test fails when its case changes: further off, off for longer, gone for
+// a frame, drawn twice, or drawn too late.
+
+const RIDER = 16, ON_IT = 500_000;
+type Measured = { drawn: number; off: string; most: [number, number] };
+/** How many frames draw it, the frames that draw it over 1 mm off (how many, first and last), and the time and metres of the most. */
+function measured(r: Awaited<ReturnType<typeof play>>, n: number, from: number, to: number): Measured {
+  const all = r.frames.filter((f) => f.ms >= from && f.ms < to && f.things[n].layer).map((f): [number, number] => {
+    const p = f.things[n].layer!.p;
+    return [f.ms, Math.hypot(p[0] - X_M, p[1] - height(f.ms) - (n === RIDER ? ON_IT / 1e6 : 0), p[2] - Z_M)];
+  });
+  const off = all.filter(([, d]) => d > 1e-3), most = off.reduce<[number, number]>((a, b) => (b[1] > a[1] ? b : a), [0, 0]);
+  return { drawn: all.length, off: off.length ? `${off.length}: ${off[0][0]}-${off.at(-1)![0]}` : 'none', most: [most[0], +most[1].toFixed(3)] };
+}
+const right = (drawn: number): Measured => ({ drawn, off: 'none', most: [0, 0] });
+const onLoad = (kind: string, floor = false): How => ({ nodes: floor
+  ? [row(17, 'eden:floor@1', LOAD, [0, 0, 0], UPRIGHT), row(RIDER, kind, 17, [0, ON_IT, 0], UPRIGHT)] : [row(RIDER, kind, LOAD, [0, ON_IT, 0], UPRIGHT)] });
+const PART_KIND = 'mars:stair_flight@1220aa', THING_KIND = 'eden:bench@1', FRAME = 10;
+const nested = (): How => ({ under: FRAME, nodes: [row(FRAME, 'test:platform@1', GROUND, [0, 0, 0], UPRIGHT)] });
+const hidden = (): Change => ({ at: REST, set: [row(CREW, 'mars:carry_activity@1220ab', 99, [X, 0, Z], UPRIGHT, undefined, { 15: [[1, 0, 0, 0]] })] });
+
+/** A limit: the thing measured and its case; from when to when base draws nothing; what is drawn before (the same on base),
+ *  in that time, and after it, here and on base; and, when the world then removes it, when base last draws it. */
+type Limit = { what: string; thing: number; more: () => Change[]; how: () => How; none: [number, number]; before: Measured; meanwhile: Measured; after: Measured; baseAfter: Measured; baseLast: number };
+const LIMITS: Limit[] = [
+  // the one that is further off than base where both draw it: 222 frames, by up to 0.688 m. It eases to its rest; base pops it there.
+  { what: 'a thing that is no part, on the load, its crew gone in the part after', thing: RIDER, more: () => [crewGone(5700)], how: () => onLoad(THING_KIND), none: [5000, 5400],
+    before: { drawn: 150, off: '19: 4810-4990', most: [4990, 0.342] }, meanwhile: { drawn: 40, off: '40: 5000-5390', most: [5300, 0.75] }, after: { drawn: 241, off: '222: 5400-7610', most: [5400, 0.688] }, baseAfter: right(241), baseLast: 4990 },
+  // base drops it in from 40 m above, and it is still off at the end
+  { what: 'a thing that is no part, on the load, its crew gone as it lands', thing: RIDER, more: () => [crewGone(REST)], how: () => onLoad(THING_KIND), none: [4400, 5400],
+    before: right(90), meanwhile: { drawn: 100, off: '59: 4810-5390', most: [5300, 0.75] }, after: { drawn: 241, off: '222: 5400-7610', most: [5400, 0.688] }, baseAfter: { drawn: 241, off: '241: 5400-7800', most: [5400, 40] }, baseLast: 4390 },
+  // 4306eab9d follows the load here, but kept the removed frame for everything in it
+  ...[false, true].map((floor): Limit => ({ what: `a part on the load${floor ? "'s floor" : ''}, its crew gone as it lands`, thing: RIDER, more: () => [crewGone(REST)], how: () => onLoad(PART_KIND, floor), none: [4400, 5400],
+    before: right(90), meanwhile: { drawn: 100, off: '30: 5000-5290', most: [5290, 0.497] }, after: right(241), baseAfter: right(241), baseLast: 4390 })),
+  // the test above has it 0.459 m up at 5.25 s, where its real place is 0.09 m: 0.369 m off
+  { what: 'the load, its crew gone with the frame it is in', thing: LOAD, more: () => [{ at: REST, remove: [CREW, FRAME] }], how: nested, none: [4400, 5400],
+    before: right(90), meanwhile: { drawn: 100, off: '30: 5000-5290', most: [5290, 0.367] }, after: right(241), baseAfter: right(241), baseLast: 4390 },
+  { what: 'the load, its crew only hidden', thing: LOAD, more: () => [hidden()], how: () => ({}), none: [4400, 5400],
+    before: right(90), meanwhile: { drawn: 100, off: '29: 5010-5290', most: [5290, 0.522] }, after: right(241), baseAfter: right(241), baseLast: 4390 },
+];
+
+for (const { what, thing, more, how, none, before, meanwhile, after, baseAfter, baseLast } of LIMITS) {
+  const worse = after.most[1] > baseAfter.most[1];
+  test(`a limit, measured as it is now: ${what}${worse ? ' (further off than base where both draw it)' : ''}`, async () => {
+    const run = (extra: Change[]) => play('mars:stair_flight', [...more(), ...extra], { ...how(), step: 10, things: [thing] });
+    const r = await run([]);
+    assert.deepEqual(measured(r, thing, FROM, none[0]), before, 'before: as on base');
+    assert.deepEqual(measured(r, thing, ...none), meanwhile, 'base draws nothing in this time');
+    assert.deepEqual(measured(r, thing, none[1], Infinity), after, `after it; base: ${JSON.stringify(baseAfter)}`);
+    // The world then removes it, and the load it was on, at 5.7 s. As on base, the page takes a removed thing out when the
+    // removal's part has arrived, so it is last drawn at 4.99 s; base has it out already when it draws nothing from 4.4 s on.
+    const gone = await run([loadGone(5700), ...(thing === LOAD ? [] : [{ at: 5700, remove: [thing] }])]);
+    assert.equal(gone.frames.filter((f) => f.things[thing].layer).at(-1)?.ms, 4990, `removed: not drawn later; base last draws it at ${baseLast}`);
+    for (const x of [r, gone]) assert.ok(x.frames.every((f) => !f.things[thing].inHand), 'by the layer only, so never twice');
+  });
+}
