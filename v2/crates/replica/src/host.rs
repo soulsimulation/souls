@@ -178,6 +178,11 @@ pub trait Skill {
     fn beside(&mut self) -> Option<&mut (dyn Skill + Send)> {
         None
     }
+    /// From its next step on it asks for at most `most` µm a second (#5642, a trial off by default), or for its own
+    /// speed again (none). False, changing nothing, for a skill that cannot: the default.
+    fn pace(&mut self, _most: Option<i64>) -> bool {
+        false
+    }
 }
 
 // --- The code hatch, shape only -----------------------------------------------------------------------------------

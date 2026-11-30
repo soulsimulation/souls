@@ -786,6 +786,9 @@ pub struct Config {
     /// #5378: how long a Soul's client is away before it is gone ([`crate::away::GONE_AFTER`]; a test world shortens
     /// it).
     pub gone_after: Micros,
+    /// #5642, a trial, off by default: whether this process lets a crew's walk through a seated part
+    /// ([`Engine::with_passes`]). Nothing about it is kept in the world: the next start's own setting says.
+    pub passes: bool,
     /// `<version> <place hash hex>` appended after each tick that changed the world, the tree sealed for it (R5b's
     /// relay test checks a client's copy against it).
     pub roots: Option<File>,
@@ -1074,6 +1077,7 @@ impl Config {
             views: false,
             audit: 64,
             gone_after: crate::away::GONE_AFTER,
+            passes: false,
             roots: None,
             measures: true,
             health: None,
@@ -4467,6 +4471,10 @@ impl Clock {
         if let Err(r) = self.write(effect) {
             eprintln!("worldd: a move's entry was not written: {r}");
         }
+        // #5642: a walk let through a seated part ends that with it, however it ended.
+        if event == MOVE_ENDED && self.engine.as_ref().is_some_and(Engine::passing) {
+            self.pass_over(id, how.unwrap_or_default(), at);
+        }
     }
 
     /// Applies one entry the world writes itself (a move's, or words', V1b), indexed for receipts and logged with the
@@ -4850,6 +4858,64 @@ impl Clock {
             rest: Rest::new(),
         };
         self.write_own(vec![set], "the default body's family");
+    }
+
+    /// The seated-part trial (#5642, where it is on): the passes whose walks are over end, and each led walk that may
+    /// go through the part its carry was last refused for is let through it, once every carrier is held to its pace
+    /// from its next step. Before the crews' orders are kept, so nobody has moved since the walk started.
+    fn let_through(&mut self, now: Micros) {
+        let going = self.engine.as_ref().map(Engine::passes_going);
+        for (walk, front) in going.unwrap_or_default() {
+            let b = self.bodies.as_ref();
+            if front.zip(b).and_then(|(f, b)| b.moving(f)) != Some(walk) {
+                self.pass_over(walk, "souls:crew-over", now);
+            }
+        }
+        let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {
+            return;
+        };
+        let open = &self.open;
+        let sent = |walk: Id| {
+            let o = open.get(&walk)?;
+            let i = Intent::read(&encode(&o.intent).ok()?).ok()?;
+            match o.actor {
+                Actor::Soul(s) if !i.reflex => Some(s),
+                _ => None,
+            }
+        };
+        let passes = e.may_pass(
+            &b.runner.controller,
+            self.replica.tree(),
+            |x| b.moving(x),
+            sent,
+        );
+        let root = self.replica.header().zone;
+        let mut entries = Vec::new();
+        for p in passes {
+            if b.runner.pace(&p.carriers, engine::PASS_PACE) {
+                entries.push(p.entry(root, now, None));
+                e.pass(p);
+            }
+        }
+        if !entries.is_empty() {
+            self.write_own(entries, "a walk let through a seated part");
+        }
+    }
+
+    /// Walk `walk` ended, `why`: the pass it was let through, if it was (#5642), is over, its carriers at their own
+    /// speeds again.
+    fn pass_over(&mut self, walk: Id, why: &str, now: Micros) {
+        let Some(p) = self.engine.as_mut().and_then(|e| e.pass_over(walk)) else {
+            return;
+        };
+        if let Some(b) = self.bodies.as_mut() {
+            b.runner.unpace(&p.carriers);
+        }
+        let root = self.replica.header().zone;
+        self.write_own(
+            vec![p.entry(root, now, Some(why))],
+            "the end of a walk let through",
+        );
     }
 
     /// Step 1 for the world node's sky (E6, #3369): a first start's settings and first light, date and weather at
@@ -5557,6 +5623,9 @@ impl Clock {
     /// expired, its leader gone) ends the follow for both. The orders' entries are written in the same tick.
     fn follow_orders(&mut self, now: Micros) {
         self.keep_follow_orders(now);
+        if self.engine.as_ref().is_some_and(Engine::passing) {
+            self.let_through(now);
+        }
         self.keep_carry_orders(now);
         // In this tick, with the follow's own entries: a stop between two ticks never finds an order without its
         // activity, or an activity without its order (0.135 G2, review R2).
@@ -5724,9 +5793,12 @@ impl Clock {
         let held = e.held_up(&b.runner.controller, self.replica.tree(), |x| b.moving(x));
         let mut cancel: Vec<sim::orders::Order> = Vec::new();
         let mut held_walks = Vec::new();
-        for (a, walk, said) in held {
+        for (a, walk, said, part) in held {
             if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
                 held_walks.push((walk, said));
+                if let Some(part) = part {
+                    e.refused_for(self.replica.tree(), a, walk, part);
+                }
             }
             let crew: Vec<(Id, Id)> = self
                 .carry_follows
@@ -7589,6 +7661,7 @@ pub fn start<S: Storage + 'static>(
                     .with_loads(&engine_entries)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
+                    .with_passes(cfg.passes)
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),

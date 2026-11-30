@@ -603,6 +603,9 @@ pub struct Runner {
     pub runs: Vec<Run>,
     /// The bodies staying where they are by their own order (E3's order; a scripted marker here): no run moves them.
     pub staying: BTreeSet<Id>,
+    /// The bodies held to a pace, and the most each walks at, µm a second ([`Runner::pace`], #5642): empty but in a
+    /// trial.
+    paced: BTreeMap<Id, i64>,
     pub tick: Micros,
     /// World time, µs: the end of the last tick.
     pub now: Micros,
@@ -1055,6 +1058,7 @@ impl Runner {
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
+            paced: BTreeMap::new(),
             tick,
             now: 0,
             ended: BTreeMap::new(),
@@ -1172,6 +1176,38 @@ impl Runner {
     pub fn settled(&self, body: Id) -> bool {
         self.granted.contains_key(&body)
             && matches!(self.ended.get(&body), Some((_, Progress::Done)))
+    }
+
+    /// Holds `bodies` to at most `most` µm a second from their next step on, whatever walks them, until
+    /// [`Runner::unpace`] (#5642). False, changing nothing, when one could not be at that speed from its next step: it
+    /// is carried on a track (a doorway's, a world's own), or its skill keeps no pace.
+    pub fn pace(&mut self, bodies: &[Id], most: i64) -> bool {
+        let free = |b: &Id| {
+            self.controller.body(*b).is_some()
+                && !self.controller.carried(*b)
+                && self.controller.crossing(*b).is_none()
+        };
+        if !bodies.iter().all(free) {
+            return false;
+        }
+        let mut kept = true;
+        for r in self.runs.iter_mut().filter(|r| bodies.contains(&r.body)) {
+            kept &= r.skill.pace(Some(most));
+        }
+        if !kept {
+            self.unpace(bodies);
+            return false;
+        }
+        self.paced.extend(bodies.iter().map(|b| (*b, most)));
+        true
+    }
+
+    /// Lets `bodies` walk at their own speeds again ([`Runner::pace`]).
+    pub fn unpace(&mut self, bodies: &[Id]) {
+        for r in self.runs.iter_mut().filter(|r| bodies.contains(&r.body)) {
+            r.skill.pace(None);
+        }
+        self.paced.retain(|b, _| !bodies.contains(b));
     }
 
     /// Whether a skill runs on `body`.
@@ -1512,6 +1548,14 @@ impl Runner {
             .filter(|b| self.settled(*b))
             .collect();
         let drivers: BTreeMap<Id, Driver> = self.runs.iter().map(|r| (r.body, r.driver)).collect();
+        // #5642: one started since its body was held to a pace keeps it from its first step.
+        if !self.paced.is_empty() {
+            for r in &mut self.runs {
+                if let Some(most) = self.paced.get(&r.body) {
+                    r.skill.pace(Some(*most));
+                }
+            }
+        }
         // Each skill's step is a unit in K11's wrapper (K18 #3160): one that panics ends its own run by name.
         let staged = beside::step(
             town.split(self.threads),

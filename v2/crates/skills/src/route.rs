@@ -145,6 +145,8 @@ enum Crossing {
 pub struct Route {
     pub legs: Vec<Leg>,
     pub speed: i64,
+    /// Its own free speed while it is held to a pace ([`Skill::pace`], #5642).
+    unpaced: Option<i64>,
     pub tick: Micros,
     /// The leg walked now.
     pub leg: usize,
@@ -195,6 +197,7 @@ impl Route {
         Route {
             legs,
             speed,
+            unpaced: None,
             tick,
             leg: 0,
             route: 0,
@@ -469,6 +472,13 @@ impl Route {
 }
 
 impl Skill for Route {
+    fn pace(&mut self, most: Option<i64>) -> bool {
+        let own = self.unpaced.take().unwrap_or(self.speed);
+        self.speed = most.map_or(own, |m| own.min(m));
+        self.unpaced = most.map(|_| own);
+        true
+    }
+
     fn shape(&self) -> SkillShape {
         SkillShape {
             name: name("souls:walk"),

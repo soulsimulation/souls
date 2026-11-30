@@ -427,6 +427,79 @@ pub struct Engine {
     /// The crews that have said `souls:activity-ready` (#5412) and are ready still: each says it again only once it
     /// has stopped being ready and is ready again.
     ready: BTreeSet<Id>,
+    /// The seated-part trial (#5642, [`Engine::with_passes`]): none unless this process was started with it on. Never
+    /// kept in the world.
+    passes: Option<Passes>,
+}
+
+/// The seated-part trial's state (#5642): a led carry refused for a seated part ([`Engine::walking_into_seated`]) is
+/// let through that part alone on a later walk its Soul's agent sends, when [`Engine::may_pass`] holds.
+#[derive(Clone, Debug, Default)]
+struct Passes {
+    /// The part each carry was last refused for.
+    kept: BTreeMap<Id, Kept>,
+    /// Each carry's walk let through.
+    going: BTreeMap<Id, Pass>,
+}
+
+/// The seated part a carry was last refused for: the walk refused, when that carry began (a crew's id outlives its
+/// carry), and where the part was seated then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Kept {
+    part: Id,
+    walk: Id,
+    began: Micros,
+    at: PartAt,
+}
+
+/// Where a part is seated: its node and slot, and its place on its carry's ground.
+type PartAt = (Option<Id>, Option<u64>, Vec3, replica::pose::Quat);
+
+/// A led walk let through the part its carry was last refused for (#5642): the carry, the walk and the Soul whose agent
+/// sent it, the part, and its carriers, each held to [`PASS_PACE`] until the walk ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pass {
+    pub activity: Id,
+    pub walk: Id,
+    pub soul: Id,
+    pub part: Id,
+    pub carriers: Vec<Id>,
+}
+
+impl Pass {
+    /// The world's entry for it at `at`, on the world's root `root` (its crew may be gone by its end): `souls:pass` as
+    /// it is let through, or `souls:passed` with why its walk ended. Its event's fields: 1 the crew, 2 the part, 3 the
+    /// Soul who sent the walk, 4 the walk, 5 why it ended.
+    pub fn entry(&self, root: Id, at: Micros, ended: Option<&str>) -> Effect {
+        let mut fields = BTreeMap::from([
+            (1, self.activity.to_value()),
+            (2, self.part.to_value()),
+            (3, self.soul.to_value()),
+            (4, self.walk.to_value()),
+        ]);
+        if let Some(why) = ended {
+            fields.insert(5, Value::Bytes(why.as_bytes().to_vec()));
+        }
+        let name = ended.map_or(PASS, |_| PASSED);
+        Effect {
+            envelope: replica::effects::Envelope {
+                sequence: 0,
+                at,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: replica::world_model::Audience::Everyone,
+                node: root,
+            },
+            body: replica::effects::Body::Changes(Vec::new()),
+            events: Some(vec![replica::effects::Event {
+                name: Name::new(name).unwrap_or_else(|| unreachable!("a name")),
+                fields,
+                changes: Vec::new(),
+                rest: replica::effects::Rest::new(),
+            }]),
+            rest: replica::effects::Rest::new(),
+        }
+    }
 }
 
 /// A lifted carry's front walking (moving-group rule 3): its body, its walk, and where that walk turns the crew: the
@@ -1140,6 +1213,7 @@ impl Engine {
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
             ready: BTreeSet::new(),
+            passes: None,
         }
     }
 
@@ -6017,6 +6091,19 @@ impl Engine {
         carry: &Carry,
         walking: bool,
     ) -> Option<(Id, Id, Id)> {
+        self.walking_into_seated_but(c, activity, led, carry, walking, None)
+    }
+
+    /// [`Engine::walking_into_seated`], passing over part `but` (#5642: the one its walk is let through).
+    fn walking_into_seated_but(
+        &self,
+        c: &Controller,
+        activity: Id,
+        led: &Led,
+        carry: &Carry,
+        walking: bool,
+        but: Option<Id>,
+    ) -> Option<(Id, Id, Id)> {
         let (_, _, _, seated) = self.fixed.get(&carry.ground)?;
         if seated.parts.is_empty() {
             return None;
@@ -6070,7 +6157,7 @@ impl Engine {
             let q = [p[0] + ahead[0] as i64, p[1] + ahead[1] as i64];
             for (n, quad) in seated.fixed.quads.iter().enumerate() {
                 let [lo, hi] = seated.fixed.heights[n];
-                if !(lo < band[1] && hi > band[0]) {
+                if !(lo < band[1] && hi > band[0]) || but == Some(seated.parts[n].0) {
                     continue;
                 }
                 let (dp, dq) = (quad_distance(quad, p), quad_distance(quad, q));
@@ -6086,14 +6173,15 @@ impl Engine {
     /// The led carries held up (#5441): its leader's walk going (`moving`, a body's move now), a carrier more than
     /// [`HELD_UP`] off its place and [`HELD_SLACK`] further off than as that walk began (it presses on something, or has
     /// fallen behind), or (#5571) a carrier about to walk into a part seated on its ground ([`Engine::walking_into_seated`]).
-    /// Each: the carry, its leader's walk, and the words of the walk's refusal (`souls:crew-held-up`). Nothing is set
-    /// down: the crew keeps holding its load, its carriers free to walk it another way or leave.
+    /// Each: the carry, its leader's walk, the words of the walk's refusal (`souls:crew-held-up`), and the seated part
+    /// it is refused for, if it is for one. Nothing is set down: the crew keeps holding its load, its carriers free to
+    /// walk it another way or leave. A walk let through a part (#5642, [`Engine::may_pass`]) is not held up for it.
     pub fn held_up(
         &self,
         c: &Controller,
         tree: &Tree,
         moving: impl Fn(Id) -> Option<Id>,
-    ) -> Vec<(Id, Id, String)> {
+    ) -> Vec<(Id, Id, String, Option<Id>)> {
         let mut out = Vec::new();
         for (a, led) in &self.led {
             let Some(carry) = self
@@ -6106,7 +6194,17 @@ impl Engine {
             let walking = moving(led.front) == Some(led.walk);
             // #5571: a carrier about to walk into a seated part stops the walk (and the crew's orders, a turn finishing
             // after it included) before it does.
-            let into = self.walking_into_seated(c, *a, led, carry, walking);
+            let into = match &self.passes {
+                None => self.walking_into_seated(c, *a, led, carry, walking),
+                Some(p) => {
+                    let through = p.going.get(a).filter(|g| walking && g.walk == led.walk);
+                    // Only while the part is still where the carry was refused for it.
+                    let through = through.map(|g| g.part);
+                    let through =
+                        through.filter(|part| p.kept.get(a).is_some_and(|k| k.part == *part));
+                    self.walking_into_seated_but(c, *a, led, carry, walking, through)
+                }
+            };
             let off = match into {
                 Some(_) => None,
                 None if !walking => continue,
@@ -6157,9 +6255,194 @@ impl Engine {
                     show(*a),
                     points(&aside)
                 ),
+                into.map(|(_, part, _)| part),
             ));
         }
         out
+    }
+
+    /// The seated-part trial (#5642) on for this process, if `on`.
+    pub fn with_passes(mut self, on: bool) -> Engine {
+        self.passes = on.then(Passes::default);
+        self
+    }
+
+    /// Whether the seated-part trial is on here (#5642).
+    pub fn passing(&self) -> bool {
+        self.passes.is_some()
+    }
+
+    /// Where `part` is seated now, its place on `ground`.
+    fn part_at(tree: &Tree, part: Id, ground: Id) -> Option<PartAt> {
+        let h = tree.handle(part)?;
+        let n = tree.node(h)?;
+        let x = sim::ground::scene::xform_to(tree, h, tree.handle(ground)?).ok()?;
+        Some((n.parent(), n.slot(), x.pos, x.rot))
+    }
+
+    /// Led carry `activity`'s walk `walk` was refused for seated part `part` (#5642): the part it is kept refused for,
+    /// in place of any before. Nothing without the trial.
+    pub fn refused_for(&mut self, tree: &Tree, activity: Id, walk: Id, part: Id) {
+        let Some((passes, carry)) = self.passes.as_mut().zip(self.carries.get(&activity)) else {
+            return;
+        };
+        passes.kept.remove(&activity);
+        if let Some(at) = Engine::part_at(tree, part, carry.ground) {
+            let began = carry.track.first().map_or(0, |s| s.0);
+            let kept = Kept {
+                part,
+                walk,
+                began,
+                at,
+            };
+            passes.kept.insert(activity, kept);
+        }
+    }
+
+    /// The seated-part trial's rule (#5642): the led walks to be let through now, each through the one part its carry
+    /// was last refused for. A later walk than the one refused, going (`moving`) and sent by a Soul's agent (`sent`: its
+    /// Soul, none for the world's or a reflex), which the check for seated parts ([`Engine::walking_into_seated`])
+    /// would stop for that same part and no other, when [`Engine::clear_to_pass`] holds. What is kept is forgotten here
+    /// once its carry is over or set down, its crew has put it, or its part has moved.
+    pub fn may_pass(
+        &mut self,
+        c: &Controller,
+        tree: &Tree,
+        moving: impl Fn(Id) -> Option<Id>,
+        sent: impl Fn(Id) -> Option<Id>,
+    ) -> Vec<Pass> {
+        let Some(mut passes) = self.passes.take() else {
+            return Vec::new();
+        };
+        passes.kept.retain(|a, k| {
+            self.carries.get(a).is_some_and(|carry| {
+                !carry.lowering()
+                    && carry.track.first().map_or(0, |s| s.0) == k.began
+                    && Engine::part_at(tree, k.part, carry.ground) == Some(k.at)
+            })
+        });
+        let mut out = Vec::new();
+        for (a, led) in &self.led {
+            let Some((kept, carry)) = passes.kept.get(a).zip(
+                self.carries
+                    .get(a)
+                    .filter(|c| !c.lowering() && !c.lifting()),
+            ) else {
+                continue;
+            };
+            let part = kept.part;
+            let stopped = |but| {
+                self.walking_into_seated_but(c, *a, led, carry, true, but)
+                    .map(|i| i.1)
+            };
+            if led.walk != kept.walk
+                && passes.going.get(a).is_none_or(|g| g.walk != led.walk)
+                && moving(led.front) == Some(led.walk)
+                && stopped(None) == Some(part)
+                && stopped(Some(part)).is_none()
+                && let Some(soul) = sent(led.walk)
+                && let Some(carriers) = self.clear_to_pass(tree, *a, led, carry, part)
+            {
+                out.push(Pass {
+                    activity: *a,
+                    walk: led.walk,
+                    soul,
+                    part,
+                    carriers,
+                });
+            }
+        }
+        self.passes = Some(passes);
+        out
+    }
+
+    /// Whether led carry `activity`'s walk may go through seated part `part` (#5642): its carriers, when
+    /// (a) none of their places at the walk's end is within a body's radius of the part's boxes, (b) the part has no
+    /// floor, stair or ladder of its own, nor a door's place, and is one walked over for its height alone
+    /// ([`walked_over`]), and (c) the load's straight way from where its carriers
+    /// hold it to where they hold it at the walk's end is clear of every box, the seated parts' included
+    /// ([`swing_clear`]). Not for a walk with no goal on its ground, or led by neither end: where its carriers end is
+    /// not known.
+    fn clear_to_pass(
+        &self,
+        tree: &Tree,
+        activity: Id,
+        led: &Led,
+        carry: &Carry,
+        part: Id,
+    ) -> Option<Vec<Id>> {
+        led.goal?;
+        let (_, _, fixed, seated) = self.fixed.get(&carry.ground)?;
+        let members = self.activities.members(activity)?;
+        let (front, back) = (members.first()?.body, members.get(1)?.body);
+        if led.front != front && led.front != back {
+            return None;
+        }
+        let now = carry.ends().ok().flatten()?;
+        let (end, leads) = goal_ends(carry, led, front, now)?;
+        // (a)
+        let h = [end.0[0] - end.1[0], end.0[1] - end.1[1]];
+        let mid = [(end.0[0] + end.1[0]) / 2, (end.0[1] + end.1[1]) / 2];
+        let mut boxes = (0..seated.parts.len()).filter(|n| seated.parts[*n].0 == part);
+        let near = |p: [i64; 2], n: usize| {
+            quad_distance(&seated.fixed.quads[n], p) <= sim::ground::HUMAN_RADIUS * 1000
+        };
+        let mut places = vec![end.0, end.1];
+        for m in members.iter().skip(2) {
+            let (_, at) = carry.sides.iter().find(|(b, _)| *b == m.body)?;
+            let d = on_plan(*at, h);
+            places.push([mid[0] + d[0], mid[1] + d[1]]);
+        }
+        if boxes.any(|n| places.iter().any(|p| near(*p, n))) {
+            return None;
+        }
+        // (b)
+        let h = tree.handle(part)?;
+        if leads_on(tree, h) {
+            return None;
+        }
+        // Nothing that might be a wall or a fence: only a part walked over for its height alone, as it is seated.
+        let kind = tree.node(h)?;
+        let kind = plain(kind.kind().as_str()).to_owned();
+        let entries = self.entries.obj()?.iter().map(|(_, e)| e);
+        let mut of = entries.filter(|e| e.get("kind").and_then(Json::str) == Some(kind.as_str()));
+        let (entry, other) = (of.next(), of.next());
+        let turn = sim::ground::scene::xform_to(tree, h, tree.handle(carry.ground)?).ok()?;
+        if other.is_some() || !walked_over(entry, turn.rot) {
+            return None;
+        }
+        // (c)
+        let but = carry.began_in.clone().unwrap_or_default();
+        swing_clear(fixed, &carry.load, now, end, leads, &but)
+            .then(|| members.iter().map(|m| m.body).collect())
+    }
+
+    /// `pass` is let through (#5642), until [`Engine::pass_over`].
+    pub fn pass(&mut self, pass: Pass) {
+        if let Some(p) = self.passes.as_mut() {
+            p.going.insert(pass.activity, pass);
+        }
+    }
+
+    /// Walk `walk` has ended (#5642): the pass it was let through, over now, if it was.
+    pub fn pass_over(&mut self, walk: Id) -> Option<Pass> {
+        let going = &mut self.passes.as_mut()?.going;
+        let a = going
+            .iter()
+            .find(|(_, g)| g.walk == walk)
+            .map(|(a, _)| *a)?;
+        going.remove(&a)
+    }
+
+    /// The walks let through now (#5642), each with the body that leads its carry by it now, if it still does.
+    pub fn passes_going(&self) -> Vec<(Id, Option<Id>)> {
+        let going = self.passes.iter().flat_map(|p| &p.going);
+        going
+            .map(|(a, g)| {
+                let led = self.led.get(a).filter(|l| l.walk == g.walk);
+                (g.walk, led.map(|l| l.front))
+            })
+            .collect()
     }
 
     /// The led carries that are over (set down, put, or broken off) since the last call, forgotten here: for each that
@@ -6217,6 +6500,84 @@ pub const HELD_SLACK: i64 = 100_000;
 pub const SEATED_AHEAD: Micros = 100_000;
 /// The pace a crew's carrier is looked ahead at from rest (#5571, [`Engine::walking_into_seated`]), µm a second: a walk's.
 pub const CREW_PACE: i64 = 1_400_000;
+
+/// The most a carrier walks at while its crew's walk is let through a seated part (#5642), µm a second.
+pub const PASS_PACE: i64 = 300_000;
+/// The events of a crew's walk let through a seated part, and of its end ([`Pass::entry`]).
+pub const PASS: &str = "souls:pass";
+pub const PASSED: &str = "souls:passed";
+
+/// Whether a part whose kind's entry is `entry`, seated turned `turn`, is walked over only for its height (#5642): it
+/// is lower than the height a thing gets a box at ([`replica::kinds::place::FLAT`]) as it is seated, and its kind gives
+/// it none for that limit alone ([`replica::kinds::place::Geometry::outlines`]), never because the entry states boxes
+/// of its own (a list the engine cannot read gives none, `replica::kinds::defined::solids_of`). Anything that cannot be
+/// read is not.
+fn walked_over(entry: Option<&Json>, turn: replica::pose::Quat) -> bool {
+    use replica::kinds::place::{FLAT, Geometry};
+    let Some(g) = entry.and_then(|e| e.get("geometry")) else {
+        return false;
+    };
+    let bounds = g.get("bounds_mm").and_then(Json::arr).and_then(|b| {
+        let side = |v: &Json| match v {
+            Json::Int(n) => i64::try_from(*n).ok().filter(|n| (1..=1_000_000).contains(n)),
+            _ => None,
+        };
+        <[i64; 3]>::try_from(b.iter().map(side).collect::<Option<Vec<_>>>()?).ok()
+    });
+    let Some(bounds_mm) = bounds.filter(|_| g.get("solids_mm").is_none()) else {
+        return false;
+    };
+    let geometry = Geometry {
+        bounds_mm,
+        front: false,
+    };
+    if geometry.outlines().walk.is_some() {
+        return false;
+    }
+    // As it is seated: how far its turned corners are apart up and down.
+    let [w, h, d] = bounds_mm.map(|s| s * 1000);
+    let mut up = (i64::MAX, i64::MIN);
+    for k in 0..8 {
+        let at = |bit: i64, s: i64| if k & bit == 0 { 0 } else { s };
+        let Ok(p) = turn.rotate(Vec3::new(at(1, w), at(2, h), at(4, d))) else {
+            return false;
+        };
+        up = (up.0.min(p.y), up.1.max(p.y));
+    }
+    up.1 - up.0 < FLAT * 1000
+}
+
+/// Whether `part`, or what is part of it (a node under it that is in none of its slots), is a floor, a stair or a
+/// ladder, or a door or its doorway: a way that a Soul takes, never one to walk a body through (#5642).
+fn leads_on(tree: &Tree, part: Handle) -> bool {
+    use sim::ground::scene::{
+        F_DOORWAYS, F_OPEN_DOOR_LINK, F_SURFACES, F_WATER_LEVEL, F_WHILE_JOINED,
+    };
+    const WAYS: [u64; 6] = [
+        F_SURFACES,
+        F_WHILE_JOINED,
+        sim::links::F_STAIRS,
+        F_DOORWAYS,
+        F_OPEN_DOOR_LINK,
+        F_WATER_LEVEL,
+    ];
+    let mut stack = vec![part];
+    while let Some(h) = stack.pop() {
+        // Not known: not one to walk through.
+        let (Some(n), Some(under)) = (tree.node(h), tree.children(h)) else {
+            return true;
+        };
+        if WAYS.iter().any(|f| n.fields().contains_key(f)) {
+            return true;
+        }
+        stack.extend(
+            under
+                .iter()
+                .filter(|u| tree.node(**u).is_none_or(|n| n.slot().is_none())),
+        );
+    }
+    false
+}
 
 /// The length of `v` on the plan, µm.
 fn plan_len(v: [i64; 2]) -> i64 {
@@ -6956,6 +7317,89 @@ mod fed_tests {
             bodies(fed_said(&full, &said, &[], &[id(2)], &|_| true)),
             [id(2)]
         );
+    }
+}
+
+#[cfg(test)]
+mod walked_over_tests {
+    use super::*;
+    use replica::pose::Quat;
+    use replica::rules::json::parse;
+
+    fn over(geometry: &str) -> bool {
+        let e = parse(&format!(r#"{{"geometry": {geometry}}}"#)).unwrap();
+        walked_over(Some(&e), Quat::IDENTITY)
+    }
+
+    /// #5642: only a part lower than the height a thing gets a box at, as it is seated, with none for that alone. One
+    /// whose height cannot be read is not.
+    #[test]
+    fn only_a_part_low_as_it_is_seated_and_boxless_for_that() {
+        let flat = replica::kinds::place::FLAT;
+        let high = |h: i64| format!(r#"{{"bounds_mm": [60, {h}, 2400]}}"#);
+        assert!(over(&high(flat - 1)) && !over(&high(flat)));
+        // Its entry's own boxes, or a list the engine reads none from.
+        for boxes in ["[]", "[[0, 0, 30, 1200, 0, 0, 60]]", "null", "7"] {
+            let g = format!(r#"{{"bounds_mm": [60, 60, 2400], "solids_mm": {boxes}}}"#);
+            assert!(!over(&g), "{g}");
+        }
+        // Not read.
+        assert!(!walked_over(None, Quat::IDENTITY));
+        let none = parse("{}").unwrap();
+        assert!(!walked_over(Some(&none), Quat::IDENTITY));
+        for bounds in [
+            "{}",
+            r#"{"bounds_mm": null}"#,
+            r#"{"bounds_mm": [60, 60]}"#,
+            r#"{"bounds_mm": [60, 0, 2400]}"#,
+            r#"{"bounds_mm": [60, -60, 2400]}"#,
+            r#"{"bounds_mm": [60, "60", 2400]}"#,
+            r#"{"bounds_mm": [60, 60, 2400, 1]}"#,
+        ] {
+            assert!(!over(bounds), "{bounds}");
+        }
+        // On its edge it is 300 mm high, and turned about its height no higher.
+        let slat = parse(r#"{"geometry": {"bounds_mm": [300, 60, 2400]}}"#).unwrap();
+        let half = 759_250_125;
+        let on_edge = Quat::new(half, 0, 0, half).unwrap();
+        assert!(walked_over(Some(&slat), Quat::IDENTITY));
+        assert!(!walked_over(Some(&slat), on_edge));
+        let round = Quat::from_yaw_mdeg(90_000).unwrap();
+        assert!(walked_over(Some(&slat), round));
+    }
+
+    /// Every content entry that could be a seated part ([`Load::of`]), as it lies: these are walked over for their
+    /// height alone, and no other. None is a wall or a fence; the sheet has a floor of its own ([`leads_on`]).
+    #[test]
+    fn the_content_parts_walked_over_are_these() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let (mut dirs, mut found, mut read) = (vec![root], BTreeSet::new(), 0);
+        while let Some(d) = dirs.pop() {
+            for f in std::fs::read_dir(d).unwrap() {
+                let p = f.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "json") {
+                    let e = parse(&std::fs::read_to_string(&p).unwrap()).unwrap();
+                    read += 1;
+                    if Load::of(&e).is_ok() && walked_over(Some(&e), Quat::IDENTITY) {
+                        found.insert(e.get("kind").and_then(Json::str).unwrap().to_owned());
+                    }
+                }
+            }
+        }
+        println!("{read} entries read");
+        assert!(read > 400, "every entry: {read}");
+        let these = [
+            "eden:gravel_sieve",
+            "mars:deck_beam",
+            "mars:plywood_sheet",
+            "mars:rack_beam",
+            "mars:shade_cloth",
+            "mars:timber_rail",
+            "mars:two_by_four",
+        ];
+        assert_eq!(found, these.map(str::to_owned).into());
     }
 }
 

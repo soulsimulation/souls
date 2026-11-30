@@ -390,6 +390,8 @@ pub struct Follow {
     pub leader: Id,
     pub band: (i64, i64),
     pub until: Option<Micros>,
+    /// The most it walks at, closing on its place included, while it is held to a pace ([`Skill::pace`], #5642).
+    most: Option<i64>,
     /// The leader's trail, oldest first: the points it stood on, [`TRAIL_GAP`] apart.
     trail: Vec<Vec3>,
     /// The leader where it was last read, and when.
@@ -427,6 +429,7 @@ impl Follow {
             leader,
             band,
             until,
+            most: None,
             trail: Vec::new(),
             seen: None,
             last: None,
@@ -542,6 +545,7 @@ impl Follow {
         } else {
             (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
         };
+        let speed = self.most.map_or(speed, |m| speed.min(m));
         go(host, along(place.x - me.x, place.z - me.z, speed));
         Progress::Going
     }
@@ -604,6 +608,7 @@ impl Follow {
         };
         // Never through the leader's body: a way to the place that passes nearer its middle than [`KEEP_APART`]
         // goes round it instead, by a point on the circle of the place's width halfway to the place.
+        let speed = self.most.map_or(speed, |m| speed.min(m));
         let aim = if passes(me, place, them) < KEEP_APART {
             let to = |p: Vec3| along(p.x - them.x, p.z - them.z, width);
             let (u, w) = (to(me), to(place));
@@ -667,6 +672,11 @@ impl Follow {
 impl Skill for Follow {
     fn shape(&self) -> SkillShape {
         shape("souls:follow")
+    }
+
+    fn pace(&mut self, most: Option<i64>) -> bool {
+        self.most = most;
+        true
     }
 
     fn step(&mut self, host: &mut dyn Host) -> Progress {
@@ -744,6 +754,7 @@ impl Skill for Follow {
         } else {
             (pace + (behind - mid) * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
         };
+        let speed = self.most.map_or(speed, |m| speed.min(m));
         let aim = self
             .route
             .or_else(|| self.trail.first().copied())
