@@ -349,7 +349,7 @@ fn read_places(
 
 /// A copy of `w`'s folder, taken as it runs, at `<d>/<name>`: its checkpoints first (only when asked for), its log last,
 /// so the log is never older than them. A file its world took away meanwhile is passed over.
-fn copied(w: &Seeded, d: &Path, name: &str, checkpoints: bool) -> Seeded {
+pub(super) fn copied(w: &Seeded, d: &Path, name: &str, checkpoints: bool) -> Seeded {
     fn all(from: &Path, to: &Path) {
         if from.is_dir() {
             std::fs::create_dir_all(to).unwrap();

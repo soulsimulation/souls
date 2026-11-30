@@ -41,6 +41,8 @@ use sim::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
 mod parts_ground;
 #[path = "parts_unreadable.rs"]
 mod parts_unreadable;
+#[path = "forms_put.rs"]
+mod forms_put;
 
 /// The bay's middle in [`yard_world`], µm.
 const BAY: (i64, i64) = (65 * M, -24 * M);
