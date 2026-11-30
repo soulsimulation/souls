@@ -48,6 +48,8 @@ enum Halt {
     NotReached(String),
     /// A Soul that holds nothing was moved by the world: a result, and the end of this world only.
     World(String),
+    /// A holder was moved: this world ends, and so does the job, so that it is read and posted before the next world.
+    Holder(String),
     /// The whole job stops, and is kept.
     Stop(String),
 }
@@ -565,12 +567,14 @@ impl Six {
         if !self.run.failed.is_empty() {
             return stop(format!("the world says {:?}", self.run.failed));
         }
-        // A holder moved by the world is a stop at any time; anyone else, once the state has been checked.
-        if let Some(m) = moves.iter().find(|m| !m.3.is_empty()) {
-            return stop(format!("{when}: THE WORLD MOVED A HOLDER: {m:?}"));
-        }
         if self.mark.is_some() && !broken.is_empty() {
             return stop(format!("{when}: {broken:?}"));
+        }
+        // A holder moved by the world ends its world at any time; anyone else, once the state has been checked.
+        if let Some(m) = moves.iter().find(|m| !m.3.is_empty()) {
+            return Err(Halt::Holder(format!(
+                "{when}: THE WORLD MOVED A HOLDER: {m:?}"
+            )));
         }
         let holds_now = |k: usize| holds.iter().any(|h| h.by().contains(&self.bodies[k]));
         let strayed: Vec<(usize, i64)> = (seen.iter().enumerate())
@@ -578,9 +582,9 @@ impl Six {
             .map(|(k, s)| (k, plan(*s, at[k])))
             .collect();
         if strayed.iter().any(|(k, _)| holds_now(*k)) {
-            return stop(format!(
+            return Err(Halt::Holder(format!(
                 "{when}: A HOLDER MOVED, REASON NOT KNOWN (Soul, µm): {strayed:?}"
-            ));
+            )));
         }
         let Some(mark) = self.mark else {
             if !strayed.is_empty() {
@@ -1355,6 +1359,11 @@ fn one_world(n: usize, case: usize, turns: &[Turn]) -> Result<(String, bool), Ha
                 results.push(format!("{order}: THIS WORLD STOPPED: {why}; the rest not tested"));
                 break;
             }
+            Err(Halt::Holder(why)) => {
+                return Err(Halt::Holder(format!(
+                    "{state}: {order}: {why}; the rest not tested; before it {results:?}"
+                )));
+            }
             Err(Halt::NotReached(why) | Halt::Stop(why)) => {
                 return stop(format!("{state}: {order}: {why}; before it {results:?}"));
             }
@@ -1363,15 +1372,27 @@ fn one_world(n: usize, case: usize, turns: &[Turn]) -> Result<(String, bool), Ha
     Ok((format!("{state}; {off:?}; {over:?}; {results:?}"), true))
 }
 
-/// The tries, one world at a time. The first stop ends them all. A case whose first world is neither its state nor one
-/// where someone overlaps has no more worlds.
+/// The tries of the worlds that `FRAME_WORLDS` lists (such as `4,5`), one at a time, in [`WORLDS`]' order. The first
+/// stop ends them all, and so does a holder's move, which is read and posted before the next. A case whose first world
+/// here is neither its state nor one where someone overlaps has no more worlds.
 #[test]
 #[ignore = "#5652's tries: the known answers must have passed (FRAME_OUT names a new folder)"]
 fn frame_1_tries() {
+    let chosen: Vec<usize> = (std::env::var("FRAME_WORLDS").expect("NO RESULT: FRAME_WORLDS"))
+        .split(',')
+        .map(|n| n.parse().expect("NO RESULT: a world's number"))
+        .collect();
+    assert!(
+        (chosen.iter()).all(|n| (1..=WORLDS.len()).contains(n)),
+        "NO RESULT: {chosen:?}"
+    );
     let mut results: Vec<String> = Vec::new();
     let mut given_up: Vec<usize> = Vec::new();
     let mut first: Vec<usize> = Vec::new();
     for (n, (case, turns)) in WORLDS.iter().enumerate().map(|(n, w)| (n + 1, *w)) {
+        if !chosen.contains(&n) {
+            continue;
+        }
         if given_up.contains(&case) {
             say!("WORLD {n}, CASE {case}: NOT MADE: its first world did not reach it");
             continue;
@@ -1392,6 +1413,9 @@ fn frame_1_tries() {
                 format!("NOT REACHED: {why}")
             }
             Err(Halt::World(why)) => format!("THIS WORLD STOPPED IN ITS SETUP: {why}"),
+            Err(Halt::Holder(why)) => panic!(
+                "HOLDER MOVED: WORLD {n}, CASE {case} ended, to be read and posted before any other: {why}; before it {results:?}"
+            ),
             Err(Halt::Stop(why)) => panic!("STOP: WORLD {n}, CASE {case}: {why}; before it {results:?}"),
         };
         first.push(case);
@@ -1685,4 +1709,340 @@ fn frame_0_world() {
         })
         .collect();
     assert_eq!(members, [s.bodies[5]], "ONLY ITS BACK IS A MEMBER");
+}
+
+/// Where a frame is in a tree, and whether it is held: [`frame_pose`]'s own arithmetic, on a log's tree at any part.
+fn pose_in(t: &replica::tree::Tree, ground: Id, (frame, crew): (Id, Id)) -> Option<(bool, Pose)> {
+    let node = |id: Id| t.handle(id).and_then(|h| t.node(h));
+    let n = node(frame)?;
+    if n.parent() != Some(crew) {
+        let x = xform_to(t, t.handle(frame)?, t.handle(ground)?).ok()?;
+        return Some((false, (x.pos, x.rot)));
+    }
+    let c = node(crew).filter(|c| c.parent() == Some(ground))?;
+    let (c, n) = (c.place()?, n.place()?);
+    let pose = compose((c.position, c.orientation), (n.position, n.orientation))?;
+    Some((true, pose))
+}
+
+/// Each hold that the crew's grips name: its body, its grip, and how far it is from that body's last row, on the plan
+/// and up from its feet, µm. The hands are the middle of the hold's two, in the frame's own place.
+fn reach_in(
+    t: &replica::tree::Tree,
+    crew: Id,
+    pose: Pose,
+    rows: &BTreeMap<Id, Vec3>,
+) -> Vec<(Id, String, i64, i64)> {
+    let said = worldd::engine::holds_on(t, crew);
+    (said.iter().flat_map(|h| h.holds.iter()))
+        .filter_map(|x| {
+            let (m, at) = (along(pose.1, x.middle()), rows.get(&x.body)?);
+            let m = v3(m.x + pose.0.x, m.y + pose.0.y, m.z + pose.0.z);
+            Some((x.body, x.grip.clone(), plan(m, *at), m.y - at.y))
+        })
+        .collect()
+}
+
+/// What a tree says of a frame and its crew, but for their places: the frame's parent, slot, support, joints and
+/// whether it's level, its grips' phase and who they name, and the crew's state, member links and kept shares.
+fn said_of(
+    t: &replica::tree::Tree,
+    ground: Id,
+    (frame, crew): (Id, Id),
+    bodies: &[Id],
+) -> String {
+    let n = t.handle(frame).and_then(|h| t.node(h));
+    let place = n.as_ref().and_then(|n| n.place());
+    let joints = (t.links_at(frame).iter())
+        .filter(|e| t.ty(e).as_str().contains("joint"))
+        .count();
+    let crew_at = crews_in(t, bodies).into_iter().find(|c| c.crew == crew);
+    let pose = pose_in(t, ground, (frame, crew));
+    format!(
+        "parent {:?}, slot {:?}, support {:?}, joints {joints}; in its crew's hands {:?}, level {:?}; the crew: {:?}",
+        n.as_ref().and_then(|n| n.parent()).map(show),
+        n.as_ref().and_then(|n| n.slot()),
+        place.map(|p| p.support),
+        pose.map(|p| p.0),
+        pose.map(|p| level(p.1)),
+        crew_at.map(|c| {
+            let hold = c.hold.as_ref();
+            (
+                ("state", c.state, "member links", c.links, "kept", c.kept),
+                hold.map(|h| h.phase.clone()),
+                hold.map(|h| h.by().into_iter().map(show).collect::<Vec<_>>()),
+            )
+        })
+    )
+}
+
+/// A kept world's six Souls' bodies, with the world as [`served_copy`] reads it. Nothing is served.
+fn kept_six(home: &Path, n: usize) -> (Seeded, Vec<Id>) {
+    let mut w = kept_world(&home.join(format!("w{n}")).join("w"));
+    let scope = w.souls[0].scope();
+    w.souls = (1..=6)
+        .map(|k| Id::new(scope, k).expect("a Soul"))
+        .collect();
+    let bodies = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    (w, bodies)
+}
+
+/// How many bodies hold anything, each time that it changes, by a log's own records ([`Track`]).
+fn holder_counts(dir: &Path) -> Vec<usize> {
+    let (mut track, mut out) = (Track::default(), vec![0]);
+    for p in all_parts(dir) {
+        p.effects.iter().for_each(|e| track.apply(e));
+        let now = held_by(&track.crews()).len();
+        if !p.effects.is_empty() && out.last() != Some(&now) {
+            out.push(now);
+        }
+    }
+    out
+}
+
+/// KNOWN ANSWERS from job 2's own worlds, kept in the folder `home`: worlds 0, 1 and 2 have no move by the world, and
+/// in world 0, nobody held anything, then both of C's did, then nobody. In world 3, the world made one move, of a
+/// holder. After its first 3184 parts, frame 2's middle and both holds are where job 2's live record put them, and so
+/// they are after 3561.
+fn kept_known(home: &Path) {
+    for n in 0..=3 {
+        let dir = home.join(format!("w{n}")).join("w");
+        let moves = all_moves(&dir).expect("NO RESULT: the moves are read");
+        let holders = moves.iter().filter(|m| !m.3.is_empty()).count();
+        say!("KEPT KNOWN: world {n}: {} moves, {holders} of holders", moves.len());
+        assert_eq!((moves.len(), holders), if n == 3 { (1, 1) } else { (0, 0) });
+    }
+    let counts = holder_counts(&home.join("w0").join("w"));
+    assert_eq!(counts, [0, 2, 0], "WORLD 0'S HOLDERS");
+    let (w, bodies) = kept_six(home, 3);
+    let (whole, _) = served_copy(&w);
+    let mut copy = replica::apply::Replica::start(whole.header().stored()).expect("a header");
+    let mut rows = BTreeMap::new();
+    let mut seen = 0;
+    for (n, p) in all_parts(&w.dir).iter().enumerate() {
+        rows.extend(rows_of(p));
+        if !p.effects.is_empty() {
+            copy.apply(p).expect("the log's own part applies");
+        }
+        let want = match n + 1 {
+            3184 => (4_786_806, 8_058_985, 283_811, 9_852_792),
+            3561 => (4_788_694, 8_125_938, 350_763, 9_986_698),
+            _ => continue,
+        };
+        seen += 1;
+        let t = copy.tree();
+        let b = all_moves(&w.dir).expect("read")[0].3[0];
+        let (held, pose) = pose_in(t, w.ground, (b.1, b.0)).expect("frame 2's place");
+        let reach = reach_in(t, b.0, pose, &rows);
+        let m = middle(pose);
+        say!("KEPT KNOWN: world 3 after {} parts: {m:?}, {reach:?}", n + 1);
+        assert!(held && reach.len() == 2);
+        assert_eq!((m.x, m.z), (want.0, want.1), "FRAME 2'S MIDDLE");
+        assert!(
+            reach.iter().all(|r| (r.2, r.3) == (want.2, 1_050_000)),
+            "ITS HOLDS"
+        );
+        assert_eq!(rows[&bodies[3]].z, want.3, "SOUL 3'S ROW");
+    }
+    assert_eq!(seen, 2, "both records are in the log");
+}
+
+/// Reads kept world `n` round its first move of a holder: from 5 s (100 ticks) before it to the log's end.
+fn read_kept(home: &Path, n: usize) {
+    let what = format!("KEPT WORLD {n}");
+    let (w, bodies) = kept_six(home, n);
+    let parts = all_parts(&w.dir);
+    let moves = all_moves(&w.dir).expect("NO RESULT: the moves are read");
+    say!("{what}: {} parts; every move by the world {moves:?}", parts.len());
+    let Some(m) = moves.iter().find(|m| !m.3.is_empty()) else {
+        say!("{what}: NO HOLDER WAS MOVED");
+        return;
+    };
+    let (at_part, moved) = (m.0, m.1);
+    assert_eq!(m.3.len(), 1, "NO RESULT: it held more than one load");
+    let (crew, frame) = m.3[0];
+    let who = |b: Id| bodies.iter().position(|x| *x == b);
+    let walker = (parts[at_part].effects.iter().flat_map(|e| e.events.iter().flatten()))
+        .find(|ev| ev.name.as_str() == "souls:step-aside")
+        .map(|ev| {
+            let rule = rule_of(&ev.fields);
+            let by = (ev.fields.get(&1)).and_then(|v| replica::effects::read_id(v).ok());
+            (by, rule)
+        });
+    let mut tick = 0;
+    let ticks: Vec<u64> = (parts.iter())
+        .map(|p| {
+            if let Some(Value::Uint(t)) = p.rest.get(&answers::TICK) {
+                tick = *t;
+            }
+            tick
+        })
+        .collect();
+    let zero = ticks[at_part];
+    let walks = walker.and_then(|x| x.0);
+    say!(
+        "{what}: THE MOVE: part {at_part}, tick {zero}: {} moved Soul {:?}, crew {}, load {}; the walker and the rule by the event's fields {:?}; the log's last tick is {} after it",
+        show(moved),
+        who(moved),
+        show(crew),
+        show(frame),
+        walker.map(|x| (x.0.and_then(who), x.1)),
+        ticks.last().unwrap() - zero
+    );
+    let (whole, _) = served_copy(&w);
+    let mut copy = replica::apply::Replica::start(whole.header().stored()).expect("a header");
+    let mut track = Track::default();
+    // The root is the header's, not a record's, as in #5644's own comparison (`loop_0_read_worlds`).
+    let (root, kind) = {
+        let n = (copy.tree().node(copy.tree().root())).expect("the root");
+        (n.id(), n.kind().as_str().to_owned())
+    };
+    track.nodes.insert(root, (kind, root, None));
+    let mut rows: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let (mut state, mut places, mut lifted) = (String::new(), String::new(), false);
+    let mut checked = 0;
+    let values = [moved, crew, frame].map(|i| i.to_value());
+    let names = |v: &Value| values.iter().any(|i| holds_id(v, i));
+    for (i, p) in parts.iter().enumerate() {
+        let inside = ticks[i] + 100 >= zero;
+        let after = ticks[i] as i64 - zero as i64;
+        let when = format!("part {i}, {after} ticks");
+        let apart = |rows: &BTreeMap<Id, Vec3>| {
+            let by = rows.get(&walks?)?;
+            Some(plan(*by, *rows.get(&moved)?))
+        };
+        if i == at_part {
+            say!(
+                "{what}: JUST BEFORE {when}: the walker and the moved body are {:?} µm apart by their last rows; {state}; {places}",
+                apart(&rows)
+            );
+        }
+        let new = rows_of(p);
+        for (b, at) in &new {
+            rows.insert(*b, *at);
+        }
+        if !p.effects.is_empty() {
+            copy.apply(p).expect("the log's own part applies");
+            p.effects.iter().for_each(|e| track.apply(e));
+        }
+        let t = copy.tree();
+        let held = (t.handle(frame).and_then(|h| t.node(h))).and_then(|n| n.parent()) == Some(crew);
+        if held && !lifted {
+            let ends: Vec<Option<&Vec3>> = (bodies.iter())
+                .filter(|b| t.links_at(**b).iter().any(|e| {
+                    t.ty(e).as_str() == "souls:member"
+                        && t.link(e.link).is_some_and(|l| l.1.contains(&crew))
+                }))
+                .map(|b| rows.get(b))
+                .collect();
+            let span = match ends[..] {
+                [Some(a), Some(b)] => Some(plan(*a, *b)),
+                _ => None,
+            };
+            say!("{what}: THE TAKE: {when}: the frame is in its crew's slot, its carriers {span:?} µm apart by their rows");
+        }
+        lifted = held;
+        if !inside {
+            continue;
+        }
+        if !p.effects.is_empty() {
+            let d = differs(&track, t).0;
+            assert!(d.is_empty(), "NO RESULT: {when}: the readers differ: {d:?}");
+            checked += 1;
+        }
+        for (b, at) in &new {
+            if *b == moved || Some(*b) == walks || t.links_at(*b).iter().any(|e| {
+                t.ty(e).as_str() == "souls:member"
+                    && t.link(e.link).is_some_and(|l| l.1.contains(&crew))
+            }) {
+                say!("{what}: ROW: {when}: Soul {:?} at ({}, {}); walker to moved {:?} µm", who(*b), at.x, at.z, apart(&rows));
+            }
+        }
+        let now = said_of(t, w.ground, (frame, crew), &bodies);
+        if now != state {
+            say!("{what}: STATE: {when}: {now}");
+            state = now;
+        }
+        let pose = pose_in(t, w.ground, (frame, crew));
+        let now = pose.map_or("no place".to_owned(), |(held, pose)| {
+            let reach: Vec<_> = (reach_in(t, crew, pose, &rows).into_iter())
+                .map(|r| (who(r.0), r.1, r.2, r.3))
+                .collect();
+            let carriers: Vec<Vec3> = (worldd::engine::holds_on(t, crew).iter())
+                .flat_map(|h| h.holds.iter())
+                .filter_map(|x| rows.get(&x.body).copied())
+                .collect();
+            let span = match carriers[..] {
+                [a, b] => Some(plan(a, b)),
+                _ => None,
+            };
+            format!(
+                "held {held}, foot {:?}, middle {:?}, lowest {} µm, its carriers {span:?} µm apart; each hold (Soul, grip, µm on the plan, µm up) {reach:?}",
+                pose.0,
+                middle(pose),
+                lowest(pose)
+            )
+        });
+        if now != places {
+            say!("{what}: PLACES: {when}: {now}");
+            places = now;
+        }
+        for e in &p.effects {
+            let on = [moved, crew, frame].contains(&e.envelope.node);
+            let walker_on = Some(e.envelope.node) == walks;
+            let events: Vec<String> = (e.events.iter().flatten())
+                .filter(|ev| on || walker_on || ev.fields.values().any(names))
+                .map(|ev| format!("{} {}", ev.name.as_str(), said(&ev.fields)))
+                .collect();
+            let changes: Vec<String> = match &e.body {
+                replica::effects::Body::Changes(cs) => (cs.iter())
+                    .filter(|c| match &c.change {
+                        // The crew's node moves each tick: its places are above. A body's own motion is shown.
+                        replica::effects::Change::Motion(_) => e.envelope.node == moved,
+                        _ => on || names(&c.to_value()),
+                    })
+                    .map(|c| format!("{:?}", c.change))
+                    .collect(),
+                replica::effects::Body::Transfer(x) if on || names(&x.to_value()) => {
+                    vec![format!("{x:?}")]
+                }
+                _ => Vec::new(),
+            };
+            if !events.is_empty() || !changes.is_empty() {
+                say!(
+                    "{what}: EVENT: {when}: on {}, by {:?}, cause {:?}: events {events:?}; changes {changes:?}",
+                    show(e.envelope.node),
+                    e.envelope.actor,
+                    e.envelope.cause
+                );
+            }
+        }
+    }
+    say!(
+        "{what}: THE LOG'S END: part {}, {} ticks after the move: {state}; {places}; the moved body at {:?}; the readers were the same after each of {checked} parts",
+        parts.len() - 1,
+        ticks.last().unwrap() - zero,
+        rows.get(&moved)
+    );
+}
+
+/// Reads kept worlds, and serves none: `FRAME_KEPT` names a job's folder, and each world in it with a move of a holder
+/// is read round that move. With `FRAME_KNOWN`, that folder is job 2's, and its known answers ([`kept_known`]) must all
+/// hold first.
+#[test]
+#[ignore = "reads this issue's own kept worlds: FRAME_KEPT names their folder"]
+fn frame_2_read() {
+    let home = PathBuf::from(std::env::var_os("FRAME_KEPT").expect("NO RESULT: FRAME_KEPT"));
+    if std::env::var_os("FRAME_KNOWN").is_some() {
+        kept_known(&home);
+        say!("KEPT KNOWN: all hold");
+    }
+    let mut read = 0;
+    for n in 1..=WORLDS.len() {
+        if home.join(format!("w{n}")).join("w").join("log").is_file() {
+            read_kept(&home, n);
+            read += 1;
+        }
+    }
+    assert!(read > 0, "NO RESULT: no kept world");
 }
