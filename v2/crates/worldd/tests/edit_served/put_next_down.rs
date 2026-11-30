@@ -283,7 +283,8 @@ async fn down(tag: &str, t: &str) -> String {
         }
         got.reason.clone()
     };
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // A put refused at its commit brings the part back first (older builds): waited out, and said.
+    tokio::time::sleep(Duration::from_secs(5)).await;
     println!("  at rest before the set-down: front {:?} back {:?}, the part rides its crew: {}", now_at(fb), now_at(bb), where_is(&w, part).0 == Some(c));
     let both = [("front", fb), ("back", bb)];
     let (_, parts0) = parts_in(&w.dir);
