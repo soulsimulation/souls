@@ -514,3 +514,5 @@ fn bay_1_read() {
 
 #[path = "forgiving_words.rs"]
 mod forgiving_words;
+#[path = "forgiving_way.rs"]
+mod forgiving_way;
