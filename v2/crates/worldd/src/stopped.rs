@@ -2,9 +2,16 @@
 //! did before: by that signal's default action, so its exit status is unchanged (143 or 130 for a shell). No save:
 //! the log and its checkpoints are what a restart reads, as after any stop. R15: once a stop hook is set
 //! ([`on_stop`], the public stream's backup drain), the signal is handed to a thread that runs it first, bounded by
-//! the hook itself, and then ends the process the same way.
+//! the hook itself, and then ends the process the same way. #5631: whatever the hook does, a panic included, the
+//! process ends by the signal within [`HOOK_WITHIN`].
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::Duration;
+
+/// The longest the process waits for the hook and for the line after it: the hook's own limit (1 s for the stream to
+/// park, 8 s of its backup's drain) and half a second for what it says last, inside the unit's 10 s stop timeout.
+const HOOK_WITHIN: Duration = Duration::from_millis(9_500);
 
 /// The pipe's write end the handler hands a signal to, once [`on_stop`] has set a hook; -1 before.
 static HOOK: AtomicI32 = AtomicI32::new(-1);
@@ -20,9 +27,17 @@ fn line(sig: libc::c_int) -> &'static [u8] {
 /// Says the line and ends by the signal's default action.
 fn end(sig: libc::c_int) {
     let line = line(sig);
-    // SAFETY: each call is async-signal-safe; the line is a static byte string.
+    // SAFETY: write is async-signal-safe; the line is a static byte string.
     unsafe {
         libc::write(2, line.as_ptr().cast(), line.len());
+    }
+    end_unsaid(sig);
+}
+
+/// Ends by the signal's default action.
+fn end_unsaid(sig: libc::c_int) {
+    // SAFETY: each call is async-signal-safe.
+    unsafe {
         libc::signal(sig, libc::SIG_DFL);
         libc::raise(sig);
     }
@@ -74,7 +89,15 @@ pub fn on_stop(hook: impl FnOnce() + Send + 'static) {
             } else {
                 libc::SIGTERM
             };
-            hook();
+            // #5631: a print in the hook panics when nothing can read stderr, and never returns when its pipe is full
+            // and nothing reads it (nor does the line's write). Neither keeps the process from ending by the signal.
+            let _ = std::thread::Builder::new()
+                .name("stop-limit".into())
+                .spawn(move || {
+                    std::thread::sleep(HOOK_WITHIN);
+                    end_unsaid(sig);
+                });
+            let _ = catch_unwind(AssertUnwindSafe(hook));
             end(sig);
         });
     if spawned.is_ok() {
