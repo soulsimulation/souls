@@ -1435,6 +1435,50 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
                 near = (near.0.min(d.0), near.1.min(d.1));
             }
         }
+        if let Some(first) = first {
+            let ends = back.or_else(|| said.iter().find(|(_, p)| p == FITTED).map(|p| p.0));
+            let nearest = rows
+                .iter()
+                .filter(|(m, _)| *m > first && *m <= ends.unwrap_or(last))
+                .min_by_key(|(_, p)| plan(p[0], p[2]))
+                .map(|r| r.0);
+            for (what, part) in [
+                ("just before the set-in", first.checked_sub(1)),
+                ("nearest during the set-in", nearest),
+                ("as the set-in ends", ends),
+                ("as its way back ends", back.map(|_| last)),
+            ] {
+                let Some(k) = part.and_then(|n| rows.iter().rposition(|(m, _)| *m <= n)) else {
+                    say!("MOMENT {kind:?} start {n}, {what}: none");
+                    continue;
+                };
+                let (now, before) = (&rows[k].1, &rows[k.saturating_sub(3)].1);
+                let by = |a: usize, b: usize| plan(now[a], now[b]);
+                say!(
+                    "MOMENT {kind:?} start {n}, {what} (part {}): front {:?}, back {:?}, the third {:?}; the third is \
+                     {} and {} µm from them; moved over the last 3 parts: {} {} {} µm (rows as they move)",
+                    rows[k].0,
+                    now[0],
+                    now[1],
+                    now[2],
+                    by(0, 2),
+                    by(1, 2),
+                    plan(before[0], now[0]),
+                    plan(before[1], now[1]),
+                    plan(before[2], now[2])
+                );
+            }
+        }
+        say!(
+            "MOMENT {kind:?} start {n}, at rest after (read by the live sync and every row): front {:?}, back {:?}, the \
+             third {:?}; the third is {} and {} µm from them; under two radii ({WIDTH}): {}",
+            after[0],
+            after[1],
+            after[2],
+            plan(after[0], after[2]),
+            plan(after[1], after[2]),
+            plan(after[0], after[2]).min(plan(after[1], after[2])) < WIDTH
+        );
         if let Some(((f, b), p)) = near_at_put {
             // It counts when it was clear of both at the put and came nearer during the set-in or its way back.
             let came_in = f >= WIDTH && near.0 < f;
@@ -1457,6 +1501,55 @@ fn comes_in(tag: &str, kind: Kind, by: &[Comes]) {
         }
         let moved = moved_by_world(&c.w.dir, mark, &c.bodies);
         say!("  the world's own moves: {moved:?}");
+        if end == End::Back {
+            say!(
+                "CAME BACK {kind:?} start {n}: refused {} \"{}\"; the part is in {:?} (its crew: {}); each carrier from \
+                 where the put found it: {} and {} µm",
+                got.reason,
+                got.detail,
+                where_is(&c.w, c.part).0.map(show),
+                where_is(&c.w, c.part).0 == Some(c.crew),
+                plan(at[0], after[0]),
+                plan(at[1], after[1])
+            );
+        }
+        // The refusal's next is the same put, once the named body has stepped out: followed as written, with nothing
+        // set down first. The other starts read where everyone stands as the part comes back.
+        if end == End::Back && n % 2 == 1 {
+            c.hands[2].walk_to(g, wide);
+            let gone = socket_end(&mut c.hands[2].s);
+            c.rest();
+            let Goes { at: p, .. } = goes;
+            let next = format!(
+                "part put {} {}.{:03},{}{}.{:03}",
+                show(crew),
+                p.x / M,
+                p.x % M / 1000,
+                if p.z < 0 { "-" } else { "" },
+                p.z.abs() / M,
+                p.z.abs() % M / 1000
+            );
+            let named = got.detail.contains(&next);
+            // As it is printed, to the millimetre: not the first put's own point.
+            let to = Goes {
+                at: v3(p.x / 1000 * 1000, 0, p.z / 1000 * 1000),
+                ..goes
+            };
+            let again = c.hands[0].act("part:put", crew, to.params());
+            c.rest();
+            say!(
+                "NEXT {kind:?} start {n}: the third Soul steps out: {} {}; the refusal names \"{next}\": {named}; that \
+                 put: {again:?}; the part is in its place: {}",
+                gone.kind,
+                gone.reason,
+                where_is(&c.w, c.part).0 == Some(goes.node)
+            );
+            if !named || again.kind != 1 {
+                faults.push(format!(
+                    "{kind:?} start {n}: the next (named: {named}) did not work: {again:?}"
+                ));
+            }
+        }
         for f in everyone_is_free(&mut c, &goes, &[0, 1, 2], 3) {
             say!("FAULT {kind:?} start {n}: {f}");
             faults.push(format!("{kind:?} start {n} ({end:?}): {f}"));
