@@ -447,9 +447,46 @@ fn grips(c: &StandCrew) -> BTreeMap<Id, Vec3> {
         .collect()
 }
 
+/// The base a carrier's step was from: its place, or where it would stand, which is its feet where it has no other walk
+/// in the put.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Base {
+    Place,
+    Feet,
+}
+
+/// Which base the rule stepped a carrier who ended at `end` from, and how many 10 mm steps out (0: main's own walk, to
+/// its place). Told by the point itself: `end` is, to 2 µm, one of the points the rule tries from that base
+/// (`clear_out`'s, up to its cap, out along the line from the middle between the two places) and none of the other's.
+/// The rule tries its place's points first, so one from its feet says no point from its place would do. None, so no
+/// result, when `end` is on neither (a walk beside the part would be) or on both.
+fn base_used(end: Vec3, feet: Vec3, place: Vec3, places: &[Vec3; 2]) -> Option<(Base, i64)> {
+    let mid = v3(
+        i64::midpoint(places[0].x, places[1].x),
+        0,
+        i64::midpoint(places[0].z, places[1].z),
+    );
+    let on = |base: Vec3, least: i64| {
+        let (dx, dz) = (base.x - mid.x, base.z - mid.z);
+        let len = plan(base, mid).max(1);
+        (least..=CAP / 10_000).find(|n| {
+            let out = |d: i64| d * n * 10_000 / len;
+            plan(end, v3(base.x + out(dx), 0, base.z + out(dz))) <= 2
+        })
+    };
+    match (on(place, 0), on(feet, 1)) {
+        (Some(n), None) => Some((Base::Place, n)),
+        (None, Some(n)) => Some((Base::Feet, n)),
+        (place, feet) => {
+            say!("NO RESULT: {end:?} is a point from its place: {place:?}, and from its feet: {feet:?}");
+            None
+        }
+    }
+}
+
 /// After a put went in: the part is in its place, and each carrier, at rest, is clear of it, on the ground as cut round
-/// it, within reach of where it held it, and two radii from the other; one who moved is at most [`CAP`] from its place or
-/// from its feet.
+/// it, within reach of where it held it, and two radii from the other; one who moved is at most [`CAP`] from the one
+/// base its step was from ([`base_used`]), and nothing is shown when that is not known.
 fn stepped_clear(
     c: &StandCrew,
     goes: &Goes,
@@ -491,11 +528,25 @@ fn stepped_clear(
             continue;
         }
         let (from_place, from_feet) = (plan(*end, places[k]), plan(*end, feet[k]));
-        say!("carrier {k} moved: {from_place} µm from its place, {from_feet} µm from its feet");
+        let base = base_used(*end, feet[k], places[k], places);
+        say!(
+            "carrier {k} moved to {end:?}: {from_place} µm from its place (in the cut: {}), {from_feet} µm from its \
+             feet {:?}; base: {base:?}",
+            goes.cuts(&c.w, c.fa, places[k]),
+            feet[k]
+        );
+        let (from_base, inside) = match base {
+            Some((Base::Place, n)) => (from_place, n == 0 || goes.cuts(&c.w, c.fa, places[k])),
+            Some((Base::Feet, _)) => (from_feet, goes.cuts(&c.w, c.fa, feet[k])),
+            None => panic!("NO RESULT: carrier {k}: the base its step was from is not known"),
+        };
         assert!(
-            from_place.min(from_feet) <= CAP,
-            "STOP: carrier {k} ended {from_place} µm from its place and {from_feet} µm from its feet, at most {CAP} \
-             from one of them"
+            inside,
+            "carrier {k}: a base the rule steps from is in the cut"
+        );
+        assert!(
+            from_base <= CAP,
+            "STOP: carrier {k} ended {from_base} µm from its base, at most {CAP}"
         );
     }
     assert!(plan(ends[0], ends[1]) >= WIDTH, "the two are apart");
@@ -1219,10 +1270,15 @@ fn client_sends(
         json::Value::Int(i) => i64::try_from(*i).unwrap(),
         v => v.to_json().parse::<f64>().unwrap().round() as i64,
     };
+    let named = [c.g, c.crew, c.fa];
     let value = |v: &json::Value| match v {
         json::Value::Arr(a) => Value::Array(a.iter().map(|n| int(whole(n))).collect()),
-        // The ground is the one thing these requests name.
-        json::Value::Str(_) => c.g.to_value(),
+        // An id: the ground's, or its crew's on a crew's walk (#5373).
+        json::Value::Str(s) => named
+            .iter()
+            .find(|id| full(**id) == *s)
+            .unwrap_or_else(|| panic!("{req} names {s}"))
+            .to_value(),
         v => panic!("a parameter {v:?}"),
     };
     let sends: Vec<_> = sends
@@ -1525,11 +1581,11 @@ fn lies(w: &Seeded, body: Id) -> bool {
 /// to the crew's line from it. Its node does not move as it lies down. The put, and where the node is.
 fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
     // Every Soul's clock is shortened, the crew's too. Waiting for the sleeper with the crew already holding its frame
-    // (25 s clocks), the back did not follow the front's next walk, both times it was tried (`souls:crew-held-up`,
-    // nothing in its way): that the clocks did it is not shown. So the third Soul acts before the crew's part of the
-    // setup, in which both carriers keep acting, and is asleep by its end or soon after.
+    // (25 s clocks), a carrier was held up on the crew's next walk, both times it was tried (`souls:crew-held-up`,
+    // nothing in its way: #5625, its cause not known). Here the clocks are 40 s and the third Soul acts before the
+    // crew's part of the setup, so it is asleep by its end or soon after. That neither explains nor fixes the hold-up.
     let envs = [("WORLDD_WIND_DOWN", "40,2,3600,3600,3")];
-    let (mut c, span) = short_crew_env(
+    let (c, span) = short_crew_env(
         tag,
         3,
         935_000,
