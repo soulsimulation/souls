@@ -1032,6 +1032,7 @@ fn main_refuses(c: &mut Crew, goes: &Goes, at: &[Vec3], places: &[Vec3]) {
         let crew = c.crew;
         let got = c.hands[0].act("part:put", crew, goes.params());
         say!("MAIN round {round}: {got:?}");
+        no_next(c, goes, &got);
         assert_eq!(
             (got.kind, got.reason.as_str()),
             (2, "site.occupied"),
@@ -1420,6 +1421,7 @@ fn step_proof_cost_of_the_most_points() {
                 off < RADIUS
             );
         }
+        no_next(&mut c, &goes, &got);
         assert_eq!(
             (got.kind, got.reason.as_str()),
             (2, "site.occupied"),
