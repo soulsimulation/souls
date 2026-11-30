@@ -1100,6 +1100,37 @@ fn same_crew(
         Some(soul),
         (&mut wrong, &mut differs),
     );
+    // Each old post from both sides, the crew still away, and between them a control beside them on the same line, the
+    // same way: every start must be reached, and the control reached from both, or the test says nothing.
+    let beside: Place = ("a control beside them", v3(home.x + 3 * M, 0, home.z));
+    for (name, p) in [posts[0], beside, posts[1]] {
+        for (side, dz) in [("south", 2 * M), ("north", -2 * M)] {
+            let start = v3(p.x, 0, p.z + dz);
+            assert_eq!(
+                soul.read(w, socket, start),
+                Some(true),
+                "NO RESULT: Soul 3 isn't where its walk from the {side} starts"
+            );
+            let walked = soul.read(w, socket, p);
+            let copied = holds(&mut shadow.town, w.ground, p);
+            let (copy, rules) = served_copy(w);
+            let built = holds(&mut committed_town(&copy, rules, w.ground), w.ground, p);
+            println!(
+                "  ENGINE, by Soul 3's walk from the {side}, the crew away: {name} ({}, {}) mm holds a body: {walked:?} | copy (not the engine): {copied} | built whole: {built}",
+                p.x / 1000,
+                p.z / 1000
+            );
+            assert!(
+                name != beside.0 || (walked == Some(true) && copied && built),
+                "NO RESULT: the control beside them: {walked:?}, copy {copied}, built whole {built}"
+            );
+            if walked != Some(copied) {
+                differs.push(format!(
+                    "{name} from the {side}: the copy {copied}, the running world {walked:?}"
+                ));
+            }
+        }
+    }
     assert_eq!(
         soul.read(w, socket, WAITS),
         Some(true),
