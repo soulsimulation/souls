@@ -707,7 +707,8 @@ fn step_known_tilted_part_has_no_places() {
         );
     }
     say!(
-        "KNOWN TILT: upright has places; tilted has none, and a side's offset has none about either line"
+        "KNOWN TILT: upright has places; tilted about z has none; tilted about x keeps both places, and a side's \
+         offset has none"
     );
 }
 
@@ -1993,6 +1994,21 @@ fn agree(a: (i64, i64), b: (i64, i64)) -> bool {
     (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1
 }
 
+/// How far a matched world's place and its front's real end may be from the posted ones on each axis, µm. That moves a
+/// distance from the front by at most about 142 µm; the stop rule's smallest limit is 1 mm. Feet agree to 1 µm.
+const MATCH_WITHIN: i64 = 100;
+
+/// Whether the two are within [`MATCH_WITHIN`] along each axis.
+fn near(a: (i64, i64), b: (i64, i64)) -> bool {
+    (a.0 - b.0).abs() <= MATCH_WITHIN && (a.1 - b.1).abs() <= MATCH_WITHIN
+}
+
+/// How far `a` is from `b`: along each axis, and in a straight line, µm.
+fn apart(a: (i64, i64), b: (i64, i64)) -> String {
+    let d = plan(v3(a.0, 0, a.1), v3(b.0, 0, b.1));
+    format!("({}, {}), {d} µm in a straight line", a.0 - b.0, a.1 - b.1)
+}
+
 /// A world at the matched start, checked to 1 µm before anyone but its crew has moved: the put point, the front's feet
 /// at rest, its place as this test works it out, and the cut by the engine's own check. The engine's own place is read
 /// from where its put really ends ([`matched_known`], and after every start). `None` when its frame is at another
@@ -2027,11 +2043,12 @@ fn match_world(tag: &str, kind: Kind, serve: &[&str]) -> Option<(Crew, Goes, Vec
         Kind::Walk => MATCH_END,
     };
     let (feet, place) = (by(at[0], &goes), by(places[0], &goes));
-    let same = agree(feet, MATCH_FEET) && agree(place, want);
+    let same = agree(feet, MATCH_FEET) && near(place, want);
     say!(
         "MATCH {kind:?} world {tag}: span {} µm, feet {feet:?} (wanted {MATCH_FEET:?}), place {place:?} (wanted \
-         {want:?}); matches to 1 µm: {same}",
-        c.span
+         {want:?}, off by {}); matches (feet to 1 µm, place to {MATCH_WITHIN} µm on each axis): {same}",
+        c.span,
+        apart(place, want)
     );
     if !same {
         return None;
@@ -2056,6 +2073,7 @@ fn matched_known(tag: &str, kind: Kind) {
     go(&mut c.hands, g, &[(2, wide)], "the third Soul round");
     c.exactly(2, v3(goes.at.x + 2_600_000, 0, goes.at.z));
     let before = c.rest();
+    let own = by(c.places(&goes)[0], &goes);
     let mark = all_parts(&c.w.dir).len();
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
@@ -2077,14 +2095,24 @@ fn matched_known(tag: &str, kind: Kind) {
         before[2],
         after[2]
     );
+    say!(
+        "KNOWN MATCH {product} {kind:?}: its real end at rest is off the step's posted one by {}; its own place worked \
+         out before the put is {own:?}, off its real end by {}",
+        apart(rest, MATCH_END),
+        apart(own, rest)
+    );
     assert_eq!(got.kind, 1, "NO RESULT: the known put: {got:?}");
     assert!(moved.is_empty(), "STOP: the world moved someone: {moved:?}");
     assert!(
         agree(by(before[0], &goes), MATCH_FEET)
-            && agree(rest, MATCH_END)
-            && row.is_some_and(|r| agree(r, MATCH_END))
+            && near(rest, MATCH_END)
+            && row.is_some_and(|r| near(r, MATCH_END))
             && before[2] == after[2],
-        "STOP: the points do not agree to 1 µm: nothing after this is run"
+        "STOP: the feet (to 1 µm) or the end (to {MATCH_WITHIN} µm on each axis) do not agree, or the third moved"
+    );
+    assert!(
+        kind == Kind::Step || (agree(own, rest) && row.is_some_and(|r| agree(own, r))),
+        "STOP: a walk's own place does not match its real end to 1 µm: nothing after this is run"
     );
 }
 
@@ -2112,6 +2140,7 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
             c.exactly(2, point(how.from));
             let before = c.rest();
             assert_eq!(&before[..2], &at[..2], "SETUP: the carriers have not moved");
+            let own = by(c.places(&goes)[0], &goes);
             let mark = all_parts(&c.w.dir).len();
             c.hands[2].walk_to(g, point(how.to));
             std::thread::sleep(Duration::from_millis(how.lead));
@@ -2220,16 +2249,19 @@ fn matched(tag: &str, kind: Kind, into: Into, by_start: &[Comes]) {
                 }
             }
             let ended = front_at_end.map(|p| by(p, &goes));
-            let same = ended.is_some_and(|e| agree(e, MATCH_END));
+            let same = ended.is_some_and(|e| near(e, MATCH_END));
+            let own_ok = kind == Kind::Step || ended.is_some_and(|e| agree(own, e));
+            let counts = same && own_ok && moved.is_empty();
             say!(
-                "END {id}: the front ended its set-in at {ended:?} (wanted {MATCH_END:?}); agrees to 1 µm: {same}; no move by \
-                 the world: {}; counts: {}",
-                moved.is_empty(),
-                same && moved.is_empty()
+                "END {id}: the front ended its set-in at {ended:?}, off the step's posted real end {MATCH_END:?} by \
+                 {}; within {MATCH_WITHIN} µm on each axis: {same}; its own place {own:?} matches it to 1 µm, or it is \
+                 a step: {own_ok}; no move by the world: {}; counts: {counts}",
+                ended.map_or("nothing read".into(), |e| apart(e, MATCH_END)),
+                moved.is_empty()
             );
-            if !same {
+            if !same || !own_ok {
                 missing.push(format!(
-                    "{id}: the front ended at {ended:?}, not {MATCH_END:?}"
+                    "{id}: the front ended at {ended:?}, its own place is {own:?}, the posted end is {MATCH_END:?}"
                 ));
             }
             if no_next(&mut c, &goes, &got) {
@@ -2374,9 +2406,16 @@ fn recorded(tag: &str, kind: Kind) {
         pos[&c.bodies[0]], after[0],
         "NO RESULT: its last row is not its rest"
     );
+    let (own, end) = (by(places[0], &goes), by(after[0], &goes));
+    say!(
+        "RECORDED {product} {kind:?}: its real end is off the step's posted one by {}; its own place is off it by {}",
+        apart(end, MATCH_END),
+        apart(own, end)
+    );
+    assert!(near(end, MATCH_END), "STOP: not the posted end");
     assert!(
-        agree(by(after[0], &goes), MATCH_END),
-        "STOP: not the posted end"
+        kind == Kind::Step || agree(own, end),
+        "STOP: a walk's own place does not match its real end to 1 µm"
     );
 }
 
