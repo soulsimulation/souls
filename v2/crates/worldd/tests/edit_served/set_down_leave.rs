@@ -1118,13 +1118,35 @@ fn leave_0_a_free_crew_does_not_come_out_as_stuck() {
     }
 }
 
-/// A Soul in no crew reaches the destinations of each kind of start, in a fresh world with no crew.
+/// A Soul in no crew reaches the destinations of `kind`, in a fresh world with no crew.
+fn control_reaches(kind: Kind) {
+    let good = control(kind);
+    assert!(good.len() >= LEAST, "{kind:?}: {good:?}");
+}
+
 #[test]
-fn leave_0_the_control_reaches_each_destination() {
-    for kind in [Walls, Wall, Far, Pen, Free] {
-        let good = control(kind);
-        assert!(good.len() >= LEAST, "{kind:?}: {good:?}");
-    }
+fn leave_0_control_two_walls() {
+    control_reaches(Walls);
+}
+
+#[test]
+fn leave_0_control_one_wall() {
+    control_reaches(Wall);
+}
+
+#[test]
+fn leave_0_control_past_the_cap() {
+    control_reaches(Far);
+}
+
+#[test]
+fn leave_0_control_ring() {
+    control_reaches(Pen);
+}
+
+#[test]
+fn leave_0_control_free() {
+    control_reaches(Free);
 }
 
 #[test]
