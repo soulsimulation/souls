@@ -3412,4 +3412,402 @@ mod tests {
         let r = within_reach(reach + 1, reach).expect_err("refused");
         assert_eq!(r.name, "reach.too-high");
     }
+
+    /// A world in memory for [`Assembly::put`] itself (#5612): an open ground and a standing frame a crew of two has
+    /// taken, with no served world, so every place in it is exact. The frame is the library's, with its own two posts.
+    struct PutWorld {
+        tree: Tree,
+        acts: Activities,
+        asm: Assembly,
+        mint: Minter,
+        ground: Id,
+        crew: Id,
+        bodies: [Id; 2],
+    }
+
+    /// Half the frame's width: where each carrier holds its edge, µm from its middle.
+    const EDGE: i64 = 609_500;
+
+    impl PutWorld {
+        fn new() -> PutWorld {
+            use replica::effects::{
+                Body, Change, ChangeRec, Envelope, Part, Rest, fixture_bytes, schema_hash,
+            };
+            use replica::encode::{Value, decode, encode};
+            use replica::rules::json::{self, Value as Json};
+            use replica::world_model::{Kind, plain};
+            let n = |s: &str| Name::new(s).expect("a name");
+            let int = |v: i64| match u64::try_from(v) {
+                Ok(v) => Value::Uint(v),
+                Err(_) => Value::Nint((-1 - v) as u64),
+            };
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../content/kinds/construction");
+            let entry = |file: &str| {
+                json::parse(&std::fs::read_to_string(root.join(file)).expect("the entry"))
+                    .expect("json")
+            };
+            let frame = entry("rack_upright.json");
+            let named = |e: &Json| e.get("kind").and_then(Json::str).expect("named").to_owned();
+            let full = |plain: &str, k: u8| format!("{plain}@1220{:0>64}", format!("{k:x}"));
+            let mut library = Vec::new();
+            for f in std::fs::read_dir(&root).expect("the kinds") {
+                let f = f.expect("an entry").path();
+                if f.extension().is_some_and(|x| x == "json") {
+                    let e = entry(&f.file_name().unwrap().to_string_lossy());
+                    library.push((named(&e), e));
+                }
+            }
+            library.sort_by(|a, b| a.0.cmp(&b.0));
+            let carry = frame
+                .get("children")
+                .and_then(|c| c.get("crew")?.get("kind")?.str())
+                .expect("the frame's crew");
+            let (frame_k, crew_k) = (full(&named(&frame), 1), full(carry, 2));
+            let (ground_k, body_k) = (full("test:ground", 3), full("test:walker", 4));
+            let mut mint = Minter::new(replica::ids::Scope([0x56; 16]));
+            let mut id = || mint.mint().expect("an id");
+            let (ground, part) = (id(), id());
+            let (bodies, souls) = ([id(), id()], [id(), id()]);
+            let names = [&ground_k, &frame_k, &crew_k, &body_k];
+            let hash = replica::ids::Hash::of(replica::ids::Purpose::Fixture, b"souls/5612/1");
+            let header = Header::read(
+                &encode(&Value::Map(BTreeMap::from([
+                    (1, Value::Bytes(hash.to_bytes())),
+                    (2, Value::Bytes(schema_hash().to_bytes())),
+                    (3, Value::Bytes(ground.scope().0.to_vec())),
+                    (4, ground.to_value()),
+                    (5, Value::Uint(0)),
+                    (
+                        6,
+                        Value::Array(names.iter().map(|k| Value::Text(n(k))).collect()),
+                    ),
+                    (7, Value::Array(Vec::new())),
+                ])))
+                .expect("bytes"),
+            )
+            .expect("a header");
+            let kind = |owner: &str, children: &[&str], slots| Kind {
+                owner: owner.into(),
+                children: children.iter().map(|c| plain(c).to_owned()).collect(),
+                slots,
+                hands: None,
+                fields: Default::default(),
+            };
+            let none = BTreeMap::new;
+            let takes = BTreeMap::from([(sim::activity::carry::SLOT, ["thing".to_owned()].into())]);
+            let rules = Rules {
+                kinds: BTreeMap::from([
+                    (
+                        ground_k.clone(),
+                        kind("place", &["thing", "body", &crew_k], none()),
+                    ),
+                    (frame_k.clone(), kind("thing", &[&crew_k], none())),
+                    (body_k.clone(), kind("family", &[], none())),
+                    (crew_k.clone(), kind("activity", &[], takes)),
+                ]),
+                souls: souls.iter().copied().collect(),
+                audiences: BTreeMap::new(),
+            };
+            // The frame's boxes, as its entry states them.
+            let Some(Json::Arr(boxes)) = frame.get("geometry").and_then(|g| g.get("solids_mm"))
+            else {
+                panic!("the frame's boxes")
+            };
+            let rows = boxes
+                .iter()
+                .map(|b| {
+                    let Json::Arr(b) = b else { panic!("a box") };
+                    let whole = |v: &Json| match v {
+                        Json::Int(i) => int(i64::try_from(*i).expect("mm")),
+                        v => panic!("{v:?}"),
+                    };
+                    let row = b.iter().map(whole).chain([int(5), int(0)]);
+                    Value::Array(row.collect())
+                })
+                .collect();
+            let on = |at: Vec3| Pose {
+                frame: Frame {
+                    node: ground,
+                    slot: None,
+                },
+                position: at,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            };
+            let make = |node, kind: &str, at, fields| Change::Create {
+                node,
+                kind: n(kind),
+                pose: on(at),
+                audience: Audience::Everyone,
+                fields,
+            };
+            let solids = BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(rows))]);
+            let mut changes = vec![make(part, &frame_k, Vec3::ZERO, solids)];
+            for (k, b) in bodies.iter().enumerate() {
+                let at = Vec3::new(20_000_000, 0, k as i64 * 2_000_000);
+                changes.push(make(*b, &body_k, at, BTreeMap::new()));
+            }
+            let first = Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: ground,
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            };
+            let first = Part::read(
+                &encode(&Value::Map(BTreeMap::from([
+                    (1, Value::Bytes(header.hash().to_bytes())),
+                    (2, Value::Array(vec![first.to_value()])),
+                ])))
+                .expect("bytes"),
+            )
+            .expect("a part");
+            let mut tree = Tree::start(ground, n(&ground_k));
+            tree.commit(&header, &first, &rules).expect("the ground");
+
+            // Two bodies with hands, and the crew they make (B5), each role taking its body's hands.
+            let families = include_str!("../../replica/fixtures/bodies/families.diag");
+            let Value::Array(families) = decode(&fixture_bytes(families).expect("bytes"))
+                .expect("decodes")
+                .value
+            else {
+                panic!("a list")
+            };
+            let family = families
+                .iter()
+                .map(|f| replica::bodies::Family::from_value(f).expect("a family"))
+                .find(|f| {
+                    let hands = replica::bodies::Class::Manipulator;
+                    f.resources.iter().any(|r| r.class == hands)
+                })
+                .expect("a family with hands");
+            let far = 100_000;
+            let corners = vec![
+                [-far, 0, -far],
+                [far, 0, -far],
+                [far, 0, far],
+                [-far, 0, far],
+            ];
+            let surface = sim::mover::Surface::new(
+                ground,
+                vec![sim::ground::Piece {
+                    outline: vec![corners.clone()],
+                    vertices: corners,
+                    triangles: vec![[0, 2, 1], [0, 3, 2]],
+                    ground: sim::gaits::Ground::Dry,
+                }],
+            );
+            let mut c = sim::controller::Controller::new();
+            for (k, b) in bodies.iter().enumerate() {
+                let at = Vec3::new(20_000_000, 0, k as i64 * 2_000_000);
+                let frame = Frame {
+                    node: ground,
+                    slot: None,
+                };
+                let placed = surface.place(*b, frame, at, Quat::IDENTITY);
+                c.add(family.clone(), placed.expect("placed"))
+                    .expect("added");
+            }
+            let roles = ["test:front", "test:back"];
+            let hands = Value::Map(BTreeMap::from([(1, Value::Uint(1)), (2, Value::Uint(2))]));
+            let role = |r: &str| {
+                Value::Map(BTreeMap::from([
+                    (1, Value::Text(n(r))),
+                    (2, Value::Text(n(&format!("{r}-place")))),
+                    (3, Value::Array(vec![hands.clone()])),
+                ]))
+            };
+            let crew_kind =
+                replica::activity::ActivityKind::from_value(&Value::Map(BTreeMap::from([
+                    (1, Value::Text(n(&crew_k))),
+                    (2, Value::Uint(1)),
+                    (3, Value::Array(roles.iter().map(|r| role(r)).collect())),
+                    (4, Value::Uint(600_000_000)),
+                    (5, Value::Uint(400_000)),
+                ])))
+                .expect("the crew's kind");
+            let library = Json::Obj(library);
+            let next = tree.next();
+            let mut acts = Activities::new(header.clone(), rules.clone(), next, vec![crew_kind]);
+            acts.structure = Structure::from_entries(&library);
+            let ask = |k: usize, mint: &mut Minter| sim::activity::Ask {
+                soul: souls[k],
+                intent: mint.mint().expect("an id"),
+                at: 1_000,
+            };
+            let a = ask(0, &mut mint);
+            let crew = acts
+                .propose(&mut tree, &mut mint, a, &n(&crew_k), ground)
+                .expect("proposed");
+            for k in 0..2 {
+                acts.next = tree.next();
+                let a = ask(k, &mut mint);
+                acts.join(
+                    &mut tree,
+                    &mut mint,
+                    &mut c,
+                    a,
+                    bodies[k],
+                    crew,
+                    &n(roles[k]),
+                    1,
+                )
+                .expect("joined");
+            }
+            acts.next = tree.next();
+            let a = ask(0, &mut mint);
+            acts.start(&mut tree, &mut c, a, crew).expect("started");
+            let mut asm = Assembly::new(header, rules, Structure::from_entries(&library));
+            let by = (mint.mint().expect("an id"), souls[0]);
+            let (f, b) = (Vec3::new(1_000_000, 0, 0), Vec3::new(-1_000_000, 0, 0));
+            asm.take(
+                &mut tree,
+                &acts,
+                &mut mint,
+                2_000,
+                by,
+                crew,
+                part,
+                (f, b),
+                ground,
+                false,
+                2_060_000,
+                None,
+            )
+            .expect("taken");
+            PutWorld {
+                tree,
+                acts,
+                asm,
+                mint,
+                ground,
+                crew,
+                bodies,
+            }
+        }
+
+        /// The crew, its span `span` and its front and back standing `feet` µm from the frame's middle on its line,
+        /// puts the frame at a point 5 m east, its node straight above it, over ground every walk is open on.
+        fn put(&mut self, span: i64, feet: [i64; 2]) -> R<Vec<Walk>> {
+            let at = Vec3::new(5_000_000, 0, 0);
+            let node = (
+                Vec3::new(at.x, sim::activity::carry::STAND_LIFT, at.z),
+                Quat::IDENTITY,
+            );
+            let end = [1, -1];
+            let carriers: Vec<Carrier> = (0..2)
+                .map(|k| Carrier {
+                    body: self.bodies[k],
+                    feet: Vec3::new(at.x + end[k] * feet[k], 0, at.z),
+                    reach: 2_060_000,
+                    grip: Vec3::new(end[k] * EDGE, 900_000, 0),
+                })
+                .collect();
+            let places: Vec<(Id, Vec3)> = (0..2)
+                .map(|k| (self.bodies[k], Vec3::new(end[k] * (span / 2), 0, 0)))
+                .collect();
+            let by = (
+                self.mint.mint().expect("an id"),
+                self.mint.mint().expect("an id"),
+            );
+            self.asm
+                .put(
+                    &mut self.tree,
+                    &self.acts,
+                    &self.mint,
+                    3_000,
+                    by,
+                    self.crew,
+                    (self.ground, None, Some(at)),
+                    None,
+                    2_060_000,
+                    node,
+                    self.ground,
+                    feet[0] + feet[1],
+                    &carriers,
+                    &places,
+                    &|_, _, _| true,
+                    None,
+                )
+                .map(|(_, walks)| walks)
+        }
+
+        /// How far from the frame's middle each carrier ends by `walks`, µm, along its line (front, back).
+        fn ends(&self, feet: [i64; 2], walks: &[Walk]) -> [i64; 2] {
+            [0, 1].map(|k| {
+                walks
+                    .iter()
+                    .find(|w| w.body == self.bodies[k])
+                    .map_or(feet[k], |w| (w.to.x - 5_000_000).abs())
+            })
+        }
+    }
+
+    /// #5612: a crew whose places are both inside the ground its frame is cut round, at the engine's own readings of
+    /// the stuck starts. The put is admitted, each carrier inside the cut walked to the first point clear of it on its
+    /// line, 10 mm at a time out from its place.
+    #[test]
+    fn a_put_steps_its_carriers_out_of_the_cut_when_their_places_are_in_it() {
+        let cases = [
+            // span, where the front and the back stand, where each ends
+            (1_870_000, [914_000, 946_300], [955_000, 955_000]),
+            (1_870_000, [906_000, 960_000], [955_000, 960_000]),
+            (1_843_540, [900_600, 933_300], [961_770, 961_770]),
+        ];
+        let mut looped = Vec::new();
+        for (span, feet, want) in cases {
+            let mut w = PutWorld::new();
+            let before = w.tree.to_state();
+            match w.put(span, feet) {
+                Ok(walks) => assert_eq!(w.ends(feet, &walks), want, "span {span}: {walks:?}"),
+                Err(r) => {
+                    // Asked again and again, nothing having moved: the same answer, nothing written.
+                    for _ in 0..2 {
+                        assert_eq!(w.put(span, feet).expect_err("again"), r);
+                    }
+                    assert_eq!(w.tree.to_state(), before, "a refused put writes nothing");
+                    assert!(!w.asm.busy(w.crew), "and nobody is set moving");
+                    looped.push(format!("span {span}, feet {feet:?}: 3 times {r:?}"));
+                }
+            }
+        }
+        assert!(looped.is_empty(), "refused: {looped:#?}");
+    }
+
+    /// #5612: what is admitted with no step is answered exactly as before: one clear of the cut stands where it is, and
+    /// one inside it whose place is clear is walked to that place, no further.
+    #[test]
+    fn a_put_whose_places_are_clear_of_the_cut_moves_its_carriers_as_before() {
+        let cases = [
+            (1_960_000, [980_000, 980_000], [980_000, 980_000]),
+            (1_870_000, [952_100, 960_000], [952_100, 960_000]),
+            (1_960_000, [980_000, 700_000], [980_000, 980_000]),
+            (1_904_002, [940_000, 960_000], [952_001, 960_000]),
+        ];
+        for (span, feet, want) in cases {
+            let mut w = PutWorld::new();
+            let walks = w.put(span, feet).expect("admitted");
+            assert_eq!(w.ends(feet, &walks), want, "span {span}: {walks:?}");
+            let walked = (0..2).filter(|k| feet[*k] != want[*k]).count();
+            assert_eq!(walks.len(), walked, "nobody else walks: {walks:?}");
+        }
+    }
 }

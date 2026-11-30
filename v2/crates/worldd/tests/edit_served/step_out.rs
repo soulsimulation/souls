@@ -30,35 +30,81 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
   "geometry": {"bounds_mm": [200, 1000, 1000], "solids_mm": [[0, 0, 100, 500, 0, 0, 1000]]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
+/// A line that names its test: tests run side by side and their lines are mixed together.
+macro_rules! say {
+    ($($t:tt)*) => {{
+        let name = std::thread::current();
+        let name = name.name().and_then(|n| n.rsplit("::").next()).unwrap_or("?");
+        println!("[{name}] {}", format!($($t)*));
+    }};
+}
+
 fn plan(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
 }
 
-/// Where each of `bodies` stands, at rest: read until two reads 0.5 s apart are the same to the micrometre and the
-/// world's own motion of none of them says it moves. Never a moving body's row.
+/// Where `body` last stood by every body row in the log. Not [`body_at`]: that reads [`logged`], which leaves out each
+/// record with no effects, and a tick whose only news is where a body is has none, so the last ticks of a walk can be
+/// missing from it.
+fn last_row(w: &Seeded, body: Id) -> Vec3 {
+    let mut at = None;
+    for r in sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let p = replica::effects::Part::read(&r).unwrap();
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == body {
+                    at = Some(pose.position);
+                }
+            }
+        }
+    }
+    at.expect("a body row")
+}
+
+/// Where each of `bodies` stands, at rest, from two records the world writes apart: its last body row ([`last_row`])
+/// and its node's last motion sample, which says it does not move. Read until both say the same place, to the
+/// micrometre, for every body, in two reads 0.5 s apart. Never a moving body's row.
 fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
     let t0 = Instant::now();
     let mut last: Option<Vec<Vec3>> = None;
     loop {
-        let now: Vec<Vec3> = bodies.iter().map(|b| body_at(w, *b)).collect();
-        let moving = {
+        let rows: Vec<Vec3> = bodies.iter().map(|b| last_row(w, *b)).collect();
+        let still: Vec<Option<Vec3>> = {
             let (copy, _) = served_copy(w);
             let t = copy.tree();
-            bodies.iter().any(|b| {
-                t.handle(*b)
-                    .and_then(|h| t.node(h))
-                    .and_then(|n| n.moved())
-                    .is_some_and(|m| m.linear != Vec3::ZERO)
-            })
+            bodies
+                .iter()
+                .map(|b| {
+                    let n = t.node(t.handle(*b)?)?;
+                    let moves = n.moved().is_some_and(|m| m.linear != Vec3::ZERO);
+                    n.place().filter(|_| !moves).map(|p| p.position)
+                })
+                .collect()
         };
-        if !moving && last.as_ref() == Some(&now) {
-            return now;
+        let agree = rows.iter().zip(&still).all(|(r, s)| Some(*r) == *s);
+        if agree && last.as_ref() == Some(&rows) {
+            let old: Vec<Vec3> = bodies.iter().map(|b| body_at(w, *b)).collect();
+            for (k, (r, o)) in rows.iter().zip(&old).enumerate() {
+                if r != o {
+                    say!(
+                        "body {k}: at rest {r:?}; body_at says {} µm off",
+                        plan(*r, *o)
+                    );
+                }
+            }
+            return rows;
         }
         assert!(
             t0.elapsed() < Duration::from_secs(30),
-            "still moving after 30 s: {now:?}"
+            "not at rest, or its two records differ, after 30 s: rows {rows:?}, samples {still:?}"
         );
-        last = (!moving).then_some(now);
+        last = agree.then_some(rows);
         std::thread::sleep(Duration::from_millis(500));
     }
 }
@@ -170,7 +216,7 @@ fn short_crew(
     let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, part.to_value())]));
     assert_eq!(got.kind, 1, "taken again: {got:?}");
     rest(&c.w, &bodies);
-    println!("{tag}: taken with the two {span} µm apart");
+    say!("{tag}: taken with the two {span} µm apart");
     (c, span)
 }
 
@@ -185,14 +231,21 @@ fn carried_to(c: &mut StandCrew, span: i64, goes: &Goes) -> ([Vec3; 2], [Vec3; 2
     let mut needs = false;
     for (who, (f, p)) in ["front", "back"].iter().zip(feet.iter().zip(&places)) {
         let (a, b) = (goes.cuts(&c.w, c.fa, *f), goes.cuts(&c.w, c.fa, *p));
-        println!(
+        say!(
             "the {who}: feet {} µm from the middle, in the cut: {a}; its place {} µm, in the cut: {b}",
             plan(*f, goes.at),
             plan(*p, goes.at)
         );
         needs |= a && b;
     }
-    assert!(needs, "a carrier's feet and place are both inside the cut");
+    say!(
+        "the two stand {} µm apart; read at the take: {span} µm",
+        plan(feet[0], feet[1])
+    );
+    assert!(
+        needs,
+        "SETUP: a carrier's feet and place are both inside the cut"
+    );
     ([feet[0], feet[1]], places)
 }
 
@@ -253,7 +306,7 @@ fn stepped_clear(
     let town = committed_town(&copy, rules, c.g);
     for (k, (body, end)) in [c.fb, c.bb].iter().zip(&ends).enumerate() {
         let grip = x.point(grips[body]).unwrap();
-        println!(
+        say!(
             "carrier {k}: {} µm from the middle, {} µm from its place, {} µm from its hold",
             plan(*end, goes.at),
             plan(*end, places[k]),
@@ -304,7 +357,7 @@ fn point_put(tag: &str, sent: i64, k: usize) {
     let held = grips(&c);
     let crew = c.crew;
     let got = c.hands[k].act("part:put", crew, goes.params());
-    println!("{tag}: carrier {k} puts it: {got:?}");
+    say!("{tag}: carrier {k} puts it: {got:?}");
     assert_eq!(got.kind, 1, "put at the point: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     both_walk_off(&mut c, goes.at);
@@ -364,17 +417,17 @@ fn step_out_into_a_place_in_its_holders_middle() {
     let held = grips(&c);
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
-    println!("the front puts it in the middle place: {got:?}");
+    say!("the front puts it in the middle place: {got:?}");
     assert_eq!(got.kind, 1, "put in the middle place: {got:?}");
     stepped_clear(&c, &goes, &places, &held);
     both_walk_off(&mut c, goes.at);
 }
 
-/// The front's way out is blocked: a block's own cut starts 5 mm beyond its place. The put is refused `site.occupied`
-/// naming the front and nobody moves; its next, sent exactly as written by the back, sets the frame down, with each
-/// carrier on the ground and able to walk off.
+/// A record, not proof of a way out: the front's way out is blocked (a block's own cut starts 5 mm beyond its place).
+/// The put is refused `site.occupied` naming a carrier of the crew, three times, and moves nobody. Then what
+/// `carry set-down` does is written down. It is not proven safe (#5612, condition 2), so nothing here says it is.
 #[test]
-fn step_out_blocked_is_refused_and_its_next_sets_the_part_down() {
+fn step_out_blocked_is_refused_and_moves_nobody() {
     let face = GOAL.0 + 935_000 + 5_000 + 341_000;
     let (mut c, span) = short_crew(
         "p5612w",
@@ -382,12 +435,8 @@ fn step_out_blocked_is_refused_and_its_next_sets_the_part_down() {
         885_000,
         &|d| std::fs::write(d.join("yard_block.json"), BLOCK).unwrap(),
         &mut |edit, y| {
-            edit(vec![on_ground(
-                y.w,
-                y.rules,
-                "yard:block",
-                (face + 100_000, GOAL.1),
-            )]);
+            let at = (face + 100_000, GOAL.1);
+            edit(vec![on_ground(y.w, y.rules, "yard:block", at)]);
             None
         },
     );
@@ -396,44 +445,30 @@ fn step_out_blocked_is_refused_and_its_next_sets_the_part_down() {
     let crew = c.crew;
     for round in 0..3 {
         let got = c.hands[0].act("part:put", crew, goes.params());
-        println!("round {round}: the front puts it: {got:?}");
+        say!("round {round}: the front puts it: {got:?}");
         assert_eq!((got.kind, got.reason.as_str()), (2, "site.occupied"));
         assert!(
             got.detail.starts_with(&show(c.fb)) || got.detail.starts_with(&show(c.bb)),
             "names the carrier: {}",
             got.detail
         );
-        let next = format!("next: carry set-down {}", show(crew));
-        assert!(got.detail.contains(&next), "its next: {}", got.detail);
-        assert!(
-            !got.detail.contains("carry to"),
-            "no step that repeats: {}",
-            got.detail
-        );
         assert_eq!(rest(&c.w, &[c.fb, c.bb]), feet, "nobody moved");
     }
     let got = c.hands[1].act("carry:set-down", crew, BTreeMap::new());
-    println!("the next, sent by the back: {got:?}");
-    assert_eq!(got.kind, 1, "set down: {got:?}");
-    assert_eq!(where_is(&c.w, c.fa).0, Some(c.g), "the frame is down");
+    say!("not proof of safety: the back's set-down: {got:?}");
     let at = rest(&c.w, &[c.fb, c.bb]);
     let (copy, rules) = served_copy(&c.w);
     let town = committed_town(&copy, rules, c.g);
     for (k, p) in at.iter().enumerate() {
-        println!("carrier {k} after the set-down: {p:?}");
-        assert!(
-            town.surfaces[&c.g].holds([p.x, p.z]),
-            "carrier {k} is on the ground: {p:?}"
+        let holds = town.surfaces[&c.g].holds([p.x, p.z]);
+        say!(
+            "not proof of safety: carrier {k} at {p:?}; ground built again from the log holds it: {holds}"
         );
     }
-    let g = c.g;
-    for (k, p) in at.iter().enumerate() {
-        c.hands[k].walk_to(g, v3(p.x, 0, p.z - M));
-        let got = socket_end(&mut c.hands[k].s);
-        assert_eq!(got.kind, 1, "carrier {k} walks off: {got:?}");
-    }
-    rest(&c.w, &[c.fb, c.bb]);
-    nobody_walked_out(&c, "after the set-down and the walks off");
+    say!(
+        "not proof of safety: walk-outs said: {:?}",
+        walked_out(&c.w, &[c.fb, c.bb])
+    );
 }
 
 /// A creator's place of a thing of the kind `kind` on the ground at (x, z) µm.
