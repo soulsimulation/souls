@@ -59,13 +59,7 @@ export const TUNING = {
   /** Candidates scored a frame while a decision is being made. */
   slice: 40,
   /** A shot forecast to fail within this many seconds hands over now. */
-  // (C17: 1.5 was past the second of its subject's future the page knows; what the forecast guesses after that, on
-  // a straight line, changed a walker's shot at every bend)
   ahead: 1.5,
-  /** A camera that stands is handed on from this far ahead, whatever its age: what ends its shot is its subject
-   *  walking out of its range or up to it, which the forecast has right (C17: a carry crew walked into a camera
-   *  that stood in its way and was handed on from a second before). */
-  aheadHold: 1.5,
   /** A cut view is waited out when the forecast clears it within this (§4.7). */
   wait: 1.5,
   /** Blind for this long, whatever was tried meanwhile, is answered by a cut (C12). */
@@ -209,7 +203,7 @@ export class FollowPlanner {
     this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
     else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
-    else if (this.next && t >= this.failAt - (this.shot.anchor ? TUNING.aheadHold : TUNING.ahead) && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
+    else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
     if (!this.pending && t >= this.decideAt) { this.decideAt = t + TUNING.decide; const ctx = this.scene(t, s, view); this.pending = { s, view, from: [this.rig.eye[0], this.rig.eye[1], this.rig.eye[2]], shots: candidates(s, lens.fov, lens.aspect, ctx), at: 0, out: [], ctx }; }
@@ -406,9 +400,7 @@ export class FollowPlanner {
 
     // a cut sets the camera down anywhere, so it is chosen by the shot itself, never by how near it is to the view in
     // hand (C12: a cut in Eden's streets went to a hold 15 m off, beside the old view, and lost the Soul for 8 s)
-    // (C17: a camera that stands has its own horizon for a hand-over, `aheadHold`; every test of "about to fail" uses the same one)
-    const horizon = shot.anchor ? T.aheadHold : T.ahead;
-    const best = cutNow || cur.lasts <= horizon || this.behindSince !== null || shot.high ? [...list].sort((a, b) => b.v.quality - a.v.quality) : list;
+    const best = cutNow || cur.lasts <= T.ahead || this.behindSince !== null || shot.high ? [...list].sort((a, b) => b.v.quality - a.v.quality) : list;
     // C15, the 180° rule: a cut keeps to the camera's side of the line of action. A cut that answers a view that is
     // cut or about to be takes the other side only when nothing stands on this one.
     const here = sideOf(s.line, bearing), stays = (c: Shot) => here * sideOf(s.line, Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0])) >= 0;
@@ -452,12 +444,12 @@ export class FollowPlanner {
     // a high wide has its time and then the camera comes down to the best shot there is, by a slow move of its own
     // where the way is clear (the executor cuts where it is not)
     if (shot.high) {
-      if (age < T.wideHold && cur.lasts > horizon) return;
+      if (age < T.wideHold && cur.lasts > T.ahead) return;
       const to = this.confirmed(t, s, best, (c) => !c.shot.high);
       if (to) return this.take(t, { ...to.shot, over: T.descend, move: 'push' }, 'better');
     }
     // before the running shot fails: hand over to the successor, now
-    if (cur.lasts <= horizon) {
+    if (cur.lasts <= T.ahead) {
       const smooth = this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1);
       if (smooth) return this.take(t, smooth.shot, 'ahead');
       // (C12: not when the Soul is about to go into a room: the cut inside is coming, and this one fell 1.2 s before it)

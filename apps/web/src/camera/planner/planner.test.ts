@@ -290,16 +290,6 @@ test('a walk past a row of lamp posts: the camera does not step round each one',
   assert.ok(jolt(frames) < 0.35, `jolt ${jolt(frames)}`);
 });
 
-test('a Soul that walks up to a camera standing in its way does not walk into it', () => {
-  // C17: it stands for 8 s, the camera comes to rest in front of it, and then it walks straight at the camera
-  const space = mapOf(), stand: Walk = () => [0, 0, 0];
-  const rest = run(space, stand, 8, VIEW).frames.at(-1)!.eye, d = Math.hypot(rest[0], rest[2]);
-  const walk: Walk = (t) => { const g = Math.max(0, t - 8) * 1.4; return [(rest[0] / d) * g, 0, (rest[2] / d) * g]; };
-  const nearest = (frames: Frame[]) => Math.min(...frames.filter((f) => f.t > 8).map((f) => Math.hypot(f.eye[0] - f.p[0], f.eye[2] - f.p[2])));
-  const now = nearest(run(space, walk, 20, VIEW).frames);
-  assert.ok(now > 1.8, `nearest the camera comes to the Soul: ${now.toFixed(2)} m`);
-});
-
 const still: Walk = () => [0, 0, 0];
 /** The subject as the model has it after standing (or walking) for `seconds`. */
 function subjectOf(walk: Walk, seconds: number, extra: (t: number) => Partial<SubjectIn> = () => ({})) {
