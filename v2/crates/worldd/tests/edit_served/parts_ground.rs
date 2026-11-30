@@ -407,6 +407,9 @@ enum End {
     /// Carried 8 m, the world restarted (from a checkpoint, or else its log) so that it sets the part down, and Soul 3
     /// sent into its post; then, after another restart if asked, Soul 3 sent 1 m out ([`inside`]).
     Inside { checkpoint: bool, again: bool },
+    /// Carried 8 m and set down by the crew, which leaves and goes; no restart. Then Soul 3 is sent into its post and 1 m
+    /// out, or (`lasts`) both places are read at [`TIMES`].
+    Live { lasts: bool },
     /// Every walk of the crew's the client's own: each from about 2.5 m off by `carry grip`, then `carry to` 8 m east.
     Client,
     /// Held up as in [`End::Next`], then one way out that the refusal may not name ([`way_out`]), from its own start.
@@ -522,6 +525,7 @@ fn at_each_change(case: &Case, end: End) {
             .replace(['(', ')', ',', ' ', '{', '}', ':'], "")
             .replace("checkpoint", "c")
             .replace("again", "a")
+            .replace("lasts", "l")
     );
     let d = scratch(&tag);
     let (facts, _) = yard_world(&d);
@@ -819,6 +823,60 @@ fn at_each_change(case: &Case, end: End) {
         Some(&mut soul),
         (&mut wrong, &mut differs),
     );
+    if let End::Live { lasts } = end {
+        let got = hands[0].act("carry:set-down", crew, BTreeMap::new());
+        let answered = Instant::now();
+        assert_eq!(got.kind, 1, "set down: {got:?}");
+        while where_is(&w, part).0 == Some(crew) {
+            assert!(
+                answered.elapsed() < Duration::from_secs(10),
+                "NO RESULT: not set down"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for (k, hand) in hands.iter_mut().enumerate() {
+            let got = hand.act("activity:leave", crew, BTreeMap::new());
+            assert_eq!(got.kind, 1, "Soul {} leaves: {got:?}", k + 1);
+            hand.walk_to(g, v3(to.x + 2 * M * k as i64, 0, to.z - 5 * M));
+            let got = socket_end(&mut hand.s);
+            assert_eq!(got.kind, 1, "Soul {} walks off: {got:?}", k + 1);
+        }
+        shadow.advance(&w, part, crew, Way::None);
+        let at = post_at(&w, part, case.post);
+        if !lasts {
+            let body = into_post((&w, &socket), &mut soul, at);
+            let out = walk_out(&w, &socket, body, &mut soul);
+            println!(
+                "  souls:restarted on Soul 3's body: {:?}",
+                restarted_events(&w, body)
+            );
+            assert_eq!(out, Ok(()), "live, with no restart");
+            return;
+        }
+        for due in TIMES {
+            std::thread::sleep(due.saturating_sub(answered.elapsed()));
+            let began = answered.elapsed().as_millis();
+            read_places(
+                (&w, &socket),
+                &format!(
+                    "live, set for {} s after the set-down's answer",
+                    due.as_secs()
+                ),
+                &[was, ("where it is", at)],
+                Some(&mut shadow),
+                Some(&mut soul),
+                (&mut wrong, &mut differs),
+            );
+            println!(
+                "  TIMED, set for {} s: read from {began} to {} ms after the answer; no edit and no restart",
+                due.as_secs(),
+                answered.elapsed().as_millis()
+            );
+        }
+        println!("  the copy and the running world differ: {differs:#?}");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        return;
+    }
     if let End::Inside { checkpoint, again } = end {
         drop(hands);
         inside((&w, &d), part, case.post, checkpoint, again);
@@ -1462,6 +1520,116 @@ fn follow(
     );
 }
 
+/// When both places are read after a live set-down's answer ([`End::Live`]), set before any run.
+const TIMES: [Duration; 5] = [
+    Duration::from_secs(10),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(210),
+    Duration::from_secs(300),
+];
+
+/// Every `souls:restarted` in the log on `body`: when, its reason (field 2), the node, and where it was and is (4, 5).
+fn restarted_events(w: &Seeded, body: Id) -> Vec<String> {
+    (all_parts(w).into_iter())
+        .flat_map(|p| p.effects)
+        .flat_map(|e| {
+            let at = e.envelope.at;
+            (e.events.into_iter().flatten()).map(move |ev| (at, ev))
+        })
+        .filter(|(_, ev)| {
+            ev.name.as_str() == worldd::unstick::RESTARTED
+                && ev.fields.get(&1) == Some(&body.to_value())
+        })
+        .map(|(at, ev)| {
+            let how = match ev.fields.get(&2) {
+                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                other => format!("{other:?}"),
+            };
+            format!("at {at}: reason {how}; fields {:?}", ev.fields)
+        })
+        .collect()
+}
+
+/// Soul 3 sent into the post at `at`: its body, which must be at rest inside a box the world's tree has, or the test
+/// says nothing.
+fn into_post((w, socket): (&Seeded, &Path), soul: &mut Prober, at: Vec3) -> Id {
+    let body = body_of(w, w.souls[2]);
+    let reached = soul.read(w, socket, at);
+    let stood = at_rest(w, socket, &[body])[0];
+    println!(
+        "  Soul 3 sent to the post at {at:?}: holds a body {reached:?}; at rest at {stood:?}; inside a box of the tree: {}",
+        in_a_box(w, stood)
+    );
+    assert!(
+        in_a_box(w, stood),
+        "NO RESULT: Soul 3 isn't inside the post"
+    );
+    body
+}
+
+/// Soul 3 walks 1 m north of where it is. A refusal's named walk is followed as it says, for up to three rounds: the
+/// point it names (`act walk:x,z`), or the same walk again. Those are the same walk intents, not sent by the client.
+/// It is out when a walk ends done, outside every box of the tree, on ground the whole build holds. Each answer and what
+/// the world itself wrote on its body meanwhile are printed.
+fn walk_out(w: &Seeded, socket: &Path, body: Id, soul: &mut Prober) -> Result<(), String> {
+    let from = at_rest(w, socket, &[body])[0];
+    let mut to = v3(from.x, 0, from.z - M);
+    let mark = all_parts(w).len();
+    let mut last = String::new();
+    for round in 0..=3 {
+        let mut hand = Hand::new(socket, w, w.souls[2]);
+        hand.sequence = soul.sequence;
+        hand.walk_to(w.ground, to);
+        let got = socket_end(&mut hand.s);
+        soul.sequence = hand.sequence;
+        let now = at_rest(w, socket, &[body])[0];
+        let (copy, rules) = served_copy(w);
+        let built = holds(&mut committed_town(&copy, rules, w.ground), w.ground, now);
+        let boxed = in_a_box(w, now);
+        println!(
+            "  OUT, round {round}: from {from:?} to {to:?}: {} {} {}; at rest at {now:?}, moved {} mm, {} mm from where it was sent; inside a box of the tree: {boxed}; the whole build holds it: {built}",
+            got.kind,
+            got.reason,
+            got.detail,
+            apart_mm(from, now),
+            apart_mm(to, now)
+        );
+        println!(
+            "  OUT, round {round}: by the world on its body since it began: {:?}",
+            by_the_world(w, body, mark)
+        );
+        if got.kind == 1 && !boxed && built {
+            println!(
+                "  OUT: its way, by every row (mm): {:?}",
+                way(w, body, mark)
+                    .iter()
+                    .map(|p| [p.x / 1000, p.z / 1000])
+                    .collect::<Vec<_>>()
+            );
+            return Ok(());
+        }
+        last = format!("{} {} {}; at {now:?}", got.kind, got.reason, got.detail);
+        if let Some((_, named)) = got.detail.split_once("act walk:") {
+            let xz: Vec<i64> = named
+                .split(|c: char| c != '-' && c != '.' && c != ',' && !c.is_ascii_digit())
+                .next()
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|n| n.trim_end_matches('.').parse::<f64>().ok())
+                .map(|n| (n * 1e6).round() as i64)
+                .collect();
+            let [x, z] = xz[..] else {
+                return Err(format!("a next this test can't read: {last}"));
+            };
+            to = v3(x, 0, z);
+        } else if !got.detail.contains("walk there again") {
+            break;
+        }
+    }
+    Err(last)
+}
+
 /// Everything the world itself (no Soul, no intent) has written on `body` in the parts after the first `from` with
 /// effects: when (µs), and each event's name and fields, its moves and changes by how many. Read from every log entry.
 fn by_the_world(w: &Seeded, body: Id, from: usize) -> Vec<String> {
@@ -1519,75 +1687,53 @@ fn inside((w, d): (&Seeded, &Path), part: Id, post: [i64; 2], checkpoint: bool, 
         );
         std::thread::sleep(Duration::from_millis(200));
     }
-    let body = body_of(&c, c.souls[2]);
     let at = post_at(&c, part, post);
     let mut soul = Prober { sequence: 5_000 };
-    let reached = soul.read(&c, &socket, at);
-    let stood = at_rest(&c, &socket, &[body])[0];
+    let body = into_post((&c, &socket), &mut soul, at);
+    let first = walk_out(&c, &socket, body, &mut soul);
     println!(
-        "  Soul 3 sent to its post {at:?}: holds a body {reached:?}; at rest at {stood:?}; inside a box of the tree: {}",
-        in_a_box(&c, stood)
+        "  before any other restart, it gets out: {first:?}; souls:restarted on it: {:?}",
+        restarted_events(&c, body)
     );
+    let _first_served = served;
+    if !again {
+        assert_eq!(first, Ok(()), "before any other restart");
+        return;
+    }
+    // Back inside, if it got out: the second restart finds it there.
+    if first.is_ok() {
+        into_post((&c, &socket), &mut soul, at);
+    }
+    let stood = at_rest(&c, &socket, &[body])[0];
     assert!(
         in_a_box(&c, stood),
-        "NO RESULT: Soul 3 isn't inside the post"
+        "NO RESULT: it isn't inside before the second restart"
     );
-    let (mut world, mut socket) = (c, socket);
-    let mut keep = vec![served];
-    if again {
-        let before = all_parts(&world).len();
-        let (c2, served, s2) = restart(&world, "j");
-        std::thread::sleep(Duration::from_secs(3));
-        for l in served.lines.try_iter().filter(|l| l.contains("restart")) {
-            println!("  worldd said: {l}");
-        }
-        keep.push(served);
-        (world, socket) = (c2, s2);
-        println!(
-            "  by the world on Soul 3's body since: {:?}",
-            by_the_world(&world, body, before)
-        );
-        let now = at_rest(&world, &socket, &[body])[0];
-        println!(
-            "  restarted again: Soul 3 {} mm from where it was, at {now:?}; inside a box of the tree: {}; a box at its old place in the tree: {}; near it: {:?}",
-            apart_mm(stood, now),
-            in_a_box(&world, now),
-            in_a_box(&world, stood),
-            {
-                let (copy, _) = served_copy(&world);
-                solids_near(copy.tree(), world.ground, stood)
-            }
-        );
-    }
-    let start_at = at_rest(&world, &socket, &[body])[0];
-    let mark = all_parts(&world).len();
-    let out = v3(start_at.x, 0, start_at.z - M);
-    let mut hand = Hand::new(&socket, &world, world.souls[2]);
-    hand.sequence = soul.sequence + 1_000;
-    hand.walk_to(world.ground, out);
-    let got = socket_end(&mut hand.s);
-    let end = at_rest(&world, &socket, &[body])[0];
+    let before = all_parts(&c).len();
+    let (c2, _served2, s2) = restart(&c, "j");
+    std::thread::sleep(Duration::from_secs(3));
     println!(
-        "  Soul 3 sent 1 m out, from {start_at:?} to {out:?}: {} {} {}; at rest at {end:?}, {} mm from it, inside a box of the tree: {}",
-        got.kind,
-        got.reason,
-        got.detail,
-        apart_mm(end, out),
-        in_a_box(&world, end)
+        "  by the world on Soul 3's body since: {:?}",
+        by_the_world(&c2, body, before)
     );
     println!(
-        "  its way out, by every row (mm): {:?}",
-        way(&world, body, mark)
-            .iter()
-            .map(|p| [p.x / 1000, p.z / 1000])
-            .collect::<Vec<_>>()
+        "  souls:restarted on Soul 3's body, the whole log: {:?}",
+        restarted_events(&c2, body)
     );
-    let moved = by_the_world(&world, body, mark);
-    println!("  by the world on Soul 3's body during its walk out: {moved:?}");
-    drop(keep);
-    assert!(
-        got.kind == 1 && apart_mm(end, out) <= 50 && !in_a_box(&world, end),
-        "Soul 3 doesn't get out: {got:?}, at {end:?}"
+    let now = at_rest(&c2, &s2, &[body])[0];
+    let (copy, _) = served_copy(&c2);
+    println!(
+        "  restarted again: Soul 3 was at {stood:?}, is at {now:?}, {} mm off; inside a box of the tree: {}; boxes near where it was: {:?}",
+        apart_mm(stood, now),
+        in_a_box(&c2, now),
+        solids_near(copy.tree(), c2.ground, stood)
+    );
+    let second = walk_out(&c2, &s2, body, &mut soul);
+    println!("  after the second restart, it can walk: {second:?}");
+    assert_eq!(
+        (first, second),
+        (Ok(()), Ok(())),
+        "(before, after the second restart)"
     );
 }
 
@@ -1612,6 +1758,18 @@ fn a_soul_inside_a_post_set_down_at_a_checkpoint_restart_walks_out() {
             again: false,
         },
     );
+}
+
+/// The same in the running world, with no restart at all: the state another Soul could be in.
+#[test]
+fn a_soul_inside_a_post_set_down_live_walks_out() {
+    at_each_change(&FRAME, End::Live { lasts: false });
+}
+
+/// Shows: how both places read at [`TIMES`] after a live set-down, with no edit and no restart. No longer than that.
+#[test]
+fn a_set_down_frames_ground_is_right_within_five_minutes() {
+    at_each_change(&FRAME, End::Live { lasts: true });
 }
 
 /// Shows: what another restart does to that Soul, and whether it can then walk.
