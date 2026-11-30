@@ -17,15 +17,19 @@
 //! | Test | Facts | On main |
 //! |---|---|---|
 //! | the check itself | none | passes (a guard) |
-//! | parts a world came with | the yard's, changed to look like the Mars camp's | fails: beams, then braces |
-//! | parts a creator placed | the yard's; a creator places the parts | fails: beams, then braces |
+//! | beams a world came with | the yard's, changed to look like the Mars camp's | fails |
+//! | beams a creator placed | the yard's; a creator places the parts | fails |
+//! | braces, of both of these | the same | passes: a record of what main does, not a rule |
 //! | a 2x4 or a rail a world came with | the yard's, with this test's own trestles | fails at 0.7 m |
 //! | a rail 2 m up | the same | passes (a guard) |
 //! | a beam a crew took and put | the yard's; a creator places the beam | fails |
 //! | the same for a beam the world came with | the yard's, that beam given no box | fails |
 //! | the ground a form takes a thing from | the yard's; a creator places the crate | fails live, not after a restart |
 //! | a Soul where a form's put stands a thing | the yard's; a creator places the crate and peg | not known |
-//! | the Mars camp's own frames | the real Mars camp's, exported | fails: braces |
+//! | beams seated in the Mars camp's racks | the real Mars camp's, exported | fails |
+//! | the Mars camp's own frames | the same | passes if a walk meets a brace: a record, not a rule |
+//!
+//! Whether braces block is not settled, so no test here expects it either way: the records keep what main does.
 use super::*;
 use replica::world_model::show;
 use sim::ground::scene::{Xz, within, xform_to};
@@ -283,34 +287,57 @@ fn in_each_start(w: &Seeded, d: &Path, live: Served, mut each: impl FnMut(Start,
     }
 }
 
-/// Walks across the bay through its beams, and along it between its frames' posts, in each start
-/// ([`in_each_start`]): every part met, by walk and start.
-fn walks_through(
-    w: &Seeded,
-    d: &Path,
-    live: Served,
-    beams: &[Part],
-    frames: &[Part],
-) -> Vec<String> {
+/// The walk across the bay, through its beams, and the one along it, between its frames' posts.
+fn across_bay() -> (Vec3, Vec3) {
     let (x, z) = BAY;
-    let across = (v3(x - 3 * M, 0, z), v3(x + 3 * M, 0, z));
-    let along = (v3(x, 0, z - 5 * M), v3(x, 0, z + 5 * M));
+    (v3(x - 3 * M, 0, z), v3(x + 3 * M, 0, z))
+}
+
+fn along_bay() -> (Vec3, Vec3) {
+    let (x, z) = BAY;
+    (v3(x, 0, z - 5 * M), v3(x, 0, z + 5 * M))
+}
+
+/// The walk `ends` in each start ([`in_each_start`]), and every part of `parts` met, by start.
+fn walks_through(bay: BuiltBay, ends: (Vec3, Vec3), parts: &[Part]) -> Vec<String> {
+    let BuiltBay { w, live, d, .. } = bay;
     let mut out = Vec::new();
-    in_each_start(w, d, live, |how, k, socket| {
-        for (n, name, ends, parts) in [
-            (1, "across its beams", across, beams),
-            (2, "between its frames' posts", along, frames),
-        ] {
-            let soul = (w.souls[0], 1_000 * (2 * k + n));
-            let (got, hits) = walked_into((w, socket), soul, ends, parts);
-            println!(
-                "{how:?}, {name}: {} {} {}; met {hits:?}",
-                got.kind, got.reason, got.detail
-            );
-            out.extend(hits.iter().map(|h| format!("{how:?}, {name}: {h}")));
-        }
+    in_each_start(&w, &d, live, |how, k, socket| {
+        let soul = (w.souls[0], 1_000 * (k + 1));
+        let (got, hits) = walked_into((&w, socket), soul, ends, parts);
+        println!(
+            "{how:?}: {} {} {}; met {hits:?}",
+            got.kind, got.reason, got.detail
+        );
+        assert_eq!(got.kind, 1, "{how:?}: the walk ends done: {got:?}");
+        out.extend(hits.iter().map(|h| format!("{how:?}: {h}")));
     });
     out
+}
+
+/// A record of what main does, not a rule: in each start, a walk between a built bay's frames' posts ends done, goes
+/// through both frames' two lower braces (the third is over a body's head) and meets no post. Whether braces should
+/// block is not settled, so this may be changed or left out on its own.
+fn braces_as_main_has_them(mut bay: BuiltBay) {
+    let frames = std::mem::take(&mut bay.frames);
+    let hits = walks_through(bay, along_bay(), &frames);
+    assert!(hits.iter().all(|h| !h.contains("post")), "{hits:#?}");
+    assert_eq!(
+        hits.len(),
+        3 * 4,
+        "four braces met in each start: {hits:#?}"
+    );
+}
+
+/// A built rack bay in a served world: what serves it, its scratch folder, its beams, its frames' drawn boxes and which
+/// parts carry boxes, for reading.
+struct BuiltBay {
+    w: Seeded,
+    live: Served,
+    d: PathBuf,
+    beams: Vec<Part>,
+    frames: Vec<Part>,
+    boxed: String,
 }
 
 /// What [`walks_through`] met, as the test's failure. `boxed` says which parts' nodes carry boxes, for reading.
@@ -410,50 +437,48 @@ fn the_check_sees_a_body_that_passes_a_part_between_two_samples() {
     assert_eq!(hits(&beam(0), p, q), 0, "over it, lying down");
 }
 
-/// Shows: the parts a world came with are in no walk, nor are a frame's braces. Facts: the yard's, changed by
-/// [`came_with_it`]. Expected on main: fails, live and after both restarts.
-///
-/// A built rack bay the world came with: a Soul's walk across it goes round its beams, and one along it goes round its
-/// frames, whose braces close the way between their posts. Live, and after each kind of restart.
-#[test]
-fn no_walk_goes_through_the_parts_a_world_came_with() {
-    let d = scratch("pipcame");
+/// A bay the world came with, its facts the yard's, changed by [`came_with_it`]: its beams carry no boxes and its
+/// frames their two posts alone, as the Mars camp's loose rack parts and stand frames do.
+fn came_bay(tag: &str) -> BuiltBay {
+    let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let facts = came_with_it(&facts, &slots);
     let im = import_eden::load(&facts).unwrap();
     let w = seed_entries(&d, &facts, 1, (58, -20), Some(&d.join("entries")));
-    let (s, _) = start(&w, &d.join("s"), false);
-    let beams: Vec<Part> = (1..=4)
+    let (live, _) = start(&w, &d.join("s"), false);
+    let beams = (1..=4)
         .map(|k| {
             let id = im.nodes[&format!("yard-beam-{k}")];
             assert_eq!(boxes_on(&w, id), None, "a beam as the exporter gives it");
             box_of(&w, id, BEAMS[k - 1].to_owned(), [0; 3], BEAM)
         })
         .collect();
-    let frames: Vec<Part> = (1..=2)
+    let frames = (1..=2)
         .flat_map(|k| {
             let id = im.nodes[&format!("yard-frame-{k}")];
             assert_eq!(boxes_on(&w, id), Some(2), "a frame's two posts");
             frame_boxes(&w, id, FRAMES[k - 1])
         })
         .collect();
-    let hits = walks_through(&w, &d, s, &beams, &frames);
-    none_met(&hits, "its beams carry no box, its frames two each");
+    BuiltBay {
+        w,
+        live,
+        d,
+        beams,
+        frames,
+        boxed: "its beams carry no box, its frames two each".into(),
+    }
 }
 
-/// Shows: a low part a creator places has no box, and a frame has none for its braces. Facts: the yard's; the creator
-/// places the parts. Expected on main: fails, live and after both restarts.
-///
-/// The same for a bay whose parts a creator placed.
-#[test]
-fn no_walk_goes_through_the_parts_a_creator_placed() {
-    let d = scratch("pipplaced");
+/// The yard's bay, its parts placed by a creator.
+fn placed_bay(tag: &str) -> BuiltBay {
+    let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 1, (58, -20), Some(&d.join("entries")));
     let (creator_id, actor) = creator(0xa7);
     static_creator(&w, creator_id);
     let bay = import_eden::load(&facts).unwrap().nodes["site-bay"];
-    let (s, _) = start(&w, &d.join("s"), false);
+    let (live, _) = start(&w, &d.join("s"), false);
     let names = placed(&w, &d.join("s"), actor, |rules| {
         (FRAMES.iter().map(|s| ("mars:rack_upright", s)))
             .chain(BEAMS.iter().map(|s| ("mars:rack_beam", s)))
@@ -461,26 +486,55 @@ fn no_walk_goes_through_the_parts_a_creator_placed() {
             .map(|(k, (kind, slot))| into(k as u64 + 1, rules, kind, bay, slots[*slot]))
             .collect()
     });
-    let frames: Vec<Part> = (1..=2)
+    let frames = (1..=2)
         .flat_map(|k| frame_boxes(&w, names[&k], FRAMES[k as usize - 1]))
         .collect();
-    let beams: Vec<Part> = (3..=6)
+    let beams = (3..=6)
         .map(|k| {
-            box_of(
-                &w,
-                names[&k],
-                BEAMS[k as usize - 3].to_owned(),
-                [0; 3],
-                BEAM,
-            )
+            let name = BEAMS[k as usize - 3].to_owned();
+            box_of(&w, names[&k], name, [0; 3], BEAM)
         })
         .collect();
-    let boxed = format!(
-        "boxes on the frames and beams: {:?}",
-        (1..=6).map(|k| boxes_on(&w, names[&k])).collect::<Vec<_>>()
-    );
-    let hits = walks_through(&w, &d, s, &beams, &frames);
-    none_met(&hits, &boxed);
+    let boxed: Vec<_> = (1..=6).map(|k| boxes_on(&w, names[&k])).collect();
+    BuiltBay {
+        w,
+        live,
+        d,
+        beams,
+        frames,
+        boxed: format!("boxes on its frames, then its beams: {boxed:?}"),
+    }
+}
+
+/// No walk across a built bay meets a beam, in any start.
+fn beams_are_walked_round(mut bay: BuiltBay) {
+    let (beams, boxed) = (std::mem::take(&mut bay.beams), bay.boxed.clone());
+    none_met(&walks_through(bay, across_bay(), &beams), &boxed);
+}
+
+/// Shows: the beams a world came with are in no walk. Expected on main: fails, live and after both restarts.
+#[test]
+fn no_walk_goes_through_the_beams_a_world_came_with() {
+    beams_are_walked_round(came_bay("pipcameb"));
+}
+
+/// Shows: a beam a creator placed has no box, so it is in no walk. Expected on main: fails, live and after both
+/// restarts.
+#[test]
+fn no_walk_goes_through_the_beams_a_creator_placed() {
+    beams_are_walked_round(placed_bay("pipplacedb"));
+}
+
+/// A record of main ([`braces_as_main_has_them`]), for frames the world came with. Expected on main: passes.
+#[test]
+fn main_walks_through_the_braces_a_world_came_with() {
+    braces_as_main_has_them(came_bay("pipcamef"));
+}
+
+/// The same for frames a creator placed. Expected on main: passes.
+#[test]
+fn main_walks_through_the_braces_a_creator_placed() {
+    braces_as_main_has_them(placed_bay("pipplacedf"));
 }
 
 /// A creator's batch on the world at `socket`, asked again while it is stale: the names it gave.
@@ -730,29 +784,111 @@ fn library(from: &Path, to: &Path) {
     }
 }
 
-/// Shows: a frame's braces are in no walk, in a world people make today. Facts: the real Mars camp's, whose hash it
-/// prints. Expected on main: fails, live and after the restart.
-///
-/// The Mars camp itself, from its exported facts (`MARS_CAMP_FACTS`): its two frames stand in its frame stand, and a
-/// Soul's walk between their posts, whose braces are drawn, goes round them. Live, and after a restart from the log.
-#[test]
-#[ignore = "needs the Mars camp's facts file (MARS_CAMP_FACTS; sim's tests/loading_yard.rs)"]
-fn no_walk_goes_through_the_frames_the_mars_camp_came_with() {
+/// The Mars camp itself, from its exported facts (`MARS_CAMP_FACTS`), whose hash it prints, with its Soul beginning at
+/// `at` (x and z, m): the world, what serves it, its scratch folder and the facts.
+fn mars_camp(tag: &str, at: (i64, i64)) -> (Seeded, Served, PathBuf, String) {
     let facts = std::env::var("MARS_CAMP_FACTS").expect("MARS_CAMP_FACTS");
     let facts = std::fs::read_to_string(facts).expect("the Mars camp's facts");
     println!(
         "the Mars camp's facts: sha256 {}",
         replica::encode::to_hex(&replica::ids::sha256(facts.as_bytes()))
     );
-    let d = scratch("pipcamp");
+    let d = scratch(tag);
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
     library(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
         &entries,
     );
-    let w = seed_entries(&d, &facts, 1, (-6, 14), Some(&entries));
-    let (mut served, _) = start(&w, &d.join("s"), false);
+    let w = seed_entries(&d, &facts, 1, at, Some(&entries));
+    let (served, _) = start(&w, &d.join("s"), false);
+    (w, served, d, facts)
+}
+
+/// The walk `ends` in the Mars camp, live and after a restart from the log alone: every part met, by start. Each walk
+/// ends done.
+fn camp_walks(
+    (w, d): (&Seeded, &Path),
+    mut served: Served,
+    ends: (Vec3, Vec3),
+    parts: &[Part],
+) -> Vec<String> {
+    let mut hits = Vec::new();
+    for (k, when) in (0..).zip(["live", "restarted"]) {
+        let mut socket = d.join("s");
+        if k == 1 {
+            drop(served);
+            log_only(w);
+            socket = d.join("s1");
+            let (s, said) = start(w, &socket, false);
+            println!("{when}: {said}");
+            assert!(said.starts_with("restart: checkpoint None"), "{said}");
+            served = s;
+        }
+        let soul = (w.souls[0], 1_000 * (k + 1));
+        let (got, met) = walked_into((w, &socket), soul, ends, parts);
+        println!(
+            "{when}: {} {} {}; met {met:?}",
+            got.kind, got.reason, got.detail
+        );
+        assert_eq!(got.kind, 1, "{when}: the walk ends done: {got:?}");
+        hits.extend(met.into_iter().map(|h| format!("{when}: {h}")));
+    }
+    drop(served);
+    hits
+}
+
+/// Shows: the beams seated in the racks of a world people make today are in no walk. Facts: the real Mars camp's. Its
+/// first pallet rack holds two of `core-rack-beam@1` in its slots, 152 and 305 mm up, each centred on a post, so half of
+/// it is out over open ground. Drawn, its body is 2676 by 26 mm, 12 to 108 mm above its origin
+/// (`packages/world-compiler/src/core-kit/work.json`, version 1); its end clips are left out. The walk crosses that
+/// half, 700 mm from the post. Expected on main: fails, live and after the restart.
+#[test]
+#[ignore = "needs the Mars camp's facts file (MARS_CAMP_FACTS; sim's tests/loading_yard.rs)"]
+fn no_walk_goes_through_the_beams_seated_in_the_mars_camps_racks() {
+    let (w, served, d, facts) = mars_camp("pipcampb", (-24, -2));
+    let im = import_eden::load(&facts).unwrap();
+    let f = json::parse(&facts).unwrap();
+    let text =
+        |t: &json::Value, key: &str| t.get(key).and_then(json::Value::str).map(str::to_owned);
+    let things = f.get("things").and_then(json::Value::arr).unwrap();
+    let rack = (things.iter())
+        .find(|t| text(t, "ref").as_deref() == Some("core-pallet-rack@1"))
+        .and_then(|t| text(t, "id"))
+        .expect("a pallet rack");
+    let beams: Vec<Id> = (things.iter())
+        .filter(|t| text(t, "ref").as_deref() == Some("core-rack-beam@1"))
+        .filter(|t| text(t, "parent").as_deref() == Some(rack.as_str()))
+        .map(|t| im.nodes[&text(t, "id").unwrap()])
+        .collect();
+    let mut up: Vec<i64> = beams.iter().map(|b| where_is(&w, *b).2.y / 1000).collect();
+    up.sort_unstable();
+    assert_eq!(up, [152, 305], "its two beams and how far up they are");
+    let parts: Vec<Part> = (beams.iter())
+        .map(|b| {
+            let (parent, slot, at) = where_is(&w, *b);
+            assert_eq!(parent, Some(im.nodes[&rack]), "in the rack");
+            assert!(slot.is_some(), "in a slot of it");
+            assert_eq!(boxes_on(&w, *b), None, "as the exporter gives it");
+            let name = format!("the beam {} mm up", at.y / 1000);
+            box_of(&w, *b, name, [0, 12, 0], [2676, 96, 26])
+        })
+        .collect();
+    println!("the seated beams: {parts:?}");
+    let at = where_is(&w, beams[0]).2;
+    let x = at.x - 700_000;
+    let ends = (v3(x, 0, at.z - 1_400_000), v3(x, 0, at.z + 1_400_000));
+    let hits = camp_walks((&w, &d), served, ends, &parts);
+    none_met(&hits, "the real Mars camp's seated beams carry no box");
+}
+
+/// A record of what main does, not a rule: in the real Mars camp, a walk between the posts of the two frames in its
+/// stand ends done, meets a brace and meets no post, live and after a restart from the log. Whether braces should block
+/// is not settled, so this may be changed or left out on its own. Expected on main: passes.
+#[test]
+#[ignore = "needs the Mars camp's facts file (MARS_CAMP_FACTS; sim's tests/loading_yard.rs)"]
+fn main_walks_through_the_braces_of_the_frames_the_mars_camp_came_with() {
+    let (w, served, d, _) = mars_camp("pipcampf", (-6, 14));
     let ids: Vec<Id> = {
         let (copy, _) = served_copy(&w);
         let t = copy.tree();
@@ -769,7 +905,7 @@ fn no_walk_goes_through_the_frames_the_mars_camp_came_with() {
             .map(|n| n.id())
             .collect()
     };
-    assert_eq!(ids.len(), 2, "the camp's two frames");
+    assert_eq!(ids.len(), 2, "the camp's two stand frames");
     let parts: Vec<Part> = (ids.iter().enumerate())
         .flat_map(|(k, id)| {
             println!("frame {}: boxes on it {:?}", k + 1, boxes_on(&w, *id));
@@ -778,26 +914,15 @@ fn no_walk_goes_through_the_frames_the_mars_camp_came_with() {
         .collect();
     let at = where_is(&w, ids[0]).2;
     let ends = (v3(at.x, 0, at.z - 3 * M), v3(at.x, 0, at.z + 3 * M));
-    let mut hits = Vec::new();
-    for (k, socket) in [d.join("s"), d.join("s1")].into_iter().enumerate() {
-        if k == 1 {
-            drop(served);
-            log_only(&w);
-            let (s, said) = start(&w, &socket, false);
-            assert!(said.starts_with("restart: checkpoint None"), "{said}");
-            served = s;
-        }
-        let sequence = 1_000 * (k as u64 + 1);
-        let (got, met) = walked_into((&w, &socket), (w.souls[0], sequence), ends, &parts);
-        let when = ["live", "restarted"][k];
-        println!(
-            "{when}: {} {} {}; met {met:?}",
-            got.kind, got.reason, got.detail
+    let hits = camp_walks((&w, &d), served, ends, &parts);
+    assert!(hits.iter().all(|h| !h.contains("post")), "{hits:#?}");
+    for when in ["live", "restarted"] {
+        assert!(
+            hits.iter()
+                .any(|h| h.starts_with(when) && h.contains("brace")),
+            "{when}: a brace met: {hits:#?}"
         );
-        hits.extend(met.into_iter().map(|h| format!("{when}: {h}")));
     }
-    drop(served);
-    none_met(&hits, "the Mars camp's own frames");
 }
 
 /// Two legs 3.5 m apart and a place for a part `up` mm up between them, as `carry_round`'s trestle has. Its own kind.
