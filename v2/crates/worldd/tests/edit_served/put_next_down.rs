@@ -164,6 +164,28 @@ fn serve_dir(dir: &Path, socket: &Path, more: &[&str]) -> Served {
     Served { child, lines }
 }
 
+/// Asks with a put that names no place (refused before anything moves, its carry there or not) until the engine's own
+/// record has crew `c`'s carry again and both carriers are at rest, for at most 30 s: after how many, and whether.
+async fn wait_back(a: &mut GwSoul, c: Id, (fb, bb): (Id, Id)) -> (u64, bool) {
+    let t0 = Instant::now();
+    loop {
+        let from = probe_lines().len();
+        let got = a.act("part:put", c, BTreeMap::new()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let lines = probe_lines();
+        let line = lines[from..].iter().rfind(|l| l.starts_with("ENGINE crew")).cloned();
+        let there = line.as_ref().is_some_and(|l| l.contains("its carry is there true"));
+        let was = (now_at(fb).0, now_at(bb).0);
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let rest = (now_at(fb).0, now_at(bb).0) == was;
+        let secs = t0.elapsed().as_secs();
+        if (there && rest) || secs >= 30 {
+            println!("  back with its crew after {secs} s: {there}, both at rest: {rest}; asked with no place: {} {} {}; {line:?}", got.kind, got.reason, got.detail);
+            return (secs, there && rest);
+        }
+    }
+}
+
 /// `soul` walks 1 m straight away from `mid` along x, as anyone's walk: its answer, and how far it went by the engine.
 async fn walk_1m(soul: &mut GwSoul, ground: Id, body: Id, mid: Vec3, who: &str) -> bool {
     let (at, ..) = now_at(body);
@@ -267,11 +289,12 @@ async fn down(tag: &str, t: &str) -> String {
     }
     println!("  holding it there: front {:?} back {:?}", now_at(fb), now_at(bb));
     // The refused put first: the state a crew is in when the fallback next is named.
-    let put = if place == "slot" {
+    let put_again = if place == "slot" {
         into_slot(stand, 1)
     } else {
         BTreeMap::from([(1, w.ground.to_value()), (3, Value::Array(vec![int(mid.x), int(0), int(mid.z)]))])
     };
+    let put = put_again.clone();
     let refused = if no_put {
         println!("  no put is sent in this start");
         "no put sent".to_owned()
@@ -283,11 +306,63 @@ async fn down(tag: &str, t: &str) -> String {
         }
         got.reason.clone()
     };
-    // A put refused at its commit brings the part back first (older builds): waited out, and said.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    // A put refused at its commit brings the part back first (older builds): waited for by the engine's own record.
+    if !no_put {
+        let (secs, ok) = wait_back(&mut a, c, (fb, bb)).await;
+        if !ok {
+            return format!("span {span}: {refused}; THE PART WAS NOT BACK WITH ITS CREW, both at rest, in {secs} s");
+        }
+    }
     println!("  at rest before the set-down: front {:?} back {:?}, the part rides its crew: {}", now_at(fb), now_at(bb), where_is(&w, part).0 == Some(c));
     let both = [("front", fb), ("back", bb)];
     let (_, parts0) = parts_in(&w.dir);
+    if mode == "again" {
+        // The same put again, up to three times, each once the part is back.
+        let mut said = Vec::new();
+        for n in 1..=3 {
+            let got = a.act("part:put", c, put_again.clone()).await;
+            println!("  the same put again, try {n}: {} {} {}", got.kind, got.reason, got.detail);
+            said.push(format!("{} {}", got.kind, got.reason));
+            if got.kind == 1 || !wait_back(&mut a, c, (fb, bb)).await.1 {
+                break;
+            }
+        }
+        return format!("span {span}: {refused}; the same put again: {}", said.join(", "));
+    }
+    if mode == "away" {
+        // Carried 4 m off by the client's own `carry to`, then put there.
+        let req = format!("{{\"kind\":\"carry\",\"do\":\"to\",\"crew\":\"{}\",\"where\":\"80.000,-28.000\"}}", full(c));
+        let mut said = Vec::new();
+        for p in client_walks(&w, c, (fb, bb), fb, part, &req, true).0 {
+            let got = a.act("eden:walk", w.ground, p).await;
+            println!("  carried away: {} {} {}", got.kind, got.reason, got.detail);
+            said.push(format!("walk {} {}", got.kind, got.reason));
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let got = a.act("part:put", c, BTreeMap::from([(1, w.ground.to_value()), (3, Value::Array(vec![int(80 * M), int(0), int(-28 * M)]))])).await;
+        println!("  put there: {} {} {}; front {:?} back {:?}", got.kind, got.reason, got.detail, now_at(fb), now_at(bb));
+        return format!("span {span}: {refused}; carried away: {}; put there: {} {}", said.join(", "), got.kind, got.reason);
+    }
+    if mode == "leave0" {
+        // Each leaves with the part still carried, the sender first; then each walks off.
+        let (mut said, mut from) = (Vec::new(), probe_lines().len());
+        for k in 0..2 {
+            let first = (k == 0) == back;
+            let (who, soul) = if first { ("back", &mut b) } else { ("front", &mut a) };
+            let got = soul.act("activity:leave", c, BTreeMap::new()).await;
+            println!("  the {who} leaves, the part carried: {} {} {}", got.kind, got.reason, got.detail);
+            said.push(format!("{who} leaves {} {}", got.kind, got.reason));
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            from = watched(&format!("the {who} left"), from, &both).0;
+        }
+        println!("  the frame is at {:?}", where_is(&w, part));
+        let ok = [
+            walk_1m(&mut a, w.ground, fb, mid, "front").await,
+            walk_1m(&mut b, w.ground, bb, mid, "back").await,
+        ];
+        println!("  the world's own moves: {:?}", world_moved(&w.dir, parts0));
+        return format!("span {span}: {refused}; {}; walked 1 m front {} back {}", said.join(", "), ok[0], ok[1]);
+    }
     let mut from = probe_lines().len();
     let mut bad = false;
     let got = if back { b.act("carry:set-down", c, BTreeMap::new()).await } else { a.act("carry:set-down", c, BTreeMap::new()).await };
