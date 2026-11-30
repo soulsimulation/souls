@@ -260,13 +260,17 @@ fn at_hold_ups(log: &Path) -> (Bay, Vec<(u64, Option<(Id, u64)>, i64, String)>) 
         let (l, f) = (last(&u.leader), last(&other));
         let mid = v3((l.x + f.x) / 2, 0, (l.z + f.z) / 2);
         let mut newest: BTreeMap<Id, (u64, [i64; 2], [i64; 2])> = BTreeMap::new();
-        for (t, node, c, d) in samples.iter().filter(|s| s.0 < u.tick) {
+        // A crew on the move writes a sample each tick.
+        for (t, node, c, d) in samples.iter().filter(|s| s.0 < u.tick && s.0 + 3 >= u.tick) {
             newest.insert(*node, (*t, *c, *d));
         }
         let near = |x: &(&Id, &(u64, [i64; 2], [i64; 2]))| plan_um(v3(x.1.1[0], 0, x.1.1[1]), mid);
         let (crew, (_, c, d)) = newest.iter().min_by_key(near).expect("NO RESULT: a sample");
         let apart = plan_um(v3(c[0], 0, c[1]), mid);
-        let goal = said.iter().rev().find(|g| g.1 == *crew && g.0 <= u.tick).and_then(|g| g.2);
+        // The last goal it named: a set-down clears it (`[]`), and its Soul's client keeps it.
+        let mut its = said.iter().rev().filter(|g| g.1 == *crew && g.0 <= u.tick).map(|g| g.2);
+        let cleared = its.clone().next() == Some(None);
+        let goal = its.find(|g| g.is_some()).flatten();
         let now = ends_at(*c, *d);
         let front = len([l.x - now.0[0], l.z - now.0[1]]) < len([l.x - now.1[0], l.z - now.1[1]]);
         let slot = match goal.map(|g| g.1) {
@@ -296,7 +300,7 @@ fn at_hold_ups(log: &Path) -> (Bay, Vec<(u64, Option<(Id, u64)>, i64, String)>) 
             goal,
             apart,
             format!(
-                "crew {}, its middle ({}, {}), {} µm off the bay's middle along z, its heading {d:?}; the leader at its {} end; for the goal slot, with the leader's distance from the load's middle: {said:?}",
+                "crew {} (its goal since cleared: {cleared}), its middle ({}, {}), {} µm off the bay's middle along z, its heading {d:?}; the leader at its {} end; for the goal slot, with the leader's distance from the load's middle: {said:?}",
                 show(*crew),
                 c[0],
                 c[1],
@@ -309,8 +313,8 @@ fn at_hold_ups(log: &Path) -> (Bay, Vec<(u64, Option<(Id, u64)>, i64, String)>) 
 }
 
 /// KNOWN ANSWERS on #5377's two kept logs (only each seed's `world/world/log` is opened), set before they were read with
-/// this: at all 22 hold-ups with a beam seated in seed 1 and both in seed 2, the crew's goal is slot 4 (`beam_high_r`,
-/// as #5377 published) of the bay that holds slot 3's part, and its last sample is within 100 mm of the middle of its
+/// this: at all 22 hold-ups with a beam seated in seed 1 and both in seed 2, the crew's last named goal is slot 4
+/// (`beam_high_r`, as #5377 published) of the bay that holds slot 3's part, and its last sample is within 100 mm of the middle of its
 /// carriers' last places.
 #[test]
 #[ignore = "BAY_KEPT names #5377's kept folder"]
