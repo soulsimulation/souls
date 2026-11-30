@@ -3,15 +3,18 @@
 //! plan is on the issue). It changes no product code and never writes to a world's records.
 //!
 //! The readers, the crew's setup and the copies are from #5612's proof file (`step_out_proof.rs` at f7c06ea00); the box
-//! readers are from `parts_ground.rs` at 6062ebd8c, and `grow` from `set_down_leave.rs` at 447a64027. Every position
+//! readers and the client's own walks (`client_walks`, `carry_to` and the client script) are from `parts_ground.rs` at
+//! 6062ebd8c, and `grow` from `set_down_leave.rs` at 447a64027. Every position
 //! that decides anything is read at rest by the live sync and by the log's last body row of every record, which must
 //! agree twice ([`try_rest`]). Only real walks read the running ground ([`stands_on`]); ground built whole from the log
 //! ([`committed_town`]) is printed, and named as that.
 use super::*;
+use replica::world_model::plain;
 use replica::world_model::show;
 use sim::ground::HUMAN_RADIUS;
 use sim::ground::scene::{Scene, within, xform_to};
 use sim::ground::{BODY_HIGH, BODY_LOW};
+use std::fmt::Write as _;
 
 /// A body's radius, µm.
 const RADIUS: i64 = HUMAN_RADIUS * 1000;
@@ -729,11 +732,17 @@ impl Crew {
                 "SETUP: taken again, each {half} from its middle: {got:?}"
             ));
         }
-        let end = c.led(v3(GOAL.0 + c.span / 2, 0, GOAL.1), EAST);
-        if end.kind != 1 {
-            return Err(format!("SETUP: carried to where it is set down: {end:?}"));
-        }
+        c.rest();
         Ok(c)
+    }
+
+    /// Carried, its front leading, from where it was taken again to the test place.
+    fn to_goal(mut self) -> Result<Crew, String> {
+        let end = self.led(v3(GOAL.0 + self.span / 2, 0, GOAL.1), EAST);
+        match end.kind {
+            1 => Ok(self),
+            _ => Err(format!("SETUP: carried to where it is set down: {end:?}")),
+        }
     }
 
     fn socket(&self) -> PathBuf {
@@ -777,22 +786,34 @@ fn exactly(
     let far = plan(from, to);
     if far > 320_000 {
         let near = |t: i64, f: i64| t + ((f - t) as i128 * 300_000 / far as i128) as i64;
-        h.walk_to(g, v3(near(to.x, from.x), 0, near(to.z, from.z)));
+        let way = v3(near(to.x, from.x), 0, near(to.z, from.z));
+        h.walk_to(g, way);
         let got = socket_end(&mut h.s);
+        say!(
+            "{}: 0.3 m off {to:?}, sent to {way:?}: {got:?}; it is at {:?}",
+            show(body),
+            at()
+        );
         if got.kind != 1 {
-            return Err(format!("0.3 m off {to:?}: {got:?}"));
+            return Err(format!("{}0.3 m off {to:?}: {got:?}", no_next_mark(&got)));
         }
     }
     let from = at();
     let legs = plan(from, to) / 65_000 + 1;
     for n in 1..=legs {
         let leg = |a: i64, b: i64| whole(a + (b - a) * n / legs);
-        h.walk_to(g, v3(leg(from.x, to.x), 0, leg(from.z, to.z)));
+        let way = v3(leg(from.x, to.x), 0, leg(from.z, to.z));
+        h.walk_to(g, way);
         let got = socket_end(&mut h.s);
         let now = at();
+        say!(
+            "{}: leg {n} of {legs}, sent to {way:?}: {got:?}; it is at {now:?}",
+            show(body)
+        );
         if got.kind != 1 {
             return Err(format!(
-                "leg {n} of {legs} to {to:?}: {got:?}; it is at {now:?}"
+                "{}leg {n} of {legs} to {to:?}: {got:?}; it is at {now:?}",
+                no_next_mark(&got)
             ));
         }
     }
@@ -800,6 +821,16 @@ fn exactly(
     match plan(there, to) <= 2 {
         true => Ok(()),
         false => Err(format!("sent to {to:?}, it is at {there:?}")),
+    }
+}
+
+/// What begins the words for an ordinary walk's refusal that names no next.
+const NO_NEXT: &str = "REFUSED WITH NO NEXT: ";
+
+fn no_next_mark(got: &Got) -> &'static str {
+    match got.kind != 1 && !got.detail.contains("next:") {
+        true => NO_NEXT,
+        false => "",
     }
 }
 
@@ -1102,7 +1133,7 @@ fn try_down(
     stop_before: bool,
     what: &str,
 ) -> Result<Option<(Down, Kind)>, String> {
-    let mut c = Crew::make(tag, half)?;
+    let mut c = Crew::make(tag, half)?.to_goal()?;
     let at = c.rest();
     let mid = v3((at[0].x + at[1].x) / 2, 0, (at[0].z + at[1].z) / 2);
     let (x, z) = kind.stand();
@@ -1568,6 +1599,435 @@ fn onto_0_setup_only() {
     }
     for t in threads {
         let _ = t.join();
+    }
+}
+
+// ---- Start A: the third Soul stands first, and the crew carries the frame onto it. ----
+
+fn full(id: Id) -> String {
+    format!("{:032x}-{}", 1, id.counter())
+}
+
+fn kinds_json() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
+    let mut out = Vec::new();
+    for f in std::fs::read_dir(root).unwrap() {
+        let p = f.unwrap().path();
+        if p.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let t = std::fs::read_to_string(&p).unwrap();
+        if let Ok(j) = json::parse(&t)
+            && let Some(k) = j.get("kind").and_then(json::Value::str)
+        {
+            out.push(format!("\"{k}\":{t}"));
+        }
+    }
+    format!("{{{}}}", out.join(","))
+}
+
+/// The client's walks for `carry to <crew> <stand> <k>` sent by `me`: each parameter 1 and heading 3; whether more follow.
+#[allow(clippy::too_many_arguments)]
+fn client_walks(
+    w: &Seeded,
+    crew: Id,
+    (front, back): (Id, Id),
+    me: Id,
+    held: Id,
+    req: &str,
+    clear: bool,
+) -> (Vec<BTreeMap<u64, Value>>, bool) {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let g = t.handle(w.ground).unwrap();
+    let mut rows = String::new();
+    let mut ids: Vec<(Id, Id, Option<u64>)> = Vec::new();
+    for h in t.children(g).unwrap() {
+        let n = t.node(*h).unwrap();
+        ids.push((n.id(), w.ground, None));
+        for c in t.children(*h).unwrap_or(&[]) {
+            let m = t.node(*c).unwrap();
+            ids.push((m.id(), n.id(), m.slot()));
+        }
+    }
+    for (id, parent, slot) in ids {
+        let h = t.handle(id).unwrap();
+        if [front, back].contains(&id) {
+            continue;
+        }
+        let Ok(x) = sim::ground::scene::xform_to(t, h, g) else {
+            continue;
+        };
+        let ax = x.rot.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
+        let half = -(ax.z as f64).atan2(ax.x as f64) / 2.0;
+        let _ = write!(
+            rows,
+            "{}{{\"id\":\"{}\",\"parent\":\"{}\",\"slot\":{},\"kind\":\"{}\",\"pos\":[{},{},{}],\"rot\":[{},0,{},0]}}",
+            if rows.is_empty() { "" } else { "," },
+            full(id),
+            full(parent),
+            slot.map_or("null".into(), |s| s.to_string()),
+            plain(t.node(h).unwrap().kind().as_str()),
+            x.pos.x,
+            x.pos.y,
+            x.pos.z,
+            half.cos() * f64::from(1 << 30),
+            half.sin() * f64::from(1 << 30),
+        );
+    }
+    for b in [front, back] {
+        let p = last_rows(&w.dir, &[b])[0];
+        let _ = write!(
+            rows,
+            ",{{\"id\":\"{}\",\"parent\":\"{}\",\"slot\":null,\"kind\":\"humanoid\",\"pos\":[{},{},{}],\"rot\":[{},0,0,0]}}",
+            full(b),
+            full(w.ground),
+            p.x,
+            p.y,
+            p.z,
+            1 << 30
+        );
+    }
+    let snap = format!(
+        "{{\"ground\":\"{}\",\"me\":\"{}\",\"crew\":\"{}\",\"req\":{req},\"held\":\"{}\",\"ends\":[\"{}\",\"{}\"],\"clear\":{clear},\"rows\":[{rows}],\"kinds\":{}}}",
+        full(w.ground),
+        full(me),
+        full(crew),
+        full(held),
+        full(front),
+        full(back),
+        kinds_json()
+    );
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut child = Command::new("node")
+        .arg(base.join("tests/edit_served/set_down_onto_client.mjs"))
+        .arg(base.join("../../client/src/carry/carry.mjs"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(snap.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    say!("the client's answer to {req}: {}", text.trim());
+    let j = json::parse(text.trim()).unwrap();
+    let n = |v: &json::Value| match v {
+        json::Value::Int(i) => i64::try_from(*i).unwrap(),
+        v => v.to_json().parse::<f64>().unwrap() as i64,
+    };
+    let arr = |v: &json::Value| match v {
+        json::Value::Arr(a) => Value::Array(a.iter().map(|x| int(n(x))).collect()),
+        _ => panic!("{v:?}"),
+    };
+    let walks = match j.get("walks") {
+        Some(json::Value::Arr(a)) => a
+            .iter()
+            .map(|p| {
+                if let Some(json::Value::Str(_)) = p.get("1") {
+                    return BTreeMap::from([
+                        (1, w.ground.to_value()),
+                        (3, arr(p.get("3").unwrap())),
+                    ]);
+                }
+                let mut m = BTreeMap::from([(1, arr(p.get("1").unwrap()))]);
+                if let Some(h) = p.get("3") {
+                    m.insert(3, arr(h));
+                }
+                m
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    (walks, text.contains("\"then\":true"))
+}
+
+/// `carry to <crew> <where_> <degrees>` by Soul `k`, as the client sends it (a first walk round something, then the
+/// rest): its last answer, or that it gave no walk. Every walk and its whole answer are printed.
+fn carry_to(c: &mut Crew, k: usize, where_: &str, degrees: i64, what: &str) -> Result<Got, String> {
+    let req = format!(
+        r#"{{"kind":"carry","do":"to","crew":"{}","where":"{where_}","slot":"{degrees}"}}"#,
+        full(c.crew)
+    );
+    let mut clear = true;
+    loop {
+        let ends = (c.bodies[0], c.bodies[1]);
+        let (walks, then) = client_walks(&c.w, c.crew, ends, c.bodies[k], c.part, &req, clear);
+        if walks.is_empty() {
+            return Err("the client gives no walk".to_owned());
+        }
+        let mut last = None;
+        for p in walks {
+            let sent = format!("{p:?}");
+            let got = c.hands[k].act("eden:walk", c.w.ground, p);
+            say!(
+                "{what}: `carry to {where_} {degrees}` by Soul {k}, the walk {sent}: {got:?}; everyone {:?}",
+                try_rest(&c.w.dir, &c.socket(), &c.bodies, 30)
+            );
+            let done = got.kind == 1;
+            last = Some(got);
+            if !done {
+                break;
+            }
+        }
+        let got = last.expect("a walk");
+        if got.kind != 1 || !then || !clear {
+            return Ok(got);
+        }
+        clear = false;
+    }
+}
+
+/// The way `body` faces by its last row: its own forward axis, +x, on the plan (µm of a metre).
+fn faces(dir: &Path, body: Id) -> Option<(i64, i64)> {
+    let mut q = None;
+    for p in all_parts(dir) {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == body {
+                    q = Some(pose.orientation);
+                }
+            }
+        }
+    }
+    let f = q?.rotate(Vec3::new(M, 0, 0)).ok()?;
+    Some((f.x, f.z))
+}
+
+/// Soul `k` (who carries nothing) walks 1 m the way `(x, z)`: whether it was done and went 900 mm, and its answer.
+fn metre(c: &mut Crew, k: usize, (x, z): (i64, i64), what: &str) -> (bool, Got) {
+    let from = c.rest()[k];
+    let to = v3(whole(from.x + x), 0, whole(from.z + z));
+    c.hands[k].crew = None;
+    c.hands[k].walk_to(c.w.ground, to);
+    let got = socket_end(&mut c.hands[k].s);
+    let at = c.rest()[k];
+    let went = plan(from, at);
+    say!("{what}: Soul {k} walks 1 m, {from:?} to {to:?}: {got:?}; at {at:?}, {went} µm");
+    (got.kind == 1 && went >= 900_000, got)
+}
+
+/// After a refusal with no next, Soul `k` tries 1 m the way its body faces, then to its left, then to its right. Stops
+/// at the first that moves it.
+fn after_no_next(c: &mut Crew, k: usize, what: &str) {
+    let Some((x, z)) = faces(&c.w.dir, c.bodies[k]) else {
+        say!("REPORT: {what}: Soul {k}: no row says which way it faces, so nothing was tried");
+        return;
+    };
+    for (way, d) in [("ahead", (x, z)), ("left", (z, -x)), ("right", (-z, x))] {
+        if metre(
+            c,
+            k,
+            d,
+            &format!("{what}: after a refusal with no next, {way} {d:?}"),
+        )
+        .0
+        {
+            return;
+        }
+    }
+    say!(
+        "REPORT: STOP-CLASS: {what}: Soul {k}: refused with no next, and none of the three walks moved it"
+    );
+}
+
+/// After a setup try, whatever came of it: each named world move since the world began, everything else written since
+/// part `mark`, what the world said, whether each Soul can walk 1 m, and the crew its 1 m. Nothing is set down.
+fn checks(c: &mut Crew, mark: usize, what: &str) {
+    let all = c.bodies.clone();
+    for (k, body) in all.iter().enumerate() {
+        let moves = moved_by_world(&c.w.dir, 0, &[*body]);
+        if !moves.is_empty() {
+            say!("MOVED BY THE WORLD: {what}: Soul {k}, since the world began: {moves:?}");
+        }
+        let count = |n: &str| moves.iter().filter(|m| m.starts_with(n)).count();
+        if count("souls:walk-out ") > count("souls:walked-out ") {
+            say!("REPORT: STOP-CLASS: {what}: Soul {k}'s walk-out has not ended");
+        }
+    }
+    say!(
+        "{what}: written on or naming anyone since the crew's carry: {:?}; the world's output {:?}",
+        acts_on(&c.w.dir, mark, &all),
+        c.run.heard(&all)
+    );
+    let at = c.rest();
+    for (k, p) in at.iter().enumerate() {
+        say!(
+            "{what}: Soul {k} at {p:?}; ground built whole (not the running ground) holds it: {}",
+            whole_holds(&c.w, *p)
+        );
+    }
+    for k in 2..4 {
+        let (_, x, z) = WAYS[0];
+        let (moved, got) = metre(c, k, (x, z), what);
+        if !moved {
+            say!("REPORT: {what}: Soul {k}'s first 1 m walk did not move it 900 mm: {got:?}");
+            if !no_next_mark(&got).is_empty() {
+                after_no_next(c, k, what);
+            }
+        }
+    }
+    let before = c.rest();
+    let led = c.led(v3(before[0].x, 0, before[0].z - M), EAST);
+    let after = c.rest();
+    let went = [0, 1].map(|k| plan(before[k], after[k]));
+    say!(
+        "{what}: the crew's 1 m walk north: {led:?}; its carriers went {went:?} µm; everyone {after:?}"
+    );
+    if led.kind != 1 || went.iter().any(|w| *w < 900_000) {
+        say!(
+            "REPORT: STOP-CLASS: {what}: the crew's walk did not move both carriers 900 mm: {led:?}, {went:?} µm"
+        );
+    }
+    say!("{what}: the checks ended");
+}
+
+/// Start A's carry, up to the set-down: whether the third Soul is where it stood and the crew is in its place, or why
+/// not. Nothing is set down. `mark` is set to the part the crew's carry began at.
+fn start_a(c: &mut Crew, kind: Kind, mark: &mut usize, what: &str) -> Result<Vec<Vec3>, String> {
+    let g = c.w.ground;
+    for to in [(YARD.0, GOAL.1 - 2 * M), (GOAL.0, GOAL.1 - 2 * M)] {
+        let end = c.led(v3(to.0 + c.span / 2, 0, to.1), EAST);
+        say!("{what}: the crew, by the test's own walk, to {to:?}: {end:?}");
+        if end.kind != 1 {
+            return Err(format!("the crew's way: {end:?}"));
+        }
+    }
+    let away = c.rest();
+    let (x, z) = kind.stand();
+    let stand = v3(GOAL.0 + x, 0, GOAL.1 + z);
+    for to in [
+        v3(GOAL.0 + 4 * M, 0, GOAL.1 + 4 * M),
+        v3(stand.x, 0, stand.z + 2 * M),
+    ] {
+        c.hands[2].walk_to(g, to);
+        let got = socket_end(&mut c.hands[2].s);
+        say!(
+            "{what}: the third Soul's way, to {to:?}: {got:?}; everyone {:?}",
+            c.rest()
+        );
+        if got.kind != 1 {
+            if !no_next_mark(&got).is_empty() {
+                after_no_next(c, 2, what);
+            }
+            return Err(format!("the third Soul's way: {got:?}"));
+        }
+    }
+    if let Err(e) = c.exactly(2, stand) {
+        if e.starts_with(NO_NEXT) {
+            after_no_next(c, 2, what);
+        }
+        return Err(format!("the third Soul to its spot: {e}"));
+    }
+    let before = c.rest();
+    say!(
+        "{what}: THE THIRD SOUL STANDS, sent to exactly {stand:?}, at {:?}; everyone {before:?}; the crew came to rest at {:?}; the whole build (not the running ground) holds it: {}",
+        before[2],
+        &away[..2],
+        whole_holds(&c.w, before[2])
+    );
+    *mark = all_parts(&c.w.dir).len();
+    let got = carry_to(c, 0, "59,-26", 0, what);
+    let after = c.rest();
+    let moves = moved_by_world(&c.w.dir, *mark, &[c.bodies[2]]);
+    say!(
+        "{what}: THE CARRY: {got:?}; everyone {after:?}; world moves of the third Soul {moves:?}; its rows: {:?}",
+        rows_since(&c.w.dir, *mark, &c.bodies)
+    );
+    if after[2] != before[2] || !moves.is_empty() {
+        let name = if moves.is_empty() {
+            "MOVED, REASON NOT KNOWN"
+        } else {
+            "MOVED BY THE WORLD"
+        };
+        say!(
+            "REPORT: {name}: {what}: the third Soul, {:?} to {:?}, {} µm: {moves:?}",
+            before[2],
+            after[2],
+            plan(before[2], after[2])
+        );
+        return Err(format!("{name}: {moves:?}"));
+    }
+    let got = got?;
+    let mid = v3(
+        (after[0].x + after[1].x) / 2,
+        0,
+        (after[0].z + after[1].z) / 2,
+    );
+    let short = plan(mid, v3(GOAL.0, 0, GOAL.1));
+    let line = (after[0].x - after[1].x, after[0].z - after[1].z);
+    say!(
+        "{what}: the crew's middle is at {mid:?}, {short} µm from its place; its line from back to front is {line:?}; by arithmetic, the third Soul is {:?} from that middle",
+        (after[2].x - mid.x, after[2].z - mid.z)
+    );
+    if got.kind != 1 {
+        return Err(format!("the crew's carry was refused: {got:?}"));
+    }
+    if short > 50_000 {
+        return Err(format!("the crew is {short} µm from its place"));
+    }
+    Ok(after)
+}
+
+/// Each row of `bodies` from part `from` on, by body.
+fn rows_since(dir: &Path, from: usize, bodies: &[Id]) -> Vec<String> {
+    let parts = all_parts(dir);
+    let mut out = vec![Vec::new(); bodies.len()];
+    for p in parts.iter().skip(from) {
+        for (b, at) in rows_of(p) {
+            if let Some(k) = bodies.iter().position(|x| *x == b) {
+                out[k].push((at.x, at.z));
+            }
+        }
+    }
+    (out.iter().enumerate())
+        .map(|(k, v)| format!("Soul {k}: {v:?}"))
+        .collect()
+}
+
+/// Start A's setup only: six worlds, nothing set down at the test place. It prints and asserts nothing, so its `ok` is
+/// not a pass. The checks run after every try, a refused one too.
+#[test]
+fn onto_0_start_a_setup() {
+    let mut threads = Vec::new();
+    for (k, kind) in [Kind::InBox, Kind::Overlaps].into_iter().enumerate() {
+        for (n, half) in HALVES.into_iter().enumerate() {
+            let name = format!("a_setup::{kind:?}{n}");
+            threads.push(std::thread::Builder::new().name(name).spawn(move || {
+                let what = format!("START A SETUP {kind:?}, carriers {half} µm out");
+                let mut c = match Crew::make(&format!("o23a{k}{n}"), half) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        say!("{what}: RESULT: NOT SET UP: {e}; NO CHECKS WERE MADE");
+                        return;
+                    }
+                };
+                let mut mark = all_parts(&c.w.dir).len();
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    start_a(&mut c, kind, &mut mark, &what)
+                }));
+                match ran {
+                    Ok(Ok(_)) => say!("{what}: RESULT: SET UP"),
+                    Ok(Err(e)) => say!("{what}: RESULT: NOT SET UP: {e}"),
+                    Err(_) => say!("{what}: RESULT: NOT SET UP: its panic is above"),
+                }
+                let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    checks(&mut c, mark, &what);
+                }));
+                if checked.is_err() {
+                    say!("REPORT: {what}: A CHECK ENDED EARLY: the ones after its panic were not made");
+                }
+            }).unwrap());
+        }
+    }
+    for t in threads {
+        if t.join().is_err() {
+            say!("REPORT: a world ended early, and no checks were made in it");
+        }
     }
 }
 
