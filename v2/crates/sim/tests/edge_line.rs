@@ -97,10 +97,11 @@ fn line(t: &mut Town, from: Vec3, to: Vec3) -> Result<(Vec<[i64; 2]>, bool), &'s
     ))
 }
 
-/// One walk: where the body was after each tick, when it arrived, how its order ended if it did not, and what its
-/// corners cost.
+/// One walk: where the body was after each tick, where it stood at each line searched for, when it arrived, how its
+/// order ended if it did not, and what its corners cost.
 struct Walked {
     rows: Vec<Vec3>,
+    searched: Vec<Vec3>,
     arrived: Option<i64>,
     ended: Vec<String>,
     spent: Spent,
@@ -173,11 +174,19 @@ fn walked(t: &mut Town, start: Vec3, goal: Vec3) -> Result<Walked, &'static str>
     let (mut r, mut l) = (Runner::new(TICK), Ladder::new());
     let legs = walk(&mut r, t, body, SPEED, ground, goal).map_err(|e| e.name)?;
     l.add(me, id(10_001), SPEED, ground, goal, legs);
-    let mut rows = vec![body.pose.position];
+    let lines = |t: &Town| {
+        let s = t.spent.get();
+        s.lines_new + s.lines_off + s.lines_end + s.lines_blocked
+    };
+    let (mut rows, mut searched) = (vec![body.pose.position], Vec::new());
     while !r.runs.is_empty() && rows.len() <= 1_200 {
+        let (before, at) = (lines(t), rows[rows.len() - 1]);
         l.step(&mut r, t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         rows.push(r.controller.body(me).expect("the body").pose.position);
+        if lines(t) > before {
+            searched.push(at);
+        }
     }
     let ended = l.log.iter().filter_map(|rec| match &rec.rung {
         Rung::Ended { name, detail } => Some(format!("{name}: {detail}")),
@@ -185,6 +194,7 @@ fn walked(t: &mut Town, start: Vec3, goal: Vec3) -> Result<Walked, &'static str>
     });
     Ok(Walked {
         rows,
+        searched,
         arrived: arrived(&r, me),
         ended: ended.collect(),
         spent: t.spent.get(),
@@ -234,8 +244,7 @@ fn refused() -> (Vec3, Vec3) {
 }
 
 /// A slanted fence 13 m long across z = 0, and a crate beside it: between them, the ground of one square meets the
-/// next in a gap 1.4 m wide about (8, 0). The fence runs 12 m on one side of z = 0, so the way round that end is always
-/// the longer, and 1 m on the other.
+/// next in a gap 1.4 m wide about (8, 0). The fence runs 12 m on one side of z = 0 and 1 m on the other.
 fn fence_and_crate() -> Town {
     let t = world(&[thing(
         1,
@@ -259,6 +268,8 @@ fn a_walk_from_inside_a_loose_flight_across_an_edge_reaches_its_goal() {
     reaches("the flight", &mut flight(), start, goal, ALONG_FLIGHT);
 }
 
+/// Main's lines go through the fence too (below), but its walk there and the next both reached their goals at
+/// 5cdcb3c2c: neither showed the loop.
 #[test]
 fn a_walk_between_a_fence_and_a_crate_across_an_edge_reaches_its_goal() {
     let t = &mut fence_and_crate();
@@ -520,13 +531,14 @@ fn scene(n: u64) -> (Vec<String>, [[Vec3; 2]; 4]) {
     (things, walks)
 }
 
-/// How each walk of `SWEEP` scenes (500) ends, one line each, to compare two builds by. Only walks that start and end
-/// on the ground and have a plan are counted.
+/// How each walk of `SWEEP` scenes (500) ends, one line each, to compare two builds by, and how many of its lines go
+/// through a thing (the line this build finds at each place it searched from). Only walks that start and end on the
+/// ground and have a plan are counted.
 #[test]
 #[ignore = "a measurement: walks round random boxes by square edges, one line each"]
 fn sweep() {
     let scenes = std::env::var("SWEEP").map_or(500, |n| n.parse().expect("SWEEP"));
-    let (mut walks, mut reached) = (0, 0);
+    let (mut walks, mut reached, mut lines_through) = (0, 0, 0);
     for n in 0..scenes {
         let (things, pairs) = scene(n);
         let mut t = world(&things);
@@ -544,14 +556,24 @@ fn sweep() {
             walks += 1;
             let ok = w.arrived.is_some() && dist(w.end(), to) <= AT_GOAL;
             reached += usize::from(ok);
+            let through = |at: &Vec3| {
+                let (points, _) = line(&mut t, *at, to).expect("a line");
+                !points.windows(2).all(|s| clear(&t, s[0], s[1]))
+            };
+            let bad = w.searched.iter().map(through).filter(|b| *b).count();
+            lines_through += bad;
             println!(
-                "WALK {n}.{k}: {} {}",
+                "WALK {n}.{k}: {} THROUGH {bad} of {} {}",
                 if ok { "reached" } else { "NOT REACHED" },
+                w.searched.len(),
                 w.text()
             );
         }
     }
-    println!("SWEEP {scenes} scenes: {walks} walks with a plan, {reached} reached their goals");
+    println!(
+        "SWEEP {scenes} scenes: {walks} walks with a plan, {reached} reached their goals, {lines_through} lines \
+         through a thing"
+    );
 }
 
 fn ns() -> u64 {
