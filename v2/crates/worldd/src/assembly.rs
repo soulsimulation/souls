@@ -527,6 +527,46 @@ fn step_in(c: &Carrier, node: (Vec3, Quat)) -> Option<Vec3> {
         .then_some(p)
 }
 
+/// The farthest beyond its base point a carrier is stepped to be clear of the ground its crew's part will cut, µm
+/// (#5612): the world moves a body to a place its Soul did not name no farther than this.
+pub const STEP_OUT: i64 = 100_000;
+/// How far apart the points [`clear_out`] tries are, µm.
+const STEP_OUT_BY: i64 = 10_000;
+
+/// The first point clear of the ground a crew's part will cut for a carrier whose own places are inside it (#5612):
+/// for each of `bases` in order (its place in the crew, else where it would stand) that is itself `inside` the cut,
+/// every [`STEP_OUT_BY`] out from it along the plan's line from the crew's `middle` through it, at most [`STEP_OUT`]
+/// beyond it. A point is taken when it is not `inside`, the carrier `reaches` its hold from it (asked only when there
+/// is a hold to reach) and it may be `walked` to. The base itself is never taken: it is what the caller tried first. A
+/// base on the middle has no line out. None when there is no such point: nothing is moved here.
+pub fn clear_out(
+    middle: Vec3,
+    bases: &[Vec3],
+    inside: &dyn Fn(Vec3) -> R<bool>,
+    reaches: Option<&dyn Fn(Vec3) -> bool>,
+    walked: &dyn Fn(Vec3) -> R<bool>,
+) -> R<Option<Vec3>> {
+    for base in bases {
+        let (dx, dz) = (
+            i128::from(base.x) - i128::from(middle.x),
+            i128::from(base.z) - i128::from(middle.z),
+        );
+        let len = (dx * dx + dz * dz).isqrt();
+        if len == 0 || !inside(*base)? {
+            continue;
+        }
+        for k in 1..=STEP_OUT / STEP_OUT_BY {
+            // Rounded toward the base: never beyond the cap.
+            let out = |d: i128| (d * i128::from(k * STEP_OUT_BY) / len) as i64;
+            let p = Vec3::new(base.x + out(dx), base.y, base.z + out(dz));
+            if !inside(p)? && reaches.is_none_or(|r| r(p)) && walked(p)? {
+                return Ok(Some(p));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// The parts a part put into assembly `th`'s place `k` joins by default, a Soul's `part:put` and a creator's place
 /// alike (E209): every part filling a place its plan lists a join with `k`, whichever of the two lists it
 /// ([`Structure::plan_joins`]), that `seated` keeps. So the finished assembly is joined the same whatever order it is
@@ -3759,6 +3799,62 @@ mod tests {
                     .map_or(feet[k], |w| (w.to.x - 5_000_000).abs())
             })
         }
+    }
+
+    /// #5612: the search alone: the first clear point out from the first base in the cut, 10 mm at a time, at most
+    /// [`STEP_OUT`] beyond it; a base clear of the cut, or on the middle, is passed over; each check refuses a point,
+    /// never the search; none beyond the cap. No hold to reach, no reach asked.
+    #[test]
+    fn clear_out_takes_the_first_point_that_passes_every_check_within_its_cap() {
+        let middle = Vec3::new(1_000_000, 0, 2_000_000);
+        let at = |d: i64| Vec3::new(middle.x + d, 0, middle.z);
+        let from = |p: Vec3| dist(Vec3::new(p.x, 0, p.z), middle);
+        let yes = |_: Vec3| Ok(true);
+        let cut = |edge: i64| move |p: Vec3| Ok(from(p) < edge);
+        let go = |bases: &[Vec3], edge: i64| {
+            clear_out(middle, bases, &cut(edge), Some(&|_| true), &yes).expect("read")
+        };
+        assert_eq!(go(&[at(935_000)], 952_001), Some(at(955_000)));
+        assert_eq!(go(&[at(-935_000)], 952_001), Some(at(-955_000)));
+        // Exactly the cap, and a micrometre past it.
+        assert_eq!(go(&[at(852_001)], 952_001), Some(at(952_001)));
+        assert_eq!(go(&[at(852_000)], 952_001), None);
+        // A base that is clear, or on the middle, gives no step: the next one does.
+        assert_eq!(go(&[at(960_000)], 952_001), None);
+        assert_eq!(
+            go(&[at(960_000), middle, at(940_000)], 952_001),
+            Some(at(960_000))
+        );
+        // Any line out, never farther beyond its base than the cap.
+        let base = Vec3::new(middle.x - 560_001, 0, middle.z + 730_003);
+        let p = go(&[base], 990_000).expect("a point");
+        assert!((990_000..=1_020_100).contains(&from(p)), "{p:?}");
+        assert!(dist(base, p) <= STEP_OUT, "{p:?}");
+        // Out of reach, or not to be walked to: the next point out is tried, and no check is asked of a base.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let walked = |p: Vec3| {
+            asked.borrow_mut().push(from(p));
+            Ok(from(p) >= 975_000)
+        };
+        let reaches = |p: Vec3| from(p) <= 980_000;
+        let p = clear_out(
+            middle,
+            &[at(935_000)],
+            &cut(952_001),
+            Some(&reaches),
+            &walked,
+        );
+        assert_eq!(p, Ok(Some(at(975_000))));
+        assert_eq!(*asked.borrow(), [955_000, 965_000, 975_000]);
+        let near = |p: Vec3| from(p) <= 950_000;
+        let none = clear_out(middle, &[at(935_000)], &cut(952_001), Some(&near), &yes);
+        assert_eq!(none, Ok(None), "out of reach before it is clear");
+        let free = clear_out(middle, &[at(935_000)], &cut(952_001), None, &yes);
+        assert_eq!(free, Ok(Some(at(955_000))), "no hold to reach");
+        // What cannot be read is refused, never taken as clear.
+        let unread = |_: Vec3| Err(refusal("seating.unread", "no such ground"));
+        let r = clear_out(middle, &[at(935_000)], &unread, None, &yes);
+        assert_eq!(r.expect_err("unread").name, "seating.unread");
     }
 
     /// #5612: a crew whose places are both inside the ground its frame is cut round, at the engine's own readings of
