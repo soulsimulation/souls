@@ -1391,7 +1391,13 @@ fn over(w: &Seeded, hands: &mut [Hand], crew: Id, shadow: &mut Shadow, from: Vec
 /// ended. Its approach, every row more than 0.7 m short of the goal (before any cut round the goal could turn it), must
 /// be within 50 mm of the straight line, or going round something makes this walk unlike the others it is compared
 /// with. A walk refused before it moved has no route, so it is told apart from one that moved.
-fn approach(name: &str, side: &str, (start, goal): (Vec3, Vec3), route: &[Vec3], ends: Vec3) {
+fn approach(
+    name: &str,
+    side: &str,
+    (start, goal): (Vec3, Vec3),
+    route: &[Vec3],
+    ends: Vec3,
+) -> bool {
     let before: Vec<&Vec3> = (route.iter())
         .filter(|p| (p.z - goal.z).abs() > 700_000)
         .collect();
@@ -1413,12 +1419,15 @@ fn approach(name: &str, side: &str, (start, goal): (Vec3, Vec3), route: &[Vec3],
         println!(
             "    ROUTE to {name} from the {side}: it didn't move: refused before it set off, so it has no route to compare"
         );
-        return;
+        return true;
     }
-    assert!(
-        !before.is_empty() && off.is_some_and(|mm| mm <= 50),
-        "NO RESULT: Soul 3's approach to {name} from the {side} isn't a straight one like the others': {off:?} mm off"
-    );
+    let fair = !before.is_empty() && off.is_some_and(|mm| mm <= 50);
+    if !fair {
+        println!(
+            "    ROUTE: NO RESULT for this walk: Soul 3's approach to {name} from the {side} isn't a straight one like the others': {off:?} mm off"
+        );
+    }
+    fair
 }
 
 /// Soul 3's walk to each old post from both sides, and between them to a control beside them on the same line, the same
@@ -1454,14 +1463,21 @@ fn old_posts(
             let body = body_of(w, w.souls[2]);
             let route = way(w, body, mark);
             let ends_at = at_rest(w, socket, &[body])[0];
-            approach(name, side, (start, p), &route, ends_at);
+            // A walk whose approach isn't straight never counts. At a post the test goes on without it; at the control
+            // there is nothing left to compare with.
+            let fair = approach(name, side, (start, p), &route, ends_at);
+            assert!(
+                fair || name != beside.0,
+                "NO RESULT: {what}: the approach to the control from the {side} isn't a straight one"
+            );
+            let counted = if fair { walked } else { None };
             let (copy, rules) = served_copy(w);
             let built = holds(&mut committed_town(&copy, rules, w.ground), w.ground, p);
             let copied = shadow
                 .as_deref_mut()
                 .map(|s| holds(&mut s.town, w.ground, p));
             println!(
-                "  ENGINE, {what}, by Soul 3's walk from the {side}: {name} ({}, {}) mm holds a body: {walked:?} | copy (not the engine): {copied:?} | built whole: {built}",
+                "  ENGINE, {what}, by Soul 3's walk from the {side}: {name} ({}, {}) mm holds a body: {walked:?}, which counts as {counted:?} | copy (not the engine): {copied:?} | built whole: {built}",
                 p.x / 1000,
                 p.z / 1000
             );
@@ -1469,11 +1485,11 @@ fn old_posts(
                 name != beside.0 || (walked == Some(true) && copied != Some(false) && built),
                 "NO RESULT: {what}: the control beside them: {walked:?}, copy {copied:?}, built whole {built}"
             );
-            if copied.is_some() && walked != copied {
+            if fair && copied.is_some() && walked != copied {
                 differs.push(format!("{what}, {name} from the {side}: the copy {copied:?}, the running world {walked:?}"));
             }
             if name != beside.0 {
-                out.push((format!("{name} from the {side}"), walked));
+                out.push((format!("{name} from the {side}"), counted));
             }
         }
     }
