@@ -1555,3 +1555,912 @@ fn loop_1_cases() {
     }
     say!("ALL: {results:?}");
 }
+
+// The kept logs at one tick: nodes, links, grips and orders followed through a log's own records. No world is started,
+// and for the one-bay run no file but each seed's log is opened.
+
+/// A crew, where its node is, its state (2 is started) and how many holders that left it are still counted (`F_KEPT`),
+/// how many `souls:member` links are at its node, and its grips ([`Hold`]), if its node says any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CrewAt {
+    crew: Id,
+    parent: Option<Id>,
+    state: Option<u64>,
+    kept: u64,
+    links: usize,
+    hold: Option<Hold>,
+}
+
+impl CrewAt {
+    /// How many holders the structure rule (`Assembly::holders`, sim's structure) counts for the part this crew's node
+    /// is under: its member links and its kept holders, when it's started. Worked out here, not the engine's reading.
+    fn counts(&self) -> u64 {
+        match self.state {
+            Some(2) => self.links as u64 + self.kept,
+            _ => 0,
+        }
+    }
+}
+
+const CREW_KIND: &str = "mars:carry_activity@";
+const FIELDS: [u64; 3] = [
+    replica::activity::F_STATE,
+    sim::structure::F_KEPT,
+    sim::activity::carry::grips::F_GRIPS,
+];
+
+fn number(v: Option<&Value>) -> Option<u64> {
+    match v {
+        Some(Value::Uint(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+/// What a log's records say so far of each node (kind, parent and slot), the fields a crew is read by, and each link.
+#[derive(Default)]
+struct Track {
+    nodes: BTreeMap<Id, (String, Id, Option<u64>)>,
+    fields: BTreeMap<(Id, u64), Value>,
+    links: BTreeMap<Id, (String, [Id; 2])>,
+    /// A move to another parent that has left and not arrived: its node, and the frame it goes to.
+    flights: BTreeMap<Id, (Id, replica::pose::Frame)>,
+}
+
+impl Track {
+    fn remove(&mut self, node: Id) {
+        let mut gone = vec![node];
+        let mut k = 0;
+        while k < gone.len() {
+            let of = gone[k];
+            gone.extend((self.nodes.iter()).filter(|(_, n)| n.1 == of).map(|n| *n.0));
+            k += 1;
+        }
+        for id in &gone {
+            self.nodes.remove(id);
+        }
+        self.fields.retain(|(id, _), _| !gone.contains(id));
+        self.links
+            .retain(|_, l| !l.1.iter().any(|end| gone.contains(end)));
+    }
+
+    fn put(&mut self, node: Id, frame: replica::pose::Frame) {
+        if let Some(n) = self.nodes.get_mut(&node) {
+            (n.1, n.2) = (frame.node, frame.slot);
+        }
+    }
+
+    fn change(&mut self, change: &replica::effects::Change) {
+        use replica::effects::Change;
+        match change {
+            Change::Create {
+                node,
+                kind,
+                pose,
+                fields,
+                ..
+            } => {
+                let at = pose.frame;
+                self.nodes
+                    .insert(*node, (kind.as_str().to_owned(), at.node, at.slot));
+                for f in FIELDS {
+                    if let Some(v) = fields.get(&f) {
+                        self.fields.insert((*node, f), v.clone());
+                    }
+                }
+            }
+            Change::Remove { node } => self.remove(*node),
+            Change::Reparent { node, pose, .. } => self.put(*node, pose.frame),
+            Change::Set {
+                node, field, to, ..
+            } => {
+                if FIELDS.contains(field) {
+                    self.fields.insert((*node, *field), to.clone());
+                }
+            }
+            Change::Link { link, ty, ends, .. } => {
+                self.links.insert(*link, (ty.as_str().to_owned(), *ends));
+            }
+            Change::Unlink { link } => {
+                self.links.remove(link);
+            }
+            Change::Motion(_) => {}
+        }
+    }
+
+    fn apply(&mut self, e: &replica::effects::Effect) {
+        use replica::effects::{Body, TransferRec};
+        match &e.body {
+            Body::Changes(cs) => cs.iter().for_each(|c| self.change(&c.change)),
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node,
+                pose,
+                ..
+            }) => {
+                self.flights.insert(*transfer, (*node, pose.frame));
+            }
+            Body::Transfer(TransferRec::Arrive { transfer, carried }) => {
+                carried.iter().for_each(|c| self.change(&c.change));
+                if let Some((node, frame)) = self.flights.remove(transfer) {
+                    self.put(node, frame);
+                }
+            }
+            Body::Transfer(TransferRec::Settle { transfer }) => {
+                if let Some((node, _)) = self.flights.remove(transfer) {
+                    self.remove(node);
+                }
+            }
+            Body::Transfer(TransferRec::Return { transfer, .. }) => {
+                self.flights.remove(transfer);
+            }
+            Body::Time(_) | Body::Timers(_) => {}
+        }
+    }
+
+    /// Each Soul's body, by its `souls:body-of` link: (body, Soul).
+    fn bodies(&self) -> Vec<(Id, Id)> {
+        (self.links.values())
+            .filter(|l| l.0 == "souls:body-of")
+            .map(|l| (l.1[0], l.1[1]))
+            .collect()
+    }
+
+    /// Each link of type `ty` at `node`: its other end.
+    fn at(&self, node: Id, ty: &str) -> Vec<Id> {
+        (self.links.values())
+            .filter(|l| l.0 == ty && l.1.contains(&node))
+            .map(|l| if l.1[0] == node { l.1[1] } else { l.1[0] })
+            .collect()
+    }
+
+    fn crews(&self) -> Vec<CrewAt> {
+        let bodies = self.bodies();
+        (self.nodes.iter())
+            .filter(|(_, n)| n.0.starts_with(CREW_KIND))
+            .map(|(crew, n)| {
+                let field = |f| self.fields.get(&(*crew, f));
+                let members = self.at(*crew, "souls:member");
+                let hold = field(FIELDS[2]).and_then(Holds::read).map(|h| Hold {
+                    crew: *crew,
+                    load: h.load,
+                    at: (self.nodes.get(&h.load)).map_or((None, None), |l| (Some(l.1), l.2)),
+                    phase: h.phase,
+                    grips: h.holds.iter().map(|x| x.body).collect(),
+                    members: (bodies.iter().map(|b| b.0))
+                        .filter(|b| members.contains(b))
+                        .collect(),
+                });
+                CrewAt {
+                    crew: *crew,
+                    parent: Some(n.1),
+                    state: number(field(FIELDS[0])),
+                    kept: number(field(FIELDS[1])).unwrap_or(0),
+                    links: members.len(),
+                    hold,
+                }
+            })
+            .collect()
+    }
+}
+
+/// [`Track::crews`] as the engine's own replica has them in its tree, each crew's body members in `bodies`' order.
+fn crews_in(t: &replica::tree::Tree, bodies: &[Id]) -> Vec<CrewAt> {
+    let mut out = Vec::new();
+    let mut stack = vec![t.root()];
+    while let Some(h) = stack.pop() {
+        stack.extend_from_slice(t.children(h).expect("its children"));
+        let n = t.node(h).expect("a node");
+        if !n.kind().as_str().starts_with(CREW_KIND) {
+            continue;
+        }
+        let crew = n.id();
+        let joined = |b: Id| {
+            (t.links_at(crew).iter()).any(|e| {
+                t.ty(e).as_str() == "souls:member"
+                    && t.link(e.link).is_some_and(|l| l.1.contains(&b))
+            })
+        };
+        let hold = worldd::engine::holds_on(t, crew).map(|said| {
+            let load = t.handle(said.load).and_then(|h| t.node(h));
+            Hold {
+                crew,
+                load: said.load,
+                at: load.map_or((None, None), |n| (n.parent(), n.slot())),
+                phase: said.phase,
+                grips: said.holds.iter().map(|x| x.body).collect(),
+                members: bodies.iter().copied().filter(|b| joined(*b)).collect(),
+            }
+        });
+        out.push(CrewAt {
+            crew,
+            parent: n.parent(),
+            state: number(n.fields().get(&FIELDS[0])),
+            kept: number(n.fields().get(&FIELDS[1])).unwrap_or(0),
+            links: (t.links_at(crew).iter())
+                .filter(|e| t.ty(e).as_str() == "souls:member")
+                .count(),
+            hold,
+        });
+    }
+    out.sort_by_key(|c| c.crew);
+    out
+}
+
+/// What differs between `track` and the engine's own replica of the same records, and how many nodes they have: each
+/// node's kind, parent and slot, the links at it, and every crew.
+fn differs(track: &Track, t: &replica::tree::Tree) -> (Vec<String>, usize) {
+    let mut out = Vec::new();
+    let (mut nodes, mut stack) = (0, vec![t.root()]);
+    let mut at: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    for (link, l) in &track.links {
+        for end in l.1 {
+            at.entry(end).or_default().push(*link);
+        }
+    }
+    while let Some(h) = stack.pop() {
+        stack.extend_from_slice(t.children(h).expect("its children"));
+        let n = t.node(h).expect("a node");
+        let id = n.id();
+        nodes += 1;
+        let mine = track.nodes.get(&id);
+        let same = mine.is_some_and(|m| {
+            m.0 == n.kind().as_str() && m.2 == n.slot() && n.parent().is_none_or(|p| p == m.1)
+        });
+        if !same {
+            out.push(format!(
+                "{}: {mine:?}, not {:?} in {:?}, slot {:?}",
+                show(id),
+                n.kind().as_str(),
+                n.parent().map(show),
+                n.slot()
+            ));
+        }
+        let mut theirs: Vec<Id> = t.links_at(id).iter().map(|e| e.link).collect();
+        theirs.sort();
+        theirs.dedup();
+        let mut mine = at.get(&id).cloned().unwrap_or_default();
+        mine.sort();
+        mine.dedup();
+        if mine != theirs {
+            out.push(format!("{}: links {mine:?}, not {theirs:?}", show(id)));
+        }
+    }
+    if nodes != track.nodes.len() {
+        out.push(format!("{} nodes, not {nodes}", track.nodes.len()));
+    }
+    let bodies: Vec<Id> = track.bodies().iter().map(|b| b.0).collect();
+    let (mine, theirs) = (track.crews(), crews_in(t, &bodies));
+    if mine != theirs {
+        out.push(format!("crews {mine:?}, not {theirs:?}"));
+    }
+    (out, nodes)
+}
+
+/// Since which tick each body has held a load with a crew without a break: (crew, load, body).
+#[derive(Default)]
+struct Since(BTreeMap<(Id, Id, Id), u64>);
+
+impl Since {
+    fn see(&mut self, tick: u64, now: &[(Id, Id, Id)]) {
+        self.0.retain(|k, _| now.contains(k));
+        for k in now {
+            self.0.entry(*k).or_insert(tick);
+        }
+    }
+}
+
+/// Who holds what now: each (crew, load, body) by [`Hold::by`].
+fn held_by(crews: &[CrewAt]) -> Vec<(Id, Id, Id)> {
+    (crews.iter().filter_map(|c| c.hold.as_ref()))
+        .flat_map(|h| h.by().into_iter().map(move |b| (h.crew, h.load, b)))
+        .collect()
+}
+
+/// The rule that wrote a `souls:step-aside`, by its fields: the never-stuck ladder names the walker's order in field 2,
+/// and a form's stalled walk names the walker itself (`worldd::unstick::stepped_aside`).
+fn rule_of(fields: &BTreeMap<u64, Value>) -> &'static str {
+    match (fields.get(&1), fields.get(&2)) {
+        (Some(a), Some(b)) if a == b => "a form's stalled walk",
+        (Some(_), Some(_)) => "the never-stuck ladder",
+        _ => "not known",
+    }
+}
+
+/// One record of a log, in order: a tick's inputs, or a part.
+enum Read {
+    Inputs(u64, Vec<sim::recorder::Input>),
+    Part(usize, replica::effects::Part),
+}
+
+fn read_log(dir: &Path) -> Vec<Read> {
+    let mut parts = 0;
+    (sim::log::recover(&std::fs::read(dir.join("log")).expect("NO RESULT: the log")))
+        .expect("NO RESULT: the log")
+        .records
+        .iter()
+        .map(|r| {
+            if sim::recorder::is_input(r) {
+                let (tick, inputs) = sim::recorder::read(r).expect("NO RESULT: an input record");
+                return Read::Inputs(tick, inputs);
+            }
+            parts += 1;
+            Read::Part(
+                parts - 1,
+                replica::effects::Part::read(r).expect("NO RESULT: a part"),
+            )
+        })
+        .collect()
+}
+
+/// A log followed record by record.
+#[derive(Default)]
+struct Follow {
+    track: Track,
+    since: Since,
+    tick: u64,
+    /// Each body's last row: the tick, and where.
+    rows: BTreeMap<Id, (u64, Vec3)>,
+    /// Each Soul's last order in the log's inputs: the tick it was taken at, and its verb.
+    orders: BTreeMap<Id, (u64, String)>,
+    /// When each Soul's client was last said to come or go: the tick, and whether it's here.
+    here: BTreeMap<Id, (u64, bool)>,
+}
+
+impl Follow {
+    fn take(&mut self, r: &Read) {
+        use sim::recorder::Input;
+        match r {
+            Read::Inputs(tick, inputs) => {
+                for i in inputs {
+                    match i {
+                        Input::Intent { soul, verb, .. } => {
+                            self.orders.insert(*soul, (*tick, verb.as_str().to_owned()));
+                        }
+                        Input::Presence { here, away, whole } => {
+                            if *whole {
+                                let mut gone: Vec<Id> = self.here.keys().copied().collect();
+                                gone.retain(|s| !here.contains(s) && self.here[s].1);
+                                for s in gone {
+                                    self.here.insert(s, (*tick, false));
+                                }
+                            }
+                            for (souls, is) in [(here, true), (away, false)] {
+                                for s in souls {
+                                    if self.here.get(s).is_none_or(|h| h.1 != is) {
+                                        self.here.insert(*s, (*tick, is));
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Read::Part(_, p) => {
+                if let Some(Value::Uint(n)) = p.rest.get(&answers::TICK) {
+                    self.tick = *n;
+                }
+                for (b, at) in rows_of(p) {
+                    self.rows.insert(b, (self.tick, at));
+                }
+                if !p.effects.is_empty() {
+                    p.effects.iter().for_each(|e| self.track.apply(e));
+                    self.since.see(self.tick, &held_by(&self.track.crews()));
+                }
+            }
+        }
+    }
+
+    fn ago(&self, tick: u64) -> String {
+        match self.tick.checked_sub(tick) {
+            Some(n) => format!("{}.{:02} s before", n / 20, n % 20 * 5),
+            None => format!("at tick {tick}, after this tick"),
+        }
+    }
+
+    fn kind(&self, id: Id) -> String {
+        (self.track.nodes.get(&id)).map_or("not there".to_owned(), |n| plain(&n.0).to_owned())
+    }
+
+    /// Each rack frame in the bay or held by a crew, and each crew: what the tree's links, grips and counts say.
+    fn structure(&self) -> Vec<String> {
+        let crews = self.track.crews();
+        let mut out = Vec::new();
+        for (id, n) in &self.track.nodes {
+            if !["mars:rack_upright", "mars:rack_beam"].contains(&plain(&n.0)) {
+                continue;
+            }
+            let on: Vec<&CrewAt> = crews.iter().filter(|c| c.parent == Some(*id)).collect();
+            let named: Vec<&CrewAt> = (crews.iter())
+                .filter(|c| c.hold.as_ref().is_some_and(|h| h.load == *id))
+                .collect();
+            let in_bay = self.kind(n.1) == "mars:rack_bay";
+            if !in_bay && on.is_empty() && named.is_empty() {
+                continue;
+            }
+            let held: Vec<String> = (self.since.0.iter())
+                .filter(|(k, _)| k.1 == *id)
+                .map(|(k, t)| format!("{} with {} since tick {t}", show(k.2), show(k.0)))
+                .collect();
+            out.push(format!(
+                "PART {} ({}) in {} ({}), slot {:?}: held by its links and grips: {held:?}; holders counted by the crews whose node is under it: {} ({:?}); crews whose grips name it {:?}; joined to {:?}",
+                show(*id),
+                plain(&n.0),
+                show(n.1),
+                self.kind(n.1),
+                n.2,
+                on.iter().map(|c| c.counts()).sum::<u64>(),
+                on.iter()
+                    .map(|c| (show(c.crew), ("state", c.state), ("member links", c.links), ("kept", c.kept)))
+                    .collect::<Vec<_>>(),
+                named
+                    .iter()
+                    .map(|c| {
+                        let h = c.hold.as_ref().expect("its grips");
+                        (
+                            show(c.crew),
+                            h.phase.clone(),
+                            h.grips.iter().map(|b| show(*b)).collect::<Vec<_>>(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                (self.track.at(*id, "mars:joint").into_iter())
+                    .map(show)
+                    .collect::<Vec<_>>()
+            ));
+        }
+        out
+    }
+
+    /// Each Soul: its place, crews, what it holds, its last order and whether its client is there, and how far its body
+    /// is from `from`.
+    fn souls(&self, from: Vec3) -> Vec<String> {
+        let mut bodies = self.track.bodies();
+        bodies.sort();
+        (bodies.into_iter())
+            .map(|(b, soul)| {
+                let row = self.rows.get(&b);
+                let crews: Vec<String> = (self.track.at(b, "souls:member").into_iter())
+                    .map(show)
+                    .collect();
+                let holds: Vec<String> = (self.since.0.iter())
+                    .filter(|(k, _)| k.2 == b)
+                    .map(|(k, t)| {
+                        format!(
+                            "{} ({}) with {} since tick {t}",
+                            show(k.1),
+                            self.kind(k.1),
+                            show(k.0)
+                        )
+                    })
+                    .collect();
+                format!(
+                    "SOUL {}: at {:?} (row {}), {:?} µm away; crews {crews:?}; holds {holds:?}; last order {:?}; client {:?}",
+                    show(b),
+                    row.map(|r| r.1),
+                    row.map_or("none".to_owned(), |r| self.ago(r.0)),
+                    row.map(|r| plan(r.1, from)),
+                    (self.orders.get(&soul)).map(|o| format!("{} {}", o.1, self.ago(o.0))),
+                    (self.here.get(&soul)).map(|h| format!(
+                        "{} since {}",
+                        if h.1 { "here" } else { "away" },
+                        self.ago(h.0)
+                    ))
+                )
+            })
+            .collect()
+    }
+}
+
+/// KNOWN ANSWERS on made-up records, no world: [`Since`] starts again after a break and keeps its tick without one;
+/// [`rule_of`] tells both of the engine's own step asides apart; [`CrewAt::counts`] counts members and kept holders of a
+/// started crew only; and a [`Track`] follows a create, a move to another parent, a set, links, and a remove with
+/// what's under it. It passes only if every check here holds.
+#[test]
+fn loop_0_read_made_up() {
+    use replica::effects::{Body, Change, ChangeRec, TransferRec};
+    use sim::unstick::{Record, Rung};
+    let id = |n| Id::new(Scope([5; 16]), n).expect("an id");
+    let (a, b, c) = (
+        (id(1), id(2), id(3)),
+        (id(1), id(2), id(4)),
+        (id(5), id(2), id(3)),
+    );
+    let mut s = Since::default();
+    for (tick, now, want) in [
+        (10, vec![a, b], vec![(a, 10), (b, 10)]),
+        (11, vec![a], vec![(a, 10)]),
+        (12, vec![a, b], vec![(a, 10), (b, 12)]),
+        (13, vec![], vec![]),
+        (14, vec![c, a], vec![(a, 14), (c, 14)]),
+    ] {
+        s.see(tick, &now);
+        let is: Vec<_> = s.0.iter().map(|(k, t)| (*k, *t)).collect();
+        assert_eq!(is, want, "at tick {tick}");
+    }
+
+    let (ground, walker, body, order) = (id(10), id(11), id(12), id(13));
+    let (from, to) = (v3(M, 0, M), v3(2 * M, 0, M));
+    let ladder = worldd::unstick::entry(&Record {
+        at: 1,
+        who: walker,
+        order,
+        rung: Rung::StepAside {
+            body,
+            node: ground,
+            from,
+            to,
+        },
+    });
+    let form = worldd::unstick::stepped_aside(1, walker, body, ground, from, to);
+    let rule =
+        |e: &replica::effects::Effect| rule_of(&e.events.as_ref().expect("an event")[0].fields);
+    assert_eq!(rule(&ladder), "the never-stuck ladder");
+    assert_eq!(rule(&form), "a form's stalled walk");
+
+    let crew = |state, links, kept| CrewAt {
+        crew: id(1),
+        parent: None,
+        state,
+        kept,
+        links,
+        hold: None,
+    };
+    assert_eq!(crew(Some(2), 1, 1).counts(), 2);
+    assert_eq!(crew(Some(2), 2, 0).counts(), 2);
+    assert_eq!(crew(Some(1), 2, 1).counts(), 0);
+    assert_eq!(crew(None, 2, 0).counts(), 0);
+
+    let pose = |node: Id, slot: Option<u64>| replica::pose::Pose {
+        frame: replica::pose::Frame { node, slot },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: match slot {
+            Some(_) => Support::Slot,
+            None => Support::Surface {
+                surface: node,
+                height: 0,
+            },
+        },
+    };
+    let mut t = Track::default();
+    let create = |node: Id, kind: &str, at: replica::pose::Pose| Change::Create {
+        node,
+        kind: Name::new(kind).unwrap(),
+        pose: at,
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let link = |link: Id, ty: &str, ends: [Id; 2]| Change::Link {
+        link,
+        ty: Name::new(ty).unwrap(),
+        ends,
+        owner: replica::world_model::End::First,
+        audience: Audience::Everyone,
+    };
+    let effect = |body: Body| replica::effects::Effect {
+        body,
+        ..form.clone()
+    };
+    let changes = |cs: Vec<Change>| {
+        effect(Body::Changes(
+            cs.into_iter()
+                .map(|change| ChangeRec {
+                    change,
+                    rest: BTreeMap::new(),
+                })
+                .collect(),
+        ))
+    };
+    let (part, crew, soul, over) = (id(20), id(21), id(22), id(23));
+    t.apply(&changes(vec![
+        create(part, "mars:rack_upright@x", pose(ground, None)),
+        create(crew, "mars:carry_activity@x", pose(ground, None)),
+        create(over, "a:thing@x", pose(crew, Some(1))),
+        link(id(30), "souls:member", [crew, body]),
+        link(id(31), "souls:body-of", [body, soul]),
+        Change::Set {
+            node: crew,
+            field: FIELDS[0],
+            to: Value::Uint(2),
+            by: None,
+        },
+    ]));
+    let one = t.crews();
+    assert_eq!((one.len(), one[0].links, one[0].counts()), (1, 1, 1));
+    assert_eq!(
+        (one[0].parent, t.bodies()),
+        (Some(ground), vec![(body, soul)])
+    );
+    let leave = TransferRec::Leave {
+        transfer: id(40),
+        node: crew,
+        lineage: Scope([5; 16]),
+        zone: ground,
+        pose: pose(part, Some(3)),
+    };
+    t.apply(&effect(Body::Transfer(leave)));
+    assert_eq!(t.crews()[0].parent, Some(ground), "not until it arrives");
+    t.apply(&effect(Body::Transfer(TransferRec::Arrive {
+        transfer: id(40),
+        carried: Vec::new(),
+    })));
+    assert_eq!(t.crews()[0].parent, Some(part));
+    assert_eq!(t.nodes[&crew].2, Some(3));
+    t.apply(&changes(vec![Change::Unlink { link: id(30) }]));
+    assert_eq!(t.crews()[0].counts(), 0, "no member, none kept");
+    t.apply(&changes(vec![Change::Remove { node: part }]));
+    assert!(t.crews().is_empty() && !t.nodes.contains_key(&over));
+    assert_eq!(t.bodies(), vec![(body, soul)], "its Soul is not under it");
+}
+
+/// KNOWN ANSWERS on six logs that this issue's own tests kept (job 5): nothing is served, and nothing is written. It
+/// passes only if all of this holds:
+/// - After every part of every log, [`Track`] and the engine's own replica have the same nodes (kind, parent, slot),
+///   links and crews (parent, state, kept, member links, grips), by [`differs`].
+/// - **Who holds a frame at a given tick:** in `loop_0_holds`'s first world, the bodies that hold the frame go, in
+///   order, nobody, both, nobody, both, nobody: that test took it, set it down, took it again and set it down. In its
+///   second, they go nobody, then both, who still hold it at the end, with `upright_a`'s frame counting 2 holders, as
+///   the refused leave said. Each time the first of them began to hold it is the tick of the part that changed it.
+/// - In its second world, its Souls' last orders are `activity:leave` and `activity:accept`, as that test sent them.
+/// - In each of the four start worlds, both frames end with 2 counted holders, as Soul 2's refused leave said of its own.
+#[test]
+#[ignore = "reads logs that job 5 kept: LOOP_OWN names its folder"]
+fn loop_0_read_worlds() {
+    let own = std::env::var("LOOP_OWN").expect("NO RESULT: LOOP_OWN");
+    let own = Path::new(&own);
+    let mut worlds: Vec<PathBuf> = Vec::new();
+    for under in ["loop_0_holds", "t"] {
+        for d in std::fs::read_dir(own.join(under)).expect("NO RESULT: a folder of job 5's") {
+            let w = d.expect("an entry").path().join("w");
+            if w.join("log").is_file() {
+                worlds.push(w);
+            }
+        }
+    }
+    worlds.sort();
+    assert_eq!(worlds.len(), 6, "NO RESULT: the worlds found: {worlds:?}");
+    let mut seen = Vec::new();
+    for dir in &worlds {
+        let home = dir.parent().and_then(Path::file_name).expect("a name");
+        let name = home.to_string_lossy();
+        let name = name.split('-').next().expect("a tag").to_owned();
+        let w = kept_world(dir);
+        let (full, _) = served_copy(&w);
+        let mut copy = replica::apply::Replica::start(full.header().stored()).expect("a header");
+        let mut f = Follow::default();
+        let (mut parts, mut nodes) = (0, 0);
+        let mut holders: Vec<(u64, Vec<Id>)> = vec![(0, Vec::new())];
+        for r in read_log(dir) {
+            f.take(&r);
+            let Read::Part(n, p) = &r else { continue };
+            if p.effects.is_empty() {
+                continue;
+            }
+            copy.apply(p).expect("the log's own part applies");
+            let (wrong, all) = differs(&f.track, copy.tree());
+            assert!(wrong.is_empty(), "{name}: part {n}: {wrong:?}");
+            (parts, nodes) = (parts + 1, all);
+            let mut now: Vec<Id> = f.since.0.keys().map(|k| k.2).collect();
+            now.sort();
+            if holders.last().expect("one").1 != now {
+                assert!(
+                    f.since.0.is_empty() || f.since.0.values().any(|t| *t == f.tick),
+                    "{name}: part {n}: {:?} at tick {}",
+                    f.since.0,
+                    f.tick
+                );
+                holders.push((f.tick, now));
+            }
+        }
+        let counts: Vec<usize> = holders.iter().map(|h| h.1.len()).collect();
+        let last = |k: usize| f.orders.get(&w.souls[k]).map(|o| o.1.clone());
+        let frames: Vec<u64> = (f.track.nodes.iter())
+            .filter(|(_, n)| plain(&n.0) == "mars:rack_upright" && f.kind(n.1) == "mars:rack_bay")
+            .map(|(id, _)| {
+                (f.track.crews().iter())
+                    .filter(|c| c.parent == Some(*id))
+                    .map(CrewAt::counts)
+                    .sum()
+            })
+            .collect();
+        say!(
+            "OWN {name}: {parts} parts with entries agree with the replica, {nodes} nodes at the end; how many hold, in order {counts:?} {holders:?}; each bay frame's counted holders {frames:?}; the first two Souls' last orders {:?}, {:?}",
+            last(0),
+            last(1)
+        );
+        match name.as_str() {
+            "slkh" => assert_eq!(counts, [0, 2, 0, 2, 0], "{name}"),
+            "slky" => {
+                assert_eq!((counts, frames), (vec![0, 2], vec![2]), "{name}");
+                let want = ["activity:leave", "activity:accept"].map(|v| Some(v.to_owned()));
+                assert_eq!([last(0), last(1)], want, "{name}");
+            }
+            _ => assert_eq!(frames, [2, 2], "{name}"),
+        }
+        seen.push(name);
+    }
+    assert_eq!(
+        seen,
+        ["slkh", "slky", "sl0", "sl1", "sl2", "sl3"],
+        "each once"
+    );
+    say!("OWN: all six worlds' logs agree");
+}
+
+/// The state of both kept logs at every hold-up at the seated beam, at every named move by the world from 5 s before to
+/// 5 s after it, and what changed after the last hold-up. It opens each seed's world `log` and nothing else. Before it
+/// says anything, the same known answers as [`loop_0_kept`]'s must hold.
+#[test]
+#[ignore = "reads the one-bay run's kept logs: LOOP_KEPT names its folder"]
+fn loop_0_read_kept() {
+    let root = std::env::var("LOOP_KEPT").expect("NO RESULT: LOOP_KEPT");
+    let held_up = |w: &Word| w.name == answers::MOVE_ENDED && w.how() == answers::CREW_HELD_UP;
+    let mut runs = Vec::new();
+    for (seed, skip, ups) in [("s1", 1, 23), ("s2", 0, 2)] {
+        let dir = Path::new(&root).join(seed).join("world/world");
+        assert!(dir.join("log").is_file(), "NO RESULT: no log for {seed}");
+        let all = read_log(&dir);
+        let parts: Vec<replica::effects::Part> = (all.iter())
+            .filter_map(|r| match r {
+                Read::Part(_, p) => Some(p.clone()),
+                Read::Inputs(..) => None,
+            })
+            .collect();
+        let said = words(&parts);
+        let at: Vec<(usize, Id)> = (said.iter().filter(|w| held_up(w)))
+            .map(|w| (w.part, w.body().expect("NO RESULT: an end with no body")))
+            .collect();
+        assert_eq!(at.len(), ups, "NO RESULT: {seed}: the hold-ups");
+        if seed == "s1" {
+            let first = said.iter().find(|w| held_up(w)).expect("one");
+            let near = (first.rows.keys())
+                .filter(|b| {
+                    (first.place(**b))
+                        .is_some_and(|p| plan(p, v3(-6_951_000, 0, 19_858_000)) <= 2_000)
+                })
+                .count();
+            assert_eq!(near, 1, "NO RESULT: {seed}: the first one's carrier");
+        }
+        let moves = moves_in(effects_of(&parts, 0)).unwrap_or_else(|e| panic!("NO RESULT: {e}"));
+        say!(
+            "{seed}: KNOWN ANSWERS hold ({ups} held-up ends); {} parts; NAMED MOVES BY THE WORLD, all checked below: {}",
+            parts.len(),
+            moves.len()
+        );
+        runs.push((seed, all, parts, at[skip..].to_vec(), moves));
+    }
+    for (seed, all, parts, ups, moves) in &runs {
+        let mut f = Follow::default();
+        // Each part's tick, as far as the log says.
+        let mut tick = 0;
+        let ticks: Vec<u64> = (parts.iter())
+            .map(|p| {
+                if let Some(Value::Uint(n)) = p.rest.get(&answers::TICK) {
+                    tick = *n;
+                }
+                tick
+            })
+            .collect();
+        let last_up = ups.last().expect("one").0;
+        let mut before = Vec::new();
+        for r in all {
+            if let Read::Part(n, _) = r
+                && let Some((_, body, full)) = moves.iter().find(|m| m.0 == *n)
+            {
+                say!(
+                    "{seed}: WORLD MOVE in part {n}, tick {}, of {}: {full}",
+                    ticks[*n],
+                    show(*body)
+                );
+                for l in f.structure().iter().chain(&f.souls(f.rows[body].1)) {
+                    say!("{seed}: WORLD MOVE, JUST BEFORE part {n}: {l}");
+                }
+            }
+            f.take(r);
+            let Read::Part(n, p) = r else { continue };
+            let now = f.structure();
+            // Within 5 s (100 ticks) of a move: every change, every row of the moved body, and what names it.
+            for (m, body, _) in moves {
+                if ticks[*n].abs_diff(ticks[*m]) > 100 {
+                    continue;
+                }
+                let off = (ticks[*n] as i64 - ticks[*m] as i64) * 50;
+                for (b, at) in rows_of(p).iter().filter(|r| r.0 == *body) {
+                    say!(
+                        "{seed}: NEAR MOVE {m}: {off} ms: a row of {}: {at:?}",
+                        show(*b)
+                    );
+                }
+                for l in now.iter().filter(|l| !before.contains(*l)) {
+                    say!("{seed}: NEAR MOVE {m}: {off} ms: CHANGED TO {l}");
+                }
+                for e in &p.effects {
+                    for ev in e.events.iter().flatten() {
+                        let v = body.to_value();
+                        let named =
+                            e.envelope.node == *body || ev.fields.values().any(|x| holds_id(x, &v));
+                        if named {
+                            let rule = match ev.name.as_str() {
+                                "souls:step-aside" => {
+                                    format!(", written by {}", rule_of(&ev.fields))
+                                }
+                                _ => String::new(),
+                            };
+                            say!(
+                                "{seed}: NEAR MOVE {m}: {off} ms: {} {} on {}{rule}",
+                                ev.name.as_str(),
+                                said(&ev.fields),
+                                show(e.envelope.node)
+                            );
+                        }
+                    }
+                }
+                if n == m
+                    || (*n == 0 || ticks[*n - 1].abs_diff(ticks[*m]) > 100)
+                    || ticks
+                        .get(*n + 1)
+                        .is_none_or(|t| t.abs_diff(ticks[*m]) > 100)
+                {
+                    for l in now.iter().chain(&f.souls(f.rows[body].1)) {
+                        say!("{seed}: NEAR MOVE {m}: {off} ms: STATE: {l}");
+                    }
+                }
+            }
+            for (k, (_, leader)) in ups.iter().enumerate().filter(|u| u.1.0 == *n) {
+                let crews: Vec<CrewAt> = (f.track.crews().into_iter())
+                    .filter(|c| f.track.at(*leader, "souls:member").contains(&c.crew))
+                    .collect();
+                let follower = (crews.iter().filter_map(|c| c.hold.as_ref()))
+                    .filter(|h| h.phase == "souls:carry")
+                    .flat_map(|h| h.by())
+                    .find(|b| b != leader);
+                let from = follower
+                    .and_then(|b| f.rows.get(&b))
+                    .map_or(Vec3::ZERO, |r| r.1);
+                say!(
+                    "{seed}: UP {k}: part {n}, tick {}; leader {}, follower {:?}; the leader's crews {crews:?}",
+                    f.tick,
+                    show(*leader),
+                    follower.map(show)
+                );
+                for l in now.iter().chain(&f.souls(from)) {
+                    say!("{seed}: UP {k}: {l}");
+                }
+            }
+            if *n > last_up {
+                for l in now.iter().filter(|l| !before.contains(*l)) {
+                    say!(
+                        "{seed}: AFTER THE LAST HOLD-UP: part {n}, tick {}: CHANGED TO {l}",
+                        f.tick
+                    );
+                }
+                for ev in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                    if [
+                        "souls:member-gone",
+                        "souls:hold-kept",
+                        "souls:carry-set-down",
+                    ]
+                    .contains(&ev.name.as_str())
+                    {
+                        say!(
+                            "{seed}: AFTER THE LAST HOLD-UP: part {n}, tick {}: {} {}",
+                            f.tick,
+                            ev.name.as_str(),
+                            said(&ev.fields)
+                        );
+                    }
+                }
+            }
+            before = now;
+        }
+        say!(
+            "{seed}: THE LOG'S END: tick {}, {} parts",
+            f.tick,
+            parts.len()
+        );
+        for l in f.structure().iter().chain(&f.souls(Vec3::ZERO)) {
+            say!("{seed}: AT THE END: {l}");
+        }
+    }
+}
