@@ -7,7 +7,7 @@ use replica::pose::Frame;
 use replica::world_model::show;
 use sim::ground::HUMAN_RADIUS;
 use sim::ground::scene::{Xz, cut_at, slot_points, stands_in_at, within, xform_to};
-use worldd::assembly::clear_out;
+use leave::clear_out;
 
 /// Where the frame is set down to be taken again, µm.
 const YARD: (i64, i64) = (52_000_000, -28_000_000);
@@ -44,6 +44,9 @@ macro_rules! say {
         println!("[{name}] {}", format!($($t)*));
     }};
 }
+
+#[path = "set_down_leave.rs"]
+mod leave;
 
 fn plan(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
