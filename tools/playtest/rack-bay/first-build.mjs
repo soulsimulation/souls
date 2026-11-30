@@ -332,10 +332,11 @@ async function main() {
       await sleep(8000);
       out.renderer = await views.wide.page.evaluate(() => { const g = window.__soulsEntity.renderer.getContext(); const d = g.getExtension('WEBGL_debug_renderer_info'); return d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : null; });
       log(`renderer: ${out.renderer}`);
-      const shoot = async (name) => { if (before) return; for (const [k, v] of Object.entries(views)) await v.page.screenshot({ path: join(dir, k, `${name}-${((Date.now() - out[`filmStart_${k}`]) / 1000).toFixed(1)}s.png`) }).catch(() => {}); };
+      const quiet = before || process.env.FILM_NO_STILLS === '1';
+      const shoot = async (name) => { if (quiet) return; for (const [k, v] of Object.entries(views)) await v.page.screenshot({ path: join(dir, k, `${name}-${((Date.now() - out[`filmStart_${k}`]) / 1000).toFixed(1)}s.png`) }).catch(() => {}); };
       mark = async (name) => { out.marks.push({ name, at: Date.now(), filmS: (Date.now() - out.filmStart_wide) / 1000 }); save(); await shoot(name); };
       // a still of the wide view every 5 s, for the judge to pick frames between the named moments
-      if (!before) stills = (async () => { let i = 0; while (!stop) { await views.wide.page.screenshot({ path: join(dir, 'wide', `t${String(i++).padStart(3, '0')}-${((Date.now() - out.filmStart_wide) / 1000).toFixed(1)}s.png`) }).catch(() => {}); await sleep(5000); } })();
+      if (!quiet) stills = (async () => { let i = 0; while (!stop) { await views.wide.page.screenshot({ path: join(dir, 'wide', `t${String(i++).padStart(3, '0')}-${((Date.now() - out.filmStart_wide) / 1000).toFixed(1)}s.png`) }).catch(() => {}); await sleep(5000); } })();
       await mark('before');
     }
     const d = driver(seats, out, log);
