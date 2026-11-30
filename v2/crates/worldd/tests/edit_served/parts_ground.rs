@@ -912,7 +912,7 @@ fn at_each_change(case: &Case, end: End) {
             (&w, &mut shadow),
             &mut hands,
             (crew, part),
-            home,
+            (home, case.half),
             (sender, point),
         );
         return;
@@ -938,7 +938,13 @@ fn at_each_change(case: &Case, end: End) {
         return;
     }
     if let End::Out(out) = end {
-        way_out((&w, &mut shadow), &mut hands, (crew, part), home, out);
+        way_out(
+            (&w, &mut shadow),
+            &mut hands,
+            (crew, part),
+            (home, case.half),
+            out,
+        );
         return;
     }
     if end == End::Same {
@@ -2011,26 +2017,29 @@ fn carry_to((w, crew, part): (&Seeded, Id, Id), hands: &mut [Hand], k: usize, wh
     }
 }
 
-/// The client's own `carry to` 8 m east over where the part stood. While it is refused with a next, the next is
-/// followed as it says, for up to three rounds: `carry to` the point it names first or second, then on (the first
-/// `carry to` again). It must get there; every answer and both carriers are printed.
+/// The crew held up by the walk that did it in starts A and B (the front's, sent by this test, 8 m east over where the
+/// part stood). Then, while it is refused with a next, the next is followed as it says by the client's own `carry to`,
+/// sent by `sender`, for up to three rounds: to the point it names first or second, then on (to the goal of the walk that
+/// was held up). It must get there; every answer and both carriers are printed.
 fn follow(
     (w, shadow): (&Seeded, &mut Shadow),
     hands: &mut [Hand],
     (crew, part): (Id, Id),
-    home: Vec3,
+    (home, half): (Vec3, i64),
     (sender, point): (usize, usize),
 ) {
     let metres = |p: Vec3| format!("{:.3},{:.3}", p.x as f64 / 1e6, p.z as f64 / 1e6);
     let goal = metres(v3(home.x + 8 * M, 0, home.z));
     let mut stops = vec![carriers(w, shadow, crew, "before", 8 * M)];
-    let mut got = carry_to((w, crew, part), hands, sender, &goal);
+    // Held up by the walk that did it in starts A and B: the front's, straight over where the frame stood, by this test.
+    // The client's own `carry to` steps such a crew aside first (run: it wasn't held up), so it is used only to follow.
+    let mut got = lead_east(w, hands, home, 8 * M, half);
     // A pass must mean that a crew really was held up and its next cleared it.
     assert_eq!(
         got.reason, "souls:crew-held-up",
-        "NO RESULT: the first carry to wasn't held up, so there is no next to follow: {got:?}"
+        "NO RESULT: the crew wasn't held up, so there is no next to follow: {got:?}"
     );
-    stops.push(carriers(w, shadow, crew, "after the first carry to", 2 * M));
+    stops.push(carriers(w, shadow, crew, "held up", 2 * M));
     let mut rounds = 0;
     while got.kind != 1 && rounds < 3 {
         let Some((_, next)) = got.detail.split_once("next: carry to ") else {
@@ -2632,14 +2641,14 @@ fn a_crew_carries_a_frame_the_same_way_where_nothing_stood() {
     at_each_change(&FRAME, End::Elsewhere);
 }
 
-/// The client's own `carry to` 8 m east over where the part stood, sent by the front; once it is held up, `out` alone.
+/// The crew held up as in [`follow`], then `out` alone, its carries by the client's own `carry to`, sent by the front.
 /// It says whether the last refusal named that way, and (but for a set-down or a leave, which prove nothing here) the
 /// crew must get where it was sent. When it isn't held up, the test says nothing.
 fn way_out(
     (w, shadow): (&Seeded, &mut Shadow),
     hands: &mut [Hand],
     (crew, part): (Id, Id),
-    home: Vec3,
+    (home, half): (Vec3, i64),
     out: Out,
 ) {
     let metres = |x: i64, z: i64| {
@@ -2647,7 +2656,7 @@ fn way_out(
         format!("{:.3},{:.3}", x as f64 / 1e6, z as f64 / 1e6)
     };
     let of = (w, crew, part);
-    let held = carry_to(of, hands, 0, &metres(8, 0));
+    let held = lead_east(w, hands, home, 8 * M, half); // as in [`follow`]
     carriers(w, shadow, crew, "held up", 2 * M);
     assert_eq!(
         held.reason, "souls:crew-held-up",
