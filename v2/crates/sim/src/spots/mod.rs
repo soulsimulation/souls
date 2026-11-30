@@ -12,13 +12,20 @@
 //! - **One table per target, owned by the target's node** ([`Spots::owners`]); a place has one holder. A walker never
 //!   writes it: it marks what it asks (the walk skill's `Mark::spot`), and at the start of each tick the owner reads
 //!   the marks of the last tick (T1) and grants, in id order, as N8's turns do ([`Spots::write`]).
-//! - **Nearest** is by walking, never through a wall: the free place with the least walking distance from where the
-//!   asker stands ([`Ground::walk`]) plus [`WEIGHT`] times its straight gap to the target, ties by (ring, place). The
+//! - **Nearest** (#5592). A target's nearest places come first. A clear target (itself clear ground) that is free and
+//!   that the asker's walk reaches is granted, with nothing compared. One that is not clear (in a box, a wall, a
+//!   doorway, on a stair, on water, off the ground) has nearest places on each stretch of ground its places are on
+//!   ([`Ground::stretch`]: ground joined by shared edges alone, one room, or the open ground round a building): those
+//!   within [`NEAR_PITCH`] of that stretch's least gap to the target. The asker is given the cheapest free one its walk
+//!   reaches. So across an obstacle in one stretch (a pond, a hedge) it goes round to the ground beside the target;
+//!   across a wall, the cost chooses between the rooms. With none of these, it is given the cheapest of the rest.
+//! - **The cost** is by walking, never through a wall: the walking distance from where the asker stands
+//!   ([`Ground::walk`]) plus [`WEIGHT`] times the place's straight gap to the target, ties by (ring, place). The
 //!   walk keeps a place behind a wall far; the weight fills the rings nearest the target first. When the target is
 //!   itself clear ground, a place must also be joined to it on foot: a walk between them within [`DETOUR`] times
-//!   their straight gap plus a pitch. A target that is not (in a box, a wall, a doorway, on a stair, on water, off the
-//!   ground) is bound to the nearest clear place beside it the same way, and so is a clear target the asker's walk
-//!   does not reach (a pocket of ground walled in by a desk's legs and the chairs round it, #4072).
+//!   their straight gap plus a pitch. A target that is not is bound to the places beside it without that, and so is a
+//!   clear target the asker's walk does not reach (a pocket of ground walled in by a desk's legs and the chairs round
+//!   it, #4072).
 //! - **From where its walk leaves** (0.137 trial): an asker not on a standing point (a body left a little inside an
 //!   obstacle's cut, over a stump or against a basin) asks from the nearest point of the ground its walk leaves from
 //!   ([`Ground::start`]), so it is never refused every target for where it stands.
@@ -121,6 +128,12 @@ pub trait Ground {
     fn may_reach(&self, _an: Id, _a: Vec3, _bn: Id, _b: Vec3) -> bool {
         true
     }
+    /// The stretch of ground `p` on `node` is on: ground joined by shared edges alone, with no doorway, stair or other
+    /// link between (one room, or the open ground round a building), told by a lookup (#5592). `None`, the default: the
+    /// ground is one stretch.
+    fn stretch(&self, _node: Id, _p: Vec3) -> Option<u32> {
+        None
+    }
     /// Where a crowded target `p` on `node` overflows to (A2-5): each node whose walkable ground is round it, in the
     /// order tried, and the point there. None, the default: it does not overflow.
     fn overflow_at(&self, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
@@ -145,6 +158,9 @@ pub trait ClassGround {
     fn walk(&mut self, size: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64>;
     fn may_reach(&self, _size: Size, _an: Id, _a: Vec3, _bn: Id, _b: Vec3) -> bool {
         true
+    }
+    fn stretch(&self, _size: Size, _node: Id, _p: Vec3) -> Option<u32> {
+        None
     }
     fn overflow_at(&self, _size: Size, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
@@ -173,6 +189,9 @@ impl Ground for Selected<'_> {
     fn may_reach(&self, an: Id, a: Vec3, bn: Id, b: Vec3) -> bool {
         self.ground.may_reach(self.size, an, a, bn, b)
     }
+    fn stretch(&self, node: Id, p: Vec3) -> Option<u32> {
+        self.ground.stretch(self.size, node, p)
+    }
     fn overflow_at(&self, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.ground.overflow_at(self.size, node, p)
     }
@@ -200,6 +219,9 @@ impl ClassGround for Standard<'_> {
     }
     fn may_reach(&self, _size: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> bool {
         self.0.may_reach(an, a, bn, b)
+    }
+    fn stretch(&self, _size: Size, node: Id, p: Vec3) -> Option<u32> {
+        self.0.stretch(node, p)
     }
     fn overflow_at(&self, _size: Size, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.0.overflow_at(node, p)
@@ -248,6 +270,8 @@ pub struct Place {
     /// Where a body stands, µm, the target node's frame.
     pub at: Vec3,
     pub holder: Option<Id>,
+    /// One of its target's nearest places, granted before the rest (module docs, #5592).
+    pub near: bool,
     /// The same point in the ground's frame.
     world: Vec3,
     /// Joined to a clear target on foot (computed on first need).
@@ -396,6 +420,7 @@ impl Table {
                     k: k as u16,
                     at,
                     holder: None,
+                    near: false,
                     world,
                     joined: None,
                 });
@@ -436,6 +461,7 @@ impl Table {
                         k,
                         at,
                         holder: None,
+                        near: false,
                         world,
                         joined: None,
                     });
@@ -465,10 +491,30 @@ impl Table {
                         k,
                         at,
                         holder: None,
+                        near: false,
                         world,
                         joined: None,
                     });
                 }
+            }
+        }
+        // #5592: its nearest places (module docs): of a clear target, itself; of another, on each stretch of ground.
+        if clear {
+            for p in &mut places {
+                p.near = (p.ring, p.k) == (0, 0);
+            }
+        } else {
+            let on: Vec<(Option<u32>, i64)> = places
+                .iter()
+                .map(|p| (g.stretch(target.node, p.at), flat(p.at, t)))
+                .collect();
+            let mut least: BTreeMap<Option<u32>, i64> = BTreeMap::new();
+            for &(stretch, gap) in &on {
+                let l = least.entry(stretch).or_insert(gap);
+                *l = gap.min(*l);
+            }
+            for (p, (stretch, gap)) in places.iter_mut().zip(on) {
+                p.near = gap <= least[&stretch] + NEAR_PITCH;
             }
         }
         Table { clear, places }
@@ -620,6 +666,7 @@ impl Table {
                     k: k as u16,
                     at,
                     holder: None,
+                    near: false,
                     world,
                     joined: None,
                 });
@@ -644,30 +691,41 @@ impl Table {
         let Some((_, a)) = g.stand(ask.node, ask.from) else {
             return Err("spot-none-free");
         };
-        let found = self.nearest_by(g, ask, a, blocked, self.clear);
+        // The places this ask's walk does not reach: none is measured twice.
+        let mut missed = BTreeSet::new();
+        // Its nearest places first, whatever the rest would cost (#5592).
+        if let Ok(near) = self.nearest_by(g, ask, a, blocked, &mut missed, true, false) {
+            return Ok(near);
+        }
+        let found = self.nearest_by(g, ask, a, blocked, &mut missed, false, self.clear);
         // A clear target the asker's walk does not reach (a pocket under a desk, #4072) is bound to the nearest place
         // beside it, as a target in a box is. A crowd that holds every joined place of a reached target is still
-        // refused.
+        // refused. The walk to its own place, when that is free, was measured above.
         match found {
             Err(_)
                 if self.clear
-                    && g.walk(ask.node, ask.from, ask.target.node, ask.target.point())
-                        .is_none() =>
+                    && (missed.iter().any(|&i| self.places[i].near)
+                        || g.walk(ask.node, ask.from, ask.target.node, ask.target.point())
+                            .is_none()) =>
             {
-                self.nearest_by(g, ask, a, blocked, false)
+                self.nearest_by(g, ask, a, blocked, &mut missed, false, false)
             }
             r => r,
         }
     }
 
-    /// [`Table::nearest`] from the asker's place in the ground's frame `a`; with `joined`, only places joined on foot
-    /// to the target count.
+    /// [`Table::nearest`] from the asker's place in the ground's frame `a`; with `near`, only the target's nearest
+    /// places count, and with `joined`, only places joined on foot to the target. A place in `missed` is not reached
+    /// (counted as a walk that found no way, not measured again); one found so is added.
+    #[allow(clippy::too_many_arguments)]
     fn nearest_by(
         &mut self,
         g: &mut dyn Ground,
         ask: &Ask,
         a: Vec3,
         blocked: &BTreeSet<usize>,
+        missed: &mut BTreeSet<usize>,
+        near: bool,
         joined: bool,
     ) -> Result<(usize, i64), &'static str> {
         let t = ask.target;
@@ -677,7 +735,7 @@ impl Table {
             .places
             .iter()
             .enumerate()
-            .filter(|(i, p)| p.holder.is_none() && !blocked.contains(i))
+            .filter(|(i, p)| p.holder.is_none() && !blocked.contains(i) && (p.near || !near))
             .map(|(i, p)| (flat(p.world, a) + WEIGHT * gap(p), p.ring, p.k, i))
             .collect();
         order.sort_unstable();
@@ -692,7 +750,13 @@ impl Table {
             {
                 continue;
             }
-            let Some(walk) = g.walk(ask.node, ask.from, t.node, self.places[i].at) else {
+            let walk = if missed.contains(&i) {
+                None
+            } else {
+                g.walk(ask.node, ask.from, t.node, self.places[i].at)
+            };
+            let Some(walk) = walk else {
+                missed.insert(i);
                 misses += 1;
                 if misses >= MISSES_MOST {
                     break;

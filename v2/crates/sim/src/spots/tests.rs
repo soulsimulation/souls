@@ -232,6 +232,53 @@ fn a_walker_sent_to_a_point_in_a_pocket_is_granted_the_nearest_place_beside_it()
     }
 }
 
+/// Two rooms either side of a wall 0.7 m thick across x = 0: each is a stretch of its own, and a walk between them goes
+/// 10 m round, by a doorway.
+struct Rooms;
+
+impl Ground for Rooms {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        (p.x.abs() > 350_000).then_some((p, p))
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        let round = (a.x.signum() != b.x.signum()).then_some(10_000_000);
+        Some(flat(a, b) + round.unwrap_or(0))
+    }
+    fn stretch(&self, _: Id, p: Vec3) -> Option<u32> {
+        Some(u32::from(p.x > 0))
+    }
+}
+
+/// #5592: a point in a wall has nearest places on each side of it, so a body is given the nearest on its own side,
+/// however much nearer the point the other side's are.
+#[test]
+fn a_walker_sent_to_a_point_in_a_wall_is_granted_the_nearest_place_on_its_own_side() {
+    let id = |n| Id::new(replica::ids::Scope([0x6a; 16]), n).unwrap();
+    // 60 mm from the east side's ground, 640 mm from the west's.
+    let t = target(290_000);
+    for (side, nearest) in [(-1, 640_000), (1, 60_000)] {
+        let ask = Ask {
+            who: id(1),
+            order: id(2),
+            node: node(),
+            from: Vec3::new(side * 5_000_000, 0, 0),
+            target: t,
+            carried: false,
+        };
+        let mut spots = Spots::new();
+        spots.write(&mut Rooms, &[ask], 0).unwrap();
+        let p = spots.of(id(1), &t).expect("an answer").expect("a place");
+        assert_eq!(p.x.signum(), side, "its own side: {p:?}");
+        assert!(
+            flat(p, t.point()) <= nearest + 2 * NEAR_PITCH,
+            "its nearest: {p:?}"
+        );
+    }
+}
+
 /// #2803: tables that keep no record (a served world's, [`Spots::forget_record`]) grant, refuse and release exactly
 /// as tables that keep one, and hold no entry however many passes are written.
 #[test]

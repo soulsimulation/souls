@@ -299,6 +299,8 @@ pub struct Map {
     /// Each piece's part for a body with hands ([`Map::parts`]), found on first need and dropped when the map changes
     /// ([`Map::replace`], [`Map::replace_squares`]): [`Map::may_reach`] (#4072).
     hands_parts: std::sync::OnceLock<Vec<u32>>,
+    /// Each piece's stretch ([`Map::stretch`]), found and dropped as `hands_parts` is.
+    stretch_of: std::sync::OnceLock<Vec<u32>>,
 }
 
 /// What a search writes as it goes (N17b, #3255): its working state, and the lines it measured that the map had not
@@ -534,6 +536,7 @@ impl Map {
             meets_elsewhere: 0,
             scratch: Scratch::default(),
             hands_parts: std::sync::OnceLock::new(),
+            stretch_of: std::sync::OnceLock::new(),
         };
         let mut ground_meets = Vec::new();
         // The open ground, square by square, and each piece's stretches along its square's edges.
@@ -679,6 +682,7 @@ impl Map {
     /// Nothing else is read or cut again. A building first read here is put on the same way.
     pub fn replace(&mut self, b: &Building, version: &dyn Fn(Id) -> u64) {
         self.hands_parts = std::sync::OnceLock::new();
+        self.stretch_of = std::sync::OnceLock::new();
         if let Some(old) = self.owned.remove(&b.thing) {
             for f in &old.floors {
                 for q in self.by_patch.remove(&(*f, None)).unwrap_or_default() {
@@ -762,6 +766,7 @@ impl Map {
         link_of: &dyn Fn(Id) -> Option<Link>,
     ) -> Result<(), String> {
         self.hands_parts = std::sync::OnceLock::new();
+        self.stretch_of = std::sync::OnceLock::new();
         let set: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, _)| *sq).collect();
         let keys: Vec<(i32, i32)> = set.iter().copied().collect();
         let again = self.check_squares(ground, &keys, link_of)?;
@@ -1257,6 +1262,15 @@ impl Map {
     /// Each piece's part of the map for a body with `has`: pieces joined by a shared portal or by a link the body may
     /// use (a door counted as needing hands, as it may be shut), each part named by its smallest piece.
     pub fn parts(&self, has: Mask) -> Vec<u32> {
+        self.joined(|l| {
+            let door = if l.door.is_some() { HANDS } else { 0 };
+            l.blocked.is_none() && (needs(l.kind) | door) & !has == 0
+        })
+    }
+
+    /// The pieces joined by a shared portal or by a link that is `crossed`: for each piece, the smallest of those
+    /// joined to it.
+    fn joined(&self, crossed: impl Fn(&LinkRec) -> bool) -> Vec<u32> {
         let mut up: Vec<u32> = (0..self.pieces.len() as u32).collect();
         fn top(up: &mut [u32], mut k: u32) -> u32 {
             while up[k as usize] != k {
@@ -1275,8 +1289,7 @@ impl Map {
             }
         }
         for l in &self.links {
-            let door = if l.door.is_some() { HANDS } else { 0 };
-            if l.blocked.is_none() && (needs(l.kind) | door) & !has == 0 {
+            if crossed(l) {
                 for &a in &l.ends[0] {
                     for &b in &l.ends[1] {
                         join(
@@ -1300,6 +1313,14 @@ impl Map {
     pub fn may_reach(&self, a: u32, b: u32) -> bool {
         let parts = self.hands_parts.get_or_init(|| self.parts(HANDS | CLIMB));
         parts.get(a as usize) == parts.get(b as usize)
+    }
+
+    /// The stretch of ground piece `q` is on, named by its smallest piece: the pieces joined by shared edges alone, with
+    /// no doorway, stair or other link between them (one room, or the open ground round a building) (#5592). One
+    /// lookup once the map's stretches are found (once after each change).
+    pub fn stretch(&self, q: u32) -> u32 {
+        let of = self.stretch_of.get_or_init(|| self.joined(|_| false));
+        of.get(q as usize).copied().unwrap_or(q)
     }
 
     /// Each link: its id, kind, whether a door stands in it, why it cannot be crossed if it cannot, and how many
