@@ -533,13 +533,13 @@ fn leave_the_search_is_the_engines() {
 }
 
 /// The client's own `carry set-down` and `carry leave` for crew `crew`: each one's verb, its target checked.
-fn client_acts(crew: Id) -> [String; 2] {
+fn client_acts(crew: Id, ground: Id) -> [String; 2] {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let id = format!("{:032x}-{}", 1, crew.counter());
+    let [id, ground] = [crew, ground].map(|n| format!("{:032x}-{}", 1, n.counter()));
     let out = Command::new("node")
         .arg(base.join("tests/edit_served/set_down_leave.mjs"))
         .arg(base.join("../../client/src/carry/carry.mjs"))
-        .arg(&id)
+        .args([&id, &ground])
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
@@ -695,7 +695,7 @@ struct Left {
 fn down_and_left(mut c: StandCrew, kind: Kind, what: &str) -> Result<Left, String> {
     let both = [c.fb, c.bb];
     let crew = c.crew;
-    let [set_down, leave] = client_acts(crew);
+    let [set_down, leave] = client_acts(crew, c.g);
     let mut from = records(&c.w).len();
     let got = c.hands[0].act(&set_down, crew, BTreeMap::new());
     say!(

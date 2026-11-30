@@ -3,8 +3,8 @@
 import { pathToFileURL } from 'node:url';
 
 const { carryIntents } = await import(pathToFileURL(process.argv[2]).href);
-const crew = process.argv[3];
-const ctx = { ns: 'eden', ground: null, kinds: {}, placeOf: () => null, kindOf: () => undefined, parentOf: () => null };
+const [crew, ground] = process.argv.slice(3);
+const ctx = { ns: 'eden', ground, kinds: {}, placeOf: () => null, kindOf: () => undefined, parentOf: () => null };
 for (const act of ['set-down', 'leave']) {
   const out = carryIntents({ kind: 'carry', do: act, crew }, ctx);
   if (!Array.isArray(out) || out.length !== 1 || out[0].params) throw new Error(`carry ${act}: ${JSON.stringify(out)}`);
