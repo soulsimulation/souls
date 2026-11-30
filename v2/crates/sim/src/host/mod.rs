@@ -1199,7 +1199,18 @@ impl Runner {
             return false;
         }
         self.paced.extend(bodies.iter().map(|b| (*b, most)));
+        // A shoulder turn begun before squeezes past nobody now.
+        for b in bodies {
+            if let Some(f) = self.fields.get_mut(b) {
+                f.remove(&F_SHOULDER);
+            }
+        }
         true
+    }
+
+    /// The most `body` walks at while it is held to a pace ([`Runner::pace`]), µm a second.
+    pub fn paced(&self, body: Id) -> Option<i64> {
+        self.paced.get(&body).copied()
     }
 
     /// Lets `bodies` walk at their own speeds again ([`Runner::pace`]).

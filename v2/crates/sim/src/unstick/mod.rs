@@ -844,7 +844,11 @@ impl Ladder {
                 self.clocks.remove(&who);
                 continue;
             };
-            let (order, speed, wleg) = (w.order, w.speed, w.leg);
+            // #5642: one held to a pace makes its progress at that pace, and nobody is asked aside, stepped aside or
+            // squeezed past for it.
+            let paced = runner.paced(who);
+            let speed = paced.map_or(w.speed, |most| w.speed.min(most));
+            let (order, wleg) = (w.order, w.leg);
             let p = body.pose.position;
             let gap = len(p, leg.to);
             // The corner its line aims at on the way to this leg's end: the way left goes through it. A route round a
@@ -901,7 +905,7 @@ impl Ladder {
                 self.end(runner, who, order, "goal-unreachable", detail);
                 continue;
             }
-            if idle >= SHOULDER && c.rung < 3 {
+            if idle >= SHOULDER && c.rung < 3 && paced.is_none() {
                 c.rung = 3;
                 // E16: the bodies it may squeeze past, named once as the turn begins: those within NEAR of it standing
                 // still with no walk of their own (staying by their own order, or with none), not in a queue, not
@@ -932,7 +936,7 @@ impl Ladder {
                     .or_default()
                     .insert(F_SHOULDER, Value::Array(past));
                 self.record(now, who, order, Rung::Shoulder);
-            } else if idle >= MAKE_WAY && c.rung < 2 {
+            } else if idle >= MAKE_WAY && c.rung < 2 && paced.is_none() {
                 c.rung = 2;
                 let (node, p) = (node_of(&body), body.pose.position);
                 let far = waits.and_then(|(l, _)| town.far_end(l, node, p));
