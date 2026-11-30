@@ -176,6 +176,8 @@ node eden.mjs carry leave "$CREW"; (cd ../b && node eden.mjs carry leave "$CREW"
 crew that comes apart (one leaves, one stops while the other walks on, or the load meets something) sets the load down
 where it is: both `wait`s show `{"kind":"carry","what":"set-down","load":"<its name>","why":"partner-left"}` (or
 `carriers-apart`, `carry-blocked`), and `carry list` then shows `holds: []`.
+A `carry-blocked` answer's `next` is the take again; the take's `next` is the `carry to` with `--via` the first clear
+point the world named.
 
 ## 10. Build a rack bay and take it down (four Souls, a seeded yard)
 
@@ -204,7 +206,8 @@ the empty slots it `waits_on` (a beam waits on the frames it joins); a crew whos
 
 `look`'s `to_join` gives a bay near in one count line (`9 of 26 places filled, 1 being brought, 3 more can be
 filled now: look <id>`), then the places that wait on nothing and no crew is bringing, nearest loose part first, each ending in its
-`carry open`. `look <bay id>` prints every place. Where the world states which frames are braced, a frame's holder is
+`carry open`. `look <bay id>` prints every place, and under `can_fill` the places that can be filled now with their
+`carry open` lines as `look` gives them, for a bay whose places `look`'s four lines left out. Where the world states which frames are braced, a frame's holder is
 told `braced: it stands without its holders` or `not braced: it stands only while held`.
 
 `help rack bay` prints the bay's own how-to from its entry (who carries what, what waits on what, when the holders

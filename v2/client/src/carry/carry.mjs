@@ -533,6 +533,19 @@ export function heldUpAside(detail) {
   return m ? [[Number(m[1]), Number(m[2])], [Number(m[3]), Number(m[4])]] : null;
 }
 
+/** #5377: what a `souls:carry-blocked` refusal says to do (worldd's `next: part take <crew> <part>, then carry to <crew>
+ *  x,z or x,z, then on`, #5533): the crew and the part by id and the clear points in the world's order, [[x, z], ...]
+ *  metres (none when it found no clear point), or null. */
+export function blockedNext(detail) {
+  const after = String(detail ?? '').split('next: part take ')[1];
+  if (!after) return null;
+  const [take, then = ''] = after.split(', then carry to ');
+  const ids = take.match(/[0-9a-f]{32}-\d+/g) ?? [];
+  if (ids.length < 2 || ids[0] === ids.at(-1)) return null;
+  const via = [...then.replace(/^.*?\)\s*/, '').matchAll(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  return { crew: ids[0], part: ids.at(-1), via };
+}
+
 /**
  * The `next` of a `carry to` the world ended with a carrier off its place (#5501): held up (`souls:crew-held-up`, the
  * crew still holds its load), the same walk again from a step square to the load, clear of what held it
@@ -548,15 +561,22 @@ export async function clearNext(req, answer, plan) {
     const crew = ID.test(String(req.crew ?? '')) ? req.crew : ids.length === 2 ? ids[0] : null, part = ids.at(-1);
     return crew && part && part !== crew ? `the carry broke off and the load was set down; each carrier back at its grip, take it again: \`part take ${crew} ${part}\`` : null;
   }
+  // #5377: stopped by what the load met and set down; the world's next: take it again, then on by a clear point (the
+  // daemon keeps that point for the take's next, from the same answer)
+  if (answer.code === 'souls:carry-blocked') {
+    const b = blockedNext(answer.detail);
+    return b ? `the load met something on its way and was set down; take it again, then it goes on by a clear point: \`part take ${b.crew} ${b.part}\`` : null;
+  }
   if (answer.code !== 'souls:crew-held-up') return null;
   const ask = { ...req, plan: true };
   delete ask.via; delete ask.key;
   const p = await plan(ask).catch(() => null);
-  // Where the copy shows a side clear; else the world's own point: its first, or, held up again after a step aside,
-  // the one farther from that step (the other side).
+  // The world's own point (#5533: it offers only points whose load way and every carrier's walk are clear): its first,
+  // or, held up again after a step aside, the one farther from that step (the other side); else where the copy shows
+  // a side clear.
   const two = heldUpAside(answer.detail), was = req.via === undefined ? null : pointOf(req.via);
   const far = two && was && Math.hypot(two[1][0] - was[0] / M, two[1][1] - was[1] / M) > Math.hypot(two[0][0] - was[0] / M, two[0][1] - was[1] / M);
-  const via = Array.isArray(p?.via) ? p.via : two ? two[far ? 1 : 0] : null;
+  const via = two ? two[far ? 1 : 0] : Array.isArray(p?.via) ? p.via : null;
   if (!via) return null;
   const where = p?.where ?? req.where, slot = p?.slot ?? req.slot, m = (v) => Math.round(v * 1000) / 1000;
   return `the crew still holds its load: step square to it, clear of what held it up, then on: \`carry to ${req.crew} ${where}${slot !== undefined ? ` ${slot}` : ''} --via ${m(via[0])},${m(via[1])}\``;
@@ -1022,11 +1042,12 @@ export function workLines({ crews, rows, mine, offers, nameOf, metres, needs, ne
  *  `load`: the name of what the crew holds; `bay`: `slotsCard` of the thing a part was put into, when it was; `goal`:
  *  the crew's goal as the copy holds it (#5373's field 148), `{bay, slot}` with the slot by name. With a goal, each
  *  step's next is the one command of the step after it (#5375: one command per step). */
-export function nextStep(req, { load = null, bay = null, goal = null } = {}) {
+export function nextStep(req, { load = null, bay = null, goal = null, via = null } = {}) {
   const c = req.crew ?? '<crew id>';
   const step = req.kind === 'part' ? `part ${req.do}` : req.do;
   if (goal && req.crew) {
-    if (step === 'lift' || step === 'part take' || step === 'part unseat') return `${load ?? 'it'} is up: the crew walks it to its goal, each in its place: \`carry to ${c} ${goal.bay} ${goal.slot}\``;
+    // #5377: `via`, the clear point the world named when this crew's carry was last blocked (`blockedNext`)
+    if (step === 'lift' || step === 'part take' || step === 'part unseat') return `${load ?? 'it'} is up: the crew walks it to its goal, each in its place${via ? ', first by the clear point the world named' : ''}: \`carry to ${c} ${goal.bay} ${goal.slot}${via ? ` --via ${via[0]},${via[1]}` : ''}\``;
     if (step === 'to') return `at its goal: seat it: \`part put ${c} ${goal.bay} ${goal.slot}\``;
   }
   switch (step) {

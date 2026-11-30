@@ -824,6 +824,10 @@ export async function nextOf(ask, req, answer) {
   if (answer.ok !== true || answer.stillRunning) { delete answer.next; const n = await clearNext(req, answer, (r) => ask(r, 15_000)); if (n) answer.next = n;
     // #5377: a take of a part another crew holds can never go through: the one command left is to leave this crew
     if (req.kind === 'part' && req.do === 'take' && answer.code === 'part.held-by-another') { delete answer.try; delete answer.receipt?.try; answer.next = `another crew holds it, so this crew has nothing to carry: leave it, then look: \`carry leave ${req.crew}\``; }
+    // #5377: a take refused because the front (the Soul that takes, its crew's leader) stands past its reach: the world
+    // names the point to stand at; the walk to its place in the crew can stop at the same spot again
+    const reach = req.kind === 'part' && req.do === 'take' && answer.code === 'part.grip-out-of-reach' && /^the front stands .*next: stand at \((-?\d+), (-?\d+)\) mm/.exec(String(answer.detail ?? ''));
+    if (reach) { delete answer.receipt?.try; answer.try = `walk ${Number(reach[1]) / 1000},${Number(reach[2]) / 1000} --wait`; }
     // #5377 (#5528): a put refused because one of this crew's own holders stands where the part goes: the world's next
     // is the crew's walk to its places at the slot, then the put again
     const why = String(answer.detail ?? answer.receipt?.answers?.at(-1)?.detail ?? '');
