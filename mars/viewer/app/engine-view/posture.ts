@@ -127,7 +127,7 @@ function reachErr(d: Dims, p: Posture, ts: Target[], reach: number) {
 export const kneelDrop = (d: Dims) => Math.max(0, d.hipH - (KNEE_Y + d.thigh));
 
 /** Best posture for `targets` (body frame) under `style`: grid search, deterministic. `reach`: the arm reach to plan
- *  with, for a caller whose arms stop short of the usual one (a carried load's hands, humans.ts `CARRY_EXTENSION`). */
+ *  with, for a caller whose arms stop short of the usual one (a carried load's hands, humans.ts `CARRY_PLAN`). */
 export function solvePosture(d: Dims, ts: Target[], style: Style, reach = PLAN_REACH): Posture {
   if (!ts.length) return NEUTRAL;
   const st = STYLE[style];

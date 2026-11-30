@@ -48,3 +48,18 @@ test('constructed release then relift inside the release tail preserves both-rig
  for(const boundary of[R,T]){const before=draw(boundary-10),after=draw(boundary+10),delta=Math.max(...before.map((p,i)=>Math.hypot(...p.p.map((x,k)=>x-after[i].p[k]))));ctx.diagnostic(JSON.stringify({model,reliftBoundary:boundary-R,delta}));assert(delta<=.001,`${model} overlapping release/relift boundary ${boundary-R}: ${delta}m`);}
  draw(T);for(const[side,i]of[['left',0],['right',1]]as const){const p=new THREE.Vector3();assert(v.palmOf('relift-body',side,p));assert(p.distanceTo(new THREE.Vector3(...g(T,'souls:carry',true).holds[0].handsUm[i].map(x=>x/1e6)))<=.03);}v.clear();}}finally{setHumanGround(null);}
 });
+
+// #5648: the rerun's feed (30 Nov). The world has a Soul walk at 0.4 m/s behind a 2x4 fed up to a deck, its two hand points 0.44
+// and 0.64 m ahead of it and 1.946 m up. On main no hand came within 13 cm, and the raised one came off and on with each step.
+test('a walker behind an overhead load keeps a hand on it through the whole stride',async ctx=>{setHumanGround(()=>0);try{for(const model of ['woman','casual']as const)for(const swap of [false,true]){
+ const t=await template(model),v=new HumanViews();v.setTemplates([t]);v.setBodyTemplates(new Map([[model,t]]));let worst=0,jump=0;const last:Record<string,THREE.Vector3>={};
+ for(let i=0;i<160;i++){const x=i*.02,near:[number,number,number]=[x+.44,1.946,.007],far:[number,number,number]=[x+.64,1.946,.007],hands=swap?{left:near,right:far}:{left:far,right:near};
+  v.setFrame([{id:'feeder',bodyModel:model,p:[x,0,0],yaw:0,walk:1,speed:.4,walkDist:x,activity:'walk',hands,carryWeight:1}],i*.05);v.render(1);
+  assert.deepEqual(v.bodyObject('feeder')!.position.toArray(),[x,0,0],'the body stays where the world has it');
+  if(i<80)continue; // once the body has settled into the walk
+  const gaps=(['left','right']as const).map(side=>{const p=new THREE.Vector3();assert(v.palmOf('feeder',side,p));
+   const here=p.clone().sub(new THREE.Vector3(x,0,0));if(last[side])jump=Math.max(jump,here.distanceTo(last[side]));last[side]=here;
+   return Math.hypot(p.x-Math.max(near[0],Math.min(far[0],p.x)),p.y-1.946,p.z-.007);});
+  for(const gap of gaps)worst=Math.max(worst,gap);}
+ ctx.diagnostic(JSON.stringify({model,swap,worst,jump}));
+ assert(worst<=.08,`${model}: a palm ${worst} m from the held part`);assert(jump<=.06,`${model}: a palm moved ${jump} m against the body in one tick`);v.clear();}}finally{setHumanGround(null);}});
