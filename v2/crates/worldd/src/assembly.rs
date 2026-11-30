@@ -3495,6 +3495,20 @@ mod tests {
             crew.reach((slot, inside), (node, turn), [0, 0], axis, true)
         }
 
+        /// Its whole lift check, as the engine runs it: the ends and the sides where the load lies
+        /// ([`Load::check_lift`], [`Load::check_sides`]), then [`Crew::reach`].
+        fn lift(&self, ends: [[i64; 2]; 2], sides: &[[i64; 2]]) -> R<()> {
+            let ([b, f], crew, axis) = (ends, 2 + sides.len(), Some([1, 0]));
+            let beside: Vec<_> = (3..)
+                .zip(sides)
+                .map(|(n, at)| (Id::new(replica::ids::Scope([1; 16]), n).expect("an id"), *at))
+                .collect();
+            let (l, names) = (&self.load, &self.grips[..]);
+            l.check_lift(crew, f, b, [0, 0], axis, names)?;
+            l.check_sides(crew, f, b, [0, 0], axis, &beside, names)?;
+            self.by(false, ends, sides)
+        }
+
         fn take(&self, ends: [[i64; 2]; 2]) -> R<()> {
             self.by(true, ends, &[])
         }
@@ -3708,6 +3722,61 @@ mod tests {
             r.detail
         );
         assert_eq!(stands(&r.detail), [[front, 0], [back, 0]], "{}", r.detail);
+    }
+
+    /// #5580: both ends at their places along the load and as far aside the same way, each side at its place beside
+    /// it: a side on the other side is out of reach, its hold moved off with the crew's middle, and neither end's move
+    /// alone is enough. No one is named where it already stands.
+    fn named_where_it_stands(lies: &Lies, take: bool, aside: i64, sides: usize) -> (String, bool) {
+        let [back, front] = lies.load.places();
+        let ends = [[back, aside], [front, aside]];
+        let off = lies.load.half_width + sim::activity::carry::SIDE_REACH;
+        let sides: Vec<[i64; 2]> = (0..sides)
+            .map(|n| [lies.load.inner_own()[n], if n % 2 == 0 { -off } else { off }])
+            .collect();
+        let r = if take {
+            lies.by(true, ends, &sides)
+        } else {
+            lies.lift(ends, &sides)
+        };
+        let detail = r.expect_err("a side out of reach").detail;
+        let to = stands(&detail)[0];
+        let stood = if detail.starts_with("the front ") {
+            ends[1]
+        } else if detail.starts_with("the back ") {
+            ends[0]
+        } else {
+            let id = |n: usize| show(Id::new(replica::ids::Scope([1; 16]), 3 + n as u64).expect("an id"));
+            let n = (0..sides.len()).find(|n| detail.contains(&id(*n)));
+            sides[n.expect("a side")]
+        };
+        (detail, plan(stood, to) <= 1_500)
+    }
+
+    #[test]
+    fn a_take_names_no_one_where_it_stands() {
+        let frame = Lies::construction("rack_upright_6m.json");
+        let (detail, repeats) = named_where_it_stands(&frame, true, 500_000, 1);
+        println!("the 6.1 m frame taken by three, its ends 500 mm aside: {detail}");
+        assert!(!repeats, "{detail}");
+    }
+
+    #[test]
+    fn a_lift_names_no_one_where_it_stands() {
+        let mut repeated = Vec::new();
+        for (file, aside, sides) in [
+            ("generator.json", 450_000, 2),
+            ("rack_beam.json", 450_000, 1),
+            ("rack_upright_6m.json", 280_000, 2),
+        ] {
+            let (detail, repeats) =
+                named_where_it_stands(&Lies::construction(file), false, aside, sides);
+            println!("{file} lifted, its ends {aside} µm aside, {sides} sides: {detail}");
+            if repeats {
+                repeated.push(file);
+            }
+        }
+        assert_eq!(repeated, Vec::<&str>::new());
     }
 
     /// #5580: three lift the generator, its front 0.4 m beyond its place and its side 0.4 m further back along it than
