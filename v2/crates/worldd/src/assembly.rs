@@ -756,12 +756,12 @@ impl Crew<'_> {
     /// between its front and its back: an end the crew's span (between [`Load::places`]) from the other end along the
     /// load's axis, a side beside its grip from the middle of the front and the back. So a carrier at its place reaches
     /// its hold wherever the others stand (the other end within a walk's end, 0.3 m, of its own place off the load's
-    /// middle; farther, the named end's place is its own off the middle), and one that ends its walk there within 0.3 m
-    /// of it still does
-    /// ([`sim::activity::carry::PLACE_SLACK`]). The carrier named is the one farthest from its place when one stands
-    /// more than [`PLACED`] off it (the front and the back are as far off theirs, one end too far off taking the other's
-    /// hold out of its reach as well: the one farther from its place off the load's middle is named, so the crew stays
-    /// on the load), else the first out of reach. One out of reach only above its standing reach is refused as
+    /// middle; farther, the named end's place is its own off the middle). One whose walk ends off that place moves the
+    /// crew's middle, and so its hold, half as far: it still reaches within twice what its place leaves of
+    /// [`GRIP_REACH`] (a rack beam: 0.37 m; a lying 2.4 m or 12 ft frame: 82 mm). The carrier named is the one farthest
+    /// from its place when one stands more than [`PLACED`] off it (the front and the back are as far off theirs, one
+    /// end too far off taking the other's hold out of its reach as well: the one farther from its place off the load's
+    /// middle is named, so the crew stays on the load), else the first out of reach. One out of reach only above its standing reach is refused as
     /// [`out_of_reach`] says, with no place: walking does not reach it. The load's middle on the plan at `middle`, its
     /// long axis there `axis` (none when it stands).
     pub fn reach(
@@ -3415,6 +3415,12 @@ mod tests {
                 "the front {dx} µm, {dz} µm off the place it was named"
             );
         }
+        // The part lies too low to block a walker: no named place is nearer its end than a whole body's clearance.
+        let clear = to[0] - load.half_length;
+        assert!(
+            clear >= sim::activity::carry::END_CLEAR,
+            "the front is named a place {clear} µm beyond the beam's end"
+        );
     }
 
     /// #5067: on a set-in track that moves the part on the plan, its side carriers walk beside it and its front and its

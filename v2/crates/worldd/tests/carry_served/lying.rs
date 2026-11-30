@@ -165,8 +165,7 @@ pub(super) async fn walk_all(
 
 /// E202.1: two Souls take a lying 2.4 m frame and a lying 12 ft frame off the open ground with `part:take`, each
 /// standing at the place its entry gives off its own end (`Load::places`, its body 0.34 m clear of the end: the 2.4 m
-/// frame's 1.45 m from its middle each way, the 12 ft frame's 2.06 m, each 0.55 m beyond the hold 0.319 m in from its
-/// foot, #5580), off its ends,
+/// frame's 1.559 m from its middle each way, the 12 ft frame's 2.169 m), never on the frame,
 /// and carry each 4 m east and set it down there. First the 12 ft frame is asked of from 1 m beyond those places: the
 /// take is refused `part.grip-out-of-reach`, naming the grip and where to stand, and nothing moves.
 #[tokio::test(flavor = "multi_thread")]
@@ -200,14 +199,14 @@ async fn e202_two_take_a_lying_frame_and_a_lying_12_ft_frame_from_off_their_ends
             im.nodes["lying-frame"],
             frame_at(),
             "rack_upright.json",
-            [-1_450_000, 1_450_000],
+            [-1_559_000, 1_559_000],
         ),
         (
             "the 12 ft frame",
             im.nodes["lying-tall-frame"],
             tall_at(),
             "rack_upright_12ft.json",
-            [-2_060_000, 2_060_000],
+            [-2_169_000, 2_169_000],
         ),
     ];
     for (what, frame, foot, file, places) in cases {

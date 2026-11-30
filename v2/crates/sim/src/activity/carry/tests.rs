@@ -787,7 +787,7 @@ fn trace(out: &str, fixed: &Fixed, path: &[Xz], carry: &Carry, walkers: &[(Xz, X
 mod from_entry {
     use replica::rules::json::parse;
 
-    use super::super::{Fixed, GRIP_REACH, Load, PLACE_SLACK, REACH, SIDE_REACH};
+    use super::super::{END_CLEAR, Fixed, GRIP_REACH, Load, REACH, SIDE_REACH};
 
     const M: i64 = 1_000_000;
 
@@ -800,17 +800,16 @@ mod from_entry {
     /// E202 (#5424, E103 D2): a load too low to block a walker is taken from off its ends, each end carrier
     /// `max(0.25 m, its grip's distance in from its end + 0.34 m)` beyond its grip, each end by itself (the 0.34 m, a
     /// body's radius and clearance, the coordinator's refinement of D2): its whole body off the load, within reach of its grip, the same places held the other way round. A load that blocks a walker
-    /// keeps [`REACH`]. #5580: never more than [`GRIP_REACH`] less [`PLACE_SLACK`] (0.55 m) beyond the hold nearer it:
-    /// a lying frame's end carriers 0.55 m beyond the grips 0.32 m in from its ends, both, so it is held between them.
+    /// keeps [`REACH`].
     #[test]
     fn e202_each_end_carrier_stands_off_its_own_end_of_a_low_load() {
         for (file, places) in [
             ("rack_beam.json", [-1_711_500, 1_711_500]),
             ("two_by_four.json", [-1_254_500, 1_254_500]),
             ("plywood_sheet.json", [-1_254_500, 1_254_500]),
-            ("rack_upright.json", [-1_450_000, 1_450_000]),
-            ("rack_upright_12ft.json", [-2_060_000, 2_060_000]),
-            ("rack_upright_6m.json", [-3_298_000, 3_298_000]),
+            ("rack_upright.json", [-1_559_000, 1_559_000]),
+            ("rack_upright_12ft.json", [-2_169_000, 2_169_000]),
+            ("rack_upright_6m.json", [-3_388_000, 3_388_000]),
         ] {
             let load = Load::of(&entry(file)).expect("a load");
             assert_eq!(load.places(), places, "{file}");
@@ -820,7 +819,7 @@ mod from_entry {
             );
             for (p, g) in places.iter().zip(load.grips) {
                 assert!(
-                    (p - load.hold_along(g)).abs() <= GRIP_REACH - PLACE_SLACK,
+                    (p - load.hold_along(g)).abs() <= GRIP_REACH,
                     "{file}: within reach of its grip"
                 );
             }
@@ -836,9 +835,9 @@ mod from_entry {
     }
 
     /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.36 m in from its ends, so an end carrier
-    /// standing off its end ([`Load::reach`]) is within [`GRIP_REACH`] of its grip. #5580: its places are as far either
-    /// way from its middle, beyond its end grips, so the crew holds it centred between them as they stand there; and
-    /// each end's hold is within [`GRIP_REACH`] of it with both ends [`PLACE_SLACK`] off their places, either way round.
+    /// standing off its end ([`Load::reach`]) is within [`GRIP_REACH`] of its grip. #5580: either way round, its places
+    /// are as far either way from its middle, where the crew holds it, and, for one that lies too low to block a
+    /// walker, each is at least [`END_CLEAR`] beyond its end of the load.
     #[test]
     fn e202_every_load_in_the_library_has_its_end_grips_near_its_ends() {
         fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -875,30 +874,28 @@ mod from_entry {
             );
             for l in [load, load.reversed().expect("turned round")] {
                 let [b, f] = l.places();
-                assert_eq!(
-                    b,
-                    -f,
-                    "{}: its places either side of its middle",
+                assert_eq!(b, -f, "{}: either side of its middle", p.display());
+                let clear = f - l.half_length;
+                let reach = [l.hold_along(l.grips[0]) - b, f - l.hold_along(l.grips[1])];
+                let slack = reach.map(|r| GRIP_REACH - r);
+                let low = l.rest > 0 && 2 * l.rest <= crate::ground::BODY_LOW * 1000;
+                println!(
+                    "{}: low {low}, {clear} µm beyond its ends, {reach:?} µm from its holds, {slack:?} µm to spare",
+                    p.file_stem().unwrap_or_default().display()
+                );
+                assert!(
+                    reach.iter().all(|r| *r <= GRIP_REACH),
+                    "{}: reach {reach:?}",
                     p.display()
                 );
                 assert!(
-                    b < l.grips[0] && f > l.grips[1],
-                    "{}: beyond its end grips",
+                    !low || clear >= END_CLEAR,
+                    "{}: {clear} µm beyond its ends",
                     p.display()
                 );
-                // Each end PLACE_SLACK off its place, any way: the crew's middle, where the load's middle is held,
-                // moves half of each, so each hold is at most PLACE_SLACK farther than at the places.
-                for (p_at, g) in [b, f].iter().zip(l.grips) {
-                    let at = (p_at - l.hold_along(g)).abs();
-                    assert!(
-                        at + PLACE_SLACK <= GRIP_REACH,
-                        "{}: {at} µm from its hold",
-                        p.display()
-                    );
-                }
             }
         }
-        assert!(loads >= 12, "the library's loads: {loads}");
+        assert!(loads >= 16, "the library's loads: {loads}");
     }
 
     /// E210 (#5462, E103 D4): a load is carried with its two end grips 1.05 m above its carriers' feet, its node
@@ -1011,9 +1008,8 @@ mod from_entry {
                 ..upright
             }
         );
-        // E202: on its end braces, 0.319 m and 0.131 m in from its ends; lying, each carrier off its own end, both
-        // 0.55 m beyond the hold 0.319 m in (#5580), so the frame is held between them.
-        assert_eq!(upright.places(), [-1_450_000, 1_450_000]);
+        // E202: on its end braces, 0.319 m and 0.131 m in from its ends; lying, each carrier 0.34 m off its own end.
+        assert_eq!(upright.places(), [-1_559_000, 1_559_000]);
         // 0.135 C6: the 6.1 m frame, held standing by one and carried by four to six, one at each of its six grips (a
         // crew of six: its front, its back and four sides).
         let tall = Load::of(&entry("rack_upright_6m.json")).expect("the 6.1 m upright");

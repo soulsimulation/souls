@@ -27,19 +27,53 @@ fn library() -> Vec<(PathBuf, String, json::Value)> {
         &mut all,
     );
     all.sort();
-    let mut out: Vec<(PathBuf, String, json::Value)> = all
-        .into_iter()
+    all.into_iter()
         .filter_map(|p| {
             let e = json::parse(&std::fs::read_to_string(&p).ok()?).ok()?;
             Load::of(&e).ok()?;
             let kind = e.get("kind").and_then(json::Value::str)?.to_owned();
             Some((p, kind, e))
         })
-        .collect();
-    // A kind that brings nodes of its own (the 12 ft frame's ladder, #5284) last, so every thing before it has the id
-    // the import gives it.
-    out.sort_by_key(|(_, k, _)| k.ends_with("rack_upright_12ft"));
-    out
+        .collect()
+}
+
+/// The id the served world (its log) gave the thing of `kind` on `ground` nearest `at`: the import's own ids differ
+/// once a kind brings nodes of its own (the 12 ft frame's ladder, #5284).
+fn placed(dir: &Path, ground: Id, kind: &str, at: Vec3) -> Id {
+    in_log(dir, |es| {
+        es.iter()
+            .filter_map(|e| match &e.body {
+                Body::Changes(cs) => Some(cs),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match &c.change {
+                Change::Create {
+                    node,
+                    kind: k,
+                    pose,
+                    ..
+                } if plain(k.as_str()) == kind && pose.frame.node == ground => {
+                    let p = pose.position;
+                    Some((
+                        i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2),
+                        *node,
+                    ))
+                }
+                _ => None,
+            })
+            .min()
+            .map(|(_, n)| n)
+    })
+}
+
+/// Waits until each of `bodies` stands within 20 mm of its place, at most 20 s each: how far each stood then, µm.
+async fn settled(dir: &Path, bodies: &[Id], places: &[Vec3]) -> Vec<i64> {
+    let mut off = Vec::new();
+    for (b, p) in bodies.iter().zip(places) {
+        off.push(close_to(dir, *b, *p, 20_000, 20).await);
+    }
+    off
 }
 
 /// Where the `k`-th kind lies on N2's square: its foot or its middle, four to a row, 14 m apart, rows 12 m apart.
@@ -54,7 +88,7 @@ fn r14_at() -> Vec3 {
 }
 
 /// [`world`] with every carryable kind's entry, one of each placed at [`spot_of`] (laid flat when its length is its
-/// height) and a rack beam at [`r14_at`]; their ids by thing.
+/// height) and a rack beam at [`r14_at`].
 fn library_world(d: &Path) -> String {
     let mut f = json::parse(&world(d)).unwrap();
     let json::Value::Obj(top) = &mut f else {
@@ -93,7 +127,6 @@ fn library_world(d: &Path) -> String {
             upright,
         ));
     }
-    // The beam first: the library's own 12 ft frame stays last.
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", json::Value::Arr(a)) => {
@@ -144,8 +177,8 @@ fn at_place(mid: Vec3, axis: [i64; 2], place: [i64; 2]) -> Vec3 {
 }
 
 /// Every carryable kind in the library, lying on the open ground as a creator places it, is taken (a part, with
-/// `part:take`) or lifted (`carry:lift`) by a crew of its own size, each carrier 0.1 m further out than the place the
-/// world gives it (`Load::places`, `Load::side_places`): within reach of its grip, so admitted, and set down. Then
+/// `part:take`) or lifted (`carry:lift`) by a crew of its own size, each carrier at the place the world gives it
+/// (`Load::places`, `Load::side_places`): within reach of its grip, so admitted, and set down. Then
 /// T7c's r14: a rack beam's front stands 0.25 m beyond its place and its back 0.2 m beyond its own, so the crew,
 /// holding the beam between them, leaves the front 0.74 m from its grip: the take is refused `part.grip-out-of-reach`,
 /// naming the front and a place reckoned from where its back stands; it walks there and the take is admitted.
@@ -178,7 +211,7 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
     let mut taken = Vec::new();
     for (k, (_, kind, e)) in library().iter().enumerate() {
         let l = Load::of(e).unwrap();
-        let thing = im.nodes[format!("p5580-{}", plain(kind)).as_str()];
+        let thing = placed(&dir, ground, plain(kind), spot_of(k));
         // Its long axis on the plan and its middle: laid flat, along +x from its foot; else its own longest side.
         let b = l.half;
         let (axis, mid) = if b.y > b.x && b.y > b.z {
@@ -192,33 +225,33 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
             ([0, 1], spot_of(k))
         };
         let [back, front] = l.places();
-        let out = 100_000;
         let crew = l.crew as usize;
         let mut places = vec![
-            at_place(mid, axis, [front + out, 0]),
-            at_place(mid, axis, [back - out, 0]),
+            at_place(mid, axis, [front, 0]),
+            at_place(mid, axis, [back, 0]),
         ];
-        for [along, across] in l.side_places().into_iter().take(crew - 2) {
-            places.push(at_place(mid, axis, [along, across + across.signum() * out]));
+        for side in l.side_places().into_iter().take(crew - 2) {
+            places.push(at_place(mid, axis, side));
         }
         let who: Vec<usize> = (0..crew).collect();
         let carry = crew_at(&mut souls, &dir, ground, &bodies, &who, &places).await;
+        let off = settled(&dir, &bodies[..crew], &places).await;
         let target = BTreeMap::from([(1, thing.to_value())]);
         let verb = match souls[0].act_why("part:take", carry, target.clone()).await {
             Ok(()) => "part:take",
             Err((name, _)) if name == "part.not-a-part" => {
                 let got = souls[0].act_why("carry:lift", carry, target).await;
                 said(&served);
-                got.unwrap_or_else(|r| panic!("{kind} lifted from 0.1 m beyond its places: {r:?}"));
+                got.unwrap_or_else(|r| panic!("{kind} lifted from its places, {off:?} µm off: {r:?}"));
                 "carry:lift"
             }
             Err(r) => {
                 said(&served);
-                panic!("{kind} taken from 0.1 m beyond its places: {r:?}")
+                panic!("{kind} taken from its places, {off:?} µm off: {r:?}")
             }
         };
         println!(
-            "{kind}: {verb} from 0.1 m beyond its places {back} µm and {front} µm, a crew of {crew}"
+            "{kind}: {verb} from its places {back} µm and {front} µm, a crew of {crew}, {off:?} µm off"
         );
         taken.push(kind.clone());
         souls[1]
@@ -237,7 +270,7 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
     );
 
     // r14: the beam along z, its front north.
-    let beam = im.nodes["r14-beam"];
+    let beam = placed(&dir, ground, "mars:rack_beam", r14_at());
     let l = Load::of(&construction("rack_beam.json")).unwrap();
     let [back, front] = l.places();
     let (f, k) = (
@@ -245,6 +278,7 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
         at_place(r14_at(), [0, 1], [back - 200_000, 0]),
     );
     let carry = crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &[f, k]).await;
+    settled(&dir, &bodies[..2], &[f, k]).await;
     let target = BTreeMap::from([(1, beam.to_value())]);
     let got = souls[0].act_why("part:take", carry, target.clone()).await;
     said(&served);
@@ -261,6 +295,7 @@ async fn every_carryable_kind_is_taken_from_its_places_and_a_front_named_a_place
         "the place reckoned from the back: {to:?}, near {want:?}: {detail}"
     );
     walk_all(&mut souls, &dir, ground, &bodies, &[0], &[to]).await;
+    settled(&dir, &bodies[..1], &[to]).await;
     souls[0]
         .act_why("part:take", carry, target)
         .await

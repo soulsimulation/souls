@@ -8688,7 +8688,7 @@ fn stand_now(w: &Seeded, a: Id, b: Id) -> Option<(Vec3, Vec3)> {
 
 /// Rack frame `frame`'s two carriers where it is now: beside its edges when it stands ([`frame_ends`]); when it lies (a
 /// lone holder laid it flat), off its two ends along its length, at the places its entry gives
-/// (`sim::activity::carry::Load::places`, E202, #5580: 1.45 m either way from its middle, beyond each end),
+/// (`sim::activity::carry::Load::places`, E202: 1.559 m either way from its middle, 0.34 m beyond each end),
 /// the top end's first, where a take holds it by its middle.
 fn frame_ends_of(w: &Seeded, frame: Id) -> (Vec3, Vec3) {
     let (copy, _) = served_copy(w);
