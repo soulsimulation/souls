@@ -492,7 +492,7 @@ fn walked_into(
 
 /// How far from its target the world itself says body `body`'s last walk ended, mm (`souls:move-ended`'s field 7).
 fn walk_ended_off(w: &Seeded, body: Id) -> Option<u64> {
-    let ended = logged(w)
+    let ended = all_parts(w)
         .iter()
         .flat_map(|p| p.effects.clone())
         .collect::<Vec<_>>();
@@ -509,7 +509,7 @@ fn walk_ended_off(w: &Seeded, body: Id) -> Option<u64> {
 
 /// Body `body`'s last two walks' ends as logged: the world time (µs), how each ended, and field 7 (mm).
 fn ended(w: &Seeded, body: Id) -> Vec<(i64, String, Option<Value>)> {
-    let all: Vec<_> = (logged(w).iter())
+    let all: Vec<_> = (all_parts(w).iter())
         .flat_map(|p| p.effects.clone())
         .flat_map(|e| {
             let at = e.envelope.at;
