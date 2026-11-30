@@ -289,6 +289,16 @@ impl Crew {
     fn follow(
         &mut self,
         mut got: Got,
+        goal: (Vec3, Vec3),
+        how: (usize, usize, bool),
+    ) -> Option<usize> {
+        self.follow_on(&mut got, goal, how)
+    }
+
+    /// [`Crew::follow`], the last answer left in `got`.
+    fn follow_on(
+        &mut self,
+        got: &mut Got,
         (goal, on): (Vec3, Vec3),
         (k, point, plain): (usize, usize, bool),
     ) -> Option<usize> {
@@ -326,10 +336,10 @@ impl Crew {
             };
             stops.push(self.stop(&format!("round {round}, after the step")));
             if step.kind != 1 {
-                got = step;
+                *got = step;
                 continue;
             }
-            got = if plain {
+            *got = if plain {
                 self.walk(k, to_point_at(on), "a plain walk on")
             } else {
                 self.carry_to(k, &metres(goal))
@@ -1611,6 +1621,664 @@ async fn a4_start(tag: &str) -> (Crew, Bays, i64, Vec<GwSoul>) {
         bodies_now(&c.w, &c.socket, at[0])
     );
     (c, b, span, souls)
+}
+
+/// `a4`'s `beam_out` for beam 1, as it is at v0.152.0 but for one thing: carrier `lead`'s walk is sent first (0 the
+/// front, `pair.0`; 1 the back), and the other's only once the log holds that walk's start. When the crew is held up,
+/// this follows its named next and returns false, and the run ends there.
+#[allow(clippy::too_many_arguments)]
+async fn beam_one_out(
+    s: &Site<'_>,
+    socket: &Path,
+    d: &Path,
+    pair: (&mut GwSoul, &mut GwSoul),
+    beam: Id,
+    (at, home): (Vec3, Vec3),
+    lead: usize,
+    what: &str,
+) -> bool {
+    let (a, b) = pair;
+    walk_two(s, a, b, beam_ends(at), what).await;
+    let c = crew_of(s, a, b, s.g).await;
+    let got = a.act("part:unseat", c, part_of(beam)).await;
+    println!("{what}: {got:?}");
+    assert_eq!(got.kind, 1, "{what}: out");
+    assert_eq!(beam_way(at, home), [home], "NO RESULT: not one carry");
+    let ends = beam_ends(home);
+    let legs = frame_legs(crew_now(s.w, a.soul, b.soul), ends);
+    assert_eq!(legs, [ends], "NO RESULT: not one leg");
+    let (to, bodies) = (
+        [ends.0, ends.1],
+        [body_of(s.w, a.soul), body_of(s.w, b.soul)],
+    );
+    let log = s.w.dir.join("log");
+    let from = std::fs::metadata(&log).unwrap().len() as usize;
+    let (first, second) = if lead == 0 {
+        (&mut *a, &mut *b)
+    } else {
+        (&mut *b, &mut *a)
+    };
+    let body = encode(&bodies[lead].to_value()).unwrap();
+    let has = |b: &[u8], n: &[u8]| b.windows(n.len()).position(|x| x == n);
+    let t0 = Instant::now();
+    first.send("eden:walk", s.g, to_point(to[lead])).await;
+    loop {
+        // Only the log's new bytes are read: the whole log is long by now.
+        let mut f = std::fs::File::open(&log).unwrap();
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(from as u64)).unwrap();
+        let mut new = Vec::new();
+        f.read_to_end(&mut new).unwrap();
+        let started = has(&new, answers::MOVE_STARTED.as_bytes())
+            .is_some_and(|p| has(&new[p..new.len().min(p + 200)], &body).is_some());
+        if started {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "NO RESULT: the {}'s walk didn't start in 10 s",
+            WHO[lead]
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let seen = t0.elapsed().as_millis();
+    second
+        .send("eden:walk", s.g, to_point(to[1 - lead]))
+        .await;
+    let (x, y) = (first.end().await, second.end().await);
+    say!(
+        "THE START'S CARRY ({what}): the {}'s walk was in the log after {seen} ms; its answer: {x:?} | the {}'s: {y:?}",
+        WHO[lead],
+        WHO[1 - lead]
+    );
+    let mut crew = Crew {
+        w: Seeded {
+            dir: s.w.dir.clone(),
+            souls: s.w.souls.clone(),
+            root: s.w.root,
+            zone: s.w.zone,
+            ground: s.w.ground,
+            wall: s.w.wall.clone(),
+        },
+        socket: socket.to_owned(),
+        _s: None,
+        hands: Vec::new(),
+        bodies,
+        g: s.g,
+        crew: c,
+        part: beam,
+    };
+    // How many parts the log held just before the first walk was sent: read only now, so that nothing but the leader
+    // differs from `a4` before the walks end.
+    let parts = all_parts(&crew.w);
+    let out = {
+        let before = std::fs::read(&log).unwrap()[..from].to_vec();
+        let before = sim::log::recover(&before).unwrap().records;
+        before.iter().filter(|r| !sim::recorder::is_input(r)).count()
+    };
+    let led = crew.events(out, what);
+    say!("VERDICT: who led beam 1's carry, by the log: {:?}", led.iter().map(|n| WHO[*n]).collect::<Vec<_>>());
+    crew.ways(out, what);
+    assert_eq!(led, [lead], "NO RESULT: by the log, not the leader chosen");
+    // Whose walk was refused, if either was.
+    let refused = [(&x, lead), (&y, 1 - lead)]
+        .into_iter()
+        .find(|(g, _)| g.reason == "souls:crew-held-up")
+        .map(|(_, n)| n);
+    let Some(sender) = refused else {
+        assert_eq!((x.kind, y.kind), (1, 1), "{what}: sent to {to:?}: {x:?} {y:?}");
+        say!("VERDICT: the {} led; not held up: both walks are done", WHO[lead]);
+        let on_ground = BTreeMap::from([
+            (1, s.g.to_value()),
+            (3, Value::Array(vec![int(home.x), int(home.y), int(home.z)])),
+        ]);
+        let got = put_part(a, c, on_ground).await;
+        assert_eq!(got.kind, 1, "{what}: laid in the yard: {got:?}");
+        leave_crew(a, c, what).await;
+        leave_crew(b, c, what).await;
+        return true;
+    };
+    say!(
+        "VERDICT: the {} led; HELD UP, as the {}'s answer says",
+        WHO[lead],
+        WHO[sender]
+    );
+    crew.hands = ([&*a, &*b].map(|g| {
+        let mut h = Hand::new(socket, s.w, g.soul);
+        (h.sequence, h.crew) = (g.sequence, Some(c));
+        h
+    }))
+    .into();
+    copied(&crew.w, d, "held", true);
+    say!("the world's folder, copied as it runs, before anything else is sent: held");
+    // The span at the take: each carrier's last row before its walk's first step.
+    let mut began: [Option<Vec3>; 2] = [None; 2];
+    for p in &parts[..out] {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if let Some(n) = bodies.iter().position(|x| *x == b) {
+                    began[n] = Some(pose.position);
+                }
+            }
+        }
+    }
+    let [f, k] = began.map(Option::unwrap);
+    let span = ((f.x - k.x) as f64).hypot((f.z - k.z) as f64) as i64;
+    say!("the span when the carry began, by last rows (not the checked reader): {span} µm, {f:?} {k:?}");
+    let mut last = if sender == lead { x } else { y };
+    crew.held(&last, lead, span);
+    let goal = v3(home.x, 0, home.z);
+    for (n, point) in [(sender, 0), (sender, 1), (1 - sender, 0), (1 - sender, 1)] {
+        say!("FOLLOWING the named next: by the {}, point {point}", WHO[n]);
+        if let Some(rounds) = crew.follow_on(&mut last, (goal, to[n]), (n, point, false)) {
+            say!(
+                "VERDICT: OUT by its named next in {rounds} rounds: the {}'s `carry to`, point {point}; nothing after that was tried",
+                WHO[n]
+            );
+            return false;
+        }
+        if !last.detail.contains("next: carry to ") {
+            break;
+        }
+    }
+    say!("VERDICT: NOT OUT by any named next tried: STOP, and it goes to the coordinator");
+    false
+}
+
+/// `a4` as it is at v0.152.0, every step, but for who leads beam 1's carry ([`beam_one_out`]) and its folder's name.
+async fn a4_whole(tag: &str, lead: usize) {
+    let d = scratch(tag);
+    let (facts, slots) = three_bays_world(&d);
+    let w = seed_entries(&d, &facts, 6, (59, -34), Some(&d.join("entries")));
+    let socket = d.join("s");
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let n = |k: &str| im.nodes[k];
+    let (bw, bm, be) = (n("site-bay-w"), n("site-bay"), n("site-bay-e"));
+    let (stand, stand_w2, stand_e, stand_e2) = (
+        n("yard-stand"),
+        n("yard-stand-w2"),
+        n("yard-stand-e"),
+        n("yard-stand-e2"),
+    );
+    // Frames: the middle bay's A from the west stand, its B from the east stand; the west bay's from the west yard,
+    // the east bay's from the east yard. Beams 1, 2 to the middle bay, 3, 4 to the west, 5, 6 to the east.
+    let (ma, wa, wb) = (n("yard-frame-1"), n("yard-frame-2"), n("yard-frame-w"));
+    let (mb, ea, eb) = (n("yard-frame-e1"), n("yard-frame-e2"), n("yard-frame-e3"));
+    let beam: Vec<Id> = (1..=6).map(|k| n(&format!("yard-beam-{k}"))).collect();
+    let parts = [
+        ma, mb, wa, wb, ea, eb, beam[0], beam[1], beam[2], beam[3], beam[4], beam[5],
+    ];
+    let g = w.ground;
+    let actors: Vec<Actor> = w.souls.iter().map(|s| Actor::Soul(*s)).collect();
+    let (url, tokens) = gateway(&socket, &actors).await;
+    let mut souls = Vec::new();
+    for (k, t) in tokens.iter().enumerate() {
+        souls.push(GwSoul::new(&url, t, &w, w.souls[k]).await);
+    }
+    let s = Site {
+        w: &w,
+        g,
+        crew: pinned_activity(&w, "mars:carry_activity"),
+    };
+    // As built: every node, where each part rests, and the slots' places (the bays and stands never move).
+    let built: std::collections::BTreeSet<Id> = {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let mut out = std::collections::BTreeSet::new();
+        let mut stack = vec![t.handle(w.root).unwrap()];
+        while let Some(h) = stack.pop() {
+            out.insert(t.node(h).unwrap().id());
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+        }
+        out
+    };
+    let start: Vec<_> = parts.iter().map(|p| where_is(&w, *p)).collect();
+    let home = |k: usize| start[k].2;
+    let (ua, ub, ll, lr) = (
+        slots["upright_a"],
+        slots["upright_b"],
+        slots["beam_low_l"],
+        slots["beam_low_r"],
+    );
+    let places = |bay: Id| {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let p = sim::ground::scene::slot_points(t, t.handle(bay).unwrap(), t.handle(g).unwrap())
+            .unwrap();
+        let at = |k: u64| p.iter().find(|(n, _)| *n == k).unwrap().1;
+        (at(ua), at(ub), at(ll), at(lr))
+    };
+    let (w_a, w_b, w_l, w_r) = places(bw);
+    let (m_a, m_b, m_l, m_r) = places(bm);
+    let (e_a, e_b, e_l, e_r) = places(be);
+    let refused = |got: &Got, name: &str, what: &str| {
+        println!("{what}: {got:?}");
+        assert_eq!((got.kind, got.reason.as_str()), (2, name), "{what}");
+    };
+    let [s1, s2, s3, s4, s5, s6] = &mut souls[..] else {
+        unreachable!()
+    };
+
+    // Build. The middle bay: team 1 (Souls 1, 2) carries frame A into `upright_a` and stays to hold it, while team 2
+    // (Souls 4, 5) carries its frame from the east yard to wait 3 m south of it; then it steps up to 0.4 m short of
+    // the slot, from where each of its carriers still reaches its hold where the frame would go (#5067).
+    let wait_a = v3(m_a.x, 0, m_a.z - 400_000);
+    let far_a = v3(m_a.x, 0, m_a.z - 3_000_000);
+    let (to_ma, to_wait) = ([m_a], [far_a]);
+    let (crew_ma, crew_mb) = tokio::join!(
+        carry_in(
+            &s,
+            s1,
+            s2,
+            ma,
+            frame_ends,
+            &to_ma,
+            into_slot(bm, ua),
+            "team 1 seats frame A in the middle bay and holds it"
+        ),
+        async {
+            // Team 2 comes to its stand's east carrier place from the east: walked to straight from the west yard's
+            // side, it stopped 0.7 m short of it (from the south) or was not answered in 30 s (from the north).
+            for at in [
+                (
+                    v3(90_000_000, 0, -20_000_000),
+                    v3(86_000_000, 0, -20_000_000),
+                ),
+                (
+                    v3(90_000_000, 0, -24_150_000),
+                    v3(86_000_000, 0, -22_000_000),
+                ),
+            ] {
+                walk_two(&s, s4, s5, at, "team 2 to the east stand").await;
+            }
+            take_along(
+                &s,
+                s4,
+                s5,
+                mb,
+                frame_ends,
+                &to_wait,
+                "team 2 brings frame B to the middle bay",
+            )
+            .await
+        },
+    );
+    walk_two(&s, s4, s5, frame_ends(wait_a), "team 2 up to upright_a").await;
+    let was = where_is(&w, crew_mb);
+    let got = s4.act("part:put", crew_mb, into_slot(bm, ua)).await;
+    refused(
+        &got,
+        "slot.occupied",
+        "team 2 puts its frame in upright_a, where team 1's frame stands",
+    );
+    assert_eq!(
+        where_is(&w, ma).0,
+        Some(bm),
+        "frame A still in the middle bay"
+    );
+    assert_eq!(
+        where_is(&w, mb).0,
+        Some(crew_mb),
+        "team 2's frame still rides its crew"
+    );
+    assert_eq!(where_is(&w, crew_mb), was, "and nothing moved");
+    // Team 2 brings its frame round the bay ([`frame_legs`]) to `upright_b`, while Soul 3 stands where frame B's west
+    // column would be.
+    let column = v3(m_b.x - 572_000, 0, m_b.z);
+    let ((), got) = tokio::join!(
+        walk_two(&s, s4, s5, frame_ends(m_b), "team 2 round frame A"),
+        s3.act("eden:walk", g, to_point(column)),
+    );
+    assert_eq!(got.kind, 1, "Soul 3 to upright_b: {got:?}");
+    let was = where_is(&w, crew_mb);
+    let got = s4.act("part:put", crew_mb, into_slot(bm, ub)).await;
+    refused(
+        &got,
+        "site.occupied",
+        "team 2 puts its frame in upright_b, where Soul 3 stands",
+    );
+    assert_eq!(
+        where_is(&w, mb).0,
+        Some(crew_mb),
+        "team 2's frame still rides its crew"
+    );
+    assert_eq!(where_is(&w, crew_mb), was, "and nothing moved");
+    // Soul 3 steps out of the bay to the west; team 2's frame goes in, and team 2 stays to hold it.
+    let got = s3
+        .act(
+            "eden:walk",
+            g,
+            to_point(v3(m_b.x - 3_000_000, 0, m_b.z + 2_000_000)),
+        )
+        .await;
+    assert_eq!(got.kind, 1, "Soul 3 steps out: {got:?}");
+    let got = put_part(s4, crew_mb, into_slot(bm, ub)).await;
+    println!("team 2 seats frame B in the middle bay, Soul 3 gone: {got:?}");
+    assert_eq!(got.kind, 1, "frame B seated, team 2 holding it");
+    // The beams by Souls 3 and 6, each joined to both frames; then the holders let go.
+    beam_in(
+        &s,
+        s3,
+        s6,
+        beam[0],
+        bm,
+        ll,
+        m_l,
+        "Souls 3 and 6 seat beam 1 in the middle bay",
+    )
+    .await;
+    beam_in(
+        &s,
+        s3,
+        s6,
+        beam[1],
+        bm,
+        lr,
+        m_r,
+        "Souls 3 and 6 seat beam 2 in the middle bay",
+    )
+    .await;
+    let_go(s1, s2, crew_ma, "team 1 lets go of frame A").await;
+    let_go(s4, s5, crew_mb, "team 2 lets go of frame B").await;
+    stands(&w, bm, "middle");
+
+    // The east bay: team 2 its frame A, Souls 3 and 6 its frame B (each crew of two holding its frame), team 1 its
+    // beams, all from the east yard.
+    let crew_ea = carry_in(
+        &s,
+        s4,
+        s5,
+        ea,
+        frame_ends,
+        &[e_a],
+        into_slot(be, ua),
+        "team 2 seats frame A in the east bay and holds it",
+    )
+    .await;
+    let crew_eb = carry_in(
+        &s,
+        s3,
+        s6,
+        eb,
+        frame_ends,
+        &[v3(e_b.x + 3_000_000, 0, e_b.z), e_b],
+        into_slot(be, ub),
+        "Souls 3 and 6 seat frame B in the east bay and hold it",
+    )
+    .await;
+    beam_in(
+        &s,
+        s1,
+        s2,
+        beam[4],
+        be,
+        lr,
+        e_r,
+        "team 1 seats beam 5 in the east bay",
+    )
+    .await;
+    beam_in(
+        &s,
+        s1,
+        s2,
+        beam[5],
+        be,
+        ll,
+        e_l,
+        "team 1 seats beam 6 in the east bay",
+    )
+    .await;
+    let_go(s4, s5, crew_ea, "team 2 lets go of east frame A").await;
+    let_go(s3, s6, crew_eb, "Souls 3 and 6 let go of east frame B").await;
+    stands(&w, be, "east");
+
+    // The west bay: team 1 its frame A, Souls 3 and 6 its frame B, team 2 its beams, all from the west yard.
+    let crew_wa = carry_in(
+        &s,
+        s1,
+        s2,
+        wa,
+        frame_ends,
+        &[w_a],
+        into_slot(bw, ua),
+        "team 1 seats frame A in the west bay and holds it",
+    )
+    .await;
+    let crew_wb = carry_in(
+        &s,
+        s3,
+        s6,
+        wb,
+        frame_ends,
+        &[v3(w_b.x - 3_000_000, 0, w_b.z), w_b],
+        into_slot(bw, ub),
+        "Souls 3 and 6 seat frame B in the west bay and hold it",
+    )
+    .await;
+    beam_in(
+        &s,
+        s4,
+        s5,
+        beam[2],
+        bw,
+        ll,
+        w_l,
+        "team 2 seats beam 3 in the west bay",
+    )
+    .await;
+    beam_in(
+        &s,
+        s4,
+        s5,
+        beam[3],
+        bw,
+        lr,
+        w_r,
+        "team 2 seats beam 4 in the west bay",
+    )
+    .await;
+    let_go(s1, s2, crew_wa, "team 1 lets go of west frame A").await;
+    let_go(s3, s6, crew_wb, "Souls 3 and 6 let go of west frame B").await;
+    for (bay, name) in [(bw, "west"), (bm, "middle"), (be, "east")] {
+        stands(&w, bay, name);
+    }
+
+    // Take down, in reverse. The west bay: team 1 holds its frame A and Souls 3 and 6 its frame B again, from behind
+    // their posts; team 2 takes its beams out and lays each where it lay; then each hold crew takes its frame home.
+    let hold_wa = hold_two(&s, s1, s2, wa, w_a, -1, "team 1 holds west frame A again").await;
+    let hold_wb = hold_two(
+        &s,
+        s3,
+        s6,
+        wb,
+        w_b,
+        1,
+        "Souls 3 and 6 hold west frame B again",
+    )
+    .await;
+    beam_out(
+        &s,
+        s4,
+        s5,
+        beam[3],
+        w_r,
+        home(9),
+        "team 2 takes beam 4 out of the west bay",
+    )
+    .await;
+    beam_out(
+        &s,
+        s4,
+        s5,
+        beam[2],
+        w_l,
+        home(8),
+        "team 2 takes beam 3 out of the west bay",
+    )
+    .await;
+    frame_home(
+        &s,
+        s3,
+        s6,
+        hold_wb,
+        wb,
+        (stand_w2, 1, home(3)),
+        "Souls 3 and 6 take west frame B home",
+    )
+    .await;
+    frame_home(
+        &s,
+        s1,
+        s2,
+        hold_wa,
+        wa,
+        (stand, 2, home(2)),
+        "team 1 takes west frame A home",
+    )
+    .await;
+    // The east bay: team 2 holds its frame A, Souls 3 and 6 its frame B; team 1 takes its beams out.
+    let hold_ea = hold_two(&s, s4, s5, ea, e_a, -1, "team 2 holds east frame A again").await;
+    let hold_eb = hold_two(
+        &s,
+        s3,
+        s6,
+        eb,
+        e_b,
+        1,
+        "Souls 3 and 6 hold east frame B again",
+    )
+    .await;
+    beam_out(
+        &s,
+        s1,
+        s2,
+        beam[5],
+        e_l,
+        home(11),
+        "team 1 takes beam 6 out of the east bay",
+    )
+    .await;
+    beam_out(
+        &s,
+        s1,
+        s2,
+        beam[4],
+        e_r,
+        home(10),
+        "team 1 takes beam 5 out of the east bay",
+    )
+    .await;
+    frame_home(
+        &s,
+        s3,
+        s6,
+        hold_eb,
+        eb,
+        (stand_e2, 1, home(5)),
+        "Souls 3 and 6 take east frame B home",
+    )
+    .await;
+    frame_home(
+        &s,
+        s4,
+        s5,
+        hold_ea,
+        ea,
+        (stand_e, 2, home(4)),
+        "team 2 takes east frame A home",
+    )
+    .await;
+    // The middle bay: team 1 holds its frame A and team 2 its frame B; Souls 3 and 6 take its beams out; then each
+    // team takes its frame home, round the bays it passes ([`frame_home`], #5441).
+    {
+        let hold_ma = hold_two(&s, s1, s2, ma, m_a, -1, "team 1 holds frame A again").await;
+        let hold_mb = hold_two(&s, s4, s5, mb, m_b, 1, "team 2 holds frame B again").await;
+        beam_out(
+            &s,
+            s3,
+            s6,
+            beam[1],
+            m_r,
+            home(7),
+            "Souls 3 and 6 take beam 2 out of the middle bay",
+        )
+        .await;
+        let what = "Souls 3 and 6 take beam 1 out of the middle bay";
+        if !beam_one_out(&s, &socket, &d, (&mut *s3, &mut *s6), beam[0], (m_l, home(6)), lead, what).await {
+            return;
+        }
+        frame_home(
+            &s,
+            s1,
+            s2,
+            hold_ma,
+            ma,
+            (stand, 1, home(0)),
+            "team 1 takes frame A home",
+        )
+        .await;
+        frame_home(
+            &s,
+            s4,
+            s5,
+            hold_mb,
+            mb,
+            (stand_e, 1, home(1)),
+            "team 2 takes frame B home",
+        )
+        .await;
+    }
+
+    // Every part where it started, under its id; every node of the world as built still there; the log replays.
+    for (p, was) in parts.iter().zip(&start) {
+        let now = where_is(&w, *p);
+        println!(
+            "part {}: was in {:?} slot {:?} at ({}, {}) mm, now in {:?} slot {:?} at ({}, {}) mm",
+            p.counter(),
+            was.0.map(|i| i.counter()),
+            was.1,
+            was.2.x / 1000,
+            was.2.z / 1000,
+            now.0.map(|i| i.counter()),
+            now.1,
+            now.2.x / 1000,
+            now.2.z / 1000
+        );
+        assert_eq!((now.0, now.1), (was.0, was.1), "back where it started");
+        let off =
+            (i128::from(now.2.x - was.2.x).pow(2) + i128::from(now.2.z - was.2.z).pow(2)).isqrt();
+        assert!(off < 5_000, "within 5 mm of where it lay: {off} µm");
+    }
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let missing: Vec<Id> = built
+        .iter()
+        .filter(|id| t.handle(**id).is_none())
+        .copied()
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "every node as built is still there: {missing:?}"
+    );
+    println!(
+        "{} nodes as built, all still there; the log replays to here",
+        built.len()
+    );
+}
+
+/// `a4`, the back leading beam 1's carry: it only says what happened.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_whole_the_back_leads_beam_one() {
+    a4_whole("hab", 1).await;
+}
+
+/// `a4`, the front leading beam 1's carry: it only says what happened.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5625: a diagnosis, run by name"]
+async fn a4_whole_the_front_leads_beam_one() {
+    a4_whole("haf", 0).await;
 }
 
 /// What the world said of a body in an entry of its own (`worldd::unstick`), and whether it moved it.
