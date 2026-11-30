@@ -396,6 +396,8 @@ enum End {
     /// The client's own `carry to` 8 m east over where it stood, sent by the crew's first or second, and each refusal's
     /// named next followed by the point it names first (0) or second (1).
     Next(usize, usize),
+    /// Every walk of the crew's the client's own: each from about 2.5 m off by `carry grip`, then `carry to` 8 m east.
+    Client,
     /// Held up as in [`End::Next`], then one way out that the refusal may not name ([`way_out`]), from its own start.
     Out(Out),
     /// One crew carries it 12 m east twice, along two lines 8 m apart: where nothing stood, then over where it stood.
@@ -663,8 +665,34 @@ fn at_each_change(case: &Case, end: End) {
         .map(|s| Hand::new(&socket, &w, *s))
         .collect();
     let ends = |p: Vec3| [v3(p.x + case.half, 0, p.z), v3(p.x - case.half, 0, p.z)];
-    for (hand, p) in hands.iter_mut().zip(ends(home)) {
-        hand.walk_to(g, p);
+    if end == End::Client {
+        // Somewhere near first, not at its ends: a Soul has a body only once it has walked. Then the client's `carry grip`.
+        for (hand, p) in hands.iter_mut().zip([
+            v3(home.x + 2_400_000, 0, home.z - 900_000),
+            v3(home.x - 2_300_000, 0, home.z + 1_100_000),
+        ]) {
+            hand.walk_to(g, p);
+            let got = socket_end(&mut hand.s);
+            assert_eq!(got.kind, 1, "near the stand: {got:?}");
+        }
+        let ids = [0, 1].map(|k| body_of(&w, w.souls[k]));
+        at_rest(&w, &socket, &ids);
+        let grips = ["front", "back"].map(|which| {
+            let req = format!(
+                r#"{{"kind":"carry","do":"grip","thing":"{}","end":"{which}"}}"#,
+                full(part)
+            );
+            let me = ids[usize::from(which == "back")];
+            client_walks(&w, part, (ids[0], ids[1]), me, part, &req, true).0
+        });
+        for (hand, walks) in hands.iter_mut().zip(&grips) {
+            assert_eq!(walks.len(), 1, "one walk to a grip: {walks:?}");
+            hand.send("eden:walk", g, walks[0].clone());
+        }
+    } else {
+        for (hand, p) in hands.iter_mut().zip(ends(home)) {
+            hand.walk_to(g, p);
+        }
     }
     for (k, hand) in hands.iter_mut().enumerate() {
         let got = socket_end(&mut hand.s);
@@ -727,6 +755,18 @@ fn at_each_change(case: &Case, end: End) {
             home,
             (sender, point),
         );
+        return;
+    }
+    if end == End::Client {
+        let goal = format!(
+            "{:.3},{:.3}",
+            (home.x + 8 * M) as f64 / 1e6,
+            home.z as f64 / 1e6
+        );
+        carriers(&w, &mut shadow, crew, "taken by carry grip, before", 8 * M);
+        let got = carry_to((&w, crew, part), &mut hands, 0, &goal);
+        carriers(&w, &mut shadow, crew, "after the client's carry to", 2 * M);
+        assert_eq!(got.kind, 1, "the client's carry to {goal}: {got:?}");
         return;
     }
     if let End::Out(out) = end {
@@ -1344,6 +1384,13 @@ fn a_crew_carries_a_frame_over_where_it_stood() {
 #[test]
 fn one_crew_carries_a_frame_where_nothing_stood_then_over_where_it_stood() {
     at_each_change(&FRAME, End::Same);
+}
+
+/// Shows: whether a crew whose every walk is the client's own (`carry grip`, then `carry to`) gets over where the frame
+/// it took off its stand stood. Its client is the copied helper's, not the full command line or its daemon.
+#[test]
+fn a_crew_by_the_clients_own_grips_and_carry_to_gets_over_where_its_frame_stood() {
+    at_each_change(&FRAME, End::Client);
 }
 
 /// Shows: whether each refusal's next gets a crew over where its frame stood, as each carrier and by each point named.
