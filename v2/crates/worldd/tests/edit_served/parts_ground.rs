@@ -213,6 +213,14 @@ impl Prober {
             at.x / 1000,
             at.z / 1000
         );
+        // The reader's check on a known case: the engine measured field 7 from its own place for this body.
+        if got.kind == 1 {
+            let mm = said.expect("NO RESULT: a done walk's end says how far off it was");
+            assert!(
+                (off - mm as i64).abs() <= 1,
+                "NO RESULT: the checked reader has it {off} mm off, the engine {mm} mm"
+            );
+        }
         match (got.kind, got.reason.as_str(), off) {
             (2, "walk.no-ground-there" | "walk.stopped-short", _) => Some(false),
             (1, _, 300..) => Some(false),
@@ -1064,6 +1072,40 @@ fn over(w: &Seeded, hands: &mut [Hand], crew: Id, shadow: &mut Shadow, from: Vec
     assert_eq!(got.kind, 1, "carried 8 m east: {got:?}");
 }
 
+/// Soul 3's route from `start` to `goal`, 2 m apart along z, by every logged row: all of it is printed, and where it
+/// ended. Its approach, every row more than 0.7 m short of the goal (before any cut round the goal could turn it), must
+/// be within 50 mm of the straight line, or going round something makes this walk unlike the others it is compared
+/// with. A walk refused before it moved has no route, so it is told apart from one that moved.
+fn approach(name: &str, side: &str, (start, goal): (Vec3, Vec3), route: &[Vec3], ends: Vec3) {
+    let before: Vec<&Vec3> = (route.iter())
+        .filter(|p| (p.z - goal.z).abs() > 700_000)
+        .collect();
+    let off = before.iter().map(|p| (p.x - goal.x).abs() / 1000).max();
+    let far: i64 = route.windows(2).map(|p| apart_mm(p[0], p[1])).sum();
+    println!(
+        "    ROUTE to {name} from the {side}: start asked ({}, {}) mm; ended at {ends:?}, {} mm from the goal; {} rows, {far} mm long; its approach ({} rows) at most {off:?} mm off the straight line; all of it (mm): {:?}",
+        start.x / 1000,
+        start.z / 1000,
+        apart_mm(ends, goal),
+        route.len(),
+        before.len(),
+        route
+            .iter()
+            .map(|p| [p.x / 1000, p.z / 1000])
+            .collect::<Vec<_>>()
+    );
+    if route.len() < 2 {
+        println!(
+            "    ROUTE to {name} from the {side}: it didn't move: refused before it set off, so it has no route to compare"
+        );
+        return;
+    }
+    assert!(
+        !before.is_empty() && off.is_some_and(|mm| mm <= 50),
+        "NO RESULT: Soul 3's approach to {name} from the {side} isn't a straight one like the others': {off:?} mm off"
+    );
+}
+
 /// One crew carries the part the same 12 m east twice, from 4 m west of the place's line: 8 m south of where it stood
 /// (nothing stood there), then over where it stood. Between them Soul 3 reads the running world's ground where it stood
 /// (both its boxes), with the crew away, and each reading is compared with the copied ground.
@@ -1111,7 +1153,11 @@ fn same_crew(
                 Some(true),
                 "NO RESULT: Soul 3 isn't where its walk from the {side} starts"
             );
+            let mark = all_parts(w).len();
             let walked = soul.read(w, socket, p);
+            let route = way(w, body_of(w, w.souls[2]), mark);
+            let ends_at = at_rest(w, socket, &[body_of(w, w.souls[2])])[0];
+            approach(name, side, (start, p), &route, ends_at);
             let copied = holds(&mut shadow.town, w.ground, p);
             let (copy, rules) = served_copy(w);
             let built = holds(&mut committed_town(&copy, rules, w.ground), w.ground, p);
