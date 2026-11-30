@@ -393,6 +393,30 @@ fn asked_in<'a>(
     out
 }
 
+/// Each walk's end in `effects` (`souls:move-ended`): its body (field 1), whether it says it ended at its point (the word
+/// `done` in field 2, and 0 mm in field 7), and all its fields: 7 is how far off its point it ended, mm, and 11 the
+/// other body nearest that point. A walk refused before it started has none. No word here is an arrival.
+fn ends_in<'a>(
+    effects: impl Iterator<Item = (usize, &'a replica::effects::Effect)>,
+) -> Result<Vec<(Id, bool, String)>, String> {
+    let mut out = Vec::new();
+    for (part, e) in effects {
+        for ev in e.events.iter().flatten() {
+            if ev.name.as_str() != answers::MOVE_ENDED {
+                continue;
+            }
+            let full = format!("{} {} (part {part})", answers::MOVE_ENDED, said(&ev.fields));
+            let body = (ev.fields.get(&1))
+                .and_then(|v| replica::effects::read_id(v).ok())
+                .ok_or_else(|| format!("THE READER FAILS: no body in field 1: {full}"))?;
+            let there = ev.fields.get(&2) == Some(&Value::Bytes(b"done".to_vec()))
+                && ev.fields.get(&7) == Some(&Value::Uint(0));
+            out.push((body, there, full));
+        }
+    }
+    Ok(out)
+}
+
 fn effects_of(
     parts: &[replica::effects::Part],
     from: usize,
@@ -2348,6 +2372,47 @@ fn onto_0_move_reader() {
             "THE READER CAN'T FAIL: {e:?}"
         );
     }
+    // A walk's end: at its point only with the word `done` and 0 mm, and every field is given.
+    let end = |word: &str, mm: Option<u64>, by: Option<Id>| {
+        let mut e = way.clone();
+        let ev = &mut e.events.as_mut().expect("its event")[0];
+        ev.name = Name::new(answers::MOVE_ENDED).unwrap();
+        ev.fields = BTreeMap::from([
+            (1, body.to_value()),
+            (2, Value::Bytes(word.as_bytes().to_vec())),
+        ]);
+        ev.fields.extend(mm.map(|mm| (7, Value::Uint(mm))));
+        ev.fields.extend(by.map(|by| (11, by.to_value())));
+        e
+    };
+    for (word, mm, by, there) in [
+        ("done", Some(0), None, true),
+        ("done", Some(697), None, false),
+        ("done", None, None, false),
+        (answers::DONE_SHORT, Some(412), Some(other), false),
+        (answers::DONE_SHORT, Some(0), Some(other), false),
+        (answers::GOAL_MOVED, Some(300), None, false),
+        ("goal-unreachable", None, None, false),
+    ] {
+        let e = end(word, mm, by);
+        let got = ends_in(std::iter::once((0, &e))).expect("the reader reads it");
+        say!("KNOWN: a walk's end: {got:?}");
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].0, got[0].1), (body, there), "{word} {mm:?}");
+        assert!(got[0].2.contains(&format!("2: {word:?}")), "{got:?}");
+        assert_eq!(got[0].2.contains("7: "), mm.is_some(), "{got:?}");
+        assert_eq!(got[0].2.contains("11: "), by.is_some(), "{got:?}");
+    }
+    assert!(ends_in(std::iter::once((0, &aside))).is_ok_and(|e| e.is_empty()));
+    let mut unnamed = end("done", Some(0), None);
+    unnamed.events.as_mut().expect("its event")[0]
+        .fields
+        .remove(&1);
+    let got = ends_in(std::iter::once((0, &unnamed)));
+    assert!(
+        got.is_err_and(|e| e.starts_with("THE READER FAILS")),
+        "THE READER CAN'T FAIL: {unnamed:?}"
+    );
     say!("KNOWN: the reader's every answer is as it must be");
 }
 
@@ -2578,6 +2643,8 @@ fn off_frame(w: &Seeded, ids: (Id, Id), both: &[Vec3], p: Vec3) -> Result<(bool,
 /// What was read of a body after one of its walks: each condition holds, fails, or could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Facts {
+    /// Its walk was done, and it is at rest at least 900 mm from where it was at rest before it ([`walked`]).
+    walked: Option<bool>,
     /// At rest, by two agreeing reads.
     rest: Option<bool>,
     /// At least 280 mm from every box of the tree that a body meets.
@@ -2586,7 +2653,7 @@ struct Facts {
     posts: Option<bool>,
     /// No other body's middle nearer than 300 mm.
     apart: Option<bool>,
-    /// The mover holds where it stopped, by a real walk.
+    /// The mover holds where it stopped, by a real walk. Asked only of the third Soul in its first part.
     mover: Option<bool>,
     /// The world moved someone, anyone, since its walk was sent.
     moved: Option<bool>,
@@ -2606,8 +2673,58 @@ enum LiveOut {
     Undecided,
 }
 
+/// Whether a walk worked: answered done (kind 1), and at rest at least 900 mm from its place at rest before it. A
+/// refused one did not, wherever its body is; a done one with a place that wasn't read is not known.
+fn walked(kind: u64, from: Option<Vec3>, at: Option<Vec3>) -> Option<bool> {
+    match (kind == 1, from.zip(at)) {
+        (false, _) => Some(false),
+        (true, both) => both.map(|(from, at)| plan(from, at) >= 900_000),
+    }
+}
+
+/// What a walk's facts say of its body, only when it is `judge`d: a carrier's walk, or any walk after the leave, never
+/// is, so none of them says out.
+fn judged(f: Facts, judge: bool) -> Option<LiveOut> {
+    judge.then(|| live_out(f))
+}
+
+/// What the body of Soul `k` overlaps with everyone at `all`: a post of the frame or a box of the tree nearer than
+/// 280 mm, or a body whose middle is nearer than 300 mm. Also what can't be read.
+fn overlaps(c: &Crew, all: &[Vec3], k: usize) -> Vec<String> {
+    let p = all[k];
+    let mut out = Vec::new();
+    let off = off_frame(&c.w, (c.part, c.crew), &all[..2], p);
+    if off.as_ref().map_or(true, |o| o.1 < RADIUS) {
+        out.push(format!("the frame's nearest post: {}", said_off(&off)));
+    }
+    if let Some(mm) = off_a_box(&c.w, p).filter(|mm| *mm < HUMAN_RADIUS) {
+        out.push(format!(
+            "a box of the tree, {mm} mm off; boxes near: {:?}",
+            solids_near(&c.w, p)
+        ));
+    }
+    for (o, q) in all.iter().enumerate() {
+        if o != k && plan(p, *q) < 300_000 {
+            out.push(format!(
+                "Soul {o}'s body, {} µm middle to middle",
+                plan(p, *q)
+            ));
+        }
+    }
+    out
+}
+
+/// How far from the frame's nearest post, with where that distance comes from.
+fn said_off(off: &Result<(bool, i64), String>) -> String {
+    match off {
+        Ok((true, um)) => format!("{um} µm (held, so arithmetic)"),
+        Ok((false, um)) => format!("{um} µm (not held, so from its place in the tree)"),
+        Err(e) => format!("not read: {e}"),
+    }
+}
+
 fn live_out(f: Facts) -> LiveOut {
-    let all = [f.rest, f.boxes, f.posts, f.apart, f.mover];
+    let all = [f.walked, f.rest, f.boxes, f.posts, f.apart, f.mover];
     if all.contains(&Some(false)) {
         LiveOut::No
     } else if all.contains(&None) || f.moved.is_none() {
@@ -2662,13 +2779,19 @@ impl Live {
                 .map(|(_, q)| plan(*p, *q))
                 .collect();
             say!(
-                "{what}: RECORD: Soul {k}: {:?} µm from the frame's nearest post (held, arithmetic: true), {:?} mm from the nearest box of the tree, {apart:?} µm from the others; its links with the crew {:?}",
-                off_frame(&c.w, ids, &at[..2], *p),
+                "{what}: RECORD: Soul {k}: its body overlaps {:?}; from the frame's nearest post {}; {:?} mm from the nearest box of the tree, {apart:?} µm from the others; its links with the crew {:?}",
+                overlaps(c, &at, k),
+                said_off(&off_frame(&c.w, ids, &at[..2], *p)),
                 off_a_box(&c.w, *p),
                 linked(&c.w, c.bodies[k], c.crew)
             );
         }
         let parts = all_parts(&c.w.dir);
+        let ends = ends_in(effects_of(&parts, 0));
+        say!(
+            "{what}: RECORD: how each walk since the world began ended, where it doesn't say it ended at its point: {:?}",
+            ends.map(|all| all.into_iter().filter(|e| !e.1).collect::<Vec<_>>())
+        );
         let moves = moves_in(effects_of(&parts, 0));
         say!(
             "{what}: RECORD: every move by the world since the world began {moves:?}; not moves: {:?}; the world's output {:?}",
@@ -2701,8 +2824,10 @@ impl Live {
         }
     }
 
-    /// Soul `k`'s walk, with no crew named, to `to`: its whole answer and facts are said.
-    fn walk(&mut self, k: usize, to: Vec3, how: &str) -> (LiveOut, Got) {
+    /// Soul `k`'s walk, with no crew named, to `to`: its whole answer and facts are said. With `judge` (only the third
+    /// Soul's first part) the mover is asked too, by more walks of its own, and it is said whether it is out. Without
+    /// it, this is the only walk sent, and nothing is called out.
+    fn walk(&mut self, k: usize, to: Vec3, how: &str, judge: bool) -> (Facts, Got) {
         let what = format!("{}: Soul {k}, {how}", self.what);
         let from = self.rest();
         if let (Ok(from), true) = (&from, k < 3) {
@@ -2712,7 +2837,18 @@ impl Live {
         self.c.hands[k].crew = None;
         self.c.hands[k].walk_to(self.c.w.ground, to);
         let got = socket_end(&mut self.c.hands[k].s);
+        let at = self.rest();
+        let place = |all: &Result<Vec<Vec3>, String>| all.as_ref().ok().map(|all| all[k]);
+        let ends = ends_in(effects_of(&all_parts(&self.c.w.dir), mark));
+        say!(
+            "{what}: ITS WALK: {got:?}; it moved {:?} µm, and is at {:?}, {:?} µm from its point (a done isn't an arrival); its body overlaps {:?}; how walks ended since it was sent (body, at its point by its own words, all fields; none if refused before it started): {ends:?}",
+            place(&from).zip(place(&at)).map(|(a, b)| plan(a, b)),
+            place(&at),
+            place(&at).map(|p| plan(p, to)),
+            at.as_ref().map(|all| overlaps(&self.c, all, k))
+        );
         let mut f = Facts {
+            walked: walked(got.kind, place(&from), place(&at)),
             rest: None,
             boxes: None,
             posts: None,
@@ -2721,7 +2857,6 @@ impl Live {
             moved: None,
             before: k < 3 && self.before[k],
         };
-        let at = self.rest();
         let mut off = Err("not read".to_owned());
         if let Ok(all) = &at {
             let (c, p) = (&mut self.c, all[k]);
@@ -2731,8 +2866,9 @@ impl Live {
             f.posts = off.as_ref().ok().map(|o| o.1 >= RADIUS);
             let near = (0..all.len()).any(|o| o != k && plan(all[o], p) < 300_000);
             f.apart = Some(!near);
-            // The mover is asked only where nothing else says it is not out: to 0.9 m farther from the frame, and back.
-            let clear = [f.boxes, f.posts, f.apart] == [Some(true); 3];
+            // The mover is asked only after a walk that worked, where its place says nothing against it: to 0.9 m
+            // farther from the frame, and back.
+            let clear = judge && [f.walked, f.boxes, f.posts, f.apart] == [Some(true); 4];
             if let (true, Ok((_, (mid, _)))) = (clear, frame_pose(&c.w, (c.part, c.crew))) {
                 let far = plan(p, mid).max(1);
                 let m =
@@ -2755,26 +2891,40 @@ impl Live {
         if moves.as_ref().is_ok_and(|m| !m.is_empty()) {
             say!("REPORT: MOVED BY THE WORLD: {what}, since its walk was sent: {moves:?}");
         }
-        let out = live_out(f);
+        let out = match judged(f, judge) {
+            Some(out) => format!("OUT: {out:?}"),
+            None => format!("NOT JUDGED; it walked: {:?}", f.walked),
+        };
         say!(
-            "{what}: from {from:?} to {to:?}: {got:?}; now {at:?}; the frame's nearest post (held, µm) {off:?}; {f:?}: {out:?}; moves since it was sent {moves:?}"
+            "{what}: from {from:?} to {to:?}: {got:?}; now {at:?}; from the frame's nearest post {}; {f:?}: {out}; moves since it was sent {moves:?}",
+            said_off(&off)
         );
         if k < 3
             && let Ok(all) = self.rest()
         {
             self.last[k] = (all_parts(&self.c.w.dir).len(), all[k]);
         }
-        (out, got)
+        (f, got)
     }
 
     /// Soul `k` walks to `to`; a refusal's next is followed once: the same walk again, a point beside it on its left then
     /// on its right, then each point it names. A new next from one of those is not followed. Stops when a walk's facts
-    /// all hold. Gives each walk's answer, in order.
-    fn tries(&mut self, k: usize, to: Vec3, (x, z): (i64, i64), how: &str) -> Vec<LiveOut> {
-        let holds = |o: LiveOut| !matches!(o, LiveOut::No | LiveOut::Undecided);
-        let (out, got) = self.walk(k, to, how);
-        let mut all = vec![out];
-        if holds(out) || got.kind == 1 {
+    /// all hold (with `judge`), or when it walked (without). Gives each walk's facts, in order.
+    fn tries(
+        &mut self,
+        k: usize,
+        to: Vec3,
+        (x, z): (i64, i64),
+        how: &str,
+        judge: bool,
+    ) -> Vec<Facts> {
+        let holds = |f: Facts| match judged(f, judge) {
+            Some(out) => !matches!(out, LiveOut::No | LiveOut::Undecided),
+            None => f.walked == Some(true),
+        };
+        let (facts, got) = self.walk(k, to, how, judge);
+        let mut all = vec![facts];
+        if holds(facts) || got.kind == 1 {
             return all;
         }
         let mut nexts = Vec::new();
@@ -2808,9 +2958,9 @@ impl Live {
             );
         }
         for (next, to) in nexts {
-            let (out, _) = self.walk(k, to, &format!("{how}, its next: {next}"));
-            all.push(out);
-            if holds(out) {
+            let (facts, _) = self.walk(k, to, &format!("{how}, its next: {next}"), judge);
+            all.push(facts);
+            if holds(facts) {
                 break;
             }
         }
@@ -2925,9 +3075,9 @@ fn third_first(live: &mut Live, way: Vec3) -> LiveOut {
             None => ("back the way it came".to_owned(), metre_from(at[2], way)),
         };
         let to = v3(whole(at[2].x + step.0), 0, whole(at[2].z + step.1));
-        for out in live.tries(2, to, step, &how) {
-            match out {
-                LiveOut::Yes | LiveOut::AfterMove | LiveOut::MovedBefore => return out,
+        for facts in live.tries(2, to, step, &how, true) {
+            match live_out(facts) {
+                out @ (LiveOut::Yes | LiveOut::AfterMove | LiveOut::MovedBefore) => return out,
                 LiveOut::Undecided => undecided = true,
                 LiveOut::No => {}
             }
@@ -2962,9 +3112,13 @@ fn carrier_after(live: &mut Live, k: usize) -> Vec<String> {
             return;
         };
         let to = v3(whole(at[j].x + step.0), 0, whole(at[j].z + step.1));
-        let out = live.tries(j, to, step, how);
-        if !out.contains(&LiveOut::Yes) {
-            report.push(format!("Soul {j}, {how}: {out:?}"));
+        let facts = live.tries(j, to, step, how, false);
+        // Reported unless its last walk worked, every other fact of where it then is holds, and the world moved nobody.
+        let worked = facts
+            .last()
+            .is_some_and(|f| [f.walked, f.rest, f.boxes, f.posts, f.apart] == [Some(true); 5]);
+        if !worked || facts.iter().any(|f| f.moved != Some(false)) {
+            report.push(format!("Soul {j}, {how}: {facts:?}"));
         }
         live.record(&format!("AFTER Soul {j}'s walk, {how}"));
     };
@@ -2973,15 +3127,19 @@ fn carrier_after(live: &mut Live, k: usize) -> Vec<String> {
         (Ok((x, z)), Ok(at)) => v3(whole(at[k].x + x), 0, whole(at[k].z + z)),
         other => return vec![format!("UNDECIDED: {who}'s way can't be read: {other:?}")],
     };
-    let (out, got) = live.walk(
+    let (facts, got) = live.walk(
         k,
         first,
         &format!("{who}'s walk, with no crew named, before its leave"),
+        false,
     );
     say!(
-        "{}: CARRIER: {who}'s walk before its leave: {got:?}: {out:?}",
+        "{}: CARRIER: {who}'s walk before its leave: {got:?}: {facts:?}",
         live.what
     );
+    if facts.moved != Some(false) {
+        report.push(format!("{who}'s walk before its leave: {facts:?}"));
+    }
     live.record(&format!("AFTER {who}'s walk, before its leave"));
     let crew = live.c.crew;
     let got = live.c.hands[k].act("activity:leave", crew, BTreeMap::new());
@@ -3066,8 +3224,11 @@ fn onto_4_live_refused() {
                 live.record("AFTER THE THIRD SOUL'S TRIES");
                 if out != LiveOut::Yes {
                     LIVE_STOP.store(true, SeqCst);
+                    let at = live.rest();
                     let said = format!(
-                        "STOP-CLASS: {what}: the third Soul is not out by its own walk: {out:?}"
+                        "STOP-CLASS: {what}: the third Soul is not out by its own walk ({out:?}), which doesn't show it stuck: it is at {:?} and its body overlaps {:?}",
+                        at.as_ref().map(|all| all[2]),
+                        at.as_ref().map(|all| overlaps(&live.c, all, 2))
                     );
                     say!("{said}; no carrier acts");
                     return (kind, true, vec![said]);
@@ -3113,7 +3274,21 @@ fn onto_4_live_refused() {
 /// KNOWN ANSWERS for what makes a body out ([`live_out`], the function the live test calls), over every combination.
 #[test]
 fn onto_0_live_out() {
+    let p = |x: i64| Some(v3(x, 0, 0));
+    for (kind, from, at, want) in [
+        (1, p(0), p(900_000), Some(true)),
+        (1, p(0), p(899_999), Some(false)),
+        (1, p(0), p(0), Some(false)),
+        (2, p(0), p(1_000_000), Some(false)),
+        (2, p(0), p(0), Some(false)),
+        (2, None, None, Some(false)),
+        (1, None, p(0), None),
+        (1, p(0), None, None),
+    ] {
+        assert_eq!(walked(kind, from, at), want, "{kind}: {from:?} to {at:?}");
+    }
     let good = Facts {
+        walked: Some(true),
         rest: Some(true),
         boxes: Some(true),
         posts: Some(true),
@@ -3123,7 +3298,8 @@ fn onto_0_live_out() {
         before: false,
     };
     assert_eq!(live_out(good), LiveOut::Yes);
-    let each: [fn(&mut Facts, Option<bool>); 5] = [
+    let each: [fn(&mut Facts, Option<bool>); 6] = [
+        |f, v| f.walked = v,
         |f, v| f.rest = v,
         |f, v| f.boxes = v,
         |f, v| f.posts = v,
@@ -3136,6 +3312,19 @@ fn onto_0_live_out() {
             set(&mut f, value);
             assert_eq!(live_out(f), want, "{f:?}");
         }
+    }
+    // A Soul already clear of everything, whose own walk was refused (or got it no farther), is never out, even where
+    // the mover holds its place.
+    for (kind, at) in [(2, p(0)), (2, p(1_000_000)), (1, p(0)), (1, p(899_999))] {
+        let f = Facts {
+            walked: walked(kind, p(0), at),
+            ..good
+        };
+        assert_eq!(judged(f, true), Some(LiveOut::No), "{kind}, to {at:?}");
+        say!(
+            "KNOWN: already clear, its walk of kind {kind} ended at {at:?}: {:?}",
+            judged(f, true)
+        );
     }
     for (moved, before, want) in [
         (Some(true), false, LiveOut::AfterMove),
@@ -3150,10 +3339,10 @@ fn onto_0_live_out() {
         };
         assert_eq!(live_out(f), want, "{f:?}");
     }
-    // Over all 3^6 * 2 combinations: out only with every condition met, and not out whenever one fails.
+    // Over all 3^7 * 2 combinations: out only with every condition met, and not out whenever one fails.
     let values = [Some(true), Some(false), None];
     let (mut yes, mut all) = (0, 0);
-    for n in 0..values.len().pow(6) * 2 {
+    for n in 0..values.len().pow(7) * 2 {
         let v = |i: u32| values[n / values.len().pow(i) % values.len()];
         let f = Facts {
             rest: v(0),
@@ -3162,20 +3351,36 @@ fn onto_0_live_out() {
             apart: v(3),
             mover: v(4),
             moved: v(5),
-            before: n >= values.len().pow(6),
+            walked: v(6),
+            before: n >= values.len().pow(7),
         };
+        // No walk that isn't judged says anything, whatever its facts; nor could one whose mover isn't asked say out.
+        assert_eq!(judged(f, false), None, "{f:?}");
+        let unasked = live_out(Facts { mover: None, ..f });
+        assert!(
+            matches!(unasked, LiveOut::No | LiveOut::Undecided),
+            "{f:?}: {unasked:?}"
+        );
         let out = live_out(f);
-        let five = [f.rest, f.boxes, f.posts, f.apart, f.mover];
+        assert_eq!(judged(f, true), Some(out));
+        let six = [f.walked, f.rest, f.boxes, f.posts, f.apart, f.mover];
         assert_eq!(out == LiveOut::Yes, f == good, "{f:?}: {out:?}");
         assert_eq!(
             out == LiveOut::No,
-            five.contains(&Some(false)),
+            six.contains(&Some(false)),
+            "{f:?}: {out:?}"
+        );
+        assert!(
+            f.walked == Some(true) || matches!(out, LiveOut::No | LiveOut::Undecided),
             "{f:?}: {out:?}"
         );
         (yes, all) = (yes + usize::from(out == LiveOut::Yes), all + 1);
     }
-    assert_eq!((yes, all), (1, 1_458));
+    assert_eq!((yes, all), (1, 4_374));
     say!("KNOWN: out in {yes} of {all} combinations, the one with every condition met");
+    say!(
+        "KNOWN: a walk that isn't judged (a carrier's, or any after the leave) says nothing in all {all}"
+    );
 }
 
 /// KNOWN ANSWERS for the held posts' arithmetic ([`compose`] and [`off_boxes`], which the live test calls): made-up
