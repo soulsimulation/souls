@@ -1,8 +1,14 @@
 //! #5665: a crew's front leads its loaded walk when the world is killed and started again. The started world sets the
 //! load down; the gateway still holds the front's walk, unanswered, and sends it again. On a served world, with Souls'
 //! ordinary intents through a real gateway: what the old walk is answered, whether its next step works, where the load
-//! and the bodies are at rest, and every move the world made. **The crew tests state what #5665 asks, so they fail on
-//! main.** The ordinary walk's tests state what main does today.
+//! and the bodies are at rest, and every move the world made. The crew tests check what #5665 asks; the ordinary
+//! walk's tests check what main does today.
+//!
+//! What is expected on main is INFERENCE, from reading the code, until these tests have run:
+//! - **Only the two "after" tests can reproduce #5665's fault** (the old walk answered `done`, the front walking on
+//!   without its load). They are expected to fail on main on checks A, B, C and F.
+//! - **The two "before" tests do not reproduce it.** They check what should happen while the load goes down. They are
+//!   expected to fail on main only on check B, the answer's words.
 //!
 //! Ignored by default: each takes minutes and needs a new folder of its own under `$RESTART_OUT`, which it keeps. A
 //! restart is the thing tested, never a fix.
@@ -835,7 +841,8 @@ fn says_set_down(a: &Got) -> bool {
 }
 
 /// The crew's old walk reaches the started world before its load is at rest (the gateway is back at once), or after
-/// (the gateway is back only once two live reads agree that the load is at rest on the ground).
+/// (the gateway is back only once two live reads agree that the load is at rest on the ground). Only "after" can
+/// reproduce the `done` fault; "before" is expected to fail on main only on check B (INFERENCE until run).
 async fn crew(tag: &str, every: Option<&'static str>, after: bool) {
     let mut r = Run::new(tag, every, 2).await;
     let (dir, sock, ground) = (r.dir.clone(), r.sock.clone(), r.ground);
@@ -1098,25 +1105,25 @@ async fn ordinary(tag: &str, every: Option<&'static str>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "#5665: fails on main; takes minutes; needs RESTART_OUT"]
+#[ignore = "#5665: does not reproduce the `done` fault; expected to fail on main only on check B, the answer's words (INFERENCE until run); takes minutes; needs RESTART_OUT"]
 async fn crew_walk_before_the_load_is_down_after_a_log_restart() {
     crew("c-log-before", None, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "#5665: fails on main; takes minutes; needs RESTART_OUT"]
+#[ignore = "#5665: does not reproduce the `done` fault; expected to fail on main only on check B, the answer's words (INFERENCE until run); takes minutes; needs RESTART_OUT"]
 async fn crew_walk_before_the_load_is_down_after_a_checkpoint_restart() {
     crew("c-ckpt-before", Some("2048"), false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "#5665: fails on main; takes minutes; needs RESTART_OUT"]
+#[ignore = "#5665: can reproduce the `done` fault; expected to fail on main (INFERENCE until run); takes minutes; needs RESTART_OUT"]
 async fn crew_walk_after_the_load_is_down_after_a_log_restart() {
     crew("c-log-after", None, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "#5665: fails on main; takes minutes; needs RESTART_OUT"]
+#[ignore = "#5665: can reproduce the `done` fault; expected to fail on main (INFERENCE until run); takes minutes; needs RESTART_OUT"]
 async fn crew_walk_after_the_load_is_down_after_a_checkpoint_restart() {
     crew("c-ckpt-after", Some("2048"), true).await;
 }
