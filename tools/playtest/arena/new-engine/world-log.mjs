@@ -98,6 +98,60 @@ export function countPasses(value, into, depth = 0) {
   return into;
 }
 
+/** #5658: the world's records listed one by one (EVENTS), by these fixed names and nothing else. */
+export const EVENTS = ['souls:landed-on', 'souls:carry-track', 'souls:carry-set-down', 'souls:activity-joined', 'souls:activity-left', 'souls:activity-started', 'souls:activity-ended', 'souls:pass', 'souls:passed', 'souls:through', 'souls:hold-kept', 'souls:hold-ended'];
+/** One field of a listed record: an id (shortened), a whole number, a name that is in the source (else "other"), or
+ *  bytes that are one of HOWS (else "other"). No other text is ever kept. */
+const fieldOf = (v, name) => {
+  const i = idOf(v);
+  if (i) return short(i);
+  const n = whole(v);
+  if (typeof n === 'number') return Number.isFinite(n) ? n : 'other';
+  if (typeof v === 'string') return name(v);
+  if (v instanceof Uint8Array) { const t = Buffer.from(v).toString('latin1'); return HOWS.includes(t) ? t : 'other'; }
+  return 'other';
+};
+/** The listed records among a part's entries (`value`), into `out`. An effect is a map with its node (6) and its
+ *  events (8); of one whose event is named in EVENTS: the event's name, the effect's node, who acted (a Soul's short
+ *  id, "world" or "creator"), the verb of the order that caused it (`verbOf`: a name in the source or "other"; "no
+ *  order recorded" when the world caused it), and the event's fields by number (fieldOf). For a join, the body: the
+ *  first end of the link whose other end is the effect's node. */
+export function listEvents(value, out, { at, name, verbOf }, depth = 0) {
+  if (depth > 12 || value === null || typeof value !== 'object' || value instanceof Uint8Array) return out;
+  if (value instanceof Map && Array.isArray(value.get(8)) && idOf(value.get(6))) {
+    const node = idOf(value.get(6)), actor = value.get(4), cause = value.get(3);
+    for (const ev of value.get(8)) {
+      const nm = ev instanceof Map ? ev.get(1) : null;
+      if (typeof nm !== 'string' || !EVENTS.includes(nm)) continue;
+      const who = whole(actor?.get?.(1)), why = whole(cause?.get?.(1));
+      const rec = { ...at, name: nm, node: short(node), by: who === 1 ? short(idOf(actor.get(2))) : who === 3 ? 'world' : who === 2 ? 'creator' : 'other',
+        order: why === 1 ? verbOf(idOf(cause.get(2))) : 'no order recorded', f: {} };
+      if (ev.get(2) instanceof Map) for (const [k, v] of ev.get(2)) if (Number.isInteger(whole(k))) rec.f[whole(k)] = fieldOf(v, name);
+      if (nm === 'souls:activity-joined') {
+        const ends = (value.get(7) ?? []).flatMap((c) => (c instanceof Map ? [...c.values()] : [])).find((x) => Array.isArray(x) && x.length === 2 && idOf(x[0]) && idOf(x[1]) === node && !(x[0] instanceof Uint8Array));
+        rec.body = ends ? short(idOf(ends[0])) : null;
+      }
+      out.push(rec);
+    }
+    return out;
+  }
+  for (const v of value instanceof Map ? value.values() : Array.isArray(value) ? value : []) listEvents(v, out, { at, name, verbOf }, depth + 1);
+  return out;
+}
+
+/** The engine's own short id (replica `show`): two hex digits of its scope, a colon, its number. Never a name. */
+const SHOWN = '[0-9a-f]{2}:\\d+';
+const IN_THE_WAY = new RegExp(`(?:^|; )(${SHOWN}) would walk into (${SHOWN}), seated in (${SHOWN}); still held`);
+const NEXT_TO = new RegExp(`; still held; next: carry to (${SHOWN}) (-?\\d+\\.\\d{3},-?\\d+\\.\\d{3})`);
+/** #5658: what a held-up crew's refusal names, by the engine's fixed sentence and only where each id is in the engine's
+ *  exact short form in its exact place: who would walk into which part, what that is seated in, and (when the words
+ *  were not cut before it) the crew and the first point its next names. Null when the sentence is not there. */
+export const inTheWay = (detail) => {
+  const text = detail instanceof Uint8Array ? Buffer.from(detail).toString('utf8') : '';
+  const m = IN_THE_WAY.exec(text), n = NEXT_TO.exec(text);
+  return m ? { who: m[1], part: m[2], seated_in: m[3], crew: n?.[1] ?? null, aside: n?.[2] ?? null } : null;
+};
+
 /** One refusal's kept words. */
 export const keptWords = (detail) => {
   const text = detail instanceof Uint8Array ? Buffer.from(detail).toString('utf8') : '';
@@ -112,7 +166,8 @@ export const keptWords = (detail) => {
 export function readWorldLog(bytes, { codes }) {
   const note = 'the client\'s next and try are not in the world\'s log, nor what any Soul was shown, nor a refusal a client made itself';
   const name = (v) => (typeof v === 'string' && codes.has(v) ? v : 'other');
-  const verbs = new Map(), refusals = [], presence = [], here = new Map(), passes = {};
+  const verbs = new Map(), refusals = [], presence = [], here = new Map(), passes = {}, events = [];
+  const shown = (verb) => (verb === undefined ? 'not in the log' : FORMS.test(verb) || codes.has(verb) ? verb : 'other');
   let first = null, last = null, tick = null, leftBytes = 0, notSouls = 0;
   const at = (t) => ({ tick: t, s: Math.round(((t - (first ?? t)) / TICKS) * 100) / 100 });
   try {
@@ -136,6 +191,7 @@ export function readWorldLog(bytes, { codes }) {
       }
       if (r.has(TICK)) { tick = whole(r.get(TICK)); first ??= tick; last = tick; }
       countPasses(r.get(2), passes);
+      listEvents(r.get(2), events, { at: at(tick), name, verbOf: (id) => shown(id ? verbs.get(id) : undefined) });
       for (const row of r.get(ANSWERED) ?? []) {
         const frame = row.get(4);
         if (!(frame instanceof Uint8Array)) throw new Error('an answer is not bytes');
@@ -145,7 +201,7 @@ export function readWorldLog(bytes, { codes }) {
         const actor = answer.get(1), soul = whole(actor?.get?.(1)) === 1 ? idOf(actor.get(2)) : null;
         if (!soul) { notSouls++; continue; }
         const id = row.has(3) ? idOf(row.get(3)) : null, verb = id ? verbs.get(id) : undefined;
-        refusals.push({ ...at(tick), soul: short(soul), act: verb === undefined ? 'not in the log' : FORMS.test(verb) || codes.has(verb) ? verb : 'other', code: name(answer.get(4)), words: keptWords(answer.get(8)) });
+        refusals.push({ ...at(tick), soul: short(soul), act: shown(verb), code: name(answer.get(4)), words: keptWords(answer.get(8)), ...(answer.get(4) === 'souls:crew-held-up' ? { way: inTheWay(answer.get(8)) } : {}) });
       }
     }
   } catch (e) {
@@ -154,5 +210,5 @@ export function readWorldLog(bytes, { codes }) {
   }
   const byCode = {};
   for (const x of refusals) byCode[x.code] = (byCode[x.code] ?? 0) + 1;
-  return { read: true, seconds: last === null ? 0 : at(last).s, leftBytes, refusals, byCode, passes, notSouls, presence, note };
+  return { read: true, seconds: last === null ? 0 : at(last).s, leftBytes, refusals, byCode, passes, events, notSouls, presence, note };
 }

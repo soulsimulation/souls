@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { encode } from '../../../../apps/web/src/v2-engine/source/profile.ts';
 import { namesInSource } from '../../rack-bay/raise-check.mjs';
-import { WORDS, crc32c, keptWords, readWorldLog, records, short } from './world-log.mjs';
+import { EVENTS, WORDS, crc32c, inTheWay, keptWords, readWorldLog, records, short } from './world-log.mjs';
 
 const codes = namesInSource(), utf8 = (t) => new TextEncoder().encode(t);
 const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
@@ -54,7 +54,7 @@ test('known answers: each refusal\'s tick, Soul, act, code and the engine\'s own
   assert.deepEqual(got.refusals, [
     { tick: 120, s: 1, soul: 'e1e1e1e1:2', act: 'activity:leave', code: 'support.holders', words: ['would stand held by 1 of the 2 it needs', 'it is joined at 0 on left and 0 on right', 'take it down together first (part:unseat), or leave once another Soul holds it'] },
     { tick: 140, s: 2, soul: 'e1e1e1e1:1', act: 'not in the log', code: 'in-a-crew', words: [] },
-    { tick: 150, s: 2.5, soul: 'e1e1e1e1:1', act: 'eden:walk', code: 'souls:crew-held-up', words: ['is 528 mm off its place', 'would walk into', '; still held; next: carry to'] },
+    { tick: 150, s: 2.5, soul: 'e1e1e1e1:1', act: 'eden:walk', code: 'souls:crew-held-up', words: ['is 528 mm off its place', 'would walk into', '; still held; next: carry to'], way: { who: '8f:2', part: 'cd:9', seated_in: 'cd:3', crew: null, aside: null } },
   ]);
   assert.deepEqual(got.byCode, { 'support.holders': 1, 'in-a-crew': 1, 'souls:crew-held-up': 1 });
   assert.match(got.note, /the client's next and try are not in the world's log/);
@@ -84,6 +84,52 @@ test('nothing made up is kept, whatever field of an input, a row, an answer or a
       assert.deepEqual([got.read, JSON.stringify(got).includes(f)], [false, false], f);
     }
   }
+});
+
+test('#5658: a held-up crew\'s refusal: ids are taken only in the engine\'s short form and in their places in its sentence; a name there keeps nothing', () => {
+  const said = (who, part, holder, crew, at = '1.500,-2.250') => utf8(`${who} would walk into ${part}, seated in ${holder}; still held; next: carry to ${crew} ${at} or 3.000,4.000, then on`);
+  assert.deepEqual(inTheWay(said('8f:2', 'cd:9', 'cd:3', 'bf:4')), { who: '8f:2', part: 'cd:9', seated_in: 'cd:3', crew: 'bf:4', aside: '1.500,-2.250' });
+  // the words cut before the crew: the first three are still read, the rest are not
+  assert.deepEqual(inTheWay(utf8('8f:2 would walk into cd:9, seated in cd:3; still held; next: carry to bf')), { who: '8f:2', part: 'cd:9', seated_in: 'cd:3', crew: null, aside: null });
+  for (const f of FAKE) {
+    for (const d of [said(f, 'cd:9', 'cd:3', 'bf:4'), said('8f:2', f, 'cd:3', 'bf:4'), said('8f:2', 'cd:9', f, 'bf:4'), said(f, f, f, f, f)]) assert.equal(inTheWay(d), null, f);
+    for (const d of [said('8f:2', 'cd:9', 'cd:3', f), said('8f:2', 'cd:9', 'cd:3', 'bf:4', f)]) {
+      const got = inTheWay(d);
+      assert.deepEqual([got.crew, got.aside], [null, null], f);
+      assert.ok(!JSON.stringify(got).includes(f));
+    }
+    const got = readWorldLog(log([inputs(1, [intent(1, 'eden:walk')]), part(2, [row(refusal(soulActor(1), 'souls:crew-held-up', `${f} would walk into ${f}, seated in ${f}; still held; next: carry to ${f} ${f}, then on`), { 3: id(0x77, 1) })])]), { codes });
+    assert.equal(got.refusals[0].way, null);
+    assert.ok(!JSON.stringify(got).includes(f), f);
+  }
+  assert.equal(inTheWay('text, not bytes'), null);
+});
+
+test('#5658: the world\'s records listed one by one: only the fixed names, each with its time, its node, who acted, its order\'s verb and its fields as ids, numbers or names in the source', () => {
+  const effect = (node, name, fields, { actor = m({ 1: 3 }), cause = m({ 1: 3 }), changes = [], more = {} } = {}) => m({ 1: 7, 2: 123, 3: cause, 4: actor, 5: m({ 1: 1 }), 6: node, 7: changes, 8: [m({ 1: name, 2: fields, ...more })], ...more });
+  const crew = id(0xbf, 81), load = id(0xcd, 18), body = id(0x8f, 4), soul = soulActor(3);
+  for (const f of FAKE) {
+    const b = utf8(f), junk = { 20: f, 21: b, 22: [f, b], 23: m({ 1: f, 2: b }) };
+    const got = readWorldLog(log([
+      inputs(100, [intent(1, 'activity:join'), intent(2, f)]),
+      part(100, null, { 2: [
+        effect(crew, 'souls:activity-joined', m({ 9: f, 10: b }), { actor: soul, cause: m({ 1: 1, 2: id(0x77, 1) }), changes: [m({ 1: 4, 2: id(0x55, 1), 3: f, 4: [body, crew] }), m({ 1: 5, 2: crew, 3: 7, 4: [f, b] })], more: junk }),
+        effect(crew, f, m({ 1: crew, 2: load })),
+      ] }),
+      part(160, null, { 2: [
+        effect(crew, 'souls:carry-track', m({ 1: crew, 2: load, 3: 'souls:set-down', 4: 5, 5: 6, 6: f }), { actor: soul, cause: m({ 1: 1, 2: id(0x77, 2) }) }),
+        m({ 1: f, 2: [effect(m({ 1: f }), 'souls:landed-on', m({ 1: crew }))], 3: [m({ 1: b, 9: [effect(crew, 'souls:landed-on', m({ 1: crew, 2: load, 3: body, 4: 276_000, 5: utf8('raise'), 6: b, 7: [f], ...junk }), { more: junk })] })] }),
+      ] }),
+    ]), { codes });
+    assert.equal(got.read, true);
+    assert.ok(!JSON.stringify(got).includes(f) && !JSON.stringify(got).includes(Buffer.from(b).toString('hex')), `${f} was kept`);
+    assert.deepEqual(got.events, [
+      { tick: 100, s: 0, name: 'souls:activity-joined', node: 'bfbfbfbf:81', by: 'e1e1e1e1:3', order: 'activity:join', f: { 9: 'other', 10: 'other' }, body: '8f8f8f8f:4' },
+      { tick: 160, s: 3, name: 'souls:carry-track', node: 'bfbfbfbf:81', by: 'e1e1e1e1:3', order: 'other', f: { 1: 'bfbfbfbf:81', 2: 'cdcdcdcd:18', 3: 'souls:set-down', 4: 5, 5: 6, 6: 'other' } },
+      { tick: 160, s: 3, name: 'souls:landed-on', node: 'bfbfbfbf:81', by: 'world', order: 'no order recorded', f: { 1: 'bfbfbfbf:81', 2: 'cdcdcdcd:18', 3: '8f8f8f8f:4', 4: 276000, 5: 'raise', 6: 'other', 7: 'other', 20: 'other', 21: 'other', 22: 'other', 23: 'other' } },
+    ]);
+  }
+  assert.ok(EVENTS.every((n) => /^souls:[a-z-]+$/.test(n)));
 });
 
 test('the engine\'s words: each is in its source, and only its words and numbers are kept', () => {
