@@ -11,4 +11,4 @@ const { namesInSource } = await import(process.argv[1] + "/tools/playtest/rack-b
 const w = readWorldLog(readFileSync(process.argv[2]), { codes: namesInSource() });
 console.log("read:", w.read, w.why ?? "", "| by code:", JSON.stringify(w.byCode ?? null), "| passes:", JSON.stringify(w.passes ?? null));
 for (const r of w.refusals ?? []) console.log(JSON.stringify(r));
-' "$PWD" "$FARM_DATA/$1/r/world/world/log"
+' "$PWD" "$FARM_DATA/$1/r/world/world/world/log"
