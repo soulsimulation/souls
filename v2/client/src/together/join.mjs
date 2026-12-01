@@ -293,7 +293,10 @@ export async function joinSteps(ask, req, end, { sleep = (t) => new Promise((ok)
  */
 export async function openSteps(ask, req, end, { tries = 25, sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   const g = await end({ op: 'carry', do: 'grip', thing: req.load, end: 'front', raise: true });
-  if (g?.ok !== true) return { ...g, ok: false, opened: false, note: 'could not walk to its front: nothing opened' };
+  // #5658: a walk that ended short of its place (a crowd, or a point no walker stops at) still opens the crew, as it
+  // still joins one (`joinSteps`): the world judges each carrier's reach at the take, and walks one a little off its
+  // place to it. Any other refusal (refused before it moved) opens nothing.
+  if (g?.ok !== true && !/^walk\.stopped-short$|^move\.held-off/.test(String(g?.code ?? ''))) return { ...g, ok: false, opened: false, note: 'could not walk to its front: nothing opened' };
   const p = await end({ op: 'carry', do: 'open', load: req.load });
   if (p?.ok !== true) return { ...p, ok: false, opened: false, note: 'nothing opened' };
   let fresh = [];

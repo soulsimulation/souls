@@ -331,3 +331,19 @@ test('#5658: a crew that holds its part always has a next step: the put after a 
   assert.equal(commandIn(spent.next), `carry leave ${crew}`);
   assert.match(spent.next, /times without going in/);
 });
+
+test('#5658: carry open still opens its crew when the walk to the load ended short; any other refused walk opens nothing', async () => {
+  const run = async (code) => {
+    const asked = [];
+    const end = async (r) => { asked.push(r.do ?? r.step); return r.do === 'grip' ? { ok: false, code } : r.do === 'open' ? { ok: true, before: [] } : { ok: true }; };
+    const got = await openSteps(async () => ({ ok: true, crews: [{ id: crew, with: [] }] }), { load: frame, bay, slot: 'upright_a' }, end, { sleep: async () => {} });
+    return { got, asked };
+  };
+  const short = await run('walk.stopped-short');
+  assert.equal(short.got.ok, true);
+  assert.equal(short.got.crew, crew);
+  assert.deepEqual(short.asked, ['grip', 'open', 'take', 'goal']);
+  const refused = await run('walk.no-ground-there');
+  assert.equal(refused.got.opened, false);
+  assert.deepEqual(refused.asked, ['grip']);
+});
