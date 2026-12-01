@@ -332,6 +332,18 @@ test('#5658: a crew that holds its part always has a next step: the put after a 
   assert.match(spent.next, /times without going in/);
 });
 
+test('#5658: a refusal\'s try that only walks the Soul to its own crew is dropped (following it changes nothing and loops); any other try is kept', async () => {
+  const { nextOf } = await import('../cli/souls.mjs');
+  const req = { op: 'carry', kind: 'part', do: 'raise', crew, part: frame };
+  const own = { ok: false, code: 'part.grip-out-of-reach', try: { act: `walk:${crew}` }, receipt: { try: { act: `walk:${crew}` } } };
+  await nextOf(async () => ({ ok: true, crews: [] }), req, own);
+  assert.equal(own.try, undefined);
+  assert.equal(own.receipt.try, undefined);
+  const other = { ok: false, code: 'part.grip-out-of-reach', try: { act: `walk:${frame}` } };
+  await nextOf(async () => ({ ok: true, crews: [] }), req, other);
+  assert.deepEqual(other.try, { act: `walk:${frame}` });
+});
+
 test('#5658: three puts of one part into a place, counted by the part: a take, a raise or a put on the ground never counts, and a part taken again keeps its count', async () => {
   const { PART_PUTS, putsCounted } = await import('../carry/carry.mjs');
   assert.equal(PART_PUTS, 3);

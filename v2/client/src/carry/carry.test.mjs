@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { offerNote } from '../converse/converse.mjs';
 import { requestOf } from '../cli/souls.mjs';
-import { CREW_WALK, MOUTH_CLEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
+import { CREW_WALK, MOUTH_CLEAR, MOUTH_NEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
 import { newCrew, nextOf } from '../cli/souls.mjs';
 import { slotsCard } from '../together/members.mjs';
 // #5501: the strangers' own rule for the command a seat runs next (a refusal's `next` included)
@@ -223,6 +223,16 @@ test('a beam slot is reached from its own side: the load stops lined up outside 
   near(go('beam_low_l', east), [12e6 - out, 0, 6e6 - most], 'from the east: outside it on the west, its own side');
   near(go('beam_low_r', east), [12e6 + out, 0, 6e6 - most], 'the east slot from the east: outside it');
   near(go('upright_a'), [12e6, 0, 6e6 - 1_448_000 - most], 'a frame\'s slot: into it');
+  // #5658: a crew that arrives turned (its line nearer the bay's x than its z) still lines its beam up along the
+  // slot's z, the beam's own length: its back stops on the slot's z line, as far from the middle as it is now.
+  const turned = { ...c, crewEnds: () => ({ ids: [id(7), id(6)], at: [[5.5e6, 6.8e6], [2.5e6, 5.8e6]] }), placeOf: (n) => (n === id(6) ? { pos: [2.5e6, 0, 5.8e6] } : place(n)) };
+  near(go('beam_low_l', turned), [12e6 - out, 0, 6e6 - Math.hypot(1.5e6, 0.5e6)], 'arriving turned: lined up on the beam\'s length all the same');
+  // #5658: in a plan wider than its frames the stop is MOUTH_NEAR outside the slot's own line, never out at the plan's
+  // bounds (there the put is out of reach)
+  const wide = structuredClone(kinds['mars:rack_bay']);
+  wide.geometry.bounds_mm[0] = 6000;
+  const inWide = { ...c, kinds: { ...kinds, 'mars:rack_bay': wide } };
+  near(go('beam_low_l', inWide), [12e6 - 572_000 - 25_500 - MOUTH_NEAR, 0, 6e6 - most], 'a wide plan: 0.28 m outside the slot\'s line');
 });
 
 test('carry to walks this Soul so the load reaches the point or the slot, keeping its place at it', () => {
