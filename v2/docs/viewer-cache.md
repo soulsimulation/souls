@@ -43,7 +43,7 @@ price are the owner's (C4 on #2636).
    | A `Range` that starts past the end of an immutable file | 416, `Content-Range: bytes */<size>` | `no-store` |
    | Anything not there, a temporary file (`*.tmp`), a URL with a query string, a path outside the directory | 404 | `no-store` |
 
-   Every 200 and 206 is `application/octet-stream` with an `ETag`: the SHA-256 of its decoded bytes, in hex, strong
+   Every 200 and 206 is `application/octet-stream` with an `ETag`: but for joined objects (item 6), the SHA-256 of its decoded bytes, in hex, strong
    on the bytes as they are. An immutable file of 16 KiB or more that packs well (a generation's `baseline`, 8.97 MB
    on Eden: 1.11 MB as brotli, 1.83 MB as gzip) goes `Content-Encoding: br`, else `gzip`, to a reader whose
    `Accept-Encoding` takes it, with `Vary: Accept-Encoding` and the same hash as a weak tag (`W/"<hash>"`: a strong
