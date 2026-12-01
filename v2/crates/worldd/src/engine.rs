@@ -1017,6 +1017,11 @@ fn way_past_parts(
     let Some(floor) = floor else {
         return false;
     };
+    // Past a cut, never to stand in one: where the way ends the floor itself holds the body (a body left in a cut
+    // stands on no floor, and a part seated then is refused `off-surface`).
+    if !floor.holds([b.x, b.z]) {
+        return false;
+    }
     let n = (apart(a, b) / WALK_STEP).max(1);
     (0..=n).all(|k| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
