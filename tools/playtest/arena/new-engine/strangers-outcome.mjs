@@ -24,12 +24,17 @@ export const STOPS = {
   17: 'the time was up and the interruption or the disconnect did not happen whole',
 };
 
+/** The cases whose results this reads: the two-bay case, and its try case (#5658: the same world, message, goal and
+ *  readings, with its own length). Before the try case was listed here, every run of it ended at rule 20 on its
+ *  name alone, and none of the rules after it was looked at. */
+export const CASES = ['rack-building-two-bays', 'TRY-two-bays'];
+
 const list = (v) => (Array.isArray(v) ? v : null);
 
 /** → {exit, say: [words]} for a run's results. */
 export function outcome(out) {
   const stop = (exit, ...more) => ({ exit, say: [`stop rule ${exit}: ${STOPS[exit]}`, ...more] });
-  if (!out || typeof out !== 'object' || out.case !== 'rack-building-two-bays' || typeof out.ended !== 'string') return stop(20);
+  if (!out || typeof out !== 'object' || !CASES.includes(out.case) || typeof out.ended !== 'string') return stop(20);
   if (/^a signal/.test(out.ended)) return stop(12);
   if (out.ended === 'a fault' || out.failed !== undefined) return stop(10);
   if (out.ended === 'the world stopped') return stop(11);

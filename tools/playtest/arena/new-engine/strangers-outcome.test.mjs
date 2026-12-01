@@ -26,6 +26,15 @@ test('a run whose time was up, and a pass, let the next seed start; a pass witho
   assert.equal(changed((r) => { r.end.worldMoves.moves = [{ holdingAPart: false }]; }).exit, 0, 'a move of a Soul that held nothing is reported');
 });
 
+test('#5658: the try case is read as the two-bay case is, by every rule; any other case is still rule 20', () => {
+  const tried = (f = () => {}) => changed((r) => { r.case = 'TRY-two-bays'; f(r); });
+  assert.deepEqual([tried().exit, tried().say[0]], [0, 'no pass: the time was up']);
+  assert.equal(tried((r) => { r.holderFarthest = { 'c.1 b.1': { mm: 701 } }; }).exit, 18, 'a holder past 700 mm stops it too');
+  assert.equal(tried((r) => { r.end.worldMoves.moves = [{ holdingAPart: true }]; }).exit, 15);
+  assert.equal(changed((r) => { r.case = 'TRY-two-bay'; }).exit, 20);
+  assert.equal(changed((r) => { r.case = 'CHECK-two-beams'; }).exit, 20);
+});
+
 test('each deliberate mistake is its own stop rule', () => {
   const cases = [
     [20, (r) => { r.case = 'rack-building'; }], [20, (r) => { r.ended = null; }], [20, (r) => { r.ended = 'something else'; }], [20, (r) => { delete r.verdict; }],
