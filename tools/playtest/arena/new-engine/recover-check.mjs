@@ -65,7 +65,9 @@ async function main() {
       const words = wordsOf(command), a = await seats[who].cli(...words);
       const refused = a.ok === false || a.phase === 'refused';
       out.steps.push({ s: Math.round((Date.now() - t0) / 100) / 10, who, command, ok: !refused, code: a.code ?? a.receipt?.reason ?? null, next: followUp(a)?.command ?? null });
-      log(`${who}: ${command} -> ${refused ? `REFUSED ${a.code ?? a.receipt?.reason}` : 'ok'}${followUp(a) ? ` | next: ${followUp(a).command}` : ''}`);
+      const said = refused ? String(a.detail ?? a.note ?? a.receipt?.answers?.at(-1)?.detail ?? '').slice(0, 260) : '';
+      if (said) out.steps.at(-1).words = said;
+      log(`${who}: ${command} -> ${refused ? `REFUSED ${a.code ?? a.receipt?.reason} (${said})` : 'ok'}${followUp(a) ? ` | next: ${followUp(a).command}` : ''}`);
       save();
       return a;
     };
