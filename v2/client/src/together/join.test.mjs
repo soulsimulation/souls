@@ -298,38 +298,56 @@ test('#5658: a put refused with no way on named frees its part and its crew: set
 });
 
 test('#5658: a crew that holds its part always has a next step: the put after a walk that ended short, lining up again after a refused put, then down', async () => {
-  const { nextOf } = await import('../cli/souls.mjs'), { PART_TRIES } = await import('../carry/carry.mjs');
+  const { nextOf } = await import('../cli/souls.mjs'), { PART_PUTS } = await import('../carry/carry.mjs');
   const list = (more) => async (r) => (r.do === 'list' ? { ok: true, crews: [{ id: crew, holds: [{ id: frame }], clear_below: true, ...more }] } : null);
   const walk = { op: 'carry', do: 'to', crew, where: bay, slot: 'beam_low_l' }, put = { op: 'carry', kind: 'part', do: 'put', crew, into: bay, slot: 'beam_low_l' };
   const short = { ok: false, code: 'goal-unreachable' };
   await nextOf(list({ tries: 1 }), walk, short);
   assert.equal(commandIn(short.next), `part put ${crew} ${bay} beam_low_l`);
-  for (let n = 1; n < PART_TRIES; n++) {
+  for (let n = 1; n < PART_PUTS; n++) {
     const again = { ok: false, code: 'part.grip-out-of-reach' };
     await nextOf(list({ tries: n }), put, again);
     assert.equal(commandIn(again.next), `carry to ${crew} ${bay} beam_low_l`, `after ${n} takes and puts`);
   }
   // never a loop: at the count, it comes down where that is clear, else it is carried clear first
   const last = { ok: false, code: 'part.grip-out-of-reach' };
-  await nextOf(list({ tries: PART_TRIES }), put, last);
+  await nextOf(list({ tries: PART_PUTS }), put, last);
   assert.equal(commandIn(last.next), `carry set-down ${crew}`);
   const crowded = { ok: false, code: 'part.grip-out-of-reach' };
-  await nextOf(list({ tries: PART_TRIES, clear_below: false, clear_spot: [1.5, 7.25] }), put, crowded);
+  await nextOf(list({ tries: PART_PUTS, clear_below: false, clear_spot: [1.5, 7.25] }), put, crowded);
   assert.equal(commandIn(crowded.next), `carry to ${crew} 1.5,7.25`);
   // nowhere clear to carry it: it is held, and the answer says why
   const held = { ok: false, code: 'part.grip-out-of-reach' };
-  await nextOf(list({ tries: PART_TRIES, clear_below: false, clear_spot: null }), put, held);
+  await nextOf(list({ tries: PART_PUTS, clear_below: false, clear_spot: null }), put, held);
   assert.equal(commandIn(held.next), 'wait');
   assert.match(held.next, /someone stands where it would come down/);
   // set down, take, put never loops: a next that takes it again, with the count run out and nothing held, is the leave
   const apart = { ok: false, code: 'souls:carriers-apart', detail: `x; next: part take ${crew} ${frame}` };
   const empty = (tries) => async (r) => (r.do === 'list' ? { ok: true, crews: [{ id: crew, holds: [], tries }] } : null);
-  await nextOf(empty(PART_TRIES - 1), walk, apart);
+  await nextOf(empty(PART_PUTS - 1), walk, apart);
   assert.equal(commandIn(apart.next), `part take ${crew} ${frame}`);
   const spent = { ok: false, code: 'souls:carriers-apart', detail: `x; next: part take ${crew} ${frame}` };
-  await nextOf(empty(PART_TRIES), walk, spent);
+  await nextOf(empty(PART_PUTS), walk, spent);
   assert.equal(commandIn(spent.next), `carry leave ${crew}`);
   assert.match(spent.next, /times without going in/);
+});
+
+test('#5658: three puts of one part into a place, counted by the part: a take, a raise or a put on the ground never counts, and a part taken again keeps its count', async () => {
+  const { PART_PUTS, putsCounted } = await import('../carry/carry.mjs');
+  assert.equal(PART_PUTS, 3);
+  const put = { kind: 'part', do: 'put', crew, into: bay, slot: 'beam_low_l' };
+  let tries = {};
+  for (const req of [{ kind: 'part', do: 'take', crew, part: frame }, { kind: 'part', do: 'raise', crew, part: frame }, { kind: 'part', do: 'put', crew, at: [1, 2] }, { do: 'to', crew }]) tries = putsCounted(tries, req, frame);
+  assert.deepEqual(tries, {});
+  tries = putsCounted(putsCounted(tries, put, frame), put, frame);
+  assert.equal(tries[frame], 2);
+  // set down, taken again by another crew of this Soul's: the same part, the same count, and the third put is its last
+  tries = putsCounted(tries, { kind: 'part', do: 'take', crew: frame2, part: frame }, frame);
+  tries = putsCounted(tries, { ...put, crew: frame2 }, frame);
+  assert.equal(tries[frame], PART_PUTS);
+  // another part has its own count
+  assert.equal(putsCounted(tries, put, frame2)[frame2], 1);
+  assert.equal(putsCounted(tries, put, frame2)[frame], PART_PUTS);
 });
 
 test('#5658: carry open still opens its crew when the walk to the load ended short; any other refused walk opens nothing', async () => {

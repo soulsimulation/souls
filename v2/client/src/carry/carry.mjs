@@ -814,10 +814,16 @@ function intentsOf(req, ctx) {
 export const ADMITTED_AT = "admitted with the crew's node at";
 
 /** Where a refused put's detail says it would be admitted from: [x, z] metres on the crew's ground, or null. */
-/** #5658: how many times one Soul's client names the take or the put of one part (its takes and puts together, by
- *  its own count) before it stops naming them: three rounds of take and put. Then the part comes down, or the crew
- *  lets go, so that anyone can bring it another way. */
-export const PART_TRIES = 6;
+/** #5658: how many times one Soul's client names the put of one part into a place (its puts only, by its own count
+ *  by the part, so a part taken again keeps its count) before it stops naming the put and the take. Then the part
+ *  comes down, or the crew lets go, so that anyone can bring it another way. */
+export const PART_PUTS = 3;
+/** #5658: the puts counted so far (by part), after one more command: only a put into a place counts, never a take, a
+ *  raise or a put on the ground. The last sixteen parts are kept. */
+export function putsCounted(tries, req, key) {
+  if (req?.kind !== 'part' || req.do !== 'put' || req.slot === undefined || !key) return tries ?? {};
+  return Object.fromEntries([...Object.entries(tries ?? {}).filter(([k]) => k !== key), [key, (tries?.[key] ?? 0) + 1]].slice(-16));
+}
 /** worldd's words for where a part that rests on others would be fed in from (the engine's FED_FROM). */
 export const FED_FROM = 'it would be fed with the crew\'s node at';
 /** Where a refused put says its part would be fed from, metres [x, z], or null. */

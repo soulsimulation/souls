@@ -199,7 +199,7 @@ import { feederFor } from '../memory/feeder.mjs';
 import { KIND_PLAIN, OFFER_EVENTS, converseIntents, offerNote, offerPlace } from '../converse/converse.mjs';
 import { KIND as GIVE_KIND, giveIntents } from '../give/give.mjs';
 import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/together.mjs';
-import { GO_MOST_MS, NEAR_WORDS, blockedNext, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, raisedUp, workLines, PART_TRIES } from '../carry/carry.mjs';
+import { GO_MOST_MS, NEAR_WORDS, blockedNext, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, raisedUp, workLines, PART_PUTS, putsCounted } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
 import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
 import { assemblyLook, holderLines, placeLine } from '../together/assembly.mjs';
@@ -1318,10 +1318,10 @@ function toJoinOf(rows, metres) {
     const carried = isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) ? [...rows.values()].find((r) => r.parent === busy.id && !r.soul) : null;
     const going = bay ? { bay: bay.id, slot: Object.keys(kinds[bay.entry ?? bay.kind]?.slots ?? {})[g.slot - 1] } : state.goals?.[busy.id] && rows.get(state.goals[busy.id].bay) ? state.goals[busy.id] : null;
     // (never for a part that is raised: its crew raises it and holds it where it stands)
-    // Once its takes and puts have run out (PART_TRIES), never the walk again: it comes down where that is clear,
+    // Once its takes and puts have run out (PART_PUTS), never the walk again: it comes down where that is clear,
     // is carried clear, or is held, and the line says why.
-    if (carried && busy.parent === groundIn(rows) && !kinds[carried.entry ?? carried.kind]?.points?.foot && (state.tries?.[carried.id] ?? 0) >= PART_TRIES) {
-      const land = landing(rows, kinds, poses, busy.id), why = `your crew (${busy.id}) holds ${carried.name ?? 'its part'}, taken or put ${state.tries[carried.id]} times without going in`;
+    if (carried && busy.parent === groundIn(rows) && !kinds[carried.entry ?? carried.kind]?.points?.foot && (state.tries?.[carried.id] ?? 0) >= PART_PUTS) {
+      const land = landing(rows, kinds, poses, busy.id), why = `your crew (${busy.id}) holds ${carried.name ?? 'its part'}, put ${state.tries[carried.id]} times without going in`;
       return [land.clear_below === true ? `${why}: set it down, so that anyone can bring it another way: \`carry set-down ${busy.id}\``
         : land.clear_spot ? `${why}, and someone stands where it would come down: carry it clear of them: \`carry to ${busy.id} ${land.clear_spot[0]},${land.clear_spot[1]}\``
           : `${why}, and someone stands where it would come down with no clear place found near: keep hold of it until they have moved: \`wait\``];
@@ -1342,7 +1342,7 @@ function toJoinOf(rows, metres) {
       // #5658: a lying part that is raised (its entry names a foot) is raised into its place, not taken
       const into = bay ? { bay: bay.id, slot: Object.keys(kinds[bay.entry ?? bay.kind]?.slots ?? {})[g.slot - 1] } : state.goals?.[busy.id] && rows.get(state.goals[busy.id].bay) ? state.goals[busy.id] : null;
       // #5658: once its takes and puts have run out, never the take again: the crew lets go, and the line says why
-      if ((state.tries?.[load.id] ?? 0) >= PART_TRIES) return [`your crew (${busy.id}) was for ${load.name ?? 'its load'}, taken or put ${state.tries[load.id]} times without going in: let go, so that anyone can bring it another way: \`carry leave ${busy.id}\``];
+      if ((state.tries?.[load.id] ?? 0) >= PART_PUTS) return [`your crew (${busy.id}) was for ${load.name ?? 'its load'}, put ${state.tries[load.id]} times without going in: let go, so that anyone can bring it another way: \`carry leave ${busy.id}\``];
       if (into?.slot && raisedUp({ pos: load.pos, rot: load.rot }, kinds[load.entry ?? load.kind])) return [`your crew (${busy.id})${to ? ` for ${to}` : ''} has the ${busy.members.length} hands ${load.name ?? 'its load'} takes: raise it into its place: \`part raise ${busy.id} ${load.id} ${into.bay} ${into.slot}\``];
       return [`your crew (${busy.id})${to ? ` for ${to}` : ''} has the ${busy.members.length} hands ${load.name ?? 'its load'} takes and holds nothing yet: take it: \`part take ${busy.id} ${load.id}\``];
     }
@@ -3042,11 +3042,10 @@ async function carry(req) {
   // #5375: the load a crew was opened for (`carry open`), for its opener's take once every hand is in.
   // (#5658: it is kept after a put is asked too: a put refused while the part comes down leaves the crew holding
   // nothing, and `look` then names the take of that same part; the list keeps its last eight.)
-  // #5658: how many times this Soul has asked to take or to put this part, counted by the part so that it carries
+  // #5658: how many times this Soul has asked to put this part into a place, counted by the part so that it carries
   // over when a crew takes the same part again: the client stops naming the take and the put once it runs out
-  if (req.kind === 'part' && (req.do === 'put' || req.do === 'take' || req.do === 'raise')) {
-    const key = req.do !== 'put' ? req.part : partKey(rows, crews.find((c) => c.id === req.crew) ?? { id: req.crew });
-    state.tries = Object.fromEntries([...Object.entries(state.tries ?? {}).filter(([k]) => k !== key), [key, (state.tries?.[key] ?? 0) + 1]].slice(-16)); save();
+  if (req.kind === 'part' && req.do === 'put') {
+    state.tries = putsCounted(state.tries, req, partKey(rows, crews.find((c) => c.id === req.crew) ?? { id: req.crew })); save();
   }
   if (req.do === 'goal') {
     state.opened = Object.fromEntries([...Object.entries(state.opened ?? {}), [req.crew, req.load ?? null]].slice(-8));

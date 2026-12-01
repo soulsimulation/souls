@@ -161,7 +161,7 @@ import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
 import { clientUpdate } from '../upgrade/served.mjs';
-import { clearNext, goOn, goTime, nextStep, putFromAdmitted, PART_TRIES } from '../carry/carry.mjs';
+import { clearNext, goOn, goTime, nextStep, putFromAdmitted, PART_PUTS } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
 export { pairAddress, worldOf } from '../pair/address.mjs';
@@ -842,7 +842,7 @@ export async function nextOf(ask, req, answer) {
     // (this Soul too) can bring it again. A crew that holds its part sets it down first; one that never took it lets go.
     // The same for a crew's walk to its place that was refused or ended short: its one next is the put from where it
     // stands. A put refused lines the crew up at its place again (`carry to`, which squares the load there) and
-    // asks again, until the part's takes and puts run out (PART_TRIES, the client's own count by the part); then the
+    // asks again, until the part's takes and puts run out (PART_PUTS, the client's own count by the part); then the
     // part comes down, clear of everyone, and the answer says why.
     const walkShort = req.kind !== 'part' && req.do === 'to' && req.slot !== undefined && /^[0-9a-f]{32}-\d+$/.test(String(req.where ?? ''));
     if (walkShort && req.crew && !answer.next && !(answer.try ?? answer.receipt?.try)) {
@@ -851,7 +851,7 @@ export async function nextOf(ask, req, answer) {
     }
     if (req.kind === 'part' && req.do === 'put' && req.crew && !answer.next && !(answer.try ?? answer.receipt?.try)) {
       const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
-      if (crew?.holds?.length && req.slot !== undefined && (crew.tries ?? PART_TRIES) < PART_TRIES) {
+      if (crew?.holds?.length && req.slot !== undefined && (crew.tries ?? PART_PUTS) < PART_PUTS) {
         answer.next = `it was not put: line the crew up at its place again, then put: \`carry to ${req.crew} ${req.into} ${req.slot}\``;
         return;
       }
@@ -866,7 +866,7 @@ export async function nextOf(ask, req, answer) {
     // takes and puts last: after that the crew lets go, so nothing loops on set down, take, put.
     if (req.crew && /`part take [^`]+`\s*$/.test(String(answer.next ?? ''))) {
       const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
-      if (crew && !crew.holds?.length && (crew.tries ?? 0) >= PART_TRIES) answer.next = `it was taken or put ${crew.tries} times without going in, and your crew holds nothing: let go, so that anyone can bring it another way: \`carry leave ${req.crew}\``;
+      if (crew && !crew.holds?.length && (crew.tries ?? 0) >= PART_PUTS) answer.next = `it was put ${crew.tries} times without going in, and your crew holds nothing: let go, so that anyone can bring it another way: \`carry leave ${req.crew}\``;
     }
     return; }
   if (req.do === 'offer' && answer.crew) answer.next = nextStep({ ...req, crew: answer.crew });
