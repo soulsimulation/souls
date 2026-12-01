@@ -687,3 +687,19 @@ test('#5658: a crew opened for a place stands at the top and foot of a lying par
   assert.deepEqual(walked({ end: 'top' }).map(Math.round), raiseSpot(lying, entry, 'top').map(Math.round));
   assert.notDeepEqual(walked({ end: 'front' }), walked({ end: 'top' }));
 });
+
+test('#5658: a put refused with the place it would be fed from carries the crew there and asks once more', async () => {
+  const { putFromAdmitted, fedFrom } = await import('./carry.mjs');
+  const detail = "it would be fed with the crew's node at x=6196 z=5880 mm, its crew's back toward its slot; not fed from here: part.feed-unborne (x); not set in: 4700 mm from where it would go";
+  assert.deepEqual(fedFrom(detail), [6.196, 5.88]);
+  assert.equal(fedFrom('1827 mm from where it would go; no place beside it is clear to feed it from'), null);
+  const req = { op: 'carry', kind: 'part', do: 'put', crew: id(8), into: id(5), slot: 'joist_1_1' }, asked = [];
+  const ask = async (r) => { asked.push(r); return r.do === 'list' ? { ok: true, crews: [{ id: id(8), holds: [{ id: id(4) }] }] } : { ok: true }; };
+  const got = await putFromAdmitted({ ok: false, code: 'part.out-of-reach', detail }, req, ask);
+  assert.equal(got.ok, true);
+  assert.deepEqual(asked.map((r) => r.do), ['list', 'to', 'put']);
+  assert.equal(asked[1].where, '6.196,5.88');
+  // a refusal that names no place is the answer, and nothing is sent
+  const plain = { ok: false, code: 'part.out-of-reach', detail: '1827 mm from where it would go' };
+  assert.equal(await putFromAdmitted(plain, req, async () => assert.fail('nothing is asked')), plain);
+});

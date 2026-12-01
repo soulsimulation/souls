@@ -802,6 +802,13 @@ function intentsOf(req, ctx) {
 export const ADMITTED_AT = "admitted with the crew's node at";
 
 /** Where a refused put's detail says it would be admitted from: [x, z] metres on the crew's ground, or null. */
+/** worldd's words for where a part that rests on others would be fed in from (the engine's FED_FROM). */
+export const FED_FROM = 'it would be fed with the crew\'s node at';
+/** Where a refused put says its part would be fed from, metres [x, z], or null. */
+export function fedFrom(detail) {
+  const m = new RegExp(`${FED_FROM} x=(-?\\d+) z=(-?\\d+) mm`).exec(String(detail ?? ''));
+  return m ? [Number(m[1]) / 1000, Number(m[2]) / 1000] : null;
+}
 export function admittedAt(detail) {
   const m = new RegExp(`${ADMITTED_AT} x=(-?\\d+) z=(-?\\d+) mm`).exec(String(detail ?? ''));
   return m ? [Number(m[1]) / 1000, Number(m[2]) / 1000] : null;
@@ -827,8 +834,9 @@ export function crewHolds(list, crew) {
  * its load still holds it, and the refusal says which (`retried`).
  */
 export async function putFromAdmitted(answer, req, ask) {
-  if (req?.kind !== 'part' || req.do !== 'put' || answer?.code !== 'part.grip-out-of-reach') return answer;
-  const at = admittedAt(answer.detail);
+  if (req?.kind !== 'part' || req.do !== 'put' || answer?.ok !== false) return answer;
+  // #5658 (#5616 item 2): or with the place it would be fed from (worldd's FED_FROM), whatever its code
+  const at = answer.code === 'part.grip-out-of-reach' ? admittedAt(answer.detail) ?? fedFrom(answer.detail) : fedFrom(answer.detail);
   if (!at) return answer;
   const held = crewHolds(await ask({ op: 'carry', do: 'list' }), req.crew);
   // #5501: a short walk to where the put is admitted, sent as it is (its answer is not followed by a second step).
