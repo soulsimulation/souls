@@ -92,7 +92,11 @@ async function main() {
     const frontOf = async (who, crew) => ((await seats[who].cli('carry', 'list')).crews ?? []).find((c) => c.id === crew)?.with?.find((m) => m.role === 'front')?.body ?? null;
     // A crew for one part and one place, as strangers form it: one opens, the other joins.
     const form = async (opener, joiner, name) => {
-      const opened = await run(opener, `carry open ${partFor(name)} --to ${plan} ${name}`);
+      let opened = null;
+      for (let k = 0; k < 5 && !opened?.crew; k++) {
+        if (k) await sleep(3000);
+        opened = await run(opener, `carry open ${partFor(name)} --to ${plan} ${name}`);
+      }
       if (!opened.crew) throw new Error(`${opener} could not open a crew for ${name}: ${opened.code}`);
       // the joiner's copy shows the new crew a moment later: it asks again, a few times, as a Soul's agent does
       for (let k = 0; k < 8; k++) {
@@ -112,6 +116,8 @@ async function main() {
     const beam = async (name, before = null) => {
       const result = { name, in: false, freed: false, second: false };
       for (const attempt of [1, 2]) {
+        // first each does what its client prints about the crew it was in (lets go of one whose part is seated)
+        for (const who of ['ed', 'fy']) await lead(who, null, () => false, 2);
         const crew = await form('ed', 'fy', name);
         const taken = await run('ed', `part take ${crew} ${partFor(name)}`);
         let first = followUp(taken)?.command ?? null;
