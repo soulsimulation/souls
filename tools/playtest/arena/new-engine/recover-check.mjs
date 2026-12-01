@@ -91,7 +91,13 @@ async function main() {
     const form = async (opener, joiner, name) => {
       const opened = await run(opener, `carry open ${partFor(name)} --to ${plan} ${name}`);
       if (!opened.crew) throw new Error(`${opener} could not open a crew for ${name}: ${opened.code}`);
-      await run(joiner, `join ${opened.crew}`);
+      // the joiner's copy shows the new crew a moment later: it asks again, a few times, as a Soul's agent does
+      for (let k = 0; k < 8; k++) {
+        const j = await run(joiner, `join ${opened.crew}`);
+        if (j.ok !== false && j.phase !== 'refused') break;
+        if (k === 7) throw new Error(`${joiner} could not join the crew for ${name}: ${j.code ?? j.receipt?.reason}`);
+        await sleep(2000);
+      }
       return opened.crew;
     };
     // Bay 1's two frames, raised and held by both of each crew.
