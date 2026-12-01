@@ -3466,7 +3466,7 @@ impl Engine {
                             && self.passes.is_some()
                             && self.led.contains_key(&activity)
                             && self.load_met.get(&activity).copied().unwrap_or(0) < 2
-                            && from.is_some_and(|from| {
+                            && self.carries.get(&activity).zip(from).is_some_and(|(carry, from)| {
                                 let to = ([f.x, f.z], [k.x, k.z]);
                                 let but = carry.began_in.clone().unwrap_or_default();
                                 self.fixed.get(&carry.ground).is_some_and(|(_, _, _, s)| {
