@@ -59,6 +59,7 @@ export const WORDS = [
   /is \d+ mm off its place/, /would walk into/, /; still held; next: carry to/, /next: stand at \(-?\d+, -?\d+\) mm/,
   /take it down together first \(part:unseat\), or leave once another Soul holds it/, /lay it down first \(part:unseat\), then leave/,
   /next: lay it nearer the slot/, /at most \d+ mm/,
+  /\d+ mm from where it would go/, /no place beside it is clear to feed it from/, /not fed from here: [a-z]+\.[a-z-]+/,
 ];
 /** Verbs a world names by its own namespace: kept only as these. */
 const FORMS = /^(?:eden|mars):(?:walk|sit|rise|climb|look_at|point|wave)$/;
