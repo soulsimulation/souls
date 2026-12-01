@@ -703,3 +703,18 @@ test('#5658: a put refused with the place it would be fed from carries the crew 
   const plain = { ok: false, code: 'part.out-of-reach', detail: '1827 mm from where it would go' };
   assert.equal(await putFromAdmitted(plain, req, async () => assert.fail('nothing is asked')), plain);
 });
+
+test('#5658: a crew formed for a place stands inside the ends of a long low load, within reach of its end grips; a short one from beyond its ends', async () => {
+  const { loadOf: load, INSIDE_GRIP } = await import('./carry.mjs');
+  const read = (f) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/construction/${f}.json`, import.meta.url), 'utf8'));
+  const beam = read('deck_beam'), short = read('two_by_four');
+  const c = (entry) => ({ ns: 'eden', ground: id(1), kinds: { k: entry }, me: id(6), placeOf: () => ({ pos: [0, 0, 0] }), kindOf: () => 'k', crewMiddle: () => [0, 0] });
+  const at = (entry, req) => carryIntents({ kind: 'carry', do: 'grip', thing: id(4), ...req }, c(entry))[0].params[1].filter((_, k) => k !== 1);
+  const l = load(beam), inside = l.ends[1] - INSIDE_GRIP;
+  assert.equal(Math.round(Math.hypot(...at(beam, { end: 'front', raise: true }))), inside, 'the front, inside its end');
+  assert.equal(Math.round(Math.hypot(...at(beam, { end: 'back', raise: true }))), inside, 'the back the same');
+  assert.ok(inside < l.halfLength && l.ends[1] - inside < 700_000, 'on the load, within reach of its grip');
+  assert.equal(Math.round(Math.hypot(...at(beam, { end: 'front' }))), l.places[1], 'asked plainly: beyond its end, as before');
+  const s = load(short);
+  assert.equal(Math.round(Math.hypot(...at(short, { end: 'front', raise: true }))), s.places[1], 'a short load: beyond its end');
+});

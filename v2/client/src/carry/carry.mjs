@@ -140,7 +140,7 @@ export function loadOf(entry) {
   const up = (axis === 1 ? b[2] : b[1]) * 1000, half = b[axis] * 500;
   const low = up > 0 && up <= 220_000, end = (over) => (low ? Math.max(over + END_CLEAR, 250_000) : REACH);
   const reach = [end(half + along[0]), end(half - along.at(-1))];
-  return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]], carried: carriedOf(b, axis, grips[0].at, grips.at(-1).at) };
+  return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, low, ends: [along[0], along.at(-1)], middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]], carried: carriedOf(b, axis, grips[0].at, grips.at(-1).at) };
 }
 
 /** sim::activity::carry::Load::carried_at for a load lifted as its entry lies (E210, E103 D4): its carry's node above
@@ -708,7 +708,15 @@ function intentsOf(req, ctx) {
       const away = bayAt ? { by: out * M, from: [bayAt.pos[0], bayAt.pos[2]] } : null;
       // A part standing on the floor (a frame set down) is lifted where its grips are (#5067); one in a stand, from clear of it.
       const floor = ctx.parentOf?.(req.thing) === ground;
-      const load = loadOf(kinds[kindOf(req.thing)]), spot = gripSpot(at, load, req.end, from === null ? null : from * M, away, floor);
+      const load = loadOf(kinds[kindOf(req.thing)]);
+      // #5658: a crew formed for a place (`carry open`, `join`: `req.raise`) stands inside the ends of a long, low
+      // load, INSIDE_GRIP toward its middle from its end grip, on its line: within reach of its hold there and when
+      // the load is put in from its stop, and clear of where a frame's holders stand beside its ends (beyond its ends
+      // its carriers stood in the holders' places, and their walk there ended short). A load too short for that
+      // (under INSIDE_LEAST from its middle) is held from beyond its ends, as before.
+      const grip = load?.ends ? Math.abs(load.ends[req.end === 'front' ? 1 : 0]) - INSIDE_GRIP : 0;
+      const inside = req.raise && from === null && load?.low && (req.end === 'front' || req.end === 'back') && grip >= INSIDE_LEAST ? grip : null;
+      const spot = gripSpot(at, load, req.end, inside ?? (from === null ? null : from * M), away, floor);
       // A side stands at a grip between the ends: a load with fewer such grips takes fewer (sim's carry-crew-too-large).
       const inner = load?.inner?.length ?? 0;
       if (!spot) return no('carry-grip-unknown', `${req.thing} has ${inner} grip${inner === 1 ? '' : 's'} between its ends, so no ${req.end.replace('side', 'side ')}: a crew of ${2 + inner} at most carries it`);
@@ -906,6 +914,10 @@ function heldExtent(ctx, crew) {
  * across the bay from the slot walks there too (#5658: it was sent straight in, across the bay); what stands in its
  * way is the world's to judge. Null for a slot on the bay's middle, or a crew at the bay's open end (a frame's).
  */
+/** #5658: how far toward its middle from its end grip an end carrier of a long, low load stands, µm (the first build's
+ *  film stood a beam's carriers so, 0.76 m from its middle), and the least that is from the middle for it to be used. */
+export const INSIDE_GRIP = 437_000;
+export const INSIDE_LEAST = 600_000;
 /** The farthest outside its slot's own line a crew stops to put its load in, µm (#5658): where a beam's crew stands in
  *  the first build's film (tools/playtest/rack-bay/first-build.mjs MOUTH), well inside a put's reach. */
 export const MOUTH_NEAR = 450_000;
