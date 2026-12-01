@@ -584,6 +584,7 @@ pub struct Around<'a> {
     pub clear: &'a dyn Fn(&Tree, Vec3, Vec3) -> bool,
     /// #5658: whether the part may go straight from the crew's node at the first pose to the second, further than
     /// [`PUT_REACH`]: it meets nothing fixed that is not a part's own box (never a wall, a building or another thing).
+    #[allow(clippy::type_complexity)]
     pub far: &'a dyn Fn(&Tree, (Vec3, Quat), (Vec3, Quat)) -> bool,
     /// #5658: whether a carrier's step that comes nearer another body than its room is refused: asked only when one
     /// does. False only with passing on, where the step is taken slowly all the same and counted as let through.
