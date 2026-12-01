@@ -26,10 +26,10 @@ test('processCount: the cores less the worlds\' two by default, the setting when
 
 test('endStats sums processes, and a part served by two counts once with both requests', () => {
   const s = endStats([
-    { pointer: 2, immutable: 3, miss: 1, parts: { 'w/s/7': 2, 'w/s/8': 1 }, cpuSeconds: 0.5 },
-    { pointer: 1, immutable: 1, miss: 0, parts: { 'w/s/7': 1 }, cpuSeconds: 0.25 },
+    { pointer: 2, immutable: 3, miss: 1, parts: { 'w/s/7': 2, 'w/s/8': 1 }, partsDropped: 4, cpuSeconds: 0.5 },
+    { pointer: 1, immutable: 1, miss: 0, parts: { 'w/s/7': 1 }, partsDropped: 1, cpuSeconds: 0.25 },
   ]);
-  assert.deepEqual(s, { pointer: 3, immutable: 4, miss: 1, parts: 2, perPartMax: 3, perPartMean: 2, cpuSeconds: 0.75 });
+  assert.deepEqual(s, { pointer: 3, immutable: 4, miss: 1, parts: 2, perPartMax: 3, perPartMean: 2, partsDropped: 5, cpuSeconds: 0.75 });
 });
 
 const [major, minor] = process.versions.node.split('.').map(Number);
