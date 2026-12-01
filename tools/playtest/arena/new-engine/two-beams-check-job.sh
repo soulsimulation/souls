@@ -1,7 +1,7 @@
 # #5658: the short served check before a long run, on the test farm: the two-bay world with quick fake-mind seats, the
 # ordinary client and the generic policy, ended as soon as five places are filled (three frames held by their crews
 # and two beams beside each other), or after <minutes>. Not filmed. Exit 0 only when the five are filled.
-#   bash tools/playtest/arena/new-engine/two-beams-check-job.sh <run name, at most 6 characters> [minutes, default 6] [passes: 1 or 0] [recover]
+#   bash tools/playtest/arena/new-engine/two-beams-check-job.sh <run name, at most 6 characters> [minutes, default 6] [passes: 1 or 0] [recover] [from commit] [to commit]
 # It lists farm jobs by lane name only and ends only itself if a release job or more than four jobs are there. With the
 # farm's own pinned 1.94.0 toolchain it runs pnpm install with no install scripts, the cargo release builds of worldd,
 # gatewayd, directoryd, testworld and assets-check, wasm-bindgen-cli 0.2.130 and the replica package, in the lane's
@@ -41,6 +41,11 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked --root "$CARGO_TARGET_
 "$CARGO_TARGET_DIR/tools/bin/wasm-bindgen" --target web --out-dir "$CARGO_TARGET_DIR/wasm-load/pkg" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/replica.wasm"
 export V2_BIN=$CARGO_TARGET_DIR/release V2_REPLICA_PKG=$CARGO_TARGET_DIR/wasm-load/pkg V2_WEB=$D/web
 export SOULS_REPLICA_PKG=$V2_REPLICA_PKG
+if [ -n "${5:-}" ] && [ -n "${6:-}" ]; then
+  echo "== WITHOUT the client changes from $5 to $6: v2/client/src in this job's own checkout is changed back (never committed, never pushed)"
+  git diff "$5" "$6" -- v2/client/src | git apply -R
+  git status --short
+fi
 if [ "${4:-}" = recover ]; then
   echo "== $(date -u +%T) the recovery check (recover-check.mjs: two frames held, then two beams by one crew that runs only what its client prints)"
   rc=0
