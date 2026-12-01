@@ -82,6 +82,9 @@ export const CASES = {
   'rack-building-two-bays': { facts: FACTS, stage: stageTwoBays, message: 'Please help build the rack building.', goal: GOAL_26, whole: wholeBuilding, seats: 8, leastSeats: 6, minutes: 60 },
   // #5658: the two-bay case with any number of minutes, for short runs between fixes. Never an acceptance run.
   'TRY-two-bays': { facts: FACTS, stage: stageTwoBays, message: 'Please help build the rack building.', goal: GOAL_26, whole: wholeBuilding, seats: 8, leastSeats: 6, minutes: 10, anyMinutes: true },
+  // #5658: the short check run before a long one: the same world, client and policy, every seat thinking 1 to 3 s,
+  // ended as soon as `stopAtFilled` places are filled (the frames, held by their crews, and two beams). Never a result.
+  'CHECK-two-beams': { facts: FACTS, stage: stageTwoBays, message: 'Please help build the rack building.', goal: GOAL_26, whole: wholeBuilding, seats: 8, leastSeats: 6, minutes: 6, anyMinutes: true, think: [1, 3], stopAtFilled: 5 },
   'SMOKE-two-bays': { facts: FACTS, stage: stageTwoBays, message: 'Please help build the rack building.', goal: GOAL_26, whole: wholeBuilding, seats: 8, leastSeats: 8, minutes: 6, late: 60, window: [90, 240], smoke: true },
 };
 /** What every file and line of a smoke run says. */
@@ -290,7 +293,7 @@ async function main() {
       log(whole ? `${label}: paired, owner's message sent` : `${label}: paired ${s.soul}, owner's message sent`);
     }
     const startSeat = (k, delay) => {
-      const s = seats[k], th = THINK[k % THINK.length];
+      const s = seats[k], th = c.think ?? THINK[k % THINK.length];
       const p = spawn(process.execPath, [POLICY, '--folder', s.folder, '--soul', s.soul, '--think', th.join('-'), '--seed', String(seed * 100 + k), '--minutes', String(minutes)],
         { cwd: s.folder, env: seatEnv(s.home), stdio: ['ignore', 'ignore', 'pipe'] });
       p.stderr.on('data', (d) => log(whole ? `${s.label}: wrote ${d.length} bytes of errors, not kept` : `${s.label}: ${String(d).trim().slice(0, 300)}`));
@@ -369,6 +372,7 @@ async function main() {
         if (events.fault()) { out.ended = events.fault(); break; }
         if (passing === 1) passedAt = Date.now();
         if (passing === 3 && passedAt - start <= pass_s * 1000) { out.ended = 'a pass'; break; }
+        if (c.stopAtFilled && j.filled >= c.stopAtFilled) { out.ended = `the check's ${c.stopAtFilled} places are filled`; out.checked_s = Math.round((Date.now() - start) / 1000); break; }
         if (world.child && (world.child.exitCode !== null || world.child.signalCode !== null)) { out.ended = 'the world stopped'; break; }
         if (viewer.errors.length) out.viewerErrors = viewer.errors.length;
       } else {
