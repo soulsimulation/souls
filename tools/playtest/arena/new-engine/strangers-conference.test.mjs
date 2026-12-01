@@ -4,9 +4,10 @@
 // needs its built package.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { CASES, FAILED_AFTER, NOT_SAVED, caseOf, chosen, run, watchCase } from './strangers.mjs';
 import {
@@ -390,7 +391,15 @@ test('the world is the rehearsal\'s furniture where it stands, the lecture as Ed
 });
 
 test('its export is Eden\'s lecture, question stand and two benches, and nothing else is placed', async () => {
-  const facts = JSON.parse(readFileSync(await conferenceFacts(scratch('export-')), 'utf8'));
+  // the exporter keeps its template's path as it is given: here from the repository, as `exportFacts` gives a whole one
+  const dir = scratch('export-'), asked = [];
+  const text = readFileSync(await conferenceFacts(dir, (template, out, map) => {
+    asked.push(template, out, map);
+    execFileSync(process.execPath, ['v2/tools/import-eden/export/export.ts', '--template', relative(REPO_ROOT, template), '--out', out, '--map', map], { cwd: REPO_ROOT, timeout: 180_000, stdio: ['ignore', 'ignore', 'pipe'] });
+    return out;
+  }), 'utf8'), facts = JSON.parse(text);
+  assert.deepEqual(asked, [join(dir, 'conference.template.json'), join(dir, 'template.facts.json'), 'content/worlds/eden/map.json']);
+  for (const f of [text, readFileSync(asked[0], 'utf8')]) assert.ok(![REPO_ROOT, homedir()].some((p) => f.includes(p)), 'a file of the test holds a real path');
   assert.deepEqual(facts.things.map((t) => [t.name, t.ref]).sort(), [['bench-1', 'core-bench@1'], ['bench-2', 'core-bench@1'], ['conference-question', 'core-conference_question@1'], ['hall-lecture', 'core-hall_lecture@1']]);
 });
 
@@ -601,25 +610,31 @@ test('a move with no event is reported: a drop of 100 mm in one tick even in its
 
 // ---- a whole run, with nothing real in it ----
 
+/** The files of these runs, kept in memory: the errors below hold the real home folder, so nothing of a run's is written
+ *  to a disk, even when a check is taken out. */
+const kept = new Map();
+const put = (f, s) => { kept.set(f, s); }, get = (f) => { if (!kept.has(f)) throw new Error('no such file'); return kept.get(f); };
+const swap = (x, y) => { kept.set(y, get(x)); kept.delete(x); };
+
 /** Runs `name` with a made-up world, stream, seats and clock: no process, world, seat or connection is made, and no
  *  signal is sent. `parts` replaces any of them; `c`, parts of the case. → what it printed, its exit and its files */
 async function fakeRun(name, parts = {}, c = {}, args = []) {
   const dir = scratch('run-'), printed = [], handlers = {}, exits = [];
   let clock = 0;
-  const seat = (label) => ({ label, soul: `s_${label}`, folder: join(dir, 'seats', label), home: join(dir, 'seats', label), stop: async () => {} });
+  const seat = (label) => ({ label, soul: `s_${label}`, folder: join(dir, 'seats', label), home: join(dir, 'seats', label), stop: async () => ({ ok: true }) });
   const rows = lecture().rows;
   const use = {
     cases: { [name]: { ...CASES[name], facts: async () => 'facts', seat: () => ({ refusals: [] }), ...c,
       ...(name === 'conference' && !c.watch ? { watch: async () => ({ begin: async () => {}, look: () => ({ record: lecture() }) }) } : {}) } },
-    startWorld: async () => ({ page: 'http://world.invalid/w/dev/', directory: 'http://directory.invalid' }), stopWorld: async () => {},
+    startWorld: async () => ({ page: 'http://world.invalid/w/dev/', directory: 'http://directory.invalid' }), stopWorld: async () => ({ stopped: true }),
     streamViewer: async () => ({ nodes: new Map(), errors: [] }), closeViewers: () => {}, templateFacts: () => 'facts',
     pairSeat: async ({ label }) => seat(label), fetch: async () => ({ ok: true }),
-    spawn: () => ({ stderr: { on: () => {} }, kill: () => {} }), write: writeFileSync, rename: renameSync, read: (f) => readFileSync(f, 'utf8'),
+    spawn: () => ({ stderr: { on: () => {} }, kill: () => {} }), write: put, rename: swap, read: get,
     print: (s) => printed.push(s), printError: (s) => printed.push(s), exit: (n) => exits.push(n), on: (k, f) => { handlers[k] = f; },
     nap: async (ms) => { clock += ms; }, now: () => clock, ...(typeof parts === 'function' ? parts({ handlers, rows, seat }) : parts),
   };
   const code = await run(['--case', name, '--dir', dir, ...args], use);
-  const text = (f) => { try { return readFileSync(join(dir, f), 'utf8'); } catch { return null; } };
+  const text = (f) => kept.get(join(dir, f)) ?? null;
   const json = (f) => JSON.parse(text(f) ?? 'null');
   const r = { code, exits, handlers, dir, printed };
   /** What there is now, after anything else the test does. */
@@ -688,7 +703,7 @@ test('a conference run prints its file\'s name, and no path or error\'s words fr
     [{}, { key: throws }, 'running the seats'], [{}, { line: throws }, 'running the seats'],
   ]) {
     let stopped = 0;
-    const r = await fakeRun('conference', { stopWorld: async () => { stopped++; }, ...parts }, c);
+    const r = await fakeRun('conference', { stopWorld: async () => { stopped++; return { stopped: true }; }, ...parts }, c);
     clean(r);
     assert.equal(r.out.failed, `while ${where}`);
     assert.equal(stopped, parts.startWorld || c.facts ? 0 : 1, where);
@@ -701,7 +716,7 @@ test('a conference run prints its file\'s name, and no path or error\'s words fr
   const fixed = 'strangers: the run ended on an error, which is not printed';
   for (const [parts, c] of [[{ stopWorld: throws }, {}], [{ closeViewers: throws }, {}], [{ pairSeat: async ({ label }) => ({ label, soul: 's', folder: 'f', home: 'h', stop: throws }) }, {}], [{}, { seat: throws }]]) {
     let stopped = 0;
-    const r = await fakeRun('conference', { stopWorld: async () => { stopped++; }, ...parts }, c);
+    const r = await fakeRun('conference', { stopWorld: async () => { stopped++; return { stopped: true }; }, ...parts }, c);
     clean(r);
     assert.ok(r.printed.includes(fixed));
     assert.equal(stopped, parts.stopWorld ? 0 : 1, 'what comes after the step that failed is stopped too');
@@ -733,7 +748,7 @@ test('an error nothing caught, during a conference run, its clean-up or after it
   for (const event of ['uncaughtException', 'unhandledRejection']) {
     // during the watch: what the run started is stopped, and the run is no pass, though its record is
     let stopped = 0;
-    const mid = await fakeRun('conference', ({ handlers }) => { let naps = 0; return { stopWorld: async () => { stopped++; }, nap: async () => { if (++naps === 1) handlers[event](BAD()); }, now: () => naps * 2000 }; },
+    const mid = await fakeRun('conference', ({ handlers }) => { let naps = 0; return { stopWorld: async () => { stopped++; return { stopped: true }; }, nap: async () => { if (++naps === 1) handlers[event](BAD()); }, now: () => naps * 2000 }; },
       { watch: async () => { let k = 0; return { begin: async () => {}, look: (fresh) => ({ record: fresh && k++ === 0 ? lecture({ second: null }) : lecture() }) }; } });
     assert.equal(stopped, 1);
     noPass(mid, { code: 1, failed: 'while running the seats' });
@@ -769,7 +784,7 @@ test('anything that fails after a lecture that passed makes it no pass: in what 
 
   // nothing saved before the clean-up ends says pass, or is final: a run that is cut off there has no result
   const early = [];
-  await fakeRun('conference', { write: (f, s) => { early.push([f.endsWith('strangers.json'), s]); writeFileSync(f, s); } });
+  await fakeRun('conference', { write: (f, s) => { early.push([f.endsWith('strangers.json'), s]); put(f, s); } });
   const saves = early.filter(([is]) => is).map(([, s]) => JSON.parse(s));
   assert.ok(saves.length >= 2 && saves.every((s) => !('verdict' in s) && !('final' in s)), 'its file is written early, with no verdict');
   assert.ok(early.filter(([is]) => is).every(([, s]) => !/"pass"/.test(s)), 'nor in its timeline');
@@ -779,11 +794,20 @@ test('anything that fails after a lecture that passed makes it no pass: in what 
     noPass(r, { code: 1, failed: 'while cleaning up' });
     holdsNone(r);
   }
+  // a stop that fails by its answer: a world still there, or with no pid (it was made, and cannot be stopped); a seat's
+  // client that did not end; and any other answer
+  const seat = (answer) => ({ pairSeat: async ({ label }) => ({ label, soul: 's', folder: 'f', home: 'h', stop: async () => answer }) });
+  for (const parts of [{ stopped: false }, { stopped: false, reason: 'no pid' }, {}, undefined, null, { stopped: 'true' }].map((x) => ({ stopWorld: async () => x }))
+    .concat([{ ok: false, code: MADE_UP }, { ok: 'true' }, {}, null, undefined].map(seat))) {
+    const r = await fakeRun('conference', parts);
+    noPass(r, { code: 1, failed: 'while cleaning up' });
+    holdsNone(r);
+  }
   // a fault or a signal while the run is cleaning up, at each step of it
   for (const step of ['nap', 'closeViewers', 'stopWorld']) {
     for (const [event, given, expected] of [['uncaughtException', BAD(), { failed: 'while cleaning up' }], ['unhandledRejection', BAD(), { failed: 'while cleaning up' }],
       ['SIGTERM', 'SIGTERM', { stopped: 'SIGTERM' }], ['SIGINT', 'SIGINT', { stopped: 'SIGINT' }], ['SIGHUP', 'SIGHUP', { stopped: 'SIGHUP' }]]) {
-      const r = await fakeRun('conference', ({ handlers }) => ({ [step]: async () => { handlers[event](given); } }));
+      const r = await fakeRun('conference', ({ handlers }) => ({ [step]: async () => { handlers[event](given); return { stopped: true }; } }));
       noPass(r, { code: 1, ...expected });
       holdsNone(r);
       assert.deepEqual(r.exits, [1], 'and it ends once');
@@ -791,7 +815,7 @@ test('anything that fails after a lecture that passed makes it no pass: in what 
     }
   }
   // a fault and two signals in one clean-up: every reason is kept, the first of each kind, and it still ends once
-  const many = await fakeRun('conference', ({ handlers }) => ({ stopWorld: async () => { handlers.SIGTERM('SIGTERM'); handlers.uncaughtException(BAD()); handlers.SIGINT('SIGINT'); } }));
+  const many = await fakeRun('conference', ({ handlers }) => ({ stopWorld: async () => { handlers.SIGTERM('SIGTERM'); handlers.uncaughtException(BAD()); handlers.SIGINT('SIGINT'); return { stopped: true }; } }));
   noPass(many, { code: 1, failed: 'while cleaning up', stopped: 'SIGTERM' });
   holdsNone(many);
   assert.deepEqual([many.exits, many.printed.includes(FAILED_AFTER)], [[1], false]);
@@ -815,8 +839,8 @@ test('anything that fails after a lecture that passed makes it no pass: in what 
 test('a last save that fails prints one fixed line and no verdict, is not exit 0, and leaves no file that says pass', async () => {
   const final = (f, s) => /"final": true/.test(s) && f.endsWith('strangers.json.new');
   const fails = {
-    'its write': { write: (f, s) => { if (final(f, s)) throw BAD(); writeFileSync(f, s); } },
-    'half its write': { write: (f, s) => { if (final(f, s)) { writeFileSync(f, s.slice(0, 40)); throw BAD(); } writeFileSync(f, s); } },
+    'its write': { write: (f, s) => { if (final(f, s)) throw BAD(); put(f, s); } },
+    'half its write': { write: (f, s) => { if (final(f, s)) { put(f, s.slice(0, 40)); throw BAD(); } put(f, s); } },
     'its rename': { rename: throws },
   };
   for (const [what, parts] of Object.entries(fails)) {
@@ -831,8 +855,8 @@ test('a last save that fails prints one fixed line and no verdict, is not exit 0
   // saved as a pass, but what is there is not what was written or cannot be read back; a save that fails once; a record
   // that cannot be saved: the file is saved once more, as no pass
   let first = 0, once = 0;
-  for (const parts of [{ read: throws }, { read: () => '{}' }, { read: (f) => { if (++first === 1) throw BAD(); return readFileSync(f, 'utf8'); } },
-    { rename: (x, y) => { if (++once === 1) throw BAD(); renameSync(x, y); } }, { write: (f, s) => { if (f.endsWith('conference-record.json')) throw BAD(); writeFileSync(f, s); } }]) {
+  for (const parts of [{ read: throws }, { read: () => '{}' }, { read: (f) => { if (++first === 1) throw BAD(); return get(f); } },
+    { rename: (x, y) => { if (++once === 1) throw BAD(); swap(x, y); } }, { write: (f, s) => { if (f.endsWith('conference-record.json')) throw BAD(); put(f, s); } }]) {
     const r = await fakeRun('conference', parts);
     assert.deepEqual([r.code, r.printed.at(-1), r.printed.filter((s) => /NO RESULT/.test(s)).length], [1, NOT_SAVED, 1]);
     assert.ok(!/PASS|verdict/.test(r.text));
@@ -843,14 +867,14 @@ test('a last save that fails prints one fixed line and no verdict, is not exit 0
   // an earlier save that fails, while the run watches and in its clean-up: the run goes on to its end, and is no pass
   for (const k of [1, 2]) {
     let n = 0;
-    const r = await fakeRun('conference', { write: (f, s) => { if (f.endsWith('strangers.json') && ++n === k) throw BAD(); writeFileSync(f, s); } });
+    const r = await fakeRun('conference', { write: (f, s) => { if (f.endsWith('strangers.json') && ++n === k) throw BAD(); put(f, s); } });
     noPass(r, { code: 1, failed: k === 1 ? 'while running the seats' : 'while cleaning up' });
     holdsNone(r);
   }
   // the result was saved as a pass, then something failed, and it could not be saved again: only the exit code and what
   // is printed can say so, so a reader of the file must ask for exit code 0 too
   let saved = 0;
-  const stuck = await fakeRun('conference', { write: (f, s) => { if (final(f, s) && ++saved >= 2) throw BAD(); writeFileSync(f, s); } });
+  const stuck = await fakeRun('conference', { write: (f, s) => { if (final(f, s) && ++saved >= 2) throw BAD(); put(f, s); } });
   stuck.handlers.uncaughtException(BAD());
   await stuck.now();
   assert.deepEqual([stuck.exits, stuck.printed.filter((s) => /NO RESULT/.test(s)), saved], [[1], [FAILED_AFTER, NOT_SAVED], 3]);
@@ -881,7 +905,7 @@ test('the record a run saves is the one its verdict was made from, whatever the 
   };
   let watching;
   // the stream goes on while the run stops its seats and its world: an error, a new copy and more parts
-  const later = async () => { watching.step(); rec.message({ t: 'error' }); rec.message({ t: 'snapshot' }); watching.step(); };
+  const later = async () => { watching.step(); rec.message({ t: 'error' }); rec.message({ t: 'snapshot' }); watching.step(); return { stopped: true }; };
   const r = await fakeRun('conference', { stopWorld: later }, { watch: async () => (watching = await watch()) }, ['--minutes', '1', '--late', '2']);
   assert.ok(r.record.rows.length > 10);
   const { s, boundS, ...verdict } = r.out.verdict;
@@ -900,10 +924,15 @@ test('a rack run prints what it did: its world, its seats, its whole path, and a
   assert.deepEqual(Object.keys(r.handlers).sort(), ['SIGHUP', 'SIGINT', 'SIGTERM']);
   assert.deepEqual(r.out.verdict, { found: true, filled: 6, of: 6, crews: [], held: 0, built: true, free: true, pass: true, s: 0, boundS: 1320 });
   assert.equal(r.record, null);
-  const failed = await rack({ pairSeat: throws });
-  assert.deepEqual([failed.out.failed, failed.printed.at(-2)], [BAD().message, `0.0s failed: ${BAD().message}`]);
-  const cleanup = await rack({ stopWorld: throws });
-  assert.deepEqual([cleanup.code, cleanup.printed.at(-1)], [1, `strangers: ${BAD().stack}`]);
+  const rackError = () => { throw Object.assign(new Error('a made-up rack error'), { stack: 'Error: a made-up rack error\n    at a made-up place' }); };
+  const failed = await rack({ pairSeat: rackError });
+  assert.deepEqual([failed.out.failed, failed.printed.at(-2)], ['a made-up rack error', '0.0s failed: a made-up rack error']);
+  const cleanup = await rack({ stopWorld: rackError });
+  assert.deepEqual([cleanup.code, cleanup.printed.at(-1)], [1, 'strangers: Error: a made-up rack error\n    at a made-up place']);
+  for (const x of [{ stopped: false }, { stopped: false, reason: 'no pid' }, undefined]) {
+    const s = await rack({ stopWorld: async () => x, pairSeat: async ({ label }) => ({ label, soul: `s_${label}`, folder: 'f', home: 'h', stop: async () => ({ ok: false }) }) });
+    assert.deepEqual([s.code, s.out.failed, s.out.verdict.pass, s.printed.slice(0, -1)], [0, undefined, true, r.printed.slice(0, -1)]);
+  }
 });
 
 // ---- what is kept of a seat ----

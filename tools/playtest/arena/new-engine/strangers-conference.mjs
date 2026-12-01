@@ -74,11 +74,11 @@ export function conferenceTemplate(rehearsal) {
 }
 
 /** The case's world: its template written into `dir` and exported with Eden's map. → the facts' path */
-export async function conferenceFacts(dir) {
+export async function conferenceFacts(dir, exporting = exportFacts) {
   const { rehearsalTemplate } = await import('../../conference/rehearse.mjs');
   const template = join(dir, 'conference.template.json');
   writeFileSync(template, JSON.stringify(conferenceTemplate(rehearsalTemplate(readJson('worlds/templates/eden-2026.json')))));
-  return exportFacts(template, join(dir, 'template.facts.json'), 'content/worlds/eden/map.json');
+  return exporting(template, join(dir, 'template.facts.json'), 'content/worlds/eden/map.json');
 }
 
 /** What the judge reads by, from the entries themselves. Refuses a lecture whose speaker's link any form but

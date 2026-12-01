@@ -214,17 +214,19 @@ async function main(args, use, running) {
     if (!c.quiet) return f();
     try { await f(); } catch (e) { spoil({ failed: 'while cleaning up' }); tell(() => use.printError(faultLine(c, e))); }
   };
+  /** A stop can fail by what it answers: a quiet case takes only one that says it stopped. */
+  const sure = (stopped) => { if (c.quiet && !stopped) throw new Error('not stopped'); };
   // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
   const cleanup = () => (cleaned ??= (async () => {
     for (const p of procs) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
     if (procs.length) await step(() => use.nap(3000));
     for (const p of procs) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
-    for (const s of seats) await step(() => s.stop());
+    for (const s of seats) await step(async () => sure((await s.stop())?.ok === true));
     await step(() => { out.perSeat = Object.fromEntries(seats.map((s) => [s.label, (c.seat ?? seatSummary)(s.folder)])); });
     await step(save);
     await step(closeViewers);
     endClip(); if (clip) out.clip = await clip;
-    await step(async () => { if (page) await page.stop(); else if (world) await stopWorld(world); });
+    await step(async () => { if (page) await page.stop(); else if (world) sure((await stopWorld(world))?.stopped === true); });
     if (c.quiet) return;
     save();
     log(`out ${file}`);
