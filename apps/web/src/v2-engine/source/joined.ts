@@ -1,9 +1,9 @@
 // #5239: the joined objects a page that joins a world's stream reads, so it makes a few reads, not one for each part
 // and each part's words. The viewers' origin makes them of a generation's own files (v2/tools/origin/origin.mjs):
 // `<from>-<to>.parts` and `<from>-<to>.words`, each file as its length (4 bytes, big-endian) and its bytes, in number
-// order; a words file that is not there is `ABSENT` and no bytes. Every page asks for the same few: blocks from a fixed
-// start, the last one to a cut-off that moves each `STEP` parts, so a cache answers them for all. A name always means
-// the same files. The parts after the cut-off are read on their own, as live pages read them.
+// order, and none unless every file is there. Every page asks for the same few: blocks from a fixed start, the last one
+// to a cut-off that moves each `STEP` parts, so a cache answers them for all. A name always means the same files. The
+// parts after the cut-off are read on their own, as live pages read them.
 
 /** The most parts one object of parts holds, and the most parts' words one object of words does; blocks start at their multiples. */
 export const PARTS_MOST = 128, WORDS_MOST = 1024;
@@ -11,8 +11,6 @@ export const PARTS_MOST = 128, WORDS_MOST = 1024;
 export const STEP = 4;
 /** With fewer parts than this each is read on its own. */
 export const LEAST = 8;
-/** The length that says a words file is not there. */
-export const ABSENT = 0xffffffff;
 /** How long nothing more of an object may come before the rest is read another way. */
 const STALL_MS = 5000;
 
@@ -34,11 +32,10 @@ export class JoinedError extends Error {
 }
 
 /**
- * Reads one object and hands each file's bytes to `each` as they come (`null`: a words file that is not there). Throws
- * a JoinedError when it is refused, ends early or late, says something else than the files asked for, or nothing more
- * of it comes for `stallMs`; what `each` was given before that is whole and right.
+ * Reads one object and hands each file's bytes to `each` as they come. Throws a JoinedError when it is refused, ends
+ * early or late, or nothing more of it comes for `stallMs`; what `each` was given before that is whole.
  */
-export async function readJoined(url: URL | string, j: Joined, each: (n: number, bytes: Uint8Array | null) => void, stallMs = STALL_MS): Promise<void> {
+export async function readJoined(url: URL | string, j: Joined, each: (n: number, bytes: Uint8Array) => void, stallMs = STALL_MS): Promise<void> {
   const stop = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined, stalled = false, timer: ReturnType<typeof setTimeout> | undefined;
   const wait = () => {
@@ -62,22 +59,19 @@ export async function readJoined(url: URL | string, j: Joined, each: (n: number,
       let at = 0;
       while (n <= j.to && held.length - at >= 4) {
         const size = new DataView(held.buffer, held.byteOffset + at, 4).getUint32(0);
-        if (size === ABSENT) {
-          if (j.kind !== 'words') throw new JoinedError('joined-absent', res.status);
-          each(n++, null);
-          at += 4;
-        } else if (held.length - at - 4 >= size) {
-          each(n++, held.slice(at + 4, at + 4 + size));
-          at += 4 + size;
-        } else break;
+        if (held.length - at - 4 < size) break;
+        each(n++, held.slice(at + 4, at + 4 + size));
+        at += 4 + size;
       }
       held = held.subarray(at);
       if (n > j.to && held.length) throw new JoinedError('joined-long', res.status);
     }
-    if (stalled) throw new JoinedError('joined-stalled');
-    if (n <= j.to || held.length) throw new JoinedError('joined-short', res.status);
+    if (!stalled && (n <= j.to || held.length)) throw new JoinedError('joined-short', res.status);
+  } catch (e) {
+    if (!stalled) throw e; // a stalled read's own error is the AbortError of its being given up
   } finally {
     clearTimeout(timer);
     void reader?.cancel().catch(() => {});
   }
+  if (stalled) throw new JoinedError('joined-stalled');
 }

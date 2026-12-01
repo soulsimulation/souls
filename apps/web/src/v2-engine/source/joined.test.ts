@@ -4,10 +4,13 @@
 // replica WASM that records each part it is given, and a stream served from memory. No build needed.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { registerHooks } from 'node:module';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { encode } from 'cborg';
 import { PERIOD_US } from './clock.ts';
+import { JoinedError, readJoined } from './joined.ts';
 
 // The stand-in replica: part n's file holds the text `n`; it plays them in order and keeps what it was given.
 const fake = `data:text/javascript,${encodeURIComponent(`
@@ -39,12 +42,11 @@ export class StreamPlayer {
 registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: fake, shortCircuit: true } : next(s, c)) });
 
 const bytes = (s: string) => new TextEncoder().encode(s);
-const ABSENT = 0xffffffff;
-/** Files joined as the origin joins them: each a 4-byte length, then its bytes; `null` a file that is not there. */
+/** Files joined as the origin joins them: each a 4-byte length, then its bytes. `null`: a length with no such bytes. */
 function joined(files: (Uint8Array | null)[]): Uint8Array {
   const out: number[] = [];
   for (const f of files) {
-    const n = f === null ? ABSENT : f.length;
+    const n = f === null ? 0xffffffff : f.length;
     out.push((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255, ...(f ?? []));
   }
   return new Uint8Array(out);
@@ -54,7 +56,7 @@ type Answer = Response | Promise<Response> | null;
 type Seen = { asked: string[]; played: number[]; errors: string[]; posted: string; log: string[]; names: (string | null)[] };
 let runs = 0;
 /**
- * A cold join of a generation of `parts` parts, every third part with words: what the worker asked for (its files'
+ * A cold join of a generation of `parts` parts, each with a words file and every third with words in it: what the worker asked for (its files'
  * names in the generation, in order), played and posted. `answer` answers a joined object's file name, or `null` for a
  * 404 (an origin that has none); by default as the new origin does.
  */
@@ -78,7 +80,7 @@ async function coldJoin(parts: number, answer?: (file: string, from: number, to:
     return pointerOf(second, next.parts, next.handoff ? { legacyNext: parts, legacyVersion: parts, legacyHash: 'state', handoffFrom: generation } : {});
   };
   const part = (n: number) => bytes(String(n));
-  const words = (n: number) => (n % 3 ? null : encode([[ref, bytes(`said by ${n}`)]]));
+  const words = (n: number) => encode(n % 3 ? [] : [[ref, bytes(`said by ${n}`)]]);
   const g = `/a/b/c/d/g/${generation}/`;
   const whole = (b: Uint8Array | null) => (b ? new Response(b as BodyInit) : new Response(null, { status: 404 }));
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => from + k);
@@ -132,6 +134,7 @@ async function coldJoin(parts: number, answer?: (file: string, from: number, to:
   return seen;
 }
 const all = (n: number) => Array.from({ length: n }, (_, k) => k);
+const NO_WORDS = encode([]);
 const singles = (s: Seen) => s.asked.filter((f) => /^\d+(\.text)?$/.test(f));
 const none = () => null;
 
@@ -171,11 +174,11 @@ test('#5239 an older origin (404) costs three small reads, then each part is rea
 
 test('#5239 what does not come, or comes wrong, is read on its own: nothing is lost, played twice or out of order', async () => {
   const files = (from: number, to: number) => all(to + 1).slice(from).map((n) => bytes(String(n)));
-  const noWords = (from: number, to: number) => joined(files(from, to).map(() => null));
+  const noWords = (from: number, to: number) => joined(files(from, to).map(() => NO_WORDS));
   const cases: Record<string, (file: string, from: number, to: number) => Answer> = {
     'the parts end early': (f, from, to) => new Response((f.endsWith('parts') ? joined(files(from, to)).slice(0, 300) : noWords(from, to)) as BodyInit),
     'the parts say more than there are': (f, from, to) => new Response((f.endsWith('parts') ? joined([...files(from, to), bytes('999')]) : noWords(from, to)) as BodyInit),
-    'a part is marked as not there': (f, from, to) => new Response((f.endsWith('parts') ? joined(files(from, to).map((b, k) => (k === 9 ? null : b))) : noWords(from, to)) as BodyInit),
+    'a length is far more than there is': (f, from, to) => new Response((f.endsWith('parts') ? joined(files(from, to).map((b, k) => (k === 9 ? null : b))) : noWords(from, to)) as BodyInit),
     'a page in place of each object': () => new Response('<!doctype html><title>Souls</title>'),
     'nothing at all': () => new Response(new Uint8Array() as BodyInit),
     'each is refused': () => new Response(null, { status: 403 }),
@@ -194,7 +197,7 @@ test('#5239 what does not come, or comes wrong, is read on its own: nothing is l
 test('#5239 wrong bytes for parts: one error, and all that is left of the joined objects is read on its own', async () => {
   // Each of the joined parts from 10 on is the one before it: the player refuses a part that is not the next.
   const wrong = (f: string, from: number, to: number) => new Response(joined(all(to + 1).slice(from)
-    .map((n) => (f.endsWith('words') ? null : bytes(String(n < 10 ? n : n - 1))))) as BodyInit);
+    .map((n) => (f.endsWith('words') ? NO_WORDS : bytes(String(n < 10 ? n : n - 1))))) as BodyInit);
   const s = await coldJoin(240, wrong, { polls: 3 });
   assert.equal(s.errors.length, 1, s.errors.join('\n'));
   assert.match(s.errors[0]!, /stream-gap/);
@@ -221,7 +224,7 @@ test('#5239 a generation that ended while its baseline came: its parts are joine
 test('#5239 a generation that ends while its parts are joined is finished, each part once, then crossed with no second join', async () => {
   // The parts' first object stops after 50 parts; the pointer then names the next generation, handed over from this one.
   const some = (f: string, from: number, to: number) => new Response(joined(all(to + 1).slice(from, f === '0-127.parts' ? 50 : undefined)
-    .map((n) => (f.endsWith('words') ? null : bytes(String(n))))) as BodyInit);
+    .map((n) => (f.endsWith('words') ? NO_WORDS : bytes(String(n))))) as BodyInit);
   const s = await coldJoin(243, some, { polls: 2, next: (read) => (read < 2 ? null : { parts: 6, handoff: true }) });
   assert.deepEqual(s.errors, []);
   assert.deepEqual(s.played, [...all(243), ...all(6)], 'all of the first, then the next');
@@ -234,7 +237,7 @@ test('#5239 a joined object is played as it comes, and one that stops coming is 
   const sent = joined(all(100).map((n) => bytes(String(n))));
   let ended = 0;
   const s = await coldJoin(240, (f, from, to) => (f.endsWith('words')
-    ? new Response(joined(all(to - from + 1).map(() => null)) as BodyInit)
+    ? new Response(joined(all(to - from + 1).map(() => NO_WORDS)) as BodyInit)
     : from > 0 ? new Response(joined(files(from, to)) as BodyInit)
       : new Response(new ReadableStream({ start: (c) => c.enqueue(sent), cancel: () => { ended++; } }))));
   assert.deepEqual(s.errors, []);
@@ -242,6 +245,27 @@ test('#5239 a joined object is played as it comes, and one that stops coming is 
   assert.ok(!singles(s).some((f) => Number.parseInt(f, 10) < 100 && !f.endsWith('.text')), 'what came is not read again');
   assert.deepEqual(singles(s).filter((f) => !f.endsWith('.text')), all(128).slice(100).map(String), 'only what did not is read on its own');
   assert.equal(ended, 1, 'the read that stopped is let go');
+});
+
+test('#5239 over a real connection, an object that stops coming, or never starts, has stalled: it is not a refused read', async () => {
+  // A refused read makes the page read what is left one part at a time. Giving up a real fetch makes its body's read throw.
+  const server = createServer((req, res) => {
+    if (req.url === '/none') return;
+    res.writeHead(200, { 'content-length': 1000 });
+    res.write(joined([bytes('0'), bytes('1')]));
+  });
+  await new Promise<void>((ok) => { server.listen(0, '127.0.0.1', ok); });
+  try {
+    for (const [path, want] of [['/some', [0, 1]], ['/none', []]] as const) {
+      const came: number[] = [];
+      await assert.rejects(readJoined(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, { from: 0, to: 7, kind: 'parts' }, (n) => came.push(n), 200),
+        (e: unknown) => e instanceof JoinedError && e.status === undefined, path);
+      assert.deepEqual(came, want, path);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test('#4898 the pointer is asked for while the WASM loads, and the baseline\'s words with the baseline', async () => {

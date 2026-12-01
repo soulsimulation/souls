@@ -181,10 +181,11 @@ export function sharedFiles(cacheBytes, stats = {}) {
 }
 
 /** #5239: joined objects. The page's side, and their format, is apps/web/src/v2-engine/source/joined.ts. */
-export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4, ABSENT = 0xffffffff;
+export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4;
 /** The largest one that is made in memory, so it can be packed and shared; a larger one goes straight from its files. */
 export const JOINED_WHOLE = 4 * 2 ** 20;
-/** How long joined words are shared before they are read from the disk again: removed words (W7) go as soon as now. */
+/** How long joined words are shared before they are read from the disk again: removed words (W7) go at most this much
+ *  later than from their own file. */
 const WORDS_MS = 1000;
 const JOINED = /(?:^|\/)g\/[0-9a-f]{64}\/(0|[1-9]\d{0,9})-(0|[1-9]\d{0,9})\.(parts|words)$/;
 
@@ -199,8 +200,9 @@ export function joinedOf(path) {
 
 /**
  * Joined objects: `get(dir, joined, encoding)` gives `{ size, etag, encoding, chunks }`, `chunks()` its bytes in order.
- * It throws unless every part in the range is there, so an object is never sent without one; a part is named after its
- * words, so its words are then all there too.
+ * It throws unless every part in the range is there, and for words every words file too, so an object is never sent
+ * without one. The writer names a part, then its words (each part has them), then the pointer (worldd's
+ * PublicWriter::flush): a part alone does not say its words are there, and nor does one in a generation being pruned.
  *
  * One of at most JOINED_WHOLE is made in memory and packed, once for all who ask while it is made or kept. Those kept
  * (as sent) are the newest within `keepBytes`. Those being made hold at most `buildBytes` together, three times each
@@ -233,15 +235,11 @@ export function joinedFiles({ shared, encode, keepBytes = 16 * 2 ** 20, buildByt
     if (!s.isFile()) throw new Error('not a file');
     return { size: s.size, version: `${s.ino}:${s.size}:${s.mtimeMs}` };
   };
-  const absent = (e) => {
-    if (e?.code !== 'ENOENT') throw e;
-    return null;
-  };
   /** Each file's length, then its bytes, read as they are taken. A file gone or changed since it was counted throws. */
   async function* straight(files) {
     for (const { path, size } of files) {
       const head = Buffer.allocUnsafe(4);
-      head.writeUInt32BE(size ?? ABSENT);
+      head.writeUInt32BE(size);
       yield head;
       if (!size) continue;
       const { body } = await shared(path);
@@ -251,13 +249,12 @@ export function joinedFiles({ shared, encode, keepBytes = 16 * 2 ** 20, buildByt
   }
   const make = async (name, dir, { from, to, kind }, encoding, version) => {
     const at = performance.now(), paths = Array.from({ length: to - from + 1 }, (_, k) => join(dir, String(from + k)));
-    // The parts first: one that is there has all its words.
     const parts = await Promise.all(paths.map(statOf));
-    const found = kind === 'parts' ? parts : await Promise.all(paths.map((p) => statOf(`${p}.text`).catch(absent)));
-    const files = found.map((f, k) => ({ path: kind === 'parts' ? paths[k] : `${paths[k]}.text`, size: f ? f.size : null }));
-    const size = files.reduce((n, f) => n + 4 + (f.size ?? 0), 0), cost = size * 3;
+    const found = kind === 'parts' ? parts : await Promise.all(paths.map((p) => statOf(`${p}.text`)));
+    const files = found.map((f, k) => ({ path: kind === 'parts' ? paths[k] : `${paths[k]}.text`, size: f.size }));
+    const size = files.reduce((n, f) => n + 4 + f.size, 0), cost = size * 3;
     // Its tag is of which files it holds, not of their bytes, so it is known before any of them is read.
-    const etag = `"${createHash('sha256').update(found.map((f) => f?.version ?? '-').join(' ')).digest('hex')}"`;
+    const etag = `"${createHash('sha256').update(found.map((f) => f.version).join(' ')).digest('hex')}"`;
     if (size > JOINED_WHOLE || stats.buildingBytes + cost > buildBytes) {
       stats.straight++;
       return { size, etag, encoding: null, chunks: () => straight(files) };

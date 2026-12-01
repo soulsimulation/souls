@@ -374,13 +374,15 @@ const raw = (url, headers = {}) => new Promise((ok, no) => get(url, { headers },
 }).on('error', no));
 const packable = Buffer.from(Array.from({ length: 4000 }, (_, i) => `node ${i % 97} at ${i % 13}\n`).join(''));
 
-/** A generation of `count` parts, every third with words, in the stream `name`: its folder. */
+/** A part's words file: as the writer does, each part has one, and most hold no words. */
+const wordsOf = (n) => (n % 3 ? '-' : `words ${n}`);
+/** A generation of `count` parts in the stream `name`: its folder. */
 function generation(name, count, part = (n) => Buffer.from(`part ${n}`)) {
   const gen = join(dir, name, 'g', createHash('sha256').update(name).digest('hex'));
   mkdirSync(gen, { recursive: true });
   for (let n = 0; n < count; n++) {
-    if (n % 3 === 0) writeFileSync(join(gen, `${n}.text`), `words ${n}`);
     writeFileSync(join(gen, String(n)), part(n));
+    writeFileSync(join(gen, `${n}.text`), wordsOf(n));
   }
   return gen;
 }
@@ -398,7 +400,7 @@ test('#5239 joined parts and words: what the page reads of them is each file, wi
       const url = o.url(gen, `${j.from}-${j.to}.${j.kind}`), got = [];
       await readJoined(url, j, (n, b) => got.push([n, b && Buffer.from(b).toString()]));
       const want = Array.from({ length: j.to - j.from + 1 }, (_, k) => j.from + k)
-        .map((n) => [n, j.kind === 'parts' ? `part ${n}` : n % 3 ? null : `words ${n}`]);
+        .map((n) => [n, j.kind === 'parts' ? `part ${n}` : wordsOf(n)]);
       assert.deepEqual(got, want, url);
       const r = await raw(url, { 'accept-encoding': 'identity' });
       assert.equal(r.res.headers['cache-control'], j.kind === 'parts' ? IMMUTABLE : TEXT);
@@ -418,19 +420,25 @@ test('#5239 joined parts and words: what the page reads of them is each file, wi
   } finally { o.s.close(); }
 });
 
-test('#5239 a joined object is never sent, or kept by a cache, before all its parts are there; its words are then complete', async () => {
+test('#5239 a joined object is never sent, or kept by a cache, before all its files are there: the writer names a part before its words', async () => {
   const gen = generation('joined-2', 7), o = await origin();
+  const missing = async (url, kind, why) => {
+    const r = await raw(url(gen, `0-7.${kind}`));
+    assert.deepEqual([r.res.statusCode, r.res.headers['cache-control']], [404, 'no-store'], `${kind}: ${why}`);
+  };
   try {
-    for (const kind of ['parts', 'words']) {
-      const r = await raw(o.url(gen, `0-7.${kind}`));
-      assert.deepEqual([r.res.statusCode, r.res.headers['cache-control']], [404, 'no-store'], kind);
-    }
-    writeFileSync(join(gen, '7.text'), 'words 7');   // as the writer does: its words, then the part
-    assert.equal((await raw(o.url(gen, '0-7.words'))).res.statusCode, 404, 'its words alone are not enough');
+    for (const kind of ['parts', 'words']) await missing(o.url, kind, 'not written');
+    // worldd's PublicWriter::flush names the part, then its words, then the pointer.
     writeFileSync(join(gen, '7'), 'part 7');
+    await missing(o.url, 'words', 'its part alone is not enough');
+    writeFileSync(join(gen, '7.text'), 'words 7');
     const got = [];
     await readJoined(o.url(gen, '0-7.words'), { from: 0, to: 7, kind: 'words' }, (n, b) => got.push(b && Buffer.from(b).toString()));
-    assert.deepEqual(got, ['words 0', null, null, 'words 3', null, null, 'words 6', 'words 7']);
+    assert.deepEqual(got, [0, 1, 2, 3, 4, 5, 6].map(wordsOf).concat('words 7'));
+    // A generation being pruned loses its files one by one, in any order: words whose part is still there too.
+    renameSync(join(gen, '3.text'), join(gen, 'three.tmp'));
+    const pruned = await origin();
+    try { await missing(pruned.url, 'words', 'one gone'); } finally { pruned.s.close(); }
     const parts = (await raw(o.url(gen, '0-7.parts'))).body;
     writeFileSync(join(gen, '8'), 'part 8');
     assert.ok(parts.equals((await raw(o.url(gen, '0-7.parts'))).body), 'later parts never change it');

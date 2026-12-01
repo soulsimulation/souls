@@ -60,16 +60,17 @@ price are the owner's (C4 on #2636).
 6. **Joined parts and words, for a page that joins (#5239).** A page that has just put a generation's baseline in place
    reads that generation's parts and words in a few joined objects, which the origin makes of the generation's own
    files (the writer writes nothing more). One is each file in number order, as its length (4 bytes, big-endian) and
-   its bytes; a words file that is not there has the length `0xffffffff` and no bytes. The page's side, and what it
-   asks for, is `apps/web/src/v2-engine/source/joined.ts`.
+   its bytes. The page's side, and what it asks for, is `apps/web/src/v2-engine/source/joined.ts`.
    - **Every page asks for the same few.** Parts come in blocks of 128 from 0, words in blocks of 1,024. The last block
      ends at a **cut-off**: the newest part, rounded down to a whole group of 4 (2 s of a busy world). The 0 to 3 parts
      after it are read on their own, at the names live pages read, so a join is no less fresh. With fewer than 8 parts
      nothing is joined. Any other range is a 404, so no one can make up endless names.
    - **A name always means the same files.** A later cut-off has another name. An object is never sent, nor kept by a
-     cache, until all its parts are there (a `no-store` 404 before that). A part is named after its words, so their
-     words are then all there too. As now, only removing words changes what joined words say, and each cache keeps them
-     for at most a minute.
+     cache, until all its files are there (a `no-store` 404 before that): its parts, and for joined words every words
+     file too. Each part has one, but the writer names a part **before** its words, and both before the pointer, and
+     files being pruned go in any order. So a part that is there does not say that its words are. A page asks only for
+     what the pointer names. As now, only removing or restoring words changes what joined words say, and each cache
+     keeps them for at most a minute.
    - **Reads a cold join makes:** the pointer twice, the header, the baseline and its words, one for each block of 128
      parts, one for each block of 1,024 parts' words, and the 0 to 3 parts after the cut-off. That is at most 10 for 128
      parts, 11 for 256 and 13 for 512, **and more after that**. At 2 parts a second 512 parts take 4 min 16 s. A new
@@ -83,7 +84,8 @@ price are the owner's (C4 on #2636).
      neither makes anyone wait or go without.** One that would pass the 32 MB, and any over 4 MB, goes straight from its
      files, whole but unpacked: no copy of it is made, and each file is read, or shared, as its turn comes. A cache
      then keeps it unpacked. If a file goes while one is being sent, the answer is cut short, so no cache keeps it.
-     Joined words are read again after at most a second, so removed words leave as soon as now. An ETag says which
+     Joined words are read again after at most a second, so removed words leave at most a second later than from their
+     own file. An ETag says which
      files an object holds, so it is known before they are read. `ORIGIN_STATS` has `joined` for each process: how
      many were `built` in memory and how many went `straight`, and the bytes kept (`keptBytes`), being made now
      (`buildingBytes`) and being made at most (`buildingMost`). Nothing is made for a world unless someone asks. What is
