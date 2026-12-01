@@ -1313,6 +1313,11 @@ function toJoinOf(rows, metres) {
     const dead = bay && isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) && ![...rows.values()].some((r) => r.parent === busy.id && !r.soul)
       && [...rows.values()].some((r) => r.parent === g.bay && poses.get(r.id)?.slot === g.slot);
     if (dead) return [`${bay.name ?? 'the structure'} (${bay.id}) has the slot your crew (${busy.id}) was for filled: nothing is left for this crew to bring: \`carry leave ${busy.id}\``];
+    // #5658: a crew this Soul leads that holds its part is never left with nothing to do: its walk to its place (which
+    // lines it up there), whose own next is the put
+    const carried = isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) ? [...rows.values()].find((r) => r.parent === busy.id && !r.soul) : null;
+    const going = bay ? { bay: bay.id, slot: Object.keys(kinds[bay.entry ?? bay.kind]?.slots ?? {})[g.slot - 1] } : state.goals?.[busy.id] && rows.get(state.goals[busy.id].bay) ? state.goals[busy.id] : null;
+    if (carried && going?.slot && busy.parent === groundIn(rows)) return [`your crew (${busy.id}) holds ${carried.name ?? 'its part'} for ${going.slot} of ${rows.get(going.bay)?.name ?? 'the structure'}: walk it to its place: \`carry to ${busy.id} ${going.bay} ${going.slot}\``];
     // #5377: a crew this Soul leads on the ground that has the hands its load takes and holds nothing yet: its take
     // (again, after a refused one: `part.grip-out-of-reach` walks the carrier to its place first); a load seated in
     // its goal is not to be taken (a frame on its stand sits in the stand's slot and is)
@@ -2947,7 +2952,19 @@ async function carry(req) {
         return Math.hypot(p.pos[0] - (ax + t * (bx - ax)), p.pos[2] - (az + t * (bz - az))) >= LANDING_CLEAR;
       });
     };
-    return closing({ ok: true, crews: crews.map((c) => ({ ...c, clear_below: clearBelow(c.id), load: rows.get(c.id)?.load ?? state.opened?.[c.id] ?? null, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
+    // Where it could be carried to come down clear: 2 m from the nearest other Soul, straight away from it; null
+    // when nobody is near or its ends are not placed.
+    const clearSpot = (crew) => {
+      const [f, b] = ends(crew).map((id) => (id ? place(id) : null)), own = new Set((rows.get(crew)?.members ?? []).map((m) => m.body));
+      if (!f || !b) return null;
+      const mid = [(f.pos[0] + b.pos[0]) / 2, (f.pos[2] + b.pos[2]) / 2];
+      const near = all.filter((r) => r.soul !== undefined && !own.has(r.id)).map((r) => place(r.id)).filter(Boolean)
+        .map((p) => ({ p, d: Math.hypot(p.pos[0] - mid[0], p.pos[2] - mid[1]) })).sort((x, y) => x.d - y.d)[0];
+      if (!near || near.d > 3_000_000 || near.d === 0) return null;
+      const k = 2_000_000 / near.d;
+      return [mid[0] + (mid[0] - near.p.pos[0]) * k, mid[1] + (mid[1] - near.p.pos[2]) * k].map((v) => Math.round(v / 1000) / 1000);
+    };
+    return closing({ ok: true, crews: crews.map((c) => ({ ...c, clear_below: clearBelow(c.id), clear_spot: clearSpot(c.id), puts: state.puts?.[c.id] ?? 0, load: rows.get(c.id)?.load ?? state.opened?.[c.id] ?? null, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
   }
   // #5375: `carry open` while this Soul is in an activity already opens nothing.
   if (req.do === 'open' && busyIn(rows, mine)) { const r = busyRefusal(busyIn(rows, mine)); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }
@@ -3012,6 +3029,8 @@ async function carry(req) {
   const walked = intents.find((i) => /:walk$/.test(i.verb));
   // #5375: the load a crew was opened for (`carry open`), for its opener's take once every hand is in.
   if (req.kind === 'part' && req.do === 'put' && state.opened?.[req.crew] !== undefined) { delete state.opened[req.crew]; save(); }
+  // #5658: how many times this Soul has asked this crew's put: the client stops lining up and asking after a few
+  if (req.kind === 'part' && req.do === 'put') { state.puts = Object.fromEntries([...Object.entries(state.puts ?? {}), [req.crew, (state.puts?.[req.crew] ?? 0) + 1]].slice(-8)); save(); }
   if (req.do === 'goal') {
     state.opened = Object.fromEntries([...Object.entries(state.opened ?? {}), [req.crew, req.load ?? null]].slice(-8));
     // #5377: the goal this Soul named, kept here too: the world's crew has none after a set-down on the way, and the

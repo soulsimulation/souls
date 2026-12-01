@@ -113,6 +113,9 @@ export function decide({ look = null, message = null, pending = null, refused = 
   return { command: 'wait', why: lines.length ? 'nothing here fits the owner\'s goal' : 'look lists nothing to join' };
 }
 
+/** How many turns a refused command is left out of a look's choices. */
+export const AGAIN_AFTER = 4;
+
 /** A small seeded generator (mulberry32): each seat its own, so think times differ and runs repeat. */
 export function rng(seed) {
   let a = seed >>> 0;
@@ -136,7 +139,9 @@ export async function live({ cli, think = [2, 90], seed = 1, untilMs, note = () 
   const message = (p.open ?? []).map((m) => m.text).join(' ') || null;
   note({ at: now(), turn: 0, command: 'pending', message });
   let pending = null, turn = 0;
-  const refused = new Set();
+  // #5658: a command refused is not chosen from a look again for AGAIN_AFTER turns (it was: never again, which left a
+  // Soul with one command, refused once for a passing reason, doing nothing for the rest of its hour)
+  const refusedAt = new Map(), refused = { has: (c) => refusedAt.has(c) && turn - refusedAt.get(c) < AGAIN_AFTER, add: (c) => refusedAt.set(c, turn), delete: (c) => refusedAt.delete(c) };
   while (now() < untilMs) {
     const t = thinkOf(random, think);
     await nap(Math.min(t * 1000, Math.max(0, untilMs - now())));

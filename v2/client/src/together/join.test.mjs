@@ -296,3 +296,24 @@ test('#5658: a put refused with no way on named frees its part and its crew: set
   await nextOf(list([{ id: frame }]), req, tried);
   assert.equal(tried.next, undefined);
 });
+
+test('#5658: a crew that holds its part always has a next step: the put after a walk that ended short, lining up again after a refused put, then down', async () => {
+  const { nextOf, PUT_TRIES } = await import('../cli/souls.mjs');
+  const list = (more) => async (r) => (r.do === 'list' ? { ok: true, crews: [{ id: crew, holds: [{ id: frame }], clear_below: true, ...more }] } : null);
+  const walk = { op: 'carry', do: 'to', crew, where: bay, slot: 'beam_low_l' }, put = { op: 'carry', kind: 'part', do: 'put', crew, into: bay, slot: 'beam_low_l' };
+  const short = { ok: false, code: 'goal-unreachable' };
+  await nextOf(list({ puts: 0 }), walk, short);
+  assert.equal(commandIn(short.next), `part put ${crew} ${bay} beam_low_l`);
+  for (let n = 1; n < PUT_TRIES; n++) {
+    const again = { ok: false, code: 'part.grip-out-of-reach' };
+    await nextOf(list({ puts: n }), put, again);
+    assert.equal(commandIn(again.next), `carry to ${crew} ${bay} beam_low_l`, `after ${n} puts`);
+  }
+  // never a loop: at the count, it comes down where that is clear, else it is carried clear first
+  const last = { ok: false, code: 'part.grip-out-of-reach' };
+  await nextOf(list({ puts: PUT_TRIES }), put, last);
+  assert.equal(commandIn(last.next), `carry set-down ${crew}`);
+  const crowded = { ok: false, code: 'part.grip-out-of-reach' };
+  await nextOf(list({ puts: PUT_TRIES, clear_below: false, clear_spot: [1.5, 7.25] }), put, crowded);
+  assert.equal(commandIn(crowded.next), `carry to ${crew} 1.5,7.25`);
+});

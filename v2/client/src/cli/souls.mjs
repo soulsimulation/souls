@@ -819,6 +819,9 @@ const BUILD_NOTE = 'Four Souls build one bay well: two carry, one holds a seated
  * A carry step's `next` (the daemon's `nextStep`), made true to how it ended: none for a refused step (its refusal
  * says what to do); for a part seated in a bay, the bay as it stands now (`inspect`'s slots: built, or what is left).
  */
+/** #5658: how many times a crew's put is asked, by the client's own count (the daemon's `puts`), before its part is
+ *  set down for anyone to bring again. */
+export const PUT_TRIES = 3;
 export async function nextOf(ask, req, answer) {
   if (!answer || typeof answer !== 'object') return;
   if (answer.ok !== true || answer.stillRunning) { delete answer.next; const n = await clearNext(req, answer, (r) => ask(r, 15_000)); if (n) answer.next = n;
@@ -836,13 +839,26 @@ export async function nextOf(ask, req, answer) {
     }
     // #5658: a put refused with no way on named: the job ends with its part free and its crew free, so that anyone
     // (this Soul too) can bring it again. A crew that holds its part sets it down first; one that never took it lets go.
+    // The same for a crew's walk to its place that was refused or ended short: its one next is the put from where it
+    // stands. A put refused lines the crew up at its place again (`carry to`, which squares the load there) and
+    // asks again, at most PUT_TRIES times by the client's own count; then the part comes down, clear of everyone.
+    const walkShort = req.kind !== 'part' && req.do === 'to' && req.slot !== undefined && /^[0-9a-f]{32}-\d+$/.test(String(req.where ?? ''));
+    if (walkShort && req.crew && !answer.next && !(answer.try ?? answer.receipt?.try)) {
+      const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
+      if (crew?.holds?.length) answer.next = `the walk ended short of its stop: put it from where the crew stands: \`part put ${req.crew} ${req.where} ${req.slot}\``;
+    }
     if (req.kind === 'part' && req.do === 'put' && req.crew && !answer.next && !(answer.try ?? answer.receipt?.try)) {
       const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
+      if (crew?.holds?.length && req.slot !== undefined && (crew.puts ?? PUT_TRIES) < PUT_TRIES) {
+        answer.next = `it was not put: line the crew up at its place again, then put: \`carry to ${req.crew} ${req.into} ${req.slot}\``;
+        return;
+      }
       // Set down only where it comes down clear of every other Soul (`clear_below`, as the copy places them); else
       // the crew keeps holding it and waits for them to move: never a part brought down on someone.
       if (crew) answer.next = !crew.holds?.length ? `it was not put, and your crew holds nothing: let go, so that anyone can bring it again: \`carry leave ${req.crew}\``
         : crew.clear_below === true ? `it was not put: set it down, then let go, so that anyone can bring it again: \`carry set-down ${req.crew}\``
-          : 'it was not put, and someone stands where it would come down: keep hold of it until they have moved: `wait`';
+          : Array.isArray(crew.clear_spot) ? `it was not put, and someone stands where it would come down: carry it clear of them first: \`carry to ${req.crew} ${crew.clear_spot[0]},${crew.clear_spot[1]}\``
+            : 'it was not put, and someone stands where it would come down, with no clear place found near: keep hold of it until they have moved: `wait`';
     }
     return; }
   if (req.do === 'offer' && answer.crew) answer.next = nextStep({ ...req, crew: answer.crew });
