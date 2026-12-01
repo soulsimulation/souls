@@ -161,7 +161,7 @@ import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
 import { clientUpdate } from '../upgrade/served.mjs';
-import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
+import { clearNext, goOn, goTime, nextStep, putFromAdmitted, PART_TRIES } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
 export { pairAddress, worldOf } from '../pair/address.mjs';
@@ -819,9 +819,6 @@ const BUILD_NOTE = 'Four Souls build one bay well: two carry, one holds a seated
  * A carry step's `next` (the daemon's `nextStep`), made true to how it ended: none for a refused step (its refusal
  * says what to do); for a part seated in a bay, the bay as it stands now (`inspect`'s slots: built, or what is left).
  */
-/** #5658: how many times a crew's put is asked, by the client's own count (the daemon's `puts`), before its part is
- *  set down for anyone to bring again. */
-export const PUT_TRIES = 3;
 export async function nextOf(ask, req, answer) {
   if (!answer || typeof answer !== 'object') return;
   if (answer.ok !== true || answer.stillRunning) { delete answer.next; const n = await clearNext(req, answer, (r) => ask(r, 15_000)); if (n) answer.next = n;
@@ -841,7 +838,8 @@ export async function nextOf(ask, req, answer) {
     // (this Soul too) can bring it again. A crew that holds its part sets it down first; one that never took it lets go.
     // The same for a crew's walk to its place that was refused or ended short: its one next is the put from where it
     // stands. A put refused lines the crew up at its place again (`carry to`, which squares the load there) and
-    // asks again, at most PUT_TRIES times by the client's own count; then the part comes down, clear of everyone.
+    // asks again, until the part's takes and puts run out (PART_TRIES, the client's own count by the part); then the
+    // part comes down, clear of everyone, and the answer says why.
     const walkShort = req.kind !== 'part' && req.do === 'to' && req.slot !== undefined && /^[0-9a-f]{32}-\d+$/.test(String(req.where ?? ''));
     if (walkShort && req.crew && !answer.next && !(answer.try ?? answer.receipt?.try)) {
       const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
@@ -849,7 +847,7 @@ export async function nextOf(ask, req, answer) {
     }
     if (req.kind === 'part' && req.do === 'put' && req.crew && !answer.next && !(answer.try ?? answer.receipt?.try)) {
       const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
-      if (crew?.holds?.length && req.slot !== undefined && (crew.puts ?? PUT_TRIES) < PUT_TRIES) {
+      if (crew?.holds?.length && req.slot !== undefined && (crew.tries ?? PART_TRIES) < PART_TRIES) {
         answer.next = `it was not put: line the crew up at its place again, then put: \`carry to ${req.crew} ${req.into} ${req.slot}\``;
         return;
       }
@@ -859,6 +857,12 @@ export async function nextOf(ask, req, answer) {
         : crew.clear_below === true ? `it was not put: set it down, then let go, so that anyone can bring it again: \`carry set-down ${req.crew}\``
           : Array.isArray(crew.clear_spot) ? `it was not put, and someone stands where it would come down: carry it clear of them first: \`carry to ${req.crew} ${crew.clear_spot[0]},${crew.clear_spot[1]}\``
             : 'it was not put, and someone stands where it would come down, with no clear place found near: keep hold of it until they have moved: `wait`';
+    }
+    // A next that takes the part again (the carry broke off, or was blocked and set down) is named only while its
+    // takes and puts last: after that the crew lets go, so nothing loops on set down, take, put.
+    if (req.crew && /`part take [^`]+`\s*$/.test(String(answer.next ?? ''))) {
+      const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === req.crew);
+      if (crew && !crew.holds?.length && (crew.tries ?? 0) >= PART_TRIES) answer.next = `it was taken or put ${crew.tries} times without going in, and your crew holds nothing: let go, so that anyone can bring it another way: \`carry leave ${req.crew}\``;
     }
     return; }
   if (req.do === 'offer' && answer.crew) answer.next = nextStep({ ...req, crew: answer.crew });

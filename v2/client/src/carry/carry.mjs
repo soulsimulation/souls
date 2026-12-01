@@ -802,6 +802,10 @@ function intentsOf(req, ctx) {
 export const ADMITTED_AT = "admitted with the crew's node at";
 
 /** Where a refused put's detail says it would be admitted from: [x, z] metres on the crew's ground, or null. */
+/** #5658: how many times one Soul's client names the take or the put of one part (its takes and puts together, by
+ *  its own count) before it stops naming them: three rounds of take and put. Then the part comes down, or the crew
+ *  lets go, so that anyone can bring it another way. */
+export const PART_TRIES = 6;
 /** worldd's words for where a part that rests on others would be fed in from (the engine's FED_FROM). */
 export const FED_FROM = 'it would be fed with the crew\'s node at';
 /** Where a refused put says its part would be fed from, metres [x, z], or null. */
