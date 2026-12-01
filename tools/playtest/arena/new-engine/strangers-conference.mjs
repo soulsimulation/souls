@@ -7,7 +7,8 @@
 //
 // The record is the public stream's alone, in the order the stream's player played it. `{t: 'part'}` is one part: its
 // log entries (`rowOf`) and what the player's nodes and links showed after it (`readingOf`). `{t: 'poll'}` is a reading
-// made by the run's loop. `{t: 'break'}` is anything that may have hidden something.
+// made by the run's loop, with what the stream's pointer named then (`stream`). `{t: 'break'}` is anything that may
+// have hidden something. It stops at the verdict, so the record that is saved is the one that was judged.
 //
 // The judge (`judgeConference`) works out every rule every time, each `met`, `not met` or `not shown`:
 //   started   the lecture's `phase` was set to speaking by a form's entry of the speaker's own Soul, and a reading
@@ -16,7 +17,10 @@
 //   stayed    the same speaker and the same two listeners, in their places, for STAY_US of world time with no break
 //   ended     that speaker's link was removed by a form's entry of its own Soul, caused by its intent
 //   free      the last two polls and all between them show every Soul on the ground, in no slot, holding nothing, with
-//             no link but its body's own, in no activity or crew
+//             no link but its body's own, in no activity or crew. At both polls the player had played the newest part
+//             the stream's pointer names, in one generation, and the pointer had moved on in world time between them
+//             (`currentEnd`; a still world's moves on every 100 ms: worldd/src/view_out, PUBLIC_QUIET_EVERY_US)
+// Where the end is not current, or anything was not read, what was not seen may have happened: `not met` is `not shown`.
 // The first four must all hold of one speaker's link, from the entry that makes it to the entry that removes it. A
 // listener's place is a sitting slot no farther from the lecture than the lecture's entry says
 // (`roles.listener.places.within_mm`). The log names no form: a form's effect is a `souls:effect` entry at its thing,
@@ -256,7 +260,10 @@ export function readingOf({ nodes, links }, goal, souls) {
  */
 export function conferenceRecorder({ name, goal, souls, view, entriesOf }) {
   const record = { case: name, souls, rows: [] };
-  let on = false, pending = [], last = null, tells = 0;
+  let on = false, pending = [], next = null;
+  // the last pointer posted, and the newest part played in its generation: the worker posts a pointer before it plays
+  // its parts, posts nothing for a part it cannot read, and posts the last one again when it finds none
+  let pointer = null, played = null;
   const reading = () => readingOf(view, goal, souls);
   const cut = (why) => { if (on) record.rows.push({ t: 'break', why }); };
   const placed = (p) => {
@@ -264,16 +271,23 @@ export function conferenceRecorder({ name, goal, souls, view, entriesOf }) {
     return { node: p.node, at: p.at, frame: `${p.parent}/${p.slot ?? ''}`, place: w?.place ?? null, vel: w?.vel ?? null };
   };
   const message = (m) => {
-    if (m.t === 'pointer') { tells++; return; }
+    if (m.t === 'pointer') {
+      const { generation = null, newest, newestTo, quietUntil, anchorWorld, asleep = false } = m.p;
+      // each generation's parts are numbered from 0; the player crosses to the next only from the state it starts at
+      if (pointer && pointer.generation !== generation) { played = null; next = 0; }
+      pointer = { generation, newest: newest ?? null, world: anchorWorld ?? null, through: Math.max(newestTo ?? -Infinity, quietUntil ?? -Infinity), asleep };
+      if (!Number.isFinite(pointer.through)) pointer.through = null;
+      return;
+    }
     if (m.t === 'error' || m.t === 'format') { cut('error'); return; }
     if (m.t !== 'part' && m.t !== 'snapshot') return;
     const parts = pending;
     pending = [];
-    if (m.t === 'snapshot') { last = null; cut('a whole new copy'); return; }
+    if (m.t === 'snapshot') { next = null; played = null; cut('a whole new copy'); return; }
     const { number, from, to } = m.p;
-    // each generation's parts are numbered from 0; the player crosses to the next only from the state it starts at
-    if (!Number.isInteger(number) || (last !== null && number !== last + 1 && number !== 0)) cut('a missing part');
-    last = number;
+    if (!Number.isInteger(number) || (next !== null && number !== next)) cut('a missing part');
+    next = number + 1;
+    played = pointer ? number : null;
     if (parts.length !== 1 || !parts[0].entries) cut('entries not read');
     if (!on) return;
     const entries = (parts.at(-1)?.entries ?? []).map((e) => ({ ...e, poses: e.poses.map(placed) }));
@@ -282,15 +296,18 @@ export function conferenceRecorder({ name, goal, souls, view, entriesOf }) {
   return {
     record,
     begin() { on = true; },
+    /** Nothing more is kept: what is judged last is what is saved. */
+    end() { on = false; },
     played(bytes) { try { pending.push({ entries: entriesOf(bytes) }); } catch { pending.push({ entries: null }); } },
     // a message this cannot read is a break, never a fault in the stream's own worker
     message(m) { try { message(m); } catch { cut('a message not read'); } },
-    poll() { if (on) record.rows.push({ t: 'poll', tells, reading: reading() }); return record; },
+    poll() { if (on) record.rows.push({ t: 'poll', stream: pointer && { ...pointer, played }, reading: reading() }); return record; },
   };
 }
 
 /** Records `viewer`'s stream (stream.mjs `streamViewer`). `begin(souls)` waits for the lecture and starts keeping it;
- *  `look(fresh)` gives the judge the record, with a poll first when `fresh`. */
+ *  `look(fresh)` gives the judge the record, with a poll first when `fresh`; without, it is the last look, and nothing
+ *  more is kept after it. */
 export async function conferenceWatch(viewer, { pkg = REPLICA_PKG } = {}) {
   const goal = conferenceGoal(), souls = [];
   const links = (id) => viewer.links(id);
@@ -304,7 +321,7 @@ export async function conferenceWatch(viewer, { pkg = REPLICA_PKG } = {}) {
       if (!await viewer.until(() => readingOf({ nodes: viewer.nodes, links }, goal, []).lecture !== null)) throw new Error('the lecture is not in the stream');
       recorder.begin();
     },
-    look: (fresh) => ({ record: fresh ? recorder.poll() : recorder.record }),
+    look: (fresh) => { if (!fresh) recorder.end(); return { record: fresh ? recorder.poll() : recorder.record }; },
   };
 }
 
@@ -334,6 +351,16 @@ function inPlace(r, goal) {
   return { speaker, listeners, unread };
 }
 
+/** The lecture's listener links of the record: link id → body. */
+function listenerLinks(rows, goal, lecture) {
+  const out = new Map();
+  for (const e of rows.flatMap((r) => r.entries ?? [])) for (const k of e.links) if (k.type === goal.listener && k.ends.includes(lecture)) out.set(k.id, k.ends.find((x) => x !== lecture));
+  return out;
+}
+
+/** Every link the record saw made, by id. */
+const linksMade = (rows) => new Set(rows.flatMap((r) => r.entries ?? []).flatMap((e) => e.links.map((k) => k.id)));
+
 /** Each speaker's link of the record, from the entry that makes it to the one that removes it, as row indexes. */
 function termsOf(rows, goal, lecture) {
   const terms = [];
@@ -353,10 +380,20 @@ const formOf = (e, soul) => e.events.some((v) => v.name === 'souls:effect') && e
 /** The four rules of one speaker's link. */
 function judgeTerm(rows, term, goal, lecture) {
   const until = term.to ?? rows.length - 1, span = rows.slice(term.from, until + 1);
-  const broken = span.some((r) => r.t === 'break'), holes = span.some((r) => r.reading && inPlace(r.reading, goal).unread);
+  const listening = listenerLinks(rows, goal, lecture), made = linksMade(rows);
+  const broken = span.some((r) => r.t === 'break');
+  // an unlink of a link nobody saw made may be a listener's: the part it is in does not show who stayed
+  const unsure = (r) => (r.entries ?? []).some((e) => e.unlinks.some((id) => !made.has(id)));
+  const holes = span.some((r) => unsure(r) || (r.reading && inPlace(r.reading, goal).unread));
   const never = (why) => (broken || holes ? rule(UNSHOWN, `${why}, but some of it was not read`) : rule(NOT, why));
   const soul = span.map((r) => r.reading && Object.entries(r.reading.souls).find(([, b]) => b?.id === term.body)?.[0]).find(Boolean) ?? null;
-  const seen = (r) => { const x = inPlace(r.reading, goal); return x.speaker !== null && x.speaker === soul ? x : null; };
+  // the part that ends the link shows what came after it, whoever speaks then
+  const seen = (r) => { const x = inPlace(r.reading, goal); return r !== rows[term.to] && x.speaker !== null && x.speaker === soul ? x : null; };
+  /** Whether a body left where a reading shows it, inside that part: its listener link removed, or a place elsewhere. */
+  const leftIn = (r, s) => {
+    const b = r.reading.souls[s];
+    return r.entries.some((e) => e.unlinks.some((id) => listening.get(id) === b.id) || e.poses.some((p) => p.node === b.id && p.frame !== `${b.parent}/${b.slot ?? ''}`));
+  };
 
   const sets = span.flatMap((r) => r.entries ?? []).filter((e) => e.sets.some((s) => s.node === lecture && s.field === goal.phase && s.to.split(':').pop() === goal.speaking));
   const set = sets.find((e) => formOf(e, soul));
@@ -380,7 +417,9 @@ function judgeTerm(rows, term, goal, lecture) {
     if (now !== null && since.size >= 2) longest = Math.max(longest, Math.max(now, r.from) - two());
     const x = seen(r);
     now = r.to;
-    since = new Map((x && !x.unread ? x.listeners : []).map((s) => [s, since.get(s) ?? r.to]));
+    // who left and came back inside this part, or the speaker if it did, starts again at its end
+    if (!x || x.unread || unsure(r) || leftIn(r, soul)) since = new Map();
+    since = new Map((x && !x.unread && !unsure(r) ? x.listeners : []).map((s) => [s, leftIn(r, s) ? r.to : since.get(s) ?? r.to]));
     if (since.size >= 2) longest = Math.max(longest, now - two());
   }
   const stayed = longest >= STAY_US ? rule(MET, `${Math.floor(longest / 1e6)} s`) : never(`${Math.floor(longest / 1e6)} s of ${STAY_US / 1e6} s`);
@@ -394,16 +433,32 @@ function judgeTerm(rows, term, goal, lecture) {
   return { speaker: soul, started, together, stayed, ended };
 }
 
-/** Whether the end shows every Soul free: the last two polls, with the stream read between them, and all between. */
-function judgeFree(record) {
+/** Whether the record's end is as the world was then, or why that is not shown: at each of its last two polls the
+ *  newest part the pointer names had been played, both in one generation, and the pointer moved on between them. */
+function currentEnd(rows) {
+  const [a, b] = rows.filter((r) => r.t === 'poll').slice(-2).map((r) => r.stream);
+  if (!b) return 'fewer than two polls with the stream\'s pointer';
+  for (const s of [a, b]) {
+    if (!s || typeof s.generation !== 'string' || !s.generation || !Number.isInteger(s.newest) || !Number.isSafeInteger(s.world) || !Number.isSafeInteger(s.through)) return 'the stream\'s pointer was not read whole';
+    if (s.asleep) return 'the world is asleep';
+    if (s.played !== s.newest) return 'the newest part was not played';
+  }
+  if (a.generation !== b.generation) return 'the stream went on to another generation between the last two polls';
+  if (b.newest < a.newest) return 'the newest part went back between the last two polls';
+  if (!(b.world > a.world)) return 'the pointer\'s world time did not move on between the last two polls';
+  if (!(b.through > a.through)) return 'what the stream shows did not move on between the last two polls';
+  return null;
+}
+
+/** Whether the end shows every Soul free: the last two polls, of a current end (`stale`: why not), and all between. */
+function judgeFree(record, stale) {
   const { rows, souls } = record;
   const polls = rows.flatMap((r, i) => (r.t === 'poll' ? [i] : [])), first = polls.at(-2);
   if (!souls.length) return rule(UNSHOWN, 'no Soul to read');
-  if (first === undefined) return rule(UNSHOWN, 'fewer than two polls');
+  if (stale) return rule(UNSHOWN, stale);
   const tail = rows.slice(first), error = rows.findLastIndex((r) => r.t === 'break' && r.why === 'error');
   if (tail.some((r) => r.t === 'break')) return rule(UNSHOWN, 'the stream broke between the last readings');
   if (error >= 0 && !rows.slice(error + 1).some((r) => r.t === 'part' || r.why === 'a whole new copy')) return rule(UNSHOWN, 'the stream said nothing after an error');
-  if (rows[first].tells === rows[polls.at(-1)].tells) return rule(UNSHOWN, 'the stream was not read between the last two polls');
   const why = [];
   for (const { reading: r } of tail) {
     if (!r || r.activities.some((a) => a.members === null)) return rule(UNSHOWN, 'a reading, or an activity\'s members, is missing');
@@ -499,11 +554,16 @@ function judged(given, goal) {
   const lecture = readings.find((r) => r.lecture)?.lecture.id ?? null;
   const terms = lecture ? termsOf(rows, goal, lecture).map((t) => judgeTerm(rows, t, goal, lecture)) : [];
   const linked = readings.some((r) => r.lecture?.speakers.length);
-  const unread = !readings.length || rows.some((r) => r.t === 'break') || readings.some((r) => !r.lecture) || linked;
+  // what was not seen may have happened where not all of the stream was read, up to a current end
+  const stale = currentEnd(rows), whole = !stale && !rows.some((r) => r.t === 'break');
+  const unread = !readings.length || !whole || readings.some((r) => !r.lecture) || linked;
   const none = rule(unread ? UNSHOWN : NOT, unread ? 'no entry that made a speaker was read' : 'nobody was ever the speaker');
   const rules = ['started', 'together', 'stayed', 'ended'], score = (t) => rules.filter((k) => t[k].result === MET).length;
   const term = terms.toSorted((a, b) => score(b) - score(a))[0] ?? Object.fromEntries(rules.map((k) => [k, none]));
-  const out = { started: term.started, together: term.together, stayed: term.stayed, ended: term.ended, free: judgeFree(record) };
+  const read = (r) => (whole || r.result !== NOT ? r : rule(UNSHOWN, `${r.why}, but not all of the stream was read`));
+  const out = { started: read(term.started), together: read(term.together), stayed: read(term.stayed), ended: read(term.ended), free: judgeFree(record, stale) };
+  const moves = movesOf(record);
+  if (stale) { moves.shown = false; moves.why.push(stale); }
   const met = (k) => out[k].result === MET, mine = record.case === 'conference';
   const now = readings.map((r) => inPlace(r, goal)), kinds = {};
   for (const r of readings) for (const a of r.activities) {
@@ -518,7 +578,7 @@ function judged(given, goal) {
     best([...terms.map((t) => t.ended), none]).result === MET, met('ended') && met('free')];
   return {
     case: record.case, ...(mine ? {} : { wrongCase: true }), rules: out, speakers: terms.length,
-    furthest: readings.length ? STEPS[reached.lastIndexOf(true)] : UNSHOWN, activities: kinds, moves: movesOf(record),
+    furthest: readings.length ? STEPS[reached.lastIndexOf(true)] : UNSHOWN, activities: kinds, moves,
     pass: mine && Object.keys(out).every(met),
   };
 }
@@ -580,18 +640,23 @@ export function refusalsOf(rows, { known = sourceWords(), forms = formNames() } 
   return [...kept.values()];
 }
 
+/** How many commands VERBS does not name were refused. Nothing else of them is kept, not even their codes. */
+export function otherRefusals(rows) {
+  return rows.filter((r) => r && typeof r === 'object' && !(Array.isArray(r.words) && VERBS.includes(r.words[0])) && (r.answer?.ok === false || r.answer?.phase === 'refused')).length;
+}
+
 /** The forms of the things in the case's world, by name. */
 function formNames() {
   return new Set(['hall/lecture', 'conference/conference_question', 'seating/bench'].flatMap((f) => Object.keys(readJson(`content/kinds/${f}.json`).forms)));
 }
 
-/** What the conference case keeps of a seat: its refusals alone (never the shared summary, which keeps more). It
- *  never throws, as the run's clean-up calls it. */
+/** What the conference case keeps of a seat: its refusals and how many others it had (never the shared summary, which
+ *  keeps more). It never throws, as the run's clean-up calls it. */
 export function conferenceSeat(folder) {
   try {
     // a seat ended while it wrote leaves its last row unfinished: it is counted, and the rest are read
     const rows = readFileSync(join(folder, 'commands.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } });
     const unread = rows.filter((r) => r === null).length;
-    return { refusals: refusalsOf(rows), ...(unread ? { unread } : {}) };
+    return { refusals: refusalsOf(rows), 'other refusals': otherRefusals(rows), ...(unread ? { unread } : {}) };
   } catch { return { refusals: 'not shown' }; }
 }

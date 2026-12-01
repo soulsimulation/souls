@@ -4,13 +4,13 @@
 // needs its built package.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
-import { CASES, caseOf, chosen, watchCase } from './strangers.mjs';
+import { CASES, caseOf, chosen, run, watchCase } from './strangers.mjs';
 import {
   conferenceFacts, conferenceGoal, conferenceRecorder, conferenceSeat, conferenceTemplate, judgeConference, movesOf, partReader,
-  readingOf, refusalsOf, rowOf, sourceWords, tapPlays, tapPosts, STAY_US,
+  otherRefusals, readingOf, refusalsOf, rowOf, sourceWords, tapPlays, tapPosts, STAY_US,
 } from './strangers-conference.mjs';
 import { encode } from '../../../../apps/web/node_modules/cborg/cborg.js';
 
@@ -37,7 +37,8 @@ function reading({ speaker = null, listeners = [], phase = 'speaking', souls = {
 }
 const entry = (at, more = {}) => ({ at, node: LECTURE, cause: { by: 'intent', id: id(41) }, actor: { by: 'soul', id: SOULS[0] }, links: [], unlinks: [], sets: [], poses: [], events: [{ name: 'souls:effect', fields: {} }], ...more });
 const part = (s, r, entries = []) => ({ t: 'part', from: s * SEC - 500_000, to: s * SEC, entries, reading: r });
-const poll = (tells, r) => ({ t: 'poll', tells, reading: r });
+/** A poll at world time `s` s, with the newest part the pointer names played (`stream` changes what the pointer named). */
+const poll = (s, r, stream = {}) => ({ t: 'poll', stream: { generation: 'g1', newest: 7, played: 7, world: s * SEC, through: s * SEC - 100_000, asleep: false, ...stream }, reading: r });
 const takes = (at, more = {}) => [
   entry(at, { links: [{ id: LINK, type: 'eden:speaker', ends: [BODY[0], LECTURE] }] }),
   entry(at, { sets: [{ node: LECTURE, field: GOAL.phase, to: 'eden:speaking' }], ...more.set }),
@@ -167,11 +168,99 @@ test('free: at the end every Soul is on the ground, unlinked, holding nothing an
   // two polls, with the stream read between them and no break; the first must be free too
   const rows = (f) => { const r = lecture(); f(r.rows); return r; };
   only(rows((r) => r.splice(7, 1)), { free: 'not shown' });
-  only(rows((r) => { r[8].tells = r[7].tells; }), { free: 'not shown' });
   only(rows((r) => r.splice(8, 0, { t: 'break', why: 'error' })), { free: 'not shown' });
   only(rows((r) => r.splice(7, 0, { t: 'break', why: 'error' })), { free: 'not shown' });
   only(rows((r) => { r[7].reading = reading({ souls: { 1: { holds: 1 } } }); }), { free: 'not met' });
   assert.equal(judgeConference(rows((r) => r.splice(7, 0, { t: 'break', why: 'a whole new copy' }))).rules.free.result, 'met', 'a whole new copy is a full reading');
+});
+
+test('the end is current only with the newest part played, in one generation, and the pointer moved on; else it is not shown', () => {
+  const end = (first, second, at = [5, 13]) => {
+    const r = lecture();
+    r.rows.splice(7, 2, poll(at[0], reading(), first), poll(at[1], reading(), second));
+    return r;
+  };
+  const stale = (...a) => {
+    only(end(...a), { free: 'not shown' });
+    assert.equal(judgeConference(end(...a)).moves.shown, false, 'nor is it shown that nothing moved after it');
+  };
+  // a still world passes: no new part, and its pointer moves on
+  assert.equal(judgeConference(end({}, {})).pass, true);
+  assert.equal(judgeConference(end({ newest: 6, played: 6 }, {})).pass, true, 'and one with a part between them, played');
+  // part 8 cannot be read: the pointer names it, the copy stays at 7 and shows everyone free
+  stale({}, { newest: 8 });
+  stale({ newest: 8 }, { newest: 8 });
+  // the newest named ahead of what was played at the first reading only, however soon it was played after
+  stale({ newest: 8, played: 7 }, { newest: 8, played: 8 });
+  stale({ played: null }, {});
+  stale({ newest: null, played: null }, { newest: null, played: null });
+  // a pointer that does not change: a world that has gone, or a pointer that is no longer there
+  stale({}, {}, [5, 5]);
+  stale({ world: 9 * SEC }, { world: 9 * SEC });
+  stale({ through: 9 * SEC }, { through: 9 * SEC });
+  stale({}, {}, [13, 5]);
+  // another generation, though each was played to its newest; a newest part that went back; asleep; not read whole
+  stale({}, { generation: 'g2' });
+  stale({}, { newest: 6, played: 6 });
+  stale({}, { asleep: true });
+  for (const k of ['generation', 'newest', 'world', 'through']) stale({}, { [k]: null });
+  const none = lecture();
+  none.rows[8].stream = null;
+  only(none, { free: 'not shown' });
+});
+
+test('what was not seen is "not shown", not "not met", when the end is not current or anything was not read', () => {
+  const unplayed = { newest: 8 }, all = { started: 'not shown', together: 'not shown', stayed: 'not shown', ended: 'not shown', free: 'not shown' };
+  const idle = { case: 'conference', souls: SOULS, rows: [part(1, reading()), poll(1, reading()), poll(9, reading(), unplayed)] };
+  assert.deepEqual(results(idle), all);
+  // a term that failed every rule, with a part after it that cannot be read: another may have met them
+  const failed = lecture({ second: null, set: { sets: [] }, down: stepsDown(45 * SEC, { events: [] }) });
+  assert.deepEqual(results(failed), { ...ALL, started: 'not met', together: 'not met', stayed: 'not met', ended: 'not met' });
+  failed.rows[8] = poll(13, reading(), unplayed);
+  assert.deepEqual(results(failed), all);
+  // still the speaker at the last reading, which is not current
+  const on = lecture({ down: [], end: reading({ speaker: 0, listeners: [1, 2] }) });
+  on.rows[5].reading = reading({ speaker: 0, listeners: [1, 2] });
+  on.rows[8] = poll(13, on.rows[8].reading, unplayed);
+  only(on, { ended: 'not shown', free: 'not shown' });
+  // a break anywhere does the same, outside the term too
+  const before = lecture({ second: null });
+  before.rows.unshift({ t: 'break', why: 'a missing part' });
+  only(before, { together: 'not shown', stayed: 'not shown' });
+});
+
+test('a listener or a speaker who leaves and comes back inside one part starts the stay again', () => {
+  const listens = (id_, k) => entry(5 * SEC, { links: [{ id: id_, type: 'eden:listener', ends: [BODY[k], LECTURE] }] });
+  const at = (body, frame) => ({ node: body, at: 25 * SEC, frame, place: [0, 0, 0], vel: null });
+  /** The two sit from 8 s, with a part at 25 s that shows them as before and holds `entries`; the speaker ends it at 45 s. */
+  const during = (entries, made = [listens(id(33), 1), listens(id(34), 2)], until = 45) => {
+    const r = lecture({ until });
+    r.rows[2].entries.push(...made);
+    r.rows.splice(5, 0, part(25, r.rows[4].reading, entries));
+    return r;
+  };
+  assert.equal(judgeConference(during([])).pass, true, 'a part with nothing of theirs changes nothing');
+  // the listener's link removed and made again: the readings on both sides show it seated
+  const again = [entry(25 * SEC, { unlinks: [id(34)] }), entry(25 * SEC, { links: [{ id: id(35), type: 'eden:listener', ends: [BODY[2], LECTURE] }] })];
+  only(during(again), { stayed: 'not met' });
+  assert.equal(judgeConference(during(again, undefined, 55.5)).pass, true, 'exactly 30 s from that part\'s end');
+  only(during(again, undefined, 55), { stayed: 'not met' });
+  // its place: out of the seat and back, with its link kept
+  only(during([entry(25 * SEC, { poses: [at(BODY[2], `${GROUND}/`), at(BODY[2], `${BENCH}/1`)] })]), { stayed: 'not met' });
+  assert.equal(judgeConference(during([entry(25 * SEC, { poses: [at(BODY[2], `${BENCH}/1`)] })])).pass, true, 'a place in its own seat is not leaving it');
+  // the speaker out of the lectern's slot and back; another Soul's move or link is not theirs
+  only(during([entry(25 * SEC, { poses: [at(BODY[0], `${GROUND}/`), at(BODY[0], `${LECTURE}/1`)] })]), { stayed: 'not met' });
+  assert.equal(judgeConference(during([entry(25 * SEC, { unlinks: [id(36)], poses: [at(BODY[3], `${GROUND}/`)] })], [listens(id(33), 1), listens(id(34), 2), listens(id(36), 3)])).pass, true);
+  // an unlink of a link nobody saw made may be theirs: that part is not shown, and no stay counts across it
+  only(during([entry(25 * SEC, { unlinks: [id(99)] })]), { stayed: 'not shown' });
+  // the speaker's own link removed and another made in one part: the first link's stay ends there
+  const swapped = during([entry(25 * SEC, { unlinks: [LINK], events: [] }), ...takes(25 * SEC).map((e) => ({ ...e, links: e.links.map((l) => ({ ...l, id: id(32) })) }))]);
+  assert.equal(judgeConference(swapped).pass, false);
+  // it steps down and is linked again in one part, where the second listener sits: that reading is the second link's
+  const relinked = lecture({ second: null });
+  relinked.rows[5] = part(45, reading({ speaker: 0, listeners: [1, 2] }), [...stepsDown(45 * SEC), entry(45 * SEC, { links: [{ id: id(32), type: 'eden:speaker', ends: [BODY[0], LECTURE] }] })]);
+  relinked.rows[6] = part(48, reading(), [entry(48 * SEC, { actor: { by: 'world' }, cause: { by: 'world' }, events: [], unlinks: [id(32)] })]);
+  only(relinked, { together: 'not met', stayed: 'not met' });
 });
 
 test('missing readings show nothing, and a whole record of them passes nothing', () => {
@@ -223,14 +312,20 @@ test('a wrong case name: refused before anything starts, and never passed or cut
     const bad = judgeConference({ ...lecture({ set: { sets: [] }, end: reading({ souls: { 1: { holds: 2 } } }) }), case: name });
     assert.deepEqual([bad.rules.started.result, bad.rules.ended.result, bad.rules.free.result], ['not met', 'met', 'not met']);
   }
-  // what the program asks first, before it makes a folder or starts anything (never run from here: it starts a world)
+  // what the program asks first, before it makes a folder or starts anything
   const asked = (given) => chosen((k, d) => (Object.hasOwn(given, k) ? given[k] : d));
   for (const name of ['toString', '__proto__', '']) assert.throws(() => asked({ case: name }), /no such case/);
   for (const seats of ['2', 'three', '']) assert.throws(() => asked({ case: 'conference', seats }), /3 seats or more/);
   assert.throws(() => asked({ case: 'conference', record: '60' }), /no --record/);
   assert.deepEqual([asked({}), asked({ seats: '1', record: '60' }), asked({ case: 'conference' }), asked({ case: 'conference', seats: '3' })], [CASES['rack-bay'], CASES['rack-bay'], CASES.conference, CASES.conference]);
-  const main = readFileSync(join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers.mjs'), 'utf8').split('async function main() {')[1];
-  assert.ok(main.indexOf('c = chosen(opt)') < main.indexOf('mkdirSync(') && main.indexOf('mkdirSync(') < main.indexOf('startWorld('));
+  const main = readFileSync(join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers.mjs'), 'utf8').split('async function main(args, use, running) {')[1];
+  assert.ok(main.indexOf('c = chosen(opt)') < main.indexOf('mkdirSync(') && main.indexOf('mkdirSync(') < main.indexOf('await startWorld('));
+  // the program itself, with every part of it made to throw: it stops at the name, exits 2 and makes no folder
+  const none = scratch('name-'), used = [], never = (k) => () => { used.push(k); throw new Error(k); };
+  const use = (cases) => ({ cases, ...Object.fromEntries(['startWorld', 'stopWorld', 'streamViewer', 'closeViewers', 'pairSeat', 'spawn', 'templateFacts', 'fetch', 'exit', 'on', 'nap', 'now'].map((k) => [k, never(k)])), print: never('print'), printError: () => {} });
+  for (const [k, args] of [['--case', 'toString'], ['--case', '__proto__'], ['--case', ''], ['--case', 'conference', '--seats', '2']].entries()) assert.equal(await run([...args, '--dir', join(none, `${k}`)], use(CASES)), 2);
+  assert.equal(await run(['--case', 'conference', '--dir', join(none, 'judge')], use({ conference: { ...CASES.conference, judge: undefined } })), 2);
+  assert.deepEqual([used, readdirSync(none)], [[], []]);
 });
 
 /** The run's watch of `records`, one a poll (the last again after it), each poll 2 s: {polls, answer, changed}. */
@@ -372,14 +467,22 @@ test('the record: each part once with what it showed; a missing part, unread ent
   const entriesOf = await partReader(), v = view({ links: { [BODY[0]]: [OWN] } });
   const rec = conferenceRecorder({ name: 'conference', goal: GOAL, souls: [SOULS[0]], view: v, entriesOf });
   const play = (number, bytes = file(number, [log(number, 2, [[8, [said('souls:effect')]]])])) => { if (bytes) rec.played(bytes); rec.message({ t: 'part', p: { number, from: number * 10, to: number * 10 + 9 } }); };
-  const took = () => rec.record.rows.splice(0).map((r) => (r.t === 'break' ? r.why : r.t === 'part' ? `${r.from}:${r.entries.length}` : `poll ${r.tells}`));
+  const took = () => rec.record.rows.splice(0).map((r) => (r.t === 'break' ? r.why : r.t === 'part' ? `${r.from}:${r.entries.length}` : 'poll'));
   play(1); rec.poll(); rec.message({ t: 'snapshot' }); rec.message({ t: 'error' });
   assert.deepEqual(took(), [], 'nothing before it begins');
   rec.begin();
-  play(4); play(5); rec.message({ t: 'pointer' }); rec.poll();
-  assert.deepEqual(took(), ['40:1', '50:1', 'poll 1']);
+  play(4); play(5); rec.poll();
+  assert.deepEqual(took(), ['40:1', '50:1', 'poll']);
+  const point = (generation, newest, at) => rec.message({ t: 'pointer', p: { generation, newest, newestTo: at, quietUntil: null, anchorWorld: at + 5 } });
+  point('g1', 5, 100);
+  play(6);
+  point('g2', 1, 200);
   play(0); play(1);
-  assert.deepEqual(took(), ['0:1', '10:1'], 'the next generation is numbered from 0');
+  assert.deepEqual(took(), ['60:1', '0:1', '10:1'], 'the next generation is numbered from 0');
+  play(0);
+  assert.deepEqual(took(), ['a missing part', '0:1'], 'and one generation never is again');
+  play(1);
+  took();
   play(3);
   assert.deepEqual(took(), ['a missing part', '30:1']);
   play(4, null);
@@ -390,6 +493,46 @@ test('the record: each part once with what it showed; a missing part, unread ent
   assert.deepEqual(took(), ['a whole new copy', '200:1', 'error', 'error']);
   rec.message({ t: 'part' }); rec.message(null);
   assert.deepEqual(took(), ['a message not read', 'a message not read']);
+});
+
+test('a poll says what the pointer named and what was played of it, and after the end nothing more is kept', async () => {
+  const entriesOf = await partReader(), v = view({ links: { [BODY[0]]: [OWN] } });
+  const rec = conferenceRecorder({ name: 'conference', goal: GOAL, souls: [SOULS[0]], view: v, entriesOf });
+  const play = (number) => { rec.played(file(number, [])); rec.message({ t: 'part', p: { number, from: 0, to: 1 } }); };
+  const point = (p) => rec.message({ t: 'pointer', p: { generation: 'g1', newest: 3, newestTo: 50, quietUntil: null, anchorWorld: 60, ...p } });
+  const polled = () => rec.poll().rows.at(-1).stream;
+  rec.begin();
+  assert.equal(polled(), null, 'no pointer yet');
+  play(2);
+  point({});
+  assert.deepEqual(polled(), { generation: 'g1', newest: 3, world: 60, through: 50, asleep: false, played: null }, 'a part before any pointer is of no generation known');
+  play(3);
+  assert.equal(polled().played, 3);
+  // the worker posts the pointer before its part: part 4 named, and never posted
+  point({ newest: 4, newestTo: 70, anchorWorld: 80 });
+  assert.deepEqual([polled().newest, polled().played], [4, 3]);
+  play(4);
+  point({ newest: 4, newestTo: 70, quietUntil: 95, anchorWorld: 100 });
+  assert.deepEqual([polled().played, polled().world, polled().through], [4, 100, 95]);
+  // another generation, a whole new copy, a pointer with no times, a sleeping world
+  point({ generation: 'g2', newest: 4 });
+  assert.deepEqual([polled().generation, polled().newest, polled().played], ['g2', 4, null]);
+  play(0);
+  rec.message({ t: 'snapshot' });
+  assert.equal(polled().played, null);
+  rec.message({ t: 'pointer', p: { asleep: true } });
+  assert.deepEqual(polled(), { generation: null, newest: null, world: null, through: null, asleep: true, played: null });
+  const kept = rec.record.rows.length;
+  rec.end();
+  play(1); rec.poll(); rec.message({ t: 'error' }); rec.message({ t: 'snapshot' }); rec.message(null);
+  assert.equal(rec.record.rows.length, kept);
+});
+
+test('a saved record judged again gives the same verdict, whole', () => {
+  const records = [lecture(), lecture({ set: { sets: [] } }), lecture({ second: null }), lecture({ down: stepsDown(45 * SEC, { actor: null }) }), lecture({ end: reading({ souls: { 1: { holds: 1 } } }) }),
+    { case: 'conference', souls: SOULS, rows: [] }, { ...lecture(), rows: [{ t: 'break', why: 'error' }, ...lecture().rows] },
+    { ...lecture(), rows: [part(0.5, reading(), [move('souls:step-aside', { 1: BODY[1], 2: id(40), 3: BODY[0], 4: [1, 2, 3], 5: [4, 5, 6] }, BODY[0]), entry(0, { events: [], poses: [placed(0, 0), placed(5, 900)] })]), ...lecture().rows] }];
+  for (const r of records) assert.deepEqual(judgeConference(JSON.parse(JSON.stringify(r))), JSON.parse(JSON.stringify(judgeConference(r))));
 });
 
 test('the wraps change nothing: the same bytes, answers, errors and posts with them and without', () => {
@@ -455,6 +598,148 @@ test('a move with no event is reported: a drop of 100 mm in one tick even in its
   assert.equal(movesIn([at({ ...placed(0, 0), place: null })]).shown, false);
 });
 
+// ---- a whole run, with nothing real in it ----
+
+/** Runs `name` with a made-up world, stream, seats and clock: no process, world, seat or connection is made, and no
+ *  signal is sent. `parts` replaces any of them; `c`, parts of the case. → what it printed, its exit and its files */
+async function fakeRun(name, parts = {}, c = {}, args = []) {
+  const dir = scratch('run-'), printed = [], handlers = {}, exits = [];
+  let clock = 0;
+  const seat = (label) => ({ label, soul: `s_${label}`, folder: join(dir, 'seats', label), home: join(dir, 'seats', label), stop: async () => {} });
+  const rows = lecture().rows;
+  const use = {
+    cases: { [name]: { ...CASES[name], facts: async () => 'facts', seat: () => ({ refusals: [] }), ...c,
+      ...(name === 'conference' && !c.watch ? { watch: async () => ({ begin: async () => {}, look: () => ({ record: lecture() }) }) } : {}) } },
+    startWorld: async () => ({ page: 'http://world.invalid/w/dev/', directory: 'http://directory.invalid' }), stopWorld: async () => {},
+    streamViewer: async () => ({ nodes: new Map(), errors: [] }), closeViewers: () => {}, templateFacts: () => 'facts',
+    pairSeat: async ({ label }) => seat(label), fetch: async () => ({ ok: true }),
+    spawn: () => ({ stderr: { on: () => {} }, kill: () => {} }),
+    print: (s) => printed.push(s), printError: (s) => printed.push(s), exit: (n) => exits.push(n), on: (k, f) => { handlers[k] = f; },
+    nap: async (ms) => { clock += ms; }, now: () => clock, ...(typeof parts === 'function' ? parts({ handlers, rows, seat }) : parts),
+  };
+  const code = await run(['--case', name, '--dir', dir, ...args], use);
+  for (let k = 0; k < 20; k++) await new Promise((r) => setImmediate(r));
+  const json = (f) => { try { return JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { return null; } };
+  return { code, exits, handlers, dir, printed, text: printed.join('\n'), out: json('strangers.json'), record: json('conference-record.json') };
+}
+// a placeholder for a home path, with words that are in nothing else: no such folder, and no real pairing
+const MADE_UP = '/made-up-home/zqmadeup/zqsecret', BAD = () => Object.assign(new Error(`${MADE_UP}/seat/.souls: zqword`), { stack: `Error: ${MADE_UP}\n    at zqplace (${MADE_UP}/x.mjs:1:2)` });
+const throws = () => { throw BAD(); };
+
+test('a conference run prints its file\'s name, and no path or error\'s words from anything that fails', async () => {
+  const clean = (r) => {
+    for (const s of [r.text, JSON.stringify(r.out ?? {})]) assert.ok(!/zq|made-up-home|\.souls|node:|file:/.test(s) && !s.includes(r.dir) && !s.includes(REPO_ROOT), s);
+    assert.ok(!/\.invalid|http/.test(r.text), r.text);
+  };
+  const good = await fakeRun('conference');
+  clean(good);
+  assert.deepEqual([good.code, good.printed.at(-1), good.out.verdict.pass], [0, '3.0s out strangers.json', true]);
+  // each part of a run that can fail before its verdict: the run says where, stops what it started, and is no pass
+  for (const [parts, c, where] of [
+    [{}, { facts: throws }, 'making the world'], [{ startWorld: throws }, {}, 'making the world'], [{ streamViewer: throws }, {}, 'reading the stream'],
+    [{}, { watch: throws }, 'reading the stream'], [{ pairSeat: throws }, {}, 'pairing the seats'], [{ fetch: throws }, {}, 'pairing the seats'],
+    [{}, { watch: async () => ({ begin: throws, look: () => ({ record: lecture() }) }) }, 'reading the lecture'], [{ spawn: throws }, {}, 'running the seats'],
+    [{}, { key: throws }, 'running the seats'], [{}, { line: throws }, 'running the seats'], [{}, { says: throws }, 'running the seats'],
+  ]) {
+    let stopped = 0;
+    const r = await fakeRun('conference', { stopWorld: async () => { stopped++; }, ...parts }, c);
+    clean(r);
+    assert.equal(r.out.failed, `while ${where}`);
+    assert.equal(stopped, parts.startWorld || c.facts ? 0 : 1, where);
+    assert.ok(r.printed.some((s) => s.endsWith(`failed: while ${where}`)));
+    if (!c.says) assert.notEqual(r.out.verdict?.pass, true);
+  }
+  // the clean-up itself, after a whole run and after one that failed: one fixed line, and exit 1
+  const fixed = 'strangers: the run ended on an error, which is not printed';
+  for (const parts of [{ stopWorld: throws }, { closeViewers: throws }, { pairSeat: async ({ label }) => ({ label, soul: 's', folder: 'f', home: 'h', stop: throws }) }]) {
+    for (const c of [{}, { says: throws }]) {
+      const r = await fakeRun('conference', parts, c);
+      clean(r);
+      assert.deepEqual([r.code, r.printed.at(-1)], [1, fixed]);
+    }
+  }
+  const seat = await fakeRun('conference', {}, { seat: throws });
+  clean(seat);
+  assert.deepEqual([seat.code, seat.printed.at(-1)], [1, fixed]);
+  // what a seat's program writes to its errors is only counted
+  const loud = await fakeRun('conference', { spawn: () => ({ stderr: { on: (k, f) => f(Buffer.from(`${MADE_UP} zqword`)) }, kill: () => {} }) });
+  clean(loud);
+  assert.ok(loud.printed.some((s) => s.endsWith('ada: wrote 38 bytes of errors')), loud.text);
+  // the stream's own errors are counted too, and a folder that cannot be made
+  const errs = await fakeRun('conference', { streamViewer: async () => ({ nodes: new Map(), errors: [MADE_UP, MADE_UP] }) }, { watch: async () => ({ begin: async () => {}, look: () => ({ record: lecture({ second: null }) }) }) });
+  clean(errs);
+  assert.equal(errs.out.viewerErrors, 2);
+  const file_ = join(scratch('file-'), 'a-file');
+  writeFileSync(file_, '');
+  const printed = [], code = await run(['--case', 'conference', '--dir', join(file_, 'zqrun')], { cases: CASES, print: (s) => printed.push(s), printError: (s) => printed.push(s), now: () => 0 });
+  assert.deepEqual([code, printed], [1, [fixed]]);
+});
+
+test('an error nothing caught, during a conference run, its clean-up or after it, prints one fixed line and stops the run', async () => {
+  const fixed = 'strangers: the run ended on an error, which is not printed';
+  for (const event of ['uncaughtException', 'unhandledRejection']) {
+    // during the watch: what the run started is stopped, and the run is no pass, though its record is
+    let stopped = 0;
+    const mid = await fakeRun('conference', ({ handlers }) => { let naps = 0; return { stopWorld: async () => { stopped++; }, nap: async () => { if (++naps === 1) handlers[event](BAD()); }, now: () => naps * 2000 }; },
+      { watch: async () => { let k = 0; return { begin: async () => {}, look: (fresh) => ({ record: fresh && k++ === 0 ? lecture({ second: null }) : lecture() }) }; } });
+    assert.deepEqual([stopped, mid.exits.at(-1), mid.out.failed, mid.out.verdict.pass], [1, 1, 'while running the seats', false]);
+    // after the run, and then in a clean-up that fails
+    const after = await fakeRun('conference');
+    after.handlers[event](BAD());
+    for (let k = 0; k < 20; k++) await new Promise((r) => setImmediate(r));
+    assert.deepEqual([after.exits, after.printed.at(-1)], [[1], fixed]);
+    const bad = await fakeRun('conference', { stopWorld: throws });
+    bad.handlers[event](BAD());
+    for (let k = 0; k < 20; k++) await new Promise((r) => setImmediate(r));
+    for (const r of [mid, after, bad]) {
+      assert.ok(r.printed.includes(fixed));
+      assert.ok(!/zq|made-up-home/.test(r.printed.join('\n') + JSON.stringify(r.out)));
+    }
+  }
+  // a signal whose clean-up fails
+  const r = await fakeRun('conference', { stopWorld: throws });
+  const again = await fakeRun('conference', ({ handlers }) => { let naps = 0; return { stopWorld: throws, nap: async () => { if (++naps === 1) handlers.SIGTERM('SIGTERM'); }, now: () => naps * 2000 }; },
+    { watch: async () => ({ begin: async () => {}, look: () => ({ record: lecture({ second: null }) }) }) });
+  assert.deepEqual([r.code, again.exits.at(-1), again.out.stopped], [1, 1, 'SIGTERM']);
+  assert.ok(!/zq|made-up-home/.test(r.printed.join('\n') + again.printed.join('\n')) && again.printed.includes(fixed));
+});
+
+test('the record a run saves is the one its verdict was made from, whatever the stream does after', async () => {
+  const entriesOf = await partReader(), v = view({ links: { [BODY[0]]: [OWN] } });
+  let rec;
+  const watch = async () => {
+    rec = conferenceRecorder({ name: 'conference', goal: GOAL, souls: [SOULS[0]], view: v, entriesOf });
+    let at = 0;
+    const step = () => { at += SEC; rec.played(file(at / SEC, [])); rec.message({ t: 'pointer', p: { generation: 'g1', newest: at / SEC, newestTo: at, quietUntil: null, anchorWorld: at } }); rec.message({ t: 'part', p: { number: at / SEC, from: at - 1, to: at } }); };
+    return { begin: async () => rec.begin(), step, look: (fresh) => { if (fresh) step(); else rec.end(); return { record: fresh ? rec.poll() : rec.record }; } };
+  };
+  let watching;
+  // the stream goes on while the run stops its seats and its world: an error, a new copy and more parts
+  const later = async () => { watching.step(); rec.message({ t: 'error' }); rec.message({ t: 'snapshot' }); watching.step(); };
+  const r = await fakeRun('conference', { stopWorld: later }, { watch: async () => (watching = await watch()) }, ['--minutes', '1', '--late', '2']);
+  assert.ok(r.record.rows.length > 10);
+  const { s, boundS, ...verdict } = r.out.verdict;
+  assert.deepEqual([r.code, boundS, s >= boundS], [0, 62, true]);
+  assert.deepEqual(JSON.parse(JSON.stringify(judgeConference(r.record))), verdict);
+  assert.ok(r.record.rows.every((x) => x.t !== 'break'));
+});
+
+test('a rack run prints what it did: its world, its seats, its whole path, and an error\'s own words', async () => {
+  const bay = { id: 'b.1', kind: 'mars:rack_bay@1', parent: 'g.0', slot: null };
+  const built = new Map([['b.1', bay], ...[0, 1, 2, 3, 4, 5].map((s) => [`p.${s}`, { id: `p.${s}`, kind: 'mars:rack_beam@1', parent: 'b.1', slot: s }])]);
+  const rack = (parts = {}) => fakeRun('rack-bay', { streamViewer: async () => ({ nodes: built, errors: [] }), ...parts }, { facts: undefined, seat: undefined }, ['--seats', '2']);
+  const r = await rack();
+  assert.deepEqual([r.code, r.printed], [0, ['0.0s world http://world.invalid/w/dev/', "0.0s ada: paired s_ada, owner's message sent", "0.0s bo: paired s_bo, owner's message sent",
+    '0.0s ada: started, thinks 2-10 s', '0.0s stream: 6/6 filled, 0 crews, 0 holding', '0.0s verdict: PASS: 6/6 filled, 0 crews holding 0', `3.0s out ${join(r.dir, 'strangers.json')}`]]);
+  assert.deepEqual(Object.keys(r.handlers).sort(), ['SIGHUP', 'SIGINT', 'SIGTERM']);
+  assert.deepEqual(r.out.verdict, { found: true, filled: 6, of: 6, crews: [], held: 0, built: true, free: true, pass: true, s: 0, boundS: 1320 });
+  assert.equal(r.record, null);
+  const failed = await rack({ pairSeat: throws });
+  assert.deepEqual([failed.out.failed, failed.printed.at(-2)], [BAD().message, `0.0s failed: ${BAD().message}`]);
+  const cleanup = await rack({ stopWorld: throws });
+  assert.deepEqual([cleanup.code, cleanup.printed.at(-1)], [1, `strangers: ${BAD().stack}`]);
+});
+
 // ---- what is kept of a seat ----
 
 // made up: none is a real code, address or token
@@ -491,6 +776,12 @@ test('of a seat only each refusal\'s code, try and next are kept: no pairing, co
   for (const s of SECRETS) for (let k = 0; k + 6 <= s.length; k++) assert.ok(!text.includes(s.slice(k, k + 6)), `kept a piece of ${s}: ${s.slice(k, k + 6)}`);
   assert.ok(!/example|http|[0-9a-f]{8}/.test(text));
   assert.deepEqual([...new Set(refusalsOf(rows).flatMap((r) => Object.keys(r)))].sort(), ['code', 'next', 'times', 'try']);
+  // a refusal of any other command is counted, with no word or code of it kept; every other row is not one
+  const others = [{ words: ['pair', CODE], answer: { ok: false, code: CODE } }, { words: ['wait', '30'], answer: { phase: 'refused', code: 'role-taken' } }, { words: CODE, answer: { ok: false } }, { answer: { ok: false } },
+    { words: ['pair', CODE], answer: { ok: true } }, { words: ['join', CODE], answer: { ok: false } }, { words: ['wait'] }, null, 7, CODE];
+  assert.equal(otherRefusals(others), 4);
+  assert.equal(otherRefusals(rows), rows.filter((r) => !['act', 'look', 'join', 'together'].includes(r.words[0])).length);
+  assert.ok(!JSON.stringify(refusalsOf(others)).includes(CODE));
   for (const known of ['role-taken', 'together.too-far', 'already_linked', 'join-already-in', 'walk.stopped-short']) assert.ok(sourceWords().has(known), known);
   for (const s of SECRETS) assert.ok(!sourceWords().has(s));
 });
@@ -499,8 +790,8 @@ test('a seat\'s file that is missing or cannot be read is "not shown", never an 
   const dir = scratch('seat-'), file_ = join(dir, 'commands.jsonl'), row = JSON.stringify({ words: ['join', CUT], answer: { ok: false, code: 'role-taken', try: TOKEN } });
   assert.deepEqual(conferenceSeat(join(dir, 'none')), { refusals: 'not shown' });
   writeFileSync(file_, `${JSON.stringify({ words: ['pair', CODE], answer: { ok: false, code: CODE } })}\n${row}\n`);
-  assert.deepEqual(conferenceSeat(dir), { refusals: [{ code: 'role-taken', try: null, next: null, times: 1 }] });
+  assert.deepEqual(conferenceSeat(dir), { refusals: [{ code: 'role-taken', try: null, next: null, times: 1 }], 'other refusals': 1 });
   writeFileSync(join(dir, 'commands.jsonl'), `${row}\n{"words":["join","${CUT}`);
-  assert.deepEqual(conferenceSeat(dir), { refusals: [{ code: 'role-taken', try: null, next: null, times: 1 }], unread: 1 });
+  assert.deepEqual(conferenceSeat(dir), { refusals: [{ code: 'role-taken', try: null, next: null, times: 1 }], 'other refusals': 0, unread: 1 });
   assert.equal(CASES.conference.seat, conferenceSeat, 'never the shared summary');
 });

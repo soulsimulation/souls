@@ -32,7 +32,7 @@
 // Fake minds only; loopback; its own folder under .local/. Everything it started is stopped when it ends.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { isMain } from '../../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { startWorld, stopWorld } from './world.mjs';
@@ -58,7 +58,7 @@ export const CASES = {
   },
   conference: {
     message: 'Please help hold the hall lecture.', atLeast: 3, quiet: true, facts: conferenceFacts, watch: conferenceWatch, seat: conferenceSeat,
-    judge: (look) => judgeConference(look.record), key: (j) => [j.furthest, Object.values(j.rules).map((r) => r.result), j.speakers, j.moves.counts],
+    judge: (look) => judgeConference(look.record), key: (j) => [j.furthest, Object.values(j.rules).map((r) => r.result === 'met'), j.speakers, j.moves.counts],
     line: (j) => `furthest: ${j.furthest}`, says: (j) => `furthest: ${j.furthest}; ${Object.entries(j.rules).map(([k, r]) => `${k} ${r.result}`).join(', ')}`,
   },
 };
@@ -74,8 +74,8 @@ export function caseOf(name, cases = CASES) {
 
 /** The case the options name (`opt(name, default)`), or a throw before anything starts: no such case, fewer seats than
  *  it takes, or a clip of a case that has none. */
-export function chosen(opt) {
-  const c = caseOf(opt('case', 'rack-bay'));
+export function chosen(opt, cases = CASES) {
+  const c = caseOf(opt('case', 'rack-bay'), cases);
   if (c.quiet && opt('record', undefined) !== undefined) throw new Error('this case has no --record');
   if (c.atLeast && !(Number(opt('seats', 4)) >= c.atLeast)) throw new Error(`this case takes ${c.atLeast} seats or more`);
   return c;
@@ -134,14 +134,33 @@ export function seatSummary(folder) {
   };
 }
 
-async function main() {
-  const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : d; };
+/** What an error that ends the run prints: a quiet case's, one fixed line, as an error's words and its stack hold paths
+ *  and may hold a pairing's answer. */
+export const faultLine = (c, e) => (c?.quiet ? 'strangers: the run ended on an error, which is not printed' : `strangers: ${e.stack ?? e.message}`);
+
+/** What a run uses outside this file: the tests give their own, so no test starts a world. */
+const REAL = {
+  cases: CASES, startWorld, stopWorld, streamViewer, closeViewers, pairSeat, spawn, templateFacts, fetch: (...a) => fetch(...a),
+  print: (s) => console.log(s), printError: (s) => console.error(s), exit: (n) => process.exit(n), on: (name, f) => process.on(name, f),
+  nap: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(),
+};
+
+/** Runs a case, and says nothing of an error that the case may not print. → the exit code */
+export async function run(args, use = REAL) {
+  const running = { c: null };
+  try { return await main(args, use, running); } catch (e) { use.printError(faultLine(running.c, e)); return 1; }
+}
+
+async function main(args, use, running) {
+  const { startWorld, stopWorld, streamViewer, closeViewers, pairSeat, spawn, templateFacts, fetch } = use;
+  const opt = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : d; };
   let c;
-  try { c = chosen(opt); } catch (e) { console.error(e.message); process.exit(2); }
+  try { c = chosen(opt, use.cases); } catch (e) { use.printError(e.message); return 2; }
+  running.c = c;
   const n = Number(opt('seats', 4)), minutes = Number(opt('minutes', 20)), late = Number(opt('late', 120)), seed = Number(opt('seed', 1));
   const dir = resolve(opt('dir', join(REPO_ROOT, '.local/strangers', new Date().toISOString().replace(/[:.]/g, '-'))));
   mkdirSync(dir, { recursive: true });
-  const t0 = Date.now(), log = (s) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
+  const t0 = use.now(), log = (s) => use.print(`${((use.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { case: opt('case', 'rack-bay'), seats: n, minutes, late_s: late, seed, think: THINK.slice(0, n), message: c.message, timeline: [] };
   const save = () => writeFileSync(join(dir, 'strangers.json'), JSON.stringify(out, null, 2));
   const procs = [], seats = [], abort = new AbortController();
@@ -151,7 +170,7 @@ async function main() {
   // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
   const cleanup = () => (cleaned ??= (async () => {
     for (const p of procs) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
-    if (procs.length) await new Promise((r) => setTimeout(r, 3000));
+    if (procs.length) await use.nap(3000);
     for (const p of procs) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
     for (const s of seats) await s.stop();
     out.perSeat = Object.fromEntries(seats.map((s) => [s.label, (c.seat ?? seatSummary)(s.folder)]));
@@ -163,10 +182,19 @@ async function main() {
     if (watching && !out.verdict) out.verdict = { ...c.judge(watching.look(false)), pass: false };
     save();
     if (watching) writeFileSync(join(dir, 'conference-record.json'), JSON.stringify(watching.look(false).record));
-    log(`out ${join(dir, 'strangers.json')}`);
+    log(`out ${c.quiet ? basename(join(dir, 'strangers.json')) : join(dir, 'strangers.json')}`);
   })());
-  const onSignal = (sig) => { if (stopping) return; stopping = true; out.stopped = sig; log(`${sig}: stopping`); abort.abort(Error(sig)); cleanup().finally(() => process.exit(1)); };
-  process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal); process.on('SIGHUP', onSignal);
+  const onSignal = (sig) => { if (stopping) return; stopping = true; out.stopped = sig; log(`${sig}: stopping`); abort.abort(Error(sig)); (c.quiet ? cleanup().catch((e) => use.printError(faultLine(c, e))) : cleanup()).finally(() => use.exit(1)); };
+  use.on('SIGTERM', onSignal); use.on('SIGINT', onSignal); use.on('SIGHUP', onSignal);
+  // an error nothing caught (the stream's own polling, a child's event) prints its stack and ends the run where it is;
+  // a quiet case's says one fixed line, and what the run started is stopped first
+  const onFault = (e) => {
+    use.printError(faultLine(c, e));
+    if (stopping) return;
+    stopping = true; out.failed = `while ${stage}`; abort.abort(Error('fault'));
+    cleanup().catch((e2) => use.printError(faultLine(c, e2))).finally(() => use.exit(1));
+  };
+  if (c.quiet) { use.on('uncaughtException', onFault); use.on('unhandledRejection', onFault); }
   try {
     const facts = c.facts ? await c.facts(dir) : templateFacts({ template: c.template, out: dir });
     if (record) {
@@ -203,23 +231,25 @@ async function main() {
       const until = new Promise((r) => { endClip = r; });
       await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size: '1280x720', hour: '12:00', shot: cameraShot({ fixed: CAMERA }, record, 16 / 9), fps: 30, mbps: 8, preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
     }
-    const start = Date.now();
+    const start = use.now();
     for (let k = 0; k < n - 1; k++) startSeat(k, 0);
     let lateStarted = false;
     const bound = start + (late + minutes * 60) * 1000;
     const j = await watchCase({
-      c, bound, stopping: () => stopping, look: (fresh) => (watching ? watching.look(fresh) : { nodes: viewer.nodes }),
-      before: () => { if (!lateStarted && Date.now() - start >= late * 1000) { startSeat(n - 1, late); lateStarted = true; } },
-      changed: (j) => { out.timeline.push({ s: Math.round((Date.now() - start) / 1000), ...j }); log(`stream: ${c.line(j)}`); save(); },
+      c, bound, now: use.now, nap: use.nap, stopping: () => stopping, look: (fresh) => (watching ? watching.look(fresh) : { nodes: viewer.nodes }),
+      before: () => { if (!lateStarted && use.now() - start >= late * 1000) { startSeat(n - 1, late); lateStarted = true; } },
+      changed: (j) => { out.timeline.push({ s: Math.round((use.now() - start) / 1000), ...j }); log(`stream: ${c.line(j)}`); save(); },
       after: () => { if (viewer.errors.length) { out.viewerErrors = c.quiet ? viewer.errors.length : viewer.errors.slice(0, 5); } },
     });
-    out.verdict = { ...j, s: Math.round((Date.now() - start) / 1000), boundS: late + minutes * 60 };
+    // a watched run that was stopped, or that failed, while this was judged is never a pass
+    out.verdict = { ...j, ...(watching && stopping ? { pass: false } : {}), s: Math.round((use.now() - start) / 1000), boundS: late + minutes * 60 };
     log(`verdict: ${j.pass ? 'PASS' : 'stopped short'}: ${c.says(j)}`);
   } catch (e) {
     // a quiet case keeps where it failed, never the error's words: a pairing's hold the pairing's own answer
     out.failed = c.quiet ? `while ${stage}` : e.message;
     log(`failed: ${out.failed}`);
   } finally { await cleanup(); }
+  return 0;
 }
 
-if (isMain(import.meta.url)) main().then(() => process.exit(0), (e) => { console.error(`strangers: ${e.stack ?? e.message}`); process.exit(1); });
+if (isMain(import.meta.url)) run(process.argv.slice(2)).then((code) => process.exit(code));
