@@ -69,6 +69,12 @@ async function main() {
       if (said) out.steps.at(-1).words = said;
       log(`${who}: ${command} -> ${refused ? `REFUSED ${a.code ?? a.receipt?.reason} (${said})` : 'ok'}${followUp(a) ? ` | next: ${followUp(a).command}` : ''}`);
       save();
+      // after a refused put: where the public stream shows every body and every crew, metres on the ground
+      if (refused && /^part put /.test(command)) {
+        const m = (n) => (Array.isArray(n.pos) ? `${(n.pos[0] / 1e6).toFixed(2)},${(n.pos[2] / 1e6).toFixed(2)}` : '?');
+        log(`  bodies: ${all().filter((n) => /^souls:body/.test(String(n.kind ?? ''))).map(m).join(' | ')}`);
+        log(`  crews: ${all().filter((n) => Array.isArray(n.crewMembers) && n.crewMembers.length).map((n) => `${m(n)} (${n.crewMembers.length})`).join(' | ')}`);
+      }
       return a;
     };
     // The leader's turns: what its client printed and nothing else, until `done()` or its turns are used.
