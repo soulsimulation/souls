@@ -894,6 +894,9 @@ function heldExtent(ctx, crew) {
  * across the bay from the slot walks there too (#5658: it was sent straight in, across the bay); what stands in its
  * way is the world's to judge. Null for a slot on the bay's middle, or a crew at the bay's open end (a frame's).
  */
+/** The farthest outside its slot's own line a crew stops to put its load in, µm (#5658): where a beam's crew stands in
+ *  the first build's film (tools/playtest/rack-bay/first-build.mjs MOUTH), well inside a put's reach. */
+export const MOUTH_NEAR = 450_000;
 function mouthOf(ctx, req, bay, s, u, mid) {
   const b = ctx.kinds[ctx.kindOf(req.where)]?.geometry?.bounds_mm;
   if (!Array.isArray(b) || b.length !== 3) return null;
@@ -905,7 +908,10 @@ function mouthOf(ctx, req, bay, s, u, mid) {
   // a crew not on the slot's side, and not clear of the bay on the other, is at its open end: straight in, as before
   const side = dot([mid[0] - c[0], mid[1] - c[1]], a);
   if (side * o <= 0 && Math.abs(side) <= half) return null;
-  const out = Math.sign(o) * (half + (heldExtent(ctx, req.crew)?.across ?? 0) + MOUTH_CLEAR) - o;
+  // #5658: beyond the bay's bounds, but never more than MOUTH_NEAR outside the slot's own line: a plan wider than its
+  // frames (one with a stair beside it) put the stop 1.8 m from the slot, past a put's reach (worldd PUT_REACH, 1 m).
+  const across = heldExtent(ctx, req.crew)?.across ?? 0;
+  const out = Math.sign(o) * Math.min(half + across + MOUTH_CLEAR, Math.abs(o) + across + MOUTH_NEAR) - o;
   return [s.point[0] + a[0] * out, s.point[1] + a[1] * out];
 }
 
