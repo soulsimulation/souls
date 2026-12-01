@@ -78,9 +78,9 @@ async function main() {
         command = toJoin(look)[0]?.command ?? 'wait 5';
       }
       const a = await run(who, command);
-      const next = followUp(a)?.command ?? null;
-      if (!next) await sleep(1500);
-      return next;
+      // a Soul's agent thinks before its next command: 2.5 s here, as a run's quickest seats do (2 to 10 s)
+      await sleep(2500);
+      return followUp(a)?.command ?? null;
     };
     const lead = async (who, first, done, most = turns) => {
       let pending = first;

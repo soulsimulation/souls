@@ -3036,7 +3036,8 @@ async function carry(req) {
   const sent = intents.map((i) => ({ verb: i.verb, ...sendIntent([i.verb], { target: i.target, params: i.params, basis }) }));
   const walked = intents.find((i) => /:walk$/.test(i.verb));
   // #5375: the load a crew was opened for (`carry open`), for its opener's take once every hand is in.
-  if (req.kind === 'part' && req.do === 'put' && state.opened?.[req.crew] !== undefined) { delete state.opened[req.crew]; save(); }
+  // (#5658: it is kept after a put is asked too: a put refused while the part comes down leaves the crew holding
+  // nothing, and `look` then names the take of that same part; the list keeps its last eight.)
   // #5658: how many times this Soul has asked to take or to put this part, counted by the part so that it carries
   // over when a crew takes the same part again: the client stops naming the take and the put once it runs out
   if (req.kind === 'part' && (req.do === 'put' || req.do === 'take')) {
