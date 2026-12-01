@@ -2314,3 +2314,35 @@ fn forgiving_6_a_floor_held_up_by_the_part_passed_stays_as_it_is() {
     assert_eq!(on.1[0].1, off.1[0].1, "NO RESULT: two different starts");
     assert_eq!(off.1[0], off.1[1], "the Soul is where it was, with the switch off");
 }
+
+/// #5658 (4B): a crew's leader about to walk into a seated part, with a second seated part 300 mm beside it, sent the
+/// same way three more times: each time it is not let through, the world's record says the first condition that did
+/// not hold (`souls:pass-not`, one fixed word). The test prints every answer and record; it asserts only that the
+/// record is there, each time with a word, and that nothing changed for the crew: still held, no move by the world.
+#[test]
+fn forgiving_9_a_crew_not_let_through_says_which_condition_did_not_hold() {
+    let mut c = refused_once(&Start::new(
+        "9a",
+        true,
+        vec![rail(X, 700), rail(X + 300_000, 700)],
+    ));
+    for n in 0..3 {
+        let again = c.go(beyond());
+        println!("again {n}: {:?}", again.got);
+    }
+    let r = read(&c.w);
+    let said: Vec<String> = r
+        .named("souls:pass-not", 0)
+        .iter()
+        .map(|e| match e.4.get(&2) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            other => panic!("NO RESULT: a pass-not with no word: {other:?}"),
+        })
+        .collect();
+    println!("pass-not words, in order: {said:?}");
+    println!("passes: {}", r.named("souls:pass", 0).len());
+    assert!(!said.is_empty(), "a crew not let through says why");
+    assert!(said.iter().all(|w| !w.is_empty() && w != "none"), "{said:?}");
+    c.still_held(&r, 0);
+    c.no_world_move();
+}
