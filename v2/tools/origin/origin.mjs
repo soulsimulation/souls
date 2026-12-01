@@ -42,7 +42,7 @@ import { createServer } from 'node:http';
 import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
-import { basename, join, normalize, resolve, sep } from 'node:path';
+import { basename, dirname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { realpathSync } from 'node:fs';
 import { noPage, siteRoutes, wantsPage } from './site.mjs';
@@ -180,15 +180,118 @@ export function sharedFiles(cacheBytes, stats = {}) {
   };
 }
 
+/** #5239: joined objects. The page's side, and their format, is apps/web/src/v2-engine/source/joined.ts. */
+export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4, ABSENT = 0xffffffff;
+/** The most bytes one is copied into one buffer for, so it can be packed; a larger one is its files' shared buffers. */
+export const JOINED_WHOLE = 4 * 2 ** 20;
+/** How long joined words are shared before they are read from the disk again: removed words (W7) go as soon as now. */
+const WORDS_MS = 1000;
+const JOINED = /(?:^|\/)g\/[0-9a-f]{64}\/(0|[1-9]\d{0,9})-(0|[1-9]\d{0,9})\.(parts|words)$/;
+
+/** The joined object `path` names (`{ from, to, kind }`), or null. Only a block's start and a cut-off name one, so a
+ *  generation has few and every page asks for the same. */
+export function joinedOf(path) {
+  const m = JOINED.exec(path);
+  if (!m) return null;
+  const from = Number(m[1]), to = Number(m[2]), kind = m[3], most = kind === 'parts' ? PARTS_MOST : WORDS_MOST;
+  return from % most === 0 && to >= from && to - from < most && (to + 1) % STEP === 0 ? { from, to, kind } : null;
+}
+
+/**
+ * Joined objects, each built once for all who ask for it: `get(dir, joined)` gives `{ body, chunks, size, etag }`,
+ * `body` null (send `chunks`) past JOINED_WHOLE. It throws unless every part in the range is there, so an object is
+ * never sent without one; a part is named after its words, so its words are then all there too. One is shared while it
+ * is built, while a response sends it unpacked, and while it is among the newest within `keepBytes`, for every world
+ * together; one that is not kept is still sent whole. `onMade` is told of each one built (tests). It is built again when its first or last part is another file, and joined
+ * words after WORDS_MS.
+ */
+export function joinedFiles(shared, keepBytes, stats = {}, onMade = () => {}) {
+  const kept = new Map(); // name -> entry, oldest first
+  const live = new Map(); // name -> WeakRef(entry) a response may still hold
+  const building = new Map(); // name -> { version, promise }
+  const gone = new FinalizationRegistry(({ name, ref }) => { if (live.get(name) === ref) live.delete(name); });
+  Object.assign(stats, { built: 0, copied: 0, keptBytes: 0 });
+  const drop = (name) => {
+    const e = kept.get(name);
+    if (e && kept.delete(name)) stats.keptBytes -= e.size;
+  };
+  const keep = (name, e) => {
+    drop(name);
+    if (e.size > keepBytes) return;
+    kept.set(name, e);
+    stats.keptBytes += e.size;
+    for (const old of kept.keys()) {
+      if (stats.keptBytes <= keepBytes) break;
+      drop(old);
+    }
+  };
+  const statOf = async (file) => {
+    const s = await stat(file);
+    if (!s.isFile()) throw new Error('not a file');
+    return `${s.ino}:${s.size}:${s.mtimeMs}`;
+  };
+  const absent = (e) => {
+    if (e?.code !== 'ENOENT') throw e;
+    return null;
+  };
+  const build = async (dir, { from, to, kind }, version) => {
+    const at = performance.now(), numbers = Array.from({ length: to - from + 1 }, (_, k) => String(from + k));
+    let files;
+    if (kind === 'parts') files = await Promise.all(numbers.map((n) => shared(join(dir, n))));
+    else {
+      // The parts first: one that is there has all its words.
+      await Promise.all(numbers.map((n) => statOf(join(dir, n))));
+      files = await Promise.all(numbers.map((n) => shared(join(dir, `${n}.text`)).catch(absent)));
+    }
+    stats.built++;
+    const chunks = [];
+    for (const f of files) {
+      const head = Buffer.allocUnsafe(4);
+      head.writeUInt32BE(f ? f.body.length : ABSENT);
+      chunks.push(head);
+      if (f?.body.length) chunks.push(f.body);
+    }
+    const size = chunks.reduce((n, c) => n + c.length, 0);
+    // Its tag is of its files' own tags (each the SHA-256 of its bytes), so a large one's bytes are not hashed again.
+    const etag = `"${createHash('sha256').update(files.map((f) => f?.etag ?? '-').join(' ')).digest('hex')}"`;
+    if (size > JOINED_WHOLE) return { version, at, size, etag, body: null, chunks };
+    stats.copied++;
+    return { version, at, size, etag, body: Buffer.concat(chunks, size), chunks: null };
+  };
+  return async (dir, joined) => {
+    const name = `${dir}/${joined.from}-${joined.to}.${joined.kind}`;
+    const version = (await Promise.all([joined.from, joined.to].map((n) => statOf(join(dir, String(n)))))).join(' ');
+    const good = (e) => e?.version === version && (joined.kind === 'parts' || performance.now() - e.at < WORDS_MS);
+    let e = kept.get(name);
+    if (!good(e)) e = live.get(name)?.deref();
+    if (good(e)) { keep(name, e); return e; }
+    drop(name);
+    let b = building.get(name);
+    if (b?.version !== version) {
+      b = { version, promise: build(dir, joined, version).then((made) => {
+        onMade(made);
+        const ref = new WeakRef(made);
+        live.set(name, ref);
+        gone.register(made, { name, ref });
+        keep(name, made);
+        return made;
+      }).finally(() => { if (building.get(name) === b) building.delete(name); }) };
+      building.set(name, b);
+    }
+    return b.promise;
+  };
+}
+
 /**
  * An origin over `dir`, with the site's pages from `site` ({web, data}; site.mjs). `stats` counts what it served.
- * `cacheBytes` bounds the immutable buffers held after their requests end (sharedFiles). `stallMs` is how long a
- * response may go with its reader taking nothing before the connection is closed (`stats.stalled`).
+ * `cacheBytes` bounds the immutable buffers held after their requests end (sharedFiles), `joinedBytes` the joined
+ * objects (joinedFiles; `stats.joined` counts those built, copied and kept). `stallMs` is how long a response may go with its reader taking nothing before the connection is closed (`stats.stalled`).
  */
-export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, stallMs = 20_000 } = {}) {
+export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, joinedBytes = 16 * 2 ** 20, onJoined, stallMs = 20_000 } = {}) {
   const root = resolve(dir), pages = siteRoutes(site), worlds = worldRoutes(site.worldRoutes), upgrade = upgradeRefusal(site.client);
-  const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, perPath: new Map(), bytes: {} }; // bytes: served, by first segment (O11)
+  const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, perPath: new Map(), bytes: {}, joined: {} }; // bytes: served, by first segment (O11)
   const shared = sharedFiles(cacheBytes, stats);
+  const joinedFile = joinedFiles(shared, joinedBytes, stats.joined, onJoined);
   const encode = encoder(stats);
   const server = createServer(async (req, res) => {
     const miss = () => {
@@ -218,9 +321,13 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     if (EVENTS_DAY.test(rel) && (await stat(file).then((s) => s.isDirectory(), () => false))) file = join(file, 'day');
     const kind = kindOf(file);
     if (!kind) return miss();
-    let body, etag;
+    const joined = joinedOf(file.slice(root.length));
+    // `chunks`: a large joined object's, sent as they are. `object` is held, so it is shared, until the answer is sent,
+    // or only until it is packed: a slow reader then holds its packed bytes alone.
+    let body, etag, chunks = null, object = null;
     try {
-      if (kind === 'immutable') ({ body, etag } = await shared(file));
+      if (joined) ({ body, etag, chunks } = object = await joinedFile(dirname(file), joined));
+      else if (kind === 'immutable') ({ body, etag } = await shared(file));
       else {
         body = await readFile(file);
         etag = `"${createHash('sha256').update(body).digest('hex')}"`;
@@ -229,10 +336,10 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       return miss();
     }
     const again = kind === 'immutable' && rewritten(file);
-    const cache = kind === 'pointer' ? POINTER : again ? REVALIDATE : file.endsWith('.text') ? TEXT : IMMUTABLE;
+    const cache = kind === 'pointer' ? POINTER : again ? REVALIDATE : file.endsWith('.text') || joined?.kind === 'words' ? TEXT : IMMUTABLE;
     const headers = { 'content-type': 'application/octet-stream', 'cache-control': cache, etag };
     let status = 200;
-    if (kind === 'immutable') {
+    if (kind === 'immutable' && !chunks) {
       headers['accept-ranges'] = 'bytes';
       const range = byteRange(req.headers.range, body.length);
       if (range === 'unsatisfiable') {
@@ -249,7 +356,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
         const packed = encoding && await encode(body, encoding);
         // weak: a strong validator names one representation's bytes (RFC 9110 8.8.3), and a Range is answered from
         // the decoded file, so an encoded copy's tag must never match a resumed download's If-Range
-        if (packed) { headers['content-encoding'] = encoding; headers.etag = `W/${etag}`; body = packed; }
+        if (packed) { headers['content-encoding'] = encoding; headers.etag = `W/${etag}`; body = packed; object = null; }
       }
     }
     // A rewritten history object whose ETag the reader holds: a 304 with the validators the 200 would carry (weak when
@@ -260,8 +367,9 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     }
     stats[kind]++;
     stats.perPath.set(rel, (stats.perPath.get(rel) ?? 0) + 1);
-    if (req.method === 'GET') stats.bytes[rel.split('/')[0]] = (stats.bytes[rel.split('/')[0]] ?? 0) + body.length;
-    headers['content-length'] = body.length;
+    const out = chunks ?? (body.length ? [body] : []), length = chunks ? object.size : body.length;
+    if (req.method === 'GET') stats.bytes[rel.split('/')[0]] = (stats.bytes[rel.split('/')[0]] ?? 0) + length;
+    headers['content-length'] = length;
     res.writeHead(status, headers);
     if (req.method === 'HEAD') return res.end();
     // A reader that takes nothing for stallMs is let go: its socket closes, and the page asks again from the newest
@@ -270,12 +378,15 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     // The body goes in slices of the one shared buffer, each written once the last has drained, so a slow reader that
     // keeps taking bytes resets the clock with each slice and is never let go.
     res.setTimeout(stallMs, () => { stats.stalled++; res.destroy(); });
-    let at = 0;
+    let i = 0, at = 0;
     const more = () => {
-      while (at < body.length) {
-        const slice = body.subarray(at, at = Math.min(body.length, at + SLICE));
+      while (i < out.length) {
+        const slice = out[i].subarray(at, at + SLICE);
+        at += SLICE;
+        if (at >= out[i].length) { i++; at = 0; }
         if (!res.write(slice)) return res.once('drain', more);
       }
+      object = null;
       res.end();
     };
     more();
@@ -332,7 +443,7 @@ function serveOne(dir, port, host, every) {
   const figures = () => {
     const cpu = process.cpuUsage();
     return { index, pid: process.pid, started, pointer: stats.pointer, immutable: stats.immutable, miss: stats.miss,
-      stalled: stats.stalled, reads: stats.reads, bytes: stats.bytes, cpu_s: (cpu.user + cpu.system) / 1e6, rss_bytes: process.memoryUsage.rss() };
+      stalled: stats.stalled, reads: stats.reads, bytes: stats.bytes, joined: stats.joined, cpu_s: (cpu.user + cpu.system) / 1e6, rss_bytes: process.memoryUsage.rss() };
   };
   const end = () => {
     const f = figures();

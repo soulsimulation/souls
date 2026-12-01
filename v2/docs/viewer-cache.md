@@ -34,6 +34,8 @@ price are the owner's (C4 on #2636).
    |---|---|---|
    | A part (`<stream>/<n>`) or a bundle's header (`…/headers/<hash>`) | 200 | `public, max-age=31536000, immutable, no-transform` |
    | A part's words (`<stream>/<n>.text`, a generation's `baseline.text`): written again whole when a person's words are removed (W7, `worldd remove-words`) | 200 | `public, max-age=60, no-transform` |
+   | Joined parts (`…/g/<generation>/<from>-<to>.parts`, item 6) | 200 | `public, max-age=31536000, immutable, no-transform` |
+   | Joined words (`…/g/<generation>/<from>-<to>.words`, item 6) | 200 | `public, max-age=60, no-transform` |
    | The pointer (`<stream>/pointer`) | 200 | `public, max-age=1, no-transform` |
    | A world's history object rewritten in place: `history/everyone/events/…`, `history/everyone/counts/…`, `bundles/<day>/index`, an open bundle `bundles/<day>/<start>` | 200, or 304 when `If-None-Match` names its ETag | `public, no-cache, no-transform` |
    | A sealed bundle (`bundles/<day>/<start>-<sha256>`) or a world's history `header` | 200 | `public, max-age=31536000, immutable, no-transform` |
@@ -55,6 +57,38 @@ price are the owner's (C4 on #2636).
 4. **A part is never asked for before it exists, except by the check.** Readers ask for the pointer, then only parts
    it names, so a 404 is rare; it is never kept, so part N+1 asked a moment early is still served once written.
 5. **No query strings.** A query string would multiply a cache's keys; the origin answers it with a 404.
+6. **Joined parts and words, for a page that joins (#5239).** A page that has just put a generation's baseline in place
+   reads that generation's parts and words in a few joined objects, which the origin makes of the generation's own
+   files (the writer writes nothing more). One is each file in number order, as its length (4 bytes, big-endian) and
+   its bytes; a words file that is not there has the length `0xffffffff` and no bytes. The page's side, and what it
+   asks for, is `apps/web/src/v2-engine/source/joined.ts`.
+   - **Every page asks for the same few.** Parts come in blocks of 128 from 0, words in blocks of 1,024. The last block
+     ends at a **cut-off**: the newest part, rounded down to a whole group of 4 (2 s of a busy world). The 0 to 3 parts
+     after it are read on their own, at the names live pages read, so a join is no less fresh. With fewer than 8 parts
+     nothing is joined. Any other range is a 404, so no one can make up endless names.
+   - **A name always means the same files.** A later cut-off has another name. An object is never sent, nor kept by a
+     cache, until all its parts are there (a `no-store` 404 before that). A part is named after its words, so their
+     words are then all there too. As now, only removing words changes what joined words say, and each cache keeps them
+     for at most a minute.
+   - **Reads a cold join makes:** the pointer twice, the header, the baseline and its words, one for each block of 128
+     parts, one for each block of 1,024 parts' words, and the 0 to 3 parts after the cut-off. That is at most 10 for 128
+     parts, 11 for 256 and 13 for 512, **and more after that**. At 2 parts a second 512 parts take 4 min 16 s. A new
+     baseline is due after 240 parts (2 minutes), and a generation grows past that only while the writer still has
+     something open. Reads for words of the parts after the cut-off (only when one names words the page lacks), and for
+     parts written meanwhile, are extra.
+   - **The work and memory have a limit, not the viewers.** In each origin process an object is built once for all who
+     ask for it, while it is built, sent unpacked, or kept (a packed answer holds its packed bytes alone). Objects are kept within 16 MB a process in all, for every world together,
+     oldest dropped first: at most 96 MB with the six processes of an 8-core host, and packed copies about a third
+     more, of the unit's `MemoryMax=2G`. One that is not kept is still sent whole, though it may be built again later. Joined words are
+     built again at most once a second, so removed words leave as soon as now. One over 4 MB is sent as its files' own
+     shared buffers: not copied, and not packed. Its ETag is the SHA-256 of its files' ETags, so its bytes are not
+     hashed again. `ORIGIN_STATS` has `joined` for each process: `built`, `copied` (into one buffer, so they can be
+     packed) and `keptBytes` now. Nothing is built for a world unless someone asks. What is kept does not grow with the
+     number of worlds, but the work, and the memory for what is being built or sent, do.
+   - **What goes wrong costs reads, never parts.** Each part is played as it comes and checked as any part is. After 5 s
+     with nothing more, or if an object is missing, refused or not what it says, only the parts still missing are read
+     on their own. Wrong bytes the player refuses stop the page using joined objects until it is loaded again. An older
+     origin's 404 does the same, and an older page asks for none of this.
 
 `v2/tools/origin/origin.test.mjs` asserts the table (CI's `v2` job, step `origin-headers`).
 
