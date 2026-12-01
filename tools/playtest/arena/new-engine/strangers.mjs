@@ -16,6 +16,12 @@
 // is the same line ("Please help build the rack bay."). Pass, from the stream: the bay holds a part in each of its
 // slots and no crew holds a member or a load, within the time bound. The run stops at the pass or the bound.
 //
+// The conference case (#5380, strangers-conference.mjs, which states its world, its rules and what it keeps): a hall
+// lecture, two benches and a question stand, the message "Please help hold the hall lecture.", three seats or more.
+// It keeps the public stream's record beside the verdict (`conference-record.json`) and, of each seat, only its
+// refusals. It has no `--record`. Each case brings its own judge: a name with no case, or a case with no judge, is
+// refused before anything starts.
+//
 // Uneven think times: each seat draws each pause from its own range inside 2 to 90 s (THINK), from its own seed. The
 // last seat starts `--late` seconds (default 120) after the others: its process is started then, and it joins then.
 //
@@ -34,16 +40,63 @@ import { pairSeat, seatEnv } from './seat.mjs';
 import { mailboxSoul } from './director.mjs';
 import { streamViewer, closeViewers } from '../../observer/new-engine/stream.mjs';
 import { TEMPLATE, MAP, CAMERA, templateFacts } from '../../rack-bay/rack-bay.mjs';
+import { conferenceFacts, conferenceSeat, conferenceWatch, judgeConference } from './strangers-conference.mjs';
 
 export const POLICY = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-policy.mjs');
 /** Each seat's think range (s), uneven, all within the plan's 2 to 90 s: quick, steady, slow, anything. */
 export const THINK = [[2, 10], [5, 40], [20, 90], [2, 90], [10, 60], [2, 30]];
 const NAMES = ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fy'];
 
-/** The cases: what the creator stages, the owners' one message, and the goal the judge reads from the stream. */
+/** The cases: what the creator stages, the owners' one message, and the goal the judge reads from the stream. A
+ *  case's `judge(look)` is its own (`look`: the viewer's nodes, and what its `watch` keeps); `key`, `line` and
+ *  `says` are what the run compares and prints of its answer. `quiet`: no text but the harness's own is kept. */
 export const CASES = {
-  'rack-bay': { template: TEMPLATE, map: MAP, message: 'Please help build the rack bay.', goal: { kind: /(^|:)rack_bay(@|$)/, slots: 6 } },
+  'rack-bay': {
+    template: TEMPLATE, map: MAP, message: 'Please help build the rack bay.', goal: { kind: /(^|:)rack_bay(@|$)/, slots: 6 },
+    judge: (look) => judgeNodes(look.nodes, CASES['rack-bay'].goal), key: (j) => [j.found, j.filled, j.crews],
+    line: (j) => `${j.filled}/${j.of} filled, ${j.crews.length} crews, ${j.held} holding`, says: (j) => `${j.filled}/${j.of} filled, ${j.crews.length} crews holding ${j.held}`,
+  },
+  conference: {
+    message: 'Please help hold the hall lecture.', atLeast: 3, quiet: true, facts: conferenceFacts, watch: conferenceWatch, seat: conferenceSeat,
+    judge: (look) => judgeConference(look.record), key: (j) => [j.furthest, Object.values(j.rules).map((r) => r.result), j.speakers, j.moves.counts],
+    line: (j) => `furthest: ${j.furthest}`, says: (j) => `furthest: ${j.furthest}; ${Object.entries(j.rules).map(([k, r]) => `${k} ${r.result}`).join(', ')}`,
+  },
 };
+
+/** The case of that name, with its own judge; throws when there is none (never another case's, nor a name every object
+ *  has), so nothing starts. */
+export function caseOf(name, cases = CASES) {
+  if (typeof name !== 'string' || !Object.hasOwn(cases, name)) throw new Error(`no such case: ${Object.keys(cases).join(', ')}`);
+  const c = cases[name];
+  for (const f of ['judge', 'key', 'line', 'says']) if (typeof c?.[f] !== 'function') throw new Error(`the case has no ${f}`);
+  return c;
+}
+
+/** The case the options name (`opt(name, default)`), or a throw before anything starts: no such case, fewer seats than
+ *  it takes, or a clip of a case that has none. */
+export function chosen(opt) {
+  const c = caseOf(opt('case', 'rack-bay'));
+  if (c.quiet && opt('record', undefined) !== undefined) throw new Error('this case has no --record');
+  if (c.atLeast && !(Number(opt('seats', 4)) >= c.atLeast)) throw new Error(`this case takes ${c.atLeast} seats or more`);
+  return c;
+}
+
+/**
+ * The run's watch, the same for every case: its judge, whole, each time, until it passes, `bound`, or `stopping()`.
+ * `look(fresh)`: what the judge reads, with a fresh reading when asked. → its answer at the end
+ */
+export async function watchCase({ c, look, bound, stopping = () => false, before = () => {}, changed = () => {}, after = () => {}, now = Date.now, nap = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  let last = '';
+  while (now() < bound && !stopping()) {
+    before();
+    const j = c.judge(look(true)), key = JSON.stringify(c.key(j));
+    if (key !== last) { last = key; changed(j); }
+    if (j.pass) break;
+    after();
+    await nap(2000);
+  }
+  return c.judge(look(false));
+}
 
 /**
  * What the public stream shows of the goal, from its nodes (stream.mjs's `v.nodes`: id → {kind, parent, slot,
@@ -83,8 +136,8 @@ export function seatSummary(folder) {
 
 async function main() {
   const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : d; };
-  const c = CASES[opt('case', 'rack-bay')];
-  if (!c) { console.error(`no case ${opt('case')}: ${Object.keys(CASES).join(', ')}`); process.exit(2); }
+  let c;
+  try { c = chosen(opt); } catch (e) { console.error(e.message); process.exit(2); }
   const n = Number(opt('seats', 4)), minutes = Number(opt('minutes', 20)), late = Number(opt('late', 120)), seed = Number(opt('seed', 1));
   const dir = resolve(opt('dir', join(REPO_ROOT, '.local/strangers', new Date().toISOString().replace(/[:.]/g, '-'))));
   mkdirSync(dir, { recursive: true });
@@ -92,6 +145,7 @@ async function main() {
   const out = { case: opt('case', 'rack-bay'), seats: n, minutes, late_s: late, seed, think: THINK.slice(0, n), message: c.message, timeline: [] };
   const save = () => writeFileSync(join(dir, 'strangers.json'), JSON.stringify(out, null, 2));
   const procs = [], seats = [], abort = new AbortController();
+  let stage = 'making the world', watching = null;
   let world = null, viewer = null, stopping = false, cleaned = null, page = null, clip = null, endClip = () => {};
   const record = Number(opt('record', 0));
   // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
@@ -100,24 +154,30 @@ async function main() {
     if (procs.length) await new Promise((r) => setTimeout(r, 3000));
     for (const p of procs) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
     for (const s of seats) await s.stop();
-    out.perSeat = Object.fromEntries(seats.map((s) => [s.label, seatSummary(s.folder)]));
+    out.perSeat = Object.fromEntries(seats.map((s) => [s.label, (c.seat ?? seatSummary)(s.folder)]));
     save();
     closeViewers();
     endClip(); if (clip) out.clip = await clip;
     if (page) await page.stop(); else if (world) await stopWorld(world);
+    // a run that failed or was stopped says how far it got, and is never a pass
+    if (watching && !out.verdict) out.verdict = { ...c.judge(watching.look(false)), pass: false };
     save();
+    if (watching) writeFileSync(join(dir, 'conference-record.json'), JSON.stringify(watching.look(false).record));
     log(`out ${join(dir, 'strangers.json')}`);
   })());
   const onSignal = (sig) => { if (stopping) return; stopping = true; out.stopped = sig; log(`${sig}: stopping`); abort.abort(Error(sig)); cleanup().finally(() => process.exit(1)); };
   process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal); process.on('SIGHUP', onSignal);
   try {
-    const facts = templateFacts({ template: c.template, out: dir });
+    const facts = c.facts ? await c.facts(dir) : templateFacts({ template: c.template, out: dir });
     if (record) {
       page = await (await import('./old-page.mjs')).startOldPage({ template: c.template, dir: join(dir, 'world'), facts, history: false, log });
       world = page.world;
     } else world = await startWorld({ facts, dir: join(dir, 'world'), signal: abort.signal });
-    log(`world ${world.page}`);
+    log(c.quiet ? 'world ready' : `world ${world.page}`);
+    stage = 'reading the stream';
     viewer = await streamViewer({ world });
+    if (c.watch) watching = await c.watch(viewer);
+    stage = 'pairing the seats';
     // each owner pairs its own Soul and sends it one message; the seats never meet but in the world
     for (let k = 0; k < n; k++) {
       const label = NAMES[k].toLowerCase();
@@ -126,13 +186,15 @@ async function main() {
         body: JSON.stringify({ soul: mailboxSoul(s.soul), text: c.message, test_person: label }) });
       if (!r.ok) throw new Error(`${label}: the owner's message answered ${r.status}`);
       seats.push(s);
-      log(`${label}: paired ${s.soul}, owner's message sent`);
+      log(c.quiet ? `${label}: paired, owner's message sent` : `${label}: paired ${s.soul}, owner's message sent`);
     }
+    if (watching) { stage = 'reading the lecture'; await watching.begin(seats.map((s) => s.soul)); }
+    stage = 'running the seats';
     const startSeat = (k, delay) => {
       const s = seats[k], th = THINK[k % THINK.length];
       const p = spawn(process.execPath, [POLICY, '--folder', s.folder, '--soul', s.soul, '--think', th.join('-'), '--seed', String(seed * 100 + k), '--minutes', String(minutes)],
         { cwd: s.folder, env: seatEnv(s.home), stdio: ['ignore', 'ignore', 'pipe'] });
-      p.stderr.on('data', (d) => log(`${s.label}: ${String(d).trim().slice(0, 300)}`));
+      p.stderr.on('data', (d) => log(c.quiet ? `${s.label}: wrote ${d.length} bytes of errors` : `${s.label}: ${String(d).trim().slice(0, 300)}`));
       procs.push(p);
       log(`${s.label}: started${delay ? ` ${delay} s late` : ''}, thinks ${th.join('-')} s`);
     };
@@ -145,20 +207,19 @@ async function main() {
     for (let k = 0; k < n - 1; k++) startSeat(k, 0);
     let lateStarted = false;
     const bound = start + (late + minutes * 60) * 1000;
-    let last = '';
-    while (Date.now() < bound && !stopping) {
-      if (!lateStarted && Date.now() - start >= late * 1000) { startSeat(n - 1, late); lateStarted = true; }
-      const j = judgeNodes(viewer.nodes, c.goal), key = JSON.stringify([j.found, j.filled, j.crews]);
-      if (key !== last) { out.timeline.push({ s: Math.round((Date.now() - start) / 1000), ...j }); last = key; log(`stream: ${j.filled}/${j.of} filled, ${j.crews.length} crews, ${j.held} holding`); save(); }
-      if (j.pass) break;
-      if (viewer.errors.length) { out.viewerErrors = viewer.errors.slice(0, 5); }
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-    const j = judgeNodes(viewer.nodes, c.goal);
+    const j = await watchCase({
+      c, bound, stopping: () => stopping, look: (fresh) => (watching ? watching.look(fresh) : { nodes: viewer.nodes }),
+      before: () => { if (!lateStarted && Date.now() - start >= late * 1000) { startSeat(n - 1, late); lateStarted = true; } },
+      changed: (j) => { out.timeline.push({ s: Math.round((Date.now() - start) / 1000), ...j }); log(`stream: ${c.line(j)}`); save(); },
+      after: () => { if (viewer.errors.length) { out.viewerErrors = c.quiet ? viewer.errors.length : viewer.errors.slice(0, 5); } },
+    });
     out.verdict = { ...j, s: Math.round((Date.now() - start) / 1000), boundS: late + minutes * 60 };
-    log(`verdict: ${j.pass ? 'PASS' : 'stopped short'}: ${j.filled}/${j.of} filled, ${j.crews.length} crews holding ${j.held}`);
-  } catch (e) { out.failed = e.message; log(`failed: ${e.message}`); }
-  finally { await cleanup(); }
+    log(`verdict: ${j.pass ? 'PASS' : 'stopped short'}: ${c.says(j)}`);
+  } catch (e) {
+    // a quiet case keeps where it failed, never the error's words: a pairing's hold the pairing's own answer
+    out.failed = c.quiet ? `while ${stage}` : e.message;
+    log(`failed: ${out.failed}`);
+  } finally { await cleanup(); }
 }
 
 if (isMain(import.meta.url)) main().then(() => process.exit(0), (e) => { console.error(`strangers: ${e.stack ?? e.message}`); process.exit(1); });
