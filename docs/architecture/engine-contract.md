@@ -432,9 +432,9 @@ small gaps never refuse it:
   two, turned as they go (`INTO_FAR`, 12 m). **Put.** A crew carries its part to a stop no more than 0.45 m outside
   the place's own line and puts it from there (a put from further off is not built: later work).
   **Take.** A carrier up to `WALK_IN_FAR` (3 m) off its place at the part is walked there first. Hands stay on the part.
-- **Passing** is one setting of the world's process (`Engine::passing`). With it on, where the way that meets nothing
-  fails, a load may go through a part's own box, a carrier may step into the cut a part's box makes in its floor, and
-  a walker passes a Soul whose hands are on a part. A step into a cut is allowed only where the floor is whole all
+- **Passing** is one setting of the world's process (`Engine::passing`), off unless that process is started with
+  `WORLDD_TRIAL_PASSES` at exactly `1`. With it on, where the way that meets nothing fails, a load may go through a
+  part's own box, a carrier may step into the cut a part's box makes in its floor, and a walker passes a Soul whose hands are on a part. A step into a cut is allowed only where the floor is whole all
   round that cut (`past_part`), so never beside water, an edge, a drop or a wall. Each such move is a world record:
   `souls:pass` and `souls:passed` for a crew's walk (its load included), `souls:through` for a raise or a take. With it off,
   nothing goes through anything, and those moves are refused where they would.
