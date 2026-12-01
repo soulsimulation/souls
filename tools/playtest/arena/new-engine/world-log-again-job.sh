@@ -10,5 +10,6 @@ const { readWorldLog } = await import(process.argv[1] + "/tools/playtest/arena/n
 const { namesInSource } = await import(process.argv[1] + "/tools/playtest/rack-bay/raise-check.mjs");
 const w = readWorldLog(readFileSync(process.argv[2]), { codes: namesInSource() });
 console.log("read:", w.read, w.why ?? "", "| by code:", JSON.stringify(w.byCode ?? null), "| passes:", JSON.stringify(w.passes ?? null));
+for (const l of w.passes?.landings ?? []) console.log("landed-on", JSON.stringify(l));
 for (const r of w.refusals ?? []) console.log(JSON.stringify(r));
 ' "$PWD" "$FARM_DATA/$1/r/world/world/world/log"

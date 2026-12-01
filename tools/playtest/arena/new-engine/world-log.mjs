@@ -75,7 +75,9 @@ export const short = (id) => (id ? `${id.slice(0, 8)}:${id.split('-')[1]}` : nul
 export const PASSES = ['souls:pass', 'souls:passed', 'souls:through', 'souls:landed-on'];
 const HOWS = ['put', 'raise', 'take'];
 /** Counts each of PASSES among a part's entries (`value`: whatever the part's entries decode to), into `into`; a
- *  `souls:through` is also counted by how (its event's field 2, when it is one of HOWS). No other text is read. */
+ *  `souls:through` is also counted by how (its event's field 2, when it is one of HOWS). A `souls:landed-on` is also
+ *  listed in `into.landings` by its four fixed fields: the crew, the load and the body (ids, shortened) and how far
+ *  the body's middle was from the load's outline, mm. No other text is read. */
 export function countPasses(value, into, depth = 0) {
   if (depth > 12 || value === null || typeof value !== 'object' || value instanceof Uint8Array) return into;
   const each = value instanceof Map ? [...value.values()] : Array.isArray(value) ? value : [];
@@ -86,6 +88,10 @@ export function countPasses(value, into, depth = 0) {
         const fields = each.find((x) => x instanceof Map && x.get(2) instanceof Uint8Array), how = fields ? Buffer.from(fields.get(2)).toString('latin1') : null;
         const k = `souls:through ${HOWS.includes(how) ? how : 'other'}`;
         into[k] = (into[k] ?? 0) + 1;
+      }
+      if (v === 'souls:landed-on') {
+        const f = each.find((x) => x instanceof Map && idOf(x.get(1)) && idOf(x.get(3)));
+        if (f) (into.landings ??= []).push({ crew: short(idOf(f.get(1))), load: short(idOf(f.get(2))), body: short(idOf(f.get(3))), mm: Math.round(Number(whole(f.get(4)) ?? NaN) / 1000) });
       }
     } else countPasses(v, into, depth + 1);
   }
