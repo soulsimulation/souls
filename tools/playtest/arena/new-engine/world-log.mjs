@@ -101,7 +101,9 @@ export function countPasses(value, into, depth = 0) {
 }
 
 /** #5658: the world's records listed one by one (EVENTS), by these fixed names and nothing else. */
-export const EVENTS = ['souls:landed-on', 'souls:carry-track', 'souls:carry-set-down', 'souls:activity-joined', 'souls:activity-left', 'souls:activity-started', 'souls:activity-ended', 'souls:pass', 'souls:passed', 'souls:through', 'souls:hold-kept', 'souls:hold-ended'];
+export const EVENTS = ['souls:landed-on', 'souls:carry-track', 'souls:carry-set-down', 'souls:activity-joined', 'souls:activity-left', 'souls:activity-started', 'souls:activity-ended', 'souls:pass', 'souls:passed', 'souls:pass-not', 'souls:through', 'souls:hold-kept', 'souls:hold-ended'];
+/** Why a held-up crew was not let through (worldd's `pass_not_entry`, field 2): kept only as one of these. */
+const PASS_NOTS = ['the-refused-walk-itself', 'leader-not-on-this-walk', 'not-stopped-by-the-kept-part', 'another-part-in-the-way', 'no-agent-sent-it', 'none', 'walk-has-no-goal', 'ground-not-read', 'crew-gone', 'crew-under-two', 'led-by-neither-end', 'load-not-placed', 'ends-at-goal-not-known', 'side-not-placed', 'an-end-place-is-at-the-part', 'part-gone', 'part-has-a-floor-or-way-of-its-own', 'kinds-not-read', 'ground-gone', 'part-not-placed', 'part-not-walked-over-for-its-height', 'load-would-meet-something-fixed'];
 /** One field of a listed record: an id (shortened), a whole number, a name that is in the source (else "other"), or
  *  bytes that are one of HOWS (else "other"). No other text is ever kept. */
 const fieldOf = (v, name) => {
@@ -110,7 +112,7 @@ const fieldOf = (v, name) => {
   const n = whole(v);
   if (typeof n === 'number') return Number.isFinite(n) ? n : 'other';
   if (typeof v === 'string') return name(v);
-  if (v instanceof Uint8Array) { const t = Buffer.from(v).toString('latin1'); return HOWS.includes(t) || DOWNS.includes(t) ? t : 'other'; }
+  if (v instanceof Uint8Array) { const t = Buffer.from(v).toString('latin1'); return HOWS.includes(t) || DOWNS.includes(t) || PASS_NOTS.includes(t) ? t : 'other'; }
   return 'other';
 };
 /** The listed records among a part's entries (`value`), into `out`. An effect is a map with its node (6) and its

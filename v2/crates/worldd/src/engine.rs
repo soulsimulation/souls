@@ -452,6 +452,8 @@ pub struct Engine {
     /// #5658: what started each lowering under way, by its crew: the fixed word its landing record says ([`Rested`]).
     /// It changes no movement.
     down_how: BTreeMap<Id, &'static str>,
+    /// #5658: the last word said for each crew not let through ([`PASS_NOT`]), with the part. It changes no movement.
+    pass_not: BTreeMap<Id, (&'static str, Id)>,
     /// #5658: loads that came to rest outside the tick's own lowering (set down at once, a last leave, a part
     /// lowered to lying), said by the next tick's [`landings`]. It changes no movement.
     rested: Vec<Rested>,
@@ -1523,6 +1525,7 @@ impl Engine {
             broke_said: BTreeMap::new(),
             set_down_why: BTreeMap::new(),
             down_how: BTreeMap::new(),
+            pass_not: BTreeMap::new(),
             rested: Vec::new(),
             stances: BTreeSet::new(),
             stance_face: BTreeMap::new(),
@@ -6825,6 +6828,32 @@ impl Engine {
                     part,
                     carriers,
                 });
+                self.pass_not.remove(a);
+            } else if !passes.going.contains_key(&led.walk) {
+                // #5658: not let through: the first condition that does not hold, as one fixed word, said once each
+                // time it changes for this crew ([`PASS_NOT`]). Read-only: the conditions above decide alone.
+                let why = if led.walk == kept.walk {
+                    "the-refused-walk-itself"
+                } else if moving(led.front) != Some(led.walk) {
+                    "leader-not-on-this-walk"
+                } else if stopped(None) != Some(part) {
+                    "not-stopped-by-the-kept-part"
+                } else if stopped(Some(part)).is_some() {
+                    "another-part-in-the-way"
+                } else if sent(led.walk).is_none() {
+                    "no-agent-sent-it"
+                } else {
+                    self.clear_to_pass_or(tree, *a, led, carry, part)
+                        .err()
+                        .unwrap_or("none")
+                };
+                if self.pass_not.get(a) != Some(&(why, part)) {
+                    self.pass_not.insert(*a, (why, part));
+                    // its time: the carry's last sample's
+                    let at = carry.track.last().map_or(0, |s| s.0);
+                    self.out
+                        .push(pass_not_entry(carry.ground, at, *a, part, why));
+                }
             }
         }
         // #5658: and each led walk whose load has met only a part's own box ([`Engine::load_met`]): let through from
@@ -6868,15 +6897,28 @@ impl Engine {
         carry: &Carry,
         part: Id,
     ) -> Option<Vec<Id>> {
-        led.goal?;
-        let (_, _, _, seated) = self.fixed.get(&carry.ground)?;
-        let members = self.activities.members(activity)?;
-        let (front, back) = (members.first()?.body, members.get(1)?.body);
+        self.clear_to_pass_or(tree, activity, led, carry, part).ok()
+    }
+
+    /// [`Engine::clear_to_pass`], or the first of its conditions that does not hold, as one fixed word (#5658).
+    fn clear_to_pass_or(
+        &self,
+        tree: &Tree,
+        activity: Id,
+        led: &Led,
+        carry: &Carry,
+        part: Id,
+    ) -> Result<Vec<Id>, &'static str> {
+        led.goal.ok_or("walk-has-no-goal")?;
+        let (_, _, _, seated) = self.fixed.get(&carry.ground).ok_or("ground-not-read")?;
+        let members = self.activities.members(activity).ok_or("crew-gone")?;
+        let two = members.first().zip(members.get(1)).ok_or("crew-under-two")?;
+        let (front, back) = (two.0.body, two.1.body);
         if led.front != front && led.front != back {
-            return None;
+            return Err("led-by-neither-end");
         }
-        let now = carry.ends().ok().flatten()?;
-        let (end, leads) = goal_ends(carry, led, front, now)?;
+        let now = carry.ends().ok().flatten().ok_or("load-not-placed")?;
+        let (end, leads) = goal_ends(carry, led, front, now).ok_or("ends-at-goal-not-known")?;
         // (a)
         let h = [end.0[0] - end.1[0], end.0[1] - end.1[1]];
         let mid = [(end.0[0] + end.1[0]) / 2, (end.0[1] + end.1[1]) / 2];
@@ -6886,33 +6928,42 @@ impl Engine {
         };
         let mut places = vec![end.0, end.1];
         for m in members.iter().skip(2) {
-            let (_, at) = carry.sides.iter().find(|(b, _)| *b == m.body)?;
+            let (_, at) = carry
+                .sides
+                .iter()
+                .find(|(b, _)| *b == m.body)
+                .ok_or("side-not-placed")?;
             let d = on_plan(*at, h);
             places.push([mid[0] + d[0], mid[1] + d[1]]);
         }
         if boxes.any(|n| places.iter().any(|p| near(*p, n))) {
-            return None;
+            return Err("an-end-place-is-at-the-part");
         }
         // (b)
-        let h = tree.handle(part)?;
+        let h = tree.handle(part).ok_or("part-gone")?;
         if leads_on(tree, h) {
-            return None;
+            return Err("part-has-a-floor-or-way-of-its-own");
         }
         // Nothing that might be a wall or a fence: only a part walked over for its height alone, as it is seated.
-        let kind = tree.node(h)?;
+        let kind = tree.node(h).ok_or("part-gone")?;
         let kind = plain(kind.kind().as_str()).to_owned();
-        let entries = self.entries.obj()?.iter().map(|(_, e)| e);
+        let entries = self.entries.obj().ok_or("kinds-not-read")?.iter().map(|(_, e)| e);
         let mut of = entries.filter(|e| e.get("kind").and_then(Json::str) == Some(kind.as_str()));
         let (entry, other) = (of.next(), of.next());
-        let turn = sim::ground::scene::xform_to(tree, h, tree.handle(carry.ground)?).ok()?;
+        let ground = tree.handle(carry.ground).ok_or("ground-gone")?;
+        let turn = sim::ground::scene::xform_to(tree, h, ground)
+            .ok()
+            .ok_or("part-not-placed")?;
         if other.is_some() || !walked_over(entry, turn.rot) {
-            return None;
+            return Err("part-not-walked-over-for-its-height");
         }
         // (c)
         let but = carry.began_in.clone().unwrap_or_default();
         // #5658: clear of everything fixed that is not a part's box. Through the parts it goes, slowly.
-        swing_clear(&seated.hard, &carry.load, now, end, leads, &but)
-            .then(|| members.iter().map(|m| m.body).collect())
+        if !swing_clear(&seated.hard, &carry.load, now, end, leads, &but) {
+            return Err("load-would-meet-something-fixed");
+        }
+        Ok(members.iter().map(|m| m.body).collect())
     }
 
     /// `pass` is let through (#5642), until [`Engine::pass_over`].
@@ -7103,6 +7154,38 @@ fn landed_on_entry(
         body: replica::effects::Body::Changes(Vec::new()),
         events: Some(vec![replica::effects::Event {
             name: Name::new(LANDED_ON).unwrap_or_else(|| unreachable!("a name")),
+            fields,
+            changes: Vec::new(),
+            rest: replica::effects::Rest::new(),
+        }]),
+        rest: replica::effects::Rest::new(),
+    }
+}
+
+/// #5658: the event of a held-up crew's walk not let through its kept part: which condition did not hold.
+pub const PASS_NOT: &str = "souls:pass-not";
+
+/// The world's record of a held-up crew not let through (#5658), on `ground` at `at`: fields 1 the crew, 2 the
+/// first condition that did not hold (one fixed word of [`Engine::may_pass`] or [`Engine::clear_to_pass_or`]), 3 the
+/// part it was held up by. Said once each time the word or the part changes for that crew. It decides nothing.
+fn pass_not_entry(ground: Id, at: Micros, crew: Id, part: Id, why: &str) -> Effect {
+    let fields = BTreeMap::from([
+        (1, crew.to_value()),
+        (2, Value::Bytes(why.as_bytes().to_vec())),
+        (3, part.to_value()),
+    ]);
+    Effect {
+        envelope: replica::effects::Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: ground,
+        },
+        body: replica::effects::Body::Changes(Vec::new()),
+        events: Some(vec![replica::effects::Event {
+            name: Name::new(PASS_NOT).unwrap_or_else(|| unreachable!("a name")),
             fields,
             changes: Vec::new(),
             rest: replica::effects::Rest::new(),
