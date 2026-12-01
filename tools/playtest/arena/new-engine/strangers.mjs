@@ -20,7 +20,9 @@
 // lecture, two benches and a question stand, the message "Please help hold the hall lecture.", three seats or more.
 // It keeps the public stream's record beside the verdict (`conference-record.json`) and, of each seat, only its
 // refusals. It has no `--record`. Each case brings its own judge: a name with no case, or a case with no judge, is
-// refused before anything starts.
+// refused before anything starts. Its verdict is in no file until everything it started has been stopped: the last
+// save (`final`) holds it, and what is printed is what that save holds. Any error, signal or failed save, at any point,
+// makes it no pass, with a fixed reason, and the exit code is not 0.
 //
 // Uneven think times: each seat draws each pause from its own range inside 2 to 90 s (THINK), from its own seed. The
 // last seat starts `--late` seconds (default 120) after the others: its process is started then, and it joins then.
@@ -31,7 +33,7 @@
 // crews its client said were ready (#5412: the world's `souls:activity-ready`), as its `wait` showed them.
 // Fake minds only; loopback; its own folder under .local/. Everything it started is stopped when it ends.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { isMain } from '../../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
@@ -140,15 +142,24 @@ export const faultLine = (c, e) => (c?.quiet ? 'strangers: the run ended on an e
 
 /** What a run uses outside this file: the tests give their own, so no test starts a world. */
 const REAL = {
+  write: writeFileSync, rename: renameSync, read: (f) => readFileSync(f, 'utf8'),
   cases: CASES, startWorld, stopWorld, streamViewer, closeViewers, pairSeat, spawn, templateFacts, fetch: (...a) => fetch(...a),
   print: (s) => console.log(s), printError: (s) => console.error(s), exit: (n) => process.exit(n), on: (name, f) => process.on(name, f),
   nap: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(),
 };
 
+/** What a quiet case prints when its last save fails: whatever its file says then is no result. */
+export const NOT_SAVED = 'NO RESULT: the result wasn\'t saved';
+/** What it prints when something fails after its result was printed: what was printed no longer holds. */
+export const FAILED_AFTER = 'NO RESULT: the run failed after its result was printed';
+
 /** Runs a case, and says nothing of an error that the case may not print. → the exit code */
 export async function run(args, use = REAL) {
   const running = { c: null };
-  try { return await main(args, use, running); } catch (e) { use.printError(faultLine(running.c, e)); return 1; }
+  try { return await main(args, use, running); } catch (e) {
+    try { use.printError(faultLine(running.c, e)); } catch (e2) { if (!running.c?.quiet) throw e2; }
+    return 1;
+  }
 }
 
 async function main(args, use, running) {
@@ -162,37 +173,96 @@ async function main(args, use, running) {
   mkdirSync(dir, { recursive: true });
   const t0 = use.now(), log = (s) => use.print(`${((use.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { case: opt('case', 'rack-bay'), seats: n, minutes, late_s: late, seed, think: THINK.slice(0, n), message: c.message, timeline: [] };
-  const save = () => writeFileSync(join(dir, 'strangers.json'), JSON.stringify(out, null, 2));
+  const file = join(dir, 'strangers.json'), save = () => use.write(file, JSON.stringify(out, null, 2));
   const procs = [], seats = [], abort = new AbortController();
   let stage = 'making the world', watching = null;
   let world = null, viewer = null, stopping = false, cleaned = null, page = null, clip = null, endClip = () => {};
   const record = Number(opt('record', 0));
+  // a quiet case's verdict (`judged`) is kept out of its file until everything has stopped. `spoilt`: something failed
+  let judged = null, spoilt = false, settled = false, leaving = null, finishing = null;
+  /** The last save, whole or not at all: its file is replaced in one step, and read back. → the verdict it holds */
+  const keep = () => {
+    if (judged) out.verdict = { ...judged, ...(spoilt ? { pass: false } : {}) };
+    out.final = true;
+    const text = JSON.stringify(out, null, 2);
+    use.write(`${file}.new`, text);
+    use.rename(`${file}.new`, file);
+    if (use.read(file) !== text) throw new Error('the saved result is not what was written');
+    return JSON.parse(text).verdict ?? null;
+  };
+  /** Prints, and goes on if it cannot: what ends a run must end it all the same. */
+  const tell = (f) => { try { f(); } catch { /* nothing can be printed */ } };
+  /** A last save failed: it may still have left a file that says pass, so it is saved once more, as none. If that fails
+   *  too, only this line and the exit code say so: whoever reads the file must ask for exit code 0. */
+  const lost = () => {
+    spoilt = true;
+    out.failed ??= 'while saving the result';
+    try { keep(); } catch { /* the line and the exit code say it */ }
+    tell(() => use.print(NOT_SAVED));
+  };
+  /** Something failed, at any point (`how`: its fixed reason, the first of each kind kept): the run is no pass, and a
+   *  result already saved is saved again as none. */
+  const spoil = (how) => {
+    spoilt = true;
+    for (const [k, v] of Object.entries(how)) out[k] ??= v;
+    if (!settled) return;
+    tell(() => use.print(FAILED_AFTER));
+    try { keep(); } catch { lost(); }
+  };
+  /** A quiet case's clean-up goes on past a step that fails, so what comes after it is stopped too; any other's stops. */
+  const step = async (f) => {
+    if (!c.quiet) return f();
+    try { await f(); } catch (e) { spoil({ failed: 'while cleaning up' }); tell(() => use.printError(faultLine(c, e))); }
+  };
   // everything this run started ends with it, on its end or on a signal (the farm ends a job by SIGTERM)
   const cleanup = () => (cleaned ??= (async () => {
     for (const p of procs) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
-    if (procs.length) await use.nap(3000);
+    if (procs.length) await step(() => use.nap(3000));
     for (const p of procs) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
-    for (const s of seats) await s.stop();
-    out.perSeat = Object.fromEntries(seats.map((s) => [s.label, (c.seat ?? seatSummary)(s.folder)]));
-    save();
-    closeViewers();
+    for (const s of seats) await step(() => s.stop());
+    await step(() => { out.perSeat = Object.fromEntries(seats.map((s) => [s.label, (c.seat ?? seatSummary)(s.folder)])); });
+    await step(save);
+    await step(closeViewers);
     endClip(); if (clip) out.clip = await clip;
-    if (page) await page.stop(); else if (world) await stopWorld(world);
-    // a run that failed or was stopped says how far it got, and is never a pass
-    if (watching && !out.verdict) out.verdict = { ...c.judge(watching.look(false)), pass: false };
+    await step(async () => { if (page) await page.stop(); else if (world) await stopWorld(world); });
+    if (c.quiet) return;
     save();
-    if (watching) writeFileSync(join(dir, 'conference-record.json'), JSON.stringify(watching.look(false).record));
-    log(`out ${c.quiet ? basename(join(dir, 'strangers.json')) : join(dir, 'strangers.json')}`);
+    log(`out ${file}`);
   })());
-  const onSignal = (sig) => { if (stopping) return; stopping = true; out.stopped = sig; log(`${sig}: stopping`); abort.abort(Error(sig)); (c.quiet ? cleanup().catch((e) => use.printError(faultLine(c, e))) : cleanup()).finally(() => use.exit(1)); };
+  /** A quiet case's end: everything stopped, then its record and its result saved, then what was saved printed. It
+   *  never throws. */
+  const finish = () => (finishing ??= (async () => {
+    await null; // `finishing` is set before anything is stopped, so a fault on the way does not start this again
+    await cleanup();
+    try {
+      // a run that failed or was stopped before its verdict says how far it got
+      if (watching && !judged) judged = c.judge(watching.look(false));
+      let says = '';
+      try { if (judged) says = c.says(judged); } catch { spoil({ failed: 'while printing the result' }); }
+      if (watching) use.write(join(dir, 'conference-record.json'), JSON.stringify(watching.look(false).record));
+      const kept = keep();
+      settled = true;
+      log(kept ? `verdict: ${kept.pass ? 'PASS' : 'stopped short'}: ${says}` : 'verdict: none');
+      log(`out ${basename(file)}`);
+    } catch { if (settled) spoil({ failed: 'while printing the result' }); else lost(); }
+  })());
+  const leave = () => (leaving ??= finish().finally(() => use.exit(1)));
+  const onSignal = (sig) => {
+    if (c.quiet) {
+      spoil({ stopped: sig });
+      stopping = true; abort.abort(Error(sig)); leave();
+      tell(() => log(`${sig}: stopping`));
+      return;
+    }
+    if (stopping) return; stopping = true; out.stopped = sig; log(`${sig}: stopping`); abort.abort(Error(sig)); cleanup().finally(() => use.exit(1));
+  };
   use.on('SIGTERM', onSignal); use.on('SIGINT', onSignal); use.on('SIGHUP', onSignal);
   // an error nothing caught (the stream's own polling, a child's event) prints its stack and ends the run where it is;
   // a quiet case's says one fixed line, and what the run started is stopped first
   const onFault = (e) => {
-    use.printError(faultLine(c, e));
-    if (stopping) return;
-    stopping = true; out.failed = `while ${stage}`; abort.abort(Error('fault'));
-    cleanup().catch((e2) => use.printError(faultLine(c, e2))).finally(() => use.exit(1));
+    spoil({ failed: `while ${stage}` });
+    stopping = true; abort.abort(Error('fault')); leave();
+    tell(() => use.printError(faultLine(c, e)));
   };
   if (c.quiet) { use.on('uncaughtException', onFault); use.on('unhandledRejection', onFault); }
   try {
@@ -238,18 +308,25 @@ async function main(args, use, running) {
     const j = await watchCase({
       c, bound, now: use.now, nap: use.nap, stopping: () => stopping, look: (fresh) => (watching ? watching.look(fresh) : { nodes: viewer.nodes }),
       before: () => { if (!lateStarted && use.now() - start >= late * 1000) { startSeat(n - 1, late); lateStarted = true; } },
-      changed: (j) => { out.timeline.push({ s: Math.round((use.now() - start) / 1000), ...j }); log(`stream: ${c.line(j)}`); save(); },
+      changed: (j) => { const { pass, ...seen } = j; out.timeline.push({ s: Math.round((use.now() - start) / 1000), ...(c.quiet ? seen : j) }); log(`stream: ${c.line(j)}`); save(); },
       after: () => { if (viewer.errors.length) { out.viewerErrors = c.quiet ? viewer.errors.length : viewer.errors.slice(0, 5); } },
     });
-    // a watched run that was stopped, or that failed, while this was judged is never a pass
-    out.verdict = { ...j, ...(watching && stopping ? { pass: false } : {}), s: Math.round((use.now() - start) / 1000), boundS: late + minutes * 60 };
-    log(`verdict: ${j.pass ? 'PASS' : 'stopped short'}: ${c.says(j)}`);
+    const verdict = { ...j, s: Math.round((use.now() - start) / 1000), boundS: late + minutes * 60 };
+    if (c.quiet) { judged ??= verdict; stage = 'cleaning up'; } else {
+      out.verdict = verdict;
+      log(`verdict: ${j.pass ? 'PASS' : 'stopped short'}: ${c.says(j)}`);
+    }
   } catch (e) {
     // a quiet case keeps where it failed, never the error's words: a pairing's hold the pairing's own answer
-    out.failed = c.quiet ? `while ${stage}` : e.message;
-    log(`failed: ${out.failed}`);
-  } finally { await cleanup(); }
-  return 0;
+    if (c.quiet) {
+      spoil({ failed: `while ${stage}` });
+      tell(() => log(`failed: ${out.failed}`));
+    } else {
+      out.failed = e.message;
+      log(`failed: ${out.failed}`);
+    }
+  } finally { if (c.quiet) await finish(); else await cleanup(); }
+  return spoilt ? 1 : 0;
 }
 
 if (isMain(import.meta.url)) run(process.argv.slice(2)).then((code) => process.exit(code));

@@ -20,6 +20,8 @@
 //             no link but its body's own, in no activity or crew. At both polls the player had played the newest part
 //             the stream's pointer names, in one generation, and the pointer had moved on in world time between them
 //             (`currentEnd`; a still world's moves on every 100 ms: worldd/src/view_out, PUBLIC_QUIET_EVERY_US)
+// A run that ends as a generation closes on its last part (one part in 240), with none yet in the next, is "not shown":
+// that can make a real pass NO RESULT, and never anything else a pass.
 // Where the end is not current, or anything was not read, what was not seen may have happened: `not met` is `not shown`.
 // The first four must all hold of one speaker's link, from the entry that makes it to the entry that removes it. A
 // listener's place is a sitting slot no farther from the lecture than the lecture's entry says
@@ -50,6 +52,9 @@ const MOVES_KEPT = 50;
 const Q30 = 2 ** 30;
 
 const plain = (k) => String(k ?? '').split('@')[0];
+/** A name as the log has them (`namespace:name`, v2/docs/effects.md rule 10), without its pin. The record keeps no other
+ *  text of the stream's: what is not shaped like one (a path, an address) is `other:name`. */
+const named = (k) => (/^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$/.test(plain(k)) ? plain(k) : 'other:name');
 const readJson = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), 'utf8'));
 
 // ---- the world ----
@@ -144,8 +149,8 @@ export function rowOf(e) {
   for (const c of listOf(e.get(7), 'changes')) {
     if (!(c instanceof Map)) throw new Error('a change is no map');
     const kind = num(c.get(1));
-    if (kind === 4 && typeof c.get(4) === 'string') row.sets.push({ node: idOf(c.get(2)), field: num(c.get(3)), to: c.get(4) });
-    if (kind === 5) row.links.push({ id: idOf(c.get(2)), type: plain(c.get(3)), ends: listOf(c.get(4), 'ends').map(idOf) });
+    if (kind === 4 && typeof c.get(4) === 'string') row.sets.push({ node: idOf(c.get(2)), field: num(c.get(3)), to: named(c.get(4)) });
+    if (kind === 5) row.links.push({ id: idOf(c.get(2)), type: named(c.get(3)), ends: listOf(c.get(4), 'ends').map(idOf) });
     if (kind === 6) row.unlinks.push(idOf(c.get(2)));
     const pose = poseIn(c, row.at);
     if (pose) row.poses.push(pose);
@@ -153,7 +158,7 @@ export function rowOf(e) {
   const t = e.get(9); // a body's change of parent: its leave names where it goes
   if (t instanceof Map && num(t.get(1)) === 1) row.poses.push(poseIn(new Map([[1, 3], [2, t.get(3)], [4, t.get(6)]]), row.at));
   for (const ev of listOf(e.get(8), 'events')) {
-    const name = plain(ev.get(1)), f = ev.get(2);
+    const name = named(ev.get(1)), f = ev.get(2);
     row.events.push({ name, fields: KEPT_FIELDS.has(name) && f instanceof Map ? Object.fromEntries([...f].map(([k, v]) => [num(k), fieldValue(v)])) : {} });
   }
   return row;
@@ -236,19 +241,19 @@ export function readingOf({ nodes, links }, goal, souls) {
     if (mine.length !== 1) return null;
     const [n] = mine, on = nodes.get(n.parent), has = links(clientId(n.id)), place = worldOf(nodes, goal.points, n.parent, n.slot, n.pos)?.place;
     return {
-      id: clientId(n.id), parent: clientId(n.parent), on: on ? plain(on.kind) : null, slot: n.slot ?? null,
+      id: clientId(n.id), parent: clientId(n.parent), on: on ? named(on.kind) : null, slot: n.slot ?? null,
       awayUm: at && place ? Math.round(Math.hypot(place[0] - at[0], place[2] - at[2])) : null,
       // a body always has its own link to its Soul: without it, its links were not read
-      links: has.some((x) => x.type === 'souls:body-of') ? has.map((x) => x.type).filter((t) => t !== 'souls:body-of') : null,
+      links: has.some((x) => x.type === 'souls:body-of') ? has.map((x) => named(x.type)).filter((t) => t !== 'souls:body-of') : null,
       holds: all.filter((x) => x.parent === n.id && plain(x.kind) !== 'souls:facet').length,
     };
   };
   return {
-    lecture: l ? { id: clientId(l.id), phase: typeof l.fields?.[goal.phase] === 'string' ? l.fields[goal.phase].split(':').pop() : null, speakers: ends(goal.speaker), listeners: ends(goal.listener) } : null,
+    lecture: l ? { id: clientId(l.id), phase: typeof l.fields?.[goal.phase] === 'string' ? named(l.fields[goal.phase]).split(':').pop() : null, speakers: ends(goal.speaker), listeners: ends(goal.listener) } : null,
     souls: Object.fromEntries(souls.map((s) => [s, body(s)])),
     activities: all.filter((n) => Array.isArray(n.crewMembers) || /_activity$/.test(plain(n.kind))).map((n) => ({
-      id: clientId(n.id), kind: plain(n.kind), started: n.fields?.[2] === 2,
-      members: Array.isArray(n.crewMembers) ? n.crewMembers.map((m) => ({ role: plain(m.role), body: clientId(m.body), soul: clientId(m.soul) })) : null,
+      id: clientId(n.id), kind: named(n.kind), started: n.fields?.[2] === 2,
+      members: Array.isArray(n.crewMembers) ? n.crewMembers.map((m) => ({ role: named(m.role), body: clientId(m.body), soul: clientId(m.soul) })) : null,
     })),
   };
 }
