@@ -191,7 +191,7 @@ impl Engine {
     pub(super) fn raise_act(
         &mut self,
         tree: &mut Tree,
-        c: &Controller,
+        c: &mut Controller,
         slots: &Slots,
         town: &sim::walk::town::Town,
         a: &Act,
@@ -368,7 +368,59 @@ impl Engine {
             parked: false,
         };
         // Each reaches its hold from where it stands, or is named.
-        out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?)?;
+        // #5658: one that stands a little off its place beside the part is walked there by the world, slowly, as part
+        // of this raise (the take's own rule and limits, [`super::WALK_IN_FAR`]), which waits for it and is judged as
+        // before once it is there.
+        if let Err(r) = out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?) {
+            let waited = self.walk_ins.get(&activity).filter(|w| w.0 == a.id).copied();
+            let going = c.carried(lifter) || c.carried(footer);
+            match waited {
+                Some((_, ticks)) if going && ticks < super::WALK_IN_TICKS => {
+                    self.walk_ins.insert(activity, (a.id, ticks + 1));
+                    self.rerun.push(a.clone());
+                    return Ok(());
+                }
+                Some(_) => {
+                    self.walk_ins.remove(&activity);
+                    return Err(r);
+                }
+                None => {}
+            }
+            let mut started = false;
+            let places = [
+                (lifter, lf, ra.geo.lifter_at(ra.r)),
+                (footer, ff, ra.geo.footer_at()),
+            ];
+            for (body, feet, to) in places {
+                let goal = Vec3::new(to.x, feet.y, to.z);
+                let far = apart(feet, goal);
+                if far > super::WALK_IN_NEAR
+                    && far <= super::WALK_IN_FAR
+                    && !c.carried(body)
+                    && way_is_ground(c, town, ground, body, feet, goal)
+                {
+                    let track = Track {
+                        link: None,
+                        line: vec![goal],
+                        speed: super::WALK_IN_PACE,
+                        to: ground,
+                        arrive: None,
+                        hold: false,
+                    };
+                    started |= c.carry_on(body, track).is_ok();
+                }
+            }
+            if !started {
+                return Err(r);
+            }
+            self.long.push((a.id, now + super::TAKE_OPEN));
+            self.walk_ins.insert(activity, (a.id, 0));
+            self.rerun.push(a.clone());
+            return Ok(());
+        }
+        if self.walk_ins.get(&activity).is_some_and(|w| w.0 == a.id) {
+            self.walk_ins.remove(&activity);
+        }
         // #5658: raised into a place it does not lie at, its crew walks it there standing: refused before anything
         // moves when either of them has no way there.
         if let Some((_, _, slot)) = ra.into {

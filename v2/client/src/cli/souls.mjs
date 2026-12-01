@@ -822,6 +822,10 @@ const BUILD_NOTE = 'Four Souls build one bay well: two carry, one holds a seated
 export async function nextOf(ask, req, answer) {
   if (!answer || typeof answer !== 'object') return;
   if (answer.ok !== true || answer.stillRunning) { delete answer.next; const n = await clearNext(req, answer, (r) => ask(r, 15_000)); if (n) answer.next = n;
+    // #5658: a refusal's try that only walks this Soul to its own crew changes nothing, and following it loops: dropped
+    const toCrew = (t) => req.crew && /^walk:/.test(String(t?.act ?? t ?? '')) && String(t?.act ?? t).includes(req.crew);
+    if (toCrew(answer.try)) delete answer.try;
+    if (toCrew(answer.receipt?.try)) delete answer.receipt.try;
     // #5377: a take of a part another crew holds can never go through: the one command left is to leave this crew
     if (req.kind === 'part' && req.do === 'take' && answer.code === 'part.held-by-another') { delete answer.try; delete answer.receipt?.try; answer.next = `another crew holds it, so this crew has nothing to carry: leave it, then look: \`carry leave ${req.crew}\``; }
     // #5377: a take refused because the front (the Soul that takes, its crew's leader) stands past its reach: the world

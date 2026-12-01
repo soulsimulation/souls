@@ -224,7 +224,7 @@ test('#5377: a take refused with the front past its reach walks the front to the
   assert.equal(answer.try, 'walk -3.4,21.711 --wait');
   const joiner = { ok: false, code: 'part.grip-out-of-reach', try: { act: `walk:${crew}` }, detail: 'Ed stands 900 mm from grip_l at (1, 2) mm; at most 700 mm; next: stand at (3, 4) mm' };
   await nextOf(async () => ({ ok: true }), req, joiner);
-  assert.deepEqual(joiner.try, { act: `walk:${crew}` }, 'another carrier: the world\'s own try');
+  assert.equal(joiner.try, undefined, 'another carrier: a try that only walks to its own crew is dropped (#5658: following it looped)');
 });
 
 test('#5612: the same put refused naming the other carrier gets the same suggestion', async () => {

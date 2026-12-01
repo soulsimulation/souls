@@ -1531,6 +1531,8 @@ impl Engine {
         self.waiting.contains_key(&id)
             || self.held.values().flatten().any(|a| a.id == id)
             || self.answering.values().any(|i| *i == id)
+            // #5658: or for a carrier the world is walking to its place at the part first.
+            || self.walk_ins.values().any(|w| w.0 == id)
     }
 
     /// The crews' set-downs whose load has come to rest since the last call (#5067), by intent: each answered now.
