@@ -1416,7 +1416,7 @@ impl Engine {
         if carry.lowering() {
             self.down_how.insert(carry.activity, why);
         } else {
-            let r = Rested::of(carry, self.activities.members(carry.activity), why);
+            let r = Rested::of(carry, crew_bodies(&self.activities, carry.activity), why);
             self.rested.push(r);
         }
         Ok(())
@@ -2900,7 +2900,7 @@ impl Engine {
             })?;
             // #5658: a load brought to rest at once by its last carrier's leave is said as every landing is.
             self.down_how.remove(&activity);
-            let r = Rested::of(&carry, self.activities.members(activity), "activity:leave");
+            let r = Rested::of(&carry, crew_bodies(&self.activities, activity), "activity:leave");
             self.rested.push(r);
             let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
             self.activities.stream.extend(effects);
@@ -3563,7 +3563,7 @@ impl Engine {
                         // Every way a load comes down says so the same way ([`Rested`], [`landings`]).
                         if let Some(carry) = self.carries.get(&a) {
                             let how = self.down_how.remove(&a).unwrap_or("souls:set-down");
-                            let r = Rested::of(carry, self.activities.members(a), how);
+                            let r = Rested::of(carry, crew_bodies(&self.activities, a), how);
                             self.out.extend(landings(c, &r, now));
                         }
                         self.carries.remove(&a);
@@ -5553,7 +5553,7 @@ impl Engine {
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
         carry.set_down_here(tree, now, ground, None, transfer)?;
         // #5658: a seated part laid down beside its bay is a landing as any other, said with the part's own effects.
-        let laid = Rested::of(&carry, self.activities.members(activity), "part:unseat");
+        let laid = Rested::of(&carry, crew_bodies(&self.activities, activity), "part:unseat");
         let said = landings(c, &laid, now);
         let effects: Vec<Effect> = carry
             .log
@@ -7014,11 +7014,7 @@ pub(crate) struct Rested {
 impl Rested {
     /// `carry`'s load where its last sample has it: its outline on the plan from its carriers' ends and the load's
     /// own half length and half width (none when it has no sample).
-    pub(crate) fn of(
-        carry: &Carry,
-        members: Option<&[sim::activity::Member]>,
-        how: &'static str,
-    ) -> Rested {
+    pub(crate) fn of(carry: &Carry, members: Vec<Id>, how: &'static str) -> Rested {
         let outline = carry.ends().ok().flatten().map(|(f, b)| {
             let d = [f[0] - b[0], f[1] - b[1]];
             let l = plan_len(d).max(1);
@@ -7041,10 +7037,17 @@ impl Rested {
             load: carry.board,
             ground: carry.ground,
             outline,
-            members: members.map_or_else(Vec::new, |m| m.iter().map(|m| m.body).collect()),
+            members,
             how,
         }
     }
+}
+
+/// The bodies in crew `a` now (none when it is gone).
+pub(crate) fn crew_bodies(activities: &Activities, a: Id) -> Vec<Id> {
+    activities
+        .members(a)
+        .map_or_else(Vec::new, |m| m.iter().map(|m| m.body).collect())
 }
 
 /// #5658: the one record of a load come to rest within a body's radius (280 mm) of any Soul's middle, the crew's own

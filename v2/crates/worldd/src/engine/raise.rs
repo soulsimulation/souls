@@ -1236,7 +1236,7 @@ impl Engine {
                     .stream
                     .extend(carry.log.parts.drain(..).flatten());
                 // #5658: a part lowered to lying is a landing as any other.
-                let r = super::Rested::of(carry, self.activities.members(activity), "part:lower");
+                let r = super::Rested::of(carry, super::crew_bodies(&self.activities, activity), "part:lower");
                 self.rested.push(r);
             }
             let word = (now, Actor::World, Cause::World);
