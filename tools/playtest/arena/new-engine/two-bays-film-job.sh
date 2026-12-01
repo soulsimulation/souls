@@ -11,7 +11,7 @@ set -euo pipefail
 stop() { echo "STOP: $*"; exit 3; }
 [[ "${1:-}" =~ ^[a-z0-9]{1,6}$ ]] || stop "no run name"
 [ -n "${FARM_DATA:-}" ] && [ -n "${CARGO_TARGET_DIR:-}" ] || stop "this isn't a farm job"
-[ "${FARM_LANE:-}" = 5658-build ] || stop "the lane is not 5658-build"
+[[ "${FARM_LANE:-}" =~ ^5658-build ]] || stop "the lane is not 5658-build"
 CASE=$2 MINUTES=$3 SEED=$4
 export WORLDD_TRIAL_PASSES=${5:-1}
 D=$FARM_DATA/$1
