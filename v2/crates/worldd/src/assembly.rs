@@ -359,11 +359,6 @@ pub struct Carrier {
     pub grip: Vec3,
 }
 
-/// #5658: how far past [`GRIP_REACH`] a carrier may stand from its grip on the plan and still hold it, µm: a take, a
-/// put or a raise is not refused for a carrier a few centimetres past its reach (three puts in a row were, by 5 to 11
-/// mm). Its arm is at full stretch; the page closes the difference. One named allowance, to tighten later.
-pub const REACH_SLACK: i64 = 60_000;
-
 /// `part.grip-out-of-reach`, naming the first of `carriers` that would not reach where it holds the part with the crew's
 /// node at `node` (on the crew's ground, µm): more than [`GRIP_REACH`] from it on the plan, or it more than the
 /// carrier's standing reach above its feet.
@@ -377,7 +372,7 @@ pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
         let (dx, dz) = (i128::from(at.x - c.feet.x), i128::from(at.z - c.feet.z));
         let off = (dx * dx + dz * dz).isqrt();
         let up = at.y - c.feet.y;
-        if off > i128::from(GRIP_REACH + REACH_SLACK) || up > c.reach {
+        if off > i128::from(GRIP_REACH) || up > c.reach {
             return Err(refusal(
                 "part.grip-out-of-reach",
                 format!(

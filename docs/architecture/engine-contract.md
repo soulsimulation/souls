@@ -426,7 +426,7 @@ The Mars engine is hard-forked under `mars/viewer/engine`. `load.ts` imports tha
 ## Group moves and passing (the new engine, #5658)
 
 On the new engine (`v2/crates`), a crew that has joined for one part and one place does its job as one held move, and
-small gaps never refuse it:
+the gaps in place below are walked or carried across. A carrier's reach of its grip has no allowance (`GRIP_REACH`):
 
 - **Raise.** A lying part whose kind names a foot is stood up where it lies and walked standing to its place by its
   two, turned as they go (`INTO_FAR`, 12 m). **Put.** A crew carries its part to a stop no more than 0.45 m outside
@@ -434,8 +434,9 @@ small gaps never refuse it:
   **Take.** A carrier up to `WALK_IN_FAR` (3 m) off its place at the part is walked there first. Hands stay on the part.
 - **Passing** is one setting of the world's process (`Engine::passing`), off unless that process is started with
   `WORLDD_TRIAL_PASSES` at exactly `1`. With it on, where the way that meets nothing fails, a load may go through a
-  part's own box, a carrier may step into the cut a part's box makes in its floor, and a walker passes a Soul whose hands are on a part. A step into a cut is allowed only where the floor is whole all
-  round that cut (`past_part`), so never beside water, an edge, a drop or a wall. Each such move is a world record:
+  part's own box, a carrier may step into the cut a part's box makes in its floor, and a walker passes a Soul whose
+  hands are on a part. A step into a cut is allowed only where the floor is whole all round that cut (`past_part`),
+  so never beside water, an edge, a drop or a wall. Each such move is a world record:
   `souls:pass` and `souls:passed` for a crew's walk (its load included), `souls:through` for a raise or a take. With it off,
   nothing goes through anything, and those moves are refused where they would.
 - **Never, either way:** through anything fixed that is no part's own box, off the floor, a part moved with nobody at
