@@ -13,6 +13,8 @@ stop() { echo "STOP: $*"; exit 3; }
 [ -n "${FARM_DATA:-}" ] && [ -n "${CARGO_TARGET_DIR:-}" ] || stop "this isn't a farm job"
 [[ "${FARM_LANE:-}" =~ ^5658-build ]] || stop "the lane is not 5658-build"
 CASE=$2 MINUTES=$3 SEED=$4
+# POLICY_AGAIN (a test setting, 0 = off): the seats' policy may choose a refused command again after that many turns
+echo "the policy's try-again setting: ${POLICY_AGAIN:-0}"
 export WORLDD_TRIAL_PASSES=${5:-1}
 D=$FARM_DATA/$1
 S=$PWD
@@ -50,7 +52,7 @@ V2_REPLICA_PKG=$PKG npm --prefix v2/web run build
 export V2_BIN=$CARGO_TARGET_DIR/release SOULS_REPLICA_PKG=$PKG V2_WEB=$S/v2/web/dist
 echo "== $(date -u +%T) the run: $CASE, $MINUTES minutes, seed $SEED"
 rc=0
-node tools/playtest/arena/new-engine/strangers.mjs --case "$CASE" --seats 8 --minutes "$MINUTES" --late 60 --seed "$SEED" --dir "$D/r" --film || rc=$?
+node tools/playtest/arena/new-engine/strangers.mjs --case "$CASE" --seats 8 --minutes "$MINUTES" --late 60 --seed "$SEED" --dir "$D/r" --film --policy-again "${POLICY_AGAIN:-0}" || rc=$?
 echo "== $(date -u +%T) the run ended with exit $rc"
 n=$(ps -eo args | FOLDER="$D" awk 'index($0, ENVIRON["FOLDER"]) { n++ } END { print n + 0 }')
 echo "processes that name the run's folder: $n"
@@ -63,6 +65,7 @@ node "$S/tools/playtest/arena/new-engine/strangers-outcome.mjs" "$D/r/strangers.
 echo "== the world's refusals (its own log, by the checked reader), and where each Soul ended"
 node -e '
 const o = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")), w = o.worldLog ?? {};
+console.log("policy try-again:", o.policyAgain ?? "off");
 console.log("ended:", o.ended, "| failed:", o.failed ?? null, "| film seats start s:", o.filmSeatsStart_s ?? null);
 console.log("by code:", JSON.stringify(w.byCode ?? w.why ?? null));
 console.log("let through, by the world records:", JSON.stringify(w.passes ?? "not read"));

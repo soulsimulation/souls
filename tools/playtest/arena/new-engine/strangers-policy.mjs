@@ -20,7 +20,7 @@
 //     when they are a command by the same rule. A line that still holds a `<placeholder>` or a choice (`a | b`) is
 //     advice for an agent, not a command, and is never run.
 //
-//   node strangers-policy.mjs --folder <seat folder> --soul <id> [--think 2-90] [--seed <n>] [--late <s>] [--minutes <m>]
+//   node strangers-policy.mjs --folder <seat folder> --soul <id> [--think 2-90] [--seed <n>] [--late <s>] [--minutes <m>] [--again <turns>]
 //
 // The seat's folder holds its own `.souls` home (paired by the harness, as its owner would) and its transcript
 // (`commands.jsonl`, seat.mjs) and `policy.jsonl` (each turn's choice and why). Nothing is shared with another seat.
@@ -113,8 +113,6 @@ export function decide({ look = null, message = null, pending = null, refused = 
   return { command: 'wait', why: lines.length ? 'nothing here fits the owner\'s goal' : 'look lists nothing to join' };
 }
 
-/** How many turns a refused command is left out of a look's choices. */
-export const AGAIN_AFTER = 4;
 
 /** A small seeded generator (mulberry32): each seat its own, so think times differ and runs repeat. */
 export function rng(seed) {
@@ -130,7 +128,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * The seat's life: join the world, read the owner's message, then turns until `untilMs`. `cli(...words)` → answer
  * (seat.mjs); `note(row)` keeps each turn. → {turns}
  */
-export async function live({ cli, think = [2, 90], seed = 1, untilMs, note = () => {}, now = Date.now, nap = sleep, waitS = 30 }) {
+export async function live({ cli, think = [2, 90], seed = 1, untilMs, note = () => {}, now = Date.now, nap = sleep, waitS = 30, again = 0 }) {
   const random = rng(seed);
   const joined = await cli('act', 'life:join', '--wait');
   note({ at: now(), turn: 0, command: 'act life:join --wait', ok: joined.ok !== false, code: joined.code ?? null });
@@ -139,9 +137,9 @@ export async function live({ cli, think = [2, 90], seed = 1, untilMs, note = () 
   const message = (p.open ?? []).map((m) => m.text).join(' ') || null;
   note({ at: now(), turn: 0, command: 'pending', message });
   let pending = null, turn = 0;
-  // #5658: a command refused is not chosen from a look again for AGAIN_AFTER turns (it was: never again, which left a
-  // Soul with one command, refused once for a passing reason, doing nothing for the rest of its hour)
-  const refusedAt = new Map(), refused = { has: (c) => refusedAt.has(c) && turn - refusedAt.get(c) < AGAIN_AFTER, add: (c) => refusedAt.set(c, turn), delete: (c) => refusedAt.delete(c) };
+  // A command refused is never chosen from a look again. #5658, a test setting, off by default (`again` 0): with
+  // `--again <turns>` it may be chosen again that many turns later. It names no part and gives no order.
+  const refusedAt = new Map(), refused = { has: (c) => refusedAt.has(c) && (!(again > 0) || turn - refusedAt.get(c) < again), add: (c) => refusedAt.set(c, turn), delete: (c) => refusedAt.delete(c) };
   while (now() < untilMs) {
     const t = thinkOf(random, think);
     await nap(Math.min(t * 1000, Math.max(0, untilMs - now())));
@@ -183,7 +181,7 @@ async function main() {
   process.on('SIGTERM', end); process.on('SIGINT', end);
   if (late > 0) { appendFileSync(turns, JSON.stringify({ at: Date.now(), late_s: late }) + '\n'); await sleep(late * 1000); }
   const untilMs = Date.now() + minutes * 60_000;
-  const r = await live({ cli: seat.cli, think, seed: Number(opt('seed', 1)), untilMs, note: (row) => appendFileSync(turns, JSON.stringify(row) + '\n') });
+  const r = await live({ cli: seat.cli, think, seed: Number(opt('seed', 1)), untilMs, again: Number(opt('again', 0)), note: (row) => appendFileSync(turns, JSON.stringify(row) + '\n') });
   appendFileSync(turns, JSON.stringify({ at: Date.now(), ended: true, ...r }) + '\n');
   await end();
 }

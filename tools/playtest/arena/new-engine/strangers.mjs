@@ -209,6 +209,9 @@ async function main() {
   let relay = null, events = null;
   let world = null, viewer = null, stopping = false, cleaned = null, page = null, clip = null, endClip = () => {};
   const record = Number(opt('record', 0));
+  // #5658, a test setting, off by default: each seat's policy may choose a refused command again after this many turns
+  const policyAgain = Number(opt('policy-again', 0));
+  out.policyAgain = policyAgain > 0 ? policyAgain : 'off';
   if (c.stage && record) { console.error('this case is not filmed'); process.exit(2); }
   if (film && !whole) { console.error('--film is for the two-bay cases'); process.exit(2); }
   let browser = null, filmContext = null, filming = false, stills = null;
@@ -294,7 +297,7 @@ async function main() {
     }
     const startSeat = (k, delay) => {
       const s = seats[k], th = c.think ?? THINK[k % THINK.length];
-      const p = spawn(process.execPath, [POLICY, '--folder', s.folder, '--soul', s.soul, '--think', th.join('-'), '--seed', String(seed * 100 + k), '--minutes', String(minutes)],
+      const p = spawn(process.execPath, [POLICY, '--folder', s.folder, '--soul', s.soul, '--think', th.join('-'), '--seed', String(seed * 100 + k), '--minutes', String(minutes), ...(policyAgain > 0 ? ['--again', String(policyAgain)] : [])],
         { cwd: s.folder, env: seatEnv(s.home), stdio: ['ignore', 'ignore', 'pipe'] });
       p.stderr.on('data', (d) => log(whole ? `${s.label}: wrote ${d.length} bytes of errors, not kept` : `${s.label}: ${String(d).trim().slice(0, 300)}`));
       if (whole) {
