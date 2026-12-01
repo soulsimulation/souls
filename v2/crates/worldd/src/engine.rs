@@ -485,6 +485,10 @@ pub struct Engine {
     /// put's walk in from further off, a take that walks a carrier to its place), each with when it is due at the latest
     /// ([`Engine::long_acts`]).
     long: Vec<(Id, Micros)>,
+    /// #5658: the led carries whose load met only a part's own box on its last step, and for how many steps in a row:
+    /// its sample is held back while its walk is asked through ([`Engine::may_pass`]); at the third it is set down as
+    /// any blocked carry is.
+    load_met: BTreeMap<Id, u32>,
 }
 
 /// #5658: how long a put stays open from when its set-in begins, and a take from when a carrier is walked to its place,
@@ -1515,6 +1519,7 @@ impl Engine {
             passes: None,
             walk_ins: BTreeMap::new(),
             long: Vec::new(),
+            load_met: BTreeMap::new(),
         }
     }
 
@@ -3450,8 +3455,30 @@ impl Engine {
                     self.unhold(activity);
                 }
                 match done {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        self.load_met.remove(&activity);
+                    }
+                    // #5658: met only a part's own box, on a led walk with passing on: nothing is set down. Its sample
+                    // waits a step or two while that walk is let through, slowly ([`Engine::may_pass`]); a walk that
+                    // may not be (the world's own, a reflex's) sets it down at the third, as before.
+                    Err(r)
+                        if r.name == "carry-load-blocked"
+                            && self.passes.is_some()
+                            && self.led.contains_key(&activity)
+                            && self.load_met.get(&activity).copied().unwrap_or(0) < 2
+                            && from.is_some_and(|from| {
+                                let to = ([f.x, f.z], [k.x, k.z]);
+                                let but = carry.began_in.clone().unwrap_or_default();
+                                self.fixed.get(&carry.ground).is_some_and(|(_, _, _, s)| {
+                                    sim::activity::carry::way(&s.hard, &carry.load, from, to, &but)
+                                        .is_ok()
+                                })
+                            }) =>
+                    {
+                        *self.load_met.entry(activity).or_insert(0) += 1;
+                    }
                     Err(r) if r.name == "carry-load-blocked" || r.name == "carry-geometry" => {
+                        self.load_met.remove(&activity);
                         eprintln!("worldd: the carry {} stopped: {r}", show(activity));
                         let to = ([f.x, f.z], [k.x, k.z]);
                         let way = from.map(|from| (from, to, f.y));
@@ -6830,6 +6857,28 @@ impl Engine {
                     soul,
                     part,
                     carriers,
+                });
+            }
+        }
+        // #5658: and each led walk whose load has met only a part's own box ([`Engine::load_met`]): let through from
+        // here to its end, its carriers at the same pace, when a Soul's agent sent it.
+        for (a, led) in &self.led {
+            let carry = self.carries.get(a).filter(|c| !c.lowering() && !c.lifting());
+            if let Some(carry) = carry
+                && self.load_met.contains_key(a)
+                && !passes.going.contains_key(&led.walk)
+                && !out.iter().any(|p: &Pass| p.walk == led.walk)
+                && moving(led.front) == Some(led.walk)
+                && let Some(soul) = sent(led.walk)
+                && let Some(members) = self.activities.members(*a)
+            {
+                out.push(Pass {
+                    activity: *a,
+                    walk: led.walk,
+                    leader: led.front,
+                    soul,
+                    part: carry.board,
+                    carriers: members.iter().map(|m| m.body).collect(),
                 });
             }
         }

@@ -179,8 +179,7 @@ test('T5.5: a member who does not lead holds wait; the opener waits for its hand
   const members = [{ role: 'mars:front', body: me, soul: id(99) }, { role: 'mars:back', body: ada, soul: id(102) }];
   const rows = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }, { bay, slot: 1 })]]);
   const ctx = { mine, entryOf, kinds, opened: (k) => (k === crew ? frame : null) };
-  // #5658: with its place named, the one command is the whole job (the client takes the part first, `bringSteps`)
-  assert.equal(memberNext(rows, crew, 'started', ctx), `every hand is in: bring it to its place: \`part put ${crew} ${bay} upright_a\``);
+  assert.equal(memberNext(rows, crew, 'started', ctx), `every hand is in: take it: \`part take ${crew} ${frame}\``);
   const noGoal = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }]]);
   assert.equal(memberNext(noGoal, crew, 'started', ctx), `every hand is in: take it: \`part take ${crew} ${frame}\``);
   assert.equal(memberNext(rows, crew, 'joined', { ...ctx, mine: [id(102), ada] }), HOLD_WAIT);
@@ -273,7 +272,7 @@ test('#5658: the opener of a crew for a lying part that is raised is told to rai
   assert.equal(commandIn(next), `part raise ${crew} ${frame2} ${bay} upright_a`);
   // standing (no turn), it is taken as before
   const stood = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }, { bay, slot: 1 })]]);
-  assert.equal(commandIn(memberNext(stood, crew, 'started', ctx)), `part put ${crew} ${bay} upright_a`);
+  assert.equal(commandIn(memberNext(stood, crew, 'started', ctx)), `part take ${crew} ${frame2}`);
 });
 
 test('#5658: part put asked of a crew that holds nothing yet takes its part first, then puts it: one command', async () => {

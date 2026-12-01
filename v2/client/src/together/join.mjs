@@ -239,8 +239,6 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
   // its crew all the way; any other part is taken up and carried there.
   const part = rows.get(load), slot = goalSlot(rows, row, entryOf);
   if (slot && raisedUp({ pos: part.pos, rot: part.rot }, entryOf(part))) return `every hand is in: raise it into its place: \`part raise ${id} ${load} ${slot.bay} ${slot.name}\``;
-  // #5658: with a place named, the one command is the whole job: the client takes the part and the crew walks it in
-  if (slot) return `every hand is in: bring it to its place: \`part put ${id} ${slot.bay} ${slot.name}\``;
   return `every hand is in: take it: \`part take ${id} ${load}\``;
 }
 

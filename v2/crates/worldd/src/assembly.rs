@@ -137,7 +137,9 @@ pub const PUT_REACH: i64 = 1_000_000;
 /// #5658: how far the crew's node may be from where the part goes for a put that is the crew's whole way in: from
 /// beyond [`PUT_REACH`] the set-in is the same straight track at a set-in's pace, its carriers walking beside the part
 /// with their hands on it, admitted only where [`Around::far`] says the part meets nothing on it but parts.
-pub const PUT_FAR: i64 = 12_000_000;
+/// Held at [`PUT_REACH`] (#5658, runs a5 to a7): from further off its carriers ended where they could not stand when it
+/// was seated (`off-surface` at its commit), so for now a crew carries its part to its place and puts it from a step.
+pub const PUT_FAR: i64 = PUT_REACH;
 /// How far on the plan a set-in must move its part before any carrier walks with it, µm: a tick's step. Under it the
 /// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails).
 pub const WALK_LEAST: i64 = 50_000;
