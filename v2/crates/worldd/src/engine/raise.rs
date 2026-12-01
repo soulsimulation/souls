@@ -391,14 +391,28 @@ impl Engine {
                 (lifter, lf, ra.geo.lifter_at(ra.r)),
                 (footer, ff, ra.geo.footer_at()),
             ];
+            // Past a part's own box at need (a frame standing by), with passing on; never anything else.
+            let parts = match self.passes.is_some() {
+                true => super::fixed_seated(tree, &self.loads, ground).ok().map(|s| s.1),
+                false => None,
+            };
             for (body, feet, to) in places {
                 let goal = Vec3::new(to.x, feet.y, to.z);
                 let far = apart(feet, goal);
-                if far > super::WALK_IN_NEAR
-                    && far <= super::WALK_IN_FAR
-                    && !c.carried(body)
-                    && way_is_ground(c, town, ground, body, feet, goal)
-                {
+                let near = far > super::WALK_IN_NEAR && far <= super::WALK_IN_FAR && !c.carried(body);
+                let clear = near && way_is_ground(c, town, ground, body, feet, goal);
+                let past = near
+                    && !clear
+                    && parts.as_ref().is_some_and(|s| {
+                        super::way_past_parts(c, town, ground, body, feet, goal, s)
+                    });
+                if past {
+                    let span = far * 1_000_000 / super::WALK_IN_PACE;
+                    let way = (feet, Some(goal));
+                    let e = super::through_entry(ground, now, activity, "raise", part, way, span);
+                    self.out.push(e);
+                }
+                if clear || past {
                     let track = Track {
                         link: None,
                         line: vec![goal],

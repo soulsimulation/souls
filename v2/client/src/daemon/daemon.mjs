@@ -3044,8 +3044,8 @@ async function carry(req) {
   // nothing, and `look` then names the take of that same part; the list keeps its last eight.)
   // #5658: how many times this Soul has asked to take or to put this part, counted by the part so that it carries
   // over when a crew takes the same part again: the client stops naming the take and the put once it runs out
-  if (req.kind === 'part' && (req.do === 'put' || req.do === 'take')) {
-    const key = req.do === 'take' ? req.part : partKey(rows, crews.find((c) => c.id === req.crew) ?? { id: req.crew });
+  if (req.kind === 'part' && (req.do === 'put' || req.do === 'take' || req.do === 'raise')) {
+    const key = req.do !== 'put' ? req.part : partKey(rows, crews.find((c) => c.id === req.crew) ?? { id: req.crew });
     state.tries = Object.fromEntries([...Object.entries(state.tries ?? {}).filter(([k]) => k !== key), [key, (state.tries?.[key] ?? 0) + 1]].slice(-16)); save();
   }
   if (req.do === 'goal') {
