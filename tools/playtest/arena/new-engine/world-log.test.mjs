@@ -91,7 +91,7 @@ test('the engine\'s words: each is in its source, and only its words and numbers
   const source = ['sim/src/structure', 'worldd/src'].map((d) => read(join(REPO_ROOT, 'v2/crates', d))).join('\n').replace(/\\\n\s*/g, '');
   for (const w of WORDS) {
     // each run of fixed words between its numbers (a brace's name, left or right, is the kind's own word)
-    for (const piece of w.source.replaceAll('\\(', '(').replaceAll('\\)', ')').split(/(?:-\?)?\\d\+/)) {
+    for (const piece of w.source.replaceAll('\\(', '(').replaceAll('\\)', ')').replaceAll('\\.', '.').split(/(?:-\?)?\\d\+/)) {
       const fixed = piece.trim().replace(/ x=$/, '');
       if (fixed.length > 6 && !/ ?on (left|right)/.test(fixed)) assert.ok(source.includes(fixed), `not the engine's words: ${fixed}`);
     }
