@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, TEXT, createOrigin, joinedFiles, sharedFiles } from './origin.mjs';
+import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, TEXT, createOrigin, encoder, joinedFiles, sharedFiles } from './origin.mjs';
 import { joinedFor, readJoined } from '../../../apps/web/src/v2-engine/source/joined.ts';
 import { readWorldRoutes } from './world-routes.mjs';
 import { localAddresses, worldAddress } from '../../web/src/source/address.ts';
@@ -477,17 +477,40 @@ test('#5239 an object is built once for all who ask, kept within its bytes for a
       assert.equal(o.stats.joined.built, 12, `480 requests build 12 objects (${joinedBytes} bytes kept at most)`);
       assert.ok(o.stats.joined.keptBytes <= joinedBytes, `${o.stats.joined.keptBytes} bytes kept of at most ${joinedBytes}`);
       if (joinedBytes === 16 << 20) {
-        for (const gen of gens) assert.equal((await raw(o.url(gen, '0-127.parts'))).res.statusCode, 200);
+        for (const gen of gens) assert.equal((await raw(o.url(gen, '0-127.parts'), { 'accept-encoding': 'br' })).res.statusCode, 200);
         assert.equal(o.stats.joined.built, 12, 'kept ones are not built again');
         assert.equal(o.stats.compressions, 12, 'nor packed again');
       }
     } finally { o.s.close(); }
   }
   // With nothing kept, all who ask while one is built still share it, and it is sent whole.
-  const stats = {}, get = joinedFiles(sharedFiles(0), 0, stats), j = { from: 0, to: 127, kind: 'parts' };
-  const got = await Promise.all(Array.from({ length: 40 }, () => get(gens[0], j)));
-  assert.ok(got.every((g) => g === got[0] && g.body.length === size));
-  assert.deepEqual([stats.built, stats.keptBytes], [1, 0]);
+  const stats = {}, shared = sharedFiles(0);
+  const get = joinedFiles({ shared, encode: encoder(), keepBytes: 0, stats }), j = { from: 0, to: 127, kind: 'parts' };
+  const got = await Promise.all(Array.from({ length: 40 }, () => get(gens[0], j, null)));
+  assert.ok(got.every((g) => g === got[0] && g.size === size));
+  assert.deepEqual([stats.built, stats.straight, stats.keptBytes, stats.buildingBytes], [1, 0, 0, 0]);
+});
+
+test('#5239 what is built at once stays within its bytes for all worlds together; the rest goes straight from its files, whole', async () => {
+  const part = (n) => Buffer.alloc(10_000, n);
+  const gens = Array.from({ length: 40 }, (_, w) => generation(`joined-many-${w}`, 128, part));
+  const size = 128 * 10_004, o = await origin({ joinedBytes: 0, buildBytes: size * 3 * 2 });
+  const want = Buffer.concat(Array.from({ length: 128 }, (_, n) => { const h = Buffer.alloc(4); h.writeUInt32BE(10_000); return Buffer.concat([h, part(n)]); }));
+  let most = 0;
+  const watch = setInterval(() => { most = Math.max(most, o.stats.joined.buildingBytes); }, 1);
+  try {
+    const rs = await Promise.all(gens.map((g) => raw(o.url(g, '0-127.parts'), { 'accept-encoding': 'br' })));
+    for (const r of rs) {
+      assert.equal(r.res.statusCode, 200);
+      assert.equal(r.res.headers['cache-control'], IMMUTABLE);
+      assert.equal(Number(r.res.headers['content-length']), r.body.length);
+      assert.ok((r.res.headers['content-encoding'] === 'br' ? brotliDecompressSync(r.body) : r.body).equals(want));
+    }
+    assert.equal(o.stats.joined.built + o.stats.joined.straight, 40, 'each was answered, none refused or kept waiting');
+    assert.ok(o.stats.joined.straight > 0 && o.stats.joined.built > 0, JSON.stringify(o.stats.joined));
+    assert.ok(o.stats.joined.buildingMost <= size * 3 * 2 && most <= size * 3 * 2, `${o.stats.joined.buildingMost} bytes at most`);
+    assert.equal(o.stats.joined.buildingBytes, 0);
+  } finally { clearInterval(watch); o.s.close(); }
 });
 
 test('#5239 a slow viewer of a packed object holds only its packed bytes, not the object they were made from', async () => {
@@ -495,10 +518,10 @@ test('#5239 a slow viewer of a packed object holds only its packed bytes, not th
   const part = () => Buffer.concat([randomBytes(12_500), Buffer.alloc(12_500)]);
   const gens = Array.from({ length: 6 }, (_, w) => generation(`joined-slow-${w}`, 128, part));
   const made = [], answers = [];
-  const { server: s } = createOrigin(dir, {}, { joinedBytes: 0, cacheBytes: 0, onJoined: (m) => made.push(new WeakRef(m.body)) });
+  const { server: s } = createOrigin(dir, {}, { joinedBytes: 0, buildBytes: 1 << 30, cacheBytes: 0, onJoined: (whole) => made.push(new WeakRef(whole)) });
   for (const gen of gens) {
-    const res = { status: 0, wrote: 0, ended: false, setTimeout() {}, destroy() {}, writeHead(status, headers) { Object.assign(this, { status, headers }); return this; },
-      write(b) { this.wrote += b.length; return false; }, once(_, again) { this.again = again; return this; }, end() { this.ended = true; } };
+    const res = { status: 0, wrote: 0, ended: false, setTimeout() {}, destroy() {}, on() { return this; }, off() { return this; }, writeHead(status, headers) { Object.assign(this, { status, headers }); return this; },
+      write(b) { this.wrote += b.length; return false; }, once(event, again) { if (event === 'drain') this.again = again; return this; }, end() { this.ended = true; } };
     answers.push(res);
     s.emit('request', { method: 'GET', url: `${gen.slice(dir.length)}/0-127.parts`, headers: { 'accept-encoding': 'br' } }, res);
   }
@@ -519,21 +542,36 @@ test('#5239 a slow viewer of a packed object holds only its packed bytes, not th
   assert.ok(answers.every((r) => typeof r.again === 'function'), 'by answers still waiting to be sent');
 });
 
-test('#5239 an object over 4 MB is sent as its files\' own shared buffers: every byte, neither copied, packed nor cut', async () => {
-  const gen = generation('joined-large', 128, (n) => Buffer.alloc(40_000, n)), o = await origin({ joinedBytes: 0 });
+test('#5239 an object over 4 MB goes straight from its files: every byte, never held whole; one that loses a file ends short', async () => {
+  const part = (n) => Buffer.alloc(40_000, n), gen = generation('joined-large', 128, part), o = await origin({ joinedBytes: 0 });
   try {
     const rs = await Promise.all(Array.from({ length: 5 }, () => raw(o.url(gen, '0-127.parts'), { 'accept-encoding': 'br', range: 'bytes=0-9' })));
     for (const r of rs) {
       assert.deepEqual([r.res.statusCode, r.res.headers['content-encoding'], r.body.length], [200, undefined, 128 * 40_004]);
+      assert.equal(r.res.headers['content-length'], String(128 * 40_004));
       for (let n = 0; n < 128; n++) {
         const at = n * 40_004;
         assert.equal(r.body.readUInt32BE(at), 40_000);
         assert.ok(r.body[at + 4] === n && r.body[at + 40_003] === n, `part ${n}`);
       }
     }
-    assert.deepEqual([o.stats.joined.built, o.stats.joined.copied, o.stats.compressions], [1, 0, 0]);
+    assert.deepEqual([o.stats.joined.built, o.stats.joined.buildingMost, o.stats.compressions], [0, 0, 0]);
+    assert.ok(o.stats.joined.straight >= 1);
     const head = await fetch(o.url(gen, '0-127.parts'), { method: 'HEAD' });
     assert.equal(head.headers.get('content-length'), String(128 * 40_004));
+    // A file gone after the answer has begun (its generation is being pruned): the answer is cut, never completed
+    // without it, so no cache keeps it and the page reads the rest on its own.
+    const { server: s } = createOrigin(dir, {}, { joinedBytes: 0, cacheBytes: 0 });
+    const cut = { wrote: 0, ended: false, gone: false, setTimeout() {}, writeHead() { return this; }, on() { return this; }, off() { return this; },
+      write(b) { this.wrote += b.length; return false; }, once(event, again) { if (event === 'drain') this.again = again; return this; },
+      end() { this.ended = true; }, destroy() { this.gone = true; } };
+    s.emit('request', { method: 'GET', url: `${gen.slice(dir.length)}/0-127.parts`, headers: {} }, cut);
+    const until = Date.now() + 10_000;
+    while (!cut.again && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+    renameSync(join(gen, '100'), join(gen, 'hundred.tmp'));
+    while (!cut.gone && !cut.ended && Date.now() < until) { const again = cut.again; cut.again = null; again?.(); await new Promise((r) => setTimeout(r, 0)); }
+    assert.deepEqual([cut.gone, cut.ended], [true, false], `cut after ${cut.wrote} bytes`);
+    assert.ok(cut.wrote >= 100 * 40_004 && cut.wrote < 101 * 40_004);
   } finally { o.s.close(); }
 });
 

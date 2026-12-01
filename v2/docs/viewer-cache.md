@@ -76,15 +76,20 @@ price are the owner's (C4 on #2636).
      baseline is due after 240 parts (2 minutes), and a generation grows past that only while the writer still has
      something open. Reads for words of the parts after the cut-off (only when one names words the page lacks), and for
      parts written meanwhile, are extra.
-   - **The work and memory have a limit, not the viewers.** In each origin process an object is built once for all who
-     ask for it, while it is built, sent unpacked, or kept (a packed answer holds its packed bytes alone). Objects are kept within 16 MB a process in all, for every world together,
-     oldest dropped first: at most 96 MB with the six processes of an 8-core host, and packed copies about a third
-     more, of the unit's `MemoryMax=2G`. One that is not kept is still sent whole, though it may be built again later. Joined words are
-     built again at most once a second, so removed words leave as soon as now. One over 4 MB is sent as its files' own
-     shared buffers: not copied, and not packed. Its ETag is the SHA-256 of its files' ETags, so its bytes are not
-     hashed again. `ORIGIN_STATS` has `joined` for each process: `built`, `copied` (into one buffer, so they can be
-     packed) and `keptBytes` now. Nothing is built for a world unless someone asks. What is kept does not grow with the
-     number of worlds, but the work, and the memory for what is being built or sent, do.
+   - **The work and memory have a limit, not the viewers.** In each origin process, one of at most 4 MB is made in
+     memory and packed, once for each encoding (br, gzip or none), for all who ask for it while it is made or kept.
+     Those kept, as they are sent, are the newest within 16 MB. Those being made hold at most 32 MB, counting three
+     times each one's size (its files, the object, its packed bytes). **Both limits are for every world together, and
+     neither makes anyone wait or go without.** One that would pass the 32 MB, and any over 4 MB, goes straight from its
+     files, whole but unpacked: no copy of it is made, and each file is read, or shared, as its turn comes. A cache
+     then keeps it unpacked. If a file goes while one is being sent, the answer is cut short, so no cache keeps it.
+     Joined words are read again after at most a second, so removed words leave as soon as now. An ETag says which
+     files an object holds, so it is known before they are read. `ORIGIN_STATS` has `joined` for each process: how
+     many were `built` in memory and how many went `straight`, and the bytes kept (`keptBytes`), being made now
+     (`buildingBytes`) and being made at most (`buildingMost`). Nothing is made for a world unless someone asks. What is
+     kept and being made does not grow with the number of worlds. The work does, as do answers still being sent, which
+     each hold their own bytes as any answer does. With six processes, those two limits come to 288 MB of the unit's
+     `MemoryMax=2G`; that is not all a process holds.
    - **What goes wrong costs reads, never parts.** Each part is played as it comes and checked as any part is. After 5 s
      with nothing more, or if an object is missing, refused or not what it says, only the parts still missing are read
      on their own. Wrong bytes the player refuses stop the page using joined objects until it is loaded again. An older
