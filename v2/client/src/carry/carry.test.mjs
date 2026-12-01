@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { offerNote } from '../converse/converse.mjs';
 import { requestOf } from '../cli/souls.mjs';
-import { CREW_WALK, MOUTH_CLEAR, MOUTH_NEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
+import { CREW_WALK, MOUTH_CLEAR, MOUTH_NEAR, REACH, activityPin, goTime, byName, carryIntents, crewNeeds, crewOffered, crewsIn, gripSpot, landing, loadOf, nextStep, offerNear, openCrewOffers, placer, slotPoint, workLines } from './carry.mjs';
 import { newCrew, nextOf } from '../cli/souls.mjs';
 import { slotsCard } from '../together/members.mjs';
 // #5501: the strangers' own rule for the command a seat runs next (a refusal's `next` included)
@@ -285,6 +285,18 @@ test('#5658: a beam carried into a slot past a beam seated at the height it is c
   assert.equal(to('beam_low_r', [4e6, 6e6], 5)[0].verb, 'eden:walk', 'past a low beam to the far low slot');
   // Without the copy's slots (an older daemon), nothing is read and the walk is sent.
   assert.equal(carryIntents({ do: 'to', crew, where: id(5), slot: 'beam_high_r' }, { ...ctx, crewMiddle: () => [4e6, 6e6] })[0].verb, 'eden:walk');
+});
+
+test('#5658: a set-down is never shown clear while the crew\'s own carriers stand on the load\'s line; a Soul near gives a spot to carry it clear', () => {
+  const body = (n, x, z) => [id(n), { id: id(n), kind: 'souls:body', parent: id(1), pos: [x, 0, z], soul: `s${n}` }];
+  const crewRow = [id(8), { id: id(8), kind: 'mars:carry_activity', parent: id(1), members: [{ role: 'mars:front', body: id(20) }, { role: 'mars:back', body: id(21) }] }];
+  const copy = (...more) => new Map([[id(1), { id: id(1), kind: 'eden:ground', parent: null }], crewRow, body(20, 4e6, 7e6), body(21, 4e6, 5e6), ...more]);
+  // nobody else anywhere: the carriers themselves are under it, so it is not shown clear, and there is no spot to name
+  assert.deepEqual(landing(copy(), kinds, new Map(), id(8)), { clear_below: false, clear_spot: null });
+  // an outsider 1 m east of its middle: not clear, and the spot is 2 m straight away from them
+  assert.deepEqual(landing(copy(body(22, 5e6, 6e6)), kinds, new Map(), id(8)), { clear_below: false, clear_spot: [2, 6] });
+  // a crew whose ends the copy does not place: nothing is claimed
+  assert.deepEqual(landing(new Map([[id(1), { id: id(1), kind: 'eden:ground', parent: null }], crewRow]), kinds, new Map(), id(8)), { clear_below: null, clear_spot: null });
 });
 
 test('carry to --go names the moment every carrier sets off: hh:mm:ss in UTC, an ISO time or Unix ms', () => {

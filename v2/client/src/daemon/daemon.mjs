@@ -199,7 +199,7 @@ import { feederFor } from '../memory/feeder.mjs';
 import { KIND_PLAIN, OFFER_EVENTS, converseIntents, offerNote, offerPlace } from '../converse/converse.mjs';
 import { KIND as GIVE_KIND, giveIntents } from '../give/give.mjs';
 import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/together.mjs';
-import { GO_MOST_MS, NEAR_WORDS, blockedNext, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, raisedUp, workLines, PART_PUTS, putsCounted } from '../carry/carry.mjs';
+import { GO_MOST_MS, NEAR_WORDS, blockedNext, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, raisedUp, workLines, PART_PUTS, putsCounted, landing } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
 import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
 import { assemblyLook, holderLines, placeLine } from '../together/assembly.mjs';
@@ -2917,30 +2917,6 @@ async function joinActivity(req) {
     return closing({ ok: true, sequence, basis: sequenceOf(basis) }, null, { now: true });
   }
   return refused('join-usage', 'join <activity id> [<place> | any]');
-}
-/** #5658: how far from the line under a crew's part every other Soul's middle must be for a set-down to be named, µm:
- *  a body's radius (0.28 m), half a part's width and room to spare. */
-const LANDING_CLEAR = 700_000;
-/** #5658: where a crew's part would come down, read from the copy. `clear_below`: whether no body that is not the
- *  crew's own is within LANDING_CLEAR of the line between its front and its back (null where its ends are not
- *  placed); `clear_spot`: where it could be carried to come down clear, 2 m from the nearest other Soul, straight away
- *  from it, metres [x, z] (null when nobody is within 3 m, or its ends are not placed). */
-function landing(rows, kinds, poses, crew) {
-  const all = [...rows.values()], place = placer(rows, (id) => poses.get(id)?.slot ?? null, (r) => (r ? kinds[r.entry ?? r.kind] : null));
-  const [f, b] = ['front', 'back'].map((end) => rows.get(crew)?.members?.find((m) => m.role.endsWith(`:${end}`))?.body).map((id) => (id ? place(id) : null));
-  if (!f || !b) return { clear_below: null, clear_spot: null };
-  const own = new Set((rows.get(crew)?.members ?? []).map((m) => m.body));
-  const others = all.filter((r) => r.soul !== undefined && !own.has(r.id)).map((r) => place(r.id)).filter(Boolean);
-  const [ax, az, bx, bz] = [f.pos[0], f.pos[2], b.pos[0], b.pos[2]], len2 = (bx - ax) ** 2 + (bz - az) ** 2;
-  const clear_below = others.every((p) => {
-    const t = len2 ? Math.max(0, Math.min(1, ((p.pos[0] - ax) * (bx - ax) + (p.pos[2] - az) * (bz - az)) / len2)) : 0;
-    return Math.hypot(p.pos[0] - (ax + t * (bx - ax)), p.pos[2] - (az + t * (bz - az))) >= LANDING_CLEAR;
-  });
-  const mid = [(ax + bx) / 2, (az + bz) / 2];
-  const near = others.map((p) => ({ p, d: Math.hypot(p.pos[0] - mid[0], p.pos[2] - mid[1]) })).sort((x, y) => x.d - y.d)[0];
-  const k = near && near.d > 0 && near.d <= 3_000_000 ? 2_000_000 / near.d : null;
-  const clear_spot = k === null ? null : [mid[0] + (mid[0] - near.p.pos[0]) * k, mid[1] + (mid[1] - near.p.pos[2]) * k].map((v) => Math.round(v / 1000) / 1000);
-  return { clear_below, clear_spot };
 }
 /** #5658: what a crew's takes and puts are counted by: the part it holds, else the load it is for, else itself. */
 const partKey = (rows, c) => c.holds?.[0]?.id ?? rows.get(c.id)?.load ?? state.opened?.[c.id] ?? c.id;
