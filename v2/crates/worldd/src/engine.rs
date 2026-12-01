@@ -449,6 +449,12 @@ pub struct Engine {
     /// Why and when each crew's carry last broke off, its part set down (#5067): a put by a crew that holds nothing
     /// says so, never a bare `part.not-held`.
     set_down_why: BTreeMap<Id, (&'static str, Micros)>,
+    /// #5658: what started each lowering under way, by its crew: the fixed word its landing record says ([`Rested`]).
+    /// It changes no movement.
+    down_how: BTreeMap<Id, &'static str>,
+    /// #5658: loads that came to rest outside the tick's own lowering (set down at once, a last leave, a part
+    /// lowered to lying), said by the next tick's [`landings`]. It changes no movement.
+    rested: Vec<Rested>,
     /// Crews holding a standing part whose holders are to go to their stance beside its ends (#5067, E209), and each
     /// holder on its way there: where it stands then and the point it faces.
     stances: BTreeSet<Id>,
@@ -1406,6 +1412,13 @@ impl Engine {
     ) -> R<()> {
         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
         self.set_down_why.insert(carry.activity, (why, now));
+        // #5658: its landing is said with why it came down: at the end of its track, or now when it rests at once.
+        if carry.lowering() {
+            self.down_how.insert(carry.activity, why);
+        } else {
+            let r = Rested::of(carry, self.activities.members(carry.activity), why);
+            self.rested.push(r);
+        }
         Ok(())
     }
 
@@ -1509,6 +1522,8 @@ impl Engine {
             broke: BTreeMap::new(),
             broke_said: BTreeMap::new(),
             set_down_why: BTreeMap::new(),
+            down_how: BTreeMap::new(),
+            rested: Vec::new(),
             stances: BTreeSet::new(),
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
@@ -2744,6 +2759,7 @@ impl Engine {
                     let by = (a.id, a.soul);
                     // A set-down's track straight down to rest, said at once; the load leaves the slot at its end.
                     let times = carry.set_down(&tree, now, ground, f, k, Some(by), transfer)?;
+                    self.down_how.insert(activity, "carry:set-down");
                     let board = carry.board;
                     // Answered when the load rests.
                     self.answering.insert(activity, a.id);
@@ -2882,6 +2898,10 @@ impl Engine {
                 mint.mint()
                     .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
             })?;
+            // #5658: a load brought to rest at once by its last carrier's leave is said as every landing is.
+            self.down_how.remove(&activity);
+            let r = Rested::of(&carry, self.activities.members(activity), "activity:leave");
+            self.rested.push(r);
             let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
             self.activities.stream.extend(effects);
             self.activities.next = tree.next();
@@ -3509,6 +3529,10 @@ impl Engine {
                     }
                 }
             }
+            // #5658: loads that came to rest outside this loop since the last tick: each said as a landing is.
+            for r in std::mem::take(&mut self.rested) {
+                self.out.extend(landings(c, &r, now));
+            }
             // #5067: each load on its way down, one sample a tick; at its track's end it rests, out of the crew's slot,
             // and the carry is over.
             for a in lower {
@@ -3536,36 +3560,11 @@ impl Engine {
                     Ok(true) => {
                         // #5658: a load that came to rest within a body's radius of a Soul's middle is said, never
                         // hidden ([`LANDED_ON`]): who, and how near its outline on the plan.
-                        if let (Ok(Some((f, b))), Some(carry)) = (
-                            self.carries.get(&a).map_or(Ok(None), Carry::ends),
-                            self.carries.get(&a),
-                        ) {
-                            let d = [f[0] - b[0], f[1] - b[1]];
-                            let l = plan_len(d).max(1);
-                            let part = |v: i64, by: i64| {
-                                (i128::from(v) * i128::from(by) / i128::from(l)) as i64
-                            };
-                            let (hl, hw) = (carry.load.half_length, carry.load.half_width);
-                            let mid = [(f[0] + b[0]) / 2, (f[1] + b[1]) / 2];
-                            let (u, n) = ([part(d[0], hl), part(d[1], hl)], [part(-d[1], hw), part(d[0], hw)]);
-                            let q = [
-                                [mid[0] + u[0] + n[0], mid[1] + u[1] + n[1]],
-                                [mid[0] + u[0] - n[0], mid[1] + u[1] - n[1]],
-                                [mid[0] - u[0] - n[0], mid[1] - u[1] - n[1]],
-                                [mid[0] - u[0] + n[0], mid[1] - u[1] + n[1]],
-                            ];
-                            let near: Vec<(Id, i64)> = c
-                                .bodies()
-                                .filter_map(|m| {
-                                    let (g, at) = stands(c, m.id).ok()?;
-                                    let off = quad_distance(&q, [at.x, at.z]);
-                                    (g == carry.ground && off < sim::ground::HUMAN_RADIUS * 1000)
-                                        .then_some((m.id, off))
-                                })
-                                .collect();
-                            for (body, off) in near {
-                                self.out.push(landed_on_entry(carry.ground, now, a, board, body, off));
-                            }
+                        // Every way a load comes down says so the same way ([`Rested`], [`landings`]).
+                        if let Some(carry) = self.carries.get(&a) {
+                            let how = self.down_how.remove(&a).unwrap_or("souls:set-down");
+                            let r = Rested::of(carry, self.activities.members(a), how);
+                            self.out.extend(landings(c, &r, now));
                         }
                         self.carries.remove(&a);
                         self.landed.insert(a);
@@ -5553,6 +5552,9 @@ impl Engine {
             .mint()
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
         carry.set_down_here(tree, now, ground, None, transfer)?;
+        // #5658: a seated part laid down beside its bay is a landing as any other, said with the part's own effects.
+        let laid = Rested::of(&carry, self.activities.members(activity), "part:unseat");
+        let said = landings(c, &laid, now);
         let effects: Vec<Effect> = carry
             .log
             .parts
@@ -5563,6 +5565,7 @@ impl Engine {
                 e.envelope.actor = Actor::Soul(by.1);
                 e
             })
+            .chain(said)
             .collect();
         let asm = self
             .asm
@@ -6994,14 +6997,96 @@ pub const CREW_PACE: i64 = 1_400_000;
 /// #5658: the event of a load that came to rest within a body's radius of a Soul's middle.
 pub const LANDED_ON: &str = "souls:landed-on";
 
+/// #5658: a load come to rest on the ground, however it came down: what [`landings`] reads. `how` is the fixed word of
+/// the code path that brought it down: `carry:set-down` (someone's order), a broken carry's own word
+/// (`souls:carry-blocked`, `souls:carriers-apart`, `souls:partner-left`, `souls:world-restarted`),
+/// `activity:leave` (its last carrier's leave), `part:unseat` (a seated part laid down), `part:lower` (a part
+/// lowered to lying), or `souls:set-down` where no path said. `crew`: its members' bodies as it landed.
+pub(crate) struct Rested {
+    crew: Id,
+    load: Id,
+    ground: Id,
+    outline: Option<sim::activity::carry::Quad>,
+    members: Vec<Id>,
+    how: &'static str,
+}
+
+impl Rested {
+    /// `carry`'s load where its last sample has it: its outline on the plan from its carriers' ends and the load's
+    /// own half length and half width (none when it has no sample).
+    pub(crate) fn of(
+        carry: &Carry,
+        members: Option<&[sim::activity::Member]>,
+        how: &'static str,
+    ) -> Rested {
+        let outline = carry.ends().ok().flatten().map(|(f, b)| {
+            let d = [f[0] - b[0], f[1] - b[1]];
+            let l = plan_len(d).max(1);
+            let part = |v: i64, by: i64| (i128::from(v) * i128::from(by) / i128::from(l)) as i64;
+            let (hl, hw) = (carry.load.half_length, carry.load.half_width);
+            let mid = [(f[0] + b[0]) / 2, (f[1] + b[1]) / 2];
+            let (u, n) = (
+                [part(d[0], hl), part(d[1], hl)],
+                [part(-d[1], hw), part(d[0], hw)],
+            );
+            [
+                [mid[0] + u[0] + n[0], mid[1] + u[1] + n[1]],
+                [mid[0] + u[0] - n[0], mid[1] + u[1] - n[1]],
+                [mid[0] - u[0] - n[0], mid[1] - u[1] - n[1]],
+                [mid[0] - u[0] + n[0], mid[1] - u[1] + n[1]],
+            ]
+        });
+        Rested {
+            crew: carry.activity,
+            load: carry.board,
+            ground: carry.ground,
+            outline,
+            members: members.map_or_else(Vec::new, |m| m.iter().map(|m| m.body).collect()),
+            how,
+        }
+    }
+}
+
+/// #5658: the one record of a load come to rest within a body's radius (280 mm) of any Soul's middle, the crew's own
+/// carriers too ([`LANDED_ON`]): one entry for each such body. The same rule for every way down; it moves nothing.
+pub(crate) fn landings(c: &Controller, r: &Rested, now: Micros) -> Vec<Effect> {
+    let Some(q) = r.outline else {
+        return Vec::new();
+    };
+    c.bodies()
+        .filter_map(|m| {
+            let (g, at) = stands(c, m.id).ok()?;
+            let off = quad_distance(&q, [at.x, at.z]);
+            (g == r.ground && off < sim::ground::HUMAN_RADIUS * 1000).then(|| {
+                let own = r.members.contains(&m.id);
+                landed_on_entry(r.ground, now, r.crew, r.load, m.id, off, r.how, own)
+            })
+        })
+        .collect()
+}
+
 /// The world's record of a load come to rest on or against a Soul (#5658), on `ground` at `at`: fields 1 the crew, 2
-/// the load, 3 the body, 4 how far the body's middle is from the load's outline on the plan, µm (0 under it).
-fn landed_on_entry(ground: Id, at: Micros, crew: Id, load: Id, body: Id, off: i64) -> Effect {
+/// the load, 3 the body, 4 how far the body's middle is from the load's outline on the plan, µm (0 under it), 5 how
+/// it came down ([`Rested`]'s fixed word), 6 whether the body was in that crew as it landed (1) or not (0). Fields 5
+/// and 6 change no count: every body within the radius is one record.
+#[allow(clippy::too_many_arguments)]
+fn landed_on_entry(
+    ground: Id,
+    at: Micros,
+    crew: Id,
+    load: Id,
+    body: Id,
+    off: i64,
+    how: &str,
+    own: bool,
+) -> Effect {
     let fields = BTreeMap::from([
         (1, crew.to_value()),
         (2, load.to_value()),
         (3, body.to_value()),
         (4, Value::Uint(u64::try_from(off).unwrap_or(0))),
+        (5, Value::Bytes(how.as_bytes().to_vec())),
+        (6, Value::Uint(u64::from(own))),
     ]);
     Effect {
         envelope: replica::effects::Envelope {
@@ -8027,5 +8112,32 @@ mod aside_tests {
                 "{p:?}: the way on is clear"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod landing_ways_tests {
+    /// #5658: every place in the engine that brings a load to rest on the ground says its landing through the one
+    /// shared record ([`super::Rested`], [`super::landings`]). A source check, not a served test: it fails when a way
+    /// down is added, or one loses its record, without this list being looked at again. The ways: a lowering's end in
+    /// the tick, a last carrier's leave while lowering, a broken carry set down at once, a seated part laid down, a
+    /// part lowered to lying.
+    #[test]
+    fn every_way_a_load_comes_down_says_its_landing() {
+        let src = [include_str!("engine.rs"), include_str!("engine/raise.rs")].join("\n");
+        let code: String = src
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let n = |parts: &[&str]| code.matches(&parts.concat()).count();
+        // the calls that bring a load to rest
+        assert_eq!(n(&[".low", "er("]), 2, "a lowering's step: the tick's, and a last leave's");
+        assert_eq!(n(&["break", "_off(carry, &mut self.activities"]), 1, "a broken carry");
+        assert_eq!(n(&[".set_down", "_here(tree,"]), 1, "a seated part laid down");
+        assert_eq!(n(&[".rest", "_at(tree,"]), 1, "a part lowered to lying");
+        // each says its landing: five places make the record's reading
+        assert_eq!(n(&["Rested", "::of("]), 5, "one for each way down");
+        assert_eq!(n(&["landed_on", "_entry("]), 2, "written in one place only (and defined once)");
     }
 }

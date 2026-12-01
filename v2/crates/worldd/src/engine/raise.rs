@@ -1235,6 +1235,9 @@ impl Engine {
                 self.activities
                     .stream
                     .extend(carry.log.parts.drain(..).flatten());
+                // #5658: a part lowered to lying is a landing as any other.
+                let r = super::Rested::of(carry, self.activities.members(activity), "part:lower");
+                self.rested.push(r);
             }
             let word = (now, Actor::World, Cause::World);
             // It is down: from here nothing keeps its crew. A word not said is said so on the world's own lines.

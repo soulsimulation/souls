@@ -74,6 +74,8 @@ export const short = (id) => (id ? `${id.slice(0, 8)}:${id.split('-')[1]}` : nul
  *  a crew's walk let through and its end, and a job's move (a put, a raise, a take) let through, by which. */
 export const PASSES = ['souls:pass', 'souls:passed', 'souls:through', 'souls:landed-on'];
 const HOWS = ['put', 'raise', 'take'];
+/** How a landed load came down (worldd's `Rested`): its record's field 5, kept only as one of these. */
+const DOWNS = ['carry:set-down', 'souls:carry-blocked', 'souls:carriers-apart', 'souls:partner-left', 'souls:world-restarted', 'activity:leave', 'part:unseat', 'part:lower', 'souls:set-down'];
 /** Counts each of PASSES among a part's entries (`value`: whatever the part's entries decode to), into `into`; a
  *  `souls:through` is also counted by how (its event's field 2, when it is one of HOWS). A `souls:landed-on` is also
  *  listed in `into.landings` by its four fixed fields: the crew, the load and the body (ids, shortened) and how far
@@ -108,7 +110,7 @@ const fieldOf = (v, name) => {
   const n = whole(v);
   if (typeof n === 'number') return Number.isFinite(n) ? n : 'other';
   if (typeof v === 'string') return name(v);
-  if (v instanceof Uint8Array) { const t = Buffer.from(v).toString('latin1'); return HOWS.includes(t) ? t : 'other'; }
+  if (v instanceof Uint8Array) { const t = Buffer.from(v).toString('latin1'); return HOWS.includes(t) || DOWNS.includes(t) ? t : 'other'; }
   return 'other';
 };
 /** The listed records among a part's entries (`value`), into `out`. An effect is a map with its node (6) and its
