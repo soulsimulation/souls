@@ -920,9 +920,9 @@ export const INSIDE_GRIP = 437_000;
 export const INSIDE_LEAST = 600_000;
 /** The farthest outside its slot's own line a crew stops to put its load in, µm (#5658): inside a put's reach, and near
  *  enough that a carrier standing INSIDE_GRIP inside the load's end reaches its hold when the load is at its place,
- *  with a walk's 0.1 m to spare (from 0.45 m, the first build's film's stop, one stood 711 mm from its grip: 11 mm
- *  past its reach). */
-export const MOUTH_NEAR = 380_000;
+ *  with room for a crew walk that ends 0.15 m short of it (from 0.45 m, the first build's film's stop, one stood 711 mm
+ *  from its grip, 11 mm past its reach; from 0.38 m, 707 mm). */
+export const MOUTH_NEAR = 280_000;
 function mouthOf(ctx, req, bay, s, u, mid) {
   const b = ctx.kinds[ctx.kindOf(req.where)]?.geometry?.bounds_mm;
   if (!Array.isArray(b) || b.length !== 3) return null;
