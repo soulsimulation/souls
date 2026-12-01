@@ -14,7 +14,7 @@ const commandIn = (line) => {
   return cmd && !/[<>|]/.test(cmd) && /^[a-z][a-z-]*( |$)/.test(cmd) ? cmd : null;
 };
 import { slotsCard } from './members.mjs';
-import { HOLD_WAIT, bringSteps, busyIn, crewLoad, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
+import { HOLD_WAIT, busyIn, crewLoad, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, toJoinLines, wantedNear } from './join.mjs';
 
 const ROOT = join(import.meta.dirname, '../../../../content/kinds');
 const read = (f) => JSON.parse(readFileSync(join(ROOT, 'construction', `${f}.json`), 'utf8'));
@@ -273,22 +273,6 @@ test('#5658: the opener of a crew for a lying part that is raised is told to rai
   // standing (no turn), it is taken as before
   const stood = rowsOf([[crew, withGoal({ id: crew, kind: 'mars:carry_activity', parent: ground, started: true, members }, { bay, slot: 1 })]]);
   assert.equal(commandIn(memberNext(stood, crew, 'started', ctx)), `part take ${crew} ${frame2}`);
-});
-
-test('#5658: part put asked of a crew that holds nothing yet takes its part first, then puts it: one command', async () => {
-  const asked = [];
-  const list = (holds) => ({ ok: true, crews: [{ id: crew, holds, load: frame }] });
-  const end = async (r) => { asked.push(r); return { ok: true }; };
-  const req = { op: 'carry', kind: 'part', do: 'put', crew, into: bay, slot: 'upright_a' };
-  assert.deepEqual(await bringSteps(async () => list([]), req, end), { ok: true });
-  assert.deepEqual(asked, [{ op: 'carry', kind: 'part', do: 'take', crew, part: frame }, req]);
-  asked.length = 0;
-  await bringSteps(async () => list([{ id: frame }]), req, end);
-  assert.deepEqual(asked, [req], 'a crew that holds its part only puts it');
-  asked.length = 0;
-  const refused = await bringSteps(async () => list([]), req, async (r) => { asked.push(r); return { ok: false, code: 'part.grip-out-of-reach' }; });
-  assert.equal(refused.code, 'part.grip-out-of-reach');
-  assert.equal(asked.length, 1, 'a take refused puts nothing');
 });
 
 test('#5658: a put refused with no way on named frees its part and its crew: set it down (then let go), or let go', async () => {

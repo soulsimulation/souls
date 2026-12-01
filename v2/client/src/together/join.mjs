@@ -243,21 +243,6 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
 }
 
 /**
- * `part put <crew> <assembly> <place>`'s steps (#5658): asked of a crew that holds nothing yet and whose load is known
- * (`carry list`: the load it was opened for), the part is taken first, waited for to its end, then put: one command
- * for the whole job. The world judges each step as ever; a take refused is the answer, and nothing is put.
- */
-export async function bringSteps(ask, req, end) {
-  const listed = await ask({ op: 'carry', do: 'list' });
-  const crew = (listed?.crews ?? []).find((c) => c.id === req.crew);
-  if (crew && !(crew.holds ?? []).length && crew.load) {
-    const t = await end({ op: 'carry', kind: 'part', do: 'take', crew: req.crew, part: crew.load });
-    if (t?.ok !== true) return { ...t, ok: false, note: 'the part was not taken, so nothing was put' };
-  }
-  return end(req);
-}
-
-/**
  * `join`'s steps, each waited for to its end (`end(request)`: the daemon's answer once its intent ended, as `act
  * --wait`'s): the plan, the walk to the place, the join, and the start when this join fills the last required place.
  * A place asked as `any` taken by another while this Soul walked is asked once more (the next free place); any other

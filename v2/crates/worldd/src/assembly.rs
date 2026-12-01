@@ -134,12 +134,6 @@ pub const GRASP: i64 = 1_500_000;
 /// How far, along the ground, the crew's node may be from where the part goes when it is put: the set-in track is
 /// short and straight, not a way to move a part across the world.
 pub const PUT_REACH: i64 = 1_000_000;
-/// #5658: how far the crew's node may be from where the part goes for a put that is the crew's whole way in: from
-/// beyond [`PUT_REACH`] the set-in is the same straight track at a set-in's pace, its carriers walking beside the part
-/// with their hands on it, admitted only where [`Around::far`] says the part meets nothing on it but parts.
-/// Held at [`PUT_REACH`] (#5658, runs a5 to a7): from further off its carriers ended where they could not stand when it
-/// was seated (`off-surface` at its commit), so for now a crew carries its part to its place and puts it from a step.
-pub const PUT_FAR: i64 = PUT_REACH;
 /// How far on the plan a set-in must move its part before any carrier walks with it, µm: a tick's step. Under it the
 /// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails).
 pub const WALK_LEAST: i64 = 50_000;
@@ -582,21 +576,7 @@ pub struct Around<'a> {
     /// Whether a body may go straight from one point to the other, on the crew's ground, through no box at a body's
     /// height ([`walk_clear`] of the ground's fixed geometry with every part seated on it, in whatever holds it).
     pub clear: &'a dyn Fn(&Tree, Vec3, Vec3) -> bool,
-    /// #5658: whether the part may go straight from the crew's node at the first pose to the second, further than
-    /// [`PUT_REACH`]: it meets nothing fixed that is not a part's own box (never a wall, a building or another thing).
-    #[allow(clippy::type_complexity)]
-    pub far: &'a dyn Fn(&Tree, (Vec3, Quat), (Vec3, Quat)) -> bool,
-    /// #5658: whether a carrier's step that comes nearer another body than its room is refused: asked only when one
-    /// does. False only with passing on, where the step is taken slowly all the same and counted as let through.
-    pub body_room: &'a dyn Fn() -> bool,
-    /// #5658: whether a body may stand at a point of the crew's ground as the walkers' floor is now (no cut forgiven).
-    pub stands: &'a dyn Fn(Id, Vec3) -> bool,
 }
-
-/// #5658: how far short of the part's place the carriers of a put from further off ([`PUT_FAR`]) stop walking beside
-/// it, µm, tried in this order: the first at which each of them ends on floor it can stand on, outside the cut the
-/// part will make and within reach of its hold at the part's place. The part goes on to its place in their hands.
-const FAR_SHORT: [i64; 4] = [450_000, 300_000, 150_000, 600_000];
 
 /// How far apart the points of a walk to a new point are asked of the ground, µm (#5612): what the ground leaves out
 /// between two of them would be a sliver this wide.
@@ -781,7 +761,7 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
     let clear = seen.as_ref().is_some_and(|seen| {
         seen.iter()
             .all(|o| off_segment(o.at, c.feet, to) >= room(o.reaches).min(on_plan(o.at, c.feet)))
-    }) || (seen.is_some() && !(rule.around.body_room)());
+    });
     Ok(clear && (rule.around.clear)(rule.tree, c.feet, to))
 }
 
@@ -2378,10 +2358,8 @@ impl Assembly {
             (None, None) => return Err(refusal("part-needs-a-place", "parameter 2 or 3")),
         };
         let (dx, dz) = (i128::from(at.x - from.0.x), i128::from(at.z - from.0.z));
-        // Beyond a put's reach only a feed takes it (below), or (#5658) the crew's own straight walk in with it, from
-        // no further than [`PUT_FAR`], where nothing but parts is in the part's way (judged once its end is known).
-        let beyond = dx * dx + dz * dz > i128::from(PUT_REACH).pow(2);
-        let out_of_reach_from_here = || {
+        // Beyond a put's reach only a feed takes it (below).
+        let far_off = (dx * dx + dz * dz > i128::from(PUT_REACH).pow(2)).then(|| {
             refusal(
                 "part.out-of-reach",
                 format!(
@@ -2389,9 +2367,7 @@ impl Assembly {
                     (dx * dx + dz * dz).isqrt() / 1000
                 ),
             )
-        };
-        let mut far_off =
-            (dx * dx + dz * dz > i128::from(PUT_FAR).pow(2)).then(out_of_reach_from_here);
+        });
         // #5067: where the set-in's track ends, the crew's node posed so the part, in its slot as it is held, is
         // exactly where it is seated (at `at`, turned as `to` is): it is never moved or turned at the commit.
         let pose = |e| refusal("part-pose", format!("{e:?}"));
@@ -2437,9 +2413,6 @@ impl Assembly {
             let o = q.rotate(held.position).map_err(pose)?;
             (Vec3::new(at.x - o.x, at.y - o.y, at.z - o.z), q)
         };
-        if beyond && far_off.is_none() && !(around.far)(&*tree, from, end) {
-            far_off = Some(out_of_reach_from_here());
-        }
         // #5067: every carrier is within reach of its hold where the set-in starts, and to its end stands within reach
         // or walks beside the part. One who can do neither is refused by name, never named as holding.
         let ends = match acts.members(activity) {
@@ -2486,44 +2459,6 @@ impl Assembly {
             .collect();
         let straight = match far_off {
             Some(r) => Err(r),
-            // #5658: from further off, its carriers walk beside it and stop short of its place ([`FAR_SHORT`]) where
-            // each can stand; where no such stop is, all the way beside it as a short set-in goes (the cut it makes
-            // is judged below, as ever).
-            None if beyond => {
-                let far = i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX).max(1);
-                let cut = |at: Vec3| {
-                    let to = Frame { node: to, slot };
-                    let r = sim::ground::HUMAN_RADIUS;
-                    sim::ground::scene::cut_at(tree, ground, part, to, place, seat_turn, r, at)
-                        .unwrap_or(true)
-                };
-                let mut found = None;
-                for short in FAR_SHORT {
-                    let on = |a: i64, b: i64| {
-                        b - i64::try_from(i128::from(b - a) * i128::from(short) / i128::from(far))
-                            .unwrap_or(0)
-                    };
-                    let stop = Vec3::new(on(from.0.x, end.0.x), end.0.y, on(from.0.z, end.0.z));
-                    let Ok(w) = ways_turning(&rest, ends, from.0, stop, (from.1, end.1), walkable)
-                    else {
-                        continue;
-                    };
-                    let stands = rest.iter().all(|c| {
-                        let at = w.iter().find(|w| w.body == c.body).map_or(c.feet, |w| w.to);
-                        out_of_reach(&[moved(c, at)], end).is_ok()
-                            && (around.stands)(c.body, at)
-                            && !cut(at)
-                    });
-                    if stands {
-                        found = Some(w);
-                        break;
-                    }
-                }
-                match found {
-                    Some(w) => Ok(w),
-                    None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
-                }
-            }
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
         };
         // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be
@@ -4253,9 +4188,6 @@ mod tests {
                             (b == self.stranger).then_some((self.lies, build))
                         },
                         clear: &|_, _, _| self.open,
-                        far: &|_, _, _| false,
-                        body_room: &|| true,
-                        stands: &|_, _| true,
                     },
                 )
                 .map(|(_, walks)| walks)

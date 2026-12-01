@@ -482,7 +482,7 @@ pub struct Engine {
     /// crew, the take's intent and for how many ticks it has waited.
     walk_ins: BTreeMap<Id, (Id, u32)>,
     /// #5658: the acts begun since the last call whose own move takes longer than an act is open for by default (a
-    /// put's walk in from further off, a take that walks a carrier to its place), each with when it is due at the latest
+    /// take that walks a carrier to its place), each with when it is due at the latest
     /// ([`Engine::long_acts`]).
     long: Vec<(Id, Micros)>,
     /// #5658: the led carries whose load met only a part's own box on its last step, and for how many steps in a row:
@@ -491,10 +491,8 @@ pub struct Engine {
     load_met: BTreeMap<Id, u32>,
 }
 
-/// #5658: how long a put stays open from when its set-in begins, and a take from when a carrier is walked to its place,
-/// µs: the longest set-in ([`crate::assembly::PUT_FAR`] at a set-in's pace, 30 s) and the wait for its commit (30 s),
-/// with room; the walk in ([`WALK_IN_TICKS`]) and the lift.
-const PUT_OPEN: Micros = 90_000_000;
+/// #5658: how long a take stays open from when a carrier is walked to its place, µs: the walk in ([`WALK_IN_TICKS`]) and
+/// the lift, with room.
 const TAKE_OPEN: Micros = 40_000_000;
 
 /// #5658: how far off its place at a part a carrier may stand for a take to walk it there (further, the take is
@@ -2214,25 +2212,9 @@ impl Engine {
                     let reach = slots.reach_of(front).min(slots.reach_of(back));
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
-                    // #5658: or past a part's own box in its way (a frame's post beside the place), never anything else.
-                    // Only with passing on, and each time it is what lets the put by is recorded (`through`).
                     let bodies: &Controller = c;
-                    let passing = self.passes.is_some();
-                    let read = fixed_seated(&tree, &self.loads, ground).ok();
-                    let through = std::cell::Cell::new(false);
                     let walkable = |body: Id, a: Vec3, b: Vec3| {
-                        if bodies.carried(body) {
-                            return false;
-                        }
-                        if way_is_ground(bodies, town, ground, body, a, b) {
-                            return true;
-                        }
-                        let past = passing
-                            && read.as_ref().is_some_and(|(_, s)| {
-                                way_past_parts(bodies, town, ground, body, a, b, s)
-                            });
-                        through.set(through.get() || past);
-                        past
+                        !bodies.carried(body) && way_is_ground(bodies, town, ground, body, a, b)
                     };
                     // FOR-FABLE 6: what a feed over the parts it rests on asks of the ground's fixed geometry, read
                     // only when the straight set-in is not admitted.
@@ -2300,24 +2282,6 @@ impl Engine {
                                 .as_ref()
                                 .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b))
                         },
-                        // #5658: the part's straight way in from further off meets nothing but parts.
-                        // First the way that meets nothing; with passing on, the same way through parts' boxes.
-                        far: &|_, a, b| {
-                            let way = sim::activity::carry::node_way;
-                            read.as_ref().is_some_and(|(all, s)| {
-                                if way(all, &load, floor, a, b).is_ok() {
-                                    return true;
-                                }
-                                let past = passing && way(&s.hard, &load, floor, a, b).is_ok();
-                                through.set(through.get() || past);
-                                past
-                            })
-                        },
-                        body_room: &|| {
-                            through.set(through.get() || passing);
-                            !passing
-                        },
-                        stands: &|body, at| way_is_ground(bodies, town, ground, body, at, at),
                     };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
                     // the front half the span ahead, the back half behind, each side where it stood at the take.
@@ -2352,13 +2316,6 @@ impl Engine {
                         Some(&feed),
                         &around,
                     )?;
-                    self.long.push((a.id, now + PUT_OPEN));
-                    if through.get() {
-                        let span = asm.set_in_times(activity).map_or(0, |(_, t0, due)| due - t0);
-                        let part = holds_on(&tree, activity).map_or(activity, |h| h.load);
-                        self.out
-                            .push(through_entry(ground, now, activity, "put", part, (from.0, None), span));
-                    }
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
                     {
@@ -7068,9 +7025,9 @@ fn landed_on_entry(ground: Id, at: Micros, crew: Id, load: Id, body: Id, off: i6
 pub const THROUGH: &str = "souls:through";
 
 /// The world's record of one move of a job let through a part's own box (#5658), on `ground` at `at`: only ever with
-/// passing on ([`Engine::passing`]). Its event's fields: 1 the crew, 2 how (`put`, `raise`, `take`), 3 the part
-/// moved, 4 from and 5 to (each [x, y, z] µm on the ground; 5 left out where the move's end is the part's place), 6 how
-/// long the move is, µs. A crew's walk let through is [`PASS`]'s record.
+/// passing on ([`Engine::passing`]). Its event's fields: 1 the crew, 2 how (`raise`, `take`), 3 the part
+/// moved, 4 from and 5 to (each [x, y, z] µm on the ground), 6 how long the move is, µs. A crew's walk let through is
+/// [`PASS`]'s record. (No put is let through: a part is carried to its place, and put from a step.)
 fn through_entry(
     ground: Id,
     at: Micros,
