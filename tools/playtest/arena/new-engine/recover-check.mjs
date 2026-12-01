@@ -70,18 +70,21 @@ async function main() {
       return a;
     };
     // The leader's turns: what its client printed and nothing else, until `done()` or its turns are used.
+    // One turn: the command the last answer left, else the first one `look` lists, else a short wait. → the next one.
+    const turn = async (who, pending) => {
+      let command = pending;
+      if (!command) {
+        const look = await seats[who].cli('look');
+        command = toJoin(look)[0]?.command ?? 'wait 5';
+      }
+      const a = await run(who, command);
+      const next = followUp(a)?.command ?? null;
+      if (!next) await sleep(1500);
+      return next;
+    };
     const lead = async (who, first, done, most = turns) => {
       let pending = first;
-      for (let k = 0; k < most && !done(); k++) {
-        let command = pending;
-        if (!command) {
-          const look = await seats[who].cli('look');
-          command = toJoin(look)[0]?.command ?? 'wait 5';
-        }
-        const a = await run(who, command);
-        pending = followUp(a)?.command ?? null;
-        if (!pending) await sleep(1500);
-      }
+      for (let k = 0; k < most && !done(); k++) pending = await turn(who, pending);
       return done();
     };
     // whether the body `body` is in any crew, as its own client lists them
@@ -114,9 +117,9 @@ async function main() {
         let first = followUp(taken)?.command ?? null;
         if (attempt === 1 && before) first = await before(crew) ?? first;
         const ed = await frontOf('ed', crew);
-        let free = false;
+        let free = false, pending = first;
         for (let k = 0; k < turns && !filled().includes(name) && !free; k++) {
-          await lead('ed', k === 0 ? first : null, () => filled().includes(name), 1);
+          pending = await turn('ed', pending);
           free = ed !== null && !(await inACrew('ed', ed));
         }
         if (filled().includes(name)) { result.in = true; result.second = attempt === 2; break; }

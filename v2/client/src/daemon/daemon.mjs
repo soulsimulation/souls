@@ -1317,7 +1317,8 @@ function toJoinOf(rows, metres) {
     // lines it up there), whose own next is the put
     const carried = isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) ? [...rows.values()].find((r) => r.parent === busy.id && !r.soul) : null;
     const going = bay ? { bay: bay.id, slot: Object.keys(kinds[bay.entry ?? bay.kind]?.slots ?? {})[g.slot - 1] } : state.goals?.[busy.id] && rows.get(state.goals[busy.id].bay) ? state.goals[busy.id] : null;
-    if (carried && going?.slot && busy.parent === groundIn(rows)) return [`your crew (${busy.id}) holds ${carried.name ?? 'its part'} for ${going.slot} of ${rows.get(going.bay)?.name ?? 'the structure'}: walk it to its place: \`carry to ${busy.id} ${going.bay} ${going.slot}\``];
+    // (never for a part that is raised: its crew raises it and holds it where it stands)
+    if (carried && going?.slot && busy.parent === groundIn(rows) && !kinds[carried.entry ?? carried.kind]?.points?.foot) return [`your crew (${busy.id}) holds ${carried.name ?? 'its part'} for ${going.slot} of ${rows.get(going.bay)?.name ?? 'the structure'}: walk it to its place: \`carry to ${busy.id} ${going.bay} ${going.slot}\``];
     // #5377: a crew this Soul leads on the ground that has the hands its load takes and holds nothing yet: its take
     // (again, after a refused one: `part.grip-out-of-reach` walks the carrier to its place first); a load seated in
     // its goal is not to be taken (a frame on its stand sits in the stand's slot and is)
