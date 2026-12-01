@@ -31,7 +31,7 @@
 // The site's own pages (/changelog, /changelog.md, /v1/feed, /ops; O23, #3324) are answered first, by site.mjs, from
 // the page's files and the release's news (SOULS_WEB, SOULS_DATA); every other path is a stream file as above.
 // Usage: node origin.mjs <dir> [port] [host]. Prints `origin <port>`; on SIGTERM or SIGINT prints `stats {json}`
-// (requests by kind, requests per part path, processor seconds) and exits.
+// (requests by kind, requests per part path for the newest of them, processor seconds) and exits.
 //
 // Several processes serve one port (`processCount`, ORIGIN_PROCESSES; #4018: one thread saturated near 1,000 viewers):
 // this one then only starts them, starts again any that ends, and sums their figures (`supervise`).
@@ -130,29 +130,65 @@ export function kindOf(path) {
   return 'immutable';
 }
 
+/** The most paths of numbered files (parts) a process keeps its requests for: 34 minutes of one busy world's parts. */
+const PATHS_MOST = 4096;
+const NUMBERED = /(?:^|\/)\d+$/;
+
+/**
+ * Counts by key for the newest `most` keys at most (#5667): the newest half, and the half before it, which goes all at
+ * once when the newest is full. A key used again moves to the newest with its count. `dropped` counts those let go; one
+ * of them that comes back starts again from 1, and can be let go again.
+ */
+export function recentCounts(most) {
+  let newest = new Map(), before = new Map(), dropped = 0;
+  return {
+    add(key) {
+      let n = newest.get(key);
+      if (n === undefined) {
+        n = before.get(key) ?? 0;
+        before.delete(key);
+        if (newest.size >= most / 2) {
+          dropped += before.size;
+          before = newest;
+          newest = new Map();
+        }
+      }
+      newest.set(key, n + 1);
+    },
+    entries: () => [...before, ...newest],
+    get size() { return before.size + newest.size; },
+    get dropped() { return dropped; },
+  };
+}
+
+/** What keeping one file costs beside its bytes: its path, version, ETag and entries (about 1 KB, measured on #5667). */
+const HELD_EACH = 1024;
+
 /**
  * Immutable files shared by path: `get(file)` gives `{ body, etag }` for the file as it is on disk now, reading it
  * only when no request in flight, no held buffer and no buffer a response still holds has that version (inode,
- * size, modification time). `held` is the newest buffers up to `cacheBytes`; `live` finds any other still in use.
+ * size, modification time). `held` is the newest buffers up to `cacheBytes`, each counted as its bytes and HELD_EACH, so
+ * small and empty files have a limit too; `live` finds any other still in use.
  * `stats.reads` counts reads from disk.
  */
 export function sharedFiles(cacheBytes, stats = {}) {
   const held = new Map(); // file -> entry, oldest first
   const live = new Map(); // file -> { version, etag, ref: WeakRef(body) }
   const reading = new Map(); // file -> { version, promise }
+  const cost = (e) => e.body.length + HELD_EACH;
   const gone = new FinalizationRegistry(({ file, ref }) => { if (live.get(file)?.ref === ref) live.delete(file); });
   let heldBytes = 0;
   stats.reads = 0;
   const hold = (file, e) => {
     const old = held.get(file);
-    if (old) { held.delete(file); heldBytes -= old.body.length; }
-    if (e.body.length > cacheBytes) return;
+    if (old) { held.delete(file); heldBytes -= cost(old); }
+    if (cost(e) > cacheBytes) return;
     held.set(file, e);
-    heldBytes += e.body.length;
+    heldBytes += cost(e);
     for (const [f, o] of held) {
       if (heldBytes <= cacheBytes) break;
       held.delete(f);
-      heldBytes -= o.body.length;
+      heldBytes -= cost(o);
     }
   };
   return async (file) => {
@@ -187,7 +223,7 @@ export function sharedFiles(cacheBytes, stats = {}) {
  */
 export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, stallMs = 20_000 } = {}) {
   const root = resolve(dir), pages = siteRoutes(site), worlds = worldRoutes(site.worldRoutes), upgrade = upgradeRefusal(site.client);
-  const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, perPath: new Map(), bytes: {} }; // bytes: served, by first segment (O11)
+  const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, perPath: recentCounts(PATHS_MOST), bytes: {} }; // bytes: served, by first segment (O11)
   const shared = sharedFiles(cacheBytes, stats);
   const encode = encoder(stats);
   const server = createServer(async (req, res) => {
@@ -213,6 +249,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     }
     let file = normalize(resolve(root, rel));
     if (!file.startsWith(root + sep)) return miss();
+    const served = file.slice(root.length + 1); // what it counts as: one name for a file, however its URL is written
     // V4: a day's event index whose hours split off sits in the day's directory, beside them, as `day` (worldd's
     // history mirror); its URL stays the day's.
     if (EVENTS_DAY.test(rel) && (await stat(file).then((s) => s.isDirectory(), () => false))) file = join(file, 'day');
@@ -259,8 +296,11 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       return res.writeHead(304, { 'cache-control': REVALIDATE, etag: headers.etag, ...(headers.vary ? { vary: headers.vary } : {}) }).end();
     }
     stats[kind]++;
-    stats.perPath.set(rel, (stats.perPath.get(rel) ?? 0) + 1);
-    if (req.method === 'GET') stats.bytes[rel.split('/')[0]] = (stats.bytes[rel.split('/')[0]] ?? 0) + body.length;
+    if (NUMBERED.test(served)) stats.perPath.add(served);
+    if (req.method === 'GET') {
+      const first = served.split(sep, 1)[0];
+      stats.bytes[first] = (stats.bytes[first] ?? 0) + body.length;
+    }
     headers['content-length'] = body.length;
     res.writeHead(status, headers);
     if (req.method === 'HEAD') return res.end();
@@ -305,7 +345,11 @@ export function processCount(env = process.env, cores = availableParallelism(), 
   return Math.max(1, cores - (Number.isFinite(reserve) && reserve >= 0 ? reserve : 2));
 }
 
-/** The `stats` line printed at exit, from one or more processes' ends (`{ pointer, immutable, miss, parts, cpuSeconds }`). */
+/**
+ * The `stats` line printed at exit, from one or more processes' ends (`{ pointer, immutable, miss, parts, partsDropped,
+ * cpuSeconds }`). The part figures are of the newest part paths each process kept; `partsDropped` is how many it let go,
+ * so they are of every part only when it is 0. The others are exact.
+ */
 export function endStats(ends) {
   const perPart = new Map();
   for (const e of ends) for (const [p, n] of Object.entries(e.parts)) perPart.set(p, (perPart.get(p) ?? 0) + n);
@@ -314,6 +358,7 @@ export function endStats(ends) {
     pointer: sum('pointer'), immutable: sum('immutable'), miss: sum('miss'),
     parts: parts.length, perPartMax: Math.max(0, ...parts),
     perPartMean: parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0,
+    partsDropped: sum('partsDropped'),
     cpuSeconds: sum('cpuSeconds'),
   };
 }
@@ -336,8 +381,8 @@ function serveOne(dir, port, host, every) {
   };
   const end = () => {
     const f = figures();
-    const parts = Object.fromEntries([...stats.perPath].filter(([p]) => /(^|\/)\d+$/.test(p)));
-    return { pointer: f.pointer, immutable: f.immutable, miss: f.miss, parts, cpuSeconds: f.cpu_s };
+    const parts = Object.fromEntries(stats.perPath.entries());
+    return { pointer: f.pointer, immutable: f.immutable, miss: f.miss, parts, partsDropped: stats.perPath.dropped, cpuSeconds: f.cpu_s };
   };
   server.listen({ port: Number(port), host, reusePort: child }, () => {
     if (child) process.send({ listening: server.address().port });

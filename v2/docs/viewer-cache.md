@@ -11,7 +11,8 @@ price are the owner's (C4 on #2636).
 1. **A plain file server over the stream writer's directory**, apart from the world process: `node
    v2/tools/origin/origin.mjs <dir> [port] [host]`. The world writes files (whole, then renamed); the origin only reads
    them. A world that stops or restarts never stops the origin, and an origin under load never slows the world.
-   Every request for one immutable file shares one buffer of it (the newest 64 MB stay held, `ORIGIN_CACHE_MB`), so
+   Every request for one immutable file shares one buffer of it (the newest 64 MB stay held, `ORIGIN_CACHE_MB`, each
+   counted as its bytes and 1 KB, about what keeping it costs, so tiny and empty files have a limit too), so
    a join wave all asking for a 9 MB baseline costs the origin one copy, not one per request (#4018). Each request
    still checks the file on disk; the pointer is read afresh every time. A body goes out 256 KB at a time, and a
    reader that takes nothing for 20 s is let go (its connection closed, counted as `stalled`; the page starts again
@@ -188,7 +189,8 @@ A3 and A4 wait for C4 (#2636). With a CDN named and its test window given:
    `"pass":true` (A4 and the header check).
 4. From one or more other machines: `node v2/tools/readers/readers.mjs https://<CDN address> <stream path> 200 600 4`,
    then stop the origin with Ctrl-C and keep its `stats` line; then the same with 2,000 readers on a fresh world and
-   origin. A3 holds when `perPartMax` is at most the number of edge locations that served (1 with a shield) in both
-   arms and the two `cpuSeconds` differ by under 10 %.
+   origin. A3 holds when `partsDropped` is 0 (a process keeps its counts for the newest 4,096 part paths, so above 0
+   the part figures leave some out), `perPartMax` is at most the number of edge locations that served (1 with a
+   shield) in both arms and the two `cpuSeconds` differ by under 10 %.
 5. Post the table on #2711 in the form of the pilot's. The CDN's name may be published; an account id, an address
    or a machine's name may not.
