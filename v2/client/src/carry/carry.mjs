@@ -772,7 +772,11 @@ function intentsOf(req, ctx) {
         const ends = ctx.crewEnds?.(req.crew) ?? null, line = ends && [ends.at[0][0] - ends.at[1][0], ends.at[0][1] - ends.at[1][1]];
         const lf = line ? Math.hypot(...line) : 0;
         const w = lf ? [line[0] / lf, line[1] / lf] : null;
-        let u = !w || Math.abs(dot(sz, w)) >= Math.abs(dot(sx, w)) ? sz : sx;
+        // #5658: a load that lies is seated along its own length (its entry's longest side: the slot's z for a beam,
+        // its x for a 2x4), so its crew lines up on that, whichever way it arrived; a part that stands (a frame,
+        // its length upright), or one the copy does not place, on whichever the crew's line runs nearer, as before.
+        const lying = ctx.heldBy?.(req.crew), long = lying ? loadOf(kinds[kindOf(lying)])?.axis : undefined;
+        let u = long === 2 ? sz : long === 0 ? sx : !w || Math.abs(dot(sz, w)) >= Math.abs(dot(sx, w)) ? sz : sx;
         if (w && dot(u, w) < 0) u = [-u[0], -u[1]];
         // A slot off the bay's middle across that line (a beam's, at the frames' posts) is reached from its own side:
         // the load stops lined up on the slot's axis outside the bay, and `part put` sets it in on the world's straight
