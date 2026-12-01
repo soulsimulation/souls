@@ -1332,6 +1332,10 @@ function toJoinOf(rows, metres) {
     // its goal is not to be taken (a frame on its stand sits in the stand's slot and is)
     const loadId = isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) && busy.parent === groundIn(rows) && ![...rows.values()].some((r) => r.parent === busy.id && !r.soul) ? (busy.load ?? state.opened?.[busy.id] ?? null) : null;
     const load = loadId && rows.get(loadId);
+    // #5658: a crew on the ground that holds nothing and names nothing to bring (its part was set down and its opener
+    // has let go) has nothing left for anyone in it: each lets go, whoever leads
+    const empty = isCrew(busy.kind) && busy.parent === groundIn(rows) && ![...rows.values()].some((r) => r.parent === busy.id && !r.soul);
+    if (empty && !rows.get(busy.load ?? state.opened?.[busy.id] ?? '') && !g) return [`your crew (${busy.id}) holds nothing and names nothing to bring: let go: \`carry leave ${busy.id}\``];
     if (load && !isCrew(rows.get(load.parent)?.kind) && load.parent !== (g?.bay ?? state.goals?.[busy.id]?.bay) && (busy.members?.length ?? 0) >= crewNeeds(kinds[load.entry ?? load.kind])) {
       // where it goes, when known: the world's goal, else the one this Soul named (`state.goals`)
       const to = bay ? `${Object.keys(kinds[bay.entry ?? bay.kind]?.slots ?? {})[g.slot - 1] ?? 'a slot'} of ${bay.name ?? 'the structure'}` : state.goals?.[busy.id] && rows.get(state.goals[busy.id].bay) ? `${state.goals[busy.id].slot} of ${rows.get(state.goals[busy.id].bay).name ?? 'the structure'}` : null;

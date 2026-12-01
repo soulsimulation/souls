@@ -918,9 +918,11 @@ function heldExtent(ctx, crew) {
  *  film stood a beam's carriers so, 0.76 m from its middle), and the least that is from the middle for it to be used. */
 export const INSIDE_GRIP = 437_000;
 export const INSIDE_LEAST = 600_000;
-/** The farthest outside its slot's own line a crew stops to put its load in, µm (#5658): where a beam's crew stands in
- *  the first build's film (tools/playtest/rack-bay/first-build.mjs MOUTH), well inside a put's reach. */
-export const MOUTH_NEAR = 450_000;
+/** The farthest outside its slot's own line a crew stops to put its load in, µm (#5658): inside a put's reach, and near
+ *  enough that a carrier standing INSIDE_GRIP inside the load's end reaches its hold when the load is at its place,
+ *  with a walk's 0.1 m to spare (from 0.45 m, the first build's film's stop, one stood 711 mm from its grip: 11 mm
+ *  past its reach). */
+export const MOUTH_NEAR = 380_000;
 function mouthOf(ctx, req, bay, s, u, mid) {
   const b = ctx.kinds[ctx.kindOf(req.where)]?.geometry?.bounds_mm;
   if (!Array.isArray(b) || b.length !== 3) return null;
