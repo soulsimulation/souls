@@ -36,15 +36,15 @@
 // Several processes serve one port (`processCount`, ORIGIN_PROCESSES; #4018: one thread saturated near 1,000 viewers):
 // this one then only starts them, starts again any that ends, and sums their figures (`supervise`).
 import { fork } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { promisify } from 'node:util';
-import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
+import { brotliCompress, constants as zlib, createBrotliCompress, createGzip, gzip } from 'node:zlib';
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realpathSync } from 'node:fs';
+import { close as closeFile, fstat, open as openFile, read as readFrom, realpathSync, write as writeTo } from 'node:fs';
 import { noPage, siteRoutes, wantsPage } from './site.mjs';
 import { upgradeRefusal } from './upgrade-refusal.mjs';
 import { worldRoutes } from './world-routes.mjs';
@@ -182,8 +182,8 @@ export function sharedFiles(cacheBytes, stats = {}) {
 
 /** #5239: joined objects. The page's side, and their format, is apps/web/src/v2-engine/source/joined.ts. */
 export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4;
-/** The largest one that is made in memory, so it can be packed and shared; a larger one goes straight from its files. */
-export const JOINED_WHOLE = 4 * 2 ** 20;
+/** A joined object is built through one buffer of PIECE bytes, and each answer is sent through one of at most SEND. */
+const PIECE = 64 * 1024, SEND = 16 * 1024;
 /** How long joined words are shared before they are read from the disk again: removed words (W7) go at most this much
  *  later than from their own file. */
 const WORDS_MS = 1000;
@@ -198,125 +198,235 @@ export function joinedOf(path) {
   return from % most === 0 && to >= from && to - from < most && (to + 1) % STEP === 0 ? { from, to, kind } : null;
 }
 
+/** A file by its plain descriptor: a FileHandle that is ever lost while open ends the process (Node closes it and throws). */
+const files = { open: promisify(openFile), stat: promisify(fstat), read: promisify(readFrom), write: promisify(writeTo), close: promisify(closeFile) };
+const opened = async (path, flags, mode) => {
+  const fd = await files.open(path, flags, mode);
+  return { stat: () => files.stat(fd), read: (...a) => files.read(fd, ...a), write: (...a) => files.write(fd, ...a), close: () => files.close(fd) };
+};
+
+/** A joined object's file: opened, then its name is taken away at once, so it is gone when closed, or if the process
+ *  ends in any way. Only an end between the two leaves anything: this process's one name, for an empty file. */
+const temporary = (tempDir) => {
+  const path = join(tempDir, `souls-joined-${process.pid}-${randomUUID()}`);
+  return async () => {
+    const file = await opened(path, 'wx+', 0o600);
+    try { await unlink(path); } catch (e) { await file.close(); throw e; }
+    return file;
+  };
+};
+
 /**
- * Joined objects: `get(dir, joined, encoding)` gives `{ size, etag, encoding, chunks }`, `chunks()` its bytes in order.
- * It throws unless every part in the range is there, and for words every words file too, so an object is never sent
- * without one. The writer names a part, then its words (each part has them), then the pointer (worldd's
- * PublicWriter::flush): a part alone does not say its words are there, and nor does one in a generation being pruned.
+ * Joined objects: `get(dir, joined, encoding)` gives `{ size, etag, encoding, read(buffer, at), done() }`; the caller calls
+ * `done` once. It throws (a miss) unless every part in the range is there, and for words every words file too: the
+ * writer names a part, then its words (each part has them), then the pointer (worldd's PublicWriter::flush), so a part
+ * alone does not say its words are there, and nor does one in a generation being pruned.
  *
- * One of at most JOINED_WHOLE is made in memory and packed, once for all who ask while it is made or kept. Those kept
- * (as sent) are the newest within `keepBytes`. Those being made hold at most `buildBytes` together, three times each
- * one's size (its files, the object, its packed bytes). Both are for every world together, and neither makes anyone
- * wait or go without: one that would pass them, and any larger one, goes straight from its files, one at a time and
- * unpacked. A kept one is made again when its first or last part is another file, and joined words after WORDS_MS.
- * `stats` counts those `built` and `straight`, and has the bytes kept, being made now and at most. `onMade` is given
- * each object made, before it is packed (tests).
+ * None is held in memory. One at a time is built, from its files, through a small buffer and the packer, to a file with
+ * no name (`temporary`), and only once it is whole is it sent, from that file, to all who asked. For all worlds together:
+ * at most `queueMost` are being built or waiting to be, `fileMost` files hold `fileBytes`, and `sendMost` requests wait or are
+ * being sent, one small buffer each (`SEND`). Nobody waits for a build for more than `waitMs`. Past any of these, or when
+ * the temporary folder is full, missing or stuck, it is a miss: the page reads each file on its own. The files' reads and
+ * writes are made one at a time, so a stuck disk holds one of the process's few file threads and single files go on.
+ *
+ * A kept object goes, the one used longest ago first, when there is no room for another, but never while it is being
+ * sent. One is built again when its first or last part is another file, and joined words after WORDS_MS.
+ * `stats`: those `built`, `failed` and `late` (a wait that ended first, or no room to wait); `files`, `fileBytes`, `building`,
+ * `queued` and `sending` now, and each at most.
  */
-export function joinedFiles({ shared, encode, keepBytes = 16 * 2 ** 20, buildBytes = 32 * 2 ** 20, stats = {}, onMade = () => {} }) {
-  const kept = new Map(); // name -> { version, at, size, ... }, oldest first
-  const making = new Map(); // name -> { version, promise }
-  Object.assign(stats, { built: 0, straight: 0, keptBytes: 0, buildingBytes: 0, buildingMost: 0 });
+export function joinedFiles({ tempDir = process.env.ORIGIN_JOINED_DIR || tmpdir(), openTemp = temporary(tempDir), fileBytes = 16 * 2 ** 20,
+  fileMost = 256, queueMost = 64, waitMs = 1000, sendMost = 1024, stats = {} } = {}) {
+  const kept = new Map(); // name -> object, used longest ago first
+  const making = new Map(); // name and version -> promise of an object
+  Object.assign(stats, { built: 0, failed: 0, late: 0 });
+  for (const k of ['files', 'fileBytes', 'building', 'queued', 'sending']) stats[k] = stats[`${k}Most`] = 0;
+  const count = (k, n) => { stats[k] += n; stats[`${k}Most`] = Math.max(stats[`${k}Most`], stats[k]); };
+  let turn = Promise.resolve(), disk = Promise.resolve();
+  const onDisk = (act) => {
+    const acted = disk.then(act);
+    disk = acted.catch(() => {});
+    return acted;
+  };
+  const free = (o) => { // once nothing reads it
+    if (o.used || !o.gone || o.freed) return;
+    o.freed = true;
+    count('files', -1);
+    count('fileBytes', -o.size);
+    if (o.file) onDisk(() => o.file.close()).catch(() => {});
+  };
   const drop = (name) => {
-    const e = kept.get(name);
-    if (e && kept.delete(name)) stats.keptBytes -= e.size;
+    const o = kept.get(name);
+    if (!o) return;
+    kept.delete(name);
+    o.gone = true;
+    free(o);
   };
-  const keep = (name, e) => {
-    drop(name);
-    if (e.size > keepBytes) return;
-    kept.set(name, e);
-    stats.keptBytes += e.size;
-    for (const old of kept.keys()) {
-      if (stats.keptBytes <= keepBytes) break;
-      drop(old);
+  /** Makes room for one more file, or `bytes` more, by letting go of kept objects nobody is reading. */
+  const room = (files, bytes) => {
+    const full = () => stats.files + files > fileMost || stats.fileBytes + bytes > fileBytes;
+    for (const [name, o] of kept) {
+      if (!full()) return;
+      if (!o.used) drop(name);
     }
+    if (full()) throw new Error('no room');
   };
-  const statOf = async (file) => {
-    const s = await stat(file);
+  const statOf = (s) => {
     if (!s.isFile()) throw new Error('not a file');
-    return { size: s.size, version: `${s.ino}:${s.size}:${s.mtimeMs}` };
+    return `${s.ino}:${s.size}:${s.mtimeMs}`;
   };
-  /** Each file's length, then its bytes, read as they are taken. A file gone or changed since it was counted throws. */
-  async function* straight(files) {
-    for (const { path, size } of files) {
-      const head = Buffer.allocUnsafe(4);
-      head.writeUInt32BE(size);
-      yield head;
-      if (!size) continue;
-      const { body } = await shared(path);
-      if (body.length !== size) throw new Error('changed');
-      yield body;
-    }
-  }
-  const make = async (name, dir, { from, to, kind }, encoding, version) => {
-    const at = performance.now(), paths = Array.from({ length: to - from + 1 }, (_, k) => join(dir, String(from + k)));
-    const parts = await Promise.all(paths.map(statOf));
-    const found = kind === 'parts' ? parts : await Promise.all(paths.map((p) => statOf(`${p}.text`)));
-    const files = found.map((f, k) => ({ path: kind === 'parts' ? paths[k] : `${paths[k]}.text`, size: f.size }));
-    const size = files.reduce((n, f) => n + 4 + f.size, 0), cost = size * 3;
-    // Its tag is of which files it holds, not of their bytes, so it is known before any of them is read.
-    const etag = `"${createHash('sha256').update(found.map((f) => f.version).join(' ')).digest('hex')}"`;
-    if (size > JOINED_WHOLE || stats.buildingBytes + cost > buildBytes) {
-      stats.straight++;
-      return { size, etag, encoding: null, chunks: () => straight(files) };
-    }
-    stats.buildingBytes += cost;
-    stats.buildingMost = Math.max(stats.buildingMost, stats.buildingBytes);
+  const build = async (name, dir, { from, to, kind }, encoding, version) => {
+    room(1, 0);
+    const o = { version, at: performance.now(), size: 0, used: 1, gone: false, freed: false, file: null, encoding };
+    count('files', 1);
+    count('building', 1);
+    const packer = encoding === 'br' ? createBrotliCompress({ params: { [zlib.BROTLI_PARAM_QUALITY]: 5 } }) : encoding === 'gzip' ? createGzip({ level: 6 }) : null;
     try {
-      const chunks = [];
-      for await (const chunk of straight(files)) chunks.push(chunk);
-      const whole = Buffer.concat(chunks, size);
+      o.file = await onDisk(openTemp);
+      const store = async (b) => {
+        for (let at = 0; at < b.length;) {
+          room(0, b.length - at);
+          const { bytesWritten } = await onDisk(() => o.file.write(b, at, b.length - at, o.size));
+          if (!bytesWritten) throw new Error('not written');
+          count('fileBytes', bytesWritten);
+          o.size += bytesWritten;
+          at += bytesWritten;
+        }
+      };
+      const packed = packer && (async () => { for await (const b of packer) await store(b); })();
+      packed?.catch(() => {});
+      // The buffer is filled again only once the packer, or the file, has taken what it holds.
+      const put = packer ? (b) => Promise.race([packed.then(() => { throw new Error('ended early'); }),
+        new Promise((ok, no) => packer.write(b, (e) => (e ? no(e) : ok())))]) : store;
+      const buffer = Buffer.allocUnsafeSlow(PIECE), found = createHash('sha256');
+      for (let n = from; n <= to; n++) {
+        const part = join(dir, String(n));
+        if (kind === 'words') statOf(await stat(part));
+        const source = await opened(kind === 'words' ? `${part}.text` : part, 'r');
+        try {
+          const s = await source.stat();
+          found.update(`${statOf(s)} `);
+          buffer.writeUInt32BE(s.size);
+          let held = 4;
+          for (let at = 0; at < s.size;) {
+            const { bytesRead } = await source.read(buffer, held, Math.min(PIECE - held, s.size - at), at);
+            if (!bytesRead) throw new Error('cut short');
+            at += bytesRead;
+            held += bytesRead;
+            if (held === PIECE) { await put(buffer.subarray(0, held)); held = 0; }
+          }
+          if (held) await put(buffer.subarray(0, held));
+        } finally { await source.close(); }
+      }
+      if (packer) { packer.end(); await packed; }
+      // Its tag is of which files it holds, not of their bytes.
+      o.etag = `${packer ? 'W/' : ''}"${found.digest('hex')}"`;
       stats.built++;
-      onMade(whole);
-      const packed = encoding && size >= COMPRESS_FROM ? await encode(whole, encoding) : null, body = packed ?? whole;
-      const made = { version, at, size: body.length, etag: packed ? `W/${etag}` : etag, encoding: packed ? encoding : null, chunks: () => [body] };
-      keep(name, made);
-      return made;
-    } finally { stats.buildingBytes -= cost; }
-  };
-  return async (dir, joined, encoding) => {
-    const name = `${dir}/${joined.from}-${joined.to}.${joined.kind} ${encoding}`;
-    const version = (await Promise.all([joined.from, joined.to].map((n) => statOf(join(dir, String(n)))))).map((f) => f.version).join(' ');
-    const e = kept.get(name);
-    if (e?.version === version && (joined.kind === 'parts' || performance.now() - e.at < WORDS_MS)) { keep(name, e); return e; }
-    drop(name);
-    let m = making.get(name);
-    if (m?.version !== version) {
-      m = { version, promise: make(name, dir, joined, encoding, version).finally(() => { if (making.get(name) === m) making.delete(name); }) };
-      making.set(name, m);
+      drop(name);
+      kept.set(name, o);
+      // Held until all who wait for it have taken it, so the next one built cannot take its room first.
+      setImmediate(() => { o.used--; free(o); });
+      return o;
+    } catch (e) {
+      stats.failed++;
+      o.gone = true;
+      o.used--;
+      free(o);
+      throw e;
+    } finally {
+      packer?.destroy();
+      count('building', -1);
     }
-    return m.promise;
   };
+  const ask = (key, ...what) => {
+    let m = making.get(key);
+    if (m) return m;
+    if (making.size >= queueMost) throw new Error('busy');
+    const until = performance.now() + waitMs;
+    count('queued', 1);
+    m = turn.then(() => {
+      if (performance.now() > until) throw new Error('late'); // nobody who asked first is still waiting
+      return build(...what);
+    }).finally(() => { making.delete(key); count('queued', -1); });
+    turn = m.catch(() => {});
+    making.set(key, m);
+    return m;
+  };
+  const find = async (dir, joined, encoding) => {
+    const name = `${dir}/${joined.from}-${joined.to}.${joined.kind} ${encoding}`;
+    const version = (await Promise.all([joined.from, joined.to].map((n) => stat(join(dir, String(n)))))).map(statOf).join(' ');
+    let o = kept.get(name);
+    if (o && (o.version !== version || (joined.kind === 'words' && performance.now() - o.at >= WORDS_MS))) { drop(name); o = undefined; }
+    if (!o) {
+      let timer;
+      const late = new Promise((_, no) => { timer = setTimeout(no, waitMs, new Error('late')); });
+      try {
+        o = await Promise.race([ask(`${name} ${version}`, name, dir, joined, encoding, version), late]);
+      } catch (e) {
+        if (e.message === 'late' || e.message === 'busy') stats.late++;
+        throw e;
+      } finally { clearTimeout(timer); }
+    }
+    if (o.gone) throw new Error('gone');
+    kept.delete(name);
+    kept.set(name, o);
+    return o;
+  };
+  const get = async (dir, joined, encoding) => {
+    if (stats.sending >= sendMost) throw new Error('busy');
+    count('sending', 1);
+    let o;
+    try {
+      o = await find(dir, joined, encoding);
+    } catch (e) {
+      count('sending', -1);
+      throw e;
+    }
+    o.used++;
+    let over = false;
+    return {
+      size: o.size, etag: o.etag, encoding: o.encoding,
+      read: (buffer, at) => onDisk(() => o.file.read(buffer, 0, Math.min(buffer.length, o.size - at), at)).then((r) => r.bytesRead),
+      done: () => {
+        if (over) return;
+        over = true;
+        count('sending', -1);
+        o.used--;
+        free(o);
+      },
+    };
+  };
+  return { get, close: () => { for (const name of [...kept.keys()]) drop(name); } };
 }
 
-/** Sends `chunks`, a slice at a time, each once the last has drained. Cuts the answer if one cannot be had. */
-async function sendChunks(res, chunks) {
+/** Sends a joined object through one small buffer, filled again only once the connection has taken what it holds. */
+async function sendJoined(res, made) {
+  const closed = new Promise((_, no) => res.once('close', () => no(new Error('closed'))));
+  closed.catch(() => {});
   try {
-    for await (const chunk of chunks) {
-      for (let at = 0; at < chunk.length; at += SLICE) {
-        if (!res.write(chunk.subarray(at, at + SLICE))) {
-          await new Promise((ok, no) => {
-            const closed = () => no(new Error('closed'));
-            res.once('close', closed);
-            res.once('drain', () => { res.off('close', closed); ok(); });
-          });
-        }
-      }
+    const buffer = Buffer.allocUnsafeSlow(Math.min(SEND, made.size));
+    for (let at = 0; at < made.size;) {
+      if (res.destroyed) return;
+      const n = await made.read(buffer, at);
+      if (!n) throw new Error('cut short');
+      at += n;
+      await Promise.race([closed, new Promise((ok, no) => res.write(buffer.subarray(0, n), (e) => (e ? no(e) : ok())))]);
     }
     res.end();
-  } catch { res.destroy(); }
+  } catch { res.destroy(); } finally { made.done(); }
 }
 
 /**
  * An origin over `dir`, with the site's pages from `site` ({web, data}; site.mjs). `stats` counts what it served.
- * `cacheBytes` bounds the immutable buffers held after their requests end (sharedFiles), `joinedBytes` and
- * `buildBytes` the joined objects kept and being made (joinedFiles; `stats.joined`). `stallMs` is how long a response may go with its reader taking nothing before the connection is closed (`stats.stalled`).
+ * `cacheBytes` bounds the immutable buffers held after their requests end (sharedFiles), and `joinedLimits` are the
+ * joined objects' limits (joinedFiles; `stats.joined`). `stallMs` is how long a response may go with its reader taking
+ * nothing before the connection is closed (`stats.stalled`).
  */
-export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, joinedBytes, buildBytes, onJoined, stallMs = 20_000 } = {}) {
+export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, joinedLimits, stallMs = 20_000 } = {}) {
   const root = resolve(dir), pages = siteRoutes(site), worlds = worldRoutes(site.worldRoutes), upgrade = upgradeRefusal(site.client);
   const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, perPath: new Map(), bytes: {}, joined: {} }; // bytes: served, by first segment (O11)
   const shared = sharedFiles(cacheBytes, stats);
   const encode = encoder(stats);
-  const joinedFile = joinedFiles({ shared, encode, keepBytes: joinedBytes, buildBytes, stats: stats.joined, onMade: onJoined });
+  const joinedObjects = joinedFiles({ ...joinedLimits, stats: stats.joined });
   const server = createServer(async (req, res) => {
     const miss = () => {
       stats.miss++;
@@ -348,7 +458,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     const joined = joinedOf(file.slice(root.length));
     if (joined) {
       let made;
-      try { made = await joinedFile(dirname(file), joined, chooseEncoding(req.headers['accept-encoding'])); } catch { return miss(); }
+      try { made = await joinedObjects.get(dirname(file), joined, chooseEncoding(req.headers['accept-encoding'])); } catch { return miss(); }
       stats.immutable++;
       stats.perPath.set(rel, (stats.perPath.get(rel) ?? 0) + 1);
       if (req.method === 'GET') stats.bytes[rel.split('/')[0]] = (stats.bytes[rel.split('/')[0]] ?? 0) + made.size;
@@ -356,9 +466,9 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
         'content-type': 'application/octet-stream', 'cache-control': joined.kind === 'words' ? TEXT : IMMUTABLE, etag: made.etag,
         vary: 'accept-encoding', ...(made.encoding ? { 'content-encoding': made.encoding } : {}), 'content-length': made.size,
       });
-      if (req.method === 'HEAD') return res.end();
+      if (req.method === 'HEAD') { made.done(); return res.end(); }
       res.setTimeout(stallMs, () => { stats.stalled++; res.destroy(); });
-      return sendChunks(res, made.chunks());
+      return sendJoined(res, made);
     }
     let body, etag;
     try {
@@ -422,6 +532,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     };
     more();
   });
+  server.on('close', joinedObjects.close);
   server.on('upgrade', worlds.upgrade);
   server.keepAliveTimeout = 60_000;
   return { server, stats };
