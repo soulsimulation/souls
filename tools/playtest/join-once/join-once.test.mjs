@@ -44,13 +44,18 @@ test('#5381: the meal world is the core kit\'s benches and the meal drawn from i
   assert.equal(map.rows.find((r) => r.def === 'core/shared_meal@1').entry, entry.kind);
 });
 
-test('#5382: the party is joined the same way: the host by name at the cake, a guest by a plain join, each left by its own form', () => {
-  const entry = entryOf(CASES.party);
-  assert.equal(talkShaped(entry), true, 'the client offers it unchanged');
-  assert.deepEqual(rolesOf(entry), [
-    { role: 'host', most: 1, need: 'required', enter: 'host_the_party', exit: 'stop_hosting', seat: null, own: 'place' },
-    { role: 'guest', most: 12, need: 'optional', enter: 'join_the_party', exit: 'leave_the_party', seat: 'seat', own: null },
-  ]);
+test('#5382: the party has the same shape: a required host at the cake in the thing, guests who sit near, one form in and one out each', () => {
+  const e = entryOf(CASES.party);
+  assert.deepEqual(e.roles.host, { need: 'required', places: { in: 'this', slots: ['at_the_cake'] } });
+  assert.equal(e.slots.at_the_cake.at_mm[1], 0, 'the host stands at floor height');
+  assert.deepEqual(e.roles.guest, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 6000 } });
+  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
+  for (const [role, enter, exit] of [['host', 'host_the_party', 'stop_hosting'], ['guest', 'join_the_party', 'leave_the_party']]) {
+    assert.equal(e.forms[enter].who, 'anyone');
+    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
+    assert.deepEqual(e.forms[exit].who, { link: role });
+    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
+  }
   const { template } = sceneOf(CASES.party);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/party@1', 'core/bench@1', 'core/bench@1']);
 });
