@@ -41,6 +41,9 @@ export const MIN_CUT = 6, FRESH = 10, ARRIVAL = 12, PAIR_LINGER = MIN_CUT;
 export const MIN_HOLD = 8, CONVERSATION_MIN_HOLD = 12, MAX_HOLD = 24, CONVERSATION_MAX_HOLD = 36, LANDMARK_HOLD = 14, OPENING = 7;
 /** Below this, nothing is happening: show the town. */
 export const LANDMARK_SCORE = 2.5;
+/** C21 (`cast` option): a walking Soul's turn between town views lasts at most CAST_HOLD seconds; a walker moves at
+ *  least CAST_SPEED m/s. */
+export const CAST_HOLD = 18, CAST_SPEED = .6;
 const IN_WATER_Y = -.8, NEAR = 3.2, GROUP = 6, CONVERSATION_RECENT = 40, BAN_SECONDS = 40, COOLDOWN = 30;
 /** #2202: novelty decays over NOVELTY seconds; the draw is among candidates within BAND of the best priority; a place is a
  *  PLACE_CELL-metre grid cell; activity changes count as motion for MOTION_WINDOW seconds. */
@@ -179,8 +182,11 @@ type TalkScene = { id: string; rawKey: string; members: readonly string[] };
 
 export class WorldDirector {
   /** #2202: seeded once per page load; tests pass a seed. */
-  constructor(seed: number = Date.now()) { this.random = rng(seed); }
+  constructor(seed: number = Date.now(), options: { cast?: boolean } = {}) { this.random = rng(seed); this.cast = !!options.cast; }
   private random: () => number;
+  /** C21 (Broadcast on the planner, `?broadcast=new`): with nothing happening, town views and walking Souls take turns
+   *  (`cast:<id>`). Without it no line runs differently. */
+  private readonly cast: boolean;
   /** #2202: when each subject (entity), place (cell) and shot type (label) was last on screen. */
   private shown = { subject: new Map<string, number>(), place: new Map<string, number>(), type: new Map<string, number>() };
   /** #2202: one Gumbel draw per candidate key, kept until the next cut, so the choice is stable between cuts. */
@@ -386,6 +392,13 @@ export class WorldDirector {
     const best = this.draw(worth.length ? worth : all, input, effective);
     // Opening: an establishing view of the town before the first cut, unless something big is on.
     if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9)) return this.landmark(input, now, true);
+    if (this.cast && cur?.kind === 'subjects' && cur.key.startsWith('cast:')) {
+      // C21: a walker's turn lasts while it walks, at most CAST_HOLD; something happening takes over by the usual rules
+      // (fresh after MIN_CUT, much better after 3 s, better after MIN_HOLD); then a town view
+      const better = best && effective(best) >= LANDMARK_SCORE ? effective(best) - LANDMARK_SCORE : -Infinity;
+      const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && better >= 4) || (held >= MIN_HOLD && better >= 1));
+      if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus)) return cur; return input.landmarks.length ? this.landmark(input, now, false) : best; }
+    }
     if (cur?.kind === 'subjects') {
       if (curNow && !this.isCooling(cur.key)) {
         const better = best && best.key !== cur.key ? effective(best) - effective(curNow) : -Infinity;
@@ -397,9 +410,29 @@ export class WorldDirector {
     if (cur?.kind === 'landmark' && held < LANDMARK_HOLD && !(best && effective(best) >= 6)) return cur;
     // Nothing is happening (walkers and idlers are not a show): the town tour.
     const threshold = !input.landmarks.length ? -Infinity : LANDMARK_SCORE;
-    if (!best || effective(best) < threshold) return this.landmark(input, now, false);
+    if (!best || effective(best) < threshold) {
+      // C21: after a town view has had its time, the walker least recently shown (never shown first) takes a turn
+      if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input); if (turn) return turn; }
+      return this.landmark(input, now, false);
+    }
     this.landmarkRun = 0;
     return best.key === cur?.key ? this.keep(best) : best;
+  }
+  /** C21: whether a body is walking: labelled so, moving at CAST_SPEED or more, out of the water. */
+  private walker(input: DirectorInput, id: string): boolean {
+    const b = input.bodies.find(x => x.id === id), m = this.motion.get(id);
+    return !!b && !!m && activityScore(b.activity).label === 'walking' && m.speed >= CAST_SPEED && b.p[1] >= IN_WATER_Y;
+  }
+  /** C21: the walker least recently shown; ties (those never shown) are broken by the seeded draw. */
+  private castTurn(input: DirectorInput): SubjectChoice | null {
+    let best: { id: string; at: number; g: number } | null = null;
+    for (const b of input.bodies) {
+      if (!this.walker(input, b.id)) continue;
+      const at = this.shown.subject.get(b.id) ?? -Infinity, g = this.random();
+      if (!best || at < best.at || (at === best.at && g > best.g)) best = { id: b.id, at, g };
+    }
+    if (!best) return null;
+    return { kind: 'subjects', key: 'cast:' + best.id, label: 'walking', score: activityScore('walk').score, focus: best.id, members: [best.id], phase: 'walking', twoShot: false };
   }
   private keep(c: SubjectChoice) { const cur = this.current as SubjectChoice; return { ...c, focus: c.twoShot && cur.focus && c.members.includes(cur.focus) ? cur.focus : c.focus }; }
   private landmark(input: DirectorInput, now: number, opening: boolean): DirectorChoice | null {

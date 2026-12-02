@@ -638,3 +638,12 @@ test('an active member\'s face counts more', () => {
   // the hold at -40° (front +z, so toward +x) looks at a's face
   assert.ok(q(keen, -40) > q(keen, 40) + 0.02, `${q(keen, -40)} ${q(keen, 40)}`);
 });
+
+test('a subject set down by Broadcast opens at eye level; Follow still opens on the wide', () => {
+  const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, walk = along([[0, 0], [60, 0]]);
+  const direct = run(space, walk, 6, far, new FollowPlanner(space), () => ({ direct: true })).frames;
+  assert.notEqual(direct[0].shot, 'wide'); assert.ok(!direct[0].high && heightOver(direct[0]) <= BAND.high + 0.05, `height ${heightOver(direct[0])}`);
+  assert.ok(direct.every((f) => !f.high), 'never on a high wide');
+  assert.equal(direct.filter((f) => f.cut).length, 1, 'one cut, to the shot');
+  assert.equal(run(space, walk, 2, far).frames[0].shot, 'wide');
+});
