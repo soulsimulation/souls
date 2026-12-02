@@ -72,7 +72,7 @@ fn reconstruct(
         return Err("public projection is not a map".into());
     };
     // Transfers/opaque records need their actual owners and frames. Do not invent them.
-    for field in [4, 5, 6] {
+    for field in [4, 8, 9] {
         if let Some(Value::Array(records)) = m.get(&field) {
             if !records.is_empty() {
                 return Err(
@@ -139,6 +139,7 @@ fn reconstruct(
 }
 
 // Catalogue bytes must already match the captured public boot fingerprint.
+#[cfg(test)]
 fn inspect(
     header: &Header,
     projection: &Value,
@@ -146,7 +147,7 @@ fn inspect(
     catalogue: Option<&str>,
     entry: (Id, Vec3),
 ) -> J {
-    match physical(header, projection, entries, catalogue, entry) {
+    match physical(header, projection, entries, catalogue, entry, false) {
         Ok(faults) => obj(vec![("proved", J::Bool(true)), ("faults", J::Arr(faults))]),
         Err(reason) => obj(vec![
             ("proved", J::Bool(false)),
@@ -161,9 +162,15 @@ fn physical(
     entries: &J,
     catalogue: Option<&str>,
     entry: (Id, Vec3),
+    declared_absent: bool,
 ) -> Result<Vec<J>, String> {
-    let catalogue = skills::wear::Catalogue::read(catalogue.ok_or("body-catalogue missing")?)
-        .map_err(|e| format!("body-catalogue: {e}"))?;
+    let catalogue = match catalogue {
+        Some(bytes) => {
+            skills::wear::Catalogue::read(bytes).map_err(|e| format!("body-catalogue: {e}"))?
+        }
+        None if declared_absent => skills::wear::Catalogue::default(),
+        None => return Err("body-catalogue missing".into()),
+    };
     let (tree, nodes) = reconstruct(header, projection)?;
     let kinds = load_entries(entries)?;
     let pins = kinds.admits();
@@ -293,6 +300,209 @@ fn physical(
         }
     }
     Ok(faults)
+}
+
+// One public player persists across samples; no full-capture replay per check.
+struct Session {
+    header: Option<Header>,
+    player: Option<replica::stream::public::PublicPlayer>,
+    entries: J,
+    catalogue: Option<String>,
+    entry: (Id, Vec3),
+    declared_absent: bool,
+    failed: bool,
+}
+impl Session {
+    fn new(
+        entries: J,
+        catalogue: Option<String>,
+        entry: (Id, Vec3),
+        declared_absent: bool,
+    ) -> Self {
+        Self {
+            header: None,
+            player: None,
+            entries,
+            catalogue,
+            entry,
+            declared_absent,
+            failed: false,
+        }
+    }
+    fn command(&mut self, input: &J) -> Result<J, String> {
+        if self.failed {
+            return Err("public observer session already failed".into());
+        }
+        let result = self.apply(input);
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+    fn apply(&mut self, input: &J) -> Result<J, String> {
+        let bytes = |key| {
+            replica::encode::from_hex(
+                input
+                    .get(key)
+                    .and_then(J::str)
+                    .ok_or("public bytes missing")?,
+            )
+            .map_err(|e| format!("public bytes: {e:?}"))
+        };
+        match input
+            .get("op")
+            .and_then(J::str)
+            .ok_or("public operation missing")?
+        {
+            "baseline" => {
+                let h = bytes("header")?;
+                self.player = Some(
+                    replica::stream::public::PublicPlayer::start(&h, &bytes("baseline")?)
+                        .map_err(refusal)?,
+                );
+                self.header = Some(Header::read(&h).map_err(refusal)?);
+            }
+            "part" => {
+                let b = bytes("bytes")?;
+                let p = self.player.as_mut().ok_or("public baseline missing")?;
+                if input.get("deferred") == Some(&J::Bool(true)) {
+                    p.play_deferred(&b).map_err(refusal)?;
+                } else {
+                    p.play(&b).map_err(refusal)?;
+                }
+            }
+            "verify" => self
+                .player
+                .as_mut()
+                .ok_or("public baseline missing")?
+                .verify()
+                .map_err(refusal)?,
+            "cross" => {
+                let g = bytes("generation")?;
+                let d = bytes("digest")?;
+                self.player
+                    .as_mut()
+                    .ok_or("public baseline missing")?
+                    .cross(&g, &d)
+                    .map_err(refusal)?;
+            }
+            "inspect" => {
+                let p = self.player.as_mut().ok_or("public baseline missing")?;
+                p.verify().map_err(refusal)?;
+                let result = physical(
+                    self.header.as_ref().ok_or("public header missing")?,
+                    p.state(),
+                    &self.entries,
+                    self.catalogue.as_deref(),
+                    self.entry,
+                    self.declared_absent,
+                );
+                return Ok(match result {
+                    Ok(faults) => obj(vec![("proved", J::Bool(true)), ("faults", J::Arr(faults))]),
+                    Err(reason) => obj(vec![
+                        ("proved", J::Bool(false)),
+                        ("faults", J::Arr(vec![])),
+                        ("unproved", text(reason)),
+                    ]),
+                });
+            }
+            _ => return Err("unknown public operation".into()),
+        }
+        Ok(obj(vec![("accepted", J::Bool(true))]))
+    }
+}
+
+fn configure(input: &J) -> Result<Session, String> {
+    if input.get("op").and_then(J::str) != Some("configure") {
+        return Err("public configuration required first".into());
+    }
+    let entries = input
+        .get("entries")
+        .ok_or("public entries missing")?
+        .clone();
+    let catalogue = match input.get("catalogue") {
+        Some(J::Str(s)) => Some(s.clone()),
+        Some(J::Null) => None,
+        _ => return Err("public catalogue declaration missing".into()),
+    };
+    let declared_absent = input.get("catalogueAbsent") == Some(&J::Bool(true));
+    if catalogue.is_none() && !declared_absent {
+        return Err("body-catalogue missing".into());
+    }
+    let entry = input.get("entry").ok_or("public entry anchor missing")?;
+    let bytes = replica::encode::from_hex(
+        entry
+            .get("node")
+            .and_then(J::str)
+            .ok_or("public entry node missing")?,
+    )
+    .map_err(|e| format!("entry id: {e:?}"))?;
+    let node = replica::effects::read_id(
+        &replica::encode::decode(&bytes)
+            .map_err(|e| format!("entry id: {e:?}"))?
+            .value,
+    )
+    .map_err(refusal)?;
+    let at = entry
+        .get("at")
+        .and_then(J::arr)
+        .ok_or("public entry position missing")?;
+    if at.len() != 3 {
+        return Err("public entry position has three coordinates".into());
+    }
+    let coordinate = |v: &J| {
+        if let J::Int(n) = v {
+            i64::try_from(*n).map_err(|_| "entry coordinate out of range".to_owned())
+        } else {
+            Err("entry coordinate is not an integer".into())
+        }
+    };
+    let at = Vec3::new(
+        coordinate(&at[0])?,
+        coordinate(&at[1])?,
+        coordinate(&at[2])?,
+    );
+    Ok(Session::new(
+        entries,
+        catalogue,
+        (node, at),
+        declared_absent,
+    ))
+}
+
+pub fn serve() {
+    use std::io::{BufRead, Write};
+    let mut session: Option<Session> = None;
+    let stdin = io::stdin();
+    let mut stdout = io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let result = line
+            .map_err(|e| e.to_string())
+            .and_then(|line| json::parse(&line))
+            .and_then(|input| {
+                if let Some(session) = session.as_mut() {
+                    session.command(&input)
+                } else {
+                    session = Some(configure(&input)?);
+                    Ok(obj(vec![("accepted", J::Bool(true))]))
+                }
+            });
+        let failed = result.is_err();
+        let answer = result.unwrap_or_else(|reason| {
+            obj(vec![
+                ("proved", J::Bool(false)),
+                ("faults", J::Arr(vec![])),
+                ("unproved", text(reason)),
+            ])
+        });
+        if writeln!(stdout, "{}", answer.to_json())
+            .and_then(|_| stdout.flush())
+            .is_err()
+            || failed
+        {
+            break;
+        }
+    }
 }
 
 #[cfg(test)]

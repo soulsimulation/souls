@@ -353,6 +353,10 @@ fn check(input: &J) -> J {
     ])
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--public-stream") {
+        observe::serve();
+        return;
+    }
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
     let input = json::parse(&input).unwrap();
