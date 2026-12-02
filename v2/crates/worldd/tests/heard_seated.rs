@@ -174,6 +174,141 @@ fn heard(b: &mut Bodies) -> Result<Vec<(Id, BTreeSet<Id>)>, Refusal> {
         .collect())
 }
 
+/// The lectern's standing place (`content/kinds/hall/lecture.json`): slot 1 at the floor, its stand point 300 mm away.
+const LECTERN: &str = "{1: 1, 2: 0, 3: [0, 300]}";
+
+fn lectern() -> Id {
+    id(2_000)
+}
+
+/// Stage 3's hall (#5788, `tools/playtest/conference/rehearse.mjs`): the speaker held standing in the lectern's slot,
+/// four listeners seated on two benches, each seat's stand point 4.18 m from the lectern's (as `lecture.json` and
+/// `bench.json` place them), and a passer-by standing 6 m behind the lectern in no seat. Each listener is seated
+/// where it never came within 4 m of the speaker, as a listener who sits down after the talk has begun.
+fn stage3() -> Result<Bodies, Refusal> {
+    let listeners: [(u64, Vec3); 4] = [
+        (1, Vec3::new(-1_612_000, 0, -3_854_000)),
+        (2, Vec3::new(-848_000, 0, -4_090_000)),
+        (3, Vec3::new(848_000, 0, -4_090_000)),
+        (4, Vec3::new(1_612_000, 0, -3_854_000)),
+    ];
+    let mut b = hall(
+        &listeners
+            .iter()
+            .map(|(i, off)| (*i, *off, Stance::Sit, CHAIR))
+            .collect::<Vec<_>>(),
+    )?;
+    let (ground, at) = {
+        let p = b
+            .runner
+            .controller
+            .body(speaker())
+            .expect("the speaker")
+            .pose;
+        (p.frame.node, p.position)
+    };
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let by = Vec3::new(at.x, 0, at.z + 6_000_000);
+    let passer = b.town.surfaces[&ground].place(listener(99), frame, by, Quat::IDENTITY)?;
+    b.add_body(humanoid(), passer)?;
+    b.add_place(PlaceAt {
+        thing: lectern(),
+        place: Place::from_value(&decode(&fixture_bytes(LECTERN)?).unwrap().value)?,
+        point: Vec3::new(at.x, 0, at.z + 300_000),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+    })?;
+    let pose = Pose {
+        frame: Frame {
+            node: lectern(),
+            slot: None,
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    };
+    let refused = b.seat_placed(&Placed::from([(speaker(), (pose, Some(Stance::Stand)))]), 0);
+    assert!(
+        refused.is_empty(),
+        "the speaker is at the lectern: {refused:?}"
+    );
+    Ok(b)
+}
+
+/// #5788 H3 and H4: the speaker says two lines from the lectern; each of the four seated listeners 4.18 m away is
+/// recorded as a hearer of both, in order; the passer-by 6 m off hears neither. On main before #5788 the listeners
+/// were heard by none: a body entered a hearer's set only closer than 4 m, and none had been.
+#[test]
+fn a3_listeners_seated_four_metres_from_the_lectern_hear_both_lines() {
+    let mut b = stage3().expect("stage 3's hall");
+    let c = &b.runner.controller;
+    assert_eq!(
+        c.body(speaker()).expect("the speaker").pose.support,
+        Support::Slot
+    );
+    b.begin(0);
+    b.step(4 * TICK);
+    let talk = SkillShape {
+        name: name("c7:talk"),
+        claims: vec![Want::One(Class::Voice)],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    let c = &mut b.runner.controller;
+    let voice = c.claim(speaker(), &talk).expect("the voice");
+    let lines = [
+        "honeybees find their way home",
+        "by the sun and the smell of it",
+    ];
+    for (n, words) in lines.iter().enumerate() {
+        let line = Line {
+            words: id(9_000 + n as u64),
+            length: length_of(words),
+            reach: Reach::Talk,
+            replace: false,
+        };
+        c.say(speaker(), voice, line).expect("the line");
+    }
+    let long = lines.iter().map(|w| length_of(w)).sum::<i64>();
+    b.step(4 * TICK + long + 8 * TICK);
+    let said: Vec<(Id, Id, BTreeSet<Id>)> = b
+        .heard
+        .iter()
+        .map(|(s, said, _)| (*s, said.words, said.hearers.clone()))
+        .collect();
+    let audience: BTreeSet<Id> = (1..=4).map(listener).collect();
+    for (_, words, hearers) in &said {
+        println!(
+            "A3: {words:?} heard by {} of 4 seated listeners; the passer-by 6 m off {}",
+            hearers.intersection(&audience).count(),
+            if hearers.contains(&listener(99)) {
+                "hears it"
+            } else {
+                "does not"
+            }
+        );
+    }
+    assert_eq!(
+        said.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(),
+        vec![(speaker(), id(9_000)), (speaker(), id(9_001))],
+        "A3: two lines, in order, by the speaker"
+    );
+    for (_, words, hearers) in &said {
+        assert!(
+            audience.is_subset(hearers),
+            "A3: every seated listener hears {words:?}: {hearers:?}"
+        );
+        assert!(
+            !hearers.contains(&listener(99)),
+            "A3: the passer-by beyond talk's reach hears nothing"
+        );
+    }
+}
+
 #[test]
 fn a1_a_seated_and_a_lying_soul_hear_a_speaker_beside_them() {
     let mut b = hall(&[

@@ -1,5 +1,6 @@
 //! Gaze and voice (Engine v2 B11, #2742): in a hall of 1,000 one Soul speaks, and the hearers recorded are exactly the
-//! Souls whose interest set holds the speaker at that instant, the same on two runs and on replay; one body walks,
+//! bodies within talk's reach of it on its node at that instant (#5788; every Soul whose interest set holds the speaker
+//! among them), the same on two runs and on replay; one body walks,
 //! holds something and speaks at once.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,9 +123,9 @@ struct Run {
     /// The utterance's event as written, its bytes.
     bytes: Vec<u8>,
     said: Said,
-    /// The oracle's answer: every Soul whose set holds the speaker.
+    /// The oracle's answer: every body on the speaker's node closer than LEAVE (#5788).
     held: BTreeSet<Id>,
-    /// Hearers between ENTER and LEAVE: in only because they were near before.
+    /// Hearers between ENTER and LEAVE: before #5788, in only if they had been near before.
     band: usize,
 }
 
@@ -203,7 +204,21 @@ fn hall_run() -> Run {
         .filter(|(_, set)| set.contains(&speaker))
         .map(|(b, _)| *b)
         .collect();
-    let (_, p) = place_of(c.body(speaker).expect("the speaker"));
+    let (node, p) = place_of(c.body(speaker).expect("the speaker"));
+    // #5788: talk is heard by every body closer than LEAVE on the speaker's node, whatever it did before; every Soul
+    // whose interest set holds the speaker is among them.
+    assert!(held.is_subset(&s.hearers), "every holder hears");
+    let held: BTreeSet<Id> = c
+        .bodies()
+        .map(place_of)
+        .zip(c.bodies().map(|b| b.id))
+        .filter(|&((n, q), _)| {
+            n == node
+                && i128::from(p[0] - q[0]).pow(2) + i128::from(p[1] - q[1]).pow(2)
+                    < i128::from(LEAVE).pow(2)
+        })
+        .map(|(_, b)| b)
+        .collect();
     let band = s
         .hearers
         .iter()
@@ -222,11 +237,11 @@ fn hall_run() -> Run {
 }
 
 #[test]
-fn a1_a2_a5_the_hearers_recorded_are_the_souls_whose_interest_set_holds_the_speaker() {
+fn a1_a2_a5_the_hearers_recorded_are_every_body_within_talks_reach() {
     let one = hall_run();
     println!(
-        "A1: {} Souls; {} hearers recorded, {} Souls' interest sets hold the speaker, {} extra, {} missing; {} heard \
-         only because they were near before (between {} and {} mm)",
+        "A1: {} Souls; {} hearers recorded, {} bodies within talk's reach, {} extra, {} missing; {} heard between \
+         {} and {} mm",
         N,
         one.said.hearers.len(),
         one.held.len(),
