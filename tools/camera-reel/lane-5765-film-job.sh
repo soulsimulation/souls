@@ -5,12 +5,14 @@
 #     broadcast-quiet-hamlet, main (broadcast=old) vs new (broadcast=new), 3 min each, one world at a time; scores and
 #     sheets of both.
 #   send <file under the run folder>: prints that file's size, sha256 and its bytes as base64 between two marker lines.
-# Everything it writes is in the job's own new folder ($FARM_DATA/f2; f1 was the first try, which stopped at the page build) or the checkout's and lane's build output. It
+# Everything it writes is in the job's own new folder ($FARM_DATA/f3; f1 and f2 were tries that stopped early), the first try's package store and caches
+# ($FARM_DATA/f1, which the checkout's node_modules was installed from: a new store makes pnpm want to remove
+# node_modules, which it refuses without a terminal) or the checkout's and lane's build output. It
 # removes nothing itself and signals nothing itself. The reel removes only what its own run made (a world's folder and
 # a take's frame and aligned folders inside its own new run folder, a /tmp link it made to its own world folder) and
 # stops the worlds and browsers it started, through their own handles.
 set -euo pipefail
-D=$FARM_DATA/f2
+D=$FARM_DATA/f3
 S=$PWD
 stop() { echo "STOP: $*"; exit 3; }
 
@@ -35,9 +37,11 @@ done
 mkdir -p "$D/tmp"
 # XDG_CACHE_HOME is left as it is: Playwright's Chromium is installed for the user under its cache
 export TMPDIR=$D/tmp XDG_DATA_HOME=$D/share XDG_STATE_HOME=$D/state XDG_CONFIG_HOME=$D/config
-export COREPACK_HOME=$D/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-export npm_config_store_dir=$D/pnpm-store npm_config_cache=$D/npm-cache npm_config_update_notifier=false
-export SIM_ASSETS_CACHE=$D/assets CARGO_HOME=$D/cargo
+C=$FARM_DATA/f1
+[ -d "$C/pnpm-store" ] || stop "no package store from the first try"
+export COREPACK_HOME=$C/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+export npm_config_store_dir=$C/pnpm-store npm_config_cache=$C/npm-cache npm_config_update_notifier=false
+export SIM_ASSETS_CACHE=$C/assets CARGO_HOME=$C/cargo
 export BRAIN_MODE=fake PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64
 unset PLAYWRIGHT_BROWSERS_PATH
 
