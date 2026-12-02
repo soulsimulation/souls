@@ -3844,6 +3844,7 @@ fn t3_a_baseline_format_change_has_no_hand_off() {
     let mut old = object_map(&out.baseline).unwrap();
     old.insert(1, Value::Uint(PLAIN_FORMAT));
     out.baseline = wire(Value::Map(old)).unwrap();
+    out.player = PublicPlayer::start(h.stored(), &out.baseline).unwrap();
     let first = out.baseline.clone();
     out.generation_parts = 1;
     let gen0 = out.generation_dir();
