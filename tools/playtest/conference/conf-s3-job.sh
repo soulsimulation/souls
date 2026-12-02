@@ -10,6 +10,18 @@ S=$PWD
 stop() { echo "STOP: $*"; exit 3; }
 
 echo "== $(date -u) job start at $(git rev-parse HEAD)"
+# "send": prints the filmed clip's size, sha256 and its bytes as base64 between two marker lines, nothing else
+if [ "${1:-}" = send ]; then
+  f=$D/film/conference-rehearsal.mp4
+  [ -f "$f" ] || stop "no clip"
+  echo "== size $(stat -c %s "$f") sha256 $(sha256sum "$f" | cut -d' ' -f1)"
+  cat "$D/film/film.json"
+  echo "BEGIN-CLIP"
+  base64 -w 0 "$f"
+  echo
+  echo "END-CLIP"
+  exit 0
+fi
 [ "$FARM_LANE" = conf-s3-looks ] || stop "lane is $FARM_LANE"
 [ ! -e "$D" ] || stop "the film job folder is already there"
 [ ! -e "$R" ] || stop "the film run folder is already there"
