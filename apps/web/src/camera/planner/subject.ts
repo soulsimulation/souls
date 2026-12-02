@@ -56,6 +56,9 @@ export type SubjectIn = {
    *  or one of its members filmed closer, carries it; the planner keeps to one side of the line across the scene's
    *  shots. Unset everywhere but there: Follow of one Soul never has it. */
   scene?: SceneIn;
+  /** C21: set down by Broadcast, which cuts from one subject to the next: no opening high wide (it would be most of
+   *  every shot), unless the scene asks for one (`scene.wide`). Unset in Follow. */
+  direct?: true;
 };
 export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
 
