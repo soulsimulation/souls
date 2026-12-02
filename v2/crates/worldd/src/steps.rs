@@ -1067,9 +1067,14 @@ mod leave_tests {
         let header = Header::read(&imported.log.0).unwrap();
         let ground = imported.nodes["ground"];
         let n = |s: &str| Name::new(s).unwrap();
-        let kind_name = n(
-            "test:member_activity@12200000000000000000000000000000000000000000000000000000000000000003",
-        );
+        let crew_kind = if completion {
+            "mars:carry_activity"
+        } else {
+            "test:member_activity"
+        };
+        let kind_name = n(&format!(
+            "{crew_kind}@12200000000000000000000000000000000000000000000000000000000000000003"
+        ));
         let body_name = n(
             "test:member_body@12200000000000000000000000000000000000000000000000000000000000000002",
         );
@@ -1119,7 +1124,7 @@ mod leave_tests {
             .insert(sim::activity::carry::SLOT, BTreeSet::from(["thing".into()]));
         if standing {
             let mut plan = kind("thing");
-            plan.children.insert("test:member_activity".into());
+            plan.children.insert(crew_kind.into());
             plan.slots
                 .insert(1, BTreeSet::from([plain(load_name.as_str()).to_owned()]));
             rules.kinds.insert(plan_name.as_str().into(), plan);
@@ -1128,7 +1133,7 @@ mod leave_tests {
                 .get_mut(load_name.as_str())
                 .unwrap()
                 .children
-                .insert("test:member_activity".into());
+                .insert(crew_kind.into());
         }
         let ground_kind = tree
             .node(tree.handle(ground).unwrap())
@@ -1141,7 +1146,7 @@ mod leave_tests {
             .get_mut(&ground_kind)
             .unwrap()
             .children
-            .insert("test:member_activity".into());
+            .insert(crew_kind.into());
         rules
             .kinds
             .get_mut(&ground_kind)
@@ -1272,11 +1277,24 @@ mod leave_tests {
                         node: plan,
                         kind: plan_name,
                         pose: Pose {
-                            position: part_at,
+                            position: if completion {
+                                Vec3::new(part_at.x + 1_000_000, part_at.y, part_at.z + 1_000_000)
+                            } else {
+                                part_at
+                            },
                             ..pose
                         },
                         audience: Audience::Everyone,
-                        fields: BTreeMap::new(),
+                        fields: if completion {
+                            BTreeMap::from([(
+                                sim::ground::scene::F_SLOTS,
+                                Value::Array(vec![Value::Array(
+                                    [1, -1000, 0, -1000].map(replica::sky::int).to_vec(),
+                                )]),
+                            )])
+                        } else {
+                            BTreeMap::new()
+                        },
                     },
                     Change::Create {
                         node: load,
@@ -1397,12 +1415,25 @@ mod leave_tests {
             let mut mark = crate::carrier::entry(
                 &tree,
                 child,
-                vec![Change::Set {
-                    node: child,
-                    field: F_MEMBER_ACTIVITY,
-                    to: parent.to_value(),
-                    by: None,
-                }],
+                {
+                    let mut fields = vec![Change::Set {
+                        node: child,
+                        field: F_MEMBER_ACTIVITY,
+                        to: parent.to_value(),
+                        by: None,
+                    }];
+                    if completion {
+                        fields.push(Change::Set {
+                            node: child,
+                            field: sim::ground::scene::F_SLOTS,
+                            to: Value::Array(vec![Value::Array(
+                                [1, 0, 0, 0].map(replica::sky::int).to_vec(),
+                            )]),
+                            by: None,
+                        });
+                    }
+                    fields
+                },
                 1_000,
                 Cause::Intent(join.intent),
                 Actor::Soul(soul),
@@ -1505,7 +1536,12 @@ mod leave_tests {
                     .unwrap(),
                 ),
                 (
-                    "test:member".into(),
+                    if completion {
+                        "mars:carry"
+                    } else {
+                        "test:member"
+                    }
+                    .into(),
                     replica::rules::json::parse(
                         r#"{"state":{"member_steps":{"default":"assembly"}}}"#,
                     )
@@ -1619,7 +1655,7 @@ mod leave_tests {
             flush(&mut e, &mut tree);
             let (ready, refused) = e.assembled();
             assert!(refused.is_empty());
-            assert_eq!(ready.len(), 1);
+            assert_eq!(ready.len(), 1, "lower wait: {:?}", e.member_waits);
             let ready = &ready[0];
             assert_eq!(ready.step, crate::assembly::Step::Taken);
             assert_eq!(ready.intent, leave.id);
