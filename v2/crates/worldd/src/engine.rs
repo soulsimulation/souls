@@ -1092,13 +1092,14 @@ impl Engine {
     pub fn resting_solids(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
         let mut effects = Vec::new();
         for (id, node) in tree.to_state().nodes {
-            if node.fields.contains_key(&sim::ground::scene::F_SOLIDS)
-                || !self.rules.kinds.contains_key(node.kind.as_str())
-            {
+            if node.fields.contains_key(&sim::ground::scene::F_SOLIDS) {
                 continue;
             }
             let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
             let entry = exact.as_ref().or_else(|| {
+                // Restored creator definitions are admitted by their exact stored record, independently of
+                // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
+                self.rules.kinds.get(node.kind.as_str())?;
                 self.entries.obj()?.iter().find_map(|(_, e)| {
                     (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
                         .then_some(e)
