@@ -2390,6 +2390,8 @@ mod put_holders;
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
+#[path = "edit_served/edge_walk.rs"]
+mod edge_walk;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/step_out.rs"]
