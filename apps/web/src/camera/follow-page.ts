@@ -29,6 +29,7 @@ import { safeArea } from './executor.ts';
 import { Interior } from './interior.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
+import { GroupFinder, type Group, type GroupActivity } from './planner/subject-group.ts';
 import { Carried, OwnSpace, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject, type Own } from './rides.ts';
 import { ViewRoses } from './space-map/rose.ts';
 import { rotate } from './space-map/inputs.ts';
@@ -70,6 +71,9 @@ export type FollowFrame = {
 /** A partner counts fully within NEAR metres of the followed body and not at all past FAR. */
 const NEAR = 3, FAR = 6;
 const FUTURE_STEP = 0.1, FUTURE_MOST = 1.5;
+/** C19's reel flag (`?camera-scene=1|cycle`): a group is filmed once it is this old (seconds); `cycle` changes
+ *  vantage every CYCLE seconds; bodies within FUTURE_NEAR metres of the followed one are given their future. */
+const SCENE_AGE = 3, CYCLE = 12, FUTURE_NEAR = 12;
 
 /** Where `entity` is at `tick`, from the chunk that holds it; null when no chunk does. */
 function trackAt(chunks: readonly ChunkLike[], entity: string, tick: number, out: Vec3): Vec3 | null {
@@ -179,12 +183,21 @@ export class NewFollow {
 
   /** Rooms and their vantages (interior.ts); told each frame where the followed Soul is headed. */
   readonly interior: Interior;
+  /** C19, a reel aid with no control (`?camera-scene=1|cycle`, read once): the followed Soul's group filmed as a scene
+   *  (`1`), or by turns the group, its most active member and the group again (`cycle`). Without it no GroupFinder
+   *  is made and nothing below runs. C21 (Broadcast) replaces it. */
+  private readonly sceneMode: '1' | 'cycle' | null;
+  private readonly groups: GroupFinder | null;
+  private sceneT = 0; private sceneOf: string | null = null; private sceneFrom = 0; private group: Group | null = null;
 
   constructor() {
     this.space = new OwnSpace(this.world.space.map, new ViewRoses(this.world.space.map));
     this.interior = new Interior(this.world.space.map);
     // C16: the small-room fallbacks' order, for the reel (`?camera-small=high` puts the high view first)
     if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
+    const sm = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('camera-scene') : null;
+    this.sceneMode = sm === '1' || sm === 'cycle' ? sm : null;
+    this.groups = this.sceneMode ? new GroupFinder() : null;
     // ties are broken by a seed (C15): the world's address, or `?camera-seed=` to film another way
     const seed = seedOf(new URLSearchParams(location.search).get('camera-seed') ?? location.pathname);
     this.planner = new FollowPlanner(this.space, (ax, ay, az, bx, by, bz) => {
@@ -258,6 +271,37 @@ export class NewFollow {
     return { kind, members, things, company, goal, doing, ...(carrier ? { carrier } : {}), ...(rider ? { rider } : {}) };
   }
 
+  /** C19 (reel flag only): the followed Soul's group as a scene, or one of its members, or Follow's own subject while
+   *  it is in no group (or one younger than SCENE_AGE). */
+  private sceneSubject(f: FollowFrame): SubjectIn | null {
+    const own = this.subject(f);
+    if (!own || !this.groups) return own;
+    this.sceneT += f.step;
+    const w = this.world, me = f.entities[f.id]!, bodies: MemberIn[] = [], acts = new Map<string, GroupActivity>();
+    for (const id in f.entities) {
+      const e = f.entities[id], node = e ? nodeFor(w, id) : null;
+      if (!e || !node) continue;
+      const near = Math.hypot(e.p[0] - me.p[0], e.p[2] - me.p[2]) <= FUTURE_NEAR;
+      bodies.push({ id, p: [e.p[0], e.p[1], e.p[2]], facing: e.yaw ?? null, ...(typeof e.activity === 'string' && !PLAIN.test(e.activity) ? { active: 1 } : {}), ...(near ? { future: futureOf(f.chunks, id, f.tick, f.dt) } : {}) });
+      // the world names bodies by node: an activity's members are put in the page's entity ids
+      for (const a of w.facts.of(node)?.activities ?? []) if (!acts.has(a.id)) acts.set(a.id, { id: a.id, name: a.name, started: a.started, members: a.members.map((m) => ({ body: entityFor(f.entities, m.body) ?? '', role: m.role })).filter((m) => m.body) });
+    }
+    this.groups.update(this.sceneT, f.step, { bodies, activities: [...acts.values()] });
+    const g = this.group = this.groups.of(f.id);
+    if (!g || this.sceneT - g.since < SCENE_AGE) { this.sceneOf = null; return own; }
+    if (g.id !== this.sceneOf) { this.sceneOf = g.id; this.sceneFrom = this.sceneT; }
+    const turn = this.sceneMode === 'cycle' ? Math.floor((this.sceneT - this.sceneFrom) / CYCLE) : 0;
+    if (turn % 2 === 1) {
+      // the member's closer view is Follow's own subject for it, with the scene: the most active, else the followed Soul
+      const lead = g.cast[0], keen = bodies.find((b) => b.id === lead)?.active ? lead : f.id;
+      const member = keen === f.id ? own : this.subject({ ...f, id: keen }) ?? own;
+      return { ...member, scene: g.scene };
+    }
+    // (the group's turn: `subject` set the ride's bounds and the room goal as a side effect, for the followed Soul)
+    this.space.own = []; this.interior.goal = null;
+    return { ...g.input, scene: turn === 0 ? { ...g.scene, wide: true } : g.scene };
+  }
+
   /** For a check or a proof: the running shot, what changed it so far, and what the world says of the followed body. */
   readout(): Record<string, unknown> {
     const w = this.world, node = nodeFor(w, this.id), facts = node ? w.facts.of(node) : null, p = this.planner, eye = this.pose?.eye;
@@ -265,6 +309,7 @@ export class NewFollow {
       shot: this.pose?.shot ?? null, reason: this.pose?.reason ?? null, successor: !!p.next, changes: { ...p.stats.changes }, moves: { ...p.stats.moves }, scored: p.stats.scored, decisions: p.stats.decisions,
       frameMs: this.frames ? this.spent / this.frames : 0, worstMs: this.worst, probes: this.visibility.work,
       facts, partners: node ? w.facts.partners(node) : [],
+      ...(this.groups ? { scene: this.group ? { id: this.group.id, source: this.group.source, members: this.group.members.map((m) => m.id), line: this.group.line, filmed: this.sceneOf === this.group.id } : null } : {}),
       map: { tiles: w.space.map.tiles.size, updates: w.space.stats.updates, room: eye ? w.space.map.roomAt(eye[0], eye[1], eye[2]) : 0 },
     };
   }
@@ -272,7 +317,7 @@ export class NewFollow {
   /** One frame: plan, and set the camera and the pivot. False when the followed body is not drawn (nothing is set). */
   frame(f: FollowFrame): boolean {
     this.played = this.clock.step(f.tick * f.dt, f.step);
-    const input = this.subject(f);
+    const input = this.groups ? this.sceneSubject(f) : this.subject(f);
     if (!input) { this.release(); return false; }
     this.roots = f.roots;
     // on a ride the camera's time is the world's as the page plays it: it moves, and stands, as the ride is drawn to
