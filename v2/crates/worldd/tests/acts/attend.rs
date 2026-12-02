@@ -13,8 +13,20 @@ use super::*;
 const HALL_LECTURE: &str = "eden:hall_lecture";
 const LECTURE: &str = "eden:lecture";
 const BENCH: &str = "eden:bench";
+const TENT: &str = "eden:tent";
 /// The gathering lecture's `running` field (its entry's state).
 const RUNNING: u64 = 28;
+/// The tent's `open` field.
+const OPEN: u64 = 28;
+
+/// #5759: an open tent 3 m west of the second walker, further from the lectures than any bench: its `sleep` form lays
+/// a Soul in the tent's own slot and links it `sleeper`.
+fn tent() -> Id {
+    id(46)
+}
+fn tent_at() -> Vec3 {
+    Vec3::new(at2().x - 3_000_000, 0, at2().z)
+}
 
 fn hall_lecture() -> Id {
     id(40)
@@ -58,6 +70,7 @@ fn pinned(kind: &str) -> String {
     let n = match kind {
         HALL_LECTURE => 0x40,
         LECTURE => 0x41,
+        TENT => 0x43,
         _ => 0x42,
     };
     full(kind, n)
@@ -67,6 +80,7 @@ fn entry(kind: &str) -> Json {
     parse(match kind {
         HALL_LECTURE => include_str!("../../../../../content/kinds/hall/lecture.json"),
         LECTURE => include_str!("../../../../../content/kinds/gathering/lecture.json"),
+        TENT => include_str!("../../../../../content/kinds/containers/tent.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -102,6 +116,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
                 (replica::who_may::F_ACCESS, Value::Uint(2)),
             ]),
         ),
+        (
+            tent(),
+            TENT,
+            tent_at(),
+            BTreeMap::from([(OPEN, Value::Uint(1))]),
+        ),
     ]
 }
 
@@ -114,7 +134,7 @@ fn hall_header(old: &Replica) -> Header {
     let Some(Value::Array(kinds)) = hv.get_mut(&6) else {
         unreachable!()
     };
-    for kind in [HALL_LECTURE, LECTURE, BENCH] {
+    for kind in [HALL_LECTURE, LECTURE, BENCH, TENT] {
         kinds.push(Value::Text(name(&pinned(kind))));
     }
     Header::read(&encode(&Value::Map(hv)).unwrap()).unwrap()
@@ -217,6 +237,23 @@ fn hall_bodies() -> Result<Bodies, replica::effects::Refusal> {
             })?;
         }
     }
+    // The tent's `sleep` slot (slot 1), a place as a bench seat's.
+    let place = replica::moves::Place::from_value(
+        &decode(&replica::effects::fixture_bytes(
+            "{1: 1, 2: 465, 3: [0, 554]}",
+        )?)
+        .unwrap()
+        .value,
+    )?;
+    let at = tent_at();
+    b.add_place(sim::slots::PlaceAt {
+        thing: tent(),
+        place,
+        point: Vec3::new(at.x, 465_000, at.z - 300_000),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+    })?;
     Ok(b)
 }
 
@@ -250,7 +287,7 @@ fn hall_gone(
         .apply(&furniture_part(&header, initial.version(), ground()))
         .unwrap();
     let mut rules = tree_rules();
-    for kind in [HALL_LECTURE, LECTURE, BENCH] {
+    for kind in [HALL_LECTURE, LECTURE, BENCH, TENT] {
         let slots = if kind == BENCH {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
@@ -280,7 +317,7 @@ fn hall_gone(
     let Json::Obj(loaded) = &mut kinds else {
         unreachable!()
     };
-    for kind in [HALL_LECTURE, LECTURE, BENCH] {
+    for kind in [HALL_LECTURE, LECTURE, BENCH, TENT] {
         loaded.push((kind.into(), entry(kind)));
     }
     let world = answers::start(
@@ -326,6 +363,25 @@ fn listeners(r: &Replica, of: Id) -> usize {
         .iter()
         .filter(|e| r.tree().ty(e).as_str().ends_with("listener"))
         .count()
+}
+
+/// The sleepers linked to the tent.
+fn sleepers(r: &Replica) -> usize {
+    r.tree()
+        .links_at(tent())
+        .iter()
+        .filter(|e| r.tree().ty(e).as_str().ends_with("sleeper"))
+        .count()
+}
+
+/// Lockstep `world` run to `tick`: its report.
+fn ran(world: &answers::World, tick: i64) -> answers::Ran {
+    let (done, ran) = std::sync::mpsc::channel();
+    world
+        .events
+        .send(answers::Event::RunTo { tick, done })
+        .unwrap();
+    ran.recv().unwrap()
 }
 
 #[test]
@@ -768,6 +824,10 @@ fn a5759_a_listener_away_too_long_stands_up_and_frees_its_seat() {
         "the next Soul attended: {done:?}"
     );
     assert_eq!(seated, vec![(w2(), east_bench())]);
+    // Nothing is left in hand by the stand-up: the world may sleep (review of #5767: no move of the wind-down's kept).
+    let still = ran(&world, t + 20).still;
+    println!("#5759 still after the stand-up and the next Soul's sit: {still}");
+    assert!(still, "the world reads still");
     world.stop();
     let ckpts = std::fs::read_dir(&dir)
         .unwrap()
@@ -798,4 +858,62 @@ fn a5759_a_listener_away_too_long_stands_up_and_frees_its_seat() {
         );
         world.stop();
     }
+}
+
+/// #5759 (review of #5767): a Soul asleep in its tent, laid in the tent's own slot by the tent's `sleep` form, is not
+/// stood up when its client is away past the delay: its seat is its form's own thing's, not another thing's. Nor after
+/// the world starts again from its log and the Soul is away past the delay once more.
+#[test]
+fn a5759_a_tent_sleeper_away_too_long_stays_asleep() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    let (world, store, initial, _) = hall_gone("tent", true, Mem::default(), GONE, None);
+    let tell = |world: &answers::World, rows: Vec<(Id, bool)>, whole: bool| {
+        world
+            .events
+            .send(answers::Event::Presence(1, rows, whole))
+            .unwrap();
+    };
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let sleep = intent_bytes(w2(), 1, "eden:sleep", Some(tent()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, 300, Some((1, sleep)));
+    let r = replay(&initial, &store);
+    println!(
+        "#5759 tent sleep {done:?} by tick {t}, seated {seated:?}, sleepers {}",
+        sleepers(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "asleep: {done:?}");
+    assert_eq!(seated, vec![(w2(), tent())]);
+    assert_eq!(sleepers(&r), 1);
+
+    tell(&world, vec![(w2(), false)], false);
+    let (_, t, seated) = run_to(&world, 300 + TICKS + 200, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#5759 tent sleeper away: tick {t}, seated {seated:?}, sleepers {}",
+        sleepers(&r)
+    );
+    assert_eq!(seated, vec![(w2(), tent())], "still asleep in the tent");
+    assert_eq!(sleepers(&r), 1, "still the tent's sleeper");
+    world.stop();
+
+    // Started again from its log, the Soul away past the delay again: still asleep.
+    let (world, store, _, _) = hall_gone("tent", true, store, GONE, None);
+    let (_, now, seated) = run_to(&world, 0, None);
+    assert_eq!(seated, vec![(w2(), tent())], "asleep after the restart");
+    tell(&world, vec![(w1(), true)], true);
+    tell(&world, vec![(w2(), false)], false);
+    let (_, t, seated) = run_to(&world, now + TICKS + 200, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#5759 tent sleeper away after a restart: tick {t}, seated {seated:?}, sleepers {}",
+        sleepers(&r)
+    );
+    assert_eq!(
+        seated,
+        vec![(w2(), tent())],
+        "still asleep after the restart"
+    );
+    assert_eq!(sleepers(&r), 1);
+    world.stop();
 }

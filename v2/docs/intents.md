@@ -156,7 +156,9 @@ nobody connected.
 A body its form seated on another thing's seat and linked from it (a lecture's listener on a bench, #5759) is not a
 member of an activity: at the same two minutes it stands up by the world's rise, the one the idle wind-down uses (B3's
 rise to the seat's stand point), and the form's links end as the seat is left, as at any rise. Its seat is then free. A
-plain sit or lie, which links nothing, is left to the wind-down, so a Soul asleep in its bed stays asleep.
+seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, which links nothing, are left to the
+wind-down, so a Soul asleep in its tent or its bed stays asleep. A speaker at a lectern holds no seat (its form only walks
+there and reparents it), so it keeps the lectern until the wind-down too.
 
 ## Versions and the checker
 
