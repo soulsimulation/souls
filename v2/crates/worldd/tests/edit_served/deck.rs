@@ -1001,7 +1001,7 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
         );
         // Where its carriers stand at rest as they take it, which sets the crew's line (below). Every place this test
         // judges is read at rest from the running world ([`rest`]), never from a log read as an answer comes back: its
-        // last rows may not be there yet (#5620; a carrier's 0.6 m step aside read 23 mm off along x on the test farm).
+        // last rows may not be there yet (#5620).
         let (walker, stepper) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
         let (a, b) = match rest(&k.w, &[walker, stepper])[..] {
             [a, b] => (a, b),
@@ -1102,35 +1102,27 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             least / 1000
         );
         // E102 (found on #5386): the carrier by the bay fed it from where it stood, then, once it let go, stepped
-        // 0.6 m off the 2x4's line (along z: the slot lies along x) before the one behind came near.
+        // 0.6 m off the 2x4's line (about z: the slot lies along x) before the one behind came near.
         let (after, behind) = match rest(&k.w, &[stepper, walker])[..] {
             [a, b] => (a, b),
             _ => unreachable!("two places"),
         };
         let aside = (after.z - by_bay.z).abs();
-        let (sx, sz) = (
-            i128::from(after.x - by_bay.x),
-            i128::from(after.z - by_bay.z),
+        // Square to the line the 2x4 is slid along: from the crew's node, its carriers' middle as it is put, to the
+        // slot's middle (`assembly::step_asides`). That line is turned by how the carriers stood, so a 0.6 m step
+        // square to it drifts along x by up to 20 mm (CI); on the test farm the step's part along the line was 0 um
+        // in each of 50 joists, under load and alone, so this is a bound of rounding.
+        let mid = Bay::at(0, dz);
+        let (lx, lz) = (
+            i128::from(mid.x) - (i128::from(by_bay.x) + i128::from(held_by.x)) / 2,
+            i128::from(mid.z) - (i128::from(by_bay.z) + i128::from(held_by.z)) / 2,
         );
-        let on = |dx: i128, dz: i128| (sx * dx + sz * dz) / (dx * dx + dz * dz).isqrt().max(1);
-        let slot_mid = Bay::at(0, dz);
-        let node = (
-            (i128::from(by_bay.x) + i128::from(held_by.x)) / 2,
-            (i128::from(by_bay.z) + i128::from(held_by.z)) / 2,
-        );
-        let along_take = on(i128::from(a.x - b.x), i128::from(a.z - b.z));
-        let along_slide = on(
-            i128::from(slot_mid.x) - node.0,
-            i128::from(slot_mid.z) - node.1,
-        );
-        println!(
-            "{slot}: E102 step ({sx}, {sz}) um; along the crew's line at the take {along_take} um; along the slide \
-             from the carriers' middle {along_slide} um; x drift {} um",
-            sx.abs()
-        );
+        let along = (i128::from(after.x - by_bay.x) * lx + i128::from(after.z - by_bay.z) * lz)
+            / (lx * lx + lz * lz).isqrt().max(1);
         assert!(
-            (560_000..=640_000).contains(&aside),
-            "{slot}: the carrier by the bay stepped 0.6 m off the line from where it stood: {after:?} from {by_bay:?}"
+            along.abs() <= 1_000 && (560_000..=640_000).contains(&aside),
+            "{slot}: the carrier by the bay stepped 0.6 m off the line from where it stood, square to it ({along} um \
+             along it): {after:?} from {by_bay:?}"
         );
         let want = Bay::at(PLACE, hz);
         assert!(
