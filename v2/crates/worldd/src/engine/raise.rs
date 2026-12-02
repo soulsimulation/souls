@@ -81,10 +81,16 @@ pub fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
 /// approach raises to the opposite upright half turn, so it requires the part's existing front/back symmetry.
 pub fn approach(spec: Spec, slot_turn: Quat, approach_mdeg: i64) -> R<Quat> {
     if !matches!(approach_mdeg, 0 | 180_000) {
-        return Err(refusal("raise.approach", "approach must be 0 or 180000 millidegrees"));
+        return Err(refusal(
+            "raise.approach",
+            "approach must be 0 or 180000 millidegrees",
+        ));
     }
     if approach_mdeg != 0 && !spec.symmetric {
-        return Err(refusal("raise.not-at-slot", "reverse approach requires front_back symmetry"));
+        return Err(refusal(
+            "raise.not-at-slot",
+            "reverse approach requires front_back symmetry",
+        ));
     }
     let pose = |e| refusal("part-pose", format!("{e:?}"));
     // Same face-up lay as a normal carry set-down, with the long axis toward local -Z (two_bays).
