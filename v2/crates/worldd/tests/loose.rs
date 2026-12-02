@@ -34,6 +34,9 @@ use sim::log::{FileStore, Log};
 use worldd::answers::{self, STATE};
 use worldd::loose::{Ends, lives};
 
+mod world_child;
+use world_child::SpawnWorld;
+
 const SECOND: Micros = 1_000_000;
 /// The test entry's kind and its lifetime loose.
 const KIND: &str = "testworld:box";
@@ -397,7 +400,7 @@ fn serve(dir: &Path, socket: &Path) -> Served {
         .args(["--checkpoint-every", "2048"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .expect("worldd serve starts");
     let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");
