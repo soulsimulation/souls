@@ -1721,8 +1721,16 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
             })
             .find_map(|e| arg(e.get("into")))
     })?;
-    let &skills::form_runner::Arg::Slot(on, slot) = all.get(seat_key)? else {
-        return None;
+    let (on, slot) = match all.get(seat_key)? {
+        &skills::form_runner::Arg::Slot(on, slot) => (on, slot),
+        // #5774: a standing slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots):
+        // its number is its place among the entry's slots, as the pick numbers them.
+        skills::form_runner::Arg::Name(n) if stand => {
+            let names = entry.get("slots").and_then(Json::obj)?;
+            let i = names.iter().position(|(m, _)| m == n)?;
+            (node, u64::try_from(i).ok()? + 1)
+        }
+        _ => return None,
     };
     let kind = entry.get("kind").and_then(Json::str)?;
     let links: Vec<String> = effects

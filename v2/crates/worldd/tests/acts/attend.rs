@@ -17,9 +17,9 @@ const TENT: &str = "eden:tent";
 const CARD_GAME: &str = "eden:card_game";
 /// Every kind of the hall world's furniture.
 const KINDS: [&str; 5] = [HALL_LECTURE, LECTURE, BENCH, TENT, CARD_GAME];
-/// A standing slot's place (the hall lecture's `lectern`, the card game's `at_the_deck`): slot 1, 100 mm up, stood
-/// 520 mm in front of it, as `tests/join/in_slot.rs` has the lectern's.
-const STANDING: &str = "{1: 1, 2: 100, 3: [0, 520]}";
+/// A standing slot's place as the entries have them (the hall lecture's `lectern`, the card game's `at_the_deck`):
+/// slot 1, on the floor, stood on its own point (each slot's `stand` point is where the slot is).
+const STANDING: &str = "{1: 1, 2: 0, 3: [0, 0]}";
 
 /// #5774: a card game 3 m east of the first walker, away from the lectures and the benches: its `take_the_deck` form
 /// hands a Soul into its standing slot and links it `dealer`.
@@ -28,6 +28,13 @@ fn card_game() -> Id {
 }
 fn card_game_at() -> Vec3 {
     Vec3::new(at1().x + 3_000_000, 0, at1().z)
+}
+/// The standing slots' points, each its own stand point: the lectern 520 mm and the deck 1600 mm south of their things.
+fn lectern_at() -> Vec3 {
+    Vec3::new(lectures_at().x, 0, lectures_at().z - 520_000)
+}
+fn deck_at() -> Vec3 {
+    Vec3::new(card_game_at().x, 0, card_game_at().z - 1_600_000)
 }
 /// The gathering lecture's `running` field (its entry's state).
 const RUNNING: u64 = 28;
@@ -273,15 +280,10 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         more: Vec::new(),
     })?;
     // #5774: the standing slots, only where a test takes them (the gathering lecture's pick of the nearest free seat
-    // in its parent is left as the other tests have it): the hall lecture's `lectern`, stood on the walkers' side of
-    // the lectures, and the card game's `at_the_deck`, each stood 520 mm north of its point.
+    // in its parent is left as the other tests have it): the hall lecture's `lectern` 520 mm and the card game's
+    // `at_the_deck` 1600 mm on the walkers' side of their things, as the entries place them.
     if standing {
-        let l = lectures_at();
-        let d = card_game_at();
-        for (thing, point) in [
-            (hall_lecture(), Vec3::new(l.x, 100_000, l.z - 1_040_000)),
-            (card_game(), Vec3::new(d.x, 100_000, d.z - 1_040_000)),
-        ] {
+        for (thing, point) in [(hall_lecture(), lectern_at()), (card_game(), deck_at())] {
             let place = replica::moves::Place::from_value(
                 &decode(&replica::effects::fixture_bytes(STANDING)?)
                     .unwrap()
@@ -1045,8 +1047,7 @@ fn a5774_a_speaker_away_too_long_steps_down_and_frees_the_lectern() {
     assert!(seated.contains(&(w1(), hall_lecture())), "{seated:?}");
     assert_eq!(linked(&r, hall_lecture(), "speaker"), 1);
     // The lectern's stand point ([`hall_bodies`]).
-    let l = lectures_at();
-    let stand_at = Vec3::new(l.x, 0, l.z - 520_000);
+    let stand_at = lectern_at();
 
     // Away half the time, then back: still at the lectern long after.
     tell(&world, vec![(w1(), false)], false);
@@ -1218,8 +1219,7 @@ fn a5774_a_dealer_held_across_a_restart_and_away_too_long_frees_the_deck() {
     );
     let (_, t, seated) = run_to(&world, now + TICKS + 200, None);
     let r = replay(&initial, &store);
-    let d = card_game_at();
-    let stand_at = Vec3::new(d.x, 0, d.z - 520_000);
+    let stand_at = deck_at();
     let stood = at(&r, w1());
     let off = level(stood, stand_at);
     println!(
