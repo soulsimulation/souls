@@ -5,7 +5,8 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {REPO_ROOT} from '../../lib/paths.mjs';
 import {localOutputPath, localRuntime} from './input-path.mjs';
-import {runJoinedBuild} from './build-case.mjs';
+import {runJoinedBuild, filledPlaces} from './build-case.mjs';
+import {prebuiltArtifacts} from './build-artifacts.mjs';
 import {setupParts} from './build-setup.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
@@ -15,7 +16,7 @@ import {readWorldLog} from './world-log.mjs';
 import {namesInSource} from './raise-check.mjs';
 import {libraryKinds} from '../../entry/plan.mjs';
 import {startOldPage} from '../arena/new-engine/old-page.mjs';
-import {pairSeat, REPLICA_PKG} from '../arena/new-engine/seat.mjs';
+import {pairSeat} from '../arena/new-engine/seat.mjs';
 import {streamViewer, closeViewers, clientKey} from '../observer/new-engine/stream.mjs';
 import {call} from '../../../v2/client/src/daemon/client.mjs';
 import {actEnd} from '../../../v2/client/src/cli/souls.mjs';
@@ -25,8 +26,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const plain = kind => String(kind).split('@')[0];
 const requireOk = answer => { if (!answer?.ok || answer.phase === 'refused') throw new Error('joined-build setup refused'); return answer; };
 
-async function carryKind(viewer) {
-  const {readPointer} = await import(pathToFileURL(join(REPLICA_PKG, 'replica.js')).href);
+async function carryKind(viewer, pkg) {
+  const {readPointer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
   const get = async url => {
     const response = await fetch(url, {signal: AbortSignal.timeout(10_000)});
     if (!response.ok) throw new Error('public stream header unavailable');
@@ -43,6 +44,8 @@ export async function main(argv = process.argv.slice(2)) {
   const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i < 0 ? fallback : argv[i + 1]; };
   const preset = opt('case', 'single_bay'), count = Number(opt('crew', '4'));
   if (!['single_bay', 'two_bays', 'one_wall'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
+  const artifacts = prebuiltArtifacts(REPO_ROOT, {bin: opt('bin'), pkg: opt('pkg')});
+  const {pkg} = artifacts;
   const output = localOutputPath(REPO_ROOT, opt('dir', ''));
   if (existsSync(output)) throw new Error('joined-build output already exists');
   const {dir, env} = localRuntime(REPO_ROOT, output);
@@ -53,14 +56,14 @@ export async function main(argv = process.argv.slice(2)) {
   let run, viewer, god, browser, context;
   const samples = [], codes = namesInSource();
   try {
-    run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: false});
-    viewer = await streamViewer({world: run.world});
+    run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: false, ...artifacts});
+    viewer = await streamViewer({world: run.world, pkg});
     const born = async label => {
-      const seat = await pairSeat({world: run.world, dir: join(dir, 'seats'), label, owner: `owner-${label}`});
+      const seat = await pairSeat({world: run.world, dir: join(dir, 'seats'), label, owner: `owner-${label}`, pkg});
       seats.push(seat);
       const birth = await seat.join(); requireOk(birth.answer);
       if (!birth.body) throw new Error('world birth has no public body');
-      const ask = req => call(seat.home, seat.soul, req, {pkg: REPLICA_PKG, ms: 120_000});
+      const ask = req => call(seat.home, seat.soul, req, {pkg, ms: 120_000});
       seat.act = async req => requireOk(await actEnd(ask, await ask(req), {mail: false}));
       return seat;
     };
@@ -74,7 +77,7 @@ export async function main(argv = process.argv.slice(2)) {
         return seat.act({op: 'act', verb: 'activity:join', target: activity, params: {}});
       }});
     }
-    god = await pairCreator({world: run.world, worldDir: run.world.dir, dir});
+    god = await pairCreator({world: run.world, worldDir: run.world.dir, dir, pkg});
     const ground = ((await god('describe')).nodes ?? []).find(n => /(^|:)ground$/.test(plain(n.kind)))?.id;
     if (!ground) throw new Error('setup ground unavailable');
     const place = async op => {
@@ -92,7 +95,7 @@ export async function main(argv = process.argv.slice(2)) {
     const expected = new Map();
     for (const part of setupParts(preset, ground)) expected.set(part.place, await place(part.op));
     await god.quit(); god = null;
-    await proposer.act({op: 'act', verb: 'activity:propose', target: clientKey(planId), params: {1: await carryKind(viewer)}});
+    await proposer.act({op: 'act', verb: 'activity:propose', target: clientKey(planId), params: {1: await carryKind(viewer, pkg)}});
     let activity;
     if (!await viewer.until(() => {
       activity = [...viewer.nodes.values()].find(n => n.parent === planId && plain(n.kind) === 'mars:carry_activity')?.id;
@@ -115,10 +118,7 @@ export async function main(argv = process.argv.slice(2)) {
         if (viewer.errors.length) throw new Error('public stream observation failed');
         const log = readWorldLog(readFileSync(localOutputPath(REPO_ROOT, join(run.world.dir, 'world/log'))), {codes});
         if (!log.read) throw new Error('world log observation failed');
-        return {filled: slots.filter((name, i) => {
-          const node = viewer.nodes.get(expected.get(name));
-          return node?.parent === planId && node.slot === i + 1;
-        }), landedOn: log.passes?.landings ?? [], closeness: holdersOf(viewer.nodes, slotMm),
+        return {filled: filledPlaces(plan, planId, new Set(expected.values()), viewer.nodes), landedOn: log.passes?.landings ?? [], closeness: holdersOf(viewer.nodes, slotMm),
         waitReasons: log.refusals?.map(({code}) => code) ?? [],
         unproved: ['public structure support invariant', 'public ground escape invariant']};
       },

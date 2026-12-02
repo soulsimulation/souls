@@ -39,3 +39,11 @@ export async function runJoinedBuild({prepare, participants, observe, timeoutMs 
   return {...judged, ms: now() - started, setupActors: setup.setupActors, participants: names,
     joins: joins.length, observation: observed};
 }
+
+// Compatible loose parts are interchangeable. Only parts staged for this run
+// count, and only while seated in the corresponding numbered plan slot.
+export function filledPlaces(plan, planId, staged, nodes) {
+  return Object.entries(plan.slots).filter(([, slot], i) => [...nodes.values()].some(node =>
+    staged.has(node.id) && node.parent === planId && node.slot === i + 1 &&
+    slot.kinds.includes(String(node.kind).split('@')[0]))).map(([name]) => name);
+}
