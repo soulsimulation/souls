@@ -55,3 +55,31 @@ Run its geometry and refusal cases with:
 ```sh
 node --test tools/playtest/rack-bay/plans.test.mjs tools/playtest/rack-bay/input-path.test.mjs
 ```
+
+The joined-build entrypoint requires prebuilt engine programs, a replica package,
+and the checker executable, all in ignored local storage. Build those before a
+reserved recording window. It never compiles at startup:
+
+```sh
+node tools/playtest/rack-bay/first-build.mjs --case single_bay --crew 4 \
+  --bin .local/artifacts/bin --pkg .local/artifacts/pkg \
+  --observer .local/5737-plan-check/target/debug/plan-check \
+  --dir .local/joined-single --record
+```
+
+Setup creates every part and uses a separate proposer before measurement. Each
+measured participant sends exactly one build join. Later samples only observe.
+The observer retains the public baseline and incremental parts, verifies the
+public boot's entry and catalogue fingerprints, and uses the native public
+player plus existing structure and ground queries. Its escape anchor is the
+setup actor's actual public pose outside the worksite. Missing physical fields,
+unknown kind revisions and unresolved transfers remain unproved. The world's
+body catalogue resolver supplies its documented absent-hash default; present
+unknown hashes never receive a size fallback. Lawful holders or lowering waits
+are not classified as stuck merely because time passes.
+
+A completed plan is reported as passing only when every sampled physical check
+is proved and no decided hard fault occurred. Public capture and detailed raw
+results stay in the ignored run directory. They require publication checks and
+media inspection before sharing. Tool fixture tests do not constitute a live
+build or an uncut real-speed film.

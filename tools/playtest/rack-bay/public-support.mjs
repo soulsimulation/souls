@@ -9,7 +9,7 @@ export function verifyPublicSupport({header,boot,facts,entries,catalogue}) {
   exact(boot.get(2),digest(raw(facts,'facts')),'facts fingerprint');
   if (!Array.isArray(boot.get(3)) || JSON.stringify(boot.get(3))!==JSON.stringify(header.get(6))) throw new Error('public kind pins mismatch');
   if (!Array.isArray(boot.get(4))) throw new Error('public entry manifest missing');
-  const out={}, seen=new Set();
+  const out=Object.create(null), seen=new Set();
   for (const row of boot.get(4)) {
     if (!Array.isArray(row) || row.length!==2) throw new Error('public entry manifest invalid');
     const name=raw(row[0],'entry name').toString('utf8');
@@ -24,5 +24,5 @@ export function verifyPublicSupport({header,boot,facts,entries,catalogue}) {
   if (entries.size!==seen.size) throw new Error('unlisted public entry');
   if (boot.has(7)) exact(boot.get(7),digest(raw(catalogue,'catalogue')),'catalogue fingerprint');
   else if (catalogue!=null) throw new Error('unlisted public catalogue');
-  return {entries:out,catalogue:catalogue==null?null:raw(catalogue,'catalogue').toString('utf8')};
+  return {entries:Object.fromEntries(Object.entries(out)),catalogue:catalogue==null?null:raw(catalogue,'catalogue').toString('utf8')};
 }

@@ -309,6 +309,7 @@ struct Session {
     entries: J,
     catalogue: Option<String>,
     entry: (Id, Vec3),
+    anchor: Option<Id>,
     declared_absent: bool,
     failed: bool,
 }
@@ -325,6 +326,7 @@ impl Session {
             entries,
             catalogue,
             entry,
+            anchor: None,
             declared_absent,
             failed: false,
         }
@@ -389,12 +391,30 @@ impl Session {
             "inspect" => {
                 let p = self.player.as_mut().ok_or("public baseline missing")?;
                 p.verify().map_err(refusal)?;
+                let entry = if let Some(body) = self.anchor {
+                    let Value::Map(state) = p.state() else {
+                        return Err("public projection missing".into());
+                    };
+                    let record = pairs(state.get(&2).ok_or("public nodes missing")?)?
+                        .into_iter()
+                        .find(|(id, _)| *id == body)
+                        .ok_or("public setup anchor missing")?
+                        .1;
+                    let n = replica::effects::NodeState::read(&record).map_err(refusal)?;
+                    let pose = node_pose(&n)?;
+                    if pose.frame.slot.is_some() {
+                        return Err("public setup anchor is slotted".into());
+                    }
+                    (pose.frame.node, pose.position)
+                } else {
+                    self.entry
+                };
                 let result = physical(
                     self.header.as_ref().ok_or("public header missing")?,
                     p.state(),
                     &self.entries,
                     self.catalogue.as_deref(),
-                    self.entry,
+                    entry,
                     self.declared_absent,
                 );
                 return Ok(match result {
@@ -430,6 +450,18 @@ fn configure(input: &J) -> Result<Session, String> {
         return Err("body-catalogue missing".into());
     }
     let entry = input.get("entry").ok_or("public entry anchor missing")?;
+    if let Some(body) = entry.get("body").and_then(J::str) {
+        let bytes = replica::encode::from_hex(body).map_err(|e| format!("anchor id: {e:?}"))?;
+        let id = replica::effects::read_id(
+            &replica::encode::decode(&bytes)
+                .map_err(|e| format!("anchor id: {e:?}"))?
+                .value,
+        )
+        .map_err(refusal)?;
+        let mut session = Session::new(entries, catalogue, (id, Vec3::ZERO), declared_absent);
+        session.anchor = Some(id);
+        return Ok(session);
+    }
     let bytes = replica::encode::from_hex(
         entry
             .get("node")

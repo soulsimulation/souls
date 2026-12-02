@@ -488,15 +488,33 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
     );
     state.nodes.get_mut(&id(3)).unwrap().place =
         node(BODY, id(2), None, Vec3::new(2_000_000, 0, 0), body_fields()).place;
+    state.nodes.insert(
+        id(8),
+        node(
+            BODY,
+            id(2),
+            None,
+            Vec3::new(-4_000_000, 0, -4_000_000),
+            body_fields(),
+        ),
+    );
     let (header, before) = capture(&state, &kinds);
     let base = baseline(&header, &state, 0).unwrap();
-    let mut session = Session::new(
-        entries,
-        Some(CATALOGUE.to_owned()),
-        (id(2), Vec3::new(-4_000_000, 0, -4_000_000)),
-        false,
-    );
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let mut session = configure(&obj(vec![
+        ("op", text("configure")),
+        ("entries", entries),
+        ("catalogue", text(CATALOGUE)),
+        ("catalogueAbsent", J::Bool(false)),
+        (
+            "entry",
+            obj(vec![(
+                "body",
+                text(hex(&encode(&id(8).to_value()).unwrap())),
+            )]),
+        ),
+    ]))
+    .unwrap();
     session
         .command(&obj(vec![
             ("op", text("baseline")),

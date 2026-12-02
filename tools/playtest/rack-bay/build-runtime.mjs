@@ -1,12 +1,14 @@
 // Local joined-build runtime. Setup may create and propose; measured builders
 // send one activity:join each. Everything afterward is observation.
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {REPO_ROOT} from '../../lib/paths.mjs';
 import {localOutputPath, localRuntime} from './input-path.mjs';
 import {runJoinedBuild, filledPlaces} from './build-case.mjs';
 import {prebuiltArtifacts} from './build-artifacts.mjs';
+import {observePublicStream} from './public-capture.mjs';
+import {observerExecutable, startPublicObserver, invariantFields} from './physical-observer.mjs';
 import {setupParts} from './build-setup.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
@@ -43,9 +45,12 @@ async function carryKind(viewer, pkg) {
 export async function main(argv = process.argv.slice(2)) {
   const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i < 0 ? fallback : argv[i + 1]; };
   const preset = opt('case', 'single_bay'), count = Number(opt('crew', '4'));
+  const seconds = Number(opt('seconds', '900'));
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('invalid joined-build deadline');
   if (!['single_bay', 'two_bays', 'one_wall'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
   const artifacts = prebuiltArtifacts(REPO_ROOT, {bin: opt('bin'), pkg: opt('pkg')});
   const {pkg} = artifacts;
+  const executable = observerExecutable(REPO_ROOT, opt('observer'));
   const output = localOutputPath(REPO_ROOT, opt('dir', ''));
   if (existsSync(output)) throw new Error('joined-build output already exists');
   const {dir, env} = localRuntime(REPO_ROOT, output);
@@ -53,9 +58,12 @@ export async function main(argv = process.argv.slice(2)) {
   const plan = makePlan(PRESETS[preset]), slots = Object.keys(plan.slots), kinds = libraryKinds();
   const slotMm = (kind, n) => Object.values(kinds.get(kind)?.slots ?? {})[n - 1]?.at_mm ?? null;
   const seats = [], setupActors = ['setup-proposer'];
-  let run, viewer, god, browser, context;
+  let run, viewer, god, browser, context, capture, observer;
+  const invariants = [];
   const samples = [], codes = namesInSource();
   try {
+    const {StreamPlayer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
+    capture = observePublicStream(StreamPlayer);
     run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: false, ...artifacts});
     viewer = await streamViewer({world: run.world, pkg});
     const born = async label => {
@@ -101,6 +109,7 @@ export async function main(argv = process.argv.slice(2)) {
       activity = [...viewer.nodes.values()].find(n => n.parent === planId && plain(n.kind) === 'mars:carry_activity')?.id;
       return !!activity;
     })) throw new Error('proposed build missing from public stream');
+    observer = startPublicObserver({root: REPO_ROOT, executable, worldDir: join(run.world.dir, 'world'), output: dir, anchorBody: proposer.body, env});
     if (argv.includes('--record')) {
       const {chromium} = await import('playwright');
       browser = await chromium.launch({headless: true});
@@ -112,24 +121,30 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const result = await runJoinedBuild({participants,
       prepare: async () => ({activity: clientKey(activity), setupActors, places: slots}),
-      timeoutMs: Number(opt('seconds', '900')) * 1000,
+      timeoutMs: seconds * 1000,
       record: sample => samples.push(sample),
       observe: async () => {
         if (viewer.errors.length) throw new Error('public stream observation failed');
         const log = readWorldLog(readFileSync(localOutputPath(REPO_ROOT, join(run.world.dir, 'world/log'))), {codes});
         if (!log.read) throw new Error('world log observation failed');
+        const events = capture.drain();
+        for (const event of events) appendFileSync(join(dir, 'public-capture.jsonl'), `${JSON.stringify(event)}\n`);
+        const physical = await observer.observe(events);
+        invariants.push(physical);
         return {filled: filledPlaces(plan, planId, new Set(expected.values()), viewer.nodes), landedOn: log.passes?.landings ?? [], closeness: holdersOf(viewer.nodes, slotMm),
         waitReasons: log.refusals?.map(({code}) => code) ?? [],
-        unproved: ['public structure support invariant', 'public ground escape invariant']};
+        ...invariantFields(physical)};
       },
     });
-    // Completion alone cannot certify the two unwired physical observations.
-    const report = {...result, pass: false, completion: result.pass, case: preset, samples,
+    const physicalProved = invariants.length > 0 && invariants.every(sample => sample.proved);
+    const report = {...result, pass: result.pass && physicalProved, completion: result.pass, case: preset, samples, invariants,
+      unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
       setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},
       publicNodes: [...viewer.nodes.values()]};
     writeFileSync(join(dir, 'joined-build.json'), JSON.stringify(report, null, 2));
-    return result.faults.length ? 3 : 4;
+    return report.pass ? 0 : result.faults.length ? 3 : 4;
   } finally {
+    await observer?.close(); capture?.close();
     await context?.close(); await browser?.close();
     await god?.quit();
     for (const seat of seats) await seat.stop();
