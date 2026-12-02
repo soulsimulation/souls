@@ -575,11 +575,11 @@ const move = (name, fields, node) => entry(0, { node, cause: { by: 'world' }, ac
 const placed = (at, x, y = 0, more = {}) => ({ node: BODY[0], at, frame: 'g/', place: [x * 1000, y * 1000, 0], vel: [0, 0, 0], ...more });
 const movesIn = (...parts) => movesOf({ souls: [SOULS[0]], rows: parts.map((entries, k) => part(k + 1, reading(), entries)) });
 
-// #5720: real parts, copied from the public stream of a fake-mind conference run on the test farm (strangers-conference-
-// parts/README.md). The first few follow each other; the rest are the run's first parts with a link, an unlink, a set,
-// a pose and an event.
-const PARTS = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-conference-parts');
-const realParts = () => readdirSync(PARTS).filter((f) => /^[0-9]+$/.test(f)).map(Number).sort((a, b) => a - b).map((n) => ({ n, bytes: readFileSync(join(PARTS, String(n))) }));
+// #5720: real parts, copied from the public stream of a fake-mind conference run on the test farm, kept as text
+// (strangers-conference-parts.json says what they are). The first few follow each other; the rest are the run's first
+// parts with a link, an unlink, a set, a pose and an event.
+const realParts = () => Object.entries(read('tools/playtest/arena/new-engine/strangers-conference-parts.json').parts)
+  .map(([n, b]) => ({ n: Number(n), bytes: Buffer.from(b, 'base64') })).sort((a, b) => a.n - b.n);
 /** `bytes` as `stream/lz.rs` packs them, in one run of literals. */
 const lz = (bytes) => { const varint = (n) => (n < 128 ? [n] : [(n & 127) | 128, ...varint(Math.floor(n / 128))]); return Uint8Array.from([...varint(bytes.length), ...varint(bytes.length), ...bytes, 0]); };
 
