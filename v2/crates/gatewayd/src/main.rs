@@ -175,6 +175,24 @@ async fn main() {
             }
         }
     }
+    // Opt-in while the inbox acceptance proof is in progress. Data stays private beside this world's gateway.
+    if let Some(path) = arg("--inbox-dir") {
+        let token_path = PathBuf::from(&tokens_file);
+        let profiles = token_path.with_file_name(format!(
+            "{}.souls",
+            token_path.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        match gatewayd::inbox::Runtime::open(PathBuf::from(path), profiles) {
+            Ok(runtime) => {
+                let _ = gw.inbox.set(runtime.clone());
+                runtime.restore(&gw);
+            }
+            Err(_) => {
+                eprintln!("gatewayd: inbox-store-unreadable");
+                std::process::exit(2);
+            }
+        }
+    }
     let views = arg("--views").map_or_else(
         || PathBuf::from(&world).with_extension("views"),
         PathBuf::from,

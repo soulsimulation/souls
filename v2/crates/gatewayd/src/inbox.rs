@@ -1,12 +1,19 @@
-//! Source extraction for the private offline inbox (#5751). Not enabled on sockets yet.
+//! Private offline inbox (#5751), enabled with gatewayd --inbox-dir.
 //!
 //! A recipient is learned from a world-authored sync record and an authenticated Soul grant, never a client-selected
 //! Follow target. The name comes from the directory's owned profile. Only addressed speech and offers are retained;
-//! ordinary overheard talk is discarded. This module does not attach a socket, send an intent, or change presence.
+//! ordinary overheard talk is discarded. Capture never attaches a socket, sends an intent, or changes presence.
+//! Store/replay are bounded and durable; unavailable ownership or stream intervals report incomplete coverage.
 
 #[cfg(test)]
 #[path = "inbox_tests.rs"]
 mod tests;
+
+#[path = "inbox_runtime.rs"]
+mod runtime;
+#[path = "inbox_store.rs"]
+pub(crate) mod store;
+pub use runtime::Runtime;
 
 use std::collections::BTreeMap;
 

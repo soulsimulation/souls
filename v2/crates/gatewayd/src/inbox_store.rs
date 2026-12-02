@@ -1,0 +1,590 @@
+//! Bounded private retention. Sending a snapshot never acknowledges it.
+use super::{Item, Kind};
+use replica::encode::{from_hex, to_hex};
+use replica::ids::sha256;
+use replica::rules::json::{self, Value as Json};
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::PathBuf;
+
+pub const TTL: i64 = 24 * 60 * 60 * 1000;
+const COUNT: usize = 64;
+const BYTES: usize = 64 * 1024;
+const GLOBAL_BYTES: usize = 128 * 1024 * 1024;
+const REGISTRATIONS: usize = 4096;
+const FILE_BYTES: u64 = 128 * 1024;
+
+#[derive(Clone)]
+pub struct Entry {
+    generation: String,
+    pub hash: [u8; 32],
+    pub until: i64,
+    items: VecDeque<Json>,
+    seen: VecDeque<(String, i64)>,
+    overflow: u64,
+    expired: u64,
+    acknowledged: (u64, u64),
+    snapshots: VecDeque<(String, u64, u64)>,
+    complete: bool,
+    since: i64,
+}
+
+pub struct Store {
+    path: PathBuf,
+    pub entries: BTreeMap<String, Entry>,
+}
+fn bad() -> io::Error {
+    io::Error::other("inbox-store-unreadable")
+}
+fn num(v: &Json, k: &str) -> Option<i64> {
+    match v.get(k)? {
+        Json::Int(n) => i64::try_from(*n).ok(),
+        _ => None,
+    }
+}
+fn text<'a>(v: &'a Json, k: &str) -> Option<&'a str> {
+    v.get(k)?.str()
+}
+fn bytes(e: &Entry) -> usize {
+    e.items.iter().map(|v| v.to_json().len()).sum()
+}
+fn item_json(i: &Item) -> Json {
+    let mut fields = vec![
+        ("id".into(), Json::s(&i.id)),
+        (
+            "kind".into(),
+            Json::s(match i.kind {
+                Kind::Whisper => "whisper",
+                Kind::Named => "named",
+                Kind::Invitation => "invitation",
+            }),
+        ),
+        (
+            "speaker".into(),
+            Json::s(&format!(
+                "{}.{}",
+                to_hex(&i.speaker.scope().0),
+                i.speaker.counter()
+            )),
+        ),
+        (
+            "words".into(),
+            i.words.as_ref().map_or(Json::Null, |s| Json::s(s)),
+        ),
+        ("saidAt".into(), Json::Int(i.said_at.into())),
+        ("untrusted".into(), Json::Bool(true)),
+    ];
+    if let Some(inv) = &i.invitation {
+        fields.push((
+            "invitation".into(),
+            Json::object([
+                (
+                    "activity",
+                    Json::s(&format!(
+                        "{}.{}",
+                        to_hex(&inv.activity.scope().0),
+                        inv.activity.counter()
+                    )),
+                ),
+                ("kind", Json::s(&inv.kind)),
+                ("expiresAt", Json::Int(inv.expires_at.into())),
+            ]),
+        ));
+    }
+    Json::Obj(fields)
+}
+impl Entry {
+    fn expire(&mut self, now: i64) {
+        self.items.retain(|i| {
+            let expired = num(i, "saidAt").is_none_or(|at| {
+                now.saturating_sub(at.min(num(i, "retainedAt").unwrap_or(at))) >= TTL
+            });
+            if expired {
+                self.expired = self.expired.saturating_add(1);
+            }
+            !expired
+        });
+        self.seen.retain(|(_, at)| now.saturating_sub(*at) < TTL);
+    }
+    fn json(&self, grant: &str) -> Json {
+        Json::object([
+            ("version", Json::Int(1)),
+            ("generation", Json::s(&self.generation)),
+            ("grant", Json::s(grant)),
+            ("hash", Json::s(&to_hex(&self.hash))),
+            ("until", Json::Int(self.until.into())),
+            ("items", Json::Arr(self.items.iter().cloned().collect())),
+            (
+                "seen",
+                Json::Arr(
+                    self.seen
+                        .iter()
+                        .map(|(id, at)| Json::Arr(vec![Json::s(id), Json::Int((*at).into())]))
+                        .collect(),
+                ),
+            ),
+            ("overflow", Json::Int(self.overflow.into())),
+            ("expired", Json::Int(self.expired.into())),
+            ("ackOverflow", Json::Int(self.acknowledged.0.into())),
+            ("ackExpired", Json::Int(self.acknowledged.1.into())),
+            (
+                "snapshots",
+                Json::Arr(
+                    self.snapshots
+                        .iter()
+                        .map(|(id, o, e)| {
+                            Json::Arr(vec![
+                                Json::s(id),
+                                Json::Int((*o).into()),
+                                Json::Int((*e).into()),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("complete", Json::Bool(self.complete)),
+            ("since", Json::Int(self.since.into())),
+        ])
+    }
+    fn read(v: &Json) -> Option<Self> {
+        if num(v, "version")? != 1 {
+            return None;
+        }
+        let items: VecDeque<_> = v.get("items")?.arr()?.iter().cloned().collect();
+        if items.len() > COUNT
+            || items
+                .iter()
+                .any(|v| text(v, "id").is_none() || num(v, "saidAt").is_none())
+        {
+            return None;
+        }
+        let mut e = Self {
+            generation: text(v, "generation")?.to_owned(),
+            hash: from_hex(text(v, "hash")?).ok()?.try_into().ok()?,
+            until: num(v, "until")?,
+            items,
+            seen: VecDeque::new(),
+            overflow: num(v, "overflow")?.try_into().ok()?,
+            expired: num(v, "expired")?.try_into().ok()?,
+            acknowledged: (
+                num(v, "ackOverflow")?.try_into().ok()?,
+                num(v, "ackExpired")?.try_into().ok()?,
+            ),
+            snapshots: VecDeque::new(),
+            complete: false,
+            since: num(v, "since")?,
+        };
+        // A restart is a coverage gap even though all durable items remain available.
+        for s in v.get("seen")?.arr()? {
+            let a = s.arr()?;
+            let [Json::Str(id), Json::Int(at)] = a else {
+                return None;
+            };
+            e.seen.push_back((id.clone(), (*at).try_into().ok()?));
+        }
+        for s in v.get("snapshots")?.arr()? {
+            let a = s.arr()?;
+            let [Json::Str(id), Json::Int(o), Json::Int(x)] = a else {
+                return None;
+            };
+            e.snapshots
+                .push_back((id.clone(), (*o).try_into().ok()?, (*x).try_into().ok()?));
+        }
+        (bytes(&e) <= BYTES && e.seen.len() <= 256 && e.snapshots.len() <= 8).then_some(e)
+    }
+}
+impl Store {
+    pub fn open(path: PathBuf) -> io::Result<Self> {
+        fs::create_dir_all(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        let mut s = Self {
+            path,
+            entries: BTreeMap::new(),
+        };
+        for f in fs::read_dir(&s.path)? {
+            let f = f?;
+            if f.path().extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            if s.entries.len() >= REGISTRATIONS || f.metadata()?.len() > FILE_BYTES {
+                return Err(bad());
+            }
+            let mut raw = String::new();
+            File::open(f.path())?
+                .take(FILE_BYTES + 1)
+                .read_to_string(&mut raw)?;
+            let v = json::parse(&raw).map_err(|_| bad())?;
+            let grant = text(&v, "grant").ok_or_else(bad)?.to_owned();
+            if f.path() != s.file(&grant) {
+                return Err(bad());
+            }
+            let e = Entry::read(&v).ok_or_else(bad)?;
+            s.entries.insert(grant, e);
+        }
+        if s.entries.values().map(bytes).sum::<usize>() > GLOBAL_BYTES {
+            return Err(bad());
+        }
+        Ok(s)
+    }
+    fn file(&self, grant: &str) -> PathBuf {
+        self.path
+            .join(format!("{}.json", to_hex(&sha256(grant.as_bytes()))))
+    }
+    fn commit(&mut self, grant: &str, e: Entry) -> io::Result<()> {
+        let raw = e.json(grant).to_json();
+        if raw.len() as u64 > FILE_BYTES {
+            return Err(bad());
+        }
+        let file = self.file(grant);
+        let tmp = file.with_extension("pending");
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(raw.as_bytes())?;
+        f.sync_all()?;
+        fs::rename(tmp, file)?;
+        File::open(&self.path)?.sync_all()?;
+        self.entries.insert(grant.into(), e);
+        Ok(())
+    }
+    pub fn register(&mut self, grant: &str, hash: [u8; 32], now: i64) -> io::Result<()> {
+        let old = self
+            .entries
+            .get(grant)
+            .filter(|e| e.hash == hash && e.until > now)
+            .cloned();
+        if old.is_none() && !self.entries.contains_key(grant) && self.entries.len() >= REGISTRATIONS
+        {
+            return Err(io::Error::other("inbox-registration-full"));
+        }
+        let mut generation = [0u8; 16];
+        getrandom::fill(&mut generation).map_err(io::Error::other)?;
+        let mut e = old.unwrap_or(Entry {
+            generation: to_hex(&generation),
+            hash,
+            until: now + TTL,
+            items: VecDeque::new(),
+            seen: VecDeque::new(),
+            overflow: 0,
+            expired: 0,
+            acknowledged: (0, 0),
+            snapshots: VecDeque::new(),
+            complete: false,
+            since: now,
+        });
+        e.until = now.saturating_add(TTL);
+        e.expire(now);
+        self.commit(grant, e)
+    }
+    pub fn remove(&mut self, grant: &str) -> io::Result<()> {
+        match fs::remove_file(self.file(grant)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        File::open(&self.path)?.sync_all()?;
+        self.entries.remove(grant);
+        Ok(())
+    }
+    pub fn gap(&mut self, grant: &str) -> io::Result<bool> {
+        let Some(mut e) = self.entries.get(grant).cloned() else {
+            return Ok(false);
+        };
+        if !e.complete {
+            return Ok(false);
+        }
+        e.complete = false;
+        self.commit(grant, e)?;
+        Ok(true)
+    }
+    pub fn put(&mut self, grant: &str, item: Item, now: i64) -> io::Result<()> {
+        let Some(mut e) = self.entries.get(grant).cloned() else {
+            return Ok(());
+        };
+        e.expire(now);
+        if e.seen.iter().any(|(id, _)| id == &item.id) {
+            return Ok(());
+        }
+        e.seen.push_back((item.id.clone(), now));
+        while e.seen.len() > 256 {
+            e.seen.pop_front();
+        }
+        let mut i = item_json(&item);
+        if let Json::Obj(v) = &mut i {
+            v.push(("retainedAt".into(), Json::Int(now.into())));
+        }
+        let size = i.to_json().len();
+        if now.saturating_sub(item.said_at) >= TTL {
+            e.expired = e.expired.saturating_add(1);
+        } else if item.words.as_ref().is_some_and(|w| w.len() > 4096)
+            || size > BYTES
+            || self.entries.values().map(bytes).sum::<usize>() + size > GLOBAL_BYTES
+        {
+            e.overflow = e.overflow.saturating_add(1);
+        } else {
+            e.items.push_back(i);
+            while e.items.len() > COUNT || bytes(&e) > BYTES {
+                e.items.pop_front();
+                e.overflow = e.overflow.saturating_add(1);
+            }
+        }
+        self.commit(grant, e)
+    }
+    pub fn frame(&mut self, grant: &str, now: i64) -> io::Result<Json> {
+        let Some(mut e) = self.entries.get(grant).cloned() else {
+            return Err(io::Error::other("inbox-not-registered"));
+        };
+        e.expire(now);
+        let loss = format!(
+            "l_{}",
+            to_hex(&sha256(
+                format!(
+                    "{grant}:{}:{}:{}:{}:{}",
+                    e.generation, e.overflow, e.expired, e.acknowledged.0, e.acknowledged.1
+                )
+                .as_bytes()
+            ))
+        );
+        if !e.snapshots.iter().any(|(id, _, _)| id == &loss) {
+            e.snapshots.push_back((loss.clone(), e.overflow, e.expired));
+            while e.snapshots.len() > 8 {
+                e.snapshots.pop_front();
+            }
+        }
+        let items = e
+            .items
+            .iter()
+            .cloned()
+            .map(|mut i| {
+                let age = now.saturating_sub(num(&i, "saidAt").unwrap_or(now)).max(0);
+                if let Json::Obj(v) = &mut i {
+                    v.retain(|(k, _)| k != "retainedAt");
+                    v.push(("ageMs".into(), Json::Int(age.into())));
+                }
+                i
+            })
+            .collect();
+        let frame = Json::object([(
+            "inbox",
+            Json::object([
+                ("version", Json::Int(1)),
+                ("items", Json::Arr(items)),
+                ("lossId", Json::s(&loss)),
+                (
+                    "losses",
+                    Json::object([
+                        (
+                            "overflow",
+                            Json::Int(e.overflow.saturating_sub(e.acknowledged.0).into()),
+                        ),
+                        (
+                            "expired",
+                            Json::Int(e.expired.saturating_sub(e.acknowledged.1).into()),
+                        ),
+                    ]),
+                ),
+                (
+                    "coverage",
+                    Json::object([
+                        ("complete", Json::Bool(e.complete)),
+                        ("since", Json::Int(e.since.into())),
+                    ]),
+                ),
+            ]),
+        )]);
+        self.commit(grant, e)?;
+        Ok(frame)
+    }
+    pub fn ack(&mut self, grant: &str, ids: &[String], loss: Option<&str>) -> io::Result<()> {
+        let Some(mut e) = self.entries.get(grant).cloned() else {
+            return Ok(());
+        };
+        e.items
+            .retain(|i| text(i, "id").is_none_or(|id| !ids.iter().any(|x| x == id)));
+        if let Some((_, o, x)) = e
+            .snapshots
+            .iter()
+            .find(|(id, _, _)| Some(id.as_str()) == loss)
+        {
+            e.acknowledged.0 = e.acknowledged.0.max(*o);
+            e.acknowledged.1 = e.acknowledged.1.max(*x);
+        }
+        self.commit(grant, e)
+    }
+    #[cfg(test)]
+    fn items(&self, grant: &str) -> usize {
+        self.entries.get(grant).map_or(0, |e| e.items.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inbox::{Item, Kind};
+    use replica::ids::{Id, Scope};
+    fn item(n: u64, at: i64) -> Item {
+        Item {
+            id: format!("i_{n}"),
+            kind: Kind::Whisper,
+            speaker: Id::new(Scope([3; 16]), 1).unwrap(),
+            words: Some("untrusted words".into()),
+            said_at: at,
+            invitation: None,
+        }
+    }
+    #[test]
+    fn retained_items_survive_restart_and_ack_is_recipient_bound() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../.local/inbox-5751/store-restart");
+        let _ = std::fs::remove_dir_all(&path);
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        s.register("b", [2; 32], 1000).unwrap();
+        s.put("a", item(1, 1000), 1000).unwrap();
+        let f = s.frame("a", 2000).unwrap();
+        assert_eq!(
+            f.get("inbox")
+                .unwrap()
+                .get("items")
+                .unwrap()
+                .arr()
+                .unwrap()
+                .len(),
+            1
+        );
+        drop(s);
+        let mut s = Store::open(path.clone()).unwrap();
+        s.ack("b", &["i_1".into()], None).unwrap();
+        assert_eq!(s.items("a"), 1);
+        s.put("a", item(1, 1000), 2000).unwrap();
+        assert_eq!(s.items("a"), 1);
+        s.ack("a", &["i_1".into()], None).unwrap();
+        drop(s);
+        assert_eq!(Store::open(path.clone()).unwrap().items("a"), 0);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn count_expiry_and_loss_snapshot_ack_do_not_erase_later_losses() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../.local/inbox-5751/store-loss");
+        let _ = std::fs::remove_dir_all(&path);
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        for n in 0..65 {
+            s.put("a", item(n, 1000), 1000).unwrap();
+        }
+        assert_eq!(s.items("a"), 64);
+        let f = s.frame("a", 1000).unwrap();
+        let inbox = f.get("inbox").unwrap();
+        let loss = inbox.get("lossId").unwrap().str().unwrap().to_owned();
+        assert_eq!(
+            inbox.get("losses").unwrap().get("overflow"),
+            Some(&Json::Int(1))
+        );
+        s.put("a", item(66, 1000), 1000).unwrap();
+        s.ack("a", &[], Some(&loss)).unwrap();
+        let f = s.frame("a", 1000 + TTL).unwrap();
+        let inbox = f.get("inbox").unwrap();
+        assert_eq!(
+            inbox.get("losses").unwrap().get("overflow"),
+            Some(&Json::Int(1))
+        );
+        assert_eq!(
+            inbox.get("losses").unwrap().get("expired"),
+            Some(&Json::Int(64))
+        );
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn byte_limit_future_expiry_and_failed_ack_are_explicit() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../.local/inbox-5751/store-bytes");
+        let _ = std::fs::remove_dir_all(&path);
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        for n in 0..20 {
+            let mut i = item(n, 1000);
+            i.words = Some("x".repeat(4096));
+            s.put("a", i, 1000).unwrap();
+        }
+        assert!(bytes(&s.entries["a"]) <= BYTES);
+        assert!(s.items("a") < 20);
+        let before = s.entries["a"].overflow;
+        let mut large = item(30, 1000);
+        large.words = Some("x".repeat(4097));
+        s.put("a", large, 1000).unwrap();
+        assert_eq!(s.entries["a"].overflow, before + 1);
+        let mut future = item(31, 1000 + TTL * 100);
+        future.words = Some("future time is untrusted".into());
+        s.put("a", future, 1000).unwrap();
+        let original = s.path.clone();
+        s.path = s.path.join("missing");
+        assert!(s.ack("a", &["i_31".into()], None).is_err());
+        assert!(
+            s.entries["a"]
+                .items
+                .iter()
+                .any(|i| text(i, "id") == Some("i_31")),
+            "failed persistence cannot delete memory either"
+        );
+        s.path = original;
+        let f = s.frame("a", 1000 + TTL).unwrap();
+        assert!(
+            f.get("inbox")
+                .unwrap()
+                .get("items")
+                .unwrap()
+                .arr()
+                .unwrap()
+                .is_empty(),
+            "future saidAt cannot bypass retention"
+        );
+        assert_eq!(
+            std::fs::metadata(s.file("a")).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn old_registration_loss_ack_cannot_erase_a_new_registration_loss() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../.local/inbox-5751/store-generation");
+        let _ = std::fs::remove_dir_all(&path);
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        let mut large = item(1, 1000);
+        large.words = Some("x".repeat(4097));
+        s.put("a", large.clone(), 1000).unwrap();
+        let f = s.frame("a", 1000).unwrap();
+        let old = f
+            .get("inbox")
+            .unwrap()
+            .get("lossId")
+            .unwrap()
+            .str()
+            .unwrap();
+        s.register("a", [2; 32], 1000).unwrap();
+        s.put("a", large, 1000).unwrap();
+        s.ack("a", &[], Some(old)).unwrap();
+        let f = s.frame("a", 1000).unwrap();
+        assert_eq!(
+            f.get("inbox")
+                .unwrap()
+                .get("losses")
+                .unwrap()
+                .get("overflow"),
+            Some(&Json::Int(1))
+        );
+        assert_ne!(
+            f.get("inbox").unwrap().get("lossId").unwrap().str(),
+            Some(old)
+        );
+        std::fs::remove_dir_all(path).unwrap();
+    }
+}

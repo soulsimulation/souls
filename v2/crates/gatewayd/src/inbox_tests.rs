@@ -332,3 +332,365 @@ async fn c0_retained_authorized_view_gets_whisper_named_and_invite_without_prese
     running.abort();
     std::fs::remove_file(path).unwrap();
 }
+
+#[tokio::test]
+async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() {
+    use crate::token::{Token, Tokens};
+    use futures_util::{SinkExt, StreamExt};
+    use replica::ids::Version;
+    use replica::intents::{Hello, PROTOCOL};
+    use replica::rules::json;
+    use replica::sync::wire;
+    use std::sync::{Arc, RwLock};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use worldd::views::{served, subscription::Hub};
+
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../.local/inbox-5751/runtime");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let scratch = scratch.canonicalize().unwrap();
+    // Socket names are kept in the short ignored fixture area for the platform's Unix-socket bound.
+    let socket_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../.local/i5751");
+    std::fs::create_dir_all(&socket_dir).unwrap();
+    let socket_dir = socket_dir.canonicalize().unwrap();
+    let world_path = socket_dir.join("world");
+    let views_path = socket_dir.join("views");
+    let _ = std::fs::remove_file(&world_path);
+    let _ = std::fs::remove_file(&views_path);
+    let listener = tokio::net::UnixListener::bind(&world_path).unwrap();
+    let metadata = |owner| {
+        let Value::Map(mut m) = decode(&record(owner)).unwrap().value else {
+            panic!()
+        };
+        m.insert(5, Value::Map(BTreeMap::from([(1, Value::Uint(1))])));
+        m.insert(10, Value::Array(vec![]));
+        encode(&Value::Map(m)).unwrap()
+    };
+    let body = Arc::new(RwLock::new(metadata(id(1))));
+    let server_body = body.clone();
+    let seal = Arc::new(std::sync::atomic::AtomicU64::new(100));
+    let server_seal = seal.clone();
+    let world = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            loop {
+                let mut len = [0; 4];
+                if socket.read_exact(&mut len).await.is_err() {
+                    break;
+                }
+                let mut raw = vec![0; u32::from_be_bytes(len) as usize];
+                if socket.read_exact(&mut raw).await.is_err() {
+                    break;
+                }
+                let Value::Map(m) = decode(&raw).unwrap().value else {
+                    continue;
+                };
+                let Some(n) = m.get(&wire::ASK) else { continue };
+                assert_eq!(
+                    m.get(&wire::ACTOR),
+                    Some(&Value::Bytes(grant().key())),
+                    "metadata is authenticated as this recipient"
+                );
+                let record = server_body.read().unwrap().clone();
+                let hash = Hash::of(Purpose::StatePublic, &record).to_bytes();
+                let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
+                if m.contains_key(&wire::IDS) {
+                    reply.insert(
+                        1,
+                        Version {
+                            lineage: Scope([7; 16]),
+                            zone: id(0),
+                            epoch: 1,
+                            sequence: server_seal.load(std::sync::atomic::Ordering::SeqCst),
+                        }
+                        .to_value(),
+                    );
+                    reply.insert(wire::SCOPE, Value::Array(vec![id(2).to_value()]));
+                    reply.insert(wire::IDS, Value::Array(vec![Value::Bytes(hash)]));
+                } else {
+                    reply.insert(wire::RECORDS, Value::Array(vec![Value::Bytes(record)]));
+                }
+                let out = encode(&Value::Map(reply)).unwrap();
+                if socket
+                    .write_all(&(out.len() as u32).to_be_bytes())
+                    .await
+                    .is_err()
+                    || socket.write_all(&out).await.is_err()
+                {
+                    break;
+                }
+            }
+        }
+    });
+    let words = Arc::new(worldd::words::in_memory(Scope([9; 16])).unwrap());
+    let said = words
+        .write(b"check that I am still here", Audience::Of(id(1)), id(4))
+        .unwrap();
+    let feed = served::start_with(Hub::with_words(words)).unwrap();
+    served::listen(feed.clone(), &views_path).unwrap();
+    let token = Token::issue(grant()).unwrap();
+    let mut tokens = Tokens::default();
+    tokens.add(grant(), token.hash());
+    let gw = crate::Gateway::new(tokens, vec![0x12, 0x20, 0xab, 0xcd], Arc::new(|_| {}));
+    let profiles = scratch.join("profiles");
+    std::fs::write(
+        &profiles,
+        format!(
+            "words {} {} -\n",
+            grant().to_text(),
+            to_hex("Élm".as_bytes())
+        ),
+    )
+    .unwrap();
+    let runtime = Runtime::open(scratch.join("kept"), profiles.clone()).unwrap();
+    gw.inbox.set(runtime.clone()).ok().unwrap();
+    let world_link = tokio::spawn(crate::world_link::run(gw.clone(), world_path.clone()));
+    let views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+    let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = tcp.local_addr().unwrap();
+    let app = crate::socket::router(gw.clone());
+    let gateway = tokio::spawn(async move {
+        axum::serve(tcp, app).await.unwrap();
+    });
+    let url = format!("ws://{address}{}", crate::socket::PATH);
+    async fn connect(
+        url: &str,
+        token: &Token,
+    ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>
+    {
+        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        ws.send(Message::Binary(
+            Hello {
+                protocol: PROTOCOL,
+                build: vec![0x12, 0x20, 0xab, 0xcd],
+                refused: None,
+                other: None,
+            }
+            .to_bytes()
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        ws.next().await.unwrap().unwrap();
+        ws.send(Message::Binary(
+            encode(&Value::Map(BTreeMap::from([(
+                1,
+                Value::Text(name(token.reveal())),
+            )])))
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        ws.next().await.unwrap().unwrap();
+        ws
+    }
+    async fn inbox(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ) -> json::Value {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(Ok(Message::Text(t))) = ws.next().await {
+                    let v = json::parse(&t).unwrap();
+                    if v.get("inbox").is_some() {
+                        return v;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap()
+    }
+    let mut first = connect(&url, &token).await;
+    inbox(&mut first).await;
+    first.close(None).await.unwrap();
+    drop(first);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while gw.views.held() == 0 || gw.connected(grant()) != Some(false) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut speech = entry(
+        Said {
+            words: said,
+            reach_mm: 1000,
+            audience: Audience::Of(id(1)),
+            hearers: [id(2)].into(),
+            length: 500_000,
+        }
+        .event(),
+        Audience::Of(id(1)),
+    );
+    speech.envelope.at = crate::socket::unix_us();
+    seal.store(0, std::sync::atomic::Ordering::SeqCst);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        seal.store(100, std::sync::atomic::Ordering::SeqCst);
+    });
+    feed.record(
+        encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(lineage().to_bytes())),
+            (2, Value::Array(vec![speech.to_value()])),
+        ])))
+        .unwrap(),
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let f = json::parse(&runtime.frame(&gw, grant()).unwrap()).unwrap();
+            if f.get("inbox")
+                .unwrap()
+                .get("items")
+                .unwrap()
+                .arr()
+                .unwrap()
+                .len()
+                == 1
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(gw.connected(grant()), Some(false));
+    assert_eq!(gw.link.unanswered(), 0);
+    let mut replay = connect(&url, &token).await;
+    let frame = inbox(&mut replay).await;
+    let item = &frame
+        .get("inbox")
+        .unwrap()
+        .get("items")
+        .unwrap()
+        .arr()
+        .unwrap()[0];
+    assert_eq!(
+        item.get("words").unwrap().str(),
+        Some("check that I am still here")
+    );
+    assert_eq!(item.get("untrusted"), Some(&json::Value::Bool(true)));
+    let stable = item.get("id").unwrap().str().unwrap().to_owned();
+    replay.close(None).await.unwrap();
+    drop(replay);
+    // Reopen the durable store as a fresh process would; sending alone did not remove the item.
+    let restored = Runtime::open(scratch.join("kept"), profiles).unwrap();
+    let after = json::parse(&restored.frame(&gw, grant()).unwrap()).unwrap();
+    assert_eq!(
+        after
+            .get("inbox")
+            .unwrap()
+            .get("items")
+            .unwrap()
+            .arr()
+            .unwrap()[0]
+            .get("id")
+            .unwrap()
+            .str(),
+        Some(stable.as_str())
+    );
+    *body.write().unwrap() = metadata(id(8));
+    speech.envelope.sequence += 1;
+    feed.record(
+        encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(lineage().to_bytes())),
+            (2, Value::Array(vec![speech.to_value()])),
+        ])))
+        .unwrap(),
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let f = json::parse(&runtime.frame(&gw, grant()).unwrap()).unwrap();
+    assert_eq!(
+        f.get("inbox")
+            .unwrap()
+            .get("items")
+            .unwrap()
+            .arr()
+            .unwrap()
+            .len(),
+        1,
+        "changed ownership is not captured"
+    );
+    let mut ack = connect(&url, &token).await;
+    inbox(&mut ack).await;
+    ack.send(Message::Text(
+        json::Value::object([(
+            "inboxAck",
+            json::Value::object([
+                ("ids", json::Value::Arr(vec![json::Value::s(&stable)])),
+                (
+                    "lossId",
+                    json::Value::s(
+                        frame
+                            .get("inbox")
+                            .unwrap()
+                            .get("lossId")
+                            .unwrap()
+                            .str()
+                            .unwrap(),
+                    ),
+                ),
+            ]),
+        )])
+        .to_json()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let f = json::parse(&runtime.frame(&gw, grant()).unwrap()).unwrap();
+    assert!(
+        f.get("inbox")
+            .unwrap()
+            .get("items")
+            .unwrap()
+            .arr()
+            .unwrap()
+            .is_empty()
+    );
+    gw.tokens.write().unwrap().revoke(&token.hash());
+    assert!(runtime.frame(&gw, grant()).is_none());
+    gw.closing.send_replace(true);
+    gateway.abort();
+    world_link.abort();
+    views_link.abort();
+    world.abort();
+    let _ = std::fs::remove_file(world_path);
+    let _ = std::fs::remove_file(views_path);
+}
+
+#[tokio::test]
+async fn c0_passive_ownership_reads_never_wake_a_sleeping_world() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let gw = crate::Gateway::new(crate::token::Tokens::default(), vec![], Arc::new(|_| {}));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let read = wakes.clone();
+    gw.link.set_wake(Arc::new(move || {
+        read.fetch_add(1, Ordering::SeqCst);
+    }));
+    let ask = BTreeMap::from([(replica::sync::wire::IDS, Value::Array(vec![]))]);
+    assert!(gw.link.passive(grant(), ask.clone()).await.is_none());
+    assert_eq!(wakes.load(Ordering::SeqCst), 0);
+    assert_eq!(gw.connected(grant()), Some(false));
+    assert_eq!(
+        gw.link.ask(grant().key(), 1, Value::Uint(1), ask),
+        crate::world_link::Sent::Restarting
+    );
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        1,
+        "active client sync still wakes normally"
+    );
+}
