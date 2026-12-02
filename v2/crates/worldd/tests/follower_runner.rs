@@ -48,6 +48,10 @@ fn a_real_follow_keeps_walker_distance_from_a_stranger() {
     let mut passed = false;
     for _ in 0..200 {
         runner.tick(&mut town).unwrap();
+        assert!(
+            !runner.ended.contains_key(&follower),
+            "the follow must stay active through the pass"
+        );
         let a = runner.controller.body(follower).unwrap().pose.position;
         let b = runner.controller.body(stranger).unwrap().pose.position;
         let dx = i128::from(a.x - b.x);

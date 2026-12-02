@@ -104,7 +104,7 @@ fn flat2(a: Vec3, b: Vec3) -> i128 {
 
 /// The walker's existing half-gap rule, applied to a follower's input. Projecting only the excess toward a
 /// stranger preserves sideways movement. Each stranger keeps its own half on the same tick snapshot.
-fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3]) -> Vec3 {
+fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3], rounding: i128) -> Vec3 {
     let room = i128::from(2 * skills::route::ROOM + skills::route::SLACK);
     let bounds: Vec<_> = near
         .iter()
@@ -115,7 +115,8 @@ fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3]) -> Vec3 {
                 (
                     u,
                     gap,
-                    (gap - room).max(0) / 2 * 1_000_000 / i128::from(tick.max(1)),
+                    ((gap - room).max(0) / 2 - rounding).max(0) * 1_000_000
+                        / i128::from(tick.max(1)),
                 )
             })
         })
@@ -143,7 +144,10 @@ fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3]) -> Vec3 {
 /// A direct guarded step first, or a guarded side step when the direct step would stop at a stranger. Both
 /// sides are tried against the mover by the caller; no route, goal, stopping rule or body pose is changed.
 pub(crate) fn follower_candidates(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3]) -> Vec<Vec3> {
-    let direct = follower_bound(p, want, tick, near);
+    // The mover rounds each horizontal displacement to whole micrometres. Reserve two micrometres in
+    // proposed inputs, then check the actual probe against the original half-gap below; rounding must not
+    // discard every otherwise legal side step at the clearance boundary.
+    let direct = follower_bound(p, want, tick, near, 2);
     let length = |v: Vec3| i128::from(v.x) * i128::from(v.x) + i128::from(v.z) * i128::from(v.z);
     let mut candidates = Vec::new();
     if length(direct) * 4 < length(want) {
@@ -153,7 +157,7 @@ pub(crate) fn follower_candidates(p: Vec3, want: Vec3, tick: Micros, near: &[Vec
                 0,
                 want.z / 2 + side * want.x / 2,
             );
-            candidates.push(follower_bound(p, around, tick, near));
+            candidates.push(follower_bound(p, around, tick, near, 2));
         }
     }
     candidates.push(direct);
@@ -1109,7 +1113,7 @@ impl Town {
                 (moved.pose.position.z - p.z) * 1_000_000 / tick.max(1),
             );
             if (v == Vec3::ZERO || actual != Vec3::ZERO)
-                && follower_bound(p, actual, tick, &near) == actual
+                && follower_bound(p, actual, tick, &near, 0) == actual
             {
                 return Ok(v);
             }
