@@ -1391,8 +1391,10 @@ struct Tick {
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
-    /// The tick's parts, handed to the sync thread once its records are on the disk (C16).
-    parts: Vec<Arc<Part>>,
+    /// Whether the tick applied parts: its record, read back as one part once it is on the disk, goes to the sync
+    /// thread's copy (C16). A waiting tick holds its record's bytes only, never the parts themselves (#5707): their
+    /// effects are already in the record, and their decoded form was most of a waiting tick's memory.
+    applied: bool,
     /// The text store's records queued by the end of the tick: on the disk before the tick's records go to the log
     /// (#4134), so the log never refers to words a crash would lose; 0 for none.
     words: u64,
@@ -1400,7 +1402,7 @@ struct Tick {
     bare: Vec<(Vec<Reply>, Vec<u8>)>,
     /// A lockstep run's report, sent after every tick before it is on the disk and in the sync copy.
     ran: Option<(Sender<Ran>, Ran)>,
-    /// Its bytes while it waits for the disk (`log_waiting` in the measures): records, parts' stored bytes and answers.
+    /// Its bytes while it waits for the disk (`log_waiting` in the measures): records and answers.
     size: u64,
 }
 
@@ -6447,8 +6449,12 @@ impl Clock {
             })
             .collect();
         if written > 0 || !replies.is_empty() || !progress.is_empty() || !parts.is_empty() {
+            // A waiting tick holds its bytes exactly, not an encoder's room to grow (#5707).
+            let (mut inputs, mut record) = (inputs, record);
+            for b in [&mut inputs, &mut record].into_iter().flatten() {
+                b.shrink_to_fit();
+            }
             let size = bytes
-                + parts.iter().map(|p| p.stored().len()).sum::<usize>()
                 + replies.iter().map(|r| r.1.len()).sum::<usize>()
                 + progress.iter().map(|p| p.1.len()).sum::<usize>();
             let size = u64::try_from(size).unwrap_or(u64::MAX);
@@ -6462,7 +6468,7 @@ impl Clock {
                 started: at[0],
                 handed,
                 bare: progress,
-                parts,
+                applied: !parts.is_empty(),
                 words: self.text.marks().0,
                 ran: None,
                 size,
@@ -6781,10 +6787,20 @@ fn answer_loop<S: Storage + 'static>(
         for mut t in batch {
             let mut appended = Vec::new();
             let mut durable_part = None;
+            let mut to_copy = None;
             for (k, bytes) in [t.inputs.take(), t.record.take()].into_iter().enumerate() {
                 let Some(bytes) = bytes else { continue };
                 // Parts only (not the recorder's input records) go to the view tier and to what follows the world.
                 let part = k == 1;
+                // The sync copy's part: the record read back, as a restart reads it, made a batch at a time (#5707).
+                if part && t.applied {
+                    match Part::read(&bytes) {
+                        Ok(p) => to_copy = Some(Arc::new(p)),
+                        Err(e) => crate::said::err(format!(
+                            "worldd: a record not read back for the sync copy: {e}"
+                        )),
+                    }
+                }
                 let copy = (part && tier.is_some()).then(|| bytes.clone());
                 let kept = (part && follow.is_some()).then(|| bytes.clone());
                 let sent = synced.as_ref().map(|_| bytes.clone());
@@ -6819,7 +6835,7 @@ fn answer_loop<S: Storage + 'static>(
                     delivery_trace(trace, "log-wait", frame, "appended");
                 }
             }
-            done.push((t, appended, durable_part));
+            done.push((t, appended, durable_part, to_copy));
         }
         if let Some(n) = last
             && let Err(e) = log.wait_durable(n + 1)
@@ -6827,7 +6843,7 @@ fn answer_loop<S: Storage + 'static>(
             halt(format!("the log failed: {e}"));
             return;
         }
-        for (key, (t, appended, durable_part)) in keys.zip(done) {
+        for (key, (t, appended, durable_part, to_copy)) in keys.zip(done) {
             if trace {
                 for (_, frame, _) in &t.replies {
                     delivery_trace(trace, "log-durable", frame, "ready");
@@ -6842,8 +6858,8 @@ fn answer_loop<S: Storage + 'static>(
                 v.record(r);
             }
             // The sync thread's copy takes the tick once it is on the disk, before its answers leave (C16).
-            if !t.parts.is_empty() {
-                let _ = syncs.send(ToSync::Parts(t.parts));
+            if let Some(p) = to_copy {
+                let _ = syncs.send(ToSync::Parts(vec![p]));
             }
             let synced = measures.as_ref().map(|_| measures::steady_us());
             for (waiters, frame, mut stamps) in t.replies {
@@ -7945,10 +7961,10 @@ pub fn start<S: Storage + 'static>(
                         replies: Vec::new(),
                         started: None,
                         handed: None,
-                        parts: Vec::new(),
                         bare: Vec::new(),
                         words: 0,
                         ran: Some((done, c.ran())),
+                        applied: false,
                         size: 0,
                     };
                     if let Err(e) = c.answers.send(ran)
