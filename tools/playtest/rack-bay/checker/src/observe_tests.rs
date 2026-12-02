@@ -14,7 +14,7 @@ fn body_fields() -> BTreeMap<u64, Value> {
 const PLACE: &str = "souls:place@12200000000000000000000000000000000000000000000000000000000000000001";
 const GROUND: &str = "eden:ground@12200000000000000000000000000000000000000000000000000000000000000002";
 const BODY: &str = "souls:body@12200000000000000000000000000000000000000000000000000000000000000003";
-const HOLD: &str = "test:hold@12200000000000000000000000000000000000000000000000000000000000000004";
+const HOLD: &str = "mars:carry_activity@12200000000000000000000000000000000000000000000000000000000000000004";
 const WALL: &str = "eden:thing@12200000000000000000000000000000000000000000000000000000000000000005";
 fn id(n: u64) -> Id { Id::new(Scope([0x73; 16]), n).unwrap() }
 fn named(s: &str) -> Name { Name::new(s).unwrap() }
@@ -69,7 +69,7 @@ fn public_supported_hold_and_pending_leave_remain_supported() {
     let mut state = base();
     state.nodes.insert(id(4), node(&full("mars:deck_row_2"), id(2), None, Vec3::new(4_000_000, 0, 8_000_000), BTreeMap::from([(27, Value::Text(named("mars:deck_row_2")))])));
     state.nodes.insert(id(5), node(&full("mars:rack_upright_12ft"), id(4), Some(1), Vec3::ZERO, BTreeMap::new()));
-    state.nodes.insert(id(6), node(worldd::serve::activity_kinds(entries.obj().unwrap()).unwrap().iter().find(|a| a.name.as_str().starts_with("mars:carry_activity@")).unwrap().name.as_str(), id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
+    state.nodes.insert(id(6), node(HOLD, id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
     for (body, link) in [(3, 7), (8, 9)] {
         if body == 8 { state.nodes.insert(id(body), node(BODY, id(2), None, Vec3::new(1_000_000, 0, 0), body_fields())); }
         state.links.insert(id(link), LinkState {ty: named(replica::activity::MEMBER), ends: [id(body), id(6)], owner: End::Second, audience: Audience::Everyone});
