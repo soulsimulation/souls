@@ -504,7 +504,10 @@ impl Sight<'_> {
             .min_by_key(|(off, _, _)| *off)
             .map(|(_, id, place)| (id, place))?;
         let [w, x, y, z] = floor.1.orientation.parts();
-        let back = replica::pose::Quat::new(w, -x, -y, -z).ok()?;
+        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+        let back = replica::pose::Quat::new(w, -x, -y, -z)
+            .or_else(|_| replica::pose::Quat::new(-w, x, y, z))
+            .ok()?;
         let local = back.rotate(at.minus(floor.1.position).ok()?).ok()?;
         Some((floor.0, local))
     }
@@ -566,7 +569,10 @@ impl Sight<'_> {
                 .map(|r| (f.id(), r.place().map(|p| p.position.y)))
         });
         let [w, x, yq, z] = place.orientation.parts();
-        let back = replica::pose::Quat::new(w, -x, -yq, -z).ok()?;
+        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+        let back = replica::pose::Quat::new(w, -x, -yq, -z)
+            .or_else(|_| replica::pose::Quat::new(-w, x, yq, z))
+            .ok()?;
         let local = back.rotate(at.minus(place.position).ok()?).ok()?;
         if let Some((floor, y)) = room {
             return Some((floor, Vec3::new(local.x, y.unwrap_or(local.y), local.z)));

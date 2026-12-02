@@ -23,7 +23,13 @@
 // still, the way its members face when they mostly face one way, else the open side: the widest gap between members
 // seen from the centre (for two people, square to the line between them). Both keep the side they had until another
 // is clearly better, so a circle with no gap does not spin.
-import { HORIZON, SubjectModel, memberAt, type MemberIn, type Subject, type Vec3 } from './subject.ts';
+//
+// C19 (#5359): each group is also a scene the planner can film (`input`): the group as a subject, with a ring round its
+// centre that is no wall (a fire, a table or a load in the middle is never between the camera and the group), its line
+// of action (the long axis of where its members are: a court, two at a table; none for a circle) and its cast, the
+// most active first. Souls who have all stood a while bond at a wider reach (STILL_ON): the benches round a fire seat
+// people farther apart than a pair standing to talk.
+import { HORIZON, SubjectModel, memberAt, type MemberIn, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 
 /** A joint activity as `world-facts.ts` gives it (an `Activity` fits): its node id, plain name, state and members. */
 export type GroupActivity = {
@@ -50,6 +56,14 @@ export type Group = {
   since: number;
   /** Centre, size, front, forecast: `subject.id` is the group's id, `kind` is 'group'. */
   subject: Subject;
+  /** C19. The group as a scene for the planner: what `subject` was made from, with a ring round the centre that is
+   *  no wall, and `scene` (its `wide` unset: the caller says whether to open wide). */
+  input: SubjectIn;
+  /** The long axis of the members' places (radians, undirected), or null for a circle. */
+  line: number | null;
+  scene: SceneIn;
+  /** Member ids, the most active first, then by id. */
+  cast: string[];
 };
 
 /** Nearness bond (metres, m/s, seconds): forms inside NEAR_ON and ALIKE_ON after FORM, holds to NEAR_OFF and ALIKE_OFF,
@@ -60,11 +74,16 @@ export const ACT_REACH = 10;
 /** Still front: members' facings agree when their mean unit vector is longer than SHARED_ON (kept above SHARED_OFF);
  *  the side in hand is kept while its gap is at least KEEP_GAP of the widest. */
 const SHARED_ON = 0.55, SHARED_OFF = 0.45, KEEP_GAP = 0.75;
+/** C19, gathered and still: two Souls that have both stood STILL_FORM seconds bond within STILL_ON, held to STILL_OFF
+ *  (the four benches round a campfire seat Souls 4.6 m apart). */
+export const STILL_FORM = 4, STILL_ON = 5, STILL_OFF = 6.5;
+/** C19, the line of action: the ratio of the long spread to the short one is over LINE_ON, kept down to LINE_OFF. */
+export const LINE_ON = 1.6, LINE_OFF = 1.3;
 const TAU = Math.PI * 2;
 
 type Bond = { age: number; bad: number; seen: boolean };
 type Track = { x: number; z: number; t: number; vx: number; vz: number };
-type Held = { id: string; seq: number; since: number; members: Set<string>; model: SubjectModel; front: number | null; shared: boolean };
+type Held = { id: string; seq: number; since: number; members: Set<string>; model: SubjectModel; front: number | null; shared: boolean; lined: boolean };
 
 const wrap = (a: number) => ((a % TAU) + TAU) % TAU;
 
@@ -78,12 +97,14 @@ function finder(n: number): { find(i: number): number; join(a: number, b: number
 export class GroupFinder {
   private bonds = new Map<string, Bond>();
   private tracks = new Map<string, Track>();
+  /** When each Soul last began to stand (C19). */
+  private stood = new Map<string, number>();
   private held: Held[] = [];
   private seq = 0;
   private byBody = new Map<string, Group>();
   private readonly tmp: Vec3 = [0, 0, 0];
 
-  reset(): void { this.bonds.clear(); this.tracks.clear(); this.held = []; this.byBody.clear(); }
+  reset(): void { this.bonds.clear(); this.tracks.clear(); this.stood.clear(); this.held = []; this.byBody.clear(); }
 
   /** The group `body` is in after the last update, or null. */
   of(body: string): Group | null { return this.byBody.get(body) ?? null; }
@@ -108,7 +129,15 @@ export class GroupFinder {
     const bodies = input.bodies, n = bodies.length, index = new Map<string, number>();
     bodies.forEach((b, i) => index.set(b.id, i));
     for (const id of this.tracks.keys()) if (!index.has(id)) this.tracks.delete(id);
+    for (const id of this.stood.keys()) if (!index.has(id)) this.stood.delete(id);
     const vel = bodies.map((b) => this.velocity(b, t));
+    // (C19: seconds each has stood, for the wider bond of the gathered and still)
+    const stood = bodies.map((b, i) => {
+      if (Math.hypot(vel[i][0], vel[i][1]) >= STILL) { this.stood.delete(b.id); return 0; }
+      let since = this.stood.get(b.id);
+      if (since === undefined) this.stood.set(b.id, since = t);
+      return t - since;
+    });
     const uf = finder(n), inActivity = new Uint8Array(n);
     const acts = new Map<number, GroupActivity[]>(), roles = new Map<string, string | null>();
 
@@ -126,22 +155,26 @@ export class GroupFinder {
       actOf.push([a, near[0]]);
     }
 
-    // From nearness: bonds between Souls in no activity, found through a grid of NEAR_OFF cells.
-    const cell = new Map<string, number[]>(), key = (x: number, z: number) => Math.floor(x / NEAR_OFF) + ',' + Math.floor(z / NEAR_OFF);
+    // From nearness: bonds between Souls in no activity, found through a grid of STILL_OFF cells (the wider reach).
+    const cell = new Map<string, number[]>(), key = (x: number, z: number) => Math.floor(x / STILL_OFF) + ',' + Math.floor(z / STILL_OFF);
     for (let i = 0; i < n; i++) if (!inActivity[i]) { const k = key(bodies[i].p[0], bodies[i].p[2]); let c = cell.get(k); if (!c) cell.set(k, c = []); c.push(i); }
     for (const b of this.bonds.values()) b.seen = false;
     for (let i = 0; i < n; i++) {
       if (inActivity[i]) continue;
-      const p = bodies[i].p, gx = Math.floor(p[0] / NEAR_OFF), gz = Math.floor(p[2] / NEAR_OFF);
+      const p = bodies[i].p, gx = Math.floor(p[0] / STILL_OFF), gz = Math.floor(p[2] / STILL_OFF);
       for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const j of cell.get(gx + dx + ',' + (gz + dz)) ?? []) {
         if (j <= i) continue;
         const q = bodies[j].p, d = Math.hypot(p[0] - q[0], p[2] - q[2]);
-        if (d >= NEAR_OFF) continue;
+        if (d >= STILL_OFF) continue;
         const [ax, az] = vel[i], [bx, bz] = vel[j];
         const still = Math.hypot(ax, az) < STILL && Math.hypot(bx, bz) < STILL, dv = still ? 0 : Math.hypot(ax - bx, az - bz);
+        // (C19: two standing hold to STILL_OFF, and two that have both stood STILL_FORM seconds bond within STILL_ON:
+        // the bond's age runs from STILL_FORM - FORM, so it is formed at STILL_FORM)
+        if (d >= (still ? STILL_OFF : NEAR_OFF)) continue;
+        const gathered = still && d < STILL_ON && Math.min(stood[i], stood[j]) >= STILL_FORM - FORM;
         const id = bodies[i].id < bodies[j].id ? bodies[i].id + '\n' + bodies[j].id : bodies[j].id + '\n' + bodies[i].id;
         let b = this.bonds.get(id);
-        if (d < NEAR_ON && dv < ALIKE_ON) { if (!b) this.bonds.set(id, b = { age: 0, bad: 0, seen: true }); b.age += dt; b.bad = 0; }
+        if ((d < NEAR_ON && dv < ALIKE_ON) || gathered) { if (!b) this.bonds.set(id, b = { age: 0, bad: 0, seen: true }); b.age += dt; b.bad = 0; }
         else if (b && dv < ALIKE_OFF) { b.bad = 0; if (b.age < FORM) b.age = Math.max(0, b.age - dt); }
         else if (b) b.bad += dt;
         if (b) b.seen = true;
@@ -173,15 +206,16 @@ export class GroupFinder {
     this.byBody.clear();
     found.forEach((g, gi) => {
       let h = heir.get(gi);
-      if (!h) { const seq = ++this.seq; h = { id: 'group:' + seq, seq, since: t, members: new Set(), model: new SubjectModel(), front: null, shared: false }; }
+      if (!h) { const seq = ++this.seq; h = { id: 'group:' + seq, seq, since: t, members: new Set(), model: new SubjectModel(), front: null, shared: false, lined: false }; }
       h.members = new Set(g.ids);
       next.push(h);
       const members = g.list.map((i) => bodies[i]);
       const activities = acts.get(g.r) ?? [];
-      const subject = this.shape(h, t, dt, members);
+      const { subject, input: scene } = this.shape(h, t, dt, members);
+      const cast = [...members].sort((a, b) => (b.active ?? 0) - (a.active ?? 0) || (a.id < b.id ? -1 : 1)).map((m) => m.id);
       const group: Group = {
         id: h.id, source: activities.length ? 'activity' : 'near', activities: activities.map((a) => a.id), name: activities[0]?.name ?? null,
-        members: g.ids.map((id) => ({ id, role: roles.get(id) ?? null })), since: h.since, subject,
+        members: g.ids.map((id) => ({ id, role: roles.get(id) ?? null })), since: h.since, subject, input: scene, line: scene.scene!.line, scene: scene.scene!, cast,
       };
       out.push(group);
       for (const id of g.ids) this.byBody.set(id, group);
@@ -191,7 +225,7 @@ export class GroupFinder {
   }
 
   /** The group as one subject: its own point (the members' mean, now and over their futures) leads. */
-  private shape(h: Held, t: number, dt: number, members: readonly MemberIn[]): Subject {
+  private shape(h: Held, t: number, dt: number, members: readonly MemberIn[]): { subject: Subject; input: SubjectIn } {
     let known = 0;
     for (const m of members) { const f = m.future; if (f && f.length >= 4) known = Math.max(known, f[f.length - 4]); }
     known = Math.min(known, HORIZON);
@@ -203,7 +237,26 @@ export class GroupFinder {
     const p = mean(0), future: number[] = [];
     for (let i = 1; i * 0.1 <= known + 1e-9; i++) future.push(i * 0.1, ...mean(i * 0.1));
     const lead: MemberIn = { id: h.id, p, future, facing: this.stillFront(h, members, p), height: Math.max(...members.map((m) => m.height ?? 1.75)) };
-    return h.model.update(t, dt, { kind: 'group', members: [lead, ...members] });
+    // C19: a ring round the centre out to the members' mean distance, which the subject's shell reaches (so what stands
+    // in the middle is no wall), and the scene: its line of action and centre
+    const ring = members.reduce((a, m) => a + Math.hypot(m.p[0] - p[0], m.p[2] - p[2]), 0) / members.length;
+    const line = this.lineOf(h, members);
+    const input: SubjectIn = { kind: 'group', members: [lead, ...members], things: [{ id: h.id + ':ring', p, radius: ring, height: 0 }], scene: { id: h.id, line, at: [p[0], p[2]] } };
+    return { subject: h.model.update(t, dt, input), input };
+  }
+
+  /** C19. The long axis of the members' places (from their spread: the angle of its 2×2 covariance), while the long
+   *  spread is LINE_ON times the short one, kept down to LINE_OFF; null for a circle. Two people always have one. */
+  private lineOf(h: Held, members: readonly MemberIn[]): number | null {
+    const n = members.length;
+    let mx = 0, mz = 0;
+    for (const m of members) { mx += m.p[0] / n; mz += m.p[2] / n; }
+    let sxx = 0, szz = 0, sxz = 0;
+    for (const m of members) { const dx = m.p[0] - mx, dz = m.p[2] - mz; sxx += dx * dx; szz += dz * dz; sxz += dx * dz; }
+    const mid = (sxx + szz) / 2, half = Math.hypot((sxx - szz) / 2, sxz), long = mid + half, short = Math.max(0, mid - half);
+    const ratio = short > 1e-9 ? Math.sqrt(long / short) : long > 1e-9 ? Infinity : 0;
+    h.lined = ratio > (h.lined ? LINE_OFF : LINE_ON);
+    return h.lined ? 0.5 * Math.atan2(2 * sxz, sxx - szz) : null;
   }
 
   /** The front while still: the shared facing, else the open side; null when neither is known yet. */

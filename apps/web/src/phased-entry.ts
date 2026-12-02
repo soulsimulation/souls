@@ -63,7 +63,8 @@ export function phasedLoaderScript(early: Phase, main: Phase): string {
   return `(function(){var d=document,W=window,E=${JSON.stringify(early)},M=${JSON.stringify(main)},done=false,pre=false,sock=false,`
     // #4986: C is the CDN directory ('' = the origin); at(u) is u's file there; back() reloads once from the origin
     + `C=(function(){try{return (${appCdn.toString()})(W.__simConfig,location.search||'');}catch(e){return '';}})(),at=function(u){return C?C+u.slice(u.lastIndexOf('/')+1):u;},`
-    + `gone=false,back=function(){if(gone)return;gone=true;try{location.replace(location.pathname+(location.search?location.search+'&':'?')+'appcdn=0'+location.hash);}catch(e){}},`
+    // #5604: index.html's boot watch shows no start failure on a page that is reloading (W.__soulsLeaving)
+    + `gone=false,back=function(){if(gone)return;gone=true;W.__soulsLeaving=true;try{location.replace(location.pathname+(location.search?location.search+'&':'?')+'appcdn=0'+location.hash);}catch(e){}},`
     // a worker from the CDN: a same-origin blob that imports it (freed once the worker has read it); one that does not
     // load (a plain error event; an error inside a running worker carries a message) takes the same reload
     + `NW=C&&W.Worker,SW=NW&&function(u,o){var b='';try{var a=new URL(String(u),location.href);if(o&&o.type==='module'&&a.origin===new URL(C).origin)u=b=URL.createObjectURL(new Blob(['import '+JSON.stringify(C+a.pathname.slice(a.pathname.lastIndexOf('/')+1))],{type:'text/javascript'}));}catch(e){}`
@@ -78,6 +79,8 @@ export function phasedLoaderScript(early: Phase, main: Phase): string {
     + `two=function(hold){if(!pre){pre=true;var left=M.preloads.length,got=function(){if(--left===0&&hold===true)near();};M.preloads.forEach(function(u){var l=add(u);l.onload=l.onerror=got;});if(!left&&hold===true)near();}`
     + `if(hold===${JSON.stringify(PHASE2_FILL)})fill();if(hold!==true&&hold!==${JSON.stringify(PHASE2_FILL)}&&!done){done=true;var e=add(M.entry,true);if(!fe||ml)so();else e.onload=e.onerror=so;}};`
     + `if(SW){SW.prototype=NW.prototype;W.Worker=SW;}`
+    // #5604: the main entry's file name: index.html's boot watch reads only this script's load and failure as the page's start
+    + `W.__soulsMain=M.entry.slice(M.entry.lastIndexOf('/')+1);`
     + `W[${JSON.stringify(PHASE2_GLOBAL)}]=two;var ph=W.__soulsPhased===true;if(!ph)two();`
     + `try{W.__soulsSnapshotPrefetch.response.then(function(){si=true;},function(){});}catch(e){}`
     + `E.preloads.forEach(function(u){add(u);});var ee=add(E.entry,true);ee.onerror=two;if(ph){ee.onload=function(){setTimeout(function(){if(!si)so();},${SOCKET_FALLBACK_MS});};setTimeout(two,${PHASE2_FALLBACK_MS});}`

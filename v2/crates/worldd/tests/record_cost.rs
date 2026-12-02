@@ -26,6 +26,9 @@ use replica::intents::{Intent, Target};
 use replica::pose::Vec3;
 use worldd::answers::{self, JOIN};
 
+mod world_child;
+use world_child::SpawnWorld;
+
 struct Served(Child);
 
 impl Drop for Served {
@@ -178,7 +181,7 @@ fn record_phase_with_many_walking_souls() {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);

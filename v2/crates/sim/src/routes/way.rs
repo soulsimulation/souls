@@ -219,7 +219,9 @@ fn floor_at(map: &Map, ground: Id, p: [i64; 2]) -> Option<(Id, Vec3)> {
         }
         let x = &map.frames[rec.frame as usize];
         let [w, a, b, c] = x.rot.parts();
-        let Some(local) = Quat::new(w, -a, -b, -c).ok().and_then(|back| {
+        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+        let back = Quat::new(w, -a, -b, -c).or_else(|_| Quat::new(-w, a, b, c));
+        let Some(local) = back.ok().and_then(|back| {
             back.rotate(Vec3::new(p[0], 0, p[1]).minus(x.pos).ok()?)
                 .ok()
         }) else {

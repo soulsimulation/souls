@@ -44,6 +44,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
 
+mod world_child;
+use world_child::SpawnWorld;
+
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xab, 0xcd];
@@ -240,7 +243,7 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
         .env_remove("SOULS_BACKUP_KEY_FILE")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .expect("worldd serve starts");
     let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");
@@ -2390,6 +2393,8 @@ mod put_holders;
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
+#[path = "edit_served/edge_walk.rs"]
+mod edge_walk;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/restart_overlap.rs"]
@@ -7693,7 +7698,7 @@ fn a_crew_puts_a_frame_back_into_a_live_placed_stand() {
 /// - Every part ends where it started, under the same id, and every node of the world as built is still there. The
 ///   checks read the world as its log replays from the start, so the history plays back.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
+#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
 async fn a3_four_souls_build_a_bay_and_take_it_down() {
     const H: i64 = 1_200_000;
     let d = scratch("a3bay");
@@ -9110,7 +9115,7 @@ fn bay_holds(w: &Seeded, bay: Id) -> (usize, usize) {
 ///   world as built is still there; the checks read the world as its log replays from the start. A frame carried
 ///   home past another bay goes round beyond the bays' ends (#5441).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
+#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
 async fn a4_two_teams_build_three_bays_and_take_them_down() {
     let d = scratch("a4bays");
     let (facts, slots) = three_bays_world(&d);

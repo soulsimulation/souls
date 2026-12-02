@@ -6,8 +6,9 @@ import type { MapNode } from '../space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner.ts';
 import { ViewRoses } from '../space-map/rose.ts';
 import { OwnSpace } from '../rides.ts';
-import { BAND, candidates, CLOSE, DEG, faceOf, judge, kindOf, sideOf, wrap, type Space } from './shots.ts';
-import { SubjectModel, type SubjectIn, type Vec3 } from './subject.ts';
+import { BAND, candidates, CLOSE, DEG, faceOf, judge, kindOf, sideAlong, sideOf, wrap, type Space } from './shots.ts';
+import { SubjectModel, type MemberIn, type SubjectIn, type Vec3 } from './subject.ts';
+import { GroupFinder, type Group, type GroupActivity } from './subject-group.ts';
 
 const Q = 2 ** 30;
 const node = (id: string, kind: string, at: Vec3, extra: Partial<MapNode> = {}): MapNode =>
@@ -534,4 +535,115 @@ test('the skyline counts past the rose\'s reach: a ridge 300 m off closes the sk
   // a camera to the west looks east, at the ridge; a camera to the east looks west, at open ground
   assert.ok(space.backdrop(10, 200, Math.PI, out)); assert.ok(out[2] > 10 && out[2] < 20, `skyline ${out[2]}`);
   assert.ok(space.backdrop(10, 200, 0, out)); assert.ok(out[2] < 1, `skyline ${out[2]}`);
+});
+
+// C19 (#5359): groups filmed as scenes. A cast run through the group finder, its group handed to the planner.
+type Player = { id: string; at: (t: number) => Vec3; facing?: (t: number) => number | null; active?: number };
+type SceneFrame = Pose & { t: number; at: [number, number]; line: number | null; front: number; group: Group };
+/** Runs `cast` (one published activity) for `seconds` at 60 frames a second; each frame the planner films what
+ *  `pick` makes of the group (default: the group, opening wide when `wide`). */
+function filmScene(space: Space, cast: readonly Player[], seconds: number, start: View, { wide = false, planner = new FollowPlanner(space), pick }: { wide?: boolean; planner?: FollowPlanner; pick?: (t: number, g: Group, members: MemberIn[]) => SubjectIn | null } = {}) {
+  const finder = new GroupFinder(), frames: SceneFrame[] = [], dt = 1 / 60;
+  const act: GroupActivity = { id: 'act:scene', name: null, started: true, members: cast.map((c) => ({ body: c.id })) };
+  let view = start;
+  for (let i = 0; i < seconds * 60; i++) {
+    const t = i * dt, members: MemberIn[] = cast.map((c) => {
+      const future: number[] = [];
+      for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) future.push(s, ...c.at(t + s));
+      return { id: c.id, p: c.at(t), future, facing: c.facing?.(t) ?? null, ...(c.active ? { active: c.active } : {}) };
+    });
+    const g = finder.update(t, dt, { bodies: members, activities: [act] })[0];
+    assert.ok(g, `t=${t.toFixed(2)}: a group`);
+    const subject = pick?.(t, g, members) ?? { ...g.input, scene: { ...g.scene, ...(wide ? { wide: true } : {}) } };
+    const pose = planner.update(t, dt, subject, view);
+    frames.push({ ...pose, t, at: g.scene.at, line: g.line, front: g.subject.front, group: g });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return { frames, planner };
+}
+const sceneBearing = (f: SceneFrame) => Math.atan2(f.eye[2] - f.at[1], f.eye[0] - f.at[0]);
+const changesAfterStart = (p: FollowPlanner) => Object.entries(p.stats.changes).reduce((a, [k, n]) => a + (k === 'start' ? n - 1 : n), 0);
+/** Four round a fire (bearings 60° to 240°, 2 m out, facing in): the open side is at 330°. */
+const circle: Player[] = [60, 120, 180, 240].map((deg, k) => ({ id: 'r' + k, at: (t: number): Vec3 => [10 + 2 * Math.cos(deg * DEG) + 0.03 * Math.sin(t * 2 + k), 0, 6 + 2 * Math.sin(deg * DEG)], facing: () => deg * DEG + Math.PI }));
+/** Four on a court along x, two at each end, each moving 2 m to and fro. */
+const court: Player[] = [[-8, -2], [-8, 2], [8, -2], [8, 2]].map(([x, z], k) => ({ id: 'q' + k, at: (t: number): Vec3 => [x + Math.sin(t * 0.8 + k), 0, z + Math.sin(t * 0.6 + 2 * k)], facing: () => (x < 0 ? 0 : Math.PI) }));
+
+test('a scene is held from its open side, and a thing at its centre is no wall', () => {
+  const space = rosed(mapOf(box('fire', 10, 6, 0.6, 0.6, 1.4))), { frames, planner } = filmScene(space, circle, 30, VIEW, { wide: true });
+  assert.equal(frames.filter((f) => f.reason === 'stuck').length, 0, 'never stuck');
+  for (const f of frames.filter((f) => f.t >= 14)) assert.ok(Math.abs(wrap(sceneBearing(f) - f.front)) < 60 * DEG, `t=${f.t.toFixed(2)}: ${(wrap(sceneBearing(f) - f.front) / DEG).toFixed(0)}° off the open side`);
+  assert.ok(changesAfterStart(planner) <= 2, JSON.stringify(planner.stats.changes));
+  const rest = frames.filter((f) => f.t >= 14);
+  let travel = 0;
+  for (let i = 1; i < rest.length; i++) travel += Math.hypot(rest[i].eye[0] - rest[i - 1].eye[0], rest[i].eye[1] - rest[i - 1].eye[1], rest[i].eye[2] - rest[i - 1].eye[2]);
+  assert.ok(travel < 0.5, `at rest by 14 s: ${travel.toFixed(2)} m travelled after`);
+});
+
+test('a scene opens on a high wide and comes down by a slow move; a big scene stays on it; none without scene.wide', () => {
+  const space = rosed(mapOf()), { frames } = filmScene(space, circle, 20, VIEW, { wide: true });
+  assert.equal(frames[0].shot, 'wide'); assert.ok(frames[0].high, 'a high view');
+  const f1 = frames[60];
+  const members = f1.group.input.members.slice(1);
+  assert.ok(members.every((m) => Math.hypot(m.p[0] - f1.eye[0], m.p[2] - f1.eye[2]) > 8), 'the wide stands back');
+  assert.equal(frames.filter((f) => f.cut && f.t > 0).length, 0, 'it comes down by a move of its own');
+  const late = frames.find((f) => f.t >= 14)!;
+  assert.ok(!late.high && late.eye[1] <= BAND.high + 0.05, `down by 14 s: ${late.eye[1].toFixed(2)} m`);
+  // a big scene (a court) stays on it
+  const big = filmScene(space, court, 30, VIEW, { wide: true }).frames;
+  assert.ok(big[0].group.subject.radius > 6, `the court is big: ${big[0].group.subject.radius}`);
+  assert.ok(big.every((f) => f.shot === 'wide'), 'on the high wide throughout');
+  // a small scene without scene.wide: no high wide
+  assert.ok(filmScene(space, circle, 8, VIEW).frames.every((f) => f.shot !== 'wide' && !f.high));
+});
+
+test('a court: the camera takes one side of the line and keeps it, also across a cut to a member', () => {
+  const space = rosed(mapOf()), planner = new FollowPlanner(space);
+  let side = 0, ref: number | null = null, cutAt: number | null = null;
+  const { frames } = filmScene(space, court, 50, VIEW, {
+    wide: true, planner,
+    // after 40 s, one of the players filmed closer (Follow's own subject for a Soul, with the scene)
+    pick: (t, g, members) => t < 40 ? null : { kind: 'soul', members: [members[1]], scene: g.scene },
+  });
+  for (const f of frames) {
+    // (read against the way along the line first seen: the line turns through 0° as the players move)
+    const a = sideAlong(f.line!, ref ?? f.line!, sceneBearing(f)), now = a.side; ref = a.ref;
+    if (!side) side = now;
+    assert.ok(now === 0 || now === side, `t=${f.t.toFixed(2)}: crossed the line`);
+    if (f.t >= 40 && f.cut && cutAt === null) cutAt = f.t;
+  }
+  assert.ok(side !== 0, 'a side was taken');
+  assert.ok(cutAt !== null && cutAt < 40.05, `the change to a member is a cut (${cutAt})`);
+});
+
+test('a crew that starts and stops is not re-framed at each', () => {
+  // two carry a load east: 4 s walking at 1 m/s, 3 s standing, over and over
+  const x = (t: number) => { const n = Math.floor(t / 7), r = t - 7 * n; return 4 * n + Math.min(4, r); };
+  const crew: Player[] = [{ id: 'front', at: (t) => [x(t) + 0.8, 0, 0], facing: () => 0 }, { id: 'back', at: (t) => [x(t) - 0.8, 0, 0], facing: () => 0 }];
+  const { frames, planner } = filmScene(rosed(mapOf()), crew, 40, VIEW);
+  assert.ok(changesAfterStart(planner) <= 3, JSON.stringify(planner.stats.changes));
+  assert.equal(frames.filter((f) => f.cut && f.t > 0.05).length, 0, 'no cut after the opening');
+});
+
+test('an active member\'s face counts more', () => {
+  // two face each other across x; the group's front is +z; two holds, mirror images across it
+  const model = (active: number) => {
+    const m = new SubjectModel(), pair: MemberIn[] = [{ id: 'a', p: [-1, 0, 0], facing: 0, ...(active ? { active } : {}) }, { id: 'b', p: [1, 0, 0], facing: Math.PI }];
+    let s = m.update(0, 1 / 60, { kind: 'group', members: [{ id: 'g', p: [0, 0, 0], facing: Math.PI / 2 }, ...pair] });
+    for (let i = 1; i < 60; i++) s = m.update(i / 60, 1 / 60, { kind: 'group', members: [{ id: 'g', p: [0, 0, 0], facing: Math.PI / 2 }, ...pair] });
+    return s;
+  };
+  const q = (s: ReturnType<typeof model>, deg: number) => judge(mapOf(), s, hold(s, deg), null, 0, [], true, { scene: true }).terms!.face!;
+  const plain = model(0), keen = model(1);
+  assert.ok(Math.abs(q(plain, 40) - q(plain, -40)) < 1e-9, `a tie: ${q(plain, 40)} ${q(plain, -40)}`);
+  // the hold at -40° (front +z, so toward +x) looks at a's face
+  assert.ok(q(keen, -40) > q(keen, 40) + 0.02, `${q(keen, -40)} ${q(keen, 40)}`);
+});
+
+test('a subject set down by Broadcast opens at eye level; Follow still opens on the wide', () => {
+  const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, walk = along([[0, 0], [60, 0]]);
+  const direct = run(space, walk, 6, far, new FollowPlanner(space), () => ({ direct: true })).frames;
+  assert.notEqual(direct[0].shot, 'wide'); assert.ok(!direct[0].high && heightOver(direct[0]) <= BAND.high + 0.05, `height ${heightOver(direct[0])}`);
+  assert.ok(direct.every((f) => !f.high), 'never on a high wide');
+  assert.equal(direct.filter((f) => f.cut).length, 1, 'one cut, to the shot');
+  assert.equal(run(space, walk, 2, far).frames[0].shot, 'wide');
 });

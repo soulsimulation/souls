@@ -86,6 +86,11 @@ export const JOBS = [
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.
   // Each leg by its own inputs (V2_PATHS): a client or page change skips the sim, worldd and WASM legs.
   ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, assets: false, steps: [], paths: V2_PATHS[leg] })),
+  // worldd's nightly tests (`ci.sh worldd-nightly`: a3, a4 and the real-grips step-out, about 20 minutes together), on
+  // their own runner so neither they nor tests/edit_served.rs (about 23 minutes, v2-worldd-edit) runs into the v2 jobs'
+  // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
+  // runs where ci.sh runs those tests.
+  { name: 'v2-worldd-nightly', kind: 'v2', leg: 'worldd-nightly', assets: false, steps: [], fullOnly: true },
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
@@ -107,6 +112,10 @@ export function lightOnly(include, event) {
   if (!LIGHT_EVENTS.includes(event)) return { include, daily: [] };
   return { include: include.filter(j => !j.heavy), daily: include.filter(j => j.heavy).map(j => j.name) };
 }
+
+/** The jobs a run of `event` does, less the `fullOnly` ones unless it is a full run (FULL_EVENTS): a pull request with
+ * no usable base checks every job too, but its run would find nothing to do on a full-only leg. */
+export const fullOnly = (include, event) => FULL_EVENTS.includes(event) ? include : include.filter(j => !j.fullOnly);
 
 /** The god-skill unit tests (every *.test.mjs under tools/god-skill), run by the job with `godSkill` (ci.yml). */
 export const GOD_SKILL_TESTS = 'tools/god-skill/*.test.mjs tools/god-skill/lib/*.test.mjs tools/god-skill/scripts/*.test.mjs tools/god-skill/e2e/*.test.mjs';
@@ -145,7 +154,7 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
   }
   const scope = scopeFor(files);
   const byPaths = job => files.some(f => job.paths?.test(f));
-  const include = JOBS.filter(job => job.pathsOnly ? byPaths(job) : scope.resolved === 'full' || relevant(job, scope.steps) || byPaths(job));
+  const include = JOBS.filter(job => job.pathsOnly ? byPaths(job) : !job.fullOnly && (scope.resolved === 'full' || relevant(job, scope.steps) || byPaths(job)));
   return { scope: scope.resolved, steps: scope.steps, include: include.map(strip), diff: scope.diff };
 }
 
@@ -324,7 +333,7 @@ async function main(argv) {
     : opt('--files') !== undefined ? opt('--files').split(',').filter(Boolean) : changedFiles(opt('--base'), opt('--head'));
   const full = FULL_EVENTS.includes(event) ? jobsFor(null, `${event} runs check everything`) : jobsFor(files);
   const win = windowFor({ event, draft: opt('--draft') === 'true' });
-  const own = lightOnly(full.include, event);
+  const own = lightOnly(fullOnly(full.include, event), event);
   const plan = { ...full, ...windowed({ include: own.include, smoke: smokeFor(files) }, win, { greenAtHead: opt('--green-at-head') === 'true' }) };
   const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why };
   console.log(JSON.stringify({ ...out, matrix: plan.include.map(j => j.name), selected: own.include.map(j => j.name), daily: own.daily, diff: plan.diff }, null, 2));
