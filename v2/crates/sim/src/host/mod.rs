@@ -1342,6 +1342,17 @@ impl Runner {
         self.crews = bodies;
     }
 
+    /// Whether `body` is in a crew now, as the world last said ([`Runner::crews`]).
+    pub fn in_crew(&self, body: Id) -> bool {
+        self.crews.contains(&body)
+    }
+
+    /// The thing whose place `body`'s walk goes to, while its ask lasts ([`Runner::places_of`]).
+    pub fn thing_of(&self, body: Id) -> Option<Id> {
+        let (_, order) = self.asks.get(&body)?;
+        self.places_of.get(order).copied()
+    }
+
     /// The walks just started that are to a place of a thing, each `(order, thing)` (#5605): two places of one thing
     /// keep no rest room from each other. Orders whose ask has ended are dropped here.
     pub fn places_of(&mut self, started: impl IntoIterator<Item = (Id, Id)>) {

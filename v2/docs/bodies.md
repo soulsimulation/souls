@@ -83,7 +83,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    space), field 45 (a new route, `[count, [[x, y, z] or [x, y, z, link],
    ...]]`, walked from its first leg: N10's reroute, or the way to a standing spot N9 granted) and field 46 (1: the
    world walks it out to legal ground, and the walk stands); it shows field 47 (1) on a body standing on its own
-   granted spot. Ending a walk by name is the world's: it ends the run. Field 48 is the queue spot the world assigns
+   granted spot. Ending a walk by name is the world's: it ends the run. A walk N10 ends `goal-unreachable` with its
+   body inside both radii of another (not a crew's member, nor a walk to a place of the same thing) is then stepped
+   back out by the least step, up to 2 m, away from where it was going first, at its walking speed in a straight line
+   that comes nearer no body, onto ground it could walk to: it stands with the room a walk answered done keeps
+   (#5711). The entry is a `souls:step-aside` with the walker as both field 1 and field 3. Field 48 is the queue spot the world assigns
    a body (B7, `[x, y, z]` in its floor's frame). **Crowds (0.133 A2-4).** A wide link is taken in turns too while
    its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
    (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link

@@ -689,11 +689,10 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         not_away.len(),
         "every walker not walked away walks when sent again"
     );
-    // Not yet asserted for a walk refused `goal-unreachable`: it stops where it was held, which can be at the guard's
-    // room from a body at rest (#5605, 2 of 20 crowds); `min_rest_mm` above still prints it.
+    // Every body at rest, a walk refused `goal-unreachable` too: it steps back out of a body's room (#5711).
     assert!(
-        min_done1 >= 2 * R - TOL && min_done2 >= 2 * R - TOL,
-        "no two bodies at rest whose walks were done nearer than two radii less {TOL} µm: {min_done1} and {min_done2} µm"
+        min_rest1 >= 2 * R - TOL && min_rest2 >= 2 * R - TOL,
+        "no two bodies at rest nearer than two radii less {TOL} µm: {min_rest1} and {min_rest2} µm"
     );
 }
 
