@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# TEMPORARY (#5381): the meal's join-once walk, filmed, as one test farm job. Removed in a normal commit after the run.
+# Run by farm-exec in this lane's checkout. Writes only this checkout (node_modules, builds) and one new folder under
+# FARM_DATA, whose path it prints. Fake minds, loopback only.
+set -euo pipefail
+OUT="$FARM_DATA/5381-meal-$1"
+test ! -e "$OUT"
+mkdir -p "$OUT"
+echo "out: $OUT"
+source ~/.nvm/nvm.sh
+nvm use 22
+node --version
+npx -y pnpm@10.27.0 install --frozen-lockfile --prefer-offline
+node tools/assets/pull.mjs --set web,runtime,test --quiet
+npx -y pnpm@10.27.0 --filter web build
+node tools/assets/mars-web.mjs
+SOULS_ENGINE_BUILDS="$OUT/engine-builds" node v2/tools/dev/engine-build.mjs > "$OUT/engine-build.json"
+cat "$OUT/engine-build.json"
+V2_BIN="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).bin)' "$OUT/engine-build.json")"
+SOULS_REPLICA_PKG="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).pkg)' "$OUT/engine-build.json")"
+export V2_BIN SOULS_REPLICA_PKG
+node --test tools/playtest/join-once/join-once.test.mjs
+JOIN_ONCE_OUT="$OUT/run" BRAIN_MODE=fake node tools/playtest/join-once/join-once.mjs run --case meal --dir "$OUT/run" --film 2>&1 | tee "$OUT/run.log"
+echo "frames: $(ls "$OUT/run/frames" | wc -l)"
+ls -la "$OUT/run/page.webm"
