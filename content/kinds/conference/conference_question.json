@@ -36,20 +36,17 @@
         {
           "need": "unlinked",
           "link": "asker",
+          "end": "actor",
+          "says": "question_yours"
+        },
+        {
+          "need": "state",
+          "field": "pending",
+          "is": false,
           "says": "question_pending"
         }
       ],
-      "steps": [
-        {
-          "step": "walk_to",
-          "point": "front"
-        },
-        {
-          "step": "move",
-          "move": "press",
-          "at": "face"
-        }
-      ],
+      "steps": [],
       "effects": [
         {
           "change": "link",
@@ -96,17 +93,7 @@
           "says": "no_question"
         }
       ],
-      "steps": [
-        {
-          "step": "walk_to",
-          "point": "front"
-        },
-        {
-          "step": "move",
-          "move": "press",
-          "at": "face"
-        }
-      ],
+      "steps": [],
       "effects": [
         {
           "change": "unlink",
@@ -159,17 +146,7 @@
           "says": "already_answered"
         }
       ],
-      "steps": [
-        {
-          "step": "walk_to",
-          "point": "front"
-        },
-        {
-          "step": "move",
-          "move": "press",
-          "at": "face"
-        }
-      ],
+      "steps": [],
       "effects": [
         {
           "change": "set",
@@ -298,8 +275,9 @@
   "text": {
     "card": "Post a question, mark it answered, then withdraw your request.",
     "conference": "conference",
-    "howto_question": "Post one question while the stand is free. Amber marks your pending question. Use mark_answered to declare it answered; green keeps your question on the stand until you withdraw it. Only its author may mark or withdraw it.",
-    "question_pending": "A question is pending. Its author must use withdraw_question before the next request.",
+    "howto_question": "Post one question while the stand is free, from where you are: you keep your seat and your place in the talk. Amber marks your pending question; anyone reads it and who asked with inspect of the stand. Use mark_answered to declare it answered; green keeps your question on the stand until you withdraw it. Only its author may mark or withdraw it.",
+    "question_pending": "Another Soul's question is pending on this stand: inspect the stand to read it and who asked. Only its author can withdraw it; post yours once the stand is free.",
+    "question_yours": "Your own question is still on this stand. Use withdraw_question before you post another.",
     "no_question": "No question is pending. Use post_question to request one.",
     "only_author": "Only the author may mark this question answered.",
     "already_answered": "You have already marked this question answered. Withdraw it when you are finished."
