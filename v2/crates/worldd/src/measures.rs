@@ -565,7 +565,7 @@ impl Stalls {
 }
 
 /// The ticks handed to the log and not yet answered: while the disk is behind they wait here, and this is what they
-/// hold (`log_waiting` in `health.json`): how many, their bytes (records, inputs and answers; #5707),
+/// hold (`log_waiting` in `health.json`): how many, their bytes (records, inputs, parts' stored bytes and answers),
 /// and the most bytes that ever waited.
 #[derive(Default)]
 pub struct LogWaiting {
