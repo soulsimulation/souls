@@ -149,3 +149,29 @@ stream evidence establish handling. Timeout or dispatcher cancellation writes
 a cancellation marker and fails. Never infer handling from an empty queue.
 Controller dispatch and response delay are recorded separately from product
 schedule latency. These fixtures do not establish native subprocess behavior.
+
+## Long-scene preparation and observation
+
+`session.mjs --manifest <fixture> --out .local/away/<repeat> --repeat <n>`
+prepares eight named public Souls in two real owner homes (five and three), adds
+the dinner table from `furniture.json`, and binds dinner and hall through public
+client searches checked against the stream. Pairing clients keep their own
+records; the fixture never reads or copies credentials. It writes a minimal
+setup prompt and a private session manifest, then waits. It starts no models
+and infers no quiet-window permission. A `stop` file in the session ends it.
+
+`observe.mjs --session <session manifest> --quiet-window` records the existing
+page uncut at real speed and public placement ancestry once a second under the
+session's `measured` folder. Start directors only after `film-ready.json` exists.
+The separate `--unmeasured` mode uses `readiness-camera` for inspection. A
+`stop-film` file in the observation folder closes the film before fixture stop.
+Stream integer times are preserved exactly; repeated terrain and definition
+payloads are excluded from placement evidence. Checked evidence, rather than
+the observer's exit status, determines scores.
+
+Pressure samples retain aggregate host CPU busy fraction, load averages, the
+observer process's CPU increment, and executable-category counts. The sampler
+never requests process arguments or environments. Generic runtimes can host
+tests and cannot be classified from executable names: quiet coordination is
+required in addition to these samples. Browser and fixture CPU are included in
+host totals; the observer counter does not include browser child processes.

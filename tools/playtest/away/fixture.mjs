@@ -1,0 +1,56 @@
+// Eight public Souls in two isolated owner homes (five plus three). Pairing and
+// every Soul action use black-box clients; no client implementation is imported.
+import { spawn } from 'node:child_process';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { pinnedFixture } from './smoke.mjs';
+
+async function pair({ world, folder, label, name, owner, pkg, checkout, shared }) {
+  const { pairArgs, seatEnv, lastJson, seatOf } = await shared('tools/playtest/arena/new-engine/seat.mjs');
+  const home = join(folder, '.souls'), env = seatEnv(home, pkg);
+  mkdirSync(folder, { recursive: true });
+  let text = '', asked = null, child;
+  const done = new Promise((ok, no) => {
+    child = spawn(process.execPath, [join(checkout, 'v2/client/src/pair/pair.mjs'), ...pairArgs(world, label)], { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', b => { text += b; asked ??= text.split('\n').map(lastJson).find(x => x?.step === 'approve'); });
+    child.stderr.resume(); child.once('error', no); child.once('close', code => code === 0 ? ok(lastJson(text)) : no(Error('Fixture pairing failed.')));
+  });
+  done.catch(() => {});
+  const timer = setTimeout(() => child.kill('SIGKILL'), 90_000);
+  try {
+    const until = Date.now() + 60_000;
+    while (!asked && Date.now() < until && child.exitCode === null) await new Promise(ok => setTimeout(ok, 50));
+    if (!asked) throw Error('Fixture pairing code unavailable.');
+    const post = (path, body) => fetch(new URL(path, world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, test_person: owner }), signal: AbortSignal.timeout(15_000) });
+    if (!(await post('/v1/pair/approve', { code: asked.code, confirm: true })).ok) throw Error('Fixture pairing approval failed.');
+    const paired = await done;
+    if (!paired?.ok || !paired.soul) throw Error('Fixture pairing did not finish.');
+    const mine = (await (await post('/v1/account/souls', {})).json()).souls ?? [];
+    const key = mine.find(s => s.soul.replace(/^soul-/, '') === paired.soul.replace(/^s_/, ''))?.soul;
+    if (!key || !(await post('/v1/account/souls/profile', { soul: key, name })).ok) throw Error('Fixture naming failed.');
+    return seatOf({ label, folder, home, soul: paired.soul, env, log: join(folder, 'commands.jsonl') });
+  } finally { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL'); }
+}
+
+export async function openFixture({ manifest, out, signal }) {
+  const f = pinnedFixture(manifest), shared = p => import(pathToFileURL(join(f.checkout, p)).href);
+  const [{ startOldPage }, { streamViewer, closeViewers }] = await Promise.all([shared('tools/playtest/arena/new-engine/old-page.mjs'), shared('tools/playtest/observer/new-engine/stream.mjs')]);
+  const seats = []; let old, viewer;
+  const close = async () => { for (const home of new Set(seats.map(s => s.home))) { const s = seats.find(s => s.home === home); await s.cli('away', 'off'); } closeViewers(); for (const s of seats) await s.stop(); await old?.stop(); };
+  try {
+    old = await startOldPage({ checkout: f.checkout, bin: f.bin, pkg: f.pkg, marsWeb: f.marsWeb, template: f.template, add: JSON.parse(readFileSync(new URL('./furniture.json', import.meta.url))), dir: join(out, 'page'), pinnedArtifacts: true, timeoutMs: 240_000, signal });
+    viewer = await streamViewer({ world: old.world, pkg: f.pkg });
+    const names = ['Alder', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fern', 'Grove', 'Hazel'];
+    for (let i = 0; i < names.length; i++) {
+      signal?.throwIfAborted();
+      const s = await pair({ world: old.world, folder: join(out, i < 5 ? 'owner-one' : 'owner-two'), label: names[i].toLowerCase(), name: names[i], owner: i < 5 ? 'away-owner-one' : 'away-owner-two', pkg: f.pkg, checkout: f.checkout, shared });
+      seats.push(s); if (!(await s.join()).body) throw Error('Fixture Soul did not join.');
+    }
+    if (!await viewer.until(v => seats.every(s => v.node(s.info().body)), 30_000)) throw Error('Eight public bodies missing.');
+    const table = (await seats[0].cli('find', 'dinner-table')).found?.find(x => !x.kind?.startsWith('souls:body'));
+    const hall = (await seats[0].cli('find', 'lab-presentation-hall')).found?.find(x => !x.kind?.startsWith('souls:body'));
+    if (!table?.id || !hall?.id || !viewer.node(table.id) || !viewer.node(hall.id)) throw Error('Public dinner/hall binding unavailable.');
+    return { f, old, viewer, seats, shared, bindings: { dinner: table.id, hall: hall.id }, close };
+  } catch (e) { await close(); throw e; }
+}
