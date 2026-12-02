@@ -21,9 +21,10 @@ use super::{R, blend, pose_refusal, refuse};
 
 /// A unit direction's length, and µm in a metre.
 pub const M: i64 = 1_000_000;
-/// How high above the ground the lifter's hands are at most, µm (the scripted build's `LIFT_HAND`: under a standing
-/// body's overhead reach).
-pub const LIFT_HAND: i64 = 1_900_000;
+/// Height of the lifter's contact midpoint, µm. With hands 0.1 m either side along the post, this keeps both
+/// reachable by the production body at the admitted side stance, throughout the tilt. The former 1.9 m midpoint
+/// put the upper hand beyond the arm even though it passed the coarse overhead reach check.
+pub const LIFT_HAND: i64 = 1_650_000;
 /// How far beyond a post's outer face the footer and the lifter stand, µm (the scripted build's hold stations): 80 mm
 /// clear of the ground the standing part takes about it, so a carrier a few centimetres off its place still stands
 /// on ground when it stands.
