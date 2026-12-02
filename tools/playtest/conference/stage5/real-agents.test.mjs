@@ -4,13 +4,20 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
-import { hallTemplate, readCast, summaryOf, turnText, usageLimited } from './real-agents.mjs';
+import { bodiesFor, hallTemplate, readCast, summaryOf, turnText, usageLimited } from './real-agents.mjs';
 
 test('an owner says only what a person would: no role, id, command or join line', () => {
   const cast = readCast();
   assert.equal(cast.seats.length, 4);
   for (const s of cast.seats) assert.doesNotMatch(s.message, /`|eden\.mjs|\bjoin\b|speaker|listener|lectern|\brole\b|bench|[a-f0-9]{8}|-\d+\b/i, s.name);
   assert.equal(cast.seats.filter((s) => /giving it/.test(s.message)).length, 1, 'one is told it gives the talk');
+});
+
+test('each Soul wears its own body preset, from the catalogue', () => {
+  const cast = readCast(), catalogue = { bodies: ['pip', 'kalama', 'ghost', 'kweku', 'duck'].map((preset) => ({ preset })) };
+  assert.deepEqual(bodiesFor(cast, catalogue), ['pip', 'kalama', 'ghost', 'kweku']);
+  assert.throws(() => bodiesFor(cast, { bodies: [{ preset: 'pip' }] }), /no kalama/);
+  assert.throws(() => bodiesFor({ seats: [{ body: 'pip' }, { body: 'pip' }] }, catalogue), /its own body/);
 });
 
 test('the hall is stage 3\'s, each place named for what it is', async () => {
