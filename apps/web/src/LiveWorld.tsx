@@ -1254,8 +1254,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       const firstLivePending=earlyWanted&&!past.current&&s.conn.replica.souls.size>0&&now<20_000&&(liveAt===null?!['failed','cancelled'].includes(initialGate?.snapshot().stage??''):standIns.children.length>0&&now<liveAt+1500);
       // a recording drawn before the stream has listed anyone (a moment link's, moment-link.ts landingNow) has its own
       // people: the broadcast frames them from its first frame, not from the arrival's view until the stream speaks (one cut)
+      broadcastChunks=chunks;  // C21: read by Broadcast's planner (?broadcast=new) in the sample below
       if (context.current.cameraMode === 'broadcast' && !(earlyWanted && entityLayer.filling) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current)) {
-        broadcastChunks=chunks;
         const shot = broadcast.sample(at.entities, records, base ?? (entityLayer.active ? openGroundScene(entityLayer.groundExtent()) : null), at.tick, dt, area?.aspect ?? camera.aspect, now / 1000, step,visualObstructionRoots());
         if (shot?.pose) {
           camera.position.fromArray(shot.pose.position);
