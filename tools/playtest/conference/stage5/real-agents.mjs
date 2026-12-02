@@ -224,9 +224,10 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
   const save = () => writeJson(join(dir, 'verdict.json'), out);
   const { rehearsalTemplate } = await import('../rehearse.mjs');
   const { conferenceWatch, judgeConference } = await import('../../arena/new-engine/strangers-conference.mjs');
-  const template = join(dir, 'hall.template.json');
+  // the launcher names a world's template by its file's name, letters and dashes
+  const template = join(dir, 'hall.json');
   writeFileSync(template, JSON.stringify(hallTemplate(readJson(join(REPO_ROOT, 'worlds/templates/eden-2026.json')), rehearsalTemplate)));
-  const facts = await exportFacts(template, join(dir, 'hall.facts.json'), join(REPO_ROOT, 'content/worlds/eden/map.json'));
+  const facts = await exportFacts(template, join(dir, 'hall-facts.json'), join(REPO_ROOT, 'content/worlds/eden/map.json'));
   const { startOldPage } = await import('../../arena/new-engine/old-page.mjs');
   const { streamViewer, closeViewers } = await import('../../observer/new-engine/stream.mjs');
   let running = null, camera = null, watching = null, viewer = null, limitedBy = null;
