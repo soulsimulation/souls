@@ -1,0 +1,11 @@
+{
+  "name": "conference-stage5",
+  "issue": 5710,
+  "model": "sonnet",
+  "seats": [
+    { "name": "Ada", "message": "There's a talk on at the hall now and you're giving it. Talk about how honeybees find their way home, for about two minutes, then take questions." },
+    { "name": "Bo", "message": "There's a talk on at the hall now. Go and listen, and ask a question if you have one." },
+    { "name": "Cy", "message": "There's a talk on at the hall now. Go and listen, and ask a question if you have one." },
+    { "name": "Di", "message": "There's a talk on at the hall now. Go and listen, and ask a question if you have one." }
+  ]
+}

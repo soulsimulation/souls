@@ -1,0 +1,309 @@
+#!/usr/bin/env node
+// Conference stage 5 (#5710, part of #5269): real agents. Four model seats on the existing Claude login (the
+// subscription's, never a key) each get one plain message from their owner (cast.json), through the Soul's own
+// mailbox, and nothing else: no role, id, command or join line. Each must find the hall and how to join from its own
+// `look`. The world is stage 3's hall (../rehearse.mjs: its lecture revision, benches facing the speaker), each thing
+// named for what it is. The world's own minds are fake. The verdict is the #5380 judge's, from the public stream only
+// (arena/new-engine/strangers-conference.mjs): no seat's words or transcript decide it.
+//
+//   node tools/playtest/conference/stage5/real-agents.mjs preflight
+//   node tools/playtest/conference/stage5/real-agents.mjs run --dir <fresh> [--minutes 15] [--film] [--model sonnet]
+//
+// A seat is a folder holding the client the world serves (`eden.mjs`) and the served skill (`skill.md`), paired and
+// approved by its own test owner. Its agent (`claude -p`, arena/adapters/claude-headless.mjs) gets a turn for each line
+// its client's `listen --follow` prints (the owner's message; a wake the agent set itself), as Claude Code hands an
+// agent a background task's output. A line that arrives during a turn waits for that turn's end. Nothing else wakes a
+// seat. The run ends at the judge's pass, when every seat has been idle for QUIET_S, at a usage limit, or at the bound.
+//
+// Out, in --dir: `verdict.json` (the judge's verdict, why the run ended, what was said in public, per seat its counts),
+// `conference-record.json`, per seat `seats/<Name>.turn-<n>.jsonl` (the whole transcript, beside the seat's folder, not
+// in it) and `seats/<Name>.summary.json` (what it was told, what each `look` offered it, each command and how it
+// ended), and with --film `page.webm` and `frames/`.
+// The transcripts and the world's files hold local addresses: they stay private.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { isMain } from '../../../lib/is-main.mjs';
+import { REPO_ROOT } from '../../../lib/paths.mjs';
+import { turn } from '../../arena/adapters/claude-headless.mjs';
+import { LIVE_ALLOWED, SKILL, commandsFromStream, kickoffText, outcomeOf, useSeatLogin } from '../../arena/new-engine/live.mjs';
+import { mailboxSoul } from '../../arena/new-engine/director.mjs';
+import { exportFacts } from '../../arena/new-engine/world.mjs';
+import { REPLICA_PKG } from '../../arena/new-engine/seat.mjs';
+import { conferenceWatch, judgeConference } from '../../arena/new-engine/strangers-conference.mjs';
+import { rehearsalTemplate } from '../rehearse.mjs';
+
+export const CAST = join(REPO_ROOT, 'tools/playtest/conference/stage5/cast.json');
+/** Each thing named for what it is: the rehearsal's "presentation-lectern" and "audience-left" would say who goes where. */
+export const NAMES = { 'presentation-lectern': 'hall-lecture', 'question-stand': 'conference-question', 'audience-left': 'bench-1', 'audience-right': 'bench-2' };
+/** A seat's turn may run this long (s): a talk of about two minutes and its questions fit in one. */
+export const TURN_WALL_S = 900;
+/** At most this many turns a seat. */
+export const MAX_TURNS = 8;
+/** Every seat idle this long (s), nothing waiting for any: nothing more will happen. */
+export const QUIET_S = 120;
+/** The camera on the hall, from behind the benches (m): the speaker's front, the listeners' backs. */
+export const CAMERA = { eye: [4, 3.2, -4.5], at: [0, 1, 2.5] };
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
+const writeJson = (f, v) => { writeFileSync(`${f}.tmp`, JSON.stringify(v, null, 2)); renameSync(`${f}.tmp`, f); };
+
+/** Stage 3's hall (the rehearsal's template), each place named for what it is, its lecture revision kept. */
+export function hallTemplate(eden) {
+  const t = rehearsalTemplate(eden);
+  const ops = t.batches.flatMap((b) => b.ops).map((o) => {
+    if (o.op !== 'place') return o;
+    assert(Object.hasOwn(NAMES, o.name), `the rehearsal places ${o.name}, which this run has no name for`);
+    return { ...o, name: NAMES[o.name] };
+  });
+  return { ...t, name: 'Hall', description: 'A hall.', batches: [{ group: 'hall', ops }] };
+}
+
+/** The cast: each seat's name and its owner's one message. */
+export function readCast(file = CAST) {
+  const c = readJson(file);
+  assert(Array.isArray(c.seats) && c.seats.length >= 3 && c.seats.length <= 4, 'three or four seats');
+  for (const s of c.seats) assert(/^[A-Z][a-z]+$/.test(s.name) && typeof s.message === 'string' && s.message.length > 0, 'a seat: a name and a message');
+  return c;
+}
+
+/** What a seat's agent is handed for the lines its `listen --follow` printed (the kickoff first, on its first turn). */
+export const turnText = (name, lines, first) => (first ? `${kickoffText(name)}\n\n` : '')
+  + lines.map((l) => `[background task] node eden.mjs listen --follow printed:\n${l}`).join('\n\n');
+
+/** A turn that ended on the subscription's usage limit (its words, or the CLI's error). */
+export const usageLimited = (r) => /usage limit|rate limit|limit reached|hit your limit|out of extra usage|limit will reset|resets at/i
+  .test(`${r?.finalText ?? ''}\n${(r?.stream ?? []).filter((e) => e.type === 'harness_stderr' || (e.type === 'result' && e.is_error)).map((e) => e.text ?? e.result ?? '').join('\n')}`);
+
+/** A seat's transcript, summarised: each turn's words handed over, each client command, how it ended, and what each
+ *  `look` offered to join. `turns`: [{told, toolCalls, finalText}] */
+export function summaryOf(turns) {
+  return turns.map((t, i) => ({
+    turn: i + 1, told: t.told,
+    commands: commandsFromStream(t.toolCalls ?? []).map(({ words, answer }) => ({ words, ...outcomeOf(answer),
+      ...(words[0] === 'look' ? { to_join: answer?.to_join ?? null } : {}),
+      ...(words[0] === 'join' || words[0] === 'leave' ? { role: answer?.role ?? null, code: answer?.code ?? null, note: answer?.note ?? null } : {}) })),
+    final: String(t.finalText ?? '').slice(0, 600),
+  }));
+}
+
+/** A seat's agent: a session over the seat's folder, a turn for each batch of `listen --follow` lines. */
+function agentOf({ seat, model, log, limited }) {
+  let sessionId = randomUUID(), busy = null, idleSince = Date.now(), stopped = false;
+  const queue = [], turns = [];
+  const self = {
+    get busy() { return !!busy; }, get waiting() { return queue.length; }, get idleSince() { return idleSince; }, turns,
+    take(line) { queue.push(line); self.next(); },
+    next() {
+      if (busy || stopped || !queue.length || turns.length >= MAX_TURNS) return;
+      const lines = queue.splice(0), first = turns.length === 0, n = turns.length + 1;
+      const text = turnText(seat.name, lines, first);
+      const rec = { told: text, started: new Date().toISOString() };
+      turns.push(rec);
+      log(`${seat.name}: turn ${n} (${lines.length} line${lines.length === 1 ? '' : 's'})`);
+      busy = turn({ cwd: seat.folder, sessionId, resume: !first, model, text, allowedTools: LIVE_ALLOWED, maxWallSec: TURN_WALL_S, ctxMax: 0 })
+        .then((r) => {
+          sessionId = r.sessionId ?? sessionId;
+          writeFileSync(join(seat.folder, '..', `${seat.name}.turn-${n}.jsonl`), r.stream.map((e) => JSON.stringify(e)).join('\n') + '\n');
+          Object.assign(rec, { wallMs: r.wallMs, exit: r.exit, timedOut: r.timedOut, toolCalls: r.toolCalls, finalText: r.finalText,
+            tokensOut: r.usage?.outputTokens ?? null });
+          log(`${seat.name}: turn ${n} ended in ${Math.round((r.wallMs ?? 0) / 1000)} s, ${r.toolCalls.length} tools${r.timedOut ? ', timed out' : ''}`);
+          if (usageLimited(r)) limited(seat.name);
+        }, (e) => { rec.error = String(e.message ?? e).slice(0, 300); log(`${seat.name}: turn ${n} failed`); })
+        .finally(() => { busy = null; idleSince = Date.now(); self.next(); });
+    },
+    stop() { stopped = true; queue.splice(0); },
+    settle: () => busy ?? Promise.resolve(),
+  };
+  return self;
+}
+
+/** One seat: a fresh home running the exact client the world serves, paired the ordinary way and approved by its own
+ *  test owner, then started. → {name, folder, env, soul, body, cli} */
+async function pairSeat({ world, page, dir, client, name, index }) {
+  const folder = join(dir, 'seats', name.toLowerCase());
+  mkdirSync(folder, { recursive: true });
+  copyFileSync(client, join(folder, 'eden.mjs'));
+  copyFileSync(SKILL, join(folder, 'skill.md'));
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
+  const cli = (...words) => {
+    const r = spawnSync(process.execPath, [join(folder, 'eden.mjs'), ...words], { cwd: folder, env, encoding: 'utf8', timeout: 120_000, maxBuffer: 8 << 20 });
+    for (const l of String(r.stdout ?? '').trim().split('\n').reverse()) { try { return JSON.parse(l); } catch { /* its link first */ } }
+    return { ok: false, raw: String((r.stdout ?? '') + (r.stderr ?? '')).slice(-300) };
+  };
+  const asked = cli('pair', page, '--name', name);
+  assert.equal(asked.step, 'approve', `${name}: owner approval requested`);
+  const ok = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: asked.code, confirm: true, test_person: `stage5-owner-${index}` }) });
+  assert.equal(ok.status, 200, `${name}: its owner approves`);
+  cli('start');
+  for (const until = Date.now() + 60_000; Date.now() < until; await sleep(250)) {
+    const s = cli('status');
+    if (s.connected && !s.syncing && s.body && s.soul) return { name, index, folder, env, soul: s.soul, body: s.body, cli };
+  }
+  throw new Error(`${name}: the paired Soul did not arrive`);
+}
+
+/** The page filmed in Playwright's Chromium, uncut and at real speed, with a picture each second. */
+async function film({ url, dir, size = { width: 1280, height: 720 } }) {
+  const { resolvePlaywright, browsersPath, launchArgs } = await import('../../lib/platform.mjs');
+  browsersPath();
+  const pw = resolvePlaywright();
+  assert(pw, 'Playwright\'s Chromium (mars/viewer) is needed for --film');
+  const browser = await pw.chromium.launch({ headless: true, args: launchArgs({}).args });
+  const context = await browser.newContext({ viewport: size, recordVideo: { dir: join(dir, 'video'), size } });
+  const page = await context.newPage();
+  mkdirSync(join(dir, 'frames'), { recursive: true });
+  await page.goto(url, { waitUntil: 'load', timeout: 120_000 });
+  let n = 0, shooting = true;
+  const shots = (async () => { while (shooting) { await page.screenshot({ path: join(dir, 'frames', `f${String(n++).padStart(4, '0')}.png`) }).catch(() => {}); await sleep(1000); } })();
+  return { stop: async () => {
+    shooting = false; await shots;
+    const video = page.video();
+    await context.close();
+    if (video) await video.saveAs(join(dir, 'page.webm'));
+    await browser.close();
+    return n;
+  } };
+}
+
+/** What this machine has for a run, printed: the CLI, whether it is signed in and how (never the account), Chromium. */
+export function preflight() {
+  useSeatLogin(process.env);
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  const version = spawnSync('claude', ['--version'], { encoding: 'utf8', env, timeout: 20_000 });
+  const auth = spawnSync('claude', ['auth', 'status'], { encoding: 'utf8', env, timeout: 20_000 });
+  let a = {}; try { a = JSON.parse(auth.stdout); } catch { /* not JSON */ }
+  const out = {
+    claude: version.status === 0 ? String(version.stdout).trim() : null, authExit: auth.status,
+    loggedIn: a.loggedIn ?? null, authMethod: a.authMethod ?? null, subscriptionType: a.subscriptionType ?? null, authKeys: Object.keys(a),
+    apiKeyInEnv: !!process.env.ANTHROPIC_API_KEY, chromium: false,
+    built: Object.fromEntries([['web', 'apps/web/dist/index.html'], ['viewer', 'mars/viewer/dist/client/modular/humanoid/kit.json'], ['nodeModules', 'node_modules']]
+      .map(([k, f]) => [k, existsSync(join(REPO_ROOT, f))])),
+    replicaPkg: existsSync(join(REPLICA_PKG, 'replica.js')),
+  };
+  return import('../../lib/platform.mjs').then(({ resolvePlaywright, browsersPath }) => { browsersPath(); out.chromium = !!resolvePlaywright(); return out; }, () => out);
+}
+
+/** One run: the hall, four seats, their owners' messages, the agents, the judge, until the run ends. → verdict.json's */
+export async function run({ dir, minutes = 15, filmIt = false, model = null, log = (s) => console.log(s) }) {
+  dir = resolve(dir);
+  const roots = [join(REPO_ROOT, '.local'), ...(process.env.FARM_DATA ? [resolve(process.env.FARM_DATA)] : [])];
+  assert(roots.some((r) => dir.startsWith(r + '/')), 'outputs go under this checkout\'s ignored .local/ or the farm job\'s own folder');
+  assert(!existsSync(dir), 'use a fresh output folder');
+  mkdirSync(dir, { recursive: true });
+  const cast = readCast();
+  model ??= cast.model;
+  // the seats' login: the existing one (SEAT_CONFIG_DIR, else ~/.claude), never a key or a token from this environment
+  useSeatLogin(process.env);
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  process.env.BRAIN_MODE = 'fake';
+  process.env.PLAYTEST_SEAT_ENV_PASS = 'BRAIN_MODE';
+  const t0 = Date.now(), say = (s) => log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
+  const out = { cast: cast.name, model, minutes, turnWallS: TURN_WALL_S, maxTurns: MAX_TURNS, quietS: QUIET_S, started: new Date(t0).toISOString(), timeline: [], seats: {} };
+  const save = () => writeJson(join(dir, 'verdict.json'), out);
+  const template = join(dir, 'hall.template.json');
+  writeFileSync(template, JSON.stringify(hallTemplate(readJson(join(REPO_ROOT, 'worlds/templates/eden-2026.json')))));
+  const facts = await exportFacts(template, join(dir, 'hall.facts.json'), join(REPO_ROOT, 'content/worlds/eden/map.json'));
+  const { startOldPage } = await import('../../arena/new-engine/old-page.mjs');
+  const { streamViewer, closeViewers } = await import('../../observer/new-engine/stream.mjs');
+  let running = null, camera = null, watching = null, viewer = null, limitedBy = null;
+  const seats = [], agents = [], listeners = [];
+  try {
+    running = await startOldPage({ template, facts, dir: join(dir, 'page'), history: false, log: say });
+    const config = await (await fetch(running.page + 'v1/config')).json();
+    const served = Buffer.from(await (await fetch(running.page + 'eden.mjs')).arrayBuffer());
+    assert.equal(createHash('sha256').update(served).digest('hex'), config.soulClient.sha256, 'the served client is the one the world names');
+    const client = join(dir, 'served-client.mjs');
+    writeFileSync(client, served);
+    viewer = await streamViewer({ world: running.world });
+    watching = await conferenceWatch(viewer);
+    for (const [i, s] of cast.seats.entries()) { seats.push(await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i })); say(`${s.name}: paired`); }
+    await watching.begin(seats.map((s) => s.soul));
+    if (filmIt) {
+      const url = new URL(running.page); url.searchParams.set('eye', CAMERA.eye.join(',')); url.searchParams.set('at', CAMERA.at.join(','));
+      camera = await film({ url: url.href, dir });
+      await sleep(15_000);
+    }
+    // each seat's agent, and its client's `listen --follow`: what hands the agent its turns
+    for (const s of seats) {
+      const a = agentOf({ seat: s, model, log: say, limited: (who) => { limitedBy ??= who; } });
+      agents.push(a);
+      const p = spawn(process.execPath, [join(s.folder, 'eden.mjs'), 'listen', '--follow'], { cwd: s.folder, env: s.env, stdio: ['ignore', 'pipe', 'ignore'] });
+      let buf = '';
+      p.stdout.on('data', (d) => {
+        buf += d; const lines = buf.split('\n'); buf = lines.pop();
+        for (const l of lines) { let j = null; try { j = JSON.parse(l); } catch { /* not a line */ } if (j?.ok === true && (j.kind === 'mail' || j.kind === 'wake')) a.take(l.trim()); }
+      });
+      listeners.push(p);
+    }
+    const start = Date.now();
+    out.start = new Date(start).toISOString();
+    // each owner sends its Soul its one message, all at once
+    for (const [i, s] of seats.entries()) {
+      const r = await fetch(new URL('/v1/mailbox/put', running.world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ soul: mailboxSoul(s.soul), text: cast.seats[i].message, test_person: `stage5-owner-${i}` }) });
+      assert(r.ok, `${s.name}: the owner's message answered ${r.status}`);
+    }
+    say('owners\' messages sent');
+    const bound = start + minutes * 60_000;
+    let last = '', why = null;
+    while (!why) {
+      await sleep(2000);
+      const j = judgeConference(watching.look(true).record);
+      const key = JSON.stringify([j.furthest, Object.values(j.rules).map((r) => r.result)]);
+      if (key !== last) { last = key; out.timeline.push({ s: Math.round((Date.now() - start) / 1000), furthest: j.furthest, rules: Object.fromEntries(Object.entries(j.rules).map(([k, r]) => [k, r.result])) }); say(`stream: furthest ${j.furthest}`); save(); }
+      const idle = agents.every((a) => !a.busy && !a.waiting), began = agents.every((a) => a.turns.length > 0);
+      if (j.pass && idle) why = 'the judge passed';
+      else if (limitedBy) why = `usage limit (${limitedBy})`;
+      else if (began && idle && agents.every((a) => Date.now() - a.idleSince >= QUIET_S * 1000)) why = `every seat idle ${QUIET_S} s`;
+      else if (Date.now() >= bound) why = 'the bound';
+    }
+    out.ended = why;
+    say(`ending: ${why}`);
+    for (const a of agents) a.stop();
+    await Promise.all(agents.map((a) => a.settle()));
+    out.endS = Math.round((Date.now() - start) / 1000);
+  } catch (e) {
+    out.failed = String(e.message ?? e).slice(0, 300);
+    say(`failed: ${out.failed}`);
+  } finally {
+    for (const p of listeners) p.kill('SIGTERM');
+    if (camera) out.frames = await camera.stop().catch((e) => String(e));
+    if (watching) {
+      const record = watching.look(false).record;
+      writeFileSync(join(dir, 'conference-record.json'), JSON.stringify(record));
+      out.verdict = judgeConference(record);
+    }
+    if (viewer) {
+      const names = Object.fromEntries(seats.map((s) => [s.body, s.name]));
+      out.said = viewer.said().map((x) => ({ who: names[x.speaker] ?? 'other', at: x.at, words: x.words, private: x.private }));
+    }
+    for (const [i, s] of seats.entries()) {
+      const a = agents[i], turns = a?.turns ?? [];
+      writeJson(join(s.folder, '..', `${s.name}.summary.json`), { name: s.name, message: cast.seats[i].message, turns: summaryOf(turns) });
+      out.seats[s.name] = { turns: turns.length, timedOut: turns.filter((t) => t.timedOut).length, commands: turns.reduce((n, t) => n + commandsFromStream(t.toolCalls ?? []).length, 0) };
+      s.cli('quit');
+    }
+    closeViewers();
+    if (running) await running.stop();
+    out.stopped = true;
+    save();
+    say(`verdict: ${out.verdict?.pass ? 'PASS' : 'not a pass'}; ${Object.entries(out.verdict?.rules ?? {}).map(([k, r]) => `${k} ${r.result}`).join(', ')}`);
+  }
+  return out;
+}
+
+export async function main(args = process.argv.slice(2)) {
+  const command = args.shift(), opt = (n) => { const i = args.indexOf(`--${n}`); return i < 0 ? undefined : args[i + 1]; };
+  if (command === 'preflight') { console.log(JSON.stringify(await preflight())); return 0; }
+  if (command !== 'run' || !opt('dir')) throw new Error('usage: real-agents.mjs preflight | run --dir <fresh> [--minutes 15] [--film] [--model sonnet]');
+  const out = await run({ dir: opt('dir'), minutes: Number(opt('minutes') ?? 15), filmIt: args.includes('--film'), model: opt('model') ?? null });
+  return out.verdict?.pass ? 0 : 1;
+}
+
+if (isMain(import.meta.url)) main().then((code) => process.exit(code), (e) => { console.error(e.message); process.exit(2); });
