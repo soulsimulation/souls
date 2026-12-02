@@ -69,7 +69,8 @@ const M: i64 = 1_000_000;
 /// Half the distance between a carrier's two hands along its post, µm.
 const HAND_HALF: i64 = 100_000;
 
-fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
+/// Hand contacts along a raising post, clamped to its ends; all distances are in micrometres.
+pub fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
     [
         Vec3::new(p.x, (p.y - HAND_HALF).max(0), p.z),
         Vec3::new(p.x, (p.y + HAND_HALF).min(height), p.z),
