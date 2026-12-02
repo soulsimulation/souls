@@ -288,9 +288,13 @@ impl Holds {
     }
 }
 
+/// The inverse turn of `q` in its one byte form: its conjugate, or, for a half turn (w 0, whose conjugate the sign rule
+/// refuses), the same turn with every sign changed: a half turn is its own inverse (#5629).
 fn conj(q: Quat) -> R<Quat> {
     let [w, x, y, z] = q.parts();
-    Quat::new(w, -x, -y, -z).map_err(pose_refusal)
+    Quat::new(w, -x, -y, -z)
+        .or_else(|_| Quat::new(-w, x, y, z))
+        .map_err(pose_refusal)
 }
 
 /// Each carrier's hold of `load` (its kind's `grips`, [`grips_of`]), the load held at `held` in its carry's slot (its
