@@ -157,8 +157,11 @@ A body its form seated on another thing's seat and linked from it (a lecture's l
 member of an activity: at the same two minutes it stands up by the world's rise, the one the idle wind-down uses (B3's
 rise to the seat's stand point), and the form's links end as the seat is left, as at any rise. Its seat is then free. A
 seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, which links nothing, are left to the
-wind-down, so a Soul asleep in its tent or its bed stays asleep. A speaker at a lectern holds no seat (its form only walks
-there and reparents it), so it keeps the lectern until the wind-down too.
+wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
+(#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
+steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold:
+a gone speaker no longer keeps the lectern, and the lecture can pass to another speaker or lapse. The hold is read back
+from the world after a restart too.
 
 ## Versions and the checker
 
