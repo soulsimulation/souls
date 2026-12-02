@@ -1,7 +1,7 @@
 // plaza/1, lawn/1, pitch/1, parking/1, garden-bed/1 mesh halves: draped on the ground with an
 // interior grid (follows hills, not a boundary fan), patterns and markings in vertex colours.
 // Owner: L3. Lift order (surface priority): road 0.05–0.09 > plaza 0.06 > pitch 0.04 > lawn 0.02.
-import { areaFrame } from '@souls/generators';
+import { areaFrame, fenceRuns, gateOf } from '@souls/generators';
 import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
@@ -183,9 +183,11 @@ registerMesh({
       soup.rod(P3(0, -(b + 0.6), 2.58), P3(0, b + 0.6, 2.58), 0.035, WHITE, 4);
     }
     if (ctx.params.fence === true) {
-      const h = sport === 'tennis' ? 3 : 1.2, wire = rgb('#4f5a52');
-      for (let i = 0; i < poly.length; i++) {
-        const a = poly[i], b = poly[(i + 1) % poly.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(len / 3));
+      const h = sport === 'tennis' ? 3 : 1.2, wire = rgb('#4f5a52'), gate = gateOf(ctx.args);
+      // A gated fence (core/tennis-court@2, #5628) is drawn by the same runs its colliders are; with no gate, one per side as before.
+      const runs = gate > 0 ? fenceRuns(poly, gate) : poly.map((a, i): [[number, number], [number, number]] => [a, poly[(i + 1) % poly.length]]);
+      for (const [a, b] of runs) {
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(len / 3));
         for (let k = 0; k <= n; k++) { const x = a[0] + ((b[0] - a[0]) * k) / n, z = a[1] + ((b[1] - a[1]) * k) / n; soup.cyl([x, g(x, z), z], 0.04, h, wire, 6); }
         for (const yy of [0.15, h / 2, h - 0.05]) soup.rod([a[0], g(a[0], a[1]) + yy, a[1]], [b[0], g(b[0], b[1]) + yy, b[1]], 0.02, wire, 3);
         const meshN = Math.max(2, Math.round(len / 0.5)); for (let k = 0; k <= meshN; k++) { const x = a[0] + ((b[0] - a[0]) * k) / meshN, z = a[1] + ((b[1] - a[1]) * k) / meshN; soup.rod([x, g(x, z) + 0.15, z], [x, g(x, z) + h - 0.05, z], 0.006, scale(wire, 1.2), 3); }
