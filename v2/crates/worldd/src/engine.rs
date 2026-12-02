@@ -5967,6 +5967,47 @@ impl Engine {
             .collect()
     }
 
+    /// The loose load a walk to `at` on `node` is to a place of (#5605): a part of a load's kind lying on `node` whose
+    /// outline on the plan holds `at` once widened by where its carriers stand (its ends [`sim::activity::carry::REACH`]
+    /// or [`sim::activity::carry::END_CLEAR`] beyond it, its sides [`sim::activity::carry::SIDE_REACH`] off it) and a
+    /// walk's [`crate::assembly::PLACED`]; of several, the one whose middle is nearest. The spot tables keep no room
+    /// between two places of one thing, as its def spaced them.
+    pub fn place_of(&self, live: &Tree, node: Id, at: Vec3) -> Option<Id> {
+        use sim::activity::carry::{END_CLEAR, REACH, SIDE_REACH};
+        if self.loads.is_empty() {
+            return None;
+        }
+        let placed = i128::from(crate::assembly::PLACED);
+        let children = live.children(live.handle(node)?)?;
+        children
+            .iter()
+            .filter_map(|&c| {
+                let n = live.node(c)?;
+                let load = self.loads.get(plain(n.kind().as_str()))?;
+                let p = n.place()?;
+                let m = p.orientation.rotate(load.middle).ok()?;
+                let d = [
+                    i128::from(at.x - p.position.x - m.x),
+                    i128::from(at.z - p.position.z - m.z),
+                ];
+                let far = d[0] * d[0] + d[1] * d[1];
+                let near = match load.lies_along(p.orientation).ok()? {
+                    Some(a) => {
+                        let a = [i128::from(a[0]), i128::from(a[1])];
+                        let l = (a[0] * a[0] + a[1] * a[1]).isqrt().max(1);
+                        let along = (d[0] * a[0] + d[1] * a[1]).abs() / l;
+                        let across = (d[1] * a[0] - d[0] * a[1]).abs() / l;
+                        along <= i128::from(load.half_length + REACH.max(END_CLEAR)) + placed
+                            && across <= i128::from(load.half_width + SIDE_REACH) + placed
+                    }
+                    None => far.isqrt() <= i128::from(load.half_length + REACH) + placed,
+                };
+                near.then(|| (far, n.id()))
+            })
+            .min()
+            .map(|(_, id)| id)
+    }
+
     /// Each load being carried, where its carry's last sample has it, as walkers keep apart from it (moving-group rule
     /// 3, [`sim::host::Carried`]): its outline as it is held, between its ends along the carry, at its carriers' feet,
     /// moving at its last two samples' pace; seen by every walker but its own carriers.

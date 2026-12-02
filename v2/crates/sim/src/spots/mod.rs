@@ -331,6 +331,9 @@ pub struct Spots {
     /// The bodies in a crew, as the marks of this pass say (#5605): a place one holds keeps no room from another
     /// target's places, as the world moves it with its crew's load or keeps it at its grip.
     pub crews: BTreeSet<Id>,
+    /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
+    /// keep no room from each other, as the thing's def spaced them.
+    pub places_of: BTreeMap<Id, Id>,
 }
 
 /// Where a crowded target's overflow points lie on one ground (A2-5): its centre there (the target's point in that
@@ -1345,9 +1348,15 @@ impl Spots {
                             // A holder of another target on the same node keeps the two bodies from overlapping
                             // (both radii): two points sent to a step apart are never granted places inside each
                             // other (#5605). A crew's member is not kept so: the world moves it with its load or
-                            // keeps it at its grip, and a crew works within reach of its own and other crews.
+                            // keeps it at its grip, and a crew works within reach of its own and other crews. Nor are
+                            // two places of one thing (a loose load's stand places): its def spaced them.
+                            let one_thing = self
+                                .places_of
+                                .get(who)
+                                .is_some_and(|w| self.places_of.get(&a.who) == Some(w));
+                            let free = h.target == t || self.crews.contains(who) || one_thing;
                             let clearance = match standard {
-                                true if h.target == t || self.crews.contains(who) => return false,
+                                true if free => return false,
                                 true => (size.radius_mm() + h.size.radius_mm()) * 1000,
                                 false => (size.radius_mm() + h.size.radius_mm() + 140) * 1000,
                             };

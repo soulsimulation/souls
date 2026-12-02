@@ -3086,6 +3086,10 @@ impl World for Town {
             );
         }
         spots.crews = marks.iter().filter(|m| m.crew).map(|m| m.who).collect();
+        spots.places_of = marks
+            .iter()
+            .filter_map(|m| Some((m.who, m.place_of?)))
+            .collect();
         spots.write_sized(&mut ClassGrounds(gs), &asks, at)
     }
 

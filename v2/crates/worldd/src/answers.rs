@@ -6003,6 +6003,18 @@ impl Clock {
                 walked.push((body, id));
             }
         }
+        // #5605: a walk to a loose load's stand place says whose place it is: the spot tables keep no room between two
+        // places of one thing.
+        if let Some(e) = self.engine.as_ref() {
+            let of: Vec<(Id, Id)> = walked
+                .iter()
+                .filter_map(|(body, id)| {
+                    let (t, _) = b.runner.asks.get(body)?;
+                    Some((*id, e.place_of(self.replica.tree(), t.node, t.point())?))
+                })
+                .collect();
+            b.runner.places_of(of);
+        }
         // 0.134 T2: a Soul holding hands that walks lets go, as its leave would (`Engine::walked`).
         if let Some(e) = self.engine.as_mut() {
             for (body, id) in walked {

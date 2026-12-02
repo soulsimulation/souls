@@ -79,6 +79,7 @@ fn wants(bodies: &[Body], to: Vec3, ask: bool, map: &Arc<crate::ground::Versions
                     staying: false,
                     spot: ask.then(|| (target(b), id(ORDER))),
                     crew: false,
+                    place_of: None,
                 })
                 .collect(),
         ),

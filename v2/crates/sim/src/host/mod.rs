@@ -650,6 +650,9 @@ pub struct Runner {
     /// The bodies in a crew, as the world last read them (#5605): their marks say so to the spot tables. Set by the
     /// world each tick ([`Runner::crews`]).
     crews: BTreeSet<Id>,
+    /// Per walk's order, the thing whose place it walks to, as the world read it at the walk's start (#5605): its mark
+    /// says so to the spot tables. Set by the world ([`Runner::places_of`]); an order whose ask has ended is dropped.
+    places_of: BTreeMap<Id, Id>,
 }
 
 /// A load being carried (moving-group rule 3: a carry's rider), as a walker's `Ask::Near` sees it: the walkers' map
@@ -1080,6 +1083,7 @@ impl Runner {
             out_lines: BTreeMap::new(),
             carried: Vec::new(),
             crews: BTreeSet::new(),
+            places_of: BTreeMap::new(),
         }
     }
 
@@ -1202,12 +1206,13 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks, crews) = (
+        let (controller, fields, staying, asks, crews, places_of) = (
             &self.controller,
             &self.fields,
             &self.staying,
             &self.asks,
             &self.crews,
+            &self.places_of,
         );
         let bodies: Vec<&Moved> = controller.bodies().collect();
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
@@ -1224,6 +1229,10 @@ impl Runner {
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
                 .copied(),
             crew: crews.contains(&b.id),
+            place_of: asks
+                .get(&b.id)
+                .and_then(|(_, order)| places_of.get(order))
+                .copied(),
         })
     }
 
@@ -1327,6 +1336,14 @@ impl Runner {
     /// The bodies in a crew now (#5605): a place one of them holds keeps no rest room from another target's places.
     pub fn crews(&mut self, bodies: BTreeSet<Id>) {
         self.crews = bodies;
+    }
+
+    /// The walks just started that are to a place of a thing, each `(order, thing)` (#5605): two places of one thing
+    /// keep no rest room from each other. Orders whose ask has ended are dropped here.
+    pub fn places_of(&mut self, started: impl IntoIterator<Item = (Id, Id)>) {
+        let live: BTreeSet<Id> = self.asks.values().map(|(_, order)| *order).collect();
+        self.places_of.retain(|order, _| live.contains(order));
+        self.places_of.extend(started);
     }
 
     /// The paired edit already rebound these exact bodies off-clock; ordinary reground remains for other callers.
