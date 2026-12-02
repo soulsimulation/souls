@@ -9,7 +9,7 @@
 //! - **4** links, numbered by each type's `n`: `{1: name, 2: from, 3: most, 4: most_per}`;
 //! - **5** points, numbered 1, 2, ... in the file's order: `{1: name, 2: at_mm, 3: role, 4: yaw_mdeg}`, and for a
 //!   `joint` (a connector) `5: connector kind, 6: the kind it mates with`;
-//! - **6** slots, numbered 1, 2, ... in the file's order: `{1: what it admits, 2: at_mm, 3: name}`;
+//! - **6** slots, numbered 1, 2, ... in the file's order: `{1: what it admits, 2: at_mm, 3: name, 4?: approach_mdeg}` (0 omitted, 180000 the reverse lay approach);
 //! - **7** geometry `{1: bounds_mm, 2: front, 3: solids_mm, 4: floors, 5: stairs, 6: ladders, 7: under}` (E4: `"none"`
 //!   for a thing with no front; 3, its own walk boxes, [`super::defined::solids_of`]; 4 to 6, what it is walked on and
 //!   up, [`super::ways`]; 7, `"open"` for a thing given no box under its slots, [`super::defined::under_open`], left
@@ -257,6 +257,16 @@ fn children(v: &Value) -> Result<String, String> {
 }
 
 fn slot(n: &str, s: &Value) -> Result<String, String> {
+    // Approach is separate from final seated orientation. Omitted and explicit zero share the old meaning.
+    let approach = match s.get("approach_mdeg") {
+        None | Some(Value::Int(0)) => None,
+        Some(Value::Int(180_000)) => Some("180000".to_owned()),
+        _ => {
+            return Err(format!(
+                "entry-value: slot {n} approach_mdeg must be 0 or 180000"
+            ));
+        }
+    };
     let admits = match s.get("kinds") {
         Some(k) => diag(k)?,
         None => format!(
@@ -268,6 +278,7 @@ fn slot(n: &str, s: &Value) -> Result<String, String> {
         (1, Some(admits)),
         (2, s.get("at_mm").map(diag).transpose()?),
         (3, Some(name(n)?)),
+        (4, approach),
     ]))
 }
 
@@ -280,6 +291,26 @@ mod tests {
             r#"{{"format": "souls-entry/1", "kind": "x:stand", "owner": "thing",
                 "geometry": {{"bounds_mm": [600, 300, 600]{under}}}}}"#
         ))
+    }
+
+    #[test]
+    fn slot_approach_is_hashed_separately_and_only_accepts_the_two_authored_directions() {
+        let read = |extra: &str| {
+            entry_to_kind(&format!(
+                r#"{{"format":"souls-entry/1","kind":"x:plan","owner":"thing","slots":{{"part":{{"admits":"x:frame","at_mm":[0,0,0]{extra}}}}}}}"#
+            ))
+        };
+        let default = read("").unwrap();
+        assert_eq!(default, read(",\"approach_mdeg\":0").unwrap());
+        let reverse = read(",\"approach_mdeg\":180000").unwrap();
+        assert_ne!(default, reverse);
+        assert!(reverse.contains("4: 180000"));
+        for value in ["90000", "-180000", "360000", "\"180000\"", "null"] {
+            assert!(
+                read(&format!(",\"approach_mdeg\":{value}")).is_err(),
+                "{value}"
+            );
+        }
     }
 
     /// E107: `geometry.under` is meaning only when it is `"open"`; `"boxed"` reads as no word, and any other is refused.
