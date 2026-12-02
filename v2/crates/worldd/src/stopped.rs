@@ -1,20 +1,27 @@
 //! D6 (0.132): a world stopped by SIGTERM or SIGINT says so, one line on stderr naming the signal, then ends as it
 //! did before: by that signal's default action, so its exit status is unchanged (143 or 130 for a shell). No save:
 //! the log and its checkpoints are what a restart reads, as after any stop. R15: once a stop hook is set
-//! ([`on_stop`], the public stream's backup drain), the signal is handed to a thread that runs it first, bounded by
-//! the hook itself, and then ends the process the same way. #5631: whatever the hook does, a panic included, the
-//! process ends by the signal within [`HOOK_WITHIN`].
+//! ([`on_stop`], the public stream's backup drain), the signal's thread runs it first, bounded by the hook itself, and
+//! then ends the process the same way. #5631: whatever the hook does, a panic included, the process ends by the signal
+//! within [`HOOK_WITHIN`]. #5634: the handler only hands the signal to the `stopping` thread, which [`install`] starts,
+//! so no thread that takes a signal ever waits on a print; with no hook set, the line has [`worldd::said::EXIT_WITHIN`].
+//! If that thread could not start, the handler ends the process by the signal at once, unsaid.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// The longest the process waits for the hook and for the line after it: the hook's own limit (1 s for the stream to
 /// park, 8 s of its backup's drain) and half a second for what it says last, inside the unit's 10 s stop timeout.
 const HOOK_WITHIN: Duration = Duration::from_millis(9_500);
 
-/// The pipe's write end the handler hands a signal to, once [`on_stop`] has set a hook; -1 before.
+/// The pipe's write end the handler hands a signal to, once [`install`] has started the `stopping` thread; -1 before.
 static HOOK: AtomicI32 = AtomicI32::new(-1);
+
+/// The stop hook, once [`on_stop`] has set it.
+type Hook = Box<dyn FnOnce() + Send>;
+static HOOKED: Mutex<Option<Hook>> = Mutex::new(None);
 
 fn line(sig: libc::c_int) -> &'static [u8] {
     if sig == libc::SIGTERM {
@@ -43,7 +50,8 @@ fn end_unsaid(sig: libc::c_int) {
     }
 }
 
-/// The handler: async-signal-safe calls only (write, signal, raise).
+/// The handler: async-signal-safe calls only (write, signal, raise). The write is to this process's own pipe, whose
+/// write end never waits.
 extern "C" fn said(sig: libc::c_int) {
     let fd = HOOK.load(Ordering::Relaxed);
     if fd >= 0 {
@@ -54,11 +62,14 @@ extern "C" fn said(sig: libc::c_int) {
         }
         return;
     }
-    end(sig);
+    end_unsaid(sig);
 }
 
-/// Installs the handler for SIGTERM and SIGINT.
+/// Starts the `stopping` thread, then installs the handler for SIGTERM and SIGINT.
 pub fn install() {
+    if let Some(fd) = stopping() {
+        HOOK.store(fd, Ordering::Relaxed);
+    }
     for sig in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: `said` is an `extern "C" fn(c_int)` that calls only async-signal-safe functions.
         unsafe {
@@ -70,15 +81,19 @@ pub fn install() {
     }
 }
 
-/// R15: runs `hook` (which bounds its own wait) when SIGTERM or SIGINT comes, before the process ends by it. Once.
-pub fn on_stop(hook: impl FnOnce() + Send + 'static) {
+/// The `stopping` thread, waiting for a signal on a pipe of its own; the pipe's write end, or none.
+fn stopping() -> Option<libc::c_int> {
     let mut fds = [0 as libc::c_int; 2];
-    // SAFETY: `fds` has room for the two descriptors pipe writes.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return;
+    // SAFETY: `fds` has room for the two descriptors pipe writes; fcntl sets a flag on this pipe's own write end.
+    let made = unsafe {
+        libc::pipe(fds.as_mut_ptr()) == 0
+            && libc::fcntl(fds[1], libc::F_SETFL, libc::O_NONBLOCK) == 0
+    };
+    if !made {
+        return None;
     }
     let read = fds[0];
-    let spawned = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("stopping".into())
         .spawn(move || {
             let mut b = 0u8;
@@ -89,20 +104,32 @@ pub fn on_stop(hook: impl FnOnce() + Send + 'static) {
             } else {
                 libc::SIGTERM
             };
+            let hook = HOOKED.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let within = if hook.is_some() {
+                HOOK_WITHIN
+            } else {
+                worldd::said::EXIT_WITHIN
+            };
             // #5631: a print in the hook panics when nothing can read stderr, and never returns when its pipe is full
             // and nothing reads it (nor does the line's write). Neither keeps the process from ending by the signal.
             let _ = std::thread::Builder::new()
                 .name("stop-limit".into())
                 .spawn(move || {
-                    std::thread::sleep(HOOK_WITHIN);
+                    std::thread::sleep(within);
                     end_unsaid(sig);
                 });
-            let _ = catch_unwind(AssertUnwindSafe(hook));
+            if let Some(hook) = hook {
+                let _ = catch_unwind(AssertUnwindSafe(hook));
+            }
             end(sig);
-        });
-    if spawned.is_ok() {
-        HOOK.store(fds[1], Ordering::Relaxed);
-    }
+        })
+        .ok()
+        .map(|_| fds[1])
+}
+
+/// R15: runs `hook` (which bounds its own wait) when SIGTERM or SIGINT comes, before the process ends by it. Once.
+pub fn on_stop(hook: impl FnOnce() + Send + 'static) {
+    *HOOKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
 }
 
 #[cfg(test)]
@@ -214,5 +241,131 @@ mod tests {
             let hook = err.contains("the hook is done\n");
             assert_eq!(hook, said == Some(true), "{case}: {err}");
         }
+    }
+
+    const NO_HOOK: &str = "SOULS_5634_NO_HOOK";
+
+    /// Writes to `pipe` until it takes no more, and leaves a writer on it that fills any room it gets, until its reader
+    /// goes.
+    // A real pipe on the real clock.
+    #[allow(clippy::disallowed_methods)]
+    fn fill(pipe: std::io::PipeWriter) {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        let mut writer = pipe.try_clone().expect("its writer");
+        std::thread::spawn(move || while writer.write_all(&[b'.'; 512]).is_ok() {});
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut full = 0;
+        while full < 10 {
+            assert!(Instant::now() < until, "the pipe fills");
+            let mut p = libc::pollfd {
+                fd: pipe.as_raw_fd(),
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            // SAFETY: one descriptor, which `pipe` holds open; no wait.
+            let room = unsafe { libc::poll(&mut p, 1, 0) } != 0;
+            full = if room { 0 } else { full + 1 };
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// #5634: a world asked to stop before any stop hook is set (start-up, recovery, a public stream still refused)
+    /// ends by the signal within the line's half second, whether its stderr is read (the line said), has no reader, or
+    /// is a full pipe nothing reads. The handler wrote the line itself before: a full pipe held the thread that took
+    /// the signal, and the world ran on.
+    // Real processes on the real clock.
+    #[allow(clippy::disallowed_methods)]
+    #[test]
+    fn w5634_a_stop_with_no_hook_ends_by_the_signal_whatever_stderr_is() {
+        if std::env::var_os(NO_HOOK).is_some() {
+            install();
+            println!("\ninstalled");
+            // Never left running: well past the test's own wait.
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        let ms = Duration::from_millis;
+        let mut wrong = Vec::new();
+        for case in ["open", "closed", "full"] {
+            let (said, pipe) = std::io::pipe().expect("a pipe");
+            let mut child = Ended(
+                Command::new(std::env::current_exe().expect("this test"))
+                    .args([
+                        "--exact",
+                        "stopped::tests::w5634_a_stop_with_no_hook_ends_by_the_signal_whatever_stderr_is",
+                        "--nocapture",
+                    ])
+                    .env(NO_HOOK, "1")
+                    .stdout(Stdio::piped())
+                    .stderr(pipe.try_clone().expect("its stderr"))
+                    .spawn()
+                    .expect("the process starts"),
+            );
+            let out = child.0.stdout.take().expect("its stdout");
+            let (tx, lines) = channel();
+            std::thread::spawn(move || {
+                for l in BufReader::new(out).lines().map_while(Result::ok) {
+                    let _ = tx.send(l);
+                }
+            });
+            let until = Instant::now() + ms(20_000);
+            while lines
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|e| panic!("{case}: not installed within 20 s: {e}"))
+                != "installed"
+            {}
+            let said = match case {
+                "open" => {
+                    drop(pipe);
+                    Some(said)
+                }
+                "closed" => {
+                    drop(pipe);
+                    drop(said);
+                    None
+                }
+                _ => {
+                    fill(pipe);
+                    // Kept open and unread until it has ended.
+                    Some(said)
+                }
+            };
+            let sent = Instant::now();
+            // SAFETY: a signal to this test's own child, not yet waited for.
+            assert_eq!(
+                unsafe { libc::kill(child.0.id() as libc::pid_t, libc::SIGTERM) },
+                0
+            );
+            let ended = loop {
+                if let Some(status) = child.0.try_wait().expect("its state") {
+                    break Some((status, sent.elapsed()));
+                }
+                if sent.elapsed() > ms(5_000) {
+                    break None;
+                }
+                std::thread::sleep(ms(5));
+            };
+            let Some((status, took)) = ended else {
+                wrong.push(format!("{case}: still running 5 s after SIGTERM"));
+                continue;
+            };
+            println!("{case}: {status} after {} ms", took.as_millis());
+            if status.signal() != Some(libc::SIGTERM) || took > ms(2_000) {
+                wrong.push(format!("{case}: {status} after {took:?}"));
+            }
+            if let (Some(mut said), "open") = (said, case) {
+                let (tx, read) = channel();
+                std::thread::spawn(move || {
+                    let mut err = String::new();
+                    let _ = tx.send(said.read_to_string(&mut err).map(|_| err));
+                });
+                let err = read.recv_timeout(ms(10_000)).expect("its stderr ends");
+                if !err.is_ok_and(|e| e.ends_with("worldd: stopped by SIGTERM\n")) {
+                    wrong.push(format!("{case}: the line is not said last"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

@@ -856,11 +856,14 @@ pub struct Config {
 pub const EXIT_DISK_FAILED: i32 = 87;
 
 /// A world process's [`Config::halted`]: says `disk-failed` and the reason, then ends the process with
-/// [`EXIT_DISK_FAILED`], so its supervisor starts the world again from its log.
+/// [`EXIT_DISK_FAILED`], so its supervisor starts the world again from its log. The line never holds up the exit
+/// (#5634, [`crate::said`]).
 pub fn exit_on_halt() -> Box<dyn FnOnce(String) + Send> {
     Box::new(|why| {
-        eprintln!("worldd: disk-failed: {why}");
-        std::process::exit(EXIT_DISK_FAILED);
+        crate::said::exit(
+            EXIT_DISK_FAILED,
+            vec![(crate::said::To::Err, format!("worldd: disk-failed: {why}"))],
+        )
     })
 }
 
@@ -6615,7 +6618,8 @@ impl Clock {
             )
         });
         if let Err(e) = taken {
-            eprintln!("worldd: a checkpoint was not taken: {e}");
+            // #5634: on the clock thread, and a full disk's: never held up by the print.
+            crate::said::err(format!("worldd: a checkpoint was not taken: {e}"));
         }
     }
 
@@ -6719,7 +6723,8 @@ fn answer_loop<S: Storage + 'static>(
     // A failed log or text store ends the thread for good (`sim::log` rule 6), said by name and handed to `halted`.
     let mut halted = halted;
     let mut halt = |why: String| {
-        eprintln!("worldd: {why}, nothing more is answered");
+        // #5634: never held up by the print, so `halted` always runs.
+        crate::said::err(format!("worldd: {why}, nothing more is answered"));
         if let Some(h) = halted.take() {
             h(why);
         }
