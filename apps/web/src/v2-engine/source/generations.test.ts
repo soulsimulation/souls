@@ -162,20 +162,20 @@ test('a baseline in a format this page reads plays; one with a field the page do
 });
 
 test('a baseline in a format this page cannot read is not played: the page is told its format, at each try', async () => {
-  const a = gen(0, 2, [[1, 1]]), b = gen(2, 2, [[1, 2]]);
+  const a = gen(0, 2, [[1, 1]]), b = gen(2, 2, [[1, 3]]);
   const { parts, errors, formats } = await viewer([a, b], [pointerOf(a, 1), pointerOf(b, 1), pointerOf(b, 1)]);
   assert.deepEqual(parts.map((p) => p.number), [0, 1], 'nothing of the new format is played');
-  assert.deepEqual(formats, [2, 2]);
+  assert.deepEqual(formats, [3, 3]);
   assert.equal(errors.length, 2);
-  assert.match(errors[0], /stream-format 2/);
+  assert.match(errors[0], /stream-format 3/);
 });
 
 test('a live viewer does not cross a handoff into a format this page cannot read: the page is told its format', async () => {
-  const a = gen(0, 5, [[1, 1]]), b = gen(5, 3, [[1, 2]]);
+  const a = gen(0, 5, [[1, 1]]), b = gen(5, 3, [[1, 3]]);
   const { parts, errors, formats, fetched } = await viewer([a, b], [pointerOf(a, 2), pointerOf(b, 1, a)]);
   assert.deepEqual(parts.map((p) => p.number), [0, 1, 2, 3, 4], 'the old generation drained; nothing of the new one played');
-  assert.deepEqual(formats, [2]);
-  assert.match(errors[0] ?? '', /stream-format 2/);
+  assert.deepEqual(formats, [3]);
+  assert.match(errors[0] ?? '', /stream-format 3/);
   assert.ok(!fetched.includes(`/a/b/c/d/g/${b.id}/baseline`), 'its head only');
 });
 
