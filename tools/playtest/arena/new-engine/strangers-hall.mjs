@@ -71,7 +71,8 @@ export function hallTemplate(conference, lecture = JSON.parse(readFileSync(join(
 }
 
 /** Where the hall's template is written in a run's folder (also the old page's shell, `--record`). */
-export const hallTemplateFile = (dir) => join(dir, 'hall.template.json');
+// named as the launcher names a world's template (`full-hall`, from its file's name): no second dot
+export const hallTemplateFile = (dir) => join(dir, 'full-hall.json');
 
 /** The hall's world: its template written into `dir` and exported with Eden's map. → the facts' path */
 export async function hallFacts(dir, exporting = exportFacts) {
