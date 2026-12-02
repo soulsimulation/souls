@@ -8,6 +8,7 @@ test('a slide is a title and up to five short lines of plain text; nothing is a 
   assert.equal(slideOf(42), null);
   assert.equal(slideOf(' \n\t \n'), null);
   assert.deepEqual(slideOf('Tides\n\nTwice a day\r\nThe moon pulls'), { title: 'Tides', lines: ['Twice a day', 'The moon pulls'] });
+  assert.deepEqual(slideOf('Tides | Twice a day || The moon pulls'), { title: 'Tides', lines: ['Twice a day', 'The moon pulls'] });
   const many = slideOf(['Title', 'a', 'b', 'c', 'd', 'e', 'f', 'g'].join('\n'))!;
   assert.equal(many.lines.length, SLIDE_LIMITS.lines);
   const long = slideOf('x'.repeat(200))!;

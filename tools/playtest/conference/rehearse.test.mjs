@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { completed, discoverConference, performConference, rehearsalTemplate, conferenceMemberships, performSlotPointComponent } from './rehearse.mjs';
+import { SLIDES, completed, discoverConference, performConference, rehearsalTemplate, conferenceMemberships, performSlotPointComponent } from './rehearse.mjs';
 
 const exportedReplies = JSON.parse(readFileSync(new URL('./exported-replies.fixture.json', import.meta.url)));
 
@@ -139,7 +139,7 @@ test('a gesture that loses the lectern fails the composition before question or 
 function meetingCast({ refusal = 'already_linked', can = 'unknown', current = true, mutateDuplicate = false, missingTerminal = false, wrongSequence = false,
   wrongReadID = false, failRepost = false, leaveRises = false, stuckActivity = false } = {}) {
   const calls = [], events = [], parents = Array(5).fill('ground'); let sequence = 0, posts = 0;
-  const question = { words: null, pending: 0, answered: 0 };
+  const question = { words: null, pending: 0, answered: 0 }, lecture = { slide: null };
   const interrupted = new Map();
   const seats = Array.from({ length: 5 }, (_, index) => ({ label: `Person${index}`, soul: `soul${index}`, body: `body${index}`,
     cli: async (...words) => {
@@ -147,7 +147,7 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
       const [verb, form] = words;
       if (verb === 'inspect') return form === 'question'
         ? { ok: true, id: wrongReadID ? 'another-stand' : form, kind: 'eden:conference_question', state: { ...question } }
-        : { ok: true, parent: parents[index] };
+        : form === 'lectern' ? { ok: true, id: form, state: { ...lecture } } : { ok: true, parent: parents[index] };
       if (verb === 'look') return projectedLook(stuckActivity ? ['round-of-applause'] : []);
       if (verb === 'can') return { ok: true, can, current, ...(can === 'unknown' ? { why: 'not-seen:already_linked' } : can === 'no' ? { reason: refusal } : {}) };
       if (verb === 'receipt') {
@@ -167,6 +167,8 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
           }
           question.words = `text-reference-${++posts}`; question.pending = 1; question.answered = 0;
         }
+        if (form.startsWith('show_slide:')) lecture.slide = `slide-reference-${calls.length}`;
+        if (form.startsWith('step_down:')) lecture.slide = null;
         if (form.startsWith('mark_answered:')) question.answered = 1;
         if (form.startsWith('withdraw_question:')) Object.assign(question, { words: null, pending: 0, answered: 0 });
         if (form === 'wave') assert(words.includes('for=1'), 'public wave requires a duration');
@@ -176,8 +178,26 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
       return receipt();
     } }));
   const observe = async (stage, { seat } = {}) => { events.push(`observe:${seat?.label}:${stage}`); };
-  return { seats, calls, events, observe, question };
+  return { seats, calls, events, observe, question, lecture };
 }
+
+test('#5766: the first presenter shows three slides from the lectern and stepping down clears the screen', async () => {
+  const cast = meetingCast();
+  const result = await performConference({ ...cast, lecture: 'lectern', question: 'question', benches: ['left', 'right'], slides: SLIDES });
+  assert.equal(result.slides, 3);
+  const shown = cast.calls.filter(c => c.words[0] === 'act' && c.words[1] === 'show_slide:lectern');
+  assert.deepEqual(shown.map(c => c.index), [0, 0, 0], 'only the first presenter shows slides');
+  assert.deepEqual(shown.map(c => c.words[2]), SLIDES.map(s => `slide=${s}`));
+  const stages = cast.events.filter(e => e.startsWith('observe:Person0:'));
+  const at = (stage) => stages.indexOf(`observe:Person0:${stage}`);
+  assert(at('lecture-ready') < at('slide-on') && at('slide-on') < at('screen-cleared') && at('screen-cleared') < at('introduction-start'));
+  assert.equal(stages.filter(e => e.endsWith(':slide-on')).length, 3);
+  assert.equal(cast.lecture.slide, null);
+  for (const s of SLIDES) assert(s.length <= 600 && s.split('|').length <= 6 && s.split('|').every(l => l.trim().length <= 60));
+  const plain = meetingCast();
+  await performConference({ ...plain, lecture: 'lectern', question: 'question', benches: ['left', 'right'] });
+  assert(!plain.calls.some(c => c.words[1]?.startsWith('show_slide:')), 'no slides unless asked: the default conference is unchanged');
+});
 
 test('full existing meeting observes command-start before sit, seated wave with its argument, question recovery and final cleanup', async () => {
   const cast = meetingCast();

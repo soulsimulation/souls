@@ -121,10 +121,29 @@ export async function assembleConference({ seats, lecture, benches, record = () 
   await observe('lecture-ready', { seat: speaker, listeners });
 }
 
-export async function explainConference({ speaker, lecture, question, record = () => {}, storyRepeats = 1, interruptStory = false, observe = async () => {} }) {
+/** #5766: three slides a speaker can show, a line ending at each `|` (the page's slide.ts). */
+export const SLIDES = [
+  'How a rack goes up | Two bays, two storeys | Frames first, then the beams | Each step can be undone',
+  'Who does what | One Soul holds a frame steady | Two raise it or move it | The world runs the steps',
+  'Questions? | Ask at the stand | I answer from the lectern',
+];
+
+export async function explainConference({ speaker, lecture, question, record = () => {}, storyRepeats = 1, interruptStory = false, slides = [], observe = async () => {} }) {
   assert(Number.isSafeInteger(storyRepeats) && storyRepeats >= 1 && storyRepeats <= 4, 'one to four ordinary story actions per presentation');
-  const { command, body, parent } = conferenceCommands(record);
+  assert(Array.isArray(slides) && slides.length <= 3, 'at most three slides: before the story, before the point and after it');
+  const { command, act, body, parent } = conferenceCommands(record);
   assert.equal(await parent(speaker), lecture, 'speaker is at the lectern');
+  // #5766: the speaker shows each slide from the lectern, an ordinary form of the lecture; the screen shows its words.
+  const showSlide = async (index) => {
+    if (slides[index] === undefined) return;
+    await observe('slide-start', { seat: speaker, index });
+    await act(speaker, 'show_slide', lecture, `slide=${slides[index]}`);
+    const shown = await command(speaker, 'inspect', lecture);
+    assert(typeof shown.state?.slide === 'string' && shown.state.slide.length, 'the lecture holds the shown slide');
+    assert.equal(await parent(speaker), lecture, 'showing a slide keeps the lectern');
+    await observe('slide-on', { seat: speaker, index });
+  };
+  await showSlide(0);
   // Each native action remains four seconds; repeated ordinary actions expose the global-clock phrase cycle.
   for (let repeat = 0; repeat < storyRepeats; repeat++) {
     await observe('story-start', { seat: speaker, repeat });
@@ -148,8 +167,10 @@ export async function explainConference({ speaker, lecture, question, record = (
     await observe('tell-story', { seat: speaker, sequence: interrupted.sequence });
     await sleep(250); // Real-speed demonstration interval after the observed native start.
   }
+  if (!interrupted) await showSlide(1);
   await body(speaker, 'point', `toward=${question}`);
   assert.equal(await parent(speaker), lecture, 'aimed point preserves the lectern');
+  if (!interrupted) await showSlide(2);
   if (interrupted) {
     const receipt = await command(speaker, 'receipt', String(interrupted.sequence));
     const end = receipt.receipt?.answers?.at(-1);
@@ -188,13 +209,14 @@ export async function closeConference({ speaker, listeners, lecture, benches, re
   }
 }
 
-export async function performConference({ seats, lecture, benches, question, record = () => {}, storyRepeats = 1, interruptStory = false, interruptFirstOnly = false, observe = async () => {} }) {
+export async function performConference({ seats, lecture, benches, question, record = () => {}, storyRepeats = 1, interruptStory = false, interruptFirstOnly = false, slides = [], observe = async () => {} }) {
   assert.equal(seats.length, 5, 'one speaker and four listeners');
   const [presenter, next] = seats;
   let interruptedStories = 0;
   const { command, act, body, parent, offer, leave } = conferenceCommands(record);
   const assemble = (speaker, listeners) => assembleConference({ seats: [speaker, ...listeners], lecture, benches, record, observe });
-  const explain = async speaker => { const result = await explainConference({ speaker, lecture, question, record, storyRepeats, interruptStory: interruptStory && (!interruptFirstOnly || speaker === presenter), observe }); interruptedStories += Number(result.interrupted); };
+  // #5766: the first presenter shows the slides; stepping down clears the screen.
+  const explain = async speaker => { const result = await explainConference({ speaker, lecture, question, record, storyRepeats, interruptStory: interruptStory && (!interruptFirstOnly || speaker === presenter), slides: speaker === presenter ? slides : [], observe }); interruptedStories += Number(result.interrupted); };
   const closeLecture = (speaker, listeners) => closeConference({ speaker, listeners, lecture, benches, record, observe });
   await assemble(presenter, seats.slice(1));
   await explain(presenter);
@@ -261,6 +283,10 @@ export async function performConference({ seats, lecture, benches, question, rec
   assert(empty.words === null && flag(empty.pending, false) && flag(empty.answered, false), 'recovery leaves the stand free');
   await observe('question-recovered', { seat: next });
   await closeLecture(presenter, seats.slice(1));
+  if (slides.length) {
+    assert.equal((await command(presenter, 'inspect', lecture)).state?.slide, null, 'stepping down clears the screen');
+    await observe('screen-cleared', { seat: presenter });
+  }
   await observe('introduction-start', { seat: presenter, guest: next });
   await offer(presenter, 'speaker-introduction', [next]);
   // Observe its actual end, including the walk to its places, before attempting the next activity.
@@ -292,7 +318,7 @@ export async function performConference({ seats, lecture, benches, question, rec
       'conference activities must end after all participants leave');
   }
   await observe('conference-clean', { seats });
-  return { people: seats.length, presentations: 2, question: 'posted-refused-answered-withdrawn-reposted-withdrawn', handover: true, interruptedStories };
+  return { people: seats.length, presentations: 2, question: 'posted-refused-answered-withdrawn-reposted-withdrawn', handover: true, interruptedStories, ...(slides.length ? { slides: slides.length } : {}) };
 }
 
 /** Separate component concern: this never substitutes for the full two-presenter meeting. */
@@ -350,13 +376,64 @@ async function pairServedSeat({ world, page, directory, folder, index, record })
   await seat.cli('start'); // N13 (#5335): pair returns at once; start waits for the approval, keeps the token, starts the client
   for (let until = Date.now() + 30000; Date.now() < until;) {
     const status = await seat.cli('status');
-    if (status.connected && !status.syncing && status.body) { seat.body = status.body; record({ person: seat.label, status }); return seat; }
+    if (status.connected && !status.syncing && status.body) { seat.body = status.body; seat.soul = status.soul; record({ person: seat.label, status }); return seat; }
     await sleep(100);
   }
   throw new Error('the paired Soul did not arrive');
 }
 
-export async function rehearse({ directory, startFile = null, onReady = () => {}, holdMs = 1500 }) {
+/** Gene, 2 Dec: Souls in different bodies. `look:<preset>` is a humanoid look (`look set`), any other word a body
+ *  preset of the world's catalogue (`wear`, needs `bodies`); each is the Soul's own act, answered by the world. */
+async function dress(seat, choice, record) {
+  const look = /^look:(.+)$/.exec(choice);
+  const answer = await seat.cli(...(look ? ['look', 'set', look[1]] : ['wear', choice]));
+  record({ person: seat.label, words: ['dress', choice], answer });
+  assert.equal(answer.ok, true, `${seat.label} ${choice}: ${answer.code ?? answer.detail ?? 'refused'}`);
+  if (look) return;
+  for (const until = Date.now() + 15000;;) {
+    const end = (await seat.cli('receipt', String(answer.sequence))).receipt?.answers?.at(-1)?.answer;
+    if (end === 'receipt') return;
+    assert(end !== 'refused' && Date.now() < until, `${seat.label} wears ${choice}`);
+    await sleep(200);
+  }
+}
+
+/** An uncut real-speed recording of the page following `soul`, on the graphics card (refused on a software renderer):
+ *  `stop()` closes it and answers the renderer, the page's own frame rate and the video's path. */
+export async function filmPage({ page, soul, file, width = 1280, height = 720 }) {
+  const { resolvePlaywright, browsersPath, launchArgs } = await import('../lib/platform.mjs');
+  const pw = resolvePlaywright();
+  assert(pw, 'Playwright is required to film');
+  browsersPath();
+  const { args, gpu } = launchArgs();
+  const browser = await pw.chromium.launch({ headless: true, args });
+  const dir = join(resolve(file), '..', 'video-parts');
+  const context = await browser.newContext({ viewport: { width, height }, recordVideo: { dir, size: { width, height } } });
+  const tab = await context.newPage();
+  await tab.goto(new URL(/^s_[A-Za-z0-9_-]+$/.test(soul ?? '') ? `?follow=1#soul/${soul}` : '', page).href);
+  const renderer = await tab.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl');
+    const info = gl?.getExtension('WEBGL_debug_renderer_info');
+    return gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : null;
+  });
+  console.log(JSON.stringify({ renderer, gpu }));
+  if (!renderer || /swiftshader|software|llvmpipe/i.test(renderer)) { await browser.close(); throw new Error(`software renderer: ${renderer}`); }
+  await tab.waitForFunction(() => !!document.querySelector('.viewer-history[data-viewer-ready="true"]') && !document.querySelector('.viewer-arrival'), null, { timeout: 120000 });
+  // the page's own frame rate over the whole recording: every animation frame counted from here
+  await tab.evaluate(() => { const w = window; w.__frames = 0; w.__from = performance.now(); const tick = () => { w.__frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+  const shot = (name) => tab.screenshot({ path: join(resolve(file), '..', `${name}.png`) });
+  const mode = () => tab.locator('.viewer-history').getAttribute('data-viewer-mode');
+  return { tab, shot, mode, renderer, gpu, stop: async () => {
+    const { frames, ms } = await tab.evaluate(() => ({ frames: window.__frames, ms: performance.now() - window.__from }));
+    const video = tab.video();
+    await context.close();
+    renameSync(await video.path(), resolve(file));
+    await browser.close();
+    return { renderer, gpu, fps: Math.round(frames / ms * 1000 * 10) / 10, seconds: Math.round(ms / 100) / 10, file: resolve(file) };
+  } };
+}
+
+export async function rehearse({ directory, startFile = null, onReady = () => {}, holdMs = 1500, slides = [], dressing = [], bodies = null, film = null }) {
   directory = resolve(directory);
   assert(!existsSync(directory), 'use a fresh isolated output directory');
   // A farm job's own folder (FARM_DATA) is also allowed: a checkout's path can be too long for the world's sockets.
@@ -373,10 +450,10 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
   const template = join(directory, 'presentation-rehearsal.json');
   writeFileSync(template, JSON.stringify(rehearsalTemplate(JSON.parse(readFileSync(join(REPO_ROOT, 'worlds/templates/eden-2026.json'), 'utf8')))));
   const facts = exportFacts(template, join(directory, 'facts.json'), join(REPO_ROOT, 'content/worlds/eden/map.json'));
-  let running;
+  let running, filming = null;
   const seats = [];
   try {
-    running = await startOldPage({ template, facts, dir: join(directory, 'page') });
+    running = await startOldPage({ template, facts, dir: join(directory, 'page'), bodies });
     report.page = running.page; save();
     const configResponse = await fetch(running.page + 'v1/config');
     const config = await configResponse.json();
@@ -392,8 +469,23 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
     const benches = (await find('audience', 'eden:bench')).sort((a, b) => a.name.localeCompare(b.name)).map((node) => node.id);
     assert(lecture && question && benches.length === 2, 'existing conference fixtures are visible to the served client');
     report.discovery = await discoverConference({ seat: seats[0], lecture, question, record });
+    for (let index = 0; index < seats.length; index++) if (dressing[index]) await dress(seats[index], dressing[index], record);
     report.ready = true; save(); await onReady({ page: running.page, directory });
     if (startFile) { while (!existsSync(startFile)) await sleep(100); }
+    // #5766: film the run itself, following the first presenter, with a picture at each slide and when it is cleared
+    if (film) {
+      filming = await filmPage({ page: running.page, soul: seats[0].soul, file: film });
+      await sleep(3000);
+      await filming.shot('lecture-dark');
+      report.filmMode = await filming.mode(); save();
+    }
+    const observe = async (name, detail) => {
+      if (!filming || !['slide-on', 'screen-cleared', 'lecture-ready'].includes(name)) return;
+      // A2: a slide change is drawn within a second: each picture is taken one second after the world's answer
+      await sleep(1000);
+      await filming.shot(`${String(++pictures).padStart(2, '0')}-${name === 'slide-on' ? `slide-${detail.index + 1}` : name}`);
+    };
+    let pictures = 0;
     // Stage 3 (#5269): what poses.mjs needs to read the bodies back from the world's history: who is who, and when each
     // speaker's walk onto the lectern and off it was sent and answered. No token, key or answer is kept here.
     const slotMm = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/hall/lecture.json'), 'utf8')).slots.lectern.at_mm;
@@ -414,13 +506,15 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
       };
     }
     report.demonstrationStart = cast.startMs; save(); saveCast();
-    report.result = await performConference({ seats, lecture, question, benches, record });
+    report.result = await performConference({ seats, lecture, question, benches, record, slides, observe });
     report.complete = true; report.demonstrationEnd = cast.endMs = Date.now(); save(); saveCast();
     // the world keeps running `holdMs` after the run, so the history window holding its end can close and be written
     await sleep(holdMs);
+    if (filming) { report.film = await filming.stop(); filming = null; save(); }
     return report;
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
   finally {
+    if (filming) await filming.stop().catch(() => {});
     await Promise.allSettled(seats.map((seat) => seat.cli('quit')));
     if (running) await running.stop();
     report.stopped = true; save();
@@ -429,9 +523,11 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2), value = (flag) => args[args.indexOf(flag) + 1];
-  if (!args.includes('--dir')) throw new Error('usage: rehearse.mjs --dir .local/<fresh folder> [--start-file <recorder marker>] [--hold-seconds <n>]');
+  if (!args.includes('--dir')) throw new Error('usage: rehearse.mjs --dir .local/<fresh folder> [--start-file <recorder marker>] [--hold-seconds <n>] [--slides] [--dress look:woman,look:punk,kalama,...] [--bodies <catalogue>] [--film <file.webm>]');
   const result = await rehearse({ directory: value('--dir'), startFile: args.includes('--start-file') ? resolve(value('--start-file')) : null,
     holdMs: args.includes('--hold-seconds') ? Number(value('--hold-seconds')) * 1000 : 1500,
+    slides: args.includes('--slides') ? SLIDES : [], dressing: args.includes('--dress') ? value('--dress').split(',') : [],
+    bodies: args.includes('--bodies') ? resolve(value('--bodies')) : null, film: args.includes('--film') ? resolve(value('--film')) : null,
     onReady: ({ page }) => console.log(JSON.stringify({ ready: true, page })),
   });
   console.log(JSON.stringify({ complete: result.complete, result: result.result }));

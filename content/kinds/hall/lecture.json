@@ -136,7 +136,7 @@
     "gathering": "gathering",
     "lectern": "lectern",
     "talk": "talk",
-    "howto_give": "Take the lectern, show your slides on the screen one after another as you speak (a title, then a few short lines), then step down: that ends it and clears the screen."
+    "howto_give": "Take the lectern, show your slides on the screen one after another as you speak (a title, then a few short lines, each after a |), then step down: that ends it and clears the screen."
   },
   "card": { "text": "card", "category": "gathering", "synonyms": ["lectern", "talk"] },
   "howtos": {

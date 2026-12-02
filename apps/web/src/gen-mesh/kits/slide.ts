@@ -11,7 +11,8 @@ const cut = (s: string) => (s.length > SLIDE_LIMITS.lineChars ? `${s.slice(0, SL
 /** A text field's words as a slide: its title and lines, capped; null when there is nothing to show. */
 export function slideOf(words: unknown): Slide | null {
   if (typeof words !== 'string') return null;
-  const lines = words.slice(0, SLIDE_LIMITS.chars).replace(/\r\n?/g, '\n').split('\n')
+  // A line ends at a line break or at `|`: a Soul's command line carries one line (`slide=Tides | Twice a day`).
+  const lines = words.slice(0, SLIDE_LIMITS.chars).split(/\r\n?|\n|\|/)
     // control and format characters (bidi overrides, zero-width) are dropped; a tab is a space
     .map((l) => l.replace(/\t/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim())
     .filter(Boolean);
