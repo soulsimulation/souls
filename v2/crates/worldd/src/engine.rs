@@ -1017,6 +1017,16 @@ fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
 }
 
 impl Engine {
+    /// Current shared activities, including the started parent that joins working crews and waiting holders.
+    pub fn activity_groups(&self) -> Vec<(Id, Vec<Id>)> {
+        self.activities
+            .memberships()
+            .filter(|(id, _, _)| self.activities.started(*id))
+            .map(|(id, _, members)| (id, members.iter().map(|m| m.body).collect()))
+            .collect()
+    }
+
+
     /// [`break_off`], its why kept for the crew's next put ([`Engine::not_held`]).
     #[allow(clippy::too_many_arguments)]
     fn broke_off(
