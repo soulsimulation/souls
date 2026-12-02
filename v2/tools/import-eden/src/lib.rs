@@ -2760,10 +2760,11 @@ fn slots_on(
 }
 
 /// An entry's places laid on a thing's own outline (field 11, `[x, z]` mm, as an area placed at its parent's origin
-/// carries it): the entry's footprint (its bounds across x and z) fitted to the outline's box, as
-/// `worldd::acts::on_drawn_shape` lays a drawn thing's points. The entry's long side goes along the box's long side, a
-/// quarter turn when they differ (the entry's x to the box's z, its z to the box's -x, as a pose's quarter turn
-/// carries them), and each axis is stretched from the entry's to the box's. A place's height is kept.
+/// carries it): the entry's footprint (its bounds across x and z) fitted to the outline's box. Unlike
+/// `worldd::acts::on_drawn_shape`'s points, which are never turned, the entry's long side goes along the box's long
+/// side, a quarter turn when they differ (the entry's x to the box's z, its z to the box's -x, as a pose's quarter turn
+/// carries them), so a court's two sides stay across its net; each axis is stretched from the entry's to the box's. A
+/// place's height is kept, and a slot's other places (`more`) are not laid.
 struct OnOutline {
     /// The box's middle and its size across x and z, µm.
     middle: [i64; 2],
