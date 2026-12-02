@@ -58,7 +58,7 @@ export async function writeScene(c, dir) {
 }
 
 /** The `to_join` line of `look` that names thing `id`, or null. */
-export const lineFor = (look, id) => (look?.to_join ?? []).find((l) => typeof l === 'string' && l.includes(`(${id}`)) ?? null;
+export const lineFor = (look, id) => (look?.to_join ?? []).find((l) => typeof l === 'string' && (l.includes(`(${id},`) || l.includes(`(${id})`))) ?? null;
 
 /** The command a seat takes from its line: the lead role's by name when it asks for one (`join <id> cook`), otherwise
  *  the line's last command (the plain `join <id>`), as the strangers' policy does. null when the line has none. */
