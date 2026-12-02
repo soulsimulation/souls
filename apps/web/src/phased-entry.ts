@@ -79,8 +79,8 @@ export function phasedLoaderScript(early: Phase, main: Phase): string {
     + `two=function(hold){if(!pre){pre=true;var left=M.preloads.length,got=function(){if(--left===0&&hold===true)near();};M.preloads.forEach(function(u){var l=add(u);l.onload=l.onerror=got;});if(!left&&hold===true)near();}`
     + `if(hold===${JSON.stringify(PHASE2_FILL)})fill();if(hold!==true&&hold!==${JSON.stringify(PHASE2_FILL)}&&!done){done=true;var e=add(M.entry,true);if(!fe||ml)so();else e.onload=e.onerror=so;}};`
     + `if(SW){SW.prototype=NW.prototype;W.Worker=SW;}`
-    // #5604: the early entry's file name, which the boot watch does not count as the page's own start
-    + `W.__soulsEarly=E.entry.slice(E.entry.lastIndexOf('/')+1);`
+    // #5604: the main entry's file name: index.html's boot watch reads only this script's load and failure as the page's start
+    + `W.__soulsMain=M.entry.slice(M.entry.lastIndexOf('/')+1);`
     + `W[${JSON.stringify(PHASE2_GLOBAL)}]=two;var ph=W.__soulsPhased===true;if(!ph)two();`
     + `try{W.__soulsSnapshotPrefetch.response.then(function(){si=true;},function(){});}catch(e){}`
     + `E.preloads.forEach(function(u){add(u);});var ee=add(E.entry,true);ee.onerror=two;if(ph){ee.onload=function(){setTimeout(function(){if(!si)so();},${SOCKET_FALLBACK_MS});};setTimeout(two,${PHASE2_FALLBACK_MS});}`

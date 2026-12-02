@@ -198,9 +198,9 @@ test('#4986 review: a hung CDN, a lazy chunk or style that fails, a worker that 
   const hung = runCdn(js, { appCdn: CDN });
   assert.equal(hung.after(APP_CDN_HANG_MS), 1);
   assert.deepEqual(hung.replaced, ['/w/eden/?appcdn=0#watch']);
-  // #5604: index.html's boot watch reads these: a page that is leaving shows no start failure; the early entry's file
+  // #5604: index.html's boot watch reads these: a page that is leaving shows no start failure; the main entry's file
   assert.equal(hung.window.__soulsLeaving, true);
-  assert.equal(hung.window.__soulsEarly, 'early-E.js');
+  assert.equal(hung.window.__soulsMain, 'main-A.js');
   // slow, not hung: a file of the CDN has arrived (the rest still coming), or the early entry is in: no reload
   const slow = runCdn(js, { appCdn: CDN }); slow.arrived.push('https://soul.game/w/eden/v1/scene', `${CDN}three-B.js`); slow.after(APP_CDN_HANG_MS);
   assert.deepEqual(slow.replaced, []);

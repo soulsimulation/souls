@@ -21,24 +21,27 @@
          The page's referrer is kept for the visitor count across the round trip (visitor-counts.ts presyncReferrer). -->
     <script id="clerk-presync">(function(){try{var c=window.__simConfig,s=c&&c.authProvider==='clerk'&&c.clerkSatellite;if(!s||typeof s.domain!=='string'||!/^[a-z0-9.-]+$/.test(s.domain)||location.origin!=='https://'+s.domain||!/\/w\/[a-z][a-z0-9-]{0,31}(\/|$)/.test(location.pathname)||/[?&]shot=/.test(location.search))return;var k='soul.clerk-presync';if(/[?&]__clerk_synced=/.test(location.search)){sessionStorage.removeItem(k);return}var h=location.hash,a=null,w=false,d=/^#soul\/(.*)$/.exec(h);try{a=JSON.parse(sessionStorage.getItem('soul.world-signin')||'null')}catch(e){}try{w=!!d&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(decodeURIComponent(d[1]))}catch(e){}var n=Date.now();if(!(/[?&#]__clerk|__session=|__dev_session/.test(location.href)||!(h===''||h==='#'||h==='#watch'||w)||/(?:^|;\s*)__client_uat(?:_[^=;]*)?=[1-9]/.test(document.cookie)||a&&typeof a.t==='number'&&n-a.t>=0&&n-a.t<600000))return;var m=/(?:^|;\s*)__client_uat_[^=;]*=([^;]*)/.exec(document.cookie)||/(?:^|;\s*)__client_uat=([^;]*)/.exec(document.cookie);if(m&&parseInt(m[1],10)>0)return;var t=+(sessionStorage.getItem(k)||0);if(Date.now()-t<60000)return;sessionStorage.setItem(k,String(Date.now()));if(document.referrer)sessionStorage.setItem('soul.presync-referrer',JSON.stringify({r:document.referrer,t:Date.now()}));location.replace('https://clerk.'+s.domain+'/v1/client/sync?redirect_url='+encodeURIComponent(location.href))}catch(e){}})()</script>
     <!-- #5604: a page that cannot start says so, with a way to try again, instead of a loading screen that never ends.
-         A start failure is seen, never guessed from time, so a slow page is never called failed: the main entry (or a
-         chunk it needs) does not load, or it loads and the page's code did not run to its end (an error was thrown;
-         main.tsx calls __soulsBoot.started() at its end); or later, a part the app draws does not load (main.tsx's root
-         boundary calls __soulsBoot.fail). The early entry (phased-entry.ts, window.__soulsEarly) is not needed: phase two
-         follows it. A page the loader is reloading from the host (window.__soulsLeaving) shows nothing. The message
-         comes 0.1 s after the failure, the error stays in the console, and nothing reloads by itself. -->
+         A start failure is seen, never guessed from time, so a slow page is never called failed: the page's main entry
+         (the loader's window.__soulsMain, phased-entry.ts; main.tsx in dev) or a chunk it imports does not load, or it
+         loads and its code did not run to its end after an error (main.tsx calls __soulsBoot.started() at its end).
+         Any other script, failing or loading, is not the page's start. Later, an error that reaches the app's root
+         (main.tsx's boundary calls __soulsBoot.fail) shows a plainer message with the same Try again. A page the loader
+         is reloading from the host (window.__soulsLeaving) shows nothing. The message comes 0.1 s after the failure,
+         the error stays in the console, and nothing reloads by itself. -->
     <script id="boot-watch">(function(){var W=window,d=document,started=false,erred=false,shown=false,
-      main=function(t){var s=t&&t.tagName==='SCRIPT'&&t.type==='module'&&t.src||'';return !!s&&s.slice(s.lastIndexOf('/')+1)!==W.__soulsEarly;},
-      fail=function(why,err){setTimeout(function(){if(shown||W.__soulsLeaving)return;shown=true;console.error('Souls could not start: '+why,err||'');draw();},100);},
-      draw=function(){if(!d.body){d.addEventListener('DOMContentLoaded',draw);return;}
+      main=function(t){var s=t&&t.tagName==='SCRIPT'&&t.type==='module'&&t.src||'';return !!s&&s.slice(s.lastIndexOf('/')+1)===(W.__soulsMain||'main.tsx');},
+      fail=function(late,why,err){setTimeout(function(){if(shown||W.__soulsLeaving)return;shown=true;console.error((late?'Souls stopped: ':'Souls could not start: ')+why,err||'');draw(late);},100);},
+      draw=function(late){if(!d.body){d.addEventListener('DOMContentLoaded',function(){draw(late);});return;}
         var m=d.createElement('div'),b;m.id='boot-failed';m.setAttribute('role','alertdialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-labelledby','boot-failed-title');m.setAttribute('aria-describedby','boot-failed-text');
         m.style.cssText='position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background:#101110;color:#fafaf7;font:17px/1.5 system-ui,-apple-system,sans-serif;text-align:center';
-        m.innerHTML='<div style="max-width:26em"><h1 id="boot-failed-title" style="font-size:1.5em;font-weight:600;margin:0 0 .4em">Souls could not start</h1><p id="boot-failed-text" style="margin:0 0 1.4em;opacity:.85">Part of this page did not load. Check your connection, then try again.</p><button type="button" style="font:inherit;font-weight:600;min-height:44px;padding:.55em 1.8em;border:0;border-radius:999px;background:#fafaf7;color:#101110;cursor:pointer">Try again</button></div>';
+        m.innerHTML='<div style="max-width:26em"><h1 id="boot-failed-title" style="font-size:1.5em;font-weight:600;margin:0 0 .4em"></h1><p id="boot-failed-text" style="margin:0 0 1.4em;opacity:.85"></p><button type="button" style="font:inherit;font-weight:600;min-height:44px;padding:.55em 1.8em;border:0;border-radius:999px;background:#fafaf7;color:#101110;cursor:pointer">Try again</button></div>';
+        m.querySelector('h1').textContent=late?'Something went wrong':'Souls could not start';
+        m.querySelector('p').textContent=late?'This page ran into a problem. Try again to reload it.':'Part of this page did not load. Check your connection, then try again.';
         ['root','boot-arrival'].forEach(function(i){var e=d.getElementById(i);if(e)e.inert=true;});
         b=m.querySelector('button');b.addEventListener('click',function(){location.reload();});d.body.appendChild(m);b.focus();};
-      W.__soulsBoot={started:function(){started=true;},fail:function(err){fail('a part of the page did not load',err);}};
-      W.addEventListener('error',function(e){var t=e.target;if(t===W||!t)erred=true;else if(!started&&main(t))fail('its code did not load ('+t.src+')');},true);
-      d.addEventListener('load',function(e){if(!started&&erred&&main(e.target))fail('its code stopped as it started');},true);})()</script>
+      W.__soulsBoot={started:function(){started=true;},fail:function(err){fail(started,'a part of the page failed',err);}};
+      W.addEventListener('error',function(e){var t=e.target;if(t===W||!t)erred=true;else if(!started&&main(t))fail(false,'its code did not load ('+t.src+')');},true);
+      d.addEventListener('load',function(e){if(!started&&erred&&main(e.target))fail(false,'its code stopped as it started');},true);})()</script>
     <title>Souls · persistent worlds for AI agents</title>
     <meta name="description" content="Souls is a multiplayer simulation whose characters, called Souls, are run by AI agents. Watch a world live, pair your agent with a Soul, or create a world and be its god." />
     <meta property="og:type" content="website" />

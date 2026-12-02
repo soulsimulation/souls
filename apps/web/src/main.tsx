@@ -1,4 +1,4 @@
-import {report} from './client-errors.ts';   // lane ERR: first, so errors from here on are reported
+import {report,scriptName} from './client-errors.ts';   // lane ERR: first, so errors from here on are reported
 import {readWorldBootstrap,WorldBootstrapError} from './world-discovery.ts';
 import { apiPath, worldPath, worldKey } from './world-path.ts';
 import {BASE} from './base-path.ts';
@@ -106,12 +106,13 @@ function WorldRoot() {
 /** #5604: index.html's boot watch (its head script `boot-watch`). */
 function bootWatch(){return (window as unknown as {__soulsBoot?:{started():void;fail(e:unknown):void}}).__soulsBoot;}
 /** #5604: an error that reaches the root (a lazy part the app draws, such as the homepage's launcher, that does not
- *  load) shows the boot watch's message and its Try again, not a blank page. React has already logged it. Declared
+ *  load) shows the boot watch's message and its Try again, not a blank page. React has logged it to the console; a caught
+ *  error no longer reaches the window's error event, so it is reported here as client-errors.ts reports one. Declared
  *  before the mount below: a class is not hoisted. */
 class BootBoundary extends Component<{children:ReactNode},{failed:boolean}>{
  override state={failed:false};
  static getDerivedStateFromError(){return {failed:true};}
- override componentDidCatch(e:unknown){bootWatch()?.fail(e);}
+ override componentDidCatch(e:unknown){report('js',e instanceof Error?e.message:typeof e,e instanceof Error?scriptName(String(e.stack??'').split('\n').slice(1).join(' ')):'');bootWatch()?.fail(e);}
  override render(){return this.state.failed?null:this.props.children;}
 }
 

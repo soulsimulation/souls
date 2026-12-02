@@ -191,8 +191,8 @@ The engine's own browser tests are in `mars/viewer/e2e/`.
 A page that cannot start (#5604): `node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
 a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed
 chunk missing; a world page and the homepage; desktop and the two-phase phone load) and checks that `index.html`'s boot
-watch shows its message with a working Try again, and that a slow load or a CDN-to-host fallback still opens with no
-message. The CI `smoke` job runs it after the local smoke.
+watch shows its message with a working Try again, and that a slow load, a CDN-to-host fallback, or another module
+script failing still opens with no message. The CI `smoke` job runs it after the local smoke.
 
 ### Browser channel
 
