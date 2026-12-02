@@ -115,3 +115,15 @@ fn missing_or_mismatched_body_catalogue_is_unproved() {
     assert_eq!(mismatch.get("proved"), Some(&J::Bool(false)));
     assert!(mismatch.to_json().contains("body-unknown"));
 }
+
+#[test]
+fn absent_body_hash_uses_the_authoritative_catalogue_default() {
+    let (entries, kinds) = pinned();
+    let mut state = base();
+    state.nodes.get_mut(&id(3)).unwrap().fields.remove(&32);
+    // The implementation must call the world's Catalogue::build_of(None).
+    // This is its declared default, never a hand-written size fallback.
+    let observed = observe(&state, &entries, &kinds);
+    assert_eq!(observed.get("proved"), Some(&J::Bool(true)), "{}", observed.to_json());
+    assert!(observed.get("faults").unwrap().arr().unwrap().is_empty());
+}
