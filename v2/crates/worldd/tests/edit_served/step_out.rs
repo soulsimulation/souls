@@ -46,7 +46,7 @@ fn plan(a: Vec3, b: Vec3) -> i64 {
 /// Where `body` last stood by every body row in the log. Not [`body_at`]: that reads [`logged`], which leaves out each
 /// record with no effects, and a tick whose only news is where a body is has none, so the last ticks of a walk can be
 /// missing from it.
-pub(super) fn last_row(w: &Seeded, body: Id) -> Vec3 {
+fn last_row(w: &Seeded, body: Id) -> Vec3 {
     let mut at = None;
     for r in sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
         .unwrap()

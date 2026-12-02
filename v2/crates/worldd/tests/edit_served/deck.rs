@@ -1,7 +1,7 @@
 //! A deck on a timber frame by intents (racks T3): support to any depth in a served world. The frame is the timber
 //! shade's bents and rails; the joists, the sheet and their site are test kinds
 //! (`v2/crates/sim/src/structure/fixtures/`): a joist names the rail in its joining link, the sheet names the joist.
-use super::step_out::last_row;
+use super::step_out::rest;
 use super::*;
 use replica::world_model::show;
 
@@ -999,11 +999,14 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             ],
             "Souls 3 and 4 to a 2x4's ends",
         );
-        // Where its carriers stand as they take it, which sets the crew's line (below).
-        let (a, b) = (
-            last_row(&k.w, body_of(&k.w, k.w.souls[2])),
-            last_row(&k.w, body_of(&k.w, k.w.souls[3])),
-        );
+        // Where its carriers stand at rest as they take it, which sets the crew's line (below). Every place this test
+        // judges is read at rest from the running world ([`rest`]), never from a log read as an answer comes back: its
+        // last rows may not be there yet (#5620; a carrier's 0.6 m step aside read 23 mm off along x on the test farm).
+        let (walker, stepper) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
+        let (a, b) = match rest(&k.w, &[walker, stepper])[..] {
+            [a, b] => (a, b),
+            _ => unreachable!("two places"),
+        };
         let c = k.crew(2, &[3]);
         let got = k.act(2, "part:take", c, j);
         k.ok(got, "a 2x4 taken");
@@ -1040,8 +1043,7 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
             "the 2x4 carried to where it is fed from",
         );
-        let by_bay = body_on(&k.w, body_of(&k.w, k.w.souls[3])).1;
-        let (walker, stepper) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
+        let by_bay = rest(&k.w, &[stepper])[0];
         let since = body_ticks(&k.w, walker)
             .into_iter()
             .chain(body_ticks(&k.w, stepper))
@@ -1098,13 +1100,15 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
         );
         // E102 (found on #5386): the carrier by the bay fed it from where it stood, then, once it let go, stepped
         // 0.6 m off the 2x4's line (along z: the slot lies along x) before the one behind came near.
-        let after = body_on(&k.w, body_of(&k.w, k.w.souls[3])).1;
+        let (after, behind) = match rest(&k.w, &[stepper, walker])[..] {
+            [a, b] => (a, b),
+            _ => unreachable!("two places"),
+        };
         let aside = (after.z - by_bay.z).abs();
         assert!(
             (after.x - by_bay.x).abs() <= 20_000 && (560_000..=640_000).contains(&aside),
             "{slot}: the carrier by the bay stepped 0.6 m off the line from where it stood: {after:?} from {by_bay:?}"
         );
-        let behind = body_on(&k.w, body_of(&k.w, k.w.souls[2])).1;
         let want = Bay::at(PLACE, hz);
         assert!(
             (behind.x - want.x).abs() <= 60_000 && (behind.z - want.z).abs() <= 60_000,
@@ -1112,11 +1116,8 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
         );
         // No two bodies end within a body's width of each other (a standard body: 280 mm radius).
         let width = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
-        let at: Vec<Vec3> =
-            k.w.souls
-                .iter()
-                .map(|s| body_on(&k.w, body_of(&k.w, *s)).1)
-                .collect();
+        let bodies: Vec<Id> = k.w.souls.iter().map(|s| body_of(&k.w, *s)).collect();
+        let at = rest(&k.w, &bodies);
         for (i, a) in at.iter().enumerate() {
             for (j, b) in at.iter().enumerate().skip(i + 1) {
                 let apart = (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
