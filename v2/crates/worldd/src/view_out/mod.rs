@@ -1851,7 +1851,7 @@ pub const FILES_WINDOW: usize = 64;
 /// killed in its own thread did before.
 enum Op {
     /// A part's files ([`PartFiles`]).
-    Part(PartFiles),
+    Part(Box<PartFiles>),
     /// A recovery object to the spool, written whole once ([`backup::Spool::object`]): a rollover's.
     Object(String, Vec<u8>),
     /// The chain's head to the spool, then the backup told ([`backup::Spool::head`]): a rollover's.
@@ -1886,7 +1886,7 @@ impl Op {
                     + p.head.as_ref().map_or(0, |h| h.1.len())
                     + p.files.iter().map(|f| f.1.len()).sum::<usize>()
                     + p.pointer.as_ref().map_or(0, |p| p.1.len())
-                    + p.text.as_ref().map_or(0, |t| t.1.len())
+                    + p.text.as_ref().map_or(0, |t| t.words.len())
             }
             Op::Object(_, b)
             | Op::Head(_, b)
@@ -1908,11 +1908,18 @@ struct PartFiles {
     head: Option<(String, Vec<u8>)>,
     files: Vec<(PathBuf, Vec<u8>)>,
     pointer: Option<(PathBuf, Vec<u8>, Option<i64>)>,
-    /// The text file, its words as cut, those words purged of the removals known at the cut (then written in place of
-    /// the cut's), and the removals known then.
-    text: Option<(PathBuf, Vec<u8>, Option<Vec<u8>>, Option<Redactions>)>,
+    text: Option<PartText>,
     /// The records before this are in published parts once it is named.
     durable: u64,
+}
+
+/// A part's text file (rule 10): its path, its words as cut, those words purged of the removals known at the cut (then
+/// written in place of the cut's), and the removals known then.
+struct PartText {
+    path: PathBuf,
+    words: Vec<u8>,
+    derived: Option<Vec<u8>>,
+    list: Option<Redactions>,
 }
 
 /// Old generations' folders to remove (#3825): the stream's `g/`, the generations always kept (the current one and
@@ -2027,7 +2034,7 @@ impl Disk<'_> {
     }
 
     /// A part's files ([`PartFiles`]): one wait for their syncs, each named after the files it names.
-    fn part(&self, p: PartFiles) -> R<()> {
+    fn part(&self, p: Box<PartFiles>) -> R<()> {
         let begun = self::io::part_begins();
         let mut group = Group::default();
         if let Some(spool) = self.spool {
@@ -2049,12 +2056,12 @@ impl Disk<'_> {
         if let Some(spool) = self.spool {
             spool.poke();
         }
-        if let Some((path, words, derived, list)) = &p.text {
-            if let Some(purged) = derived {
-                derive(path, purged)?;
+        if let Some(t) = &p.text {
+            if let Some(purged) = &t.derived {
+                derive(&t.path, purged)?;
             }
-            if let (Some(store), Some(list)) = (self.text, list) {
-                settle(store, path, words, list.clone())?;
+            if let (Some(store), Some(list)) = (self.text, &t.list) {
+                settle(store, &t.path, &t.words, list.clone())?;
             }
         }
         if let Some((_, _, shown)) = &p.pointer {
@@ -4825,9 +4832,14 @@ impl<S: ObjectStore> PublicWriter<S> {
             let (pointer, at) = self.pointer_bytes(None)?;
             files.pointer = Some((self.dir.join(POINTER), pointer, at));
         }
-        files.text = Some((text_file, text, derived, list));
+        files.text = Some(PartText {
+            path: text_file,
+            words: text,
+            derived,
+            list,
+        });
         files.durable = self.cursor;
-        self.send(Op::Part(files))?;
+        self.send(Op::Part(Box::new(files)))?;
         lap.mark(8);
         if let Some(began) = began {
             let wall = trace::now_ms();
