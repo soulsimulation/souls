@@ -198,6 +198,17 @@ impl Engine {
         )
     }
 
+    /// Recovery has a member cause only while that member still belongs to its original parent scope.
+    pub(super) fn member_recovery_word(
+        &self,
+        _tree: &Tree,
+        _activity: Id,
+        _body: Id,
+        now: Micros,
+    ) -> (Micros, Actor, Cause) {
+        (now, Actor::World, Cause::World)
+    }
+
     /// Children left by the explicit parent leave, while the parent membership still authorizes cleanup.
     pub(super) fn member_children(&self, tree: &Tree, act: &Act) -> Vec<Id> {
         let Some(parent) = act.target.filter(|_| act.verb == Verb::Leave) else {
@@ -923,15 +934,20 @@ mod leave_tests {
 
     #[test]
     fn last_parent_member_leave_releases_its_walking_child_with_leave_provenance() {
-        leave_child(false);
+        leave_child(false, false);
     }
 
     #[test]
     fn parent_leave_releases_a_carrier_immediately_and_keeps_the_load_until_it_rests() {
-        leave_child(true);
+        leave_child(true, false);
     }
 
-    fn leave_child(carrying: bool) {
+    #[test]
+    fn member_recovery_uses_current_join_and_revocation_returns_to_world_recovery() {
+        leave_child(false, true);
+    }
+
+    fn leave_child(carrying: bool, check_recovery: bool) {
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
         let mut tree = imported.tree;
@@ -1223,6 +1239,17 @@ mod leave_tests {
             e.carries.insert(child, carry);
         }
         e.activities.stream.clear();
+        if check_recovery {
+            assert_eq!(
+                e.member_recovery_word(&tree, child, body, 1_500),
+                (1_500, Actor::Soul(soul), Cause::Intent(join.intent))
+            );
+            assert_eq!(
+                e.member_recovery_word(&tree, parent, body, 1_500),
+                (1_500, Actor::World, Cause::World),
+                "ordinary recovery has no parent scope"
+            );
+        }
         let driver = *c.claims(body).unwrap().running().keys().next().unwrap();
         c.set(
             body,
@@ -1250,6 +1277,13 @@ mod leave_tests {
         assert!(c.claims(body).unwrap().running().is_empty());
         assert_eq!(c.input(body).unwrap().velocity, Vec3::ZERO);
         assert_eq!(c.body(body).unwrap().pose.position, at);
+        if check_recovery {
+            assert_eq!(
+                e.member_recovery_word(&tree, child, body, 2_000),
+                (2_000, Actor::World, Cause::World),
+                "a revoked join never authorizes recovery"
+            );
+        }
         e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 2_000);
         assert_eq!(e.member_waits.contains_key(&parent), carrying);
         if carrying {

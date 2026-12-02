@@ -958,7 +958,7 @@ impl Engine {
     ) {
         // All subsequent contact samples identify this lowering, never the earlier raise.
         ra.since = now;
-        let word = (now, Actor::World, Cause::World);
+        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
         self.activities.next = tree.next();
         if let Err(e) = self.activities.carry_track(
             tree,
