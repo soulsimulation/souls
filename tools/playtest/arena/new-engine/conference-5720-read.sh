@@ -16,7 +16,8 @@ const mask = (s) => String(s).replace(/[0-9a-f]{16,}(-[0-9]+)?/g, "<id>").replac
 const v = JSON.parse(readFileSync(join(R, "strangers.json"), "utf8")).verdict;
 for (const [k, x] of Object.entries(v.rules)) console.log("WHY " + k + ": " + x.result + " / " + mask(x.why));
 const views = join(R, "world/world/views"), stream = JSON.parse(readFileSync(join(views, "world.json"), "utf8")).stream;
-const top = join(views, String(stream)), g = join(top, "g");
+// the stream's path is the world folder's (READ from the first try of this script on 2 Dec: it starts with views/)
+const top = join(views, "..", String(stream)), g = join(top, "g");
 console.log("stream folder there: " + statSync(top, { throwIfNoEntry: false })?.isDirectory() + ", g there: " + statSync(g, { throwIfNoEntry: false })?.isDirectory());
 const parts = (d) => readdirSync(d).filter((f) => /^[0-9]+$/.test(f)).map(Number).sort((a, b) => a - b);
 const gens = readdirSync(g).map((n) => join(g, n)).filter((p) => statSync(p).isDirectory()).sort((a, b) => parts(b).length - parts(a).length);
