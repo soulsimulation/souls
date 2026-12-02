@@ -1806,13 +1806,25 @@ impl Bodies {
                         .asks
                         .get(*b)
                         .is_some_and(|(t, _)| t.node == node)
+                    // A holder that has arrived counts only where it stands: an overflow's place is in its own frame.
+                    && (moving.contains(*b)
+                        || self
+                            .runner
+                            .controller
+                            .body(**b)
+                            .is_some_and(|m| m.pose.frame.node == node))
             })
             .map(|(b, g)| (*b, *g));
         let still = self
             .runner
             .controller
             .bodies()
-            .filter(|m| m.id != body && m.pose.frame.node == node && !moving.contains(&m.id))
+            .filter(|m| {
+                m.id != body
+                    && m.pose.frame.node == node
+                    && !moving.contains(&m.id)
+                    && !self.runner.controller.carried(m.id)
+            })
             .map(|m| (m.id, m.pose.position));
         holders
             .chain(still)
@@ -3591,9 +3603,18 @@ mod taken_tests {
             None,
             "a holder of a ring place"
         );
-        // The walker's own place never takes the point from it.
-        b.runner.granted.remove(&other);
+        // The walker's own place, and the walker itself at rest 450 mm off with an ask on the node, never take the point
+        // from it.
+        let (mut b, ground) = world(&[(walker, Vec3::new(450_000, 0, 30 * M)), (other, away)]);
+        let goal = b.goal(walker, ground, Some(p)).expect("a goal");
+        b.runner.asks.insert(walker, (goal, id(92)));
         b.runner.granted.insert(walker, p);
+        assert!(!b.runner.running(walker));
         assert_eq!(b.taken_by(walker, ground, p), None, "its own place");
+        // The room is both radii, 560 mm for two standard bodies: 559 mm off at rest takes the point, 561 mm does not.
+        for (mm, taken) in [(559, Some(other)), (561, None)] {
+            let (b, ground) = world(&[(walker, from), (other, Vec3::new(mm * 1000, 0, 30 * M))]);
+            assert_eq!(b.taken_by(walker, ground, p), taken, "at rest {mm} mm off");
+        }
     }
 }
