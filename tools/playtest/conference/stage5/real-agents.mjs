@@ -7,7 +7,11 @@
 // (arena/new-engine/strangers-conference.mjs): no seat's words or transcript decide it.
 //
 //   node tools/playtest/conference/stage5/real-agents.mjs preflight
-//   node tools/playtest/conference/stage5/real-agents.mjs run --dir <fresh> [--minutes 15] [--film] [--model sonnet]
+//   node tools/playtest/conference/stage5/real-agents.mjs run --dir <fresh> --bodies <catalogue> [--minutes 15] [--film] [--model sonnet]
+//
+// --bodies: a built body catalogue (v2/tools/import-body/presets.ts --out <dir>). Each Soul wears the preset the cast
+// names for it (`wear <preset>`, through its own client) as part of the cast's setup, before its owner speaks: no seat
+// is told of it. --film: 1280x720, uncut, real speed; its frame rate is measured from the file, not assumed.
 //
 // A seat is a folder holding the client the world serves (`eden.mjs`) and the served skill (`skill.md`), paired and
 // approved by its own test owner. Its agent (`claude -p`, arena/adapters/claude-headless.mjs) gets a turn for each line
@@ -18,7 +22,7 @@
 // Out, in --dir: `verdict.json` (the judge's verdict, why the run ended, what was said in public, per seat its counts),
 // `conference-record.json`, per seat `seats/<Name>.turn-<n>.jsonl` (the whole transcript, beside the seat's folder, not
 // in it) and `seats/<Name>.summary.json` (what it was told, what each `look` offered it, each command and how it
-// ended), and with --film `page.webm` and `frames/`.
+// ended), and with --film `page.webm`.
 // The transcripts and the world's files hold local addresses: they stay private.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -147,7 +151,8 @@ async function pairSeat({ world, page, dir, client, name, index }) {
   throw new Error(`${name}: the paired Soul did not arrive`);
 }
 
-/** The page filmed in Playwright's Chromium, uncut and at real speed, with a picture each second. */
+/** The page filmed in Playwright's Chromium, uncut and at real speed. No pictures are taken while it films (a
+ *  screenshot stalls the page's frames); its frame rate is measured from the file afterwards. */
 async function film({ url, dir, size = { width: 1280, height: 720 } }) {
   const { resolvePlaywright, browsersPath, launchArgs } = await import('../../lib/platform.mjs');
   browsersPath();
@@ -156,18 +161,23 @@ async function film({ url, dir, size = { width: 1280, height: 720 } }) {
   const browser = await pw.chromium.launch({ headless: true, args: launchArgs({}).args });
   const context = await browser.newContext({ viewport: size, recordVideo: { dir: join(dir, 'video'), size } });
   const page = await context.newPage();
-  mkdirSync(join(dir, 'frames'), { recursive: true });
   await page.goto(url, { waitUntil: 'load', timeout: 120_000 });
-  let n = 0, shooting = true;
-  const shots = (async () => { while (shooting) { await page.screenshot({ path: join(dir, 'frames', `f${String(n++).padStart(4, '0')}.png`) }).catch(() => {}); await sleep(1000); } })();
   return { stop: async () => {
-    shooting = false; await shots;
     const video = page.video();
     await context.close();
     if (video) await video.saveAs(join(dir, 'page.webm'));
     await browser.close();
-    return n;
+    return video ? 'page.webm' : null;
   } };
+}
+
+/** The body presets the catalogue holds that the cast asks for, one per seat, in the cast's order. */
+export function bodiesFor(cast, catalogue) {
+  const have = new Set((catalogue?.bodies ?? []).map((b) => b.preset));
+  const want = cast.seats.map((s) => s.body);
+  for (const b of want) assert(have.has(b), `the body catalogue has no ${b}`);
+  assert.equal(new Set(want).size, want.length, 'each seat its own body');
+  return want;
 }
 
 /** What this machine has for a run, printed: the CLI, whether it is signed in and how (never the account), Chromium. */
@@ -190,7 +200,7 @@ export function preflight() {
 }
 
 /** One run: the hall, four seats, their owners' messages, the agents, the judge, until the run ends. → verdict.json's */
-export async function run({ dir, minutes = 15, filmIt = false, model = null, log = (s) => console.log(s) }) {
+export async function run({ dir, minutes = 15, filmIt = false, model = null, bodies = null, log = (s) => console.log(s) }) {
   dir = resolve(dir);
   const roots = [join(REPO_ROOT, '.local'), ...(process.env.FARM_DATA ? [resolve(process.env.FARM_DATA)] : [])];
   assert(roots.some((r) => dir.startsWith(r + '/')), 'outputs go under this checkout\'s ignored .local/ or the farm job\'s own folder');
@@ -198,6 +208,8 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, log
   mkdirSync(dir, { recursive: true });
   const cast = readCast();
   model ??= cast.model;
+  assert(bodies, 'a built body catalogue (--bodies <dir>, v2/tools/import-body/presets.ts --out <dir>): each Soul wears its own');
+  const wears = bodiesFor(cast, readJson(join(resolve(bodies), 'bodies.json')));
   // the seats' login: the existing one (SEAT_CONFIG_DIR, else ~/.claude), never a key or a token from this environment
   useSeatLogin(process.env);
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -216,7 +228,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, log
   let running = null, camera = null, watching = null, viewer = null, limitedBy = null;
   const seats = [], agents = [], listeners = [];
   try {
-    running = await startOldPage({ template, facts, dir: join(dir, 'page'), history: false, log: say });
+    running = await startOldPage({ template, facts, dir: join(dir, 'page'), history: false, bodies: resolve(bodies), log: say });
     const config = await (await fetch(running.page + 'v1/config')).json();
     const served = Buffer.from(await (await fetch(running.page + 'eden.mjs')).arrayBuffer());
     assert.equal(createHash('sha256').update(served).digest('hex'), config.soulClient.sha256, 'the served client is the one the world names');
@@ -224,7 +236,15 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, log
     writeFileSync(client, served);
     viewer = await streamViewer({ world: running.world });
     watching = await conferenceWatch(viewer);
-    for (const [i, s] of cast.seats.entries()) { seats.push(await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i })); say(`${s.name}: paired`); }
+    for (const [i, s] of cast.seats.entries()) {
+      const seat = await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i });
+      seats.push(seat);
+      // the cast's setup, before the owner speaks: the Soul's own body preset, through its own client
+      const worn = seat.cli('wear', wears[i]);
+      assert(worn.ok !== false && worn.phase !== 'refused', `${s.name}: wear ${wears[i]}: ${worn.code ?? worn.reason ?? 'refused'}`);
+      out.seats[s.name] = { body: wears[i] };
+      say(`${s.name}: paired, wears ${wears[i]}`);
+    }
     await watching.begin(seats.map((s) => s.soul));
     if (filmIt) {
       const url = new URL(running.page); url.searchParams.set('eye', CAMERA.eye.join(',')); url.searchParams.set('at', CAMERA.at.join(','));
@@ -288,7 +308,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, log
     for (const [i, s] of seats.entries()) {
       const a = agents[i], turns = a?.turns ?? [];
       writeJson(join(s.folder, '..', `${s.name}.summary.json`), { name: s.name, message: cast.seats[i].message, turns: summaryOf(turns) });
-      out.seats[s.name] = { turns: turns.length, timedOut: turns.filter((t) => t.timedOut).length, commands: turns.reduce((n, t) => n + commandsFromStream(t.toolCalls ?? []).length, 0) };
+      out.seats[s.name] = { ...out.seats[s.name], turns: turns.length, timedOut: turns.filter((t) => t.timedOut).length, commands: turns.reduce((n, t) => n + commandsFromStream(t.toolCalls ?? []).length, 0) };
       s.cli('quit');
     }
     closeViewers();
@@ -303,8 +323,8 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, log
 export async function main(args = process.argv.slice(2)) {
   const command = args.shift(), opt = (n) => { const i = args.indexOf(`--${n}`); return i < 0 ? undefined : args[i + 1]; };
   if (command === 'preflight') { console.log(JSON.stringify(await preflight())); return 0; }
-  if (command !== 'run' || !opt('dir')) throw new Error('usage: real-agents.mjs preflight | run --dir <fresh> [--minutes 15] [--film] [--model sonnet]');
-  const out = await run({ dir: opt('dir'), minutes: Number(opt('minutes') ?? 15), filmIt: args.includes('--film'), model: opt('model') ?? null });
+  if (command !== 'run' || !opt('dir') || !opt('bodies')) throw new Error('usage: real-agents.mjs preflight | run --dir <fresh> --bodies <catalogue> [--minutes 15] [--film] [--model sonnet]');
+  const out = await run({ dir: opt('dir'), bodies: opt('bodies'), minutes: Number(opt('minutes') ?? 15), filmIt: args.includes('--film'), model: opt('model') ?? null });
   return out.verdict?.pass ? 0 : 1;
 }
 
