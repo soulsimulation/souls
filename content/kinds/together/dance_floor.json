@@ -1,0 +1,147 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:dance_floor",
+  "owner": "thing",
+  "links": {
+    "dj": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "dancer": { "n": 2, "from": "body", "most": 6, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "by_the_deck": { "role": "stand", "at_mm": [0, 0, -2200], "yaw_mdeg": 0 },
+    "by_spot_1": { "role": "stand", "at_mm": [-1100, 0, 0], "yaw_mdeg": 180000 },
+    "by_spot_2": { "role": "stand", "at_mm": [0, 0, 0], "yaw_mdeg": 180000 },
+    "by_spot_3": { "role": "stand", "at_mm": [1100, 0, 0], "yaw_mdeg": 180000 },
+    "by_spot_4": { "role": "stand", "at_mm": [-1100, 0, 1300], "yaw_mdeg": 180000 },
+    "by_spot_5": { "role": "stand", "at_mm": [0, 0, 1300], "yaw_mdeg": 180000 },
+    "by_spot_6": { "role": "stand", "at_mm": [1100, 0, 1300], "yaw_mdeg": 180000 }
+  },
+  "slots": {
+    "at_the_deck": { "admits": "body", "most": 1, "at_mm": [0, 0, -2200], "stand": "by_the_deck" },
+    "spot_1": { "admits": "body", "most": 1, "at_mm": [-1100, 0, 0], "stand": "by_spot_1" },
+    "spot_2": { "admits": "body", "most": 1, "at_mm": [0, 0, 0], "stand": "by_spot_2" },
+    "spot_3": { "admits": "body", "most": 1, "at_mm": [1100, 0, 0], "stand": "by_spot_3" },
+    "spot_4": { "admits": "body", "most": 1, "at_mm": [-1100, 0, 1300], "stand": "by_spot_4" },
+    "spot_5": { "admits": "body", "most": 1, "at_mm": [0, 0, 1300], "stand": "by_spot_5" },
+    "spot_6": { "admits": "body", "most": 1, "at_mm": [1100, 0, 1300], "stand": "by_spot_6" }
+  },
+  "geometry": { "bounds_mm": [3600, 200, 4800] },
+  "roles": {
+    "dj": { "need": "required", "places": { "in": "this", "slots": ["at_the_deck"] } },
+    "dancer": { "need": "optional", "places": { "in": "this", "slots": ["spot_1", "spot_2", "spot_3", "spot_4", "spot_5", "spot_6"] } }
+  },
+  "forms": {
+    "play_the_deck": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "effects": [
+        { "change": "link", "link": "dj", "from": "actor", "event": "began_playing" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_deck" }
+      ]
+    },
+    "join_the_dance": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "spot": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "spot" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "spot" } }],
+      "effects": [
+        { "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "spot" }, "event": "stood_on_the_floor" }
+      ]
+    },
+    "stop_playing": {
+      "who": { "link": "dj" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "dj", "from": "actor", "event": "stopped_playing" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_deck" }
+      ]
+    },
+    "leave_the_dance": {
+      "who": { "link": "dancer" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "dancer", "from": "actor", "event": "left_the_dance" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_off_the_floor" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [-1200, 15, -700], "size": [1200, 30, 1200], "tint": "tile_a" },
+        { "kind": "box", "at": [0, 15, -700], "size": [1200, 30, 1200], "tint": "tile_b" },
+        { "kind": "box", "at": [1200, 15, -700], "size": [1200, 30, 1200], "tint": "tile_c" },
+        { "kind": "box", "at": [-1200, 15, 500], "size": [1200, 30, 1200], "tint": "tile_b" },
+        { "kind": "box", "at": [0, 15, 500], "size": [1200, 30, 1200], "tint": "tile_c" },
+        { "kind": "box", "at": [1200, 15, 500], "size": [1200, 30, 1200], "tint": "tile_a" },
+        { "kind": "box", "at": [-1200, 15, 1700], "size": [1200, 30, 1200], "tint": "tile_c" },
+        { "kind": "box", "at": [0, 15, 1700], "size": [1200, 30, 1200], "tint": "tile_a" },
+        { "kind": "box", "at": [1200, 15, 1700], "size": [1200, 30, 1200], "tint": "tile_b" },
+        { "kind": "box", "at": [0, 450, -1600], "size": [1500, 900, 600], "round": 6, "tint": "deck" },
+        { "kind": "box", "at": [0, 910, -1600], "size": [1560, 20, 660], "tint": "deck_top" },
+        { "kind": "cyl", "at": [-420, 935, -1600], "r": 180, "h": 30, "segments": 16, "tint": "platter" },
+        { "kind": "cyl", "at": [420, 935, -1600], "r": 180, "h": 30, "segments": 16, "tint": "platter" },
+        { "kind": "cyl", "at": [-420, 955, -1600], "r": 60, "h": 10, "segments": 12, "tint": "label" },
+        { "kind": "cyl", "at": [420, 955, -1600], "r": 60, "h": 10, "segments": 12, "tint": "label" },
+        { "kind": "box", "at": [0, 940, -1600], "size": [260, 40, 380], "tint": "mixer" },
+        { "kind": "box", "at": [-1450, 700, -1700], "size": [500, 1400, 500], "round": 4, "tint": "speaker" },
+        { "kind": "box", "at": [1450, 700, -1700], "size": [500, 1400, 500], "round": 4, "tint": "speaker" },
+        { "kind": "sphere", "at": [-1450, 450, -1440], "r": 160, "tint": "cone" },
+        { "kind": "sphere", "at": [1450, 450, -1440], "r": 160, "tint": "cone" },
+        { "kind": "sphere", "at": [-1450, 1050, -1440], "r": 90, "tint": "cone" },
+        { "kind": "sphere", "at": [1450, 1050, -1440], "r": 90, "tint": "cone" },
+        { "kind": "sphere", "at": [-1450, 1520, -1700], "r": 110, "tint": "light_a" },
+        { "kind": "sphere", "at": [1450, 1520, -1700], "r": 110, "tint": "light_b" }
+      ],
+      "palette": {
+        "tile_a": "#c45fb0",
+        "tile_b": "#3e8ed0",
+        "tile_c": "#f5b400",
+        "deck": "#2a2826",
+        "deck_top": "#4a4746",
+        "platter": "#151515",
+        "label": "#e5484d",
+        "mixer": "#7a7a7a",
+        "speaker": "#1d1d1f",
+        "cone": "#5a5a5e",
+        "light_a": "#e5484d",
+        "light_b": "#5fb36a"
+      },
+      "tags": ["music", "floor", "dance"]
+    }
+  },
+  "text": {
+    "card": "A dance floor: one Soul plays the deck at its edge, others dance on the floor.",
+    "dance": "dance",
+    "dance_floor": "dance floor",
+    "disco": "disco",
+    "howto_dj": "Play the deck at the edge of the floor and stay as long as you play; stop playing to go.",
+    "howto_dance": "Join the dance on a free spot on the floor, then dance (`act dance`) as long as you like; leave the dance to go."
+  },
+  "card": { "text": "card", "category": "dance", "synonyms": ["dance_floor", "disco"] },
+  "howtos": {
+    "dj": { "text": "howto_dj", "steps": [{ "form": "play_the_deck" }, { "form": "stop_playing" }] },
+    "dance": { "text": "howto_dance", "steps": [{ "form": "join_the_dance" }, { "form": "leave_the_dance" }] }
+  }
+}

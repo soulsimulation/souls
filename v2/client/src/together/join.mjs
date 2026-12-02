@@ -214,12 +214,17 @@ export function crewLoad(rows, crew, { at, entryOf }) {
 // forms (no new field), so the form is the one writer of the role link (`link-full`). The world runs the form's steps
 // (the walk, the sit) and admits it; nothing here is a second rule.
 
+/** The thing's own places a role names (`places: {in: 'this', slots: [...]}`), or null. */
+const ownSlotsOf = (r) => (r?.places?.in === 'this' && Array.isArray(r.places.slots) && r.places.slots.length ? r.places.slots : null);
+
 /** Whether an entry's roles are a talk's: one required role whose place is in the thing itself (the speaker's lectern)
- *  and one that sits near it (the listeners). A bed, a poster or swings link a body by a form too, but `join` and
- *  `look` offer only talks, after every activity, crew and wanted step (the review of #5676). */
+ *  and one open to others: sitting near it (the listeners) or standing on the thing's own named places (#5430: on a
+ *  floor). A bed, a poster or swings link a body by a form too, but `join` and `look` offer only talks, after every
+ *  activity, crew and wanted step (the review of #5676). */
 export function talkShaped(entry) {
   const rs = Object.values(entry?.roles ?? {});
-  return rs.some((r) => r?.need === 'required' && r?.places?.in === 'this') && rs.some((r) => r?.places?.posture === 'sit' && r?.places?.in !== 'this');
+  return rs.some((r) => r?.need === 'required' && r?.places?.in === 'this')
+    && rs.some((r) => (r?.places?.posture === 'sit' && r?.places?.in !== 'this') || (r?.need !== 'required' && ownSlotsOf(r)));
 }
 
 /** Each role of a talk that one form joins and another leaves, in the entry's order: `{role, most, need, enter, exit,
@@ -236,7 +241,7 @@ export function rolesOf(entry) {
     const exit = forms.find(([, f]) => holder(f) === role && does(f, 'unlink'));
     if (!enter || !exit) continue;
     const slotArg = (own) => Object.entries(enter[1].takes ?? {}).find(([, t]) => t?.type === 'slot' && (t.select?.in === 'this') === own)?.[0] ?? null;
-    out.push({ role, most: Number.isInteger(l?.most) && l.most > 0 ? l.most : 1, need: entry.roles?.[role]?.need ?? null, enter: enter[0], exit: exit[0], seat: slotArg(false), own: slotArg(true) });
+    out.push({ role, most: Number.isInteger(l?.most) && l.most > 0 ? l.most : 1, need: entry.roles?.[role]?.need ?? null, enter: enter[0], exit: exit[0], seat: slotArg(false), own: slotArg(true), slots: ownSlotsOf(entry.roles?.[role]) });
   }
   return out;
 }
@@ -263,11 +268,20 @@ function freeSeats(rows, thing, role, { entryOf, at, from, slotOf = (k) => rows.
   return out.sort((a, b) => a.m - b.m || (a.node < b.node ? -1 : a.node > b.node ? 1 : 0));
 }
 
-/** Each role of a thing with who holds it and its free places: [{role, most, need, enter, exit, seat, held, free, seats}]. */
+/** The thing's own free places a role names, in the entry's order: each slot that admits a body, by name, with no
+ *  node in it (a node's slot is its 1-based index in the entry's slots). → [name] */
+function freeOwn(rows, thing, names, { entryOf, slotOf = (k) => rows.get(k)?.slot ?? null }) {
+  const taken = new Set([...rows.values()].filter((x) => x.parent === thing.id).map((x) => slotOf(x.id)));
+  return Object.entries(entryOf(thing)?.slots ?? {}).filter(([name, s], k) => s?.admits === 'body' && names.includes(name) && !taken.has(k + 1)).map(([name]) => name);
+}
+
+/** Each role of a thing with who holds it and its free places: [{role, most, need, enter, exit, seat, own, slots, held,
+ *  free, seats, places}] (`places`: the free ones of its own named places on the thing, for a role that has them). */
 export function rolePlaces(rows, thing, { entryOf, at, from, slotOf }) {
   return rolesOf(entryOf(thing)).map((r) => {
     const held = holdersOf(thing, r.role), seats = r.seat ? freeSeats(rows, thing, r.role, { entryOf, at, from, slotOf }) : null;
-    return { ...r, held, seats, free: Math.max(0, Math.min(r.most - held.length, seats ? seats.length : Infinity)) };
+    const places = r.slots ? freeOwn(rows, thing, r.slots, { entryOf, slotOf }) : null;
+    return { ...r, held, seats, places, free: Math.max(0, Math.min(r.most - held.length, seats ? seats.length : Infinity, places ? places.length : Infinity)) };
   });
 }
 
@@ -332,9 +346,10 @@ export function rolePlan(rows, req, { mine, me, at, entryOf, slotOf, nameOf = (k
   }
   const seat = r.seats?.find((s) => !skip.includes(`${s.node}/${s.slot}`));
   if (r.seat && !seat) return no('role-taken', `${r.role} has no free seat near the ${word}; ${other(r)}`);
-  // its own place by name, the first free slot of the thing that admits a body (the lectern)
+  // its own place by name: the first free one of the places its role names (the lectern), else the first free slot of
+  // the thing that admits a body; never another role's place (#5430: a joiner who comes first is not put at the deck)
   const ownSlots = Object.entries(entryOf(row)?.slots ?? {}), taken = new Set([...rows.values()].filter((x) => x.parent === id).map((x) => (slotOf ?? ((k) => rows.get(k)?.slot ?? null))(x.id)));
-  const own = r.own ? ownSlots.find(([, s], k) => s?.admits === 'body' && !taken.has(k + 1))?.[0] : null;
+  const own = !r.own ? null : r.places ? r.places[0] : ownSlots.find(([, s], k) => s?.admits === 'body' && !taken.has(k + 1))?.[0];
   return { thing: id, word, role: r.role, place: r.role, form: r.enter, act: [`${r.enter}:${id}`, ...(own ? [`${r.own}=${own}`] : []), ...(seat ? [`${r.seat}=${seat.node}/${seat.slot}`] : [])], ...(seat ? { seat: `${seat.node}/${seat.slot}` } : {}) };
 }
 
