@@ -273,8 +273,9 @@ test('authored speaker faces the actual audience and listeners face the stage in
     const lectern=placed.find(o=>o.name==='presentation-lectern');
     const slot=canonical.slots.lectern, stand=canonical.points[slot.stand];
     assert.deepEqual(slot.at_mm,stand.at_mm,'speaker arrives at the canonical standing slot');
-    // Native form arrival has no explicit face here: from the reached point it faces the thing origin.
-    assert.equal(stand.yaw_mdeg,undefined);
+    // The stand point names the slot's own way (the thing's +z, toward its origin from behind it), so the walk's
+    // arrival turns the speaker the way the slot then holds it.
+    assert.equal(stand.yaw_mdeg,0);
     const local=slot.at_mm.map(n=>n/1000),speaker=world(lectern,local);
     const forward=rotate([-local[0],0,-local[2]],lectern.r??0);
     const listeners=placed.filter(o=>o.name.startsWith('audience-')).flatMap(place=>Object.values(bench.slots).map(seat=>({
@@ -287,7 +288,10 @@ test('authored speaker faces the actual audience and listeners face the stage in
     return {speaker:dotToward(forward,speaker,centroid),listeners:listeners.map(p=>dotToward(p.forward,p.position,speaker))};
   };
   const current=facing(scene);assert(current.speaker>.99,'speaker must address the actual audience centroid');
-  assert(current.listeners.every(dot=>dot>.9),'each listener must face the speaker on stage');
+  // Stage 3 (#5269): within 20 degrees. A seated body keeps its seat's way, so the benches are placed facing the speaker.
+  assert(current.listeners.every(dot=>dot>Math.cos(20*Math.PI/180)),'each listener must face the speaker within 20 degrees');
+  const square=structuredClone(scene);for(const o of square.batches.flatMap(b=>b.ops))if(o.name?.startsWith('audience-'))o.r=0;
+  assert(!facing(square).listeners.every(dot=>dot>Math.cos(20*Math.PI/180)),'benches set square to the room, as before, leave an outer seat more than 20 degrees off');
   const old=structuredClone(scene);old.batches.flatMap(b=>b.ops).find(o=>o.name==='presentation-lectern').r=0;
   assert(facing(old).speaker<-.99,'the prior backwards-facing arrangement must fail the geometric condition');
 });
