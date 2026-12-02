@@ -1347,11 +1347,12 @@ fn a5774_a_dealer_held_across_a_restart_and_away_too_long_frees_the_deck() {
     world.stop();
 }
 
-/// #5774 review: a pool player held in the table's `side` by `play`, present throughout, walks off it to rack (the
-/// form's own walk to the break end) and then shoots: leaving a standing slot by its own form's walk drops the hold
-/// alone, so its `player` link stays and `shoot` (which needs it) is answered Ok.
+/// #5774 review: a pool player held in the table's `side` by `play`, present throughout, steps off it by its own rise:
+/// leaving a standing slot by any way but the away step off drops the hold alone, so its `player` link stays and the
+/// table's `leave` (which needs it) is answered Ok. (The table's `rack` is refused `out-of-reach` from the side: its
+/// slide at the cue ball is beyond reach, so it cannot stand in for the walk off here.)
 #[test]
-fn a5774_a_present_pool_player_racks_off_its_place_and_still_shoots() {
+fn a5774_a_present_pool_player_off_its_place_keeps_its_link() {
     let (world, store, initial, _) = hall_world(
         "pool",
         true,
@@ -1372,27 +1373,34 @@ fn a5774_a_present_pool_player_racks_off_its_place_and_still_shoots() {
     assert_eq!(seated, vec![(w2(), pool())]);
     assert_eq!(linked(&r, pool(), "player"), 1);
 
-    let rack = intent_bytes(w2(), 2, "eden:rack", Some(pool()), BTreeMap::new());
-    let (done, t, seated) = run_to(&world, t + 800, Some((t + 1, rack)));
+    let rise = intent_bytes(w2(), 2, "eden:rise", None, BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, rise)));
     let r = replay(&initial, &store);
     println!(
-        "#5774 pool rack {done:?} by tick {t}, seated {seated:?}, players {}, w2 at {:?}",
+        "#5774 pool rise {done:?} by tick {t}, seated {seated:?}, players {}, w2 in {:?} at {:?}",
         linked(&r, pool(), "player"),
+        parent(&r, w2()),
         at(&r, w2())
     );
-    assert!(matches!(done, Some(Ok(_))), "racked: {done:?}");
+    assert!(matches!(done, Some(Ok(_))), "risen: {done:?}");
     assert!(seated.is_empty(), "off its place: {seated:?}");
+    assert_eq!(parent(&r, w2()), (Some(ground()), None), "standing");
     assert_eq!(linked(&r, pool(), "player"), 1, "still the table's player");
 
-    let shoot = intent_bytes(w2(), 3, "eden:shoot", Some(pool()), BTreeMap::new());
-    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, shoot)));
+    let leave = intent_bytes(w2(), 3, "eden:leave", Some(pool()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, leave)));
     let r = replay(&initial, &store);
     println!(
-        "#5774 pool shoot {done:?} by tick {t}, players {}",
+        "#5774 pool leave {done:?} by tick {t}, players {}",
         linked(&r, pool(), "player")
     );
-    assert!(matches!(done, Some(Ok(_))), "shot: {done:?}");
-    assert_eq!(linked(&r, pool(), "player"), 1, "still linked");
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "left as the table's player: {done:?}"
+    );
+    assert_eq!(linked(&r, pool(), "player"), 0, "left the game by its form");
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
     world.stop();
 }
 
@@ -1455,7 +1463,8 @@ fn a5774_two_players_in_one_circle_across_a_restart_the_away_one_steps_off() {
 }
 
 /// #5774 review: a pool player away past the delay whose Soul acts again while the world is still carrying it off its
-/// place keeps control: its own walk is answered and ends where it asked, and the world never walks it back after.
+/// place keeps control: the world never walks it on after (its act in the carry is refused `resource-held`, as any act
+/// is while the world carries a body off a standing slot, #5669), and its next walk is answered and ends where it asked.
 #[test]
 fn a5774_a_player_back_during_its_step_off_keeps_control() {
     const GONE: replica::time::Micros = 1_000_000;
@@ -1479,15 +1488,31 @@ fn a5774_a_player_back_during_its_step_off_keeps_control() {
     }
     tell(&world, vec![(w2(), true)], false);
     let target = at2();
-    let walk = intent_bytes(w2(), 2, "eden:walk", Some(ground()), point(target));
-    let (done, t, _) = run_to(&world, off + 300, Some((off + 1, walk)));
+    let walk = |n| intent_bytes(w2(), n, "eden:walk", Some(ground()), point(target));
+    let (done, t, _) = run_to(&world, off + 300, Some((off + 1, walk(2))));
+    let r = replay(&initial, &store);
+    // The side's stand point ([`hall_bodies`]).
+    let stand_at = Vec3::new(pool_at().x, 0, pool_at().z + 1_100_000);
+    let stood = at(&r, w2());
+    println!(
+        "#5774 back during the step off (off at tick {off}): walk {done:?}; by tick {t} w2 at {stood:?}, {} µm from \
+         the stand point, players {}",
+        level(stood, stand_at),
+        linked(&r, pool(), "player")
+    );
+    assert_eq!(parent(&r, w2()), (Some(ground()), None), "standing");
+    assert!(
+        level(stood, stand_at) <= 100_000,
+        "not walked on by the world: {} µm from the stand point",
+        level(stood, stand_at)
+    );
+    assert!(ran(&world, t + 1).still, "nothing left in hand");
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 2, walk(3))));
     let r = replay(&initial, &store);
     let ended = at(&r, w2());
     println!(
-        "#5774 back during the step off (off at tick {off}): walk {done:?} by tick {t}, w2 at {ended:?}, {} µm from \
-         its target, players {}",
-        level(ended, target),
-        linked(&r, pool(), "player")
+        "#5774 its next walk {done:?} by tick {t}, w2 at {ended:?}, {} µm from its target",
+        level(ended, target)
     );
     assert!(matches!(done, Some(Ok(_))), "its own walk: {done:?}");
     assert!(
