@@ -695,6 +695,14 @@ impl Link {
             .collect()
     }
 
+    /// Whether an intent of the actor `key`'s is kept here, unanswered: its answer may still come.
+    pub fn holds(&self, key: &[u8]) -> bool {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let from = (key.to_vec(), 0);
+        let to = (key.to_vec(), u64::MAX);
+        s.index.range(from..=to).next().is_some()
+    }
+
     /// Intents sent and not yet answered.
     pub fn unanswered(&self) -> usize {
         self.state
