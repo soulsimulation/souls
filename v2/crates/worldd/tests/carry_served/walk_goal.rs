@@ -559,9 +559,21 @@ async fn walk_goal_two_souls_on_ring_places_with_the_point_free_both_stop_short(
         if off[k] <= 400_000 {
             assert!(got[k].is_ok(), "Soul {} arrived: {:?}", k + 1, got[k]);
         } else if off[o] < 560_000 {
-            assert!(got[k].is_ok(), "Soul {}: the other has the point: {:?}", k + 1, got[k]);
-            assert_eq!(text(f.get(&2)).as_deref(), Some(worldd::answers::DONE_SHORT));
-            assert_eq!(f.get(&11), Some(&body[o].to_value()), "field 11 names the holder");
+            assert!(
+                got[k].is_ok(),
+                "Soul {}: the other has the point: {:?}",
+                k + 1,
+                got[k]
+            );
+            assert_eq!(
+                text(f.get(&2)).as_deref(),
+                Some(worldd::answers::DONE_SHORT)
+            );
+            assert_eq!(
+                f.get(&11),
+                Some(&body[o].to_value()),
+                "field 11 names the holder"
+            );
         } else {
             assert_eq!(
                 got[k].as_ref().err().map(String::as_str),
