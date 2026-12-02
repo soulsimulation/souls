@@ -8,7 +8,7 @@ import {installAssetTransport} from './boot-assets.ts';
 import {takeConfigPrefetch} from './snapshot-prefetch.ts';
 import {takeInlineConfig} from './inline-config.ts';
 import {takeWorldListPrefetch} from './world-list-prefetch.ts';
-import { StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { EdenMark } from './EdenMark.tsx';
 import { createRoot } from 'react-dom/client';
 const PrivyAuth=lazy(()=>import('./PrivyAuth.tsx'));
@@ -103,6 +103,18 @@ function WorldRoot() {
   return <Suspense fallback={<pre>connecting sign-in…</pre>}><PrivyAuth cfg={cfg} arrivalEnabled={arrivalEnabled}/></Suspense>;
 }
 
+/** #5604: index.html's boot watch (its head script `boot-watch`). */
+function bootWatch(){return (window as unknown as {__soulsBoot?:{started():void;fail(e:unknown):void}}).__soulsBoot;}
+/** #5604: an error that reaches the root (a lazy part the app draws, such as the homepage's launcher, that does not
+ *  load) shows the boot watch's message and its Try again, not a blank page. React has already logged it. Declared
+ *  before the mount below: a class is not hoisted. */
+class BootBoundary extends Component<{children:ReactNode},{failed:boolean}>{
+ override state={failed:false};
+ static getDerivedStateFromError(){return {failed:true};}
+ override componentDidCatch(e:unknown){bootWatch()?.fail(e);}
+ override render(){return this.state.failed?null:this.props.children;}
+}
+
 // A large CDN file is buffered for its hash check: report its bytes to the arrival bar while they stream in.
 // Lane W1: render at once; the CDN transport is in place before the first asset fetch (asset fetches wait for the
 // manifest, nothing else does), so the manifest GET is no longer a round trip before the page starts.
@@ -112,7 +124,8 @@ if(!newWorld&&worldKey==='mars'&&!marsFork&&!(location.pathname===BASE+'/'&&!loc
 const route=pageRoute(location.pathname,BASE,location.hash);if(route==='missing')document.title='No page here';
 if(route==='list')void import('./LauncherRoot.tsx').catch(()=>{});  // 25 Nov: the launcher's code loads beside the list, not after it
 if(route!=='missing')countPage(BASE);  // lane t4-analytics: GoatCounter (visitor-counts.ts), off locally and under automation
-mountRoot(root=>createRoot(root).render(<StrictMode>{route==='list'?<WorldList/>:route==='world'?<WorldRoot/>:<NoPage/>}</StrictMode>));
+mountRoot(root=>createRoot(root).render(<StrictMode><BootBoundary>{route==='list'?<WorldList/>:route==='world'?<WorldRoot/>:<NoPage/>}</BootBoundary></StrictMode>));
+bootWatch()?.started();  // #5604: the page's code ran to its end; index.html's boot watch no longer reads a load as failed
 
 /** lane QA: an unknown path (sim.eden.art/nope, a retired lab link) says so and links home, instead of a world error. */
 function NoPage(){return <main className="world-list"><h1>No page here</h1><p>There is nothing at <code>{location.pathname}</code>.</p><p><a href={BASE+'/'}>See the worlds</a></p></main>;}
