@@ -9,7 +9,7 @@ sha256sum "$0"
 # WANT is the pushed head the run is of; the checkout is one commit after it, which adds only this file.
 set -euo pipefail
 set -C
-WANT=f87fcd23e4157b43999a72185f69bed696e312fc
+WANT=51edc45f61f96cf82d3a534cbed04366de7e9ccd
 JOB=tools/playtest/arena/new-engine/conference-5720-job.sh
 D=$FARM_DATA/5720-judge-stream
 OLD=$FARM_DATA/conf-land-5380/run
@@ -29,7 +29,8 @@ echo "the checkout's path goes through a link: $([ "$PWD" != "$(pwd -P)" ] && ec
 echo "== farm jobs after getting a slot (lane names only)"
 names=$(ps -eo args | grep "^bash bin/farm-exec " | cut -d" " -f3 | sort | uniq -c)
 echo "$names"
-[ "$(echo "$names" | wc -l)" -le 4 ] || stop "more than 4 lanes have a job"
+# a job holding a slot shows 3 processes, one waiting for a slot shows 1 (READ from this list on 2 Dec)
+[ "$(echo "$names" | awk '$1 >= 3' | wc -l)" -le 4 ] || stop "more than 4 lanes hold a slot"
 case "$names" in *" rel"*) stop "a release job is listed" ;; esac
 
 echo "== settings that could change the run (names only)"
