@@ -415,3 +415,23 @@ fn fixture_tree(state: &State, header: &Header) -> replica::tree::Tree {
     tree.apply(header, &part).unwrap();
     tree
 }
+
+#[test]
+fn missing_part_geometry_or_definition_is_unproved_not_clear() {
+    let (entries,kinds)=pinned();
+    let beam=kinds.admits().into_keys().find(|k|k.starts_with("mars:deck_beam@")).unwrap();
+    let mut state=base();
+    state.nodes.insert(id(30),node(&beam,id(2),None,Vec3::ZERO,BTreeMap::new()));
+    let absent=observe(&state,&entries,&kinds);
+    assert_eq!(absent.get("proved"),Some(&J::Bool(false)),"{}",absent.to_json());
+    assert!(absent.to_json().contains("part geometry missing"));
+    // An explicit empty projection is a fact, not a missing field to fill in.
+    state.nodes.get_mut(&id(30)).unwrap().fields.insert(12,Value::Array(vec![]));
+    let explicit=observe(&state,&entries,&kinds);
+    assert_eq!(explicit.get("proved"),Some(&J::Bool(true)),"{}",explicit.to_json());
+    let mut missing=entries.clone();
+    if let J::Obj(rows)=&mut missing {rows.retain(|(k,_)|k!="mars:deck_beam");}
+    let unknown=observe(&state,&missing,&kinds);
+    assert_eq!(unknown.get("proved"),Some(&J::Bool(false)),"{}",unknown.to_json());
+    assert!(unknown.to_json().contains("kind entry"));
+}
