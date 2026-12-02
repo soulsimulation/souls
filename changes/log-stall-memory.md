@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A world whose disk falls behind for a while no longer jumps in memory when it catches up, and gives that memory back afterwards.
+A world whose disk falls behind for a while gives back the memory it used meanwhile once it has caught up.
