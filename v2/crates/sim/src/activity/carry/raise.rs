@@ -597,3 +597,25 @@ mod tests {
         assert_eq!(r.name, "raise.not-standing");
     }
 }
+
+#[cfg(test)]
+mod contact_reach_regression {
+    use super::*;
+
+    /// The production rig's shoulder/arm bound at an admitted raise stance. This is a fixed observed pose,
+    /// not a new engine body model: the raise must not prescribe a hand above the arm's physical reach.
+    #[test]
+    fn upper_raise_contact_is_reachable_at_the_admitted_standing_stance() {
+        let spec = Spec { height: 3_657_600, half_width: 609_500,
+            half_thick: 38_000, crew: 2, symmetric: true };
+        let tilt = spec.tilt(0);
+        let upper = spec.hold_up(tilt) + super::super::grips::HAND_HALF;
+        // Fixed production pose from the public raise probe: shoulder 1.3511 m above its supported feet,
+        // 0.4103 m sideways and 0.1064 m along from the contact; the two arm bones total 0.62 m.
+        let distance_sq = i128::from(410_300_i64).pow(2)
+            + i128::from(106_400_i64).pow(2)
+            + i128::from(upper - 1_351_100).pow(2);
+        assert!(distance_sq <= i128::from(620_000_i64).pow(2),
+            "upper contact is {} mm above the ground and outside the production arm's reach", upper / 1000);
+    }
+}
