@@ -11,19 +11,31 @@ const CATALOGUE: &str = r#"{"format":"souls/bodies/1","bodies":[{"preset":"obser
 fn body_fields() -> BTreeMap<u64, Value> {
     BTreeMap::from([(32, Value::Bytes(vec![0x11; 32]))])
 }
-const PLACE: &str = "souls:place@12200000000000000000000000000000000000000000000000000000000000000001";
-const GROUND: &str = "eden:ground@12200000000000000000000000000000000000000000000000000000000000000002";
-const BODY: &str = "souls:body@12200000000000000000000000000000000000000000000000000000000000000003";
-const HOLD: &str = "mars:carry_activity@12200000000000000000000000000000000000000000000000000000000000000004";
-const WALL: &str = "eden:thing@12200000000000000000000000000000000000000000000000000000000000000005";
-fn id(n: u64) -> Id { Id::new(Scope([0x73; 16]), n).unwrap() }
-fn named(s: &str) -> Name { Name::new(s).unwrap() }
+const PLACE: &str =
+    "souls:place@12200000000000000000000000000000000000000000000000000000000000000001";
+const GROUND: &str =
+    "eden:ground@12200000000000000000000000000000000000000000000000000000000000000002";
+const BODY: &str =
+    "souls:body@12200000000000000000000000000000000000000000000000000000000000000003";
+const HOLD: &str =
+    "mars:carry_activity@12200000000000000000000000000000000000000000000000000000000000000004";
+const WALL: &str =
+    "eden:thing@12200000000000000000000000000000000000000000000000000000000000000005";
+fn id(n: u64) -> Id {
+    Id::new(Scope([0x73; 16]), n).unwrap()
+}
+fn named(s: &str) -> Name {
+    Name::new(s).unwrap()
+}
 fn pinned() -> (J, Kinds) {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../content/kinds/construction");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../content/kinds/construction");
     let mut entries = Vec::new();
     for file in std::fs::read_dir(root).unwrap() {
         let path = file.unwrap().path();
-        if path.extension().is_none_or(|e| e != "json") { continue; }
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         entries.push((entry.get("kind").unwrap().str().unwrap().into(), entry));
     }
@@ -31,87 +43,291 @@ fn pinned() -> (J, Kinds) {
     let kinds = load_entries(&entries).unwrap();
     (entries, kinds)
 }
-fn node(kind: &str, parent: Id, slot: Option<u64>, at: Vec3, fields: BTreeMap<u64, Value>) -> NodeState {
-    let pose = Pose { frame: Frame {node: parent, slot}, position: at, orientation: Quat::IDENTITY,
-        support: if slot.is_some() { Support::Slot } else { Support::Surface {surface: parent, height: 0} } };
-    let Value::Map(mut place) = pose.to_value() else { panic!() };
+fn node(
+    kind: &str,
+    parent: Id,
+    slot: Option<u64>,
+    at: Vec3,
+    fields: BTreeMap<u64, Value>,
+) -> NodeState {
+    let pose = Pose {
+        frame: Frame { node: parent, slot },
+        position: at,
+        orientation: Quat::IDENTITY,
+        support: if slot.is_some() {
+            Support::Slot
+        } else {
+            Support::Surface {
+                surface: parent,
+                height: 0,
+            }
+        },
+    };
+    let Value::Map(mut place) = pose.to_value() else {
+        panic!()
+    };
     place.remove(&1);
-    NodeState {kind: named(kind), parent: Some(parent), slot, audience: Audience::Everyone,
-        fields, place: Some(Value::Map(place)), motion: None}
+    NodeState {
+        kind: named(kind),
+        parent: Some(parent),
+        slot,
+        audience: Audience::Everyone,
+        fields,
+        place: Some(Value::Map(place)),
+        motion: None,
+    }
 }
 fn capture(state: &State, kinds: &Kinds) -> (Header, Value) {
-    let mut pins: Vec<_> = kinds.admits().into_keys().map(|s| Value::Text(named(&s))).collect();
-    pins.extend(state.nodes.values().map(|n| Value::Text(n.kind.clone())).filter(|v| !pins.contains(v)).collect::<Vec<_>>());
-    pins.extend([PLACE, GROUND, BODY, HOLD, WALL].into_iter().map(|s| Value::Text(named(s))));
-    let header = Header::read(&encode(&Value::Map(BTreeMap::from([
-        (1, Value::Bytes(Hash::of(Purpose::Fixture, b"public-physical-observer/1").to_bytes())),
-        (2, Value::Bytes(schema_hash().to_bytes())), (3, Value::Bytes(id(1).scope().0.to_vec())),
-        (4, id(1).to_value()), (5, Value::Uint(0)), (6, Value::Array(pins)), (7, Value::Array(vec![])),
-    ]))).unwrap()).unwrap();
+    let mut pins: Vec<_> = kinds
+        .admits()
+        .into_keys()
+        .map(|s| Value::Text(named(&s)))
+        .collect();
+    pins.extend(
+        state
+            .nodes
+            .values()
+            .map(|n| Value::Text(n.kind.clone()))
+            .filter(|v| !pins.contains(v))
+            .collect::<Vec<_>>(),
+    );
+    pins.extend(
+        [PLACE, GROUND, BODY, HOLD, WALL]
+            .into_iter()
+            .map(|s| Value::Text(named(s))),
+    );
+    let header = Header::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"public-physical-observer/1").to_bytes()),
+            ),
+            (2, Value::Bytes(schema_hash().to_bytes())),
+            (3, Value::Bytes(id(1).scope().0.to_vec())),
+            (4, id(1).to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(pins)),
+            (7, Value::Array(vec![])),
+        ])))
+        .unwrap(),
+    )
+    .unwrap();
     let bytes = baseline(&header, state, 0).unwrap();
     let player = PublicPlayer::start(header.stored(), &bytes).unwrap();
     (header, player.state().clone())
 }
 fn base() -> State {
     let mut state = State::start(id(1), named(PLACE));
-    state.nodes.insert(id(2), node(GROUND, id(1), None, Vec3::ZERO, BTreeMap::new()));
-    state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::ZERO, body_fields()));
+    state.nodes.insert(
+        id(2),
+        node(GROUND, id(1), None, Vec3::ZERO, BTreeMap::new()),
+    );
+    state
+        .nodes
+        .insert(id(3), node(BODY, id(2), None, Vec3::ZERO, body_fields()));
     // Named public yard supplies actual mapped ground even before any solids exist.
     let area = "eden:place@12200000000000000000000000000000000000000000000000000000000000000006";
-    let signed = |n: i64| if n >= 0 {Value::Uint(n as u64)} else {Value::Nint((-1-n) as u64)};
-    let ring = [[-10000,-10000],[10000,-10000],[10000,20000],[-10000,20000]].into_iter()
-        .map(|p|Value::Array(p.into_iter().map(signed).collect())).collect();
-    state.nodes.insert(id(20),node(area,id(2),None,Vec3::ZERO,BTreeMap::from([(11,Value::Array(ring))])));
+    let signed = |n: i64| {
+        if n >= 0 {
+            Value::Uint(n as u64)
+        } else {
+            Value::Nint((-1 - n) as u64)
+        }
+    };
+    let ring = [
+        [-10000, -10000],
+        [10000, -10000],
+        [10000, 20000],
+        [-10000, 20000],
+    ]
+    .into_iter()
+    .map(|p| Value::Array(p.into_iter().map(signed).collect()))
+    .collect();
+    state.nodes.insert(
+        id(20),
+        node(
+            area,
+            id(2),
+            None,
+            Vec3::ZERO,
+            BTreeMap::from([(11, Value::Array(ring))]),
+        ),
+    );
     state
 }
 fn observe(state: &State, entries: &J, kinds: &Kinds) -> J {
     let (header, projection) = capture(state, kinds);
-    inspect(&header, &projection, entries, Some(CATALOGUE), (id(2), Vec3::new(-4_000_000, 0, -4_000_000)))
+    inspect(
+        &header,
+        &projection,
+        entries,
+        Some(CATALOGUE),
+        (id(2), Vec3::new(-4_000_000, 0, -4_000_000)),
+    )
 }
 #[test]
 fn public_supported_hold_and_pending_leave_remain_supported() {
     let (entries, kinds) = pinned();
-    let full = |plain: &str| kinds.admits().into_keys().find(|s| s.starts_with(&format!("{plain}@"))).unwrap();
+    let full = |plain: &str| {
+        kinds
+            .admits()
+            .into_keys()
+            .find(|s| s.starts_with(&format!("{plain}@")))
+            .unwrap()
+    };
     let mut state = base();
-    state.nodes.insert(id(4), node(&full("mars:deck_row_2"), id(2), None, Vec3::new(4_000_000, 0, 8_000_000), BTreeMap::from([(27, Value::Text(named("mars:deck_row_2")))])));
-    state.nodes.insert(id(5), node(&full("mars:rack_upright_12ft"), id(4), Some(1), Vec3::ZERO, BTreeMap::new()));
-    state.nodes.insert(id(6), node(HOLD, id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
+    state.nodes.insert(
+        id(4),
+        node(
+            &full("mars:deck_row_2"),
+            id(2),
+            None,
+            Vec3::new(4_000_000, 0, 8_000_000),
+            BTreeMap::from([(27, Value::Text(named("mars:deck_row_2")))]),
+        ),
+    );
+    state.nodes.insert(
+        id(5),
+        node(
+            &full("mars:rack_upright_12ft"),
+            id(4),
+            Some(1),
+            Vec3::ZERO,
+            BTreeMap::new(),
+        ),
+    );
+    state.nodes.insert(
+        id(6),
+        node(
+            HOLD,
+            id(5),
+            None,
+            Vec3::ZERO,
+            BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))]),
+        ),
+    );
     for (body, link) in [(3, 7), (8, 9)] {
-        if body == 8 { state.nodes.insert(id(body), node(BODY, id(2), None, Vec3::new(1_000_000, 0, 0), body_fields())); }
-        state.links.insert(id(link), LinkState {ty: named(replica::activity::MEMBER), ends: [id(body), id(6)], owner: End::Second, audience: Audience::Everyone});
+        if body == 8 {
+            state.nodes.insert(
+                id(body),
+                node(BODY, id(2), None, Vec3::new(1_000_000, 0, 0), body_fields()),
+            );
+        }
+        state.links.insert(
+            id(link),
+            LinkState {
+                ty: named(replica::activity::MEMBER),
+                ends: [id(body), id(6)],
+                owner: End::Second,
+                audience: Audience::Everyone,
+            },
+        );
     }
     let (header, _) = capture(&state, &kinds);
     let structure = Structure::from_entries(&entries);
-    let touch = effect(1, id(4), vec![Change::Set {node:id(4), field:27, to:state.nodes[&id(4)].fields[&27].clone(), by:None}]);
-    assert!(structure.check(&fixture_tree(&state, &header), &[touch.clone()]).is_ok(), "supported fixture must be legal before observing it");
-    let mut unsupported_fixture = state.clone(); unsupported_fixture.links.clear();
-    assert!(structure.check(&fixture_tree(&unsupported_fixture, &header), &[touch]).is_err(), "removing actual holders must remove support");
+    let touch = effect(
+        1,
+        id(4),
+        vec![Change::Set {
+            node: id(4),
+            field: 27,
+            to: state.nodes[&id(4)].fields[&27].clone(),
+            by: None,
+        }],
+    );
+    assert!(
+        structure
+            .check(&fixture_tree(&state, &header), &[touch.clone()])
+            .is_ok(),
+        "supported fixture must be legal before observing it"
+    );
+    let mut unsupported_fixture = state.clone();
+    unsupported_fixture.links.clear();
+    assert!(
+        structure
+            .check(&fixture_tree(&unsupported_fixture, &header), &[touch])
+            .is_err(),
+        "removing actual holders must remove support"
+    );
     let result = observe(&state, &entries, &kinds);
-    assert_eq!(result.get("proved"), Some(&J::Bool(true)), "{}", result.to_json());
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        result.to_json()
+    );
     assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
     // A pending request is not physical state: until lowering/leave changes the
     // public hold, the same exact projection must retain the same legal verdict.
     assert_eq!(observe(&state, &entries, &kinds), result);
     state.links.clear();
     let unsupported = observe(&state, &entries, &kinds);
-    assert!(unsupported.to_json().contains("unsupported-part"), "{}", unsupported.to_json());
+    assert!(
+        unsupported.to_json().contains("unsupported-part"),
+        "{}",
+        unsupported.to_json()
+    );
 }
 #[test]
 fn public_enclosed_or_illegal_body_is_a_physical_fault() {
     let (entries, kinds) = pinned();
     let mut state = base();
-    for (n, x, z, hx, hz) in [(10, -1000, 0, 100, 1100), (11, 1000, 0, 100, 1100), (12, 0, -1000, 1100, 100), (13, 0, 1000, 1100, 100)] {
-        let row = [x, z, hx, hz, 0, 0, 2500, 0, 0].into_iter().map(|n| if n >= 0 { Value::Uint(n as u64) } else { Value::Nint((-1 - n) as u64) }).collect();
-        state.nodes.insert(id(n), node(WALL, id(2), None, Vec3::ZERO, BTreeMap::from([(12, Value::Array(vec![Value::Array(row)]))])));
+    for (n, x, z, hx, hz) in [
+        (10, -1000, 0, 100, 1100),
+        (11, 1000, 0, 100, 1100),
+        (12, 0, -1000, 1100, 100),
+        (13, 0, 1000, 1100, 100),
+    ] {
+        let row = [x, z, hx, hz, 0, 0, 2500, 0, 0]
+            .into_iter()
+            .map(|n| {
+                if n >= 0 {
+                    Value::Uint(n as u64)
+                } else {
+                    Value::Nint((-1 - n) as u64)
+                }
+            })
+            .collect();
+        state.nodes.insert(
+            id(n),
+            node(
+                WALL,
+                id(2),
+                None,
+                Vec3::ZERO,
+                BTreeMap::from([(12, Value::Array(vec![Value::Array(row)]))]),
+            ),
+        );
     }
     let enclosed = observe(&state, &entries, &kinds);
-    assert!(enclosed.to_json().contains("soul-stuck"), "{}", enclosed.to_json());
+    assert!(
+        enclosed.to_json().contains("soul-stuck"),
+        "{}",
+        enclosed.to_json()
+    );
     state.nodes.remove(&id(13));
     let open = observe(&state, &entries, &kinds);
-    assert!(open.get("faults").unwrap().arr().unwrap().is_empty(), "{}", open.to_json());
-    state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::new(-1_000_000, 0, 0), body_fields()));
+    assert!(
+        open.get("faults").unwrap().arr().unwrap().is_empty(),
+        "{}",
+        open.to_json()
+    );
+    state.nodes.insert(
+        id(3),
+        node(
+            BODY,
+            id(2),
+            None,
+            Vec3::new(-1_000_000, 0, 0),
+            body_fields(),
+        ),
+    );
     let illegal = observe(&state, &entries, &kinds);
-    assert!(illegal.to_json().contains("soul-stuck"), "{}", illegal.to_json());
+    assert!(
+        illegal.to_json().contains("soul-stuck"),
+        "{}",
+        illegal.to_json()
+    );
 }
 
 #[test]
@@ -123,7 +339,12 @@ fn missing_or_mismatched_body_catalogue_is_unproved() {
     let missing = inspect(&header, &projection, &entries, None, entry);
     assert_eq!(missing.get("proved"), Some(&J::Bool(false)));
     assert!(missing.to_json().contains("body-catalogue"));
-    state.nodes.get_mut(&id(3)).unwrap().fields.insert(32, Value::Bytes(vec![0x22; 32]));
+    state
+        .nodes
+        .get_mut(&id(3))
+        .unwrap()
+        .fields
+        .insert(32, Value::Bytes(vec![0x22; 32]));
     let mismatch = observe(&state, &entries, &kinds);
     assert_eq!(mismatch.get("proved"), Some(&J::Bool(false)));
     assert!(mismatch.to_json().contains("body-unknown"));
@@ -137,7 +358,12 @@ fn absent_body_hash_uses_the_authoritative_catalogue_default() {
     // The implementation must call the world's Catalogue::build_of(None).
     // This is its declared default, never a hand-written size fallback.
     let observed = observe(&state, &entries, &kinds);
-    assert_eq!(observed.get("proved"), Some(&J::Bool(true)), "{}", observed.to_json());
+    assert_eq!(
+        observed.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        observed.to_json()
+    );
     assert!(observed.get("faults").unwrap().arr().unwrap().is_empty());
 }
 
@@ -149,19 +375,43 @@ fn fixture_tree(state: &State, header: &Header) -> replica::tree::Tree {
     let mut changes = Vec::new();
     let mut seen = std::collections::BTreeSet::from([header.zone]);
     while !remaining.is_empty() {
-        let id = *remaining.iter().find(|(_, n)| n.parent.is_some_and(|p| seen.contains(&p))).unwrap().0;
+        let id = *remaining
+            .iter()
+            .find(|(_, n)| n.parent.is_some_and(|p| seen.contains(&p)))
+            .unwrap()
+            .0;
         let n = remaining.remove(&id).unwrap();
-        let Value::Map(mut place) = n.place.unwrap() else { panic!() };
+        let Value::Map(mut place) = n.place.unwrap() else {
+            panic!()
+        };
         let mut frame = vec![n.parent.unwrap().to_value()];
-        if let Some(slot) = n.slot { frame.push(Value::Uint(slot)); }
+        if let Some(slot) = n.slot {
+            frame.push(Value::Uint(slot));
+        }
         place.insert(1, Value::Array(frame));
-        changes.push(Change::Create {node:id, kind:n.kind, pose:replica::effects::read_pose(&Value::Map(place)).unwrap(), audience:n.audience, fields:n.fields});
+        changes.push(Change::Create {
+            node: id,
+            kind: n.kind,
+            pose: replica::effects::read_pose(&Value::Map(place)).unwrap(),
+            audience: n.audience,
+            fields: n.fields,
+        });
         seen.insert(id);
     }
     for (id, link) in &state.links {
-        changes.push(Change::Link {link:*id, ty:link.ty.clone(), ends:link.ends, owner:link.owner, audience:link.audience});
+        changes.push(Change::Link {
+            link: *id,
+            ty: link.ty.clone(),
+            ends: link.ends,
+            owner: link.owner,
+            audience: link.audience,
+        });
     }
-    let part = replica::effects::Part::of_effects(header.hash().to_bytes(), vec![effect(0, header.zone, changes)]).unwrap();
+    let part = replica::effects::Part::of_effects(
+        header.hash().to_bytes(),
+        vec![effect(0, header.zone, changes)],
+    )
+    .unwrap();
     tree.apply(header, &part).unwrap();
     tree
 }
