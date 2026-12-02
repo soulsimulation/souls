@@ -80,3 +80,49 @@ scores only after the publication check.
 The final real paired Soul, hours-later appointment and owner review need a
 dedicated explicitly authorized run. Do not use the maintainer's Souls or
 production test data. No local or stand-in score proves that final requirement.
+
+## Pinned readiness fixture
+
+`smoke.mjs --fixture <local manifest> --out .local/away/<run>` checks eight
+test Souls through the public stream. `--product-page` also uses the existing
+page and records it through the shared observer. These runs are explicitly
+unmeasured. Both paths have run at baseline `2c4724fa6`: eight bodies, eight
+markers from the correct bodies, and a body moving more than half a metre.
+The product-page recording lasts 37.2 seconds; start, middle and end frames
+were inspected. It is readiness evidence, not a scene or director pass.
+
+The ignored fixture manifest has schema `away-fixture/1`, a full `revision`,
+and `checkout`, `bin`, `pkg`, `web`, `productWeb`, `marsWeb`, `browsers` and
+`template` paths. Its `hashes` pin the six engine programs by name, the replica
+WASM as `replica`, and both built page entry points as `webIndex` and
+`productIndex`. Validation refuses a changed source revision, tracked source
+edits, missing artifacts or changed hashes. The source checkout can link its
+ignored `v2/web/dist` and `apps/web/dist` to those built artifacts.
+
+Prepare dependencies with each pinned lockfile, then build the native page
+with its pinned replica and the product page from the same clean source.
+For readiness, all generated dependencies, pages and downloaded browser files
+were kept in ignored artifacts. The stream observer needs that checkout's
+`apps/web/node_modules/cborg/cborg.js`. The body media copied into the fixture
+matched all 230 applicable baseline manifest sizes and hashes. Chromium's
+explicit browser folder avoids the machine's personal browser cache.
+
+## Director transport limit
+
+`director.mjs` implements the supported Codex stdio app-server protocol. It
+requires exact Sol/Astra model identity, high effort, no loaded instruction
+sources, no model reroute, and per-turn usage. Missing usage remains unknown.
+The installed CLI's no-model initialization probe returns the requested model
+and effort but includes a global instruction source. The supported prompt-input
+diagnostic confirms loaded guidance; setting the project documentation limit
+to zero does not remove it. The transport therefore refuses before any model
+turn. Inherited MCP servers were successfully disabled with their supported
+`enabled` settings. No authentication file was inspected or copied.
+
+Measured runs will use fresh collaboration directors through a transparent
+fixture bridge when the coordinator allocates their slots. The actual
+dispatcher must initiate each wake request. Preserve every `SOULS_AWAY_`
+authority tag on client calls and correlate actual daemon outcomes; an empty
+queue never proves completion. This bridge does not prove native Codex
+subprocess setup. Director turns, tokens, transport overhead and observer
+overhead remain separately observed measures.
