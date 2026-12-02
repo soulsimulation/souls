@@ -63,6 +63,8 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod raise;
+/// The exact pair of hand contacts used to admit and publish a raise.
+pub use raise::contact_pair as raise_contacts;
 mod turning;
 
 type R<T> = Result<T, Refusal>;
