@@ -66,8 +66,8 @@ export async function rowsAt({ history, times, pkg }) {
   const node = (v) => { const pose = v.get(7), moved = v.get(8);
     return { id: nativeId(v.get(1)), kind: v.get(2), parent: v.has(3) ? nativeId(v.get(3)) : null, slot: v.has(4) ? num(v.get(4)) : null,
       pos: (pose?.get(2) ?? [0, 0, 0]).map(num), rot: (pose?.get(3) ?? [Q, 0, 0, 0]).map(num), at: moved ? num(moved.get(1)) : null }; };
-  const now = Math.max(...times, Date.now() * 1000), inflated = new Map(), bundles = new Map(), rows = [], seen = new Set(), refused = [];
-  let nodes = new Map();
+  const now = Math.max(...times, Date.now() * 1000), inflated = new Map(), bundles = new Map(), rows = [], lastRow = new Map(), refused = [];
+  let nodes = new Map(), prevAsked = -Infinity;
   for (const at of times) {
     try {
       const f = await walk(at, now, undefined, dayIndex);
@@ -84,12 +84,14 @@ export async function rowsAt({ history, times, pkg }) {
     }
     for (const n of nodes.values()) {
       if (!n.kind?.startsWith('souls:body') || !n.parent) continue;
-      // a body at rest has no motion record: it is a row at the time asked, once per time
-      const stamp = n.at ?? at, k = `${n.id} ${stamp} ${n.parent} ${n.slot}`;
-      if (n.at !== null && seen.has(k)) continue;
-      seen.add(k);
+      // a motion record written since the last time asked is a row at its own time; otherwise (none, or an older one
+      // kept on the node) the body is as it is at the time asked. One row per body per time, in time order.
+      const stamp = n.at !== null && n.at > prevAsked && n.at <= at ? n.at : at;
+      if (lastRow.get(n.id) >= stamp) continue;
+      lastRow.set(n.id, stamp);
       rows.push({ ...placed([n.id, n.parent, n.slot, stamp, ...n.pos, n.rot], nodes), parentKind: nodes.get(n.parent)?.kind ?? null, askedAt: at });
     }
+    prevAsked = at;
   }
   return { rows, nodes, refused, bundles: [...bundles.values()] };
 }
@@ -107,7 +109,7 @@ export function judge({ rows, cast, floorY, speakerAt, refused = [] }) {
     // the window runs to 1 s after the form's done, so a last tick of the walk is not missed
     // rows seated on a bench (before the speaker rises, or after it sits again) are counted, not walked
     const inWindow = all.filter((r) => r.at >= w.startMs * 1000 && r.at <= w.endMs * 1000 + 1e6), onBench = (r) => r.slot !== null && cast.benches.includes(r.frame);
-    const own = inWindow.filter((r) => !onBench(r));
+    const own = inWindow.filter((r) => !onBench(r)).sort((a, b) => a.at - b.at);
     const res = { label: w.label, form: w.form, rows: own.length, benchRows: inWindow.length - own.length, oneTickPairs: 0, longerGaps: 0, maxStepOneTickM: 0, maxStepPerTickM: 0, maxTurnOneTickDeg: 0,
       feetY: own.length ? [Math.min(...own.map((r) => r.p[1] - floorY)), Math.max(...own.map((r) => r.p[1] - floorY))] : null, inSeat: own.filter((r) => r.slot !== null && r.frame !== cast.lecture).length };
     for (let i = 1; i < own.length; i++) {
@@ -116,6 +118,10 @@ export function judge({ rows, cast, floorY, speakerAt, refused = [] }) {
       else res.longerGaps++;
       res.maxStepPerTickM = Math.max(res.maxStepPerTickM, d / ticks);
     }
+    // where it was each time it moved, turned or changed frame: [s from the run's start, x, y, z m, yaw deg, frame, slot]
+    const r3 = (n) => Math.round(n * 1000) / 1000;
+    res.trace = own.filter((r, i) => !i || i === own.length - 1 || r.frame !== own[i - 1].frame || r.slot !== own[i - 1].slot || Math.hypot(...r.p.map((n, k) => n - own[i - 1].p[k])) > 0.001 || turn(r.yaw, own[i - 1].yaw) > 0.5)
+      .slice(0, 60).map((r) => [Math.round((r.at / 1000 - (cast.startMs ?? 0)) / 10) / 100, ...r.p.map(r3), Math.round(r.yaw * 1800 / Math.PI) / 10, r.frame === cast.lecture ? 'lecture' : (r.parentKind ?? '?'), r.slot]);
     out.walks.push(res);
     if (own.length < 2) none(`${w.label} ${w.form}: ${own.length} rows in its window`);
     // a refused span reaches 1 s past its last refused seek: the next seek read a later bundle

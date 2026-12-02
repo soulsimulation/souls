@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+// three is the viewer's (tools/ has no package of its own), as the facing observer test below imports it
+import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
+import {GLTFLoader} from '../../../mars/viewer/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import {HumanViews,setHumanGround} from '../../../mars/viewer/app/engine-view/humans.ts';
 import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
 import {CHARACTER_WIRE,CHARACTER_CLIPS} from '../../../mars/viewer/app/engine-view/character-wire.ts';
