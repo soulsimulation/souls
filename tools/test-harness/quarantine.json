@@ -112,6 +112,14 @@
       "reason": "skips as root only (the remote gate's containers): chmod 000 does not stop root reading the file; every non-root run (CI's launcher job, local) runs it (#2557)",
       "owner": "#2557",
       "exit": "the gate's containers run tests as a non-root user, or the test makes the file unreadable in a way root cannot read; then drop this entry"
+    },
+    {
+      "step": "V3-launcher-unit",
+      "id": "existing pinned native editKinds accepts the exact import identity (optional decoder integration)",
+      "status": "skip",
+      "reason": "skips without SOULS_REPLICA_PKG (a built replica wasm package); the gate image has no Rust toolchain or prebuilt package, so it always skips there; the recorded-answer controls in the same file still run (#5744)",
+      "owner": "#5744",
+      "exit": "the gate or CI's launcher job stages a prebuilt replica package and sets SOULS_REPLICA_PKG; then drop this entry"
     }
   ],
   "scopeExclusions": [

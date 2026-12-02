@@ -1595,6 +1595,10 @@ fn refs_of(v: &Value) -> std::collections::BTreeSet<Id> {
 fn int(n: i64) -> Value {
     u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
 }
+/// Whether two baselines name the same stream format (a viewer crosses between generations only then).
+fn same_format(old: &[u8], new: &[u8]) -> bool {
+    replica::stream::public::baseline_format(old) == replica::stream::public::baseline_format(new)
+}
 fn wire(v: Value) -> R<Vec<u8>> {
     encode(&v).map_err(|e| fault("encoding", e.to_string()))
 }
@@ -3107,10 +3111,14 @@ impl<S: ObjectStore> PublicWriter<S> {
         let player = PublicPlayer::start(self.header.stored(), &baseline)?;
         // A generation that begins to keep closed contents out (#3948) holds less than the last: no hand-off, so a
         // viewer starts again from its baseline, as a new viewer does.
-        let handoff = (player.hash()? == handoff.3).then_some(handoff);
-        if handoff.is_none() && !switch {
+        // A baseline in another format has no hand-off either: a viewer re-installs, and a page that cannot read the
+        // new format reloads there instead of crossing into parts it cannot read (stream-bytes-t3).
+        let digest_same = player.hash()? == handoff.3;
+        if !digest_same && !switch {
             return Err(fault("stream-rollover", "baseline digest differs"));
         }
+        let same = same_format(&self.baseline, &baseline);
+        let handoff = (same && digest_same).then_some(handoff);
         self.baseline = baseline;
         self.player = player;
         self.baseline_text = text;
@@ -3165,7 +3173,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             ),
         ])))?)?;
         let handoff = self.handoff_now()?;
-        let crosses = PublicPlayer::start(self.header.stored(), &baseline)?.hash()? == handoff.3;
+        let crosses = same_format(&self.baseline, &baseline)
+            && PublicPlayer::start(self.header.stored(), &baseline)?.hash()? == handoff.3;
         self.hides = true;
         let seed = self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
         let seed_hash = self.put(&seed)?;

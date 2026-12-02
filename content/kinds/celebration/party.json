@@ -1,0 +1,139 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:party",
+  "owner": "thing",
+  "links": {
+    "host": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "guest": { "n": 2, "from": "body", "most": 12, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "by_the_cake": { "role": "stand", "at_mm": [0, 0, -1600] }
+  },
+  "slots": {
+    "at_the_cake": { "admits": "body", "most": 1, "at_mm": [0, 0, -1600], "stand": "by_the_cake" }
+  },
+  "geometry": { "bounds_mm": [900, 2100, 3400] },
+  "roles": {
+    "host": { "need": "required", "places": { "in": "this", "slots": ["at_the_cake"] } },
+    "guest": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 6000 } }
+  },
+  "forms": {
+    "host_the_party": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "effects": [
+        { "change": "link", "link": "host", "from": "actor", "event": "began_hosting" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_cake" }
+      ]
+    },
+    "join_the_party": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "parent", "anchor": "this", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+      "steps": [
+        { "step": "walk_to", "point": { "arg": "seat" } },
+        { "step": "sit", "slot": { "arg": "seat" } }
+      ],
+      "effects": [
+        { "change": "link", "link": "guest", "from": "actor", "event": "joined_the_party" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }
+      ]
+    },
+    "stop_hosting": {
+      "who": { "link": "host" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "host", "from": "actor", "event": "stopped_hosting" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_cake" }
+      ]
+    },
+    "leave_the_party": {
+      "who": { "link": "guest" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "rise" }],
+      "effects": [
+        { "change": "unlink", "link": "guest", "from": "actor", "event": "left_the_party" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [0, 735, 0], "size": [900, 40, 2400], "round": 8, "tint": "cloth" },
+        { "kind": "box", "at": [-390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [-390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [0, 357, 0], "size": [120, 715, 2160], "tint": "wood" },
+        { "kind": "cyl", "at": [0, 825, -850], "r": 220, "h": 140, "segments": 16, "tint": "cake" },
+        { "kind": "cyl", "at": [0, 950, -850], "r": 150, "h": 110, "segments": 16, "tint": "icing" },
+        { "kind": "cyl", "at": [-60, 1050, -850], "r": 10, "h": 90, "segments": 6, "tint": "candle" },
+        { "kind": "cyl", "at": [60, 1050, -850], "r": 10, "h": 90, "segments": 6, "tint": "candle" },
+        { "kind": "cyl", "at": [0, 1050, -790], "r": 10, "h": 90, "segments": 6, "tint": "candle" },
+        { "kind": "sphere", "at": [-60, 1110, -850], "r": 16, "tint": "flame" },
+        { "kind": "sphere", "at": [60, 1110, -850], "r": 16, "tint": "flame" },
+        { "kind": "sphere", "at": [0, 1110, -790], "r": 16, "tint": "flame" },
+        { "kind": "box", "at": [-200, 845, 300], "size": [220, 180, 220], "round": 4, "tint": "gift_a" },
+        { "kind": "box", "at": [-200, 845, 300], "size": [230, 190, 40], "tint": "ribbon" },
+        { "kind": "box", "at": [180, 815, 650], "size": [180, 120, 260], "round": 4, "tint": "gift_b" },
+        { "kind": "box", "at": [180, 815, 650], "size": [40, 130, 270], "tint": "ribbon" },
+        { "kind": "cyl", "at": [-390, 1255, 1140], "r": 6, "h": 1000, "segments": 4, "tint": "string" },
+        { "kind": "sphere", "at": [-390, 1900, 1140], "r": 170, "tint": "balloon_a" },
+        { "kind": "cyl", "at": [390, 1205, 1140], "r": 6, "h": 900, "segments": 4, "tint": "string" },
+        { "kind": "sphere", "at": [390, 1800, 1140], "r": 170, "tint": "balloon_b" },
+        { "kind": "cyl", "at": [390, 1255, -1140], "r": 6, "h": 1000, "segments": 4, "tint": "string" },
+        { "kind": "sphere", "at": [390, 1900, -1140], "r": 170, "tint": "balloon_c" }
+      ],
+      "palette": {
+        "wood": "#8a6440",
+        "cloth": "#f3efe6",
+        "cake": "#e8b8c8",
+        "icing": "#fbf4ea",
+        "candle": "#7fb6e0",
+        "flame": "#ffc23d",
+        "gift_a": "#d9534f",
+        "gift_b": "#4f8bd9",
+        "ribbon": "#f2d14b",
+        "string": "#d0d0d0",
+        "balloon_a": "#e5484d",
+        "balloon_b": "#f5b400",
+        "balloon_c": "#3e8ed0"
+      },
+      "tags": ["celebration", "table", "party"]
+    }
+  },
+  "text": {
+    "card": "A party: one Soul hosts at the cake, others sit on seats near the table.",
+    "celebration": "celebration",
+    "party": "party",
+    "birthday": "birthday",
+    "howto_host": "Host the party at the cake and stay as long as you host; stop hosting to go.",
+    "howto_join": "Join the party on a seat near the table; leave the party to go."
+  },
+  "card": { "text": "card", "category": "celebration", "synonyms": ["party", "birthday"] },
+  "howtos": {
+    "host": { "text": "howto_host", "steps": [{ "form": "host_the_party" }, { "form": "stop_hosting" }] },
+    "join": { "text": "howto_join", "steps": [{ "form": "join_the_party" }, { "form": "leave_the_party" }] }
+  }
+}

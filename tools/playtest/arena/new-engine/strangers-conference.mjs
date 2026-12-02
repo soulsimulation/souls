@@ -39,6 +39,7 @@ import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { exportFacts } from './world.mjs';
 import { REPLICA_PKG } from './seat.mjs';
 import { commandIn } from './strangers-policy.mjs';
+import { hookOnce } from '../../observer/new-engine/stream.mjs';
 
 /** How long the same speaker and two listeners must stay, µs of world time. Set before any run. */
 export const STAY_US = 30_000_000;
@@ -317,7 +318,10 @@ export async function conferenceWatch(viewer, { pkg = REPLICA_PKG } = {}) {
   const goal = conferenceGoal(), souls = [];
   const links = (id) => viewer.links(id);
   const recorder = conferenceRecorder({ name: 'conference', goal, souls, view: { nodes: viewer.nodes, links }, entriesOf: await partReader() });
-  const { StreamPlayer } = await import(pathToFileURL(join(pkg, 'replica.js')).href);
+  // the stream worker's own copy of the package, as `replica` resolves for it (stream.mjs `hookOnce`): imported by
+  // its file URL, a package behind a link is a second copy the worker never plays on (#5720)
+  hookOnce(pkg);
+  const { StreamPlayer } = await import('replica');
   tapPlays(StreamPlayer.prototype, recorder.played);
   tapPosts(globalThis.self, recorder.message);
   return {
