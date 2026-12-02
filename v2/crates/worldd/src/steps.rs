@@ -965,7 +965,7 @@ mod leave_tests {
     }
 
     #[test]
-    fn standing_holder_parent_leave_frees_locomotion_immediately_without_losing_support() {
+    fn last_standing_holder_leave_accepts_safe_lowering_before_release() {
         leave_child(false, false, true, false);
     }
 
@@ -1423,6 +1423,22 @@ mod leave_tests {
         };
         e.act(&tree, &mut c, &mut Slots::new(), &town, &leave, 2_000)
             .unwrap();
+        if standing && !carrying {
+            // The last holder remains physically present until a continuous, admitted lowering completes.
+            // An instantaneous Step::Laid batch is not a lowering interval.
+            assert!(e.activities.holder(body).is_some());
+            assert!(
+                e.held
+                    .get(&child)
+                    .is_some_and(|acts| acts.iter().any(|a| a.id == leave.id))
+            );
+            assert!(
+                e.raising.contains_key(&child)
+                    || e.carries.get(&child).is_some_and(Carry::lowering)
+            );
+            assert!(e.asm.as_ref().unwrap().ready.is_empty());
+            return;
+        }
         assert!(
             e.activities.holder(body).is_none(),
             "last parent leave must release child locomotion"
