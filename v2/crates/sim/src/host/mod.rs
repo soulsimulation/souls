@@ -650,6 +650,8 @@ pub struct Runner {
     /// The bodies in a crew, as the world last read them (#5605): their marks say so to the spot tables. Set by the
     /// world each tick ([`Runner::crews`]).
     crews: BTreeSet<Id>,
+    /// All current activity memberships by body, supplied by the authoritative world each tick.
+    activity_memberships: BTreeMap<Id, BTreeSet<Id>>,
     /// Per walk's order, the thing whose place it walks to, as the world read it at the walk's start (#5605): its mark
     /// says so to the spot tables. Set by the world ([`Runner::places_of`]); an order whose ask has ended is dropped.
     places_of: BTreeMap<Id, Id>,
@@ -1083,6 +1085,7 @@ impl Runner {
             out_lines: BTreeMap::new(),
             carried: Vec::new(),
             crews: BTreeSet::new(),
+            activity_memberships: BTreeMap::new(),
             places_of: BTreeMap::new(),
         }
     }
@@ -1342,6 +1345,12 @@ impl Runner {
         self.crews = bodies;
     }
 
+    /// Replace live memberships, retaining every activity a body belongs to. The walk-map tree can predate a
+    /// join or leave; only a shared current activity exempts a pair from follower clearance.
+    pub fn activity_memberships(&mut self, memberships: BTreeMap<Id, BTreeSet<Id>>) {
+        self.activity_memberships = memberships;
+    }
+
     /// Whether `body` is in a crew now, as the world last said ([`Runner::crews`]).
     pub fn in_crew(&self, body: Id) -> bool {
         self.crews.contains(&body)
@@ -1560,7 +1569,7 @@ impl Runner {
             .collect();
         let drivers: BTreeMap<Id, Driver> = self.runs.iter().map(|r| (r.body, r.driver)).collect();
         // Each skill's step is a unit in K11's wrapper (K18 #3160): one that panics ends its own run by name.
-        let staged = beside::step(
+        let mut staged = beside::step(
             town.split(self.threads),
             beside::Reads {
                 controller: &self.controller,
@@ -1596,7 +1605,20 @@ impl Runner {
             wants.at = at;
             wants.marks = Some(marks);
         }
-        let mut refused = hand_on_threads(&staged, &mut self.controller, self.threads);
+        let followers = self
+            .runs
+            .iter()
+            .filter(|r| r.skill.shape().name.as_str() == skills::orders::FOLLOW)
+            .map(|r| r.body)
+            .collect();
+        let mut refused = town.guard_followers(
+            &self.controller,
+            &followers,
+            &self.activity_memberships,
+            &mut staged.controls,
+            self.tick,
+        );
+        refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
         let mut queued: BTreeSet<Id> = self

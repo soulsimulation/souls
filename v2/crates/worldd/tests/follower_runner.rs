@@ -48,3 +48,31 @@ fn a_real_follow_keeps_walker_distance_from_a_stranger() {
         assert_eq!(b, original, "a follower never moves the stranger");
     }
 }
+
+#[test]
+fn runner_uses_all_current_memberships_and_forgets_a_leave() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let step = |shared: bool| {
+        let (mut town, mut runner, [follower, _, stranger]) = world();
+        let (first, second) = (common::id(82_001), common::id(82_002));
+        let mut groups = BTreeMap::from([
+            (follower, BTreeSet::from([first, second])),
+            (stranger, BTreeSet::from([second])),
+        ]);
+        runner.activity_memberships(groups.clone());
+        if !shared {
+            groups.get_mut(&follower).unwrap().remove(&second);
+            runner.activity_memberships(groups);
+        }
+        let before = runner.controller.body(follower).unwrap().pose.position;
+        runner.tick(&mut town).unwrap();
+        runner.controller.body(follower).unwrap().pose.position.x - before.x
+    };
+    let shared = step(true);
+    let left = step(false);
+    assert!(
+        shared > left,
+        "a second shared activity exempts the pair, leaving removes the exemption"
+    );
+    assert!(left > 0, "the guard permits a safe forward step");
+}
