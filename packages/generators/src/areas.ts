@@ -40,10 +40,27 @@ export const SPORTS: Record<string, { L: number; W: number; surface: string }> =
   football: { L: 100, W: 64, surface: 'grass' }, tennis: { L: 23.77, W: 10.97, surface: 'court' }, basketball: { L: 28, W: 15, surface: 'court' },
   petanque: { L: 15, W: 4, surface: 'gravel' }, volleyball: { L: 16, W: 8, surface: 'sand' },
 };
+/** A pitch fence's gate width, m: `make.args.gate` (core/tennis-court@2, #5628), else 0, no gate. */
+export const gateOf = (args: Record<string, unknown> | undefined): number => (typeof args?.gate === 'number' && args.gate > 0 ? args.gate : 0);
+/** A pitch fence's straight runs round its area, `[from, to]`, in the order its sides are fenced. With a gate (`gate` m, more
+ *  than 0) each short end (a side across the long axis) longer than the gate and a metre more is two runs with an opening that
+ *  wide in its middle: whoever is inside walks out (#5628: Eden's courts were fenced all round, and a Soul put inside stayed).
+ *  With none, one run per side, as before. */
+export function fenceRuns(area: Vec2[], gate = 0): [Vec2, Vec2][] {
+  const f = areaFrame(area), runs: [Vec2, Vec2][] = [];
+  for (let i = 0, j = area.length - 1; i < area.length; j = i++) {
+    const a = area[j], b = area[i], l = hyp(b[0] - a[0], b[1] - a[1]);
+    const across = l > 0 && Math.abs((b[0] - a[0]) * f.u[0] + (b[1] - a[1]) * f.u[1]) / l < 0.5;
+    if (!(gate > 0 && across && l > gate + 1)) { runs.push([a, b]); continue; }
+    const at = (t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    runs.push([a, at((l - gate) / (2 * l))], [at((l + gate) / (2 * l)), b]);
+  }
+  return runs;
+}
 export const pitchGen: Generator = {
   id: 'pitch/1', form: 'area', owner: 'L3', doc: 'A sports pitch laid out in the area (longest side = length): line markings, goals/nets/hoops/borders as parts. football, tennis, basketball, petanque, volleyball.',
   params: { sport: { type: 'enum', values: ['football', 'tennis', 'basketball', 'petanque', 'volleyball'], default: 'football' }, color: { type: 'color', doc: 'surface colour override' }, fence: { type: 'bool', default: false } },
-  physics({ params, shape }) {
+  physics({ params, shape, args }) {
     const area = areaOf(shape), sport = String(params.sport ?? 'football'), f = areaFrame(area), sp = SPORTS[sport] ?? SPORTS.football;
     const colliders: LocalOBB[] = [];
     const at = (a: number, b: number): Vec2 => [f.c[0] + f.u[0] * a + f.v[0] * b, f.c[1] + f.u[1] * a + f.v[1] * b];
@@ -52,7 +69,7 @@ export const pitchGen: Generator = {
     if (sport === 'tennis' || sport === 'volleyball') for (const side of [-1, 1]) colliders.push({ c: at(0, side * (f.hw + 0.3)), half: [0.06, 0.06], yaw, y0: 0, y1: sport === 'tennis' ? 1.07 : 2.43, tag: 'net-post' });
     if (sport === 'basketball') for (const e of [-1, 1]) colliders.push({ c: at(e * (f.hl - 0.4), 0), half: [0.12, 0.12], yaw, y0: 0, y1: 3.4, tag: 'hoop-post' });
     const fenceH = params.fence === true ? (sport === 'tennis' ? 3 : 1.2) : 0;
-    if (fenceH) for (let i = 0, j = area.length - 1; i < area.length; j = i++) { const a = area[j], b = area[i], l = hyp(b[0] - a[0], b[1] - a[1]); colliders.push({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], half: [l / 2, 0.04], yaw: Math.atan2(-(b[1] - a[1]) / l, (b[0] - a[0]) / l), y0: 0, y1: fenceH, tag: 'fence' }); }
+    if (fenceH) for (const [a, b] of fenceRuns(area, gateOf(args))) { const l = hyp(b[0] - a[0], b[1] - a[1]); colliders.push({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], half: [l / 2, 0.04], yaw: Math.atan2(-(b[1] - a[1]) / l, (b[0] - a[0]) / l), y0: 0, y1: fenceH, tag: 'fence' }); }
     return { box: boxOfBounds(bounds2(area), 3), colliders, surfaces: [{ level: 0, y: 0.03, polygon: area, material: sp.surface === 'court' ? 'asphalt' : sp.surface, tag: `pitch:${sport}` }], slots: [], tris: 1200, notes: [`${sport} pitch ${(2 * f.hl).toFixed(1)} × ${(2 * f.hw).toFixed(1)} m (regulation ${sp.L} × ${sp.W})`] };
   },
 };

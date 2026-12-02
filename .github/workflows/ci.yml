@@ -452,6 +452,10 @@ jobs:
       - name: Local smoke
         timeout-minutes: 10
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
+      # #5604: forced start failures against the build the smoke used: each shows its message and Try again opens the page
+      - name: Start failures
+        timeout-minutes: 8
+        run: node apps/web/test/boot-failure.browser.mjs --dist apps/web/dist --out .local/e2e/ci/boot-failure
       - name: Upload the summary and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -461,6 +465,7 @@ jobs:
             .local/e2e/ci/summary.json
             .local/e2e/ci/shots/
             .local/e2e/ci/launcher.log
+            .local/e2e/ci/boot-failure/results.json
           if-no-files-found: warn
           retention-days: 14
 

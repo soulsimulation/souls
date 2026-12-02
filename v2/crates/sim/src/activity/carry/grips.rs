@@ -288,9 +288,13 @@ impl Holds {
     }
 }
 
+/// The inverse turn of `q` in its one byte form: its conjugate, or, for a half turn (w 0, whose conjugate the sign rule
+/// refuses), the same turn with every sign changed: a half turn is its own inverse (#5629).
 fn conj(q: Quat) -> R<Quat> {
     let [w, x, y, z] = q.parts();
-    Quat::new(w, -x, -y, -z).map_err(pose_refusal)
+    Quat::new(w, -x, -y, -z)
+        .or_else(|_| Quat::new(-w, x, y, z))
+        .map_err(pose_refusal)
 }
 
 /// Each carrier's hold of `load` (its kind's `grips`, [`grips_of`]), the load held at `held` in its carry's slot (its
@@ -629,6 +633,33 @@ mod tests {
                 Vec3::new(-900_000, 1_050_000, 0)
             ]
         );
+    }
+
+    /// A frame taken standing but turned round, a half turn about up (its rotation's `w` is 0), is held as one taken
+    /// the right way round: each carrier at the post on its own side, which is the frame's other post, so its hands are
+    /// the same points mirrored across the frame (x and z turned round). Its turn back is not refused by the sign rule
+    /// (#5629's fault, at the carry's grips).
+    #[test]
+    fn a_half_turned_standing_frame_is_held_at_the_posts_toward_its_carriers() {
+        let e = entry("construction", "rack_upright");
+        let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+        let half = Quat::new(0, 0, 1 << 30, 0).expect("a half turn about up");
+        let ahead = assign(&g, &load, (Vec3::ZERO, Quat::IDENTITY), id(1), id(2), &[]).unwrap();
+        let round = assign(&g, &load, (Vec3::ZERO, half), id(1), id(2), &[])
+            .expect("a half-turned frame is held");
+        assert_eq!(names(&round), names(&ahead));
+        for (r, a) in round.iter().zip(&ahead) {
+            assert_eq!(r.body, a.body);
+            for (p, q) in r.hands.iter().zip(a.hands) {
+                for (m, n) in [(p.x, -q.x), (p.y, q.y), (p.z, -q.z)] {
+                    assert!(
+                        (m - n).abs() <= 2,
+                        "{}: {p:?} is not {q:?} turned round",
+                        r.grip
+                    );
+                }
+            }
+        }
     }
 
     /// #5067: the lift's checks ([`Load::check_lift`], [`Load::check_sides`]) and the holds ([`assign`]) measure a

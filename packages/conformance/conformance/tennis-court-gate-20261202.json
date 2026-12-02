@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-02 #5628: a gate in the tennis court's fence. New immutable revision core-tennis-court@2 (core-kit/families/tennis-court-gate.family.ts): core-tennis-court@1 with make.args.gate 1.2, which pitch/1 reads to leave an opening 1.2 m wide in the middle of each short end of its fence, in its colliders and in its drawn fence. core-tennis-court@1 keeps its bytes and its closed fence (with no gate, pitch/1 makes the same four runs in the same order). Eden 2026's template places @2. Like @1, the gallery draws an area pitch only in a world with its shape, so @2 has the same rendering gap as @1 (world-fixture, the same reason), listed beside it in known-20261015.json, whose list is the only rendering-gap list the loader reads (supplements.ts). No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

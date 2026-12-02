@@ -137,3 +137,41 @@ test('a member stepping away and another joining: the name holds and the centre 
   assert.equal(f.of('w5'), null);
   assert.ok(worst < 0.1, `largest centre move in a frame ${worst.toFixed(3)} m (walking alone is 0.04)`);
 });
+
+test('gathered and still: four seated 4.6 m apart are one group after 4 s; two who pause near each other are not', () => {
+  // four benches round a fire, the Souls on them 4.6 m from their neighbours, facing the fire
+  const benches: Body[] = [[2.3, 2.3], [-2.3, 2.3], [-2.3, -2.3], [2.3, -2.3]].map(([x, z], k) => ({ id: 's' + k, at: (t: number): Vec3 => [x + jitter(t, k), 0, z + jitter(t, k + 4)], facing: () => Math.atan2(-z, -x) }));
+  const f = new GroupFinder();
+  run(f, benches, 0, 8, (t, groups) => {
+    if (t < 3.8) assert.equal(groups.length, 0, `t=${t.toFixed(2)}: not yet`);
+    if (t > 4.2) { assert.equal(groups.length, 1, `t=${t.toFixed(2)}: one group`); assert.equal(groups[0].members.length, 4); assert.equal(groups[0].source, 'near'); }
+  });
+  // two walkers who stop 4 m apart for two seconds, then walk on
+  const pause = (z: number, k: number): Body => ({ id: 'p' + k, at: (t) => [1.2 * (t < 3 ? t : t < 5 ? 3 : t - 2), 0, z], facing: () => 0 });
+  const g = new GroupFinder();
+  run(g, [pause(0, 0), pause(4, 1)], 0, 9, (t, groups) => assert.equal(groups.length, 0, `t=${t.toFixed(2)}`));
+});
+
+test('a group\'s line: the long axis of four on a court, none for a circle, steady while the players move', () => {
+  // four players, two at each end of a court along x, each moving 2 m to and fro
+  const court: Body[] = [[-10, -2], [-10, 2], [10, -2], [10, 2]].map(([x, z], k) => ({ id: 'q' + k, at: (t: number): Vec3 => [x + Math.sin(t * 1.3 + k), 0, z + Math.sin(t * 0.9 + 2 * k)], facing: () => (x < 0 ? 0 : Math.PI) }));
+  const game: GroupActivity = { id: 'act:game', name: null, started: true, members: court.map((b) => ({ body: b.id })) };
+  // (the court is wider than ACT_REACH from its median: within it here)
+  const f = new GroupFinder();
+  run(f, court.map((b) => ({ ...b, at: (t: number): Vec3 => { const p = b.at(t); return [p[0] * 0.45, 0, p[2]]; } })), 0, 20, (t, groups) => {
+    if (t < 0.5) return;
+    assert.equal(groups.length, 1);
+    const g = groups[0];
+    assert.ok(g.line !== null, `t=${t.toFixed(2)}: a line`);
+    assert.ok(Math.abs(Math.sin(g.line!)) < 0.2, `t=${t.toFixed(2)}: along x, ${g.line}`);
+    assert.equal(g.scene.line, g.line); assert.equal(g.scene.id, g.id);
+    assert.deepEqual(g.input.things?.map((th) => th.id), [g.id + ':ring']);
+    assert.ok(g.subject.shell > 4, 'the shell reaches the players');
+  }, () => [game]);
+  // a circle of five: none
+  const ring: Body[] = [0, 1, 2, 3, 4].map((k) => { const b = (k * 2 * Math.PI) / 5; return { id: 'c' + k, at: (t: number): Vec3 => [1.5 * Math.cos(b) + jitter(t, k), 0, 1.5 * Math.sin(b) + jitter(t, k + 9)], facing: () => b + Math.PI }; });
+  run(new GroupFinder(), ring, 0, 6, (t, groups) => { if (t > 2) assert.equal(groups[0].line, null); });
+  // two people always have one
+  const two: Body[] = [{ id: 'a', at: () => [0, 0, 0], facing: () => 0 }, { id: 'b', at: () => [0, 0, 1.4], facing: () => Math.PI }];
+  run(new GroupFinder(), two, 0, 3, (t, groups) => { if (t > 2) assert.ok(groups[0].line !== null && Math.abs(Math.cos(groups[0].line!)) < 1e-6); });
+});
