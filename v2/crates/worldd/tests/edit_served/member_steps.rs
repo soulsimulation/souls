@@ -425,10 +425,10 @@ impl Case {
                 .iter()
                 .flat_map(|p| &p.effects)
                 .find_map(|e| {
-                    if got.entries.contains(&e.envelope.sequence) {
-                        if let Cause::Intent(i) = e.envelope.cause {
-                            return Some(i);
-                        }
+                    if got.entries.contains(&e.envelope.sequence)
+                        && let Cause::Intent(i) = e.envelope.cause
+                    {
+                        return Some(i);
                     }
                     None
                 })
