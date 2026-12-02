@@ -79,6 +79,11 @@ const sample = () => {
     du: i % 3 === 0 ? du() : undefined, health,
   };
   fs.appendFileSync(out, JSON.stringify(line) + '\n');
+  if (i % 30 === 0) {
+    const top = Object.entries(cpu ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v}`).join(',');
+    console.log(`fine ${new Date().toISOString()} anon ${line.world ? (line.world.anonKb / 1024).toFixed(0) : '-'} MB`
+      + ` over ${health?.over_budget ?? '-'} ticks ${health?.ticks?.count ?? '-'} top ${top}`);
+  }
   i += 1;
   if (fs.existsSync(path.join(dir, 'STOP'))) process.exit(0);
 };
