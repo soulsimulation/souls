@@ -90,3 +90,19 @@ export function faceShows(entity: string, field: string, index: number, s: Shown
   shown.set(key, s);
   s.redraw(slideOf(wordsOf(entity, field)));
 }
+
+/** A thing left the world (the stream no longer holds it): its words go, and its faces let go of their pictures. */
+export function forgetText(entity: string): void {
+  const prefix = `${entity}\u0000`;
+  for (const k of [...words.keys()]) if (k.startsWith(prefix)) words.delete(k);
+  for (const [k, s] of [...shown]) if (k.startsWith(prefix)) { shown.delete(k); s.dispose(); }
+}
+
+/** The page left the world (or changed to another): every thing's words and faces go. */
+export function forgetAllText(): void {
+  for (const s of shown.values()) s.dispose();
+  shown.clear(); words.clear();
+}
+
+/** How many words and faces are kept (for tests: nothing outlives its thing or its world). */
+export const textHeld = (): { words: number; faces: number } => ({ words: words.size, faces: shown.size });

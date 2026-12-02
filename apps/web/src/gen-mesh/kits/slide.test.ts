@@ -1,7 +1,7 @@
 // #5766: a slide's words are untrusted plain text: capped, control characters dropped, first line the title.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SLIDE_LIMITS, faceShows, showText, slideOf, wordsOf, type Slide } from './slide.ts';
+import { SLIDE_LIMITS, faceShows, forgetAllText, forgetText, showText, slideOf, textHeld, wordsOf, type Slide } from './slide.ts';
 
 test('a slide is a title and up to five short lines of plain text; nothing is a slide when empty', () => {
   assert.equal(slideOf(null), null);
@@ -41,4 +41,19 @@ test('a face draws its field\'s words at once, keeps them while a reference\'s w
   assert.equal(seen.at(-1), null, 'cleared');
   faceShows('e1', 'slide', 0, { redraw: () => {}, dispose: () => disposed++ });
   assert.equal(disposed, 1, 'a rebuilt thing\'s face lets go of the old picture');
+});
+
+test('a thing that leaves, or a world the page leaves, takes its words and faces with it', () => {
+  forgetAllText();
+  let disposed = 0;
+  const face = { redraw: () => {}, dispose: () => disposed++ };
+  faceShows('gone', 'slide', 0, face); showText('gone', 'slide', 'Bye');
+  faceShows('kept', 'slide', 0, face); showText('kept', 'slide', 'Hi');
+  forgetText('gone');
+  assert.equal(disposed, 1, 'the removed thing\'s face lets go of its picture');
+  assert.equal(wordsOf('gone', 'slide'), null);
+  assert.deepEqual(textHeld(), { words: 1, faces: 1 }, 'another thing keeps its slide');
+  forgetAllText();
+  assert.equal(disposed, 2);
+  assert.deepEqual(textHeld(), { words: 0, faces: 0 }, 'nothing outlives the world');
 });

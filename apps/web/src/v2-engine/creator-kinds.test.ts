@@ -282,4 +282,12 @@ test('#5766: a text face (looks.shape.faces) draws through the sign mesh, and a 
   k.apply([node('w.1', 'eden:hall_board@1220ab', [0, 0, 0])], []);
   k.next(layer, 2);
   assert.deepEqual(heard.at(-1), [entityId('w.1'), 'page', undefined], 'a cleared page: the field is no longer held');
+  const { faceShows, showWords, textHeld, forgetAllText } = await import('../gen-mesh/kits/slide.ts');
+  forgetAllText();
+  let disposed = 0;
+  faceShows(entityId('w.1'), 'page', 0, { redraw: () => {}, dispose: () => disposed++ });
+  showWords(entityId('w.1'), 'page', 'Tides');
+  k.apply([], ['w.1']);
+  assert.equal(disposed, 1, 'a removed board lets go of its slide\'s picture');
+  assert.deepEqual(textHeld(), { words: 0, faces: 0 }, 'and of its words');
 });

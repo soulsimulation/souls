@@ -25,6 +25,7 @@ import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
 import { streamReadUrl } from './stream-cdn.ts';
 import { arrivalMark } from '../arrival-marks.ts';
+import { forgetAllText } from '../gen-mesh/kits/slide.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
 
 // The inline config as the page arrived with it: the app takes (deletes) window.__simConfig at its first config read
@@ -175,7 +176,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching });
       force((n) => n + 1);
     }, 200);
-    return () => { stopped = true; clearInterval(t); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); releaseHeldKinds(); };
+    return () => { stopped = true; clearInterval(t); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }

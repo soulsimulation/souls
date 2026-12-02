@@ -14,7 +14,7 @@
 // held (a book picked up from a table is not also drawn on the table), and drawn again, where v2 has it, once it is
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
-import { showText } from '../gen-mesh/kits/slide.ts';
+import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
@@ -316,7 +316,7 @@ export class WorldState {
     const tick = 'to' in c && typeof c.to === 'number' ? Math.ceil(c.to / TICK_US) : 0;
     for (const id of c.removed) {
       this.nodes.delete(id);
-      const o = this.origins.get(id); if (o) { this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
+      const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
       const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.captured.delete(id); }
     }
     let moves = false;

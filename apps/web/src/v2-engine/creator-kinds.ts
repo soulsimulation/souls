@@ -23,7 +23,7 @@ import { layerDraws } from './layer-draws.ts';
 import { placedDef, shapeOf } from './source/stream-scene.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
-import { showText } from '../gen-mesh/kits/slide.ts';
+import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -225,6 +225,7 @@ export class CreatorKinds {
       sourcesChanged ||= this.nodes.get(id)?.defBodies !== undefined;
       const o = this.nodes.get(id)?.origin;
       if (o && !o.includes('/')) this.gone.add(o);
+      if (this.nodes.has(id)) forgetText(entityId(id)); // #5766: its slide's words and faces go with it
       this.nodes.delete(id);
       const full = this.definers.get(id);
       if (full === undefined) continue;

@@ -300,7 +300,7 @@ function slidePlane(entity: string, f: Face, index: number): THREE.Mesh {
   plane.position.set(...f.at); plane.rotation.set(f.pitch ?? 0, f.yaw ?? 0, 0, 'YXZ'); plane.name = 'slide-face';
   faceShows(entity, f.shows!, index, {
     redraw(slide) { drawSlide(canvas, slide, f); texture.needsUpdate = true; plane.material = slide && f.lit ? glow : matte; plane.userData.slide = slide; },
-    dispose() { texture.dispose(); glow.dispose(); matte.dispose(); },
+    dispose() { texture.dispose(); glow.dispose(); matte.dispose(); plane.geometry.dispose(); canvas.width = canvas.height = 0; },
   });
   return plane;
 }
