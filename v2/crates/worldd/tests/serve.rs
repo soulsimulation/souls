@@ -2718,13 +2718,14 @@ fn sleeps(d: &Path, alarms: &Path, case: &str) -> Result<(), String> {
         let _ = BufReader::new(err).read_to_string(&mut all);
         all
     });
-    // Its stdout is read until it listens; then, by the case, read on, left with no reader, or full and unread.
+    // Its stdout is read until it is ready (the `build:` line its main thread says just after `listening`, a start-up
+    // print and none of the exits here); then, by the case, read on, left with no reader, or full and unread.
     let (tx, listening) = channel();
     std::thread::spawn(move || {
         let mut r = BufReader::new(out);
         let mut l = String::new();
         while r.read_line(&mut l).is_ok_and(|n| n > 0) {
-            if l.starts_with("listening") {
+            if l.starts_with("build: ") {
                 let _ = tx.send(Some(r.into_inner()));
                 return;
             }
