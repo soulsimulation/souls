@@ -231,15 +231,17 @@ fn hall_on(
     lockstep: bool,
     store: Mem,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
-    hall_gone(tag, lockstep, store, worldd::away::GONE_AFTER)
+    hall_gone(tag, lockstep, store, worldd::away::GONE_AFTER, None)
 }
 
-/// [`hall_on`] where a Soul's client away `gone_after` is gone (#5378's away rule).
+/// [`hall_on`] where a Soul's client away `gone_after` is gone (#5378's away rule), taking checkpoints into
+/// `checkpoints` when given (K5, every 4 KiB of log).
 fn hall_gone(
     tag: &str,
     lockstep: bool,
     store: Mem,
     gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
     let old = world();
     let header = hall_header(&old);
@@ -271,6 +273,7 @@ fn hall_gone(
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = lockstep;
     cfg.gone_after = gone_after;
+    cfg.checkpoints = checkpoints.map(|d| (d, 4_096));
     cfg.bodies = Some(Box::new(|_| hall_bodies()));
     cfg.engine = Some((rules, Vec::new()));
     let mut kinds = entries();
@@ -674,13 +677,17 @@ fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
 /// #5759: a listener seated on the hall's bench through the lecture's `attend` form whose Soul's client goes away
 /// (#5378's away rule, here 1 s) stands up beside its seat by the world's rise, the wind-down's own (no teleport: B3's
 /// rise to the seat's stand point), so the form's listener link ends with the seat (E14b) and the seat is free for the
-/// next Soul. A client that comes back within the time keeps its seat and its link. Started again from its log, the
-/// world reads the same.
+/// next Soul. A client that comes back within the time keeps its seat and its link. Started again from its log, or from
+/// its newest checkpoint, the world reads the same.
 #[test]
 fn a5759_a_listener_away_too_long_stands_up_and_frees_its_seat() {
     const GONE: replica::time::Micros = 1_000_000;
     const TICKS: i64 = 20; // GONE at 50 ms a tick
-    let (world, store, initial, _) = hall_gone("away", true, Mem::default(), GONE);
+    // This run's own checkpoint folder (K5), new.
+    let dir = std::env::temp_dir().join(format!("a5759-ckpt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (world, store, initial, _) =
+        hall_gone("away", true, Mem::default(), GONE, Some(dir.clone()));
     let tell = |world: &answers::World, rows: Vec<(Id, bool)>, whole: bool| {
         world
             .events
@@ -762,17 +769,33 @@ fn a5759_a_listener_away_too_long_stands_up_and_frees_its_seat() {
     );
     assert_eq!(seated, vec![(w2(), east_bench())]);
     world.stop();
+    let ckpts = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("ckpt-"))
+        .count();
+    assert!(ckpts > 0, "a checkpoint was taken");
 
-    // Started again from its log: the same seats and links.
-    let (world, store, _, _) = hall_on("away", true, store);
-    let (_, now, again) = run_to(&world, 0, None);
-    let r = replay(&initial, &store);
-    println!(
-        "#5759 after a restart: tick {now}, seated {again:?}, listeners {}",
-        listeners(&r, hall_lecture())
-    );
-    assert_eq!(again, seated, "the same seats after a restart");
-    assert_eq!(parent(&r, w1()), (Some(ground()), None));
-    assert_eq!(listeners(&r, hall_lecture()), 1, "w2 alone listening");
-    world.stop();
+    // Started again from its log alone, then from its newest checkpoint: the same seats, links and places.
+    for (how, from) in [("log", None), ("checkpoint", Some(dir.clone()))] {
+        let (world, store, _, _) =
+            hall_gone("away", true, store.clone(), worldd::away::GONE_AFTER, from);
+        let (_, now, again) = run_to(&world, 0, None);
+        let r = replay(&initial, &store);
+        println!(
+            "#5759 after a restart from its {how}: tick {now}, seated {again:?}, w1 in {:?} at {:?}, listeners {}",
+            parent(&r, w1()),
+            at(&r, w1()),
+            listeners(&r, hall_lecture())
+        );
+        assert_eq!(again, seated, "{how}: the same seats");
+        assert_eq!(parent(&r, w1()), (Some(ground()), None), "{how}");
+        assert_eq!(at(&r, w1()), stood, "{how}: w1 where it stood");
+        assert_eq!(
+            listeners(&r, hall_lecture()),
+            1,
+            "{how}: w2 alone listening"
+        );
+        world.stop();
+    }
 }
