@@ -76,3 +76,12 @@ test('a membership-only build parent under the plan is not a held part', () => {
   assert.equal(rows[0].part, 'p.1');
   assert.equal(rows[0].crew, 'c.1');
 });
+
+test('a membership parent does not report its child crew as a carried part', () => {
+  const nodes = held();
+  nodes.set('build.1', {id: 'build.1', kind: 'mars:carry_activity@1', parent: 's.1',
+    crewMembers: [{body: 'b.1'}, {body: 'b.2'}], carryField: 'absent'});
+  nodes.set('child.1', {id: 'child.1', kind: 'mars:carry_activity@1', parent: 'build.1',
+    crewMembers: [], carryField: 'absent'});
+  assert.deepEqual(holdersOf(nodes, slotMm).map(row => row.part), ['p.1']);
+});
