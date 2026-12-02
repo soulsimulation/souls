@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-02 #5734: new revisions of the five standard construction parts and carry entry. carry state.member_steps opts its started assembly members into world-authored steps caused by each live join. member_stand_mm is the distance from geometry bounds middle along the carried long axis, positive for the front and negative for the back; existing reach admission still applies. rack_upright_12ft member_raise_foot_mm states the loose frame foot offset before raising, independently of final seated yaw. No dimensions, connectors, reach limits or support rules change. Prior revisions remain identified by their original bytes.",
+  "findings": []
+}
