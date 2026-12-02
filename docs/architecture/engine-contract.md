@@ -5,6 +5,15 @@ adapter (`packages/engine-mars`, `ENGINE=mars`, used by every launcher world) an
 (`packages/engine-toy`, the default when `ENGINE` is unset). Names mirror the Mars engine
 ([Mars engine overview](../mars/README.md)).
 
+## Taking part in an activity
+
+Taking part is a fifth order, alongside ranked fallbacks, a held stance, follow and standing in a queue.
+A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives it
+names its join as the cause. Leave is always accepted and leaves the Soul free where it stands. A load stays
+supported by the remaining holders or is set down safely; nobody or no load passes through fixed geometry,
+and no part is seated or lowered onto a Soul. The world runs the entry's listed steps, never a Soul's mind.
+See [group builds](group-builds.md) and [intent rule 5](../../v2/docs/intents.md).
+
 ## Shared types
 
 | Here | Mars source |
