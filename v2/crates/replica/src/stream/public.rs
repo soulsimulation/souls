@@ -39,7 +39,7 @@ fn baseline_format(b: &[u8]) -> Option<u64> {
 }
 
 /// A part's context (field 10), plain or packed, as its plain map.
-fn read_context(b: &[u8]) -> R<BTreeMap<u64, Value>> {
+pub fn read_context(b: &[u8]) -> R<BTreeMap<u64, Value>> {
     let m = read_map(b, "public context")?;
     if m.len() == 2 && m.get(&1) == Some(&Value::Uint(PACKED)) {
         return read_map(&super::lz::unpack(bytes(field(&m, 2)?)?)?, "public context");
