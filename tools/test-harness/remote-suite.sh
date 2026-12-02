@@ -15,6 +15,8 @@ while [ $# -gt 0 ]; do case "$1" in --ref) REF="$2"; shift;; --baseline-ref) BAS
   --only) ONLY="$2"; shift;; *) echo "unknown arg $1"; exit 2;; esac; shift; done
 # --only V1-types,V4-web,…: a scoped candidate run (release-gate.sh --scope auto) of exactly these contract steps
 command -v modal >/dev/null || { echo "modal CLI not found: pip install modal && modal token new"; exit 2; }
+# Current Modal clients refuse image builder 2023.12, the workspace default, so the gate image is built with 2025.06
+export MODAL_IMAGE_BUILDER_VERSION="${MODAL_IMAGE_BUILDER_VERSION:-2025.06}"
 [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] || echo "note: uncommitted changes are NOT shipped (git archive $REF)"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
