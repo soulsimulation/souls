@@ -544,6 +544,7 @@ async fn walk_goal_two_souls_on_ring_places_with_the_point_free_both_stop_short(
     let at = stood(&dir);
     let off = [gap(at[&body[0]], goal), gap(at[&body[1]], goal)];
     let got = [ga, gb];
+    let mut short = 0;
     for k in 0..2 {
         let o = 1 - k;
         let f = move_ended(&dir, body[k]);
@@ -582,7 +583,12 @@ async fn walk_goal_two_souls_on_ring_places_with_the_point_free_both_stop_short(
                 k + 1,
                 off[o] / 1000
             );
+            short += 1;
         }
     }
+    assert!(
+        short > 0,
+        "at least one Soul stops short with the point free"
+    );
     drop(served);
 }
