@@ -1,0 +1,95 @@
+const token = location.hash.slice(1);
+// Keep the capability out of history/referrers; it is never read from world or log text.
+history.replaceState(null, '', '/');
+const node = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const time = (v) => { if (v === null || v === undefined) return 'Time not recorded'; const d = new Date(v); return Number.isFinite(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Time not recorded'; };
+const key = (soul, id) => `intention-${encodeURIComponent(soul)}-${encodeURIComponent(id)}`;
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-souls-dashboard': token, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  if (!r.ok) throw new Error('Could not read this local session. Reopen the dashboard command if needed.');
+  return r.json();
+}
+function outcome(parent, rows) {
+  if (!rows?.some((r) => r.action || r.receipt)) { parent.append(node('p', 'No act result recorded for this wake.', 'muted')); return; }
+  for (const r of rows.filter((r) => r.action || r.receipt)) parent.append(node('p', `${r.action?.verbs.join(', ') || 'Act'} · receipt ${r.receipt?.sequence ?? r.action?.sequence ?? 'not recorded'} · ${r.receipt?.phase ?? 'sent; final result not recorded'}${r.receipt?.code ? ` · ${r.receipt.code}` : ''}`, 'evidence'));
+}
+async function refresh() {
+  const notice = document.querySelector('#notice');
+  try {
+    const data = await api('/api/review'), review = data.away;
+    document.querySelector('#mode').textContent = `Away is ${review.mode}${review.failedStarts ? ` · ${review.failedStarts} failed starts` : ''}`;
+    const warnings = [];
+    if (review.dropped) warnings.push(`${review.dropped} older log rows are no longer retained.`);
+    if (review.invalid) warnings.push(`${review.invalid} incomplete or invalid log rows could not be read.`);
+    if (review.unreadable) warnings.push('The log could not be read.');
+    if (review.mode === 'unknown') warnings.push('Away mode could not be read; its state is unknown.');
+    notice.textContent = warnings.join(' ');
+    const root = document.querySelector('#review'), nav = document.querySelector('#souls-nav'); root.replaceChildren(); nav.replaceChildren();
+    const ids = [...new Set([...data.souls.map((s) => s.id), ...review.events.map((e) => e.soul)])];
+    if (!ids.length) root.append(node('p', 'No Souls live in this home yet.', 'empty'));
+    for (const id of ids) {
+      const meta = data.souls.find((s) => s.id === id), snapshot = review.souls.find((s) => s.soul === id), events = review.events.filter((e) => e.soul === id);
+      const section = node('section'); section.id = `soul-${encodeURIComponent(id)}`;
+      const link = node('a', meta?.name ?? id); link.href = `#${section.id}`; nav.append(link);
+      section.append(node('h2', meta?.name ?? id), node('p', meta?.world ?? 'Local Soul', 'eyebrow'));
+      if (!snapshot?.available) section.append(node('p', 'Client unavailable. Current intentions and cancellations cannot be verified; this history may be incomplete.', 'warning'));
+      else {
+        section.append(node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ?? (snapshot.connected ? 'Client connected.' : 'Client disconnected.')));
+        if (snapshot.pending.length) {
+          section.append(node('h3', 'Waiting for review'));
+          for (const p of snapshot.pending) section.append(node('p', `${time(p.happenedAt)} · ${p.reason ?? 'Reason not recorded'}${p.eligible ? '' : ' · resting: budget or eligibility limit'}${p.missed ? ' · missed while offline' : ''}`));
+        }
+      }
+      section.append(node('h3', 'Intentions'));
+      if (snapshot?.discardedOutcomes || snapshot?.discardedCancellations) section.append(node('p', `${snapshot.discardedOutcomes} older outcomes and ${snapshot.discardedCancellations} older cancellations no longer retained.`, 'warning'));
+      const intentions = new Map((snapshot?.intentions ?? []).map((i) => [i.intentionId, i]));
+      // Old history is navigable, but is never sufficient authority to enable cancellation.
+      for (const c of [...(snapshot?.cancelled ?? []), ...(snapshot?.outcomes ?? [])].filter((r) => r.intentionId)) if (!intentions.has(c.intentionId)) intentions.set(c.intentionId, { ...c, historical: true });
+      for (const e of events) if (e.intentionId && !intentions.has(e.intentionId)) intentions.set(e.intentionId, { intentionId: e.intentionId, reason: e.reason, historical: true });
+      if (!intentions.size) section.append(node('p', snapshot?.available ? 'No current intentions reported.' : 'Current intentions unknown.', 'muted'));
+      for (const i of intentions.values()) {
+        const card = node('div', undefined, 'intention'); card.id = key(id, i.intentionId);
+        card.append(node('strong', i.reason ?? i.intentionId), node('p', `${i.intentionId}${i.kind ? ` · ${i.kind}` : ''}${i.status ? ` · ${i.status}` : ''}`, 'muted'));
+        const cancelled = snapshot?.cancelled?.find((c) => c.intentionId === i.intentionId);
+        if (cancelled) card.append(node('p', `Cancelled · ${time(cancelled.happenedAt)}`));
+        else if (i.historical) card.append(node('p', 'History only; current status is not reported.', 'muted'));
+        else {
+          const button = node('button', 'Cancel intention'); button.type = 'button';
+          button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+              const result = await api('/api/cancel', { soul: id, intentionId: i.intentionId });
+              if (!result.ok) throw new Error(result.detail ?? result.code ?? 'Cancellation was not confirmed.');
+              await refresh(); document.querySelector('#notice').textContent = 'Intention cancelled. Future work is prevented. An already sent act is unchanged.';
+            } catch (e) { notice.textContent = e.message; button.disabled = false; }
+          }); card.append(button);
+        }
+        section.append(card);
+      }
+      if (snapshot?.outcomes?.length) {
+        section.append(node('h3', 'Confirmed turn records'));
+        for (const r of [...snapshot.outcomes].reverse()) {
+          const record = node('article', undefined, 'event');
+          record.append(node('p', `${r.event ?? 'recorded'} · ${time(r.happenedAt)}`, 'eyebrow'), node('p', r.outcome ?? 'No review outcome recorded.'), node('p', `Wake: ${r.wakeId ?? 'not recorded'} · Turn: ${r.turnId ?? 'not recorded'}`, 'muted'));
+          if (r.intentionId) { const a = node('a', `Intention: ${r.intentionId}`); a.href = `#${key(id, r.intentionId)}`; record.append(a); }
+          outcome(record, [r]); section.append(record);
+        }
+      }
+      section.append(node('h3', 'Wake history'));
+      if (!events.length) section.append(node('p', 'No retained wake history. This does not prove that no work happened.', 'empty'));
+      for (const e of [...events].reverse()) {
+        const card = node('article', undefined, `event ${e.event}`);
+        card.append(node('p', `${e.event.toUpperCase()} · ${time(e.at)}`, 'eyebrow'), node('h4', e.reason ?? 'Reason not recorded'));
+        card.append(node('p', `Wake originally ${time(e.happenedAt)} · ${e.wakeId}`, 'muted'));
+        if (e.intentionId) { const a = node('a', `Intention: ${e.intentionId}`); a.href = `#${key(id, e.intentionId)}`; card.append(a); }
+        card.append(node('p', `Turn: ${e.turnId ?? 'not started / not recorded'}`, 'muted'), node('p', e.outcome ?? (e.event === 'started' ? 'Turn started; its result is not recorded here.' : e.event === 'queued' ? 'Waiting; no completion recorded.' : 'No outcome recorded.')));
+        const recorded = (snapshot?.outcomes ?? []).filter((r) => r.wakeId === e.wakeId && r.turnId === e.turnId);
+        outcome(card, recorded.length ? recorded : [e]);
+        section.append(card);
+      }
+      root.append(section);
+    }
+  } catch (e) { notice.textContent = e.message; }
+}
+document.querySelector('#refresh').addEventListener('click', refresh);
+await refresh();
