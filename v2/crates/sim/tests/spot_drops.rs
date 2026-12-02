@@ -1,7 +1,7 @@
-//! world-memory-growth: dropping the spot tables no one holds is invisible. A busy run on N2's test world (crowds
-//! sent to one point, so overflow points are granted, and walkers spread over the ground, sent again to targets they
-//! asked before) gives the same grants, releases and refusals, and leaves every body in the same place, whether the
-//! tables are dropped after every tick or only as the world drops them.
+//! world-memory-growth: dropping the spot tables no one holds is invisible. A busy run on N2's test world (a crowd
+//! sent to one point a wave, and walkers spread over the ground, sent again to points asked before) gives the same
+//! grants, releases and refusals, and leaves every body in the same place, whether the tables are dropped after every
+//! tick or only as the world drops them.
 //!
 //! `cargo test -p sim --release --test spot_drops -- --nocapture`
 
@@ -31,12 +31,12 @@ fn run(drop_every_tick: bool) -> (Vec<Entry>, Vec<(u64, Vec3)>, usize) {
     let mut dropped = 0;
     for wave in 0..6i64 {
         for k in 0..24i64 {
-            // Half the walkers crowd one point a wave (beyond its places: overflow); the rest spread over twelve
-            // points, each wave's choice a shift of the last, so targets are asked again after their tables went.
+            // Half the walkers crowd one point a wave; the rest go two by two to six of the twelve points, four on from
+            // the last wave's, so a point is left for a wave or two and asked again after its table went.
             let target = if k < 12 {
                 point(wave % 3)
             } else {
-                point((k + wave * 5) % 12)
+                point(((k - 12) / 2 + wave * 4) % 12)
             };
             let from = Vec3::new(
                 (k % 6 - 3) * 2_500_000,
