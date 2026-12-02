@@ -135,14 +135,17 @@ pub fn away(at: Vec3, line: (Vec3, Vec3)) -> i64 {
 
 /// The smallest step that takes a still body at `at` on `node` out of the walker's `line` (from, to), when it is on
 /// that line (within [`CLEAR`] across it, between the walker and the line's end): across the line to [`CLEAR`] from
-/// it, the nearer side first, then each side a [`CLEAR`] further, up to three; a point on legal ground and at least
-/// two standard radii from every body in `taken`. None when no such point is found.
+/// it, the nearer side first, then each side a [`CLEAR`] further, up to three; a point on legal ground, at least
+/// two standard radii from every body in `taken`, and one `walks` says the body could walk straight to from where it
+/// stands (#5628: never across a fence or a wall into ground no walk leaves, `Town::walks_straight_to`). None when no
+/// such point is found: the body is not moved, and the walker waits or goes round as for any blocked way.
 pub fn aside(
     world: &impl Unstick,
     node: Id,
     at: Vec3,
     line: (Vec3, Vec3),
     taken: &[Vec3],
+    walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let (a, b) = line;
     let (dx, dz) = (b.x - a.x, b.z - a.z);
@@ -174,7 +177,7 @@ pub fn aside(
                 at.z + (i128::from(nz) * i128::from(step) / i128::from(n)) as i64,
             );
             // Free first: in a crowd most spots are taken, and the ground's nearest point is the dearer question.
-            if taken.iter().all(|&t| len(t, to) >= apart) && world.legal(node, to) {
+            if taken.iter().all(|&t| len(t, to) >= apart) && world.legal(node, to) && walks(to) {
                 return Some(to);
             }
         }
@@ -986,7 +989,13 @@ impl Ladder {
                             )
                             .filter(|&at| len(at, sp) <= reach)
                             .collect::<Vec<_>>();
-                        if let Some(to) = aside(town, sn, sp, line, &taken) {
+                        let walks = |to| {
+                            runner
+                                .controller
+                                .body(s)
+                                .is_some_and(|b| town.walks_straight_to(b, to))
+                        };
+                        if let Some(to) = aside(town, sn, sp, line, &taken, walks) {
                             let track = Track {
                                 link: None,
                                 line: vec![to],
@@ -1259,7 +1268,7 @@ mod tests {
         );
         let mut spots = Vec::new();
         let mut taken: Vec<Vec3> = Vec::new();
-        while let Some(to) = aside(&Open, node, at, line, &taken) {
+        while let Some(to) = aside(&Open, node, at, line, &taken, |_| true) {
             spots.push(to);
             taken.push(to);
         }
@@ -1284,7 +1293,7 @@ mod tests {
             let bound = away(at, line);
             // Every spot it would try is taken, then places in a ring just inside and just past the bound.
             let mut taken: Vec<Vec3> = Vec::new();
-            while let Some(to) = aside(&Open, node, at, line, &taken) {
+            while let Some(to) = aside(&Open, node, at, line, &taken, |_| true) {
                 taken.push(to);
             }
             for _ in 0..1 + next(30).unsigned_abs() {
@@ -1300,8 +1309,8 @@ mod tests {
                 .copied()
                 .filter(|&t| len(t, at) <= bound)
                 .collect();
-            let whole = aside(&Open, node, at, line, &taken);
-            assert_eq!(aside(&Open, node, at, line, &near), whole, "case {case}");
+            let whole = aside(&Open, node, at, line, &taken, |_| true);
+            assert_eq!(aside(&Open, node, at, line, &near, |_| true), whole, "case {case}");
             found += usize::from(whole.is_some());
         }
         assert!(found > 100, "the cases step bodies aside ({found})");

@@ -918,6 +918,29 @@ impl Town {
             .unwrap_or(Size::Standard)
     }
 
+    /// Whether `body` could walk straight from where it stands to `to` (µm, its node's frame), #5628: both points on
+    /// one part of the map for its size, so a walk joins them, and the controller's dry run of that straight walk
+    /// reaching `to`, as a walk checks a straight line ([`View::search`]): no wall, fence or solid between, at its
+    /// radius. The world's step aside moves a still body only where this holds. Off the map (no dry ground within
+    /// the edge's rounding at either point): false.
+    pub fn walks_straight_to(&self, body: &Body, to: Vec3) -> bool {
+        let node = node_of(body);
+        let Ok((map, surfaces, ..)) = self.geometry(self.size_of(body.id)) else {
+            return false;
+        };
+        let p = body.pose.position;
+        let (Some(s), Some(a), Some(b)) = (
+            surfaces.get(&node),
+            map.spot_near(node, p, AT_EDGE),
+            map.spot_near(node, to, AT_EDGE),
+        ) else {
+            return false;
+        };
+        map.may_reach(a.piece, b.piece)
+            && Controller::probe(s, body, walk([to.x - p.x, to.z - p.z]), 1_000_000, 0)
+                .is_ok_and(|m| [m.pose.position.x, m.pose.position.z] == [to.x, to.z])
+    }
+
     /// A successful class change invalidates that body's line; refused changes never call this.
     pub fn set_class(&mut self, body: Id, size: Size) {
         if size == Size::Standard {
