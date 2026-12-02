@@ -23,9 +23,13 @@ done
 mkdir -p "$D/tmp"
 # XDG_CACHE_HOME is left as it is: Playwright's Chromium is installed for the user under its cache
 export TMPDIR=$D/tmp XDG_DATA_HOME=$D/share XDG_STATE_HOME=$D/state XDG_CONFIG_HOME=$D/config
-export COREPACK_HOME=$D/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-export npm_config_store_dir=$D/pnpm-store npm_config_cache=$D/npm-cache npm_config_update_notifier=false
-export SIM_ASSETS_CACHE=$D/assets CARGO_HOME=$D/cargo
+# the package store, caches and cargo home of this lane's first job (s3), which the checkout's node_modules was
+# installed from: a new store makes pnpm want to remove node_modules, which it refuses without a terminal
+C=$FARM_DATA/s3
+[ -d "$C/pnpm-store" ] || stop "no package store from the first job"
+export COREPACK_HOME=$C/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+export npm_config_store_dir=$C/pnpm-store npm_config_cache=$C/npm-cache npm_config_update_notifier=false
+export SIM_ASSETS_CACHE=$C/assets CARGO_HOME=$C/cargo
 export BRAIN_MODE=fake PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64
 unset PLAYWRIGHT_BROWSERS_PATH
 
