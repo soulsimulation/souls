@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-Prepare private offline inbox source checks without enabling retention or changing Soul presence.
+Add opt-in private offline inbox capture, bounded durable retention, and authenticated replay without changing Soul presence.

@@ -445,6 +445,19 @@ async fn serve(
         ok = ok && send(&mut socket, times::finish(frame)).await;
     }
 
+    let mut inbox_changes = gw.inbox.get().map(|inbox| inbox.changes());
+    if let Some(inbox) = gw.inbox.get()
+        && let Some(t) = &token
+    {
+        if inbox.register(&gw, grant, t.hash()).is_ok() {
+            if let Some(frame) = inbox.frame(&gw, grant) {
+                ok = ok && socket.send(Message::Text(frame.into())).await.is_ok();
+            }
+        } else {
+            ok = ok && socket.send(Message::Text(r#"{"inbox":{"version":1,"items":[],"losses":{"overflow":0,"expired":0},"lossId":"l_unavailable","coverage":{"complete":false},"refused":"inbox-unavailable"}}"#.into())).await.is_ok();
+        }
+    }
+
     // 4. Intents in, the stream out; view items out once it subscribes, to this socket alone (`views.rs`). Until the
     // gateway stops: then the socket closes with 1012 (O16). Or until it is let go for a full queue, its stream's or
     // its view items': then it closes with 1013 `agent.behind` at once, what is still queued not sent (#4979).
@@ -475,6 +488,10 @@ async fn serve(
                         if !crate::creator::permits(&gw,actor,authority) {
                             let _=send(&mut socket,control(token::REFUSED)).await;break;
                         }
+                        if token.as_ref().and_then(|t| gw.tokens.read().unwrap_or_else(|e| e.into_inner()).check(t)).is_none() {
+                            let _=send(&mut socket,control(token::REFUSED)).await;break;
+                        }
+                        if !gw.replaced(grant,attached.session) && gw.inbox.get().is_some_and(|inbox| inbox.ack(&gw,grant,t.as_str())) { continue; }
                         crate::mailbox::on_text(&gw, grant, attached.session, t.as_str());
                         continue;
                     }
@@ -504,6 +521,12 @@ async fn serve(
                         gw.receipts.write(&who, Outcome::Refusal);
                     }
                     ok = send_agent(&mut socket, binary(answer), &behind, &mut let_go).await;
+                }
+            }
+            _ = async { match &mut inbox_changes { Some(changed) => { let _ = changed.changed().await; }, None => std::future::pending().await } } => {
+                if token.as_ref().and_then(|t| gw.tokens.read().unwrap_or_else(|e| e.into_inner()).check(t)).is_none() { break; }
+                if let Some(inbox) = gw.inbox.get() && let Some(frame) = inbox.frame(&gw,grant) {
+                    ok = send_agent(&mut socket,Message::Text(frame.into()),&behind,&mut let_go).await;
                 }
             }
             Some(mail) = attached.mail.recv() => {
@@ -557,6 +580,9 @@ async fn serve(
         gw.views.end(n);
     }
     gw.detach(grant, attached.session);
+    if let Some(inbox) = gw.inbox.get() {
+        inbox.renew_after_disconnect(&gw, grant);
+    }
     // O8: its sync requests no longer hold the agent's place in the world's sync line.
     gw.link.sync_ended(&grant.key(), attached.session);
     // #4979: its reason and close frame, if it can still take them; either way the socket is dropped. A client that
