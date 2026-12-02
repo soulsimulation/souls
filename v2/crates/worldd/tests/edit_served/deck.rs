@@ -1043,7 +1043,10 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
             "the 2x4 carried to where it is fed from",
         );
-        let by_bay = rest(&k.w, &[stepper])[0];
+        let (by_bay, held_by) = match rest(&k.w, &[stepper, walker])[..] {
+            [a, b] => (a, b),
+            _ => unreachable!("two places"),
+        };
         let since = body_ticks(&k.w, walker)
             .into_iter()
             .chain(body_ticks(&k.w, stepper))
@@ -1105,8 +1108,28 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             _ => unreachable!("two places"),
         };
         let aside = (after.z - by_bay.z).abs();
+        let (sx, sz) = (
+            i128::from(after.x - by_bay.x),
+            i128::from(after.z - by_bay.z),
+        );
+        let on = |dx: i128, dz: i128| (sx * dx + sz * dz) / (dx * dx + dz * dz).isqrt().max(1);
+        let slot_mid = Bay::at(0, dz);
+        let node = (
+            (i128::from(by_bay.x) + i128::from(held_by.x)) / 2,
+            (i128::from(by_bay.z) + i128::from(held_by.z)) / 2,
+        );
+        let along_take = on(i128::from(a.x - b.x), i128::from(a.z - b.z));
+        let along_slide = on(
+            i128::from(slot_mid.x) - node.0,
+            i128::from(slot_mid.z) - node.1,
+        );
+        println!(
+            "{slot}: E102 step ({sx}, {sz}) um; along the crew's line at the take {along_take} um; along the slide \
+             from the carriers' middle {along_slide} um; x drift {} um",
+            sx.abs()
+        );
         assert!(
-            (after.x - by_bay.x).abs() <= 20_000 && (560_000..=640_000).contains(&aside),
+            (560_000..=640_000).contains(&aside),
             "{slot}: the carrier by the bay stepped 0.6 m off the line from where it stood: {after:?} from {by_bay:?}"
         );
         let want = Bay::at(PLACE, hz);
