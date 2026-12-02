@@ -47,3 +47,18 @@ test('the measured run separates setup actors and only observes after each parti
   assert.equal(result.pass, true);
   assert.equal(reads, 2);
 });
+
+test('filled places accept swapped identical staged parts but reject wrong kinds and foreign parts', async () => {
+  const {filledPlaces} = await import('./build-case.mjs');
+  const plan = {slots: {left: {kinds: ['mars:deck_beam']}, right: {kinds: ['mars:deck_beam']}}};
+  const nodes = new Map([
+    ['beam-a', {id: 'beam-a', kind: 'mars:deck_beam@fixture', parent: 'plan', slot: 2}],
+    ['beam-b', {id: 'beam-b', kind: 'mars:deck_beam@fixture', parent: 'plan', slot: 1}],
+  ]);
+  const staged = new Set(nodes.keys());
+  assert.deepEqual(filledPlaces(plan, 'plan', staged, nodes), ['left', 'right']);
+  nodes.get('beam-b').kind = 'mars:two_by_four@fixture';
+  assert.deepEqual(filledPlaces(plan, 'plan', staged, nodes), ['right']);
+  nodes.set('foreign', {id: 'foreign', kind: 'mars:deck_beam@fixture', parent: 'plan', slot: 1});
+  assert.deepEqual(filledPlaces(plan, 'plan', staged, nodes), ['right']);
+});
