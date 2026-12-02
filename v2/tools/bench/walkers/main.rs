@@ -226,10 +226,14 @@ fn xz(v: Vec3) -> [i64; 2] {
     [v.x, v.z]
 }
 
-/// `p` (the open ground's frame) in the frame `x` maps from.
+/// `p` (the open ground's frame) in the frame `x` maps from. The turn back is the conjugate; when `w` is 0 its first
+/// non-zero number can be negative, which the sign rule refuses, so it is written with every sign changed, the same
+/// rotation, as `Town` does (#5629).
 fn inverse(x: &Xform, p: Vec3) -> Vec3 {
     let [w, a, b, c] = x.rot.parts();
-    let back = Quat::new(w, -a, -b, -c).expect("a unit quaternion");
+    let back = Quat::new(w, -a, -b, -c)
+        .or_else(|_| Quat::new(-w, a, b, c))
+        .expect("a unit quaternion");
     back.rotate(p.minus(x.pos).expect("in range"))
         .expect("in range")
 }
