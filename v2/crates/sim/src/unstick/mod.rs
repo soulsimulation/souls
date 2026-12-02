@@ -692,22 +692,27 @@ impl Ladder {
 
     /// Steps `who`, whose walk toward `goal` was just refused `goal-unreachable`, back out of every body's room by
     /// [`back_out`] (#5711), at its walking speed in a straight line, as a step aside: recorded on it, as the body
-    /// moved. The room is kept from every body on its node and every place granted there, and the points bodies
-    /// stepped aside this tick go to; none from a crew's member, nor from a walk to a place of the same `thing`
-    /// (#5605's two places of one thing).
+    /// moved. The room is kept from every body on its node (one the world is carrying, where it lands), every place
+    /// granted there, and the points bodies stepped aside this tick go to; none from a crew's member, nor from a walk
+    /// to a place of the same `thing` (#5605's two places of one thing). Its straight way there stays on its own
+    /// walkable surface ([`Town::walks_straight`]): it never crosses a wall or a fence. A crew's member is not stepped
+    /// back: the world keeps it at its grip. Returns where it is carried to, if anywhere.
     #[allow(clippy::too_many_arguments)]
-    fn step_back(
+    pub fn step_back(
         &mut self,
         runner: &mut Runner,
         town: &Town,
         who: Id,
         order: Id,
-        body: &crate::mover::Body,
         speed: i64,
         goal: Vec3,
         thing: Option<Id>,
-    ) {
-        let (node, at) = (node_of(body), body.pose.position);
+    ) -> Option<Vec3> {
+        if runner.in_crew(who) {
+            return None;
+        }
+        let body = *runner.controller.body(who)?;
+        let (node, at) = (node_of(&body), body.pose.position);
         let reach = BACK_MAX + 2 * crate::ground::HUMAN_RADIUS * 1000;
         let keeps = |id: Id| {
             id != who && !runner.in_crew(id) && (thing.is_none() || runner.thing_of(id) != thing)
@@ -715,8 +720,15 @@ impl Ladder {
         let bodies = runner
             .controller
             .bodies()
-            .filter(|b| node_of(b) == node && keeps(b.id))
-            .map(|b| b.pose.position);
+            .filter(|b| keeps(b.id))
+            .map(|b| {
+                runner
+                    .controller
+                    .lands_at(b.id)
+                    .unwrap_or((node_of(b), b.pose.position))
+            })
+            .filter(|&(n, _)| n == node)
+            .map(|(_, p)| p);
         let granted = runner
             .granted
             .iter()
@@ -736,11 +748,9 @@ impl Ladder {
             .chain(aside)
             .filter(|&p| len(p, at) <= reach)
             .collect();
-        let Some(to) = back_out(town, node, at, goal, &taken, |to| {
-            town.may_walk_to(body, to)
-        }) else {
-            return;
-        };
+        let to = back_out(town, node, at, goal, &taken, |to| {
+            town.may_walk_to(&body, to) && town.walks_straight(&body, to)
+        })?;
         let track = Track {
             link: None,
             line: vec![to],
@@ -749,20 +759,20 @@ impl Ladder {
             arrive: None,
             hold: false,
         };
-        if runner.controller.carry(who, track).is_ok() {
-            self.aside.push((node, to));
-            self.record(
-                runner.now,
-                who,
-                order,
-                Rung::StepAside {
-                    body: who,
-                    node,
-                    from: at,
-                    to,
-                },
-            );
-        }
+        runner.controller.carry(who, track).ok()?;
+        self.aside.push((node, to));
+        self.record(
+            runner.now,
+            who,
+            order,
+            Rung::StepAside {
+                body: who,
+                node,
+                from: at,
+                to,
+            },
+        );
+        Some(to)
     }
 
     /// Gives `who` a new route from where it stands to its goal (`F_ROUTE`), or ends its order by the plan's
@@ -1062,13 +1072,10 @@ impl Ladder {
                     ),
                 };
                 // #5711: read before the ending drops its ask.
-                let (thing, crew) = (runner.thing_of(who), runner.in_crew(who));
+                let thing = runner.thing_of(who);
                 self.end(runner, who, order, "goal-unreachable", detail);
-                // It stops with the room a walk answered done keeps (#5605): stepped back out of any body's room. A
-                // crew's member is not: the world keeps it at its grip.
-                if !crew {
-                    self.step_back(runner, town, who, order, &body, speed, leg.to, thing);
-                }
+                // It stops with the room a walk answered done keeps (#5605): stepped back out of any body's room.
+                self.step_back(runner, town, who, order, speed, leg.to, thing);
                 continue;
             }
             if idle >= SHOULDER && c.rung < 3 {

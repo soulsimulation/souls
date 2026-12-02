@@ -658,3 +658,127 @@ fn e16_a_walker_never_squeezes_through_a_carried_board() {
         "the board keeps its whole space: {closest} um (two radii and slack {room})"
     );
 }
+
+/// #5711's step back on N2's test world: bodies at rest (none walking), each added to a runner with no skill, on the
+/// node named `node_name`.
+fn step_back_scene(node_name: &str, still: &[(u64, Vec3)]) -> (Scene, Id) {
+    let (mut s, n) = Scene::new("a refused walker steps back");
+    let node = n[node_name];
+    for &(k, at) in still {
+        let b = stand(&s.t, id(k), node, at);
+        s.c.add_body(common::humanoid(), b).expect("a body at rest");
+    }
+    (s, node)
+}
+
+/// Ticks `s` until no body in `who` is being carried (at most 4 s), and returns where each stands.
+fn landed(s: &mut Scene, who: &[Id]) -> Vec<Vec3> {
+    for _ in 0..80 {
+        if who.iter().all(|&w| !s.c.controller.carried(w)) {
+            break;
+        }
+        s.l.step(&mut s.c, &mut s.t).expect("a tick");
+    }
+    who.iter().map(|&w| body_of(s, w).pose.position).collect()
+}
+
+/// #5711 (the review's first finding): a walker refused in the 0.9 m corridor upstairs, inside two bodies' room on
+/// either side along it, its goal across the wall: the nearest points with room lie across the wall, which the way
+/// there must not cross. It stays in the corridor, and a straight walk reaches where it is carried to.
+#[test]
+fn s5711_a_step_back_never_crosses_a_wall() {
+    // The corridor runs x -1.9 to 4.1 m, z -0.45 to 0.45 m in the building's frame.
+    let (mut s, f1) = step_back_scene(
+        "building/floor-1",
+        &[
+            (300, v(1_000_000, 0)),
+            (301, v(1_300_000, 0)),
+            (302, v(400_000, 0)),
+        ],
+    );
+    let w = id(300);
+    let b = *body_of(&s, w);
+    let from = b.pose.position;
+    let goal = v(1_000_000, 2_000_000);
+    // What the end-point check alone (#5628's) would allow: printed, to show the case is one the wall decides.
+    let taken = [v(1_300_000, 0), v(400_000, 0)];
+    let loose = sim::unstick::back_out(&s.t, f1, from, goal, &taken, |to| s.t.may_walk_to(&b, to));
+    println!("s5711 wall: the end-point check alone gives {loose:?}");
+    let to =
+        s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, None);
+    let at = landed(&mut s, &[w])[0];
+    println!("s5711 wall: stepped to {to:?}, stands at {at:?}");
+    assert!(at.z.abs() < 450_000, "in the corridor: {at:?}");
+    match to {
+        Some(to) => {
+            assert!(s.t.walks_straight(&b, to), "a straight walk reaches {to:?}");
+            assert!(
+                dist(at, to) <= 20_000,
+                "it stands where it was carried: {at:?} {to:?}"
+            );
+        }
+        None => assert_eq!(at, from, "it stays where it stands"),
+    }
+}
+
+/// #5711 (the review's second finding): two walkers refused three ticks apart in one crowd land at least both radii
+/// from each other and from every body at rest: the second keeps its room from where the first lands, not from where
+/// the first is on its way.
+#[test]
+fn s5711_two_refusals_a_few_ticks_apart_land_apart() {
+    let room = 2 * HUMAN_RADIUS * 1000;
+    let crowd = [(400, v(0, 0)), (401, v(-560_000, 0)), (402, v(560_000, 0))];
+    let mut bodies = crowd.to_vec();
+    bodies.push((410, v(0, -325_000)));
+    bodies.push((411, v(200_000, -380_000)));
+    let (mut s, _) = step_back_scene("ground", &bodies);
+    let (a, b) = (id(410), id(411));
+    let goal = v(0, 0);
+    let to_a =
+        s.l.step_back(&mut s.c, &s.t, a, id(10_410), SPEED, goal, None);
+    for _ in 0..3 {
+        s.l.step(&mut s.c, &mut s.t).expect("a tick");
+    }
+    let to_b =
+        s.l.step_back(&mut s.c, &s.t, b, id(10_411), SPEED, goal, None);
+    let at = landed(&mut s, &[a, b]);
+    println!("s5711 two: {to_a:?} {to_b:?} land {at:?}");
+    assert!(to_a.is_some() && to_b.is_some(), "both step back");
+    assert!(dist(at[0], at[1]) >= room - 20_000, "apart: {at:?}");
+    for &(_, c) in &crowd {
+        for p in &at {
+            assert!(dist(*p, c) >= room - 20_000, "{p:?} from {c:?}");
+        }
+    }
+}
+
+/// #5711: no room is kept from a crew's member or from a walk to a place of the same thing (#5605's exemptions), and a
+/// crew's member is not stepped back; the same walker with neither steps back.
+#[test]
+fn s5711_crew_and_one_thing_keep_no_room() {
+    let bodies = [(500, v(0, 0)), (510, v(0, -325_000))];
+    let goal = v(0, 0);
+    let (w, other) = (id(510), id(500));
+    let thing = id(9_000);
+    let back = |s: &mut Scene, thing| {
+        s.l.step_back(&mut s.c, &s.t, w, id(10_510), SPEED, goal, thing)
+    };
+    // Neither: it steps back.
+    let (mut s, _) = step_back_scene("ground", &bodies);
+    assert!(back(&mut s, None).is_some(), "it steps back");
+    // The other walks to a place of the walker's thing: no room is kept from it.
+    let (mut s, g) = step_back_scene("ground", &bodies);
+    s.c.asks
+        .insert(other, (sim::spots::Target::new(g, goal), id(10_500)));
+    s.c.places_of([(id(10_500), thing)]);
+    assert_eq!(back(&mut s, Some(thing)), None, "one thing");
+    // The other is a crew's member: no room is kept from it.
+    let (mut s, _) = step_back_scene("ground", &bodies);
+    s.c.crews([other].into());
+    assert_eq!(back(&mut s, None), None, "the other in a crew");
+    // The walker is a crew's member: it is not stepped back.
+    let (mut s, _) = step_back_scene("ground", &bodies);
+    s.c.crews([w].into());
+    assert_eq!(back(&mut s, None), None, "the walker in a crew");
+    assert!(s.l.log.is_empty(), "nothing recorded");
+}
