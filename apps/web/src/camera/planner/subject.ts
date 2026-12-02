@@ -56,6 +56,13 @@ export type SubjectIn = {
    *  or one of its members filmed closer, carries it; the planner keeps to one side of the line across the scene's
    *  shots. Unset everywhere but there: Follow of one Soul never has it. */
   scene?: SceneIn;
+  /** C21: set down by Broadcast, which cuts from one subject to the next: no opening high wide (it would be most of
+   *  every shot), unless the scene asks for one (`scene.wide`). Unset in Follow. */
+  direct?: true;
+  /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): a
+   *  new lead is then cut to only when its shot changes the framing clearly (the executor's MOTION.cutAngle or
+   *  cutSize); otherwise the camera eases to it from the view in hand. No jump cuts between near-identical framings. */
+  same?: true;
 };
 export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
 

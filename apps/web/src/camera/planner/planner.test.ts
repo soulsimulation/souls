@@ -638,3 +638,33 @@ test('an active member\'s face counts more', () => {
   // the hold at -40° (front +z, so toward +x) looks at a's face
   assert.ok(q(keen, -40) > q(keen, 40) + 0.02, `${q(keen, -40)} ${q(keen, 40)}`);
 });
+
+test('a subject set down by Broadcast opens at eye level; Follow still opens on the wide', () => {
+  const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, walk = along([[0, 0], [60, 0]]);
+  const direct = run(space, walk, 6, far, new FollowPlanner(space), () => ({ direct: true })).frames;
+  assert.notEqual(direct[0].shot, 'wide'); assert.ok(!direct[0].high && heightOver(direct[0]) <= BAND.high + 0.05, `height ${heightOver(direct[0])}`);
+  assert.ok(direct.every((f) => !f.high), 'never on a high wide');
+  assert.equal(direct.filter((f) => f.cut).length, 1, 'one cut, to the shot');
+  assert.equal(run(space, walk, 2, far).frames[0].shot, 'wide');
+});
+
+test('Broadcast: a new lead whose Souls are all in the frame already is eased to, unless the framing changes clearly', () => {
+  // the MVP's reel (busy Eden): Broadcast cut between nearly the same framings of the same two dancers, when their
+  // group broke up and formed again, or a beat went from the scene to one of them. `same` says the new subject's Souls
+  // are all in the picture: the cut is made only for a clear change (the executor's own: MOTION.cutAngle, cutSize).
+  const space = rosed(mapOf());
+  const still = (id: string, facing: number, extra: Partial<SubjectIn>, p: Vec3 = [0, 0, 0]): SubjectIn => ({ kind: 'soul', members: [{ id, p, future: [], facing }], direct: true, ...extra });
+  const film = (second: (t: number) => SubjectIn) => {
+    const p = new FollowPlanner(space), dt = 1 / 60, cuts: number[] = [];
+    let view = VIEW;
+    for (let i = 0; i < 20 * 60; i++) {
+      const t = i * dt, pose = p.update(t, dt, t < 10 ? still('a', 0, {}) : second(t), view);
+      if (pose.cut) cuts.push(t);
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    return cuts.filter((t) => t >= 10);
+  };
+  assert.deepEqual(film(() => still('b', 0, { same: true })), [], 'the same place and facing: no cut');
+  assert.equal(film(() => still('b', 0, {})).length, 1, 'without `same` a new lead is cut to, as before');
+  assert.equal(film(() => still('b', 0, { same: true }, [0, 0, -10])).length, 1, 'a Soul 10 m off: a clear change (its distance), cut to');
+});

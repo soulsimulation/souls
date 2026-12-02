@@ -24,6 +24,9 @@ use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
 use worldd::answers::{self, JOIN};
 
+mod world_child;
+use world_child::SpawnWorld;
+
 fn name(s: &str) -> Name {
     Name::new(s).unwrap()
 }
@@ -204,7 +207,7 @@ fn serve_seeded(
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);
@@ -700,7 +703,7 @@ fn c19_three_souls_share_a_sofa_each_in_its_own_slot_over_a_restart() {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);
@@ -2976,7 +2979,7 @@ fn i3799_cuts_by_rows_are_byte_identical_to_whole_cuts_on_a_recorded_world() {
         // #3833: killed as a crash would, once `n` generations are on the disk, then started again.
         for &n in kills {
             let mut c = command();
-            let mut child = c.stdout(Stdio::null()).spawn().unwrap();
+            let mut child = c.stdout(Stdio::null()).spawn_world().unwrap();
             while generations_on_disk(&dir.join("views")) < n {
                 assert!(child.try_wait().unwrap().is_none(), "{tag}: still writing");
                 std::thread::sleep(Duration::from_millis(20));
@@ -2986,7 +2989,7 @@ fn i3799_cuts_by_rows_are_byte_identical_to_whole_cuts_on_a_recorded_world() {
             let _ = std::fs::remove_file(dir.join("gateway.sock"));
             println!("{tag}: killed with {n} generations written");
         }
-        let mut child = command().spawn().unwrap();
+        let mut child = command().spawn_world().unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let (mut line, mut before, mut written) = (String::new(), None, None);
         while out.read_line(&mut line).unwrap() > 0 {
@@ -3074,7 +3077,7 @@ fn i3833_a3_a_restart_after_an_hour_reads_only_the_newest_generation() {
         .arg(&dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let (mut line, mut stages) = (String::new(), BTreeMap::new());
@@ -4401,7 +4404,7 @@ fn i3802_souls_step_up_onto_the_stage_and_stand_there_over_a_restart() {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);
@@ -4825,7 +4828,7 @@ fn three_souls_ride_the_eden_balloon_together_on_a_world_seeded_before_it_flew()
             .args(["serve", "--dir"])
             .arg(&dir)
             .stdout(Stdio::piped())
-            .spawn()
+            .spawn_world()
             .unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let served = Served(child);
@@ -5389,7 +5392,7 @@ fn a_fresh_join_on_eden_arrives_at_the_campus_quad_facing_its_fountain() {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let _served = Served(child);
@@ -6814,7 +6817,7 @@ fn serve_arriving(facts: &str, place: &str, tag: &str) -> (Served, PathBuf) {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);
@@ -7224,7 +7227,7 @@ fn production_eden_gets_the_rim_seats_by_its_entries_upgrade_and_one_creator_edi
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);

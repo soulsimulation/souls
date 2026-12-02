@@ -10,6 +10,8 @@ use skills::wind_down::{self, Knobs, Word};
 use worldd::bodies::{Ask, Asked, Bodies};
 use worldd::testbodies;
 
+mod world_child;
+
 const S: i64 = 1_000_000;
 const TICK: i64 = 50_000;
 
@@ -183,6 +185,8 @@ mod served {
     use replica::ids::{Id, Scope, Version};
     use replica::intents::{Intent, Target};
     use worldd::answers::{self, JOIN};
+
+    use crate::world_child::SpawnWorld;
 
     /// The world's end of the gateway's socket, as one Soul (as `tests/eden.rs`).
     struct Client(UnixStream, Id, u64, Scope);
@@ -412,7 +416,7 @@ mod served {
             .arg(&dir)
             .env("WORLDD_WIND_DOWN", "20,30,4,8,150")
             .stdout(Stdio::piped())
-            .spawn()
+            .spawn_world()
             .unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let _served = Served(child);

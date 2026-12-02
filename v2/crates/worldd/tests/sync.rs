@@ -29,6 +29,9 @@ use sim::log::Mem;
 use worldd::answers::{self, Config, World};
 use worldd::checkers::toggles;
 
+mod world_child;
+use world_child::SpawnWorld;
+
 const LINEAGE: Scope = Scope([0x16; 16]);
 const ITEMS: usize = 30_000;
 /// K7's default watchdog, ms (`worldd`'s `watchdog::LIMIT_MS`).
@@ -369,7 +372,7 @@ fn c16_a2_gateway_link_answers_a_30000_record_sync_under_the_default_watchdog() 
         .args(["--watchdog-hard-ms", &watchdog_ms().to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_world()
         .expect("worldd runs");
     let mut child = Killed(child);
     let mut s = (0..3000)
