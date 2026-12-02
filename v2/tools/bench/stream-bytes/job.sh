@@ -32,7 +32,7 @@ echo "wasm-bindgen $BG"
 "$CARGO_TARGET_DIR/tools/bin/wasm-bindgen" --target web --out-dir "$O/pkg" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/replica.wasm"
 node v2/tools/import-eden/export/export.ts --template worlds/templates/eden-2026.json --map content/worlds/eden/map.json --out "$O/eden-facts.json"
 date -u; echo "built"
-for S in 6 25 100; do
+for S in ${SIZES:-6 25 100}; do
   date -u; uptime
   node tools/bench/capacity/viewers/v2.mjs --facts "$O/eden-facts.json" --bin "$CARGO_TARGET_DIR/release" --pkg "$O/pkg" \
     --steps 1 --souls "$S" --window-sec 300 --drivers 1 --repeats 1 --origin-memory-mb 0 --out "$O/s$S" || echo "bench s$S exit $?"
