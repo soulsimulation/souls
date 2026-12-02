@@ -1391,8 +1391,8 @@ struct Tick {
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
-    /// The tick's parts as stored, read back and handed to the sync thread once its records are on the disk (C16). A
-    /// waiting tick holds their bytes only, never their decoded form (#5707).
+    /// The tick's parts as stored, handed to the sync thread once its records are on the disk (C16), which reads them
+    /// back. A waiting tick holds their bytes only, never their decoded form (#5707).
     parts: Vec<Vec<u8>>,
     /// The text store's records queued by the end of the tick: on the disk before the tick's records go to the log
     /// (#4134), so the log never refers to words a crash would lose; 0 for none.
@@ -6862,22 +6862,9 @@ fn answer_loop<S: Storage + 'static>(
                 v.record(r);
             }
             // The sync thread's copy takes the tick once it is on the disk, before its answers leave (C16).
-            // Read back from their stored bytes (#5707), as the clock built them: a built part reads back as itself.
-            let parts: Vec<Arc<Part>> = t
-                .parts
-                .iter()
-                .filter_map(|b| match Part::read(b) {
-                    Ok(p) => Some(Arc::new(p)),
-                    Err(e) => {
-                        crate::said::err(format!(
-                            "worldd: a part not read back for the sync copy: {e}"
-                        ));
-                        None
-                    }
-                })
-                .collect();
-            if !parts.is_empty() {
-                let _ = syncs.send(ToSync::Parts(parts));
+            // As their stored bytes: the sync thread reads them back, off this thread (#5707).
+            if !t.parts.is_empty() {
+                let _ = syncs.send(ToSync::Parts(t.parts));
             }
             let synced = measures.as_ref().map(|_| measures::steady_us());
             for (waiters, frame, mut stamps) in t.replies {
