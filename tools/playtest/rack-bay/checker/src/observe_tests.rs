@@ -68,11 +68,17 @@ fn public_supported_hold_and_pending_leave_remain_supported() {
     let mut state = base();
     state.nodes.insert(id(4), node(&full("mars:deck_row_2"), id(2), None, Vec3::new(4_000_000, 0, 8_000_000), BTreeMap::from([(27, Value::Text(named("mars:deck_row_2")))])));
     state.nodes.insert(id(5), node(&full("mars:rack_upright_12ft"), id(4), Some(1), Vec3::ZERO, BTreeMap::new()));
-    state.nodes.insert(id(6), node(HOLD, id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
+    state.nodes.insert(id(6), node(&full("mars:carry_activity"), id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
     for (body, link) in [(3, 7), (8, 9)] {
         if body == 8 { state.nodes.insert(id(body), node(BODY, id(2), None, Vec3::new(1_000_000, 0, 0), body_fields())); }
         state.links.insert(id(link), LinkState {ty: named(replica::activity::MEMBER), ends: [id(body), id(6)], owner: End::Second, audience: Audience::Everyone});
     }
+    let (header, _) = capture(&state, &kinds);
+    let structure = Structure::from_entries(&entries);
+    let touch = effect(1, id(4), vec![Change::Set {node:id(4), field:27, to:state.nodes[&id(4)].fields[&27].clone(), by:None}]);
+    assert!(structure.check(&fixture_tree(&state, &header), &[touch.clone()]).is_ok(), "supported fixture must be legal before observing it");
+    let mut unsupported_fixture = state.clone(); unsupported_fixture.links.clear();
+    assert!(structure.check(&fixture_tree(&unsupported_fixture, &header), &[touch]).is_err(), "removing actual holders must remove support");
     let result = observe(&state, &entries, &kinds);
     assert_eq!(result.get("proved"), Some(&J::Bool(true)), "{}", result.to_json());
     assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
@@ -126,4 +132,29 @@ fn absent_body_hash_uses_the_authoritative_catalogue_default() {
     let observed = observe(&state, &entries, &kinds);
     assert_eq!(observed.get("proved"), Some(&J::Bool(true)), "{}", observed.to_json());
     assert!(observed.get("faults").unwrap().arr().unwrap().is_empty());
+}
+
+// Check the intended fixture against Structure independently of the observer stub.
+fn fixture_tree(state: &State, header: &Header) -> replica::tree::Tree {
+    let mut tree = replica::tree::Tree::start(header.zone, state.nodes[&header.zone].kind.clone());
+    let mut remaining = state.nodes.clone();
+    remaining.remove(&header.zone);
+    let mut changes = Vec::new();
+    let mut seen = std::collections::BTreeSet::from([header.zone]);
+    while !remaining.is_empty() {
+        let id = *remaining.iter().find(|(_, n)| n.parent.is_some_and(|p| seen.contains(&p))).unwrap().0;
+        let n = remaining.remove(&id).unwrap();
+        let Value::Map(mut place) = n.place.unwrap() else { panic!() };
+        let mut frame = vec![n.parent.unwrap().to_value()];
+        if let Some(slot) = n.slot { frame.push(Value::Uint(slot)); }
+        place.insert(1, Value::Array(frame));
+        changes.push(Change::Create {node:id, kind:n.kind, pose:replica::effects::read_pose(&Value::Map(place)).unwrap(), audience:n.audience, fields:n.fields});
+        seen.insert(id);
+    }
+    for (id, link) in &state.links {
+        changes.push(Change::Link {link:*id, ty:link.ty.clone(), ends:link.ends, owner:link.owner, audience:link.audience});
+    }
+    let part = replica::effects::Part::of_effects(header.hash().to_bytes(), vec![effect(0, header.zone, changes)]).unwrap();
+    tree.apply(header, &part).unwrap();
+    tree
 }
