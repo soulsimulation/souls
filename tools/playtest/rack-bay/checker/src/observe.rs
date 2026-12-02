@@ -170,6 +170,34 @@ fn physical(
     let structure = Structure::from_entries(entries);
     let mut faults = Vec::new();
     for (id, n) in &nodes {
+        let plain = n.kind.as_str().split('@').next().unwrap_or("");
+        // These are the engine's native record categories consumed by Scene and
+        // the body resolver. Other physical kinds require their exact entry.
+        let native = *id == header.zone
+            || matches!(
+                plain,
+                "souls:body" | "souls:soul" | "souls:kind" | "eden:thing"
+            )
+            || [
+                sim::ground::scene::GROUND,
+                sim::ground::scene::FLOOR,
+                sim::ground::scene::ROOM,
+                sim::ground::scene::WINDOW,
+                sim::ground::scene::PLACE,
+                sim::ground::scene::DOORWAY,
+            ]
+            .contains(&plain);
+        if !native && !structure.is_crew(n.kind.as_str()) && !pins.contains_key(n.kind.as_str()) {
+            return Err("physical kind entry missing or revision mismatch".into());
+        }
+        if structure.is_part(n.kind.as_str())
+            && !matches!(
+                n.fields.get(&sim::ground::scene::F_SOLIDS),
+                Some(Value::Array(_))
+            )
+        {
+            return Err("public part geometry missing".into());
+        }
         if structure.is_part(n.kind.as_str()) || structure.is_assembly(n.kind.as_str()) {
             if !pins.contains_key(n.kind.as_str()) {
                 return Err("structural kind entry revision mismatch".into());
