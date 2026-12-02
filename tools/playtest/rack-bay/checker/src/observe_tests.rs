@@ -41,6 +41,7 @@ fn node(kind: &str, parent: Id, slot: Option<u64>, at: Vec3, fields: BTreeMap<u6
 }
 fn capture(state: &State, kinds: &Kinds) -> (Header, Value) {
     let mut pins: Vec<_> = kinds.admits().into_keys().map(|s| Value::Text(named(&s))).collect();
+    pins.extend(state.nodes.values().map(|n| Value::Text(n.kind.clone())).filter(|v| !pins.contains(v)).collect::<Vec<_>>());
     pins.extend([PLACE, GROUND, BODY, HOLD, WALL].into_iter().map(|s| Value::Text(named(s))));
     let header = Header::read(&encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(Hash::of(Purpose::Fixture, b"public-physical-observer/1").to_bytes())),
@@ -68,7 +69,7 @@ fn public_supported_hold_and_pending_leave_remain_supported() {
     let mut state = base();
     state.nodes.insert(id(4), node(&full("mars:deck_row_2"), id(2), None, Vec3::new(4_000_000, 0, 8_000_000), BTreeMap::from([(27, Value::Text(named("mars:deck_row_2")))])));
     state.nodes.insert(id(5), node(&full("mars:rack_upright_12ft"), id(4), Some(1), Vec3::ZERO, BTreeMap::new()));
-    state.nodes.insert(id(6), node(&full("mars:carry_activity"), id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
+    state.nodes.insert(id(6), node(worldd::serve::activity_kinds(entries.obj().unwrap()).unwrap().iter().find(|a| a.name.as_str().starts_with("mars:carry_activity@")).unwrap().name.as_str(), id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
     for (body, link) in [(3, 7), (8, 9)] {
         if body == 8 { state.nodes.insert(id(body), node(BODY, id(2), None, Vec3::new(1_000_000, 0, 0), body_fields())); }
         state.links.insert(id(link), LinkState {ty: named(replica::activity::MEMBER), ends: [id(body), id(6)], owner: End::Second, audience: Audience::Everyone});
