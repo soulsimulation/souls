@@ -55,4 +55,26 @@ export const party = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party };
+/** #5383: a card game. One dealer at the deck end of a card table, three players on two benches along it. */
+export const game = {
+  name: 'game',
+  title: 'Card game',
+  description: 'A green card table with a deck at one end and a bench along each side.',
+  entry: 'content/kinds/games/card_game.json',
+  thing: { name: 'card-game', p: [0, 0, 3] },
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west', p: [-1.25, 0, 3], r: Math.PI / 2 },
+    { def: 'core/bench@1', name: 'bench-east', p: [1.25, 0, 3], r: -Math.PI / 2 },
+  ],
+  people: [
+    { name: 'Dealer', role: 'dealer', away: [0, -3] },
+    { name: 'Ash', away: [-5, 1] },
+    { name: 'Bay', away: [5, 1] },
+    { name: 'Elm', away: [-5, 5] },
+  ],
+  holdMs: 30_000,
+  camera: { eye: [6, 4.5, 9], at: [0, 0.8, 3] },
+  restToleranceM: 0.6,
+};
+
+export const CASES = { meal, party, game };
