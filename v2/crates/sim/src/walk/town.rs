@@ -3045,6 +3045,17 @@ impl World for Town {
         {
             return Err(refusal("body-class-unprepared", "standing spot geometry"));
         }
+        // The bodies at rest that ask for no place (#5617): no place near one is granted. A body on its way somewhere
+        // (a walk to a thing, walked out by the world) is not at rest, nor is a crew's member, which the world moves with
+        // its load or keeps at its grip (#5605). Their ground is read only when an ask is answered.
+        let others = marks
+            .iter()
+            .filter(|m| {
+                m.rests && !m.crew && m.spot.is_none() && !m.carried && m.crossing.is_none()
+            })
+            .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
+            .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
+            .collect::<Vec<_>>();
         let Town {
             spots,
             map,
@@ -3085,7 +3096,12 @@ impl World for Town {
                 },
             );
         }
-        spots.write_sized(&mut ClassGrounds(gs), &asks, at)
+        spots.crews = marks.iter().filter(|m| m.crew).map(|m| m.who).collect();
+        spots.places_of = marks
+            .iter()
+            .filter_map(|m| Some((m.who, m.place_of?)))
+            .collect();
+        spots.write_sized(&mut ClassGrounds(gs), &asks, &others, at)
     }
 
     fn spot(&self, who: Id, target: &Target) -> Option<Result<Granted, &'static str>> {

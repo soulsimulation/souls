@@ -138,7 +138,7 @@ fn mixed_classes_share_physical_holders_across_different_candidate_keys() {
         (ask(4), Size::Standard),
     ];
     let mut spots = Spots::new();
-    spots.write_sized(&mut Open, &asks, 0).unwrap();
+    spots.write_sized(&mut Open, &asks, &[], 0).unwrap();
     for (i, (a, sa)) in asks.iter().enumerate() {
         let pa = spots.of(a.who, &a.target).unwrap().unwrap();
         for (b, sb) in &asks[i + 1..] {
@@ -155,7 +155,7 @@ fn mixed_classes_share_physical_holders_across_different_candidate_keys() {
         .map(|(a, _)| spots.of(a.who, &a.target))
         .collect();
     spots.invalidate_geometry();
-    spots.write_sized(&mut Open, &asks, 1).unwrap();
+    spots.write_sized(&mut Open, &asks, &[], 1).unwrap();
     assert_eq!(
         asks.iter()
             .map(|(a, _)| spots.of(a.who, &a.target))
@@ -163,6 +163,48 @@ fn mixed_classes_share_physical_holders_across_different_candidate_keys() {
         before,
         "cache rebuild preserves the one physical reservation set"
     );
+}
+
+/// #5617: a body standing on a target's point that holds no place there (its grant lost at a restart, its walk ended
+/// short) keeps both radii from the asker, as a holder of another target does; one the ground gives no start keeps
+/// none. (A seated body is left out before this, by having no mark; here a raised point stands in for one.)
+#[test]
+fn a_body_standing_with_no_place_keeps_its_room_from_an_asker() {
+    struct Open;
+    impl ClassGround for Open {
+        fn stand(&self, _: Size, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+            (p.y == 0).then_some((p, p))
+        }
+        fn passage(&self, _: Size, _: Id, _: Vec3) -> bool {
+            false
+        }
+        fn walk(&mut self, _: Size, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+            Some(flat(a, b))
+        }
+    }
+    let id = |n| Id::new(replica::ids::Scope([0x56; 16]), n).unwrap();
+    let ask = Ask {
+        who: id(1),
+        order: id(101),
+        node: node(),
+        from: Vec3::new(-5_000_000, 0, 0),
+        target: target(0),
+        carried: false,
+    };
+    // Both radii, as a holder of another target keeps (#5605).
+    let room = 2 * Size::Standard.radius_mm() * 1000;
+    let at = |others: &[(Id, Id, Vec3, Size)]| {
+        let mut spots = Spots::new();
+        spots
+            .write_sized(&mut Open, &[(ask, Size::Standard)], others, 0)
+            .unwrap();
+        spots.of(ask.who, &ask.target).unwrap().unwrap()
+    };
+    assert_eq!(at(&[]), Vec3::ZERO, "a free point is the asker's own");
+    let standing = at(&[(id(2), node(), Vec3::ZERO, Size::Standard)]);
+    assert!(flat(standing, Vec3::ZERO) >= room, "{standing:?}");
+    let seated = at(&[(id(2), node(), Vec3::new(0, 470_000, 0), Size::Standard)]);
+    assert_eq!(seated, Vec3::ZERO, "a seated body holds no ground place");
 }
 
 /// Open ground beyond 1 m of the origin, and a pocket within 0.2 m of it that no walk from outside reaches: the ground
