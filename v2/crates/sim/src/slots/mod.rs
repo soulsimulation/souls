@@ -1311,27 +1311,6 @@ impl Slots {
             c.set(r.body, d, Part::Facing(at.sat_facing()?))?;
         }
         let from = self.glide_on(c, moves, floors, at, spot, r.body, instance, now);
-        // TEMPORARY trace (#5726): where a sit starts and whether it glides. Removed before the PR is ready.
-        #[allow(clippy::disallowed_methods)]
-        if std::env::var("SIT_TRACE_5726").is_ok()
-            && let Some(b) = c.body(r.body)
-        {
-            let d = at.facing.rotate(at.spot(spot)).unwrap_or(Vec3::ZERO);
-            eprintln!(
-                "sit-trace body={} seat={} slot={slot} spot={spot} body_node={} seat_floor={} body=({},{},{}) place=({},{}) reach={} glided={} now={now}",
-                show(r.body),
-                show(r.thing),
-                show(b.pose.frame.node),
-                show(at.floor),
-                b.pose.position.x,
-                b.pose.position.y,
-                b.pose.position.z,
-                at.point.x + d.x,
-                at.point.z + d.z,
-                r.mv.reach,
-                from.is_some(),
-            );
-        }
         let key = (r.thing, slot, spot);
         self.held.insert(
             key,
