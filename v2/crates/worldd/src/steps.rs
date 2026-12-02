@@ -201,12 +201,29 @@ impl Engine {
     /// Recovery has a member cause only while that member still belongs to its original parent scope.
     pub(super) fn member_recovery_word(
         &self,
-        _tree: &Tree,
-        _activity: Id,
-        _body: Id,
+        tree: &Tree,
+        activity: Id,
+        body: Id,
         now: Micros,
     ) -> (Micros, Actor, Cause) {
-        (now, Actor::World, Cause::World)
+        let current = || {
+            let parent = parent_activity(tree, activity)?;
+            if !self.activities.started(parent) {
+                return None;
+            }
+            let child = self
+                .activities
+                .members(activity)?
+                .iter()
+                .find(|m| m.body == body)?;
+            self.activities
+                .members(parent)?
+                .iter()
+                .find(|m| m.body == child.body && m.soul == child.soul && m.intent == child.intent)
+        };
+        current().map_or((now, Actor::World, Cause::World), |member| {
+            (now, Actor::Soul(member.soul), Cause::Intent(member.intent))
+        })
     }
 
     /// Children left by the explicit parent leave, while the parent membership still authorizes cleanup.

@@ -1261,20 +1261,31 @@ impl Engine {
             let (p, q) = ra.geo.node(next)?;
             if let Some(carry) = ra.carry.as_mut() {
                 carry.turn_to(tree, now, p, q)?;
+                let word = self.member_recovery_word(tree, activity, ra.lifter, now);
                 self.activities
                     .stream
-                    .extend(carry.log.parts.drain(..).flatten());
+                    .extend(carry.log.parts.drain(..).flatten().map(|mut effect| {
+                        if matches!(word.2, Cause::Intent(_)) {
+                            effect.envelope.actor = word.1;
+                            effect.envelope.cause = word.2;
+                        }
+                        effect
+                    }));
             }
             ra.r = next;
             let phase = if ra.up { RAISE } else { LOWER };
             let hands = self.raise_holds(ra, phase)?;
             self.activities.next = tree.next();
-            self.activities.carry_grips(
-                tree,
-                activity,
-                &hands,
-                (now, Actor::Soul(ra.by.1), Cause::Intent(ra.by.0)),
-            )?;
+            let member_scope = tree
+                .handle(activity)
+                .and_then(|h| tree.node(h))
+                .is_some_and(|node| node.fields().contains_key(&super::steps::F_MEMBER_ACTIVITY));
+            let word = if member_scope || ra.by == (activity, activity) {
+                self.member_recovery_word(tree, activity, ra.lifter, now)
+            } else {
+                (now, Actor::Soul(ra.by.1), Cause::Intent(ra.by.0))
+            };
+            self.activities.carry_grips(tree, activity, &hands, word)?;
         }
         // Each carrier faces its hold.
         if let (Some(l), Some(f)) = (lf, ff) {
@@ -1292,11 +1303,18 @@ impl Engine {
                 .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
             if let Some(carry) = ra.carry.as_mut() {
                 carry.rest_at(tree, now, ra.ground, p, q, transfer)?;
+                let word = self.member_recovery_word(tree, activity, ra.lifter, now);
                 self.activities
                     .stream
-                    .extend(carry.log.parts.drain(..).flatten());
+                    .extend(carry.log.parts.drain(..).flatten().map(|mut effect| {
+                        if matches!(word.2, Cause::Intent(_)) {
+                            effect.envelope.actor = word.1;
+                            effect.envelope.cause = word.2;
+                        }
+                        effect
+                    }));
             }
-            let word = (now, Actor::World, Cause::World);
+            let word = self.member_recovery_word(tree, activity, ra.lifter, now);
             // It is down: from here nothing keeps its crew. A word not said is said so on the world's own lines.
             self.activities.next = tree.next();
             if let Err(e) = self.activities.carry_track(
@@ -1372,9 +1390,16 @@ impl Engine {
             }
             if let Some(carry) = ra.carry.as_mut() {
                 carry.turn_to(tree, now, to.0, to.1)?;
+                let word = self.member_recovery_word(tree, activity, ra.lifter, now);
                 self.activities
                     .stream
-                    .extend(carry.log.parts.drain(..).flatten());
+                    .extend(carry.log.parts.drain(..).flatten().map(|mut effect| {
+                        if matches!(word.2, Cause::Intent(_)) {
+                            effect.envelope.actor = word.1;
+                            effect.envelope.cause = word.2;
+                        }
+                        effect
+                    }));
             }
             let asm = self
                 .asm
