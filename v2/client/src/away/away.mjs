@@ -28,10 +28,10 @@ export async function awayCommand(args, options) {
     const state = readState(home);
     const barrier = await setMode(options, false);
     // Always remove the job, even if a daemon is disconnected.
-    let removed;
+    let removed, childStopped = false;
     try { removed = await (options.remove ?? removeJob)({ ...options, ...(state.job ? { job: state.job } : {}) }); }
-    finally { await stopOwnedChild(home, options); }
-    const quiet = await waitForDispatcher(home);
+    finally { childStopped = await stopOwnedChild(home, options); }
+    const quiet = childStopped && await waitForDispatcher(home);
     if (!quiet) return { ok: false, enabled: false, removed: removed?.removed === true, code: 'away-turn-stopping', say: 'Away is disabled and its background job is removed. A turn is still yielding; run away status and retry away off before considering it fully stopped.' };
     return { ...barrier, removed: removed?.removed === true, say: barrier.ok ? 'Away is off and its background job is removed. Your rules are kept; no away turns or autonomous acts will run.' : 'Away dispatch is off and its background job is removed. A disconnected Soul could not confirm the act barrier; reconnect it and run away off again.', ...(barrier.ok ? {} : { code: 'away-daemon-barrier' }) };
   }
