@@ -1,7 +1,7 @@
 // Eight public Souls in two isolated owner homes (five plus three). Pairing and
 // every Soul action use black-box clients; no client implementation is imported.
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pinnedFixture } from './smoke.mjs';
@@ -33,13 +33,22 @@ async function pair({ world, folder, label, name, owner, pkg, checkout, shared }
   } finally { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL'); }
 }
 
-export async function openFixture({ manifest, out, signal }) {
+export async function openFixture({ manifest, out, signal, calendar = false }) {
   const f = pinnedFixture(manifest), shared = p => import(pathToFileURL(join(f.checkout, p)).href);
-  const [{ startOldPage }, { streamViewer, closeViewers }] = await Promise.all([shared('tools/playtest/arena/new-engine/old-page.mjs'), shared('tools/playtest/observer/new-engine/stream.mjs')]);
+  const [{ startOldPage, genesisFor }, { streamViewer, closeViewers }] = await Promise.all([shared('tools/playtest/arena/new-engine/old-page.mjs'), shared('tools/playtest/observer/new-engine/stream.mjs')]);
   const seats = []; let old, viewer;
   const close = async () => { for (const home of new Set(seats.map(s => s.home))) { const s = seats.find(s => s.home === home); await s.cli('away', 'off'); } closeViewers(); for (const s of seats) await s.stop(); await old?.stop(); };
   try {
-    old = await startOldPage({ checkout: f.checkout, bin: f.bin, pkg: f.pkg, marsWeb: f.marsWeb, template: f.template, add: JSON.parse(readFileSync(new URL('./furniture.json', import.meta.url))), dir: join(out, 'page'), pinnedArtifacts: true, timeoutMs: 240_000, signal });
+    const add = JSON.parse(readFileSync(new URL('./furniture.json', import.meta.url)));
+    let facts = null;
+    if (calendar) {
+      const [{ exportFacts }, { placeBoard }] = await Promise.all([shared('tools/playtest/arena/new-engine/world.mjs'), shared('tools/playtest/arena/new-engine/battery.mjs')]);
+      const genesis = genesisFor({ checkout: f.checkout, template: f.template, add, dir: join(out, 'calendar-genesis') });
+      facts = join(out, 'calendar.facts.json');
+      exportFacts(genesis.template, facts, null, { checkout: f.checkout, signal });
+      writeFileSync(facts, JSON.stringify(placeBoard(JSON.parse(readFileSync(facts)), { name: 'away notice board', at: [0, -3] })));
+    }
+    old = await startOldPage({ checkout: f.checkout, bin: f.bin, pkg: f.pkg, marsWeb: f.marsWeb, template: f.template, add, facts, dir: join(out, 'page'), pinnedArtifacts: true, timeoutMs: 240_000, signal });
     viewer = await streamViewer({ world: old.world, pkg: f.pkg });
     const names = ['Alder', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fern', 'Grove', 'Hazel'];
     for (let i = 0; i < names.length; i++) {

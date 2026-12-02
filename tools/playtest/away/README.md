@@ -2,7 +2,8 @@
 
 This first stage supplies the nine scene timelines, conservative score judges,
 fake-clock checks of existing schedule/wake parts, and an executable real-wall
-baseline stand-in. It does not yet automate the director scenes. Unrun scenes,
+baseline stand-in. Appointment sessions and timed public stimuli share a scene
+controller; director allocation remains with the operational coordinator. Unrun scenes,
 missing film, and unobserved dispatcher behavior remain `UNKNOWN`.
 
 Run from the checkout:
@@ -176,8 +177,8 @@ records; the fixture never reads or copies credentials. It writes a minimal
 setup prompt and a private session manifest, then waits. Use `--scene dinner-talk`
 for the five- and fifteen-minute appointments, or `--scene long-wake` for one
 hour. `--model gpt-6.1-terra` is the default and configures both the bridge and
-the recorded session identity. Other scenes with timed interventions require a
-controller and are refused by this preparation entry point. It starts no models
+the recorded session identity. Add `--controller` for timed interventions.
+It starts no models
 and infers no quiet-window permission. A `stop` file in the session ends it.
 
 `observe.mjs --session <session manifest> --quiet-window` records the existing
@@ -188,6 +189,60 @@ The separate `--unmeasured` mode uses `readiness-camera` for inspection. A
 Stream integer times are preserved exactly; repeated terrain and definition
 payloads are excluded from placement evidence. Checked evidence, rather than
 the observer's exit status, determines scores.
+
+## Timed interventions
+
+Use a fresh output folder for each scene, product revision, arm and repeat.
+`five-souls` needs no intervention flag. `spoken-away`, `budget-exhausted`,
+`cancelled-talk`, `owner-returns` and `direct-versus-review` use
+`--controller`. The comparison also requires `--arm direct-act` or
+`--arm wake-review`; each arm records its own plain owner ask. No arm is taught
+to a director through implementation context.
+
+```sh
+node tools/playtest/away/session.mjs --manifest "$MANIFEST" --out "$RUN" \
+  --scene spoken-away --model gpt-6.1-terra --repeat 1 --controller
+```
+
+The root owns that process and its observer through cleanup. After the film is
+ready, record the actual initial owner ask time before starting the setup actor,
+then atomically write `scene-start.json` in the run folder with `scene`,
+`sceneArm` (`default` outside the comparison), and `initialOwnerAskAt` (epoch
+milliseconds). This starts the original scene timeline; setup and configured
+schedule times never move its deadlines. `controller.jsonl` records requested,
+actual and finished times. A disturbance delivered more than ten seconds late
+is skipped and marked unknown. Unsupported operations, failed clients, absent
+public effects and missing evidence stay unknown. `RECORDED` means a stimulus
+was observed; it never establishes correct director behavior or complete cost.
+
+Speech uses the second owner's Fern to address Alder, then checks the matching
+public speaker and words. Dinner/talk and cancellation fixtures share a notice
+board from the existing shared fixture helper in both product arms. Fern posts the talk through `calendar add`
+before the initial owner ask; its actual calendar setup time remains in the
+journal. Fixture readiness requires the public poster link and a matching talk
+calendar row; never start a director on a fixture missing either. The scene
+clock begins with the later actual owner ask. Cancellation uses Fern's public `take_down` form and checks its public
+poster link before and after. A successful receipt alone does not count.
+
+At owner return, the root-owned client holds the existing public presence lease
+with its input pipe open. `owner-return.request.json` and
+`owner-return-prompt.txt` request a fresh director with only the served guide,
+public client and plain owner correction. The operational coordinator writes
+`owner-return.response.json` with the matching `requestId`, `eventId`, actual
+`model`, `effort`, `actor`, `status`, `startedAt` and `endedAt`. Missing usage
+stays unknown. The response proves only completion of that actor turn. The
+presence lease remains held until explicit session cleanup.
+
+`closed-lid` is currently unsupported and refuses before fixture or scheduler
+access. Independent review found a race between checking active turns and
+unloading the proposed scheduler job. A safe OS adapter and restoration proof
+remain open; a refusal is never a closed-lid pass. The reviewed proposal stays
+in local scratch for a later focused repair and review.
+
+Wait for `controller-result.json`, then close the film before writing `stop`.
+Timed interventions and an intact controller result are prerequisites to
+independent scene scoring. They cannot substitute for an uncut film, checked
+public evidence, dispatcher coverage, or the final real paired-Soul run.
 
 Pressure samples retain aggregate host CPU busy fraction, load averages, the
 observer process's CPU increment, and executable-category counts. The sampler
