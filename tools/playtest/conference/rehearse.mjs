@@ -29,14 +29,21 @@ export function rehearsalTemplate(eden) {
   const current = defOf(lecture);
   assert(current?.make, 'canonical lecture picture is required');
   const localLecture = { op: 'define', def: { ...current, version: 2 } };
+  // A seated body faces its seat's way and the world never turns it there, so each bench is placed facing the
+  // speaker's standing place (the lectern's slot, turned with the lectern): a placement's yaw turns its +z to
+  // (sin r, cos r) on x and z, as the facts' export composes it.
+  const lectern = { p: [0, 0, 4], r: Math.PI }, [sx, , sz] = lecture.slots.lectern.at_mm.map((n) => n / 1000);
+  const speaker = [lectern.p[0] + sx * Math.cos(lectern.r) + sz * Math.sin(lectern.r), lectern.p[2] - sx * Math.sin(lectern.r) + sz * Math.cos(lectern.r)];
+  const facing = (p) => Math.round(Math.atan2(speaker[0] - p[0], speaker[1] - p[2]) * 1e6) / 1e6;
+  const bench = (name, p) => ({ op: 'place', def: 'core/bench@1', name, p, r: facing(p) });
   return {
     schema: 'genesis/1', name: 'Presentation rehearsal', description: 'A lectern and four audience seats.',
     constants: { extent: 50, ground: 'land' },
     batches: [{ group: 'conference-rehearsal', ops: [...definitions, localLecture,
-      { op: 'place', def: 'core/hall_lecture@2', name: 'presentation-lectern', p: [0, 0, 4], r: Math.PI },
+      { op: 'place', def: 'core/hall_lecture@2', name: 'presentation-lectern', ...lectern },
       { op: 'place', def: 'core/conference_question@1', name: 'question-stand', p: [3, 0, 3] },
-      { op: 'place', def: 'core/bench@1', name: 'audience-left', p: [-1.4, 0, 0], r: 0 },
-      { op: 'place', def: 'core/bench@1', name: 'audience-right', p: [1.4, 0, 0], r: 0 },
+      bench('audience-left', [-1.4, 0, 0]),
+      bench('audience-right', [1.4, 0, 0]),
     ] }],
   };
 }
@@ -385,9 +392,23 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
     report.discovery = await discoverConference({ seat: seats[0], lecture, question, record });
     report.ready = true; save(); await onReady({ page: running.page, directory });
     if (startFile) { while (!existsSync(startFile)) await sleep(100); }
-    report.demonstrationStart = Date.now(); save();
+    // Stage 3 (#5269): what poses.mjs needs to read the bodies back from the world's history: who is who, and when each
+    // speaker's walk onto the lectern and off it was sent and answered. No token, key or answer is kept here.
+    const slotMm = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/hall/lecture.json'), 'utf8')).slots.lectern.at_mm;
+    const cast = { seats: seats.map((s) => ({ label: s.label, body: s.body })), lecture, benches, slotMm, windows: [], startMs: Date.now(), endMs: null };
+    const saveCast = () => writeFileSync(join(directory, 'cast.json'), JSON.stringify(cast, null, 2));
+    for (const seat of seats) {
+      const cli = seat.cli;
+      seat.cli = async (...words) => {
+        const form = words[0] === 'act' && /^(take_the_lectern|step_down):/.test(words[1] ?? '') ? words[1].split(':')[0] : null, startMs = Date.now();
+        const answer = await cli(...words);
+        if (form) { cast.windows.push({ label: seat.label, form, startMs, endMs: Date.now() }); saveCast(); }
+        return answer;
+      };
+    }
+    report.demonstrationStart = cast.startMs; save(); saveCast();
     report.result = await performConference({ seats, lecture, question, benches, record });
-    report.complete = true; report.demonstrationEnd = Date.now(); save();
+    report.complete = true; report.demonstrationEnd = cast.endMs = Date.now(); save(); saveCast();
     await sleep(1500);
     return report;
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
