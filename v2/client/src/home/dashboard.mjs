@@ -11,7 +11,7 @@ export async function startDashboard({ read, cancel }) {
     const send = (status, body, type = 'application/json') => { res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" }); res.end(type === 'application/json' ? JSON.stringify(body) : body); };
     if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin) || (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']))) return send(403, { ok: false, code: 'local-only' });
     const path = req.url;
-    if (req.method === 'GET' && ['/', '/app.mjs', '/style.css'].includes(path)) return send(200, path === '/' ? HTML : path === '/style.css' ? CSS : asset('dashboard-app.mjs'), path === '/' ? 'text/html' : path === '/app.mjs' ? 'text/javascript' : 'text/css');
+    if (req.method === 'GET' && ['/', '/app.mjs', '/inbox-review.mjs', '/style.css'].includes(path)) return send(200, path === '/' ? HTML : path === '/style.css' ? CSS : asset(path === '/inbox-review.mjs' ? 'inbox-review.mjs' : 'dashboard-app.mjs'), path === '/' ? 'text/html' : path.endsWith('.mjs') ? 'text/javascript' : 'text/css');
     const supplied = req.headers['x-souls-dashboard'];
     if (typeof supplied !== 'string' || !/^[a-f0-9]{64}$/.test(supplied) || !timingSafeEqual(Buffer.from(supplied), Buffer.from(token))) return send(403, { ok: false, code: 'dashboard-capability' });
     try {

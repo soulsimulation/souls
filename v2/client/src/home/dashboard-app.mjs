@@ -1,3 +1,4 @@
+import { inboxSummary } from './inbox-review.mjs';
 const token = location.hash.slice(1);
 // Keep the capability out of history/referrers; it is never read from world or log text.
 history.replaceState(null, '', '/');
@@ -40,6 +41,8 @@ async function refresh() {
           for (const p of snapshot.pending) section.append(node('p', `${time(p.happenedAt)} · ${p.reason ?? 'Reason not recorded'}${p.eligible ? '' : ' · resting: budget or eligibility limit'}${p.missed ? ' · missed while offline' : ''}`));
         }
       }
+      section.append(node('h3', 'Kept inbox'));
+      for (const row of inboxSummary(snapshot?.inbox, time)) section.append(node('p', row.text, row.style));
       section.append(node('h3', 'Intentions'));
       if (snapshot?.discardedOutcomes || snapshot?.discardedCancellations) section.append(node('p', `${snapshot.discardedOutcomes} older outcomes and ${snapshot.discardedCancellations} older cancellations no longer retained.`, 'warning'));
       const intentions = new Map((snapshot?.intentions ?? []).map((i) => [i.intentionId, i]));

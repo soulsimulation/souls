@@ -32,10 +32,11 @@ test('several Souls: v1 lifecycle, original/event times and real evidence; parti
   const rows = [row(), row({ event: 'started', turnId: 'turn-one' }), row({ event: 'completed', turnId: 'turn-one', outcome: 'handled in review turn; consult receipts for acts' }), row({ soul: B, wakeId: 'wake-two', intentionId: null, event: 'failed', reason: 'Agent could not start' }), row({ soul: B, wakeId: 'wake-three', event: 'resting', reason: 'Inbox message expired' })];
   writeFileSync(join(home, 'away/log.jsonl'), rows.map(JSON.stringify).join('\n') + '\n{"version":1');
   writeFileSync(join(home, 'away/log-dropped'), '12');
-  const seen = await daemon(t, home, A, () => ({ ok: true, pending: [], intentions: [{ intentionId: 'dinner', kind: 'schedule', reason: 'Dinner' }], outcomes: [{ wakeId: 'wake-one', intentionId: 'dinner', turnId: 'turn-one', action: { sequence: 7, verbs: ['sit'] }, receipt: { sequence: 7, phase: 'ended', code: 'taken' } }] }));
+  const seen = await daemon(t, home, A, () => ({ ok: true, pending: [], intentions: [{ intentionId: 'dinner', kind: 'schedule', reason: 'Dinner' }], inbox: { items: [{ id: 'old-words', words: 'Earlier invitation', speaker: 'Speaker', saidAt: 1800000000000, ageMs: 7200000, untrusted: true }], coverage: { complete: false } }, outcomes: [{ wakeId: 'wake-one', intentionId: 'dinner', turnId: 'turn-one', action: { sequence: 7, verbs: ['sit'] }, receipt: { sequence: 7, phase: 'ended', code: 'taken' } }] }));
   const review = await readAwayReview(home, [{ id: A }, { id: B }]);
   assert.equal(review.mode, 'on'); assert.equal(review.dropped, 12); assert.equal(review.invalid, 1);
   assert.equal(review.events.length, 5); assert.equal(review.events[0].at, rows[0].at); assert.equal(review.events[0].happenedAt, rows[0].happenedAt);
+  assert.equal(review.souls[0].inbox.items[0].ageMs, 7200000); assert.equal(review.souls[0].inbox.coverage.complete, false);
   assert.equal(review.souls[0].outcomes[0].receipt.sequence, 7); assert.equal(review.souls[1].available, false);
   assert.deepEqual(seen, [{ op: 'away', do: 'snapshot' }]);
   assert.equal(review.events[3].event, 'failed'); assert.equal(review.events[4].event, 'resting');
@@ -84,6 +85,7 @@ test('served client retains browser assets and HOME_COMMANDS forwards --serve wi
   const home = fixture(t), out = join(home, 'served');
   assert.ok(payloadFiles().includes('v2/client/src/home/dashboard-assets.mjs'));
   assert.ok(payloadFiles().includes('v2/client/src/home/dashboard-app.mjs'));
+  assert.ok(payloadFiles().includes('v2/client/src/home/inbox-review.mjs'));
   build({ out, version: '1.0.0' });
   const child = spawn(process.execPath, [join(out, 'eden.mjs'), 'dashboard', '--serve'], { cwd: home, env: { PATH: process.env.PATH, SOULS_HOME: home, BRAIN_MODE: 'fake' }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill());
@@ -95,4 +97,5 @@ test('served client retains browser assets and HOME_COMMANDS forwards --serve wi
   assert.match(await (await fetch(url)).text(), /While you were away/);
   assert.match(await (await fetch(new URL('/style.css', url))).text(), /color-scheme/);
   assert.match(await (await fetch(new URL('/app.mjs', url))).text(), /textContent/);
+  assert.match(await (await fetch(new URL('/inbox-review.mjs', url))).text(), /Historical gateway loss reports may overlap/);
 });
