@@ -1330,10 +1330,13 @@ impl Spots {
                             }
                             // A fine place round a target in a passage or off its ground (ring 0 past the target,
                             // #5254) lies nearer its neighbours than a pitch: it keeps a body's room from every holder,
-                            // and every place keeps it from a holder of one.
+                            // and every place keeps it from a holder of one. A holder of another target on the same
+                            // node keeps its room from this table's places too: two points sent to a step apart are
+                            // never granted places inside each other (#5605).
                             let fine = |(ring, k): (u16, u16)| ring == 0 && k > 0;
                             if h.target.node != t.node
-                                || (*size == Size::Standard
+                                || (h.target == t
+                                    && *size == Size::Standard
                                     && h.size == Size::Standard
                                     && !fine((p.ring, p.k))
                                     && !fine(h.place))
