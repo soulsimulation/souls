@@ -3595,6 +3595,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn authored_reverse_raise_approach_can_be_set_down_by_an_existing_carry() {
+        use replica::rules::json;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_upright_12ft.json");
+        let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let load = Load::of(&entry).unwrap();
+        let unit = 1_000_000;
+        for approach in [0, 180_000] {
+            // Current authored contract: -90 degrees around X, or +90 for the reverse approach.
+            let half = 759_250_125;
+            let lie = Quat::new(half, if approach == 0 { -half } else { half }, 0, 0)
+                .unwrap();
+            let wanted = (Vec3::new(0, load.rest, 0), lie);
+            let (middle, node_turn) = load.lying(wanted).unwrap();
+            let axis = node_turn.rotate(Vec3::new(unit, 0, 0)).unwrap();
+            let front = Vec3::new(middle.x + axis.x, 0, middle.z + axis.z);
+            let back = Vec3::new(middle.x - axis.x, 0, middle.z - axis.z);
+            let (center, yaw) = sim::activity::carry::Carry::pose_at(front, back, 0).unwrap();
+            let (_, actual) = load.resting(center, yaw).unwrap();
+            let normal = Vec3::new(0, 0, unit);
+            let expected = lie.rotate(normal).unwrap();
+            let got = actual.rotate(normal).unwrap();
+            assert!((got.y - expected.y).abs() <= 2,
+                "approach {approach}: existing set-down must preserve the authored face; expected {expected:?}, got {got:?}");
+        }
+    }
+
     /// E202 (#5424): a 12 ft frame lying along x is taken with its front at its place and its back 1 m beyond its own:
     /// the back, the one off its place, is named, with its grip and where to stand, though the front's hold is out of
     /// its reach too (the crew holds the frame between them); from there the take is admitted.
