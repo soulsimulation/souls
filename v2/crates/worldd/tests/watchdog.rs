@@ -10,6 +10,9 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+mod world_child;
+use world_child::SpawnWorld;
+
 /// Runs `worldd --dir` with `args`, gathering its output lines until `done` holds for one, the process ends, or 20 s
 /// pass. Returns the lines and the exit code (`None`: still running, then killed).
 ///
@@ -25,7 +28,7 @@ fn run(name: &str, args: &[&str], done: impl Fn(&str) -> bool) -> (Vec<String>, 
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_world()
         .expect("worldd starts");
     let out = child.stdout.take().expect("its output");
     let (tx, rx) = channel();

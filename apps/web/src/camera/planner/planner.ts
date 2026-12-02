@@ -31,7 +31,7 @@
 // The map proposes; the drawn scene confirms (§4.3): `probe`, when given, casts a ray in the real scene. The running
 // shot is probed at every decision and a successor before it is taken; a place the scene contradicts is not trusted
 // for a while.
-import { Rig, visibleLens, type Safe } from '../executor.ts';
+import { MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { SAMPLES, STEP, SubjectModel, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 import { INTERIOR, lensFor, type Interior } from '../interior.ts';
 import { arriving, BAND, BEAT, candidates, DEG, eyeOf, judge, kindOf, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
@@ -157,6 +157,10 @@ export class FollowPlanner {
   /** C19: this frame's scene (`SubjectIn.scene`), its id, and the side of its line the camera took (-1, 1; 0 before
    *  one is taken). The side outlives a change of subject within the scene; a new scene id clears it. */
   private sceneIn: SceneIn | null = null; private sceneId: string | null = null; private sceneSide = 0; private sceneRef = 0;
+  /** C21: this frame's subject was set down by Broadcast (`SubjectIn.direct`): no opening high wide of its own. */
+  private direct = false;
+  /** C21 fix round: this frame's subject has all its Souls in the picture (`SubjectIn.same`, with `direct` only). */
+  private same = false;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -210,7 +214,7 @@ export class FollowPlanner {
     return {
       sun: view.sun ?? null, beat, room, favour: this.side, arriving: arrive,
       close: plain && !opening && !s.moving && s.stood >= T.settle && beat <= BEAT && t - this.lastClose >= T.closeRest && shot?.kind !== 'close' && !shot?.high,
-      wide: this.sceneIn ? opening && (!!this.sceneIn.wide || s.radius > SCENE.big) : plain && opening,
+      wide: this.sceneIn ? opening && (!!this.sceneIn.wide || s.radius > SCENE.big) : plain && opening && !this.direct,
       ...(this.sceneIn && s.kind === 'group' ? { scene: true } : {}),
       vista: plain && !opening && s.moving && s.walked >= T.vistaWalk && !!shot && !shot.drop && t - this.since >= T.vistaShot && t - this.lastVista >= T.vistaRest,
       ...(this.types.length && !opening ? { recent: this.types } : {}),
@@ -221,7 +225,7 @@ export class FollowPlanner {
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
   update(t: number, dt: number, input: SubjectIn, view: View): Pose {
     // C19: the scene this subject belongs to; a new one (or none) forgets the side of the last one's line
-    this.sceneIn = input.scene ?? null;
+    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same;
     if ((this.sceneIn?.id ?? null) !== this.sceneId) { this.sceneId = this.sceneIn?.id ?? null; this.sceneSide = 0; }
     // (the line turns as its members move: the side is read against the way along it the camera took its side)
     if (this.sceneSide && this.sceneIn?.line != null) this.sceneRef = sideAlong(this.sceneIn.line, this.sceneRef, 0).ref;
@@ -325,9 +329,27 @@ export class FollowPlanner {
     this.shot = best?.shot ?? fallback; this.next = null; this.reason = best ? 'start' : 'stuck'; this.since = t; this.failAt = Infinity;
     this.threatened = null; this.waiting = false; this.betterSince = null;
     this.types = [typeOf(s, this.shot)];
-    if (best && (jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && best.shot.high))) this.pendingCut = true;
+    // (C21 fix round: Broadcast's new lead with all its Souls in the picture is cut to only for a clear change of
+    // framing; else the camera eases to it from the view in hand, as at a start)
+    const jump = jumped && !(this.same && best && !this.clearly(s, best.shot, view.eye));
+    if (best && (jump || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && best.shot.high))) this.pendingCut = true;
     this.count(this.reason);
   }
+
+  /** C21 fix round: whether `shot` frames the subject clearly differently from a camera at `eye`, by the executor's
+   *  own measure of a cut worth making: its bearing round the subject differs by MOTION.cutAngle or more, or its
+   *  distance by a factor of MOTION.cutSize or more. */
+  private clearly(s: Subject, shot: Shot, eye: Vec3): boolean {
+    const c = s.centre, e = eyeOf(shot, c[0], c[1], c[2], [0, 0, 0]);
+    const turn = Math.abs(wrap(Math.atan2(e[2] - c[2], e[0] - c[0]) - Math.atan2(eye[2] - c[2], eye[0] - c[0])));
+    const a = Math.hypot(e[0] - c[0], e[1] - c[1], e[2] - c[2]), b = Math.hypot(eye[0] - c[0], eye[1] - c[1], eye[2] - c[2]);
+    return turn >= MOTION.cutAngle || Math.max(a, b) >= MOTION.cutSize * Math.max(1e-3, Math.min(a, b));
+  }
+
+  /** C21 fix round: a cut Broadcast made at `t` (this planner's clock) on another path, or one the rig did not record
+   *  (a start after a change of subject): the rig's limiter counts it, so the planner's own cuts keep their spacing
+   *  from every cut on screen. */
+  noteCut(t: number): void { this.rig.cuts.seen(t); }
 
   private count(reason: string): void { this.stats.changes[reason] = (this.stats.changes[reason] ?? 0) + 1; }
 

@@ -2484,7 +2484,13 @@ impl Bodies {
                 .map(|b| b.pose.position)
                 .chain(moved.iter().map(|&(_, _, to)| to))
                 .collect();
-            let Some(to) = sim::unstick::aside(&self.town, node, from, line, &taken) else {
+            let walks = |to| {
+                self.runner
+                    .controller
+                    .body(s)
+                    .is_some_and(|b| self.town.may_walk_to(b, to))
+            };
+            let Some(to) = sim::unstick::aside(&self.town, node, from, line, &taken, walks) else {
                 continue;
             };
             let track = sim::controller::Track {
