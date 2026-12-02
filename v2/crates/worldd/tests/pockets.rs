@@ -7,7 +7,7 @@
 //!
 //! Here, on a served Eden world (`worldd seed` from Eden's facts, `worldd serve`, Souls on the world's socket), Soul A
 //! walks into the corridor and stands; Soul B walks along the corridor through it. Then A walks back to the entry: the
-//! test asks that it gets out (its walk answered done, at rest at least 900 mm from where it stood).
+//! test asks that it gets out (at rest within 3 m of the entry, 115 m away).
 //!
 //! Needs the generated Eden 2026 facts file (`EDEN_FACTS`; `tests/eden.rs`) and a built `worldd`:
 //! `cargo test -p worldd --test pockets -- --ignored --nocapture` from `v2/`.
@@ -273,18 +273,21 @@ fn a_soul_stepped_aside_between_the_tennis_courts_can_walk_out() {
         if in_a_court(m(moved)) { "" } else { "not" }
     );
 
-    // A walks back to the entry. Out: its walk answered done, at rest at least 900 mm from where it stood.
+    // A walks back to the entry, 115 m off. Out: at rest within 3 m of it. (A walk there may stop a little short of the
+    // point itself, as B's did at the corridor's end: the nearest ground it can stand on. Trapped, it never left.)
     let back = a.walk(ground, entry);
     let end = at_rest(&dir, a_id);
     let gone =
         (((end.x - moved.x) as f64).powi(2) + ((end.z - moved.z) as f64).powi(2)).sqrt() / 1e3;
+    let short = ((m(end).0 - entry.0).powi(2) + (m(end).1 - entry.1).powi(2)).sqrt();
     println!(
-        "A back to the entry: {back:?}; at rest at {:?}, {gone:.0} mm from where it stood",
+        "A back to the entry: {back:?}; at rest at {:?}, {gone:.0} mm from where it stood, {short:.2} m from the entry",
         m(end)
     );
     assert!(
-        back.is_ok() && gone >= 900.0,
-        "A gets out of where the world put it ({:?}, stepped aside {asides:?}): {back:?}, {gone:.0} mm",
-        m(moved)
+        short <= 3.0,
+        "A gets out of where the world put it ({:?}, stepped aside {asides:?}): {back:?}, at rest at {:?}",
+        m(moved),
+        m(end)
     );
 }
