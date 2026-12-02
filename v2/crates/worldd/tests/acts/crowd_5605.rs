@@ -62,16 +62,19 @@ fn starts(seed: u64, target: Vec3) -> Vec<Vec3> {
         slot: None,
     };
     // Edge and inland draw their own starts (run 1 drew the same for both, only moved by 8 m).
-    let mut rng = Mix(
-        seed.wrapping_mul(1_000_003)
-            .wrapping_add(5605)
-            .wrapping_add(target.x as u64),
-    );
+    let mut rng = Mix(seed
+        .wrapping_mul(1_000_003)
+        .wrapping_add(5605)
+        .wrapping_add(target.x as u64));
     let mut out: Vec<Vec3> = Vec::new();
     while out.len() < N {
         let r = 3_000_000 + rng.below(7_000_001) as i64;
         let (c, s) = dir(rng.below(360_000));
-        let p = Vec3::new(target.x + r * c / 1_000_000, 0, target.z + r * s / 1_000_000);
+        let p = Vec3::new(
+            target.x + r * c / 1_000_000,
+            0,
+            target.z + r * s / 1_000_000,
+        );
         if out.iter().any(|q| dist(*q, p) < 900_000) {
             continue;
         }
@@ -127,7 +130,8 @@ fn crowd_run(at: Vec<Vec3>) -> Run {
         kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(crowd_world(&at), rules, store.clone(), cfg).expect("the world starts");
+    let world =
+        answers::start(crowd_world(&at), rules, store.clone(), cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("c5605-{}.sock", std::process::id()));
     Run { world, store, path }
 }
@@ -204,7 +208,9 @@ fn closest_pairs(run: &Run, start: &[Vec3]) -> Vec<(usize, usize, i64, i64)> {
             }
         }
     }
-    best.into_iter().map(|((a, b), (d, t))| (a, b, d, t)).collect()
+    best.into_iter()
+        .map(|((a, b), (d, t))| (a, b, d, t))
+        .collect()
 }
 
 #[derive(Default, Debug, Clone)]
@@ -249,22 +255,31 @@ fn ladders(run: &Run, from_us: i64) -> BTreeMap<Id, Ladder> {
                     "souls:reroute" => out.entry(node).or_default().reroute += 1,
                     "souls:make-way" => out.entry(node).or_default().make_way += 1,
                     "souls:shoulder-turn" => out.entry(node).or_default().shoulder += 1,
-                    "souls:walk-out" | "souls:walked-out" => out.entry(node).or_default().walk_out += 1,
-                    "souls:order-ended" => out
-                        .entry(node)
-                        .or_default()
-                        .order_ended
-                        .push(format!(
-                            "{}: {}@{}",
-                            text_of(v.fields.get(&3)),
-                            text_of(v.fields.get(&4)),
-                            e.envelope.at / TICK_US
-                        )),
+                    "souls:walk-out" | "souls:walked-out" => {
+                        out.entry(node).or_default().walk_out += 1
+                    }
+                    "souls:order-ended" => out.entry(node).or_default().order_ended.push(format!(
+                        "{}: {}@{}",
+                        text_of(v.fields.get(&3)),
+                        text_of(v.fields.get(&4)),
+                        e.envelope.at / TICK_US
+                    )),
                     "souls:step-aside" => {
-                        let moved = v.fields.get(&3).and_then(|x| replica::effects::read_id(x).ok());
-                        assert_eq!(moved, Some(node), "a step-aside is written on the body moved");
+                        let moved = v
+                            .fields
+                            .get(&3)
+                            .and_then(|x| replica::effects::read_id(x).ok());
+                        assert_eq!(
+                            moved,
+                            Some(node),
+                            "a step-aside is written on the body moved"
+                        );
                         out.entry(node).or_default().moved_aside += 1;
-                        if let Some(w) = v.fields.get(&1).and_then(|x| replica::effects::read_id(x).ok()) {
+                        if let Some(w) = v
+                            .fields
+                            .get(&1)
+                            .and_then(|x| replica::effects::read_id(x).ok())
+                        {
                             out.entry(w).or_default().asked_aside += 1;
                         }
                     }
@@ -328,7 +343,13 @@ fn long_intent(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>) -> Vec
 type Answers = Vec<Option<(u64, Result<Vec<u64>, String>, Option<i64>)>>;
 
 /// Sends walker k's walk (sequence `seq`) to `to[k]` at `tick`, runs to `until`, and collects each final answer.
-fn walks(run: &Run, seq: u64, tick: i64, to: &[Option<Vec3>], until: i64) -> (Answers, answers::Ran) {
+fn walks(
+    run: &Run,
+    seq: u64,
+    tick: i64,
+    to: &[Option<Vec3>],
+    until: i64,
+) -> (Answers, answers::Ran) {
     let mut rx = Vec::new();
     for (k, p) in to.iter().enumerate() {
         let Some(p) = p else {
@@ -394,7 +415,11 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
             rest_moves += 1;
         }
         let l = lad1.get(&w).cloned().unwrap_or_default();
-        let end = l.ended.last().map(|e| e.1.clone()).unwrap_or_else(|| "-".to_owned());
+        let end = l
+            .ended
+            .last()
+            .map(|e| e.1.clone())
+            .unwrap_or_else(|| "-".to_owned());
         let ok = matches!(first[k], Some((_, Ok(_), _)));
         if ok && end == "done" {
             plain += 1;
@@ -438,8 +463,15 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     let ever = closest_pairs(&run, &at);
     let worst = ever.iter().map(|e| e.2).min();
     let silent = first.iter().filter(|a| a.is_none()).count();
-    let refused = first.iter().filter(|a| matches!(a, Some((_, Err(_), _)))).count();
-    let sum = |f: fn(&Ladder) -> usize| (0..N).map(|k| lad1.get(&walker(k)).map_or(0, f)).sum::<usize>();
+    let refused = first
+        .iter()
+        .filter(|a| matches!(a, Some((_, Err(_), _))))
+        .count();
+    let sum = |f: fn(&Ladder) -> usize| {
+        (0..N)
+            .map(|k| lad1.get(&walker(k)).map_or(0, f))
+            .sum::<usize>()
+    };
     println!(
         "C5605 {label} seed {seed} RUNGS1 reroute {} make_way {} shoulder {} stepped_aside {} order_ended {} walk_out {}",
         sum(|l| l.reroute as usize),
@@ -461,7 +493,10 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     );
     for (a, b, d, t) in &ever {
         if *d < 2 * R - 100_000 {
-            println!("C5605 {label} seed {seed} PAIR w{a:02} w{b:02} closest_mm {} at_tick {t}", d / 1000);
+            println!(
+                "C5605 {label} seed {seed} PAIR w{a:02} w{b:02} closest_mm {} at_tick {t}",
+                d / 1000
+            );
         }
     }
 
@@ -607,9 +642,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
             let p = rows3.get(&w).map_or(before[k], |r| r.0);
             let pb = rows3b.get(&w).map_or(before[k], |r| r.0);
             let l = lad3.get(&w).cloned().unwrap_or_default();
-            if matches!(third[k], Some((_, Ok(_), _)))
-                && p == pb
-                && dist(pb, before[k]) >= 900_000
+            if matches!(third[k], Some((_, Ok(_), _))) && p == pb && dist(pb, before[k]) >= 900_000
             {
                 third_walked += 1;
             }
@@ -631,7 +664,11 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         not_away.len()
     );
     assert_eq!((silent, silent2), (0, 0), "every walk is answered");
-    assert_eq!(third_walked, not_away.len(), "every walker not walked away walks when sent again");
+    assert_eq!(
+        third_walked,
+        not_away.len(),
+        "every walker not walked away walks when sent again"
+    );
     assert!(
         min_rest1 >= 2 * R - TOL && min_rest2 >= 2 * R - TOL,
         "no two bodies at rest nearer than two radii less {TOL} µm: {min_rest1} and {min_rest2} µm"
@@ -668,7 +705,11 @@ fn c5605_known_case_one_walker() {
     let mut at = vec![start];
     // The rest of the forty stand far off, 30 m south, out of the way.
     for k in 1..N {
-        at.push(Vec3::new(target.x - 20_000_000 + k as i64 * 1_000_000, 0, target.z - 12_000_000));
+        at.push(Vec3::new(
+            target.x - 20_000_000 + k as i64 * 1_000_000,
+            0,
+            target.z - 12_000_000,
+        ));
     }
     let run = crowd_run(at.clone());
     let mut to: Vec<Option<Vec3>> = vec![None; N];
@@ -687,13 +728,26 @@ fn c5605_known_case_one_walker() {
         dist(r1, target)
     );
     let lad = ladders(&run, 0);
-    let ended = lad.get(&walker(0)).map(|l| l.ended.clone()).unwrap_or_default();
-    println!("C5605 KNOWN move-ended {ended:?}; others' ends {}", lad.len());
+    let ended = lad
+        .get(&walker(0))
+        .map(|l| l.ended.clone())
+        .unwrap_or_default();
+    println!(
+        "C5605 KNOWN move-ended {ended:?}; others' ends {}",
+        lad.len()
+    );
     assert!(matches!(a[0], Some((1, Ok(_), _))));
-    assert_eq!(ended.len(), 1, "one move-ended, read on the walker by its field 1");
+    assert_eq!(
+        ended.len(),
+        1,
+        "one move-ended, read on the walker by its field 1"
+    );
     assert_eq!(ended[0].1, "done");
     assert_eq!(r1, r2, "at rest, two reads agree");
-    assert!(dist(r1, target) <= skills::route::AT_SPOT, "the reader sees it at its point");
+    assert!(
+        dist(r1, target) <= skills::route::AT_SPOT,
+        "the reader sees it at its point"
+    );
     assert_eq!(r1, tree, "the log's last row and the replayed tree agree");
     run.world.stop();
 }
