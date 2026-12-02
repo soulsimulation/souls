@@ -1,0 +1,138 @@
+// Local joined-build runtime. Setup may create and propose; measured builders
+// send one activity:join each. Everything afterward is observation.
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {REPO_ROOT} from '../../lib/paths.mjs';
+import {localOutputPath, localRuntime} from './input-path.mjs';
+import {runJoinedBuild} from './build-case.mjs';
+import {setupParts} from './build-setup.mjs';
+import {makePlan, PRESETS} from './make-plan.mjs';
+import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
+import {pairCreator} from './rack-bay.mjs';
+import {holdersOf} from './holders.mjs';
+import {readWorldLog} from './world-log.mjs';
+import {namesInSource} from './raise-check.mjs';
+import {libraryKinds} from '../../entry/plan.mjs';
+import {startOldPage} from '../arena/new-engine/old-page.mjs';
+import {pairSeat, REPLICA_PKG} from '../arena/new-engine/seat.mjs';
+import {streamViewer, closeViewers, clientKey} from '../observer/new-engine/stream.mjs';
+import {call} from '../../../v2/client/src/daemon/client.mjs';
+import {actEnd} from '../../../v2/client/src/cli/souls.mjs';
+import {decode} from '../../../apps/web/src/v2-engine/source/profile.ts';
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const plain = kind => String(kind).split('@')[0];
+const requireOk = answer => { if (!answer?.ok || answer.phase === 'refused') throw new Error('joined-build setup refused'); return answer; };
+
+async function carryKind(viewer) {
+  const {readPointer} = await import(pathToFileURL(join(REPLICA_PKG, 'replica.js')).href);
+  const get = async url => {
+    const response = await fetch(url, {signal: AbortSignal.timeout(10_000)});
+    if (!response.ok) throw new Error('public stream header unavailable');
+    return new Uint8Array(await response.arrayBuffer());
+  };
+  const pointer = JSON.parse(readPointer(await get(new URL('pointer', viewer.stream))));
+  const header = decode(await get(new URL(`../../../headers/${pointer.header}`, viewer.stream)));
+  const matches = (header.get(6) ?? []).filter(kind => kind.startsWith('mars:carry_activity@'));
+  if (matches.length !== 1) throw new Error('public stream must name one carry activity kind');
+  return matches[0];
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i < 0 ? fallback : argv[i + 1]; };
+  const preset = opt('case', 'single_bay'), count = Number(opt('crew', '4'));
+  if (!['single_bay', 'two_bays', 'one_wall'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
+  const output = localOutputPath(REPO_ROOT, opt('dir', ''));
+  if (existsSync(output)) throw new Error('joined-build output already exists');
+  const {dir, env} = localRuntime(REPO_ROOT, output);
+  Object.assign(process.env, env);
+  const plan = makePlan(PRESETS[preset]), slots = Object.keys(plan.slots), kinds = libraryKinds();
+  const slotMm = (kind, n) => Object.values(kinds.get(kind)?.slots ?? {})[n - 1]?.at_mm ?? null;
+  const seats = [], setupActors = ['setup-proposer'];
+  let run, viewer, god, browser, context;
+  const samples = [], codes = namesInSource();
+  try {
+    run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: false});
+    viewer = await streamViewer({world: run.world});
+    const born = async label => {
+      const seat = await pairSeat({world: run.world, dir: join(dir, 'seats'), label, owner: `owner-${label}`});
+      seats.push(seat);
+      const birth = await seat.join(); requireOk(birth.answer);
+      if (!birth.body) throw new Error('world birth has no public body');
+      const ask = req => call(seat.home, seat.soul, req, {pkg: REPLICA_PKG, ms: 120_000});
+      seat.act = async req => requireOk(await actEnd(ask, await ask(req), {mail: false}));
+      return seat;
+    };
+    const proposer = await born(setupActors[0]);
+    requireOk(await proposer.cli('walk', '-6,-6', '--wait'));
+    const participants = [];
+    for (let i = 0; i < count; i++) {
+      const seat = await born(`builder-${i + 1}`);
+      participants.push({name: seat.label, command: (verb, activity) => {
+        if (verb !== 'join') throw new Error('only joining is authorized during the measured build');
+        return seat.act({op: 'act', verb: 'activity:join', target: activity, params: {}});
+      }});
+    }
+    god = await pairCreator({world: run.world, worldDir: run.world.dir, dir});
+    const ground = ((await god('describe')).nodes ?? []).find(n => /(^|:)ground$/.test(plain(n.kind)))?.id;
+    if (!ground) throw new Error('setup ground unavailable');
+    const place = async op => {
+      const before = new Set(viewer.nodes.keys());
+      requireOk(await god('batch', JSON.stringify([{...op, name: 1}])));
+      let created;
+      if (!await viewer.until(() => {
+        const fresh = [...viewer.nodes.values()].filter(n => !before.has(n.id) && plain(n.kind) === op.kind);
+        if (fresh.length === 1) created = fresh[0].id;
+        return !!created;
+      })) throw new Error('creator placement missing from public stream');
+      return created;
+    };
+    const planId = await place({op: 'place', kind: plan.kind, in: ground, at: [ROW[0], 0, ROW[1]], title: 'joined build'});
+    const expected = new Map();
+    for (const part of setupParts(preset, ground)) expected.set(part.place, await place(part.op));
+    await god.quit(); god = null;
+    await proposer.act({op: 'act', verb: 'activity:propose', target: clientKey(planId), params: {1: await carryKind(viewer)}});
+    let activity;
+    if (!await viewer.until(() => {
+      activity = [...viewer.nodes.values()].find(n => n.parent === planId && plain(n.kind) === 'mars:carry_activity')?.id;
+      return !!activity;
+    })) throw new Error('proposed build missing from public stream');
+    if (argv.includes('--record')) {
+      const {chromium} = await import('playwright');
+      browser = await chromium.launch({headless: true});
+      context = await browser.newContext({viewport: {width: 1280, height: 720}, recordVideo: {dir: join(dir, 'video'), size: {width: 1280, height: 720}}});
+      const page = await context.newPage(), [eye, at] = CAMERAS.wide;
+      await page.goto(`${run.page}?hour=12:00&eye=${eye}&at=${at}`);
+      await page.waitForFunction(() => window.__soulsEntity?.camera);
+      await sleep(8000);
+    }
+    const result = await runJoinedBuild({participants,
+      prepare: async () => ({activity: clientKey(activity), setupActors, places: slots}),
+      timeoutMs: Number(opt('seconds', '900')) * 1000,
+      record: sample => samples.push(sample),
+      observe: async () => {
+        if (viewer.errors.length) throw new Error('public stream observation failed');
+        const log = readWorldLog(readFileSync(localOutputPath(REPO_ROOT, join(run.world.dir, 'world/log'))), {codes});
+        if (!log.read) throw new Error('world log observation failed');
+        return {filled: slots.filter((name, i) => {
+          const node = viewer.nodes.get(expected.get(name));
+          return node?.parent === planId && node.slot === i + 1;
+        }), landedOn: log.passes?.landings ?? [], closeness: holdersOf(viewer.nodes, slotMm),
+        waitReasons: log.refusals?.map(({code}) => code) ?? [],
+        unproved: ['public structure support invariant', 'public ground escape invariant']};
+      },
+    });
+    // Completion alone cannot certify the two unwired physical observations.
+    const report = {...result, pass: false, completion: result.pass, case: preset, samples,
+      setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},
+      publicNodes: [...viewer.nodes.values()]};
+    writeFileSync(join(dir, 'joined-build.json'), JSON.stringify(report, null, 2));
+    return result.faults.length ? 3 : 4;
+  } finally {
+    await context?.close(); await browser?.close();
+    await god?.quit();
+    for (const seat of seats) await seat.stop();
+    closeViewers(); await run?.stop();
+  }
+}

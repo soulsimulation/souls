@@ -18,3 +18,24 @@ export function judgeBuild({places, filled, unsupported = [], stuck = [], landed
   for (const hit of landedOn) faults.push({reason: 'part-on-soul', ...hit});
   return {pass: faults.length === 0, faults, filled: places.filter(p => present.has(p)).length, of: places.length, closeness};
 }
+
+export async function runJoinedBuild({prepare, participants, observe, timeoutMs = 900_000,
+  everyMs = 1000, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  record = () => {}}) {
+  const setup = await prepare();
+  const names = participants.map(seat => seat.name);
+  if (new Set(names).size !== names.length || names.some(name => setup.setupActors.includes(name)))
+    throw new Error('setup actors and measured participants must be distinct');
+  const started = now();
+  const joins = await joinBuild(participants, setup.activity);
+  let observed, judged;
+  for (;;) {
+    observed = await observe(setup);
+    judged = judgeBuild({places: setup.places, ...observed});
+    record({ms: now() - started, ...judged});
+    if (judged.pass || judged.faults.some(fault => fault.reason !== 'place-unfilled') || now() - started >= timeoutMs) break;
+    await sleep(everyMs);
+  }
+  return {...judged, ms: now() - started, setupActors: setup.setupActors, participants: names,
+    joins: joins.length, observation: observed};
+}

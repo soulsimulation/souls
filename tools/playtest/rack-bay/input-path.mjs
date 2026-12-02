@@ -9,7 +9,7 @@ export function planInputPath(root, input) {
     const local = relative(root, path), parts = local.split('/');
     if (isAbsolute(local) || local.startsWith('..') ||
         !['content/kinds/', '.local/'].some(prefix => local.startsWith(prefix)) ||
-        parts.some(part => part === '_private' || part === 'strangers-conference-tests' ||
+        parts.some(part => part.toLowerCase() === '_private' || part.toLowerCase() === 'strangers-conference-tests' ||
           /credentials?|^\.env(?:\.|$)|^deploy\.env$/i.test(part))) deny();
   };
   if (typeof input !== 'string' || !input) deny();
@@ -28,7 +28,7 @@ export function localOutputPath(root, output) {
   const allowed = path => {
     const local = relative(root, path), parts = local.split('/');
     if (!local.startsWith('.local/') || isAbsolute(local) ||
-        parts.some(part => part === '_private' || part === 'strangers-conference-tests' ||
+        parts.some(part => part.toLowerCase() === '_private' || part.toLowerCase() === 'strangers-conference-tests' ||
           /credentials?|^\.env(?:\.|$)|^deploy\.env$/i.test(part))) deny();
   };
   if (typeof output !== 'string' || !output) deny();
