@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { dispatch, setMode } from './dispatcher.mjs';
 import { awayCommand } from './away.mjs';
 import { area, lock, readState } from './state.mjs';
 const root = fileURLToPath(new URL('../../../../.local/5749/', import.meta.url)); mkdirSync(root, { recursive: true });
@@ -16,6 +17,8 @@ test('an orphan child keeps owner exclusion across different Souls after dispatc
   writeFileSync(join(area(h), 'turn.lock/owner.json'), JSON.stringify({ pid: 2147483647 }));
   writeFileSync(join(area(h), 'child.json'), JSON.stringify({ pid: child.pid, turnId: 'old', generation: 'old' }));
   const second = lock(h); second?.(); assert.equal(second, null);
+  const opts = { home: h, souls: ['s_other'], ask: async () => ({ ok: true }) }; await setMode(opts, true);
+  assert.equal((await dispatch({ ...opts, run: () => assert.fail('a different Soul cannot bypass the owner lock') })).reason, 'turn-running');
 });
 test('away off cannot complete ahead of an in-flight installation then leave a job behind', async (t) => {
   const h = home(t); let entered, resume;

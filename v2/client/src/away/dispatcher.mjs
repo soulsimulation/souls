@@ -115,11 +115,12 @@ export async function dispatch(options) {
     await release(false);
     for (const c of claims) {
       let after; try { after = await o.ask(c.soul, { op: 'away', do: 'snapshot' }); } catch { /* unverified */ }
-      const waiting = new Set((after?.pending ?? []).map((w) => w.wakeId));
       for (const w of c.pending) {
-        const handled = result?.ok === true && after?.ok === true && !waiting.has(w.wakeId);
-        logWake(o.home, w, handled ? 'completed' : 'failed', { soul: c.soul, turnId, now: o.now(),
-          outcome: handled ? 'handled in the review turn; consult receipts for acts' : result?.code ?? (after?.ok === true ? 'left queued for a later review' : 'turn ended; outcome could not be verified') });
+        const terminal = (after?.outcomes ?? []).findLast((v) => v.wakeId === w.wakeId && v.turnId === turnId);
+        const event = terminal?.event === 'completed' ? 'completed' : terminal?.event === 'cancelled' ? 'cancelled' : 'failed';
+        logWake(o.home, w, event, { soul: c.soul, turnId, now: o.now(),
+          outcome: terminal?.outcome ?? result?.code ?? 'turn ended; handled outcome is unknown without daemon confirmation',
+          ...(terminal?.action ? { action: terminal.action } : {}), ...(terminal?.receipt ? { receipt: terminal.receipt } : {}) });
       }
     }
     await withControl(o.home, () => {

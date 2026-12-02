@@ -86,3 +86,19 @@ console.log(JSON.stringify(result));`;
   await once(second, 'exit'); assert.equal(JSON.parse(out).reason, 'turn-running');
   first.stdin.end('release\n'); await once(first, 'exit');
 });
+test('queue disappearance alone never completes a review; authoritative confirmation carries actual evidence', async (t) => {
+  const f = fixture(t); await setMode(f, true); let released = false, evidence = false;
+  const ask = async (s, req) => {
+    if (req.do === 'release') { released = true; return { ok: true }; }
+    const a = await f.ask(s, req);
+    if (req.do === 'snapshot' && released) return { ok: true, pending: [], outcomes: evidence ? [{ wakeId: 'w_a', turnId: evidence,
+      event: 'completed', outcome: 'checked appointment and walked there', action: { sequence: 7, verbs: ['walk'] }, receipt: { sequence: 7, phase: 'accepted' } }] : [] };
+    return a;
+  };
+  await dispatch({ ...f, ask, run: async () => ({ ok: true }) });
+  assert.equal(readLog(f.home).some((r) => r.event === 'completed'), false);
+  assert.match(readLog(f.home).at(-1).outcome, /unknown|verified/);
+  released = false;
+  await dispatch({ ...f, ask, run: async (turn) => { evidence = turn.turnId; return { ok: true }; } });
+  const row = readLog(f.home).at(-1); assert.equal(row.event, 'completed'); assert.equal(row.receipt.phase, 'accepted'); assert.deepEqual(row.action.verbs, ['walk']);
+});

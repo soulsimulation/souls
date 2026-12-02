@@ -48,3 +48,10 @@ test('#5672 message interruption still returns from a running act without consum
   assert.equal(result.message.id, 'm_new'); assert.equal(result.stillRunning, true); assert.equal(polls, 2);
   assert.ok(seen.every((r) => r.op === 'receipt' && r.away.turnId === 't'));
 });
+test('cancellation routes to owner-only daemon operation and confirmation passes verifiable receipt evidence', () => {
+  assert.deepEqual(requestOf(['away', 'cancel', 'schedule_meet', '--soul', 's_cli']), { soul: 's_cli', req: { op: 'away', do: 'cancel', intentionId: 'schedule_meet' } });
+  const env = { SOULS_AWAY_TURN_ID: 't', SOULS_AWAY_GENERATION: 'g' };
+  assert.deepEqual(requestOf(['away', 'confirm', 'w_a', '--receipt', '7', '--outcome', 'arrived', '--soul', 's_cli'], env).req,
+    { op: 'away', do: 'confirm', turnId: 't', generation: 'g', wakeIds: ['w_a'], receipt: 7, outcome: 'arrived' });
+  assert.equal(requestOf(['away', 'confirm', 'w_a', '--receipt', 'bad'], env).refused, 'away-confirm-evidence');
+});
