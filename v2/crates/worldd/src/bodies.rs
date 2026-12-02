@@ -992,8 +992,9 @@ impl Bodies {
         if placed
             .get(&id)
             .is_some_and(|(p, _)| matches!(p.support, Support::Surface { .. }))
+            && let Some(b) = self.runner.controller.body(id)
         {
-            self.runner.unheld.insert(id);
+            self.runner.unheld.insert(id, b.pose.position);
         }
         let from = logged.position;
         match resume {

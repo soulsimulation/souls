@@ -603,10 +603,11 @@ pub struct Runner {
     pub runs: Vec<Run>,
     /// The bodies staying where they are by their own order (E3's order; a scripted marker here): no run moves them.
     pub staying: BTreeSet<Id>,
-    /// The bodies standing where they held a place this runner never had: put back where the log had them standing at
-    /// a restart, which builds a new runner with no asks (#5617). Each keeps a body's room from the spot tables until a
-    /// skill next runs on it ([`Runner::start`]).
-    pub unheld: BTreeSet<Id>,
+    /// The bodies that lost a standing place without moving off it, and where they stood then (#5617): put back where
+    /// the log had them standing at a restart, which builds a new runner with no asks, or ended short of their spot
+    /// (A2-4). Each keeps a holder's room from the spot tables while it stands there (a turn to face does not move it
+    /// off), until it asks for a place again.
+    pub unheld: BTreeMap<Id, Vec3>,
     pub tick: Micros,
     /// World time, µs: the end of the last tick.
     pub now: Micros,
@@ -670,6 +671,10 @@ pub struct Carried {
 /// The most apart two points that stand for a carried load are, µm: a walker's two radii and their slack (the route
 /// skill's own space, [`skills::route::ROOM`]) twice over are more, so no walker passes between them.
 pub const CARRIED_GAP: i64 = 400_000;
+
+/// A body that lost its place still stands there within this of where it lost it, µm: a granted spot's own
+/// tolerance ([`skills::route::AT_SPOT`]) (#5617).
+const UNMOVED: i64 = skills::route::AT_SPOT;
 
 impl Carried {
     /// A load whose long axis runs from `back` to `front` on the plan (µm) and that is `half_width` wide each side of
@@ -1059,7 +1064,7 @@ impl Runner {
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
-            unheld: BTreeSet::new(),
+            unheld: BTreeMap::new(),
             tick,
             now: 0,
             ended: BTreeMap::new(),
@@ -1125,7 +1130,6 @@ impl Runner {
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
-        self.unheld.remove(&body);
         self.runs.push(Run {
             body,
             driver,
@@ -1150,6 +1154,7 @@ impl Runner {
         }
         self.start(body, skill)?;
         self.asks.insert(body, (target, order));
+        self.unheld.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
@@ -1212,7 +1217,6 @@ impl Runner {
             &self.unheld,
         );
         let bodies: Vec<&Moved> = controller.bodies().collect();
-        let running = self.running_bodies();
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
             who: b.id,
             node: node_of(b),
@@ -1226,13 +1230,18 @@ impl Runner {
                 .get(&b.id)
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
                 .copied(),
-            // It lost a place without moving off it (#5617): put back by a restart, or its last walk ended short (no
-            // ask is left then; an overflow arrival keeps its own). Held off the ground or moved by a skill, it is not
-            // at rest. A body that never held a place (one put down, or a crew's carrier) keeps none.
-            lost_place: !running.contains(&b.id)
-                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD))
-                && (unheld.contains(&b.id)
-                    || fields.get(&b.id).is_some_and(|f| f.contains_key(&F_SHORT))),
+            // It lost a place and still stands where it did (#5617): put back by a restart, or its last walk ended
+            // short. A turn to face leaves it there; held off the ground, it is not at rest. A body that never held a
+            // place (one put down, or a crew's carrier) keeps none.
+            lost_place: !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD))
+                && unheld.get(&b.id).is_some_and(|p| {
+                    let (dx, dz) = (
+                        i128::from(p.x - b.pose.position.x),
+                        i128::from(p.z - b.pose.position.z),
+                    );
+                    p.y == b.pose.position.y
+                        && dx * dx + dz * dz <= i128::from(UNMOVED) * i128::from(UNMOVED)
+                }),
         })
     }
 
@@ -1610,6 +1619,9 @@ impl Runner {
                 {
                     self.asks.remove(who);
                     self.granted.remove(who);
+                    if let Some(b) = self.controller.body(*who) {
+                        self.unheld.insert(*who, b.pose.position);
+                    }
                 } else if overflow {
                     self.fields
                         .entry(*who)
