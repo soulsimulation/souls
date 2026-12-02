@@ -935,7 +935,8 @@ fn a2_4_a_walk_to_a_free_spot_arrives_past_bodies_near_its_line() {
     type Case = (&'static str, &'static [(i64, i64)]);
     let cases: [Case; 4] = [
         ("one bystander 2 m short, in line", &[(-2_000_000, 0)]),
-        ("one bystander 0.5 m short, in line", &[(-500_000, 0)]),
+        // Clear of the spot by two radii and slack (#5605): nearer, the spot is taken.
+        ("one bystander 0.6 m short, in line", &[(-600_000, 0)]),
         (
             "a pair 0.5 m apart across the line, 1.5 m short",
             &[(-1_500_000, -250_000), (-1_500_000, 250_000)],
@@ -975,9 +976,21 @@ fn a2_4_a_walk_to_a_free_spot_arrives_past_bodies_near_its_line() {
 }
 
 /// 0.133 A2-4 (review of #4364): a walk whose granted spot a body at rest stands on ends short of it, as near as the
-/// crowd allows, and gives the spot back: it is not settled, and the spot is released at the next tick.
+/// crowd allows, and gives the spot back: it is not settled, and the spot is released at the next tick. #5605: one at
+/// rest 0.5 m from the spot takes it too, and the walk ends no nearer that body than two radii, less 20 mm.
 #[test]
 fn a2_4_a_walk_ended_short_of_its_spot_releases_it() {
+    let (c, _) = sent_past(-6_000_000, &[(-500_000, 0)]);
+    let p = c.controller.body(id(1)).unwrap().pose.position;
+    let by = flat(p, Vec3::new(-500_000, 0, 0));
+    println!(
+        "#5605 one at rest 0.5 m from the spot: ended {:?}; short {}; {by} µm from it",
+        c.ended.get(&id(1)),
+        short(&c)
+    );
+    assert!(matches!(c.ended.get(&id(1)), Some((_, Progress::Done))));
+    assert!(short(&c), "ended short of its spot");
+    assert!(by >= 540_000, "clear of the body at rest: {by} µm");
     let (mut c, mut t) = sent_past(-6_000_000, &[(0, 0)]);
     let p = c.controller.body(id(1)).unwrap().pose.position;
     println!(

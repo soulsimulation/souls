@@ -340,7 +340,9 @@ fn long_intent(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>) -> Vec
     encode(&i.to_value()).unwrap()
 }
 
-type Answers = Vec<Option<(u64, Result<Vec<u64>, String>, Option<i64>)>>;
+/// A walk's final answer, if any: its sequence, done or refused by name, and the tick.
+type Answer = Option<(u64, Result<Vec<u64>, String>, Option<i64>)>;
+type Answers = Vec<Answer>;
 
 /// Sends walker k's walk (sequence `seq`) to `to[k]` at `tick`, runs to `until`, and collects each final answer.
 fn walks(
@@ -386,7 +388,7 @@ fn walks(
     (out, ran)
 }
 
-fn word(a: &Option<(u64, Result<Vec<u64>, String>, Option<i64>)>) -> String {
+fn word(a: &Answer) -> String {
     match a {
         None => "NO-ANSWER".to_owned(),
         Some((_, Ok(_), t)) => format!("ok@{}", t.unwrap_or(-1)),
@@ -504,13 +506,13 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     let t2 = CROWD_TICKS + 41;
     let mut away = Vec::new();
     let mut from = Vec::new();
-    for k in 0..N {
-        let p = rows1b.get(&walker(k)).map_or(at[k], |r| r.0);
+    for (k, start) in at.iter().enumerate() {
+        let p = rows1b.get(&walker(k)).map_or(*start, |r| r.0);
         from.push(p);
         let (mut dx, mut dz) = (p.x - target.x, p.z - target.z);
         if (dx as f64).hypot(dz as f64) < 300_000.0 {
             // On the point itself (run 2's walker 0): its bearing is its start's.
-            (dx, dz) = (at[k].x - target.x, at[k].z - target.z);
+            (dx, dz) = (start.x - target.x, start.z - target.z);
         }
         let l = ((dx as f64).hypot(dz as f64)).max(1.0);
         away.push(Some(Vec3::new(
