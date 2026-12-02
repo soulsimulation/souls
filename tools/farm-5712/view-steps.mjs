@@ -3,7 +3,7 @@
 // have made a Soul. One line per step in $FIRST_DAY_OUT/steps.jsonl; screenshots in $FIRST_DAY_OUT/shots/.
 //   TAKE=broadcast: the page opened with ?broadcast=new. b1 the camera button names Broadcast; b2 the world's picture
 //     changes over 20 s (the camera or the world moves); b3 no page error.
-//   TAKE=follow SOUL=<id>: the page opened at #soul/<id>. f1 Follow on the Soul's card turns the chip to "Following";
+//   TAKE=follow SOUL=<id>: the page opened at #soul/<id>. f1 the camera follows the Soul (Follow on its card if shown);
 //     f2 still following 10 s later; f3 no page error.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -35,12 +35,12 @@ export default async function steps(page, { mark }) {
     if (shown) await follow.click({ timeout: 5000 });
     mark('follow');
     await page.waitForTimeout(3000);
-    const chip = page.locator('.soul-chip[data-chip="follow"]').first();
-    const label = await chip.getAttribute('aria-label', { timeout: 5000 }).catch(() => null);
-    row('f1', shown && /^Following /.test(label ?? ''), `Follow button ${shown ? 'clicked' : 'not shown'} for ${SOUL}; chip "${label}", camera button "${await camera()}"`, await shot('f1'));
+    // a #soul link may already follow (the camera button "Following <name>: …", the card's button "Following")
+    const label = await camera();
+    row('f1', /^Following /.test(label ?? ''), `Follow button ${shown ? 'clicked' : 'not shown (already following)'} for ${SOUL}; camera button "${label}"`, await shot('f1'));
     await page.waitForTimeout(10000);
-    const still = await chip.getAttribute('aria-label', { timeout: 5000 }).catch(() => null);
-    row('f2', /^Following /.test(still ?? ''), `10 s later: chip "${still}", camera button "${await camera()}"`, await shot('f2'));
+    const still = await camera();
+    row('f2', /^Following /.test(still ?? ''), `10 s later: camera button "${still}"`, await shot('f2'));
   }
   row(TAKE === 'broadcast' ? 'b3' : 'f3', errors.length === 0, errors.length ? `page errors: ${errors.slice(0, 3).join(' | ')}` : 'no page errors', null);
 }

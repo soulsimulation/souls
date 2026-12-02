@@ -57,6 +57,6 @@ PKG="$PWD/v2/target/wasm-load/pkg"
 date -u; echo "built"
 
 echo "== 3. journeys"
-export V2_BIN="$CARGO_TARGET_DIR/release" SOULS_REPLICA_PKG="$PKG" CADDY="$CADDY_BIN" BRAIN_MODE=fake HOLD_MS=360000
+export V2_BIN="$CARGO_TARGET_DIR/release" SOULS_REPLICA_PKG="$PKG" CADDY="$CADDY_BIN" BRAIN_MODE=fake HOLD_MS=1200000
 node "$HERE/journeys.mjs" "$OUT"
 date -u; echo "job done; out=$OUT"
