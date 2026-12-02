@@ -401,16 +401,19 @@ async function pairServedSeat({ world, page, directory, folder, index, record })
 
 /** Gene, 2 Dec: Souls in different bodies. `look:<preset>` is a humanoid look (`look set`), any other word a body
  *  preset of the world's catalogue (`wear`, needs `bodies`); each is the Soul's own act, answered by the world. */
-async function dress(seat, choice, record) {
+async function dress(seat, choice, record, index = 0) {
   const look = /^look:(.+)$/.exec(choice);
+  // A larger body is put on where it fits: the Soul first walks to open ground, 3 m from the next one dressed
+  if (!look) completed(await seat.cli('walk', `${-6 + 3 * index},-6`, '--wait'), `${seat.label} walks to open ground`);
   const answer = await seat.cli(...(look ? ['look', 'set', look[1]] : ['wear', choice]));
   record({ person: seat.label, words: ['dress', choice], answer });
   assert.equal(answer.ok, true, `${seat.label} ${choice}: ${answer.code ?? answer.detail ?? 'refused'}`);
   if (look) return;
   for (const until = Date.now() + 15000;;) {
-    const end = (await seat.cli('receipt', String(answer.sequence))).receipt?.answers?.at(-1)?.answer;
-    if (end === 'receipt') return;
-    assert(end !== 'refused' && Date.now() < until, `${seat.label} wears ${choice}`);
+    const receipt = await seat.cli('receipt', String(answer.sequence)), end = receipt.receipt?.answers?.at(-1);
+    if (end?.answer === 'receipt') return;
+    if (end?.answer === 'refused' || Date.now() >= until) record({ person: seat.label, words: ['receipt', choice], answer: receipt });
+    assert(end?.answer !== 'refused' && Date.now() < until, `${seat.label} wears ${choice}: ${end?.reason ?? end?.answer ?? 'no answer'}`);
     await sleep(200);
   }
 }
@@ -486,7 +489,7 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
     const benches = (await find('audience', 'eden:bench')).sort((a, b) => a.name.localeCompare(b.name)).map((node) => node.id);
     assert(lecture && question && benches.length === 2, 'existing conference fixtures are visible to the served client');
     report.discovery = await discoverConference({ seat: seats[0], lecture, question, record });
-    for (let index = 0; index < seats.length; index++) if (dressing[index]) await dress(seats[index], dressing[index], record);
+    for (let index = 0; index < seats.length; index++) if (dressing[index]) await dress(seats[index], dressing[index], record, index);
     report.ready = true; save(); await onReady({ page: running.page, directory });
     if (startFile) { while (!existsSync(startFile)) await sleep(100); }
     // #5766: film the run itself, following the first presenter, with a picture at each slide and when it is cleared
