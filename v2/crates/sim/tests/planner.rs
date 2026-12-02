@@ -264,6 +264,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
             carried: false,
             staying: false,
             spot: Some((target, order)),
+            crew: false,
         }]),
         places: vec![(body, target, order)],
         lines: vec![(body, Vec3::new(-35_000_000, 0, 30_000_000))],

@@ -5956,6 +5956,17 @@ impl Engine {
         })
     }
 
+    /// Every member of a live crew on `live` (#5605): the spot tables keep no rest room from a place one of them holds.
+    pub fn crew_bodies(&self, live: &Tree) -> BTreeSet<Id> {
+        self.activities
+            .ids()
+            .into_iter()
+            .filter(|a| self.is_crew(live, *a))
+            .filter_map(|a| self.activities.members(a))
+            .flat_map(|m| m.iter().map(|m| m.body))
+            .collect()
+    }
+
     /// Each load being carried, where its carry's last sample has it, as walkers keep apart from it (moving-group rule
     /// 3, [`sim::host::Carried`]): its outline as it is held, between its ends along the carry, at its carriers' feet,
     /// moving at its last two samples' pace; seen by every walker but its own carriers.

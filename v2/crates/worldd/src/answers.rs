@@ -4977,6 +4977,7 @@ impl Clock {
         // 3), as the walkers' map learns a load's place only when it is set down or seated.
         if let Some(e) = self.engine.as_ref() {
             b.runner.carrying(e.carried_loads());
+            b.runner.crews(e.crew_bodies(self.replica.tree()));
         }
         let mut ended = b.step(now);
         let orders = std::mem::take(&mut b.orders.log);
