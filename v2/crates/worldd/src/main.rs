@@ -8,6 +8,9 @@ mod gateway_link;
 // What a world's memory is, on a test box only (M12, #5511): built with `heap-count` or `heap-profile` alone.
 #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
 mod heap;
+// A disk that stops answering, on a test box only: built with `log-stall`.
+#[cfg(feature = "log-stall")]
+mod log_stall;
 mod serve;
 mod sleep;
 mod stopped;

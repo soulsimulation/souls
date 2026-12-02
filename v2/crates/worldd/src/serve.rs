@@ -4461,6 +4461,8 @@ fn serve(args: &[String]) -> R<()> {
         ..
     } = public_start;
     stamp("before replay");
+    #[cfg(feature = "log-stall")]
+    let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
     stamp("replay");
     println!(
