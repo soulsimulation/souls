@@ -31,6 +31,10 @@ for (const [name, description] of Object.entries(PRESETS)) test(`${name}: full b
   assert.equal(result.order.length, Object.keys(plan.slots).length);
   assert.equal(new Set(result.order).size, result.order.length);
   assert.equal(result.steps.length, result.order.length);
+  for (const step of result.steps) {
+    assert.equal(step.incomingPath.length, 2);
+    assert.ok(step.incomingPath.every(p => p.length === 3 && p.every(Number.isFinite)));
+  }
   assert.ok(result.maxCrew >= 2);
   assert.equal(result.heldAtEnd, 0);
   assert.deepEqual(plan.children.build, {kind: 'mars:carry_activity', most: 1});

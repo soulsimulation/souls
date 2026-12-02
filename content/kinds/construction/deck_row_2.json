@@ -105,7 +105,8 @@
     "mars:rack_upright_12ft"
    ],
    "most": 1,
-   "at_mm": [0, 0, 2896]
+   "at_mm": [0, 0, 2896],
+   "approach_mdeg": 180000
   },
   "beam_2_low_l": {
    "admits": "thing",
@@ -436,6 +437,12 @@
      "to": "beam_1_high_l"
     }
    ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
   }
  },
  "geometry": {

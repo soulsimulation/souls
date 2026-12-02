@@ -1,0 +1,12 @@
+[package]
+name = "plan-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+replica = { path = "../../../../v2/crates/replica" }
+sim = { path = "../../../../v2/crates/sim" }
+worldd = { path = "../../../../v2/crates/worldd" }
