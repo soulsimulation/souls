@@ -68,7 +68,7 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
       pos: (pose?.get(2) ?? [0, 0, 0]).map(num), rot: (pose?.get(3) ?? [Q, 0, 0, 0]).map(num), at: moved ? num(moved.get(1)) : null,
       course: Boolean(v.get(6)?.has?.(80)) }; };
   const now = Math.max(...times, Date.now() * 1000), inflated = new Map(), bundles = new Map(), rows = [], lastRow = new Map(), refused = [];
-  let nodes = new Map(), prevAsked = -Infinity;
+  let nodes = new Map(), prevAsked = -Infinity, lastChange = -Infinity;
   for (const at of times) {
     try {
       const f = await walk(at, now, undefined, dayIndex);
@@ -97,20 +97,22 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
       const fresh = n.at !== null && n.at > prevAsked && n.at <= at, last = lastRow.get(n.id);
       const changed = !last || last.frame !== row.frame || last.slot !== row.slot || Math.hypot(...row.p.map((v, i) => v - last.p[i])) > 0.001 || turn(row.yaw, last.yaw) > 0.5;
       if (!fresh && !changed && !marks.has(at)) continue; // at a mark (a window's start or end) every body is a row
-      // a body on a course moved between its records, so its last place is not held up to the time asked before
-      if (fresh) row.at = n.at;
-      else if (last && !last.course && prevAsked > last.at) rows.push({ ...last, at: prevAsked, held: true });
+      // a body walks on between two motion records, so the last place of a record is not held up to the time asked
+      // before (a jump from one record is read as the distance over the ticks between them)
+      if (fresh) row.at = n.at, row.fresh = true;
+      else if (last && !last.fresh && prevAsked > last.at) rows.push({ ...last, at: prevAsked, held: true });
+      if (fresh || changed) lastChange = Math.max(lastChange, row.at);
       rows.push(row);
       lastRow.set(n.id, row);
     }
     prevAsked = at;
   }
-  return { rows, nodes, refused, bundles: [...bundles.values()] };
+  return { rows, nodes, refused, bundles: [...bundles.values()], lastChange };
 }
 
 /** The judgement, from rows and the run's own marks: `cast` = {seats: [{label, body}], lecture, benches, speakers,
  *  windows: [{label, form, startMs, endMs}]}, `floorY` and `speakerAt` (the lectern slot's world point, metres). */
-export function judge({ rows, cast, floorY, speakerAt, refused = [] }) {
+export function judge({ rows, cast, floorY, speakerAt, refused = [], lastChange = Infinity }) {
   const label = new Map(cast.seats.map((s) => [s.body, s.label])), byBody = new Map();
   for (const r of rows) if (label.has(r.body)) { if (!byBody.has(r.body)) byBody.set(r.body, []); byBody.get(r.body).push(r); }
   const out = { walks: [], listeners: [], verdict: 'pass', why: [] };
@@ -139,6 +141,14 @@ export function judge({ rows, cast, floorY, speakerAt, refused = [] }) {
     // a refused span reaches 1 s past its last refused seek: the next seek read a later bundle
     if (refused.some((x) => x.fromUs <= w.endMs * 1000 + 1e6 && x.toUs + 1e6 >= w.startMs * 1000)) none(`${w.label} ${w.form}: its window meets a history span the replica refused`);
     if (res.inSeat) fail(`${w.label} ${w.form}: ${res.inSeat} rows in a seat while walking`);
+    // where the walk ends: on the lectern after taking it, off it after stepping down. A step down still in the lectern
+    // is a failure only when the history records some body changing after the window opened; else it is no result.
+    const end = own.at(-1);
+    if (end && w.form === 'take_the_lectern' && end.frame !== cast.lecture) fail(`${w.label} ${w.form}: not in the lectern at the window's end`);
+    if (end && w.form === 'step_down' && end.frame === cast.lecture) {
+      if (lastChange > w.startMs * 1000) fail(`${w.label} ${w.form}: still in the lectern at the window's end`);
+      else none(`${w.label} ${w.form}: the history records no body changing after ${Math.round((lastChange / 1000 - (cast.startMs ?? 0)) / 100) / 10} s`);
+    }
     if (res.feetY && Math.max(...res.feetY.map(Math.abs)) > FLOOR_MOST_M) fail(`${w.label} ${w.form}: feet ${res.feetY.map((n) => (n * 1000).toFixed(1)).join(' to ')} mm from the floor`);
     if (res.maxStepPerTickM > STEP_MOST_M) fail(`${w.label} ${w.form}: a step of ${(res.maxStepPerTickM * 1000).toFixed(0)} mm in a tick`);
   }
@@ -176,7 +186,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const slotPoints = { 'eden:hall_lecture': entrySlots('content/kinds/hall/lecture.json'), 'eden:bench': entrySlots('content/kinds/seating/bench.json') };
   const slotAt = (kind, slot) => slotPoints[kind?.split('@')[0]]?.[slot - 1] ?? null;
   const marks = new Set(cast.windows.flatMap((w) => [w.startMs * 1000, w.startMs * 1000 + Math.floor((w.endMs - w.startMs) * 1000 / TICK_US + 20) * TICK_US]));
-  const { rows, bundles, nodes, refused } = await rowsAt({ history: join(dir, 'page/world/world/history'), times: [...times].sort((a, b) => a - b), pkg: REPLICA_PKG, slotAt, marks });
+  const { rows, bundles, nodes, refused, lastChange } = await rowsAt({ history: join(dir, 'page/world/world/history'), times: [...times].sort((a, b) => a - b), pkg: REPLICA_PKG, slotAt, marks });
   // where each speaker went after its step down: the same trace, from that window's end to the run's end
   const r3 = (n) => Math.round(n * 1000) / 1000, after = [];
   for (const w of cast.windows.filter((x) => x.form === 'step_down')) {
@@ -193,8 +203,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     floorY: lecture.pos[1] / 1e6, speakerAt: speakerAt.map((n) => Math.round(n * 1000) / 1000),
     runSeconds: since(toUs), windowsSeconds: cast.windows.map((w) => ({ label: w.label, form: w.form, from: since(w.startMs * 1000), to: since(w.endMs * 1000) })),
     bundlesSeconds: bundles.map((b) => ({ from: since(b.start), length: b.length / 1e6, seeks: b.seeks })),
-    refusedSeconds: refused.map((x) => ({ from: since(x.fromUs), to: since(x.toUs), why: x.why })), afterStepDown: after,
-    ...judge({ rows, cast, floorY: lecture.pos[1] / 1e6, speakerAt, refused }) };
+    refusedSeconds: refused.map((x) => ({ from: since(x.fromUs), to: since(x.toUs), why: x.why })), afterStepDown: after, lastChangeSeconds: since(lastChange),
+    ...judge({ rows, cast, floorY: lecture.pos[1] / 1e6, speakerAt, refused, lastChange }) };
   if (!result.lecturePresent) { result.verdict = 'no-result'; result.why.push('the lecture is not in the history'); }
   writeFileSync(args.includes('--out') ? resolve(args[args.indexOf('--out') + 1]) : join(dir, 'poses.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
