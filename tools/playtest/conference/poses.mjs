@@ -68,7 +68,7 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
       pos: (pose?.get(2) ?? [0, 0, 0]).map(num), rot: (pose?.get(3) ?? [Q, 0, 0, 0]).map(num), at: moved ? num(moved.get(1)) : null,
       course: Boolean(v.get(6)?.has?.(80)) }; };
   const now = Math.max(...times, Date.now() * 1000), inflated = new Map(), bundles = new Map(), rows = [], lastRow = new Map(), refused = [];
-  let nodes = new Map(), prevAsked = -Infinity, lastChange = -Infinity;
+  let nodes = new Map(), prevAsked = -Infinity, lastChange = -Infinity, lastKey = null, newBundle = false;
   for (const at of times) {
     try {
       const f = await walk(at, now, undefined, dayIndex);
@@ -77,6 +77,7 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
       const out = decode(replica.historyAt(header, inflated.get(f.key), f.sha, BigInt(at), false));
       if (!bundles.has(f.key)) bundles.set(f.key, { start: num(out.get(4)), length: num(out.get(5)), seeks: 0 });
       bundles.get(f.key).seeks++;
+      newBundle = lastKey !== null && f.key !== lastKey; lastKey = f.key;
       nodes = new Map(out.get(2).map((v) => [node(v).id, node(v)]));
     } catch (err) {
       const last = refused.at(-1), why = String(err?.message ?? err);
@@ -99,6 +100,9 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
       if (!fresh && !changed && !marks.has(at)) continue; // at a mark (a window's start or end) every body is a row
       // a body walks on between two motion records, so the last place of a record is not held up to the time asked
       // before (a jump from one record is read as the distance over the ticks between them)
+      // the first time asked in a new bundle reads its snapshot, whose place of a walking body can lag its next record:
+      // that row is kept (and counted) but not judged as a step
+      if (!fresh && newBundle) row.snapshot = true;
       if (fresh) row.at = n.at, row.fresh = true;
       else if (last && !last.fresh && prevAsked > last.at) rows.push({ ...last, at: prevAsked, held: true });
       if (fresh || changed) lastChange = Math.max(lastChange, row.at);
@@ -132,8 +136,8 @@ export function judge({ rows, cast, floorY, speakerAt, refused = [], lastChange 
     // the window runs to 1 s after the form's done, so a last tick of the walk is not missed
     // rows seated on a bench (before the speaker rises, or after it sits again) are counted, not walked
     const inWindow = all.filter((r) => r.at >= w.startMs * 1000 && r.at <= w.endMs * 1000 + 1e6), onBench = (r) => r.slot !== null && cast.benches.includes(r.frame);
-    const own = inWindow.filter((r) => !onBench(r)).sort((a, b) => a.at - b.at);
-    const res = { label: w.label, form: w.form, rows: own.length, benchRows: inWindow.length - own.length, oneTickPairs: 0, longerGaps: 0, maxStepOneTickM: 0, maxStepPerTickM: 0, maxTurnOneTickDeg: 0,
+    const own = inWindow.filter((r) => !onBench(r) && !r.snapshot).sort((a, b) => a.at - b.at);
+    const res = { label: w.label, form: w.form, rows: own.length, benchRows: inWindow.filter(onBench).length, snapshotRows: inWindow.filter((r) => r.snapshot && !onBench(r)).length, oneTickPairs: 0, longerGaps: 0, maxStepOneTickM: 0, maxStepPerTickM: 0, maxTurnOneTickDeg: 0,
       feetY: own.length ? [Math.min(...own.map((r) => r.p[1] - floorY)), Math.max(...own.map((r) => r.p[1] - floorY))] : null, inSeat: own.filter((r) => r.slot !== null && r.frame !== cast.lecture).length };
     for (let i = 1; i < own.length; i++) {
       const a = own[i - 1], b = own[i], ticks = Math.max(1, Math.round((b.at - a.at) / TICK_US)), d = Math.hypot(...b.p.map((n, k) => n - a.p[k]));

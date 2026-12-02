@@ -49,6 +49,27 @@ if [ "${1:-}" = second ]; then
   exit "$rc"
 fi
 
+# "reread <n>": no build and no new world. The pose tests, then the pose reader once more on the second run's folder,
+# writing only into this job's own new folder s3p<n>.
+if [ "${1:-}" = reread ]; then
+  D=$FARM_DATA/s3p${2:?reread needs a number}
+  R=$FARM_DATA/r2
+  [ ! -e "$D" ] || stop "the reread folder is already there"
+  [ -f "$R/cast.json" ] && [ -d "$R/page/world/world/history" ] || stop "no second run to read"
+  mkdir -p "$D/tmp"
+  export TMPDIR=$D/tmp BRAIN_MODE=fake
+  trc=0; node --test tools/playtest/conference/poses.test.mjs > "$D/tests.out" 2>&1 || trc=$?
+  echo "== poses tests exit $trc: $(grep -E '^. (pass|fail) ' "$D/tests.out" | tr '\n' ' ')"
+  echo "== $(date -u) bodies read back from the second run's history"
+  prc=0
+  node tools/playtest/conference/poses.mjs --dir "$R" --out "$D/poses.json" > "$D/poses.out" 2>&1 || prc=$?
+  echo "poses exit $prc"
+  tail -c 9000 "$D/poses.out"
+  echo
+  echo "== $(date -u) reread done (poses $prc)"
+  exit 0
+fi
+
 # "again <n>": no build and no new world. The listed node tests one file at a time (packages, media and the replica are
 # already in the lane checkout), the head of a failing one's output printed, then the pose reader once more on the
 # first job's run folder, writing into this job's own new folder s3t<n>.

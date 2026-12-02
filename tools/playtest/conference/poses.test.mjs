@@ -20,6 +20,13 @@ test('a walk off at a walk, on the floor, with a listener facing the speaker, pa
   assert(Math.abs(r.walks[0].maxStepOneTickM - 0.07) < 1e-9);
 });
 
+test("a row read from a new bundle's snapshot is counted, not judged as a step", () => {
+  const rows = walk(); rows.splice(5, 0, { ...rows[4], at: rows[4].at + TICK_US / 2, p: [0.6, 0, 4.52], snapshot: true });
+  const r = judge({ rows: [...rows, ...seated(toward)], cast, floorY: 0, speakerAt: [0, 0, 4.52] });
+  assert.equal(r.verdict, 'pass', r.why.join('; '));
+  assert.equal(r.walks[0].snapshotRows, 1);
+});
+
 test('a drop of 160 mm in one tick fails on the floor and on the step; a listener 25 degrees off fails', () => {
   const r = judge({ rows: [...walk(-0.16), ...seated(toward + 25 * Math.PI / 180)], cast, floorY: 0, speakerAt: [0, 0, 4.52] });
   assert.equal(r.verdict, 'fail');
