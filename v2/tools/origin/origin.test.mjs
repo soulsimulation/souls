@@ -571,98 +571,35 @@ test('#5239 a removed sentence leaves the joined words within a second, and each
 });
 
 const noise = (size) => () => randomBytes(size);
-const temps = () => mkdtempSync(join(dir, 'temps-'));
 const wantOf = (gen, last) => Buffer.concat(Array.from({ length: last + 1 }, (_, n) => {
   const b = readFileSync(join(gen, String(n))), h = Buffer.alloc(4);
   h.writeUInt32BE(b.length);
   return Buffer.concat([h, b]);
 }));
-const plain = (r) => (r.res.headers['content-encoding'] === 'br' ? brotliDecompressSync(r.body) : r.body);
 const isMiss = (r) => r.res.statusCode === 404 && r.res.headers['cache-control'] === 'no-store' && r.body.length === 0;
 
-test('#5239 an object is built once for all who ask, and the files that hold them stay within their bytes and number for all worlds together', async () => {
+test('#5239 joined objects are sent straight from their files to many worlds at once: each whole, none a miss, nothing packed or kept', async () => {
   const gens = Array.from({ length: 12 }, (_, w) => generation(`joined-world-${w}`, 128, noise(1000)));
-  for (const [fileBytes, fileMost] of [[16 << 20, 256], [300_000, 256], [16 << 20, 2]]) {
-    const o = await origin({ joinedLimits: { tempDir: temps(), fileBytes, fileMost } });
-    try {
-      for (const gen of gens) {
-        const want = wantOf(gen, 127);
-        const rs = await Promise.all(Array.from({ length: 40 }, () => raw(o.url(gen, '0-127.parts'), { 'accept-encoding': 'br' })));
-        for (const r of rs) assert.ok(r.res.statusCode === 200 && plain(r).equals(want));
-      }
-      const j = o.stats.joined;
-      assert.equal(j.built, 12, '480 requests build 12 objects');
-      assert.ok(j.fileBytesMost > 0 && j.fileBytesMost <= fileBytes && j.filesMost <= fileMost, JSON.stringify(j));
-      if (fileBytes === 16 << 20 && fileMost === 256) {
-        for (const gen of gens) assert.equal((await raw(o.url(gen, '0-127.parts'), { 'accept-encoding': 'br' })).res.statusCode, 200);
-        assert.equal(j.built, 12, 'kept ones are not built again');
-      }
-    } finally { o.s.close(); }
-  }
-});
-
-test('#5239 one object is built at a time, few wait for it and none for long: the rest are a miss, which the page reads on its own', async () => {
-  const gens = Array.from({ length: 40 }, (_, w) => generation(`joined-many-${w}`, 128, noise(10_000)));
-  const o = await origin({ joinedLimits: { tempDir: temps(), fileBytes: 64 << 20, queueMost: 5, waitMs: 2000 } });
+  const o = await origin(), agent = new Agent({ keepAlive: true, maxSockets: 96 });
+  const read = (url) => new Promise((ok, no) => get(url, { agent, headers: { 'accept-encoding': 'br' } }, (res) => {
+    const chunks = [];
+    res.on('data', (c) => chunks.push(c)).on('end', () => ok({ res, body: Buffer.concat(chunks) }));
+  }).on('error', no));
   try {
-    const rs = await Promise.all(gens.map((g) => raw(o.url(g, '0-127.parts'), { 'accept-encoding': 'br' })));
-    const whole = rs.filter((r, k) => r.res.statusCode === 200 && plain(r).equals(wantOf(gens[k], 127))).length, missed = rs.filter(isMiss).length;
-    assert.deepEqual([whole, missed], [5, 35], 'each is whole or a miss');
-    assert.deepEqual([o.stats.joined.buildingMost, o.stats.joined.queuedMost], [1, 5]);
-    assert.equal((await raw(o.url(gens[39], '0-127.parts'))).res.statusCode, 200, 'asked for again, it is built');
-  } finally { o.s.close(); }
-  // Those waiting for a build that is slow are let go, and one nobody can still be waiting for is not begun.
-  let opened = 0;
-  const slow = await origin({ joinedLimits: { waitMs: 100, openTemp: async () => { opened++; await new Promise((ok) => setTimeout(ok, 600)); throw new Error('slow'); } } });
-  try {
-    const t0 = Date.now(), rs = await Promise.all(gens.slice(0, 10).map((g) => raw(slow.url(g, '0-127.parts'))));
-    assert.ok(rs.every(isMiss) && Date.now() - t0 < 500, `${Date.now() - t0} ms`);
-    while (slow.stats.joined.queued) await new Promise((ok) => setTimeout(ok, 20));
-    assert.equal(opened, 1);
-  } finally { slow.s.close(); }
+    const rs = await Promise.all(gens.flatMap((gen) => Array.from({ length: 40 }, () => read(o.url(gen, '0-127.parts')))));
+    rs.forEach((r, k) => {
+      assert.equal(r.res.statusCode, 200);
+      assert.equal(r.res.headers['content-encoding'], undefined);
+      assert.ok(r.body.equals(wantOf(gens[Math.floor(k / 40)], 127)));
+    });
+    assert.deepEqual(o.stats.joined, { sent: 480, cut: 0, sending: 0, sendingMost: o.stats.joined.sendingMost });
+    assert.ok(o.stats.joined.sendingMost > 1, 'they are sent together');
+  } finally { agent.destroy(); o.s.close(); }
 });
 
-test('#5239 a temporary folder that hangs, is not there or is full turns off joined objects only: single files are sent as ever', async () => {
-  const gen = generation('joined-disk', 128, noise(1000)), hung = new Promise(() => {});
-  const full = (made) => () => Promise.resolve({ write: () => { made.writes++; return Promise.reject(Object.assign(new Error('full'), { code: 'ENOSPC' })); }, close: async () => { made.closed++; } });
-  const made = { writes: 0, closed: 0 };
-  const cases = {
-    'opening hangs': { openTemp: () => hung },
-    'writing hangs': { openTemp: async () => ({ write: () => hung, close: async () => {} }) },
-    'not there': { tempDir: join(dir, 'no-such-folder') },
-    full: { openTemp: full(made) },
-  };
-  for (const [what, joinedLimits] of Object.entries(cases)) {
-    const o = await origin({ cacheBytes: 0, joinedLimits: { waitMs: 200, ...joinedLimits } });
-    try {
-      const t0 = Date.now();
-      const joinedOnes = Promise.all(Array.from({ length: 48 }, (_, k) => raw(o.url(gen, `0-${(k % 24) * 4 + 3}.${k < 24 ? 'parts' : 'words'}`), { 'accept-encoding': k % 2 ? 'br' : 'identity' })));
-      const singles = await Promise.all(Array.from({ length: 60 }, (_, n) => raw(o.url(gen, String(n)))));
-      const took = Date.now() - t0;
-      assert.ok(singles.every((r, n) => r.res.statusCode === 200 && r.body.equals(readFileSync(join(gen, String(n))))), what);
-      assert.ok(took < 1500, `${what}: single files took ${took} ms`);
-      assert.ok((await joinedOnes).every(isMiss), what);
-      assert.ok(Date.now() - t0 < 2500, `${what}: the misses took ${Date.now() - t0} ms`);
-      if (!what.endsWith('hangs')) assert.deepEqual([o.stats.joined.files, o.stats.joined.fileBytes, o.stats.joined.queued], [0, 0, 0], what);
-      assert.ok(o.stats.joined.queuedMost <= 64);
-    } finally { o.s.close(); }
-  }
-  assert.ok(made.writes > 0 && made.closed >= made.writes, 'each file that could not be written is let go');
-});
-
-test('#5239 a file that holds an object never has a name once it is open, so a crash leaves none to clean up', async () => {
-  const gen = generation('joined-names', 128, noise(1000)), tempDir = temps(), o = await origin({ joinedLimits: { tempDir } });
-  const seen = new Set(), watch = setInterval(() => { for (const f of readdirSync(tempDir)) seen.add(f); }, 1);
-  try {
-    for (let to = 3; to < 128; to += 4) assert.equal((await raw(o.url(gen, `0-${to}.parts`))).res.statusCode, 200);
-    assert.deepEqual([o.stats.joined.files, readdirSync(tempDir)], [32, []], 'all are kept, and none has a name');
-    assert.ok(seen.size <= 1, 'at most one name is ever used by a process, so at most one empty file can be left');
-  } finally { clearInterval(watch); o.s.close(); }
-});
-
-test('#5239 viewers that take nothing hold one small buffer each, up to a limit; what they read is never taken from them; past it is a miss', async () => {
+test('#5239 viewers that take nothing hold one small buffer each, and are let go; a slow one gets every byte; others are sent as ever', async () => {
   const gen = generation('joined-slow', 256, noise(40_000)), path = `${gen.slice(dir.length)}/0-127.parts`, want = wantOf(gen, 127);
-  const o = await origin({ cacheBytes: 0, stallMs: 1500, joinedLimits: { tempDir: temps(), sendMost: 3, fileBytes: 6 << 20 } });
+  const o = await origin({ cacheBytes: 0, stallMs: 1500 });
   const port = o.s.address().port, sockets = [];
   try {
     assert.ok((await raw(o.url(gen, '0-127.parts'))).body.equals(want));
@@ -679,44 +616,47 @@ test('#5239 viewers that take nothing hold one small buffer each, up to a limit;
       res.on('error', no);
     }).on('error', no));
     while (o.stats.joined.sending < 3) await new Promise((ok) => setTimeout(ok, 5));
-    assert.ok(isMiss(await raw(o.url(gen, '0-127.parts'))), 'past the limit');
+    assert.ok(process.memoryUsage().arrayBuffers - before < 4 << 20, 'two stalled answers of 5 MB, and a slow one, hold less than one of them');
+    assert.ok((await raw(o.url(gen, '128-255.parts'))).body.equals(wantOf(gen, 255).subarray(want.length)), 'another is sent as ever');
     assert.equal((await raw(o.url(gen, '5'))).res.statusCode, 200, 'a single file is sent as ever');
-    assert.ok(process.memoryUsage().arrayBuffers - before < 12 << 20, 'two stalled answers of 5 MB, and a slow one, hold little');
     assert.ok((await slow).equals(want), 'the slow one gets every byte');
-    assert.ok(isMiss(await raw(o.url(gen, '128-255.parts'))), 'no room for another while its file is being read');
     while (o.stats.joined.sending) await new Promise((ok) => setTimeout(ok, 20)); // the two stalled are let go
-    assert.ok(o.stats.stalled >= 2 && o.stats.joined.sendingMost === 3);
-    assert.equal((await raw(o.url(gen, '128-255.parts'))).res.statusCode, 200, 'then there is room for another');
+    assert.ok(o.stats.stalled >= 2 && o.stats.joined.sendingMost >= 3);
   } finally { for (const c of sockets) c.destroy(); o.s.close(); }
 });
 
-test('#5239 a large object is whole, packed or not; one whose file goes, or is cut short, while it is built is a miss, never sent short', async () => {
+test('#5239 a large object is whole and never packed; one whose file goes while it is sent is cut short of its length, never whole', async () => {
   const gen = generation('joined-large', 128, (n) => Buffer.alloc(40_000, n)), want = wantOf(gen, 127);
-  let gone = false;
-  const tempDir = temps(), o = await origin({ joinedLimits: { tempDir } });
+  const o = await origin();
   try {
     for (const encoding of ['br', 'gzip', 'identity']) {
       const r = await raw(o.url(gen, '0-127.parts'), { 'accept-encoding': encoding, range: 'bytes=0-9' });
-      assert.equal(r.res.statusCode, 200);
-      assert.equal(r.res.headers['content-encoding'], encoding === 'identity' ? undefined : encoding);
-      assert.equal(r.res.headers['content-length'], String(r.body.length));
-      assert.match(r.res.headers.etag, encoding === 'identity' ? /^"[0-9a-f]{64}"$/ : /^W\/"[0-9a-f]{64}"$/);
-      assert.ok((encoding === 'gzip' ? gunzipSync(r.body) : plain(r)).equals(want), encoding);
+      assert.deepEqual([r.res.statusCode, r.res.headers['content-encoding'], r.res.headers['content-length']], [200, undefined, String(want.length)], encoding);
+      assert.match(r.res.headers.etag, /^"[0-9a-f]{64}"$/);
+      assert.ok(r.body.equals(want), encoding);
       const head = await fetch(o.url(gen, '0-127.parts'), { method: 'HEAD', headers: { 'accept-encoding': encoding } });
-      assert.equal(head.headers.get('content-length'), String(r.body.length));
+      assert.equal(head.headers.get('content-length'), String(want.length));
     }
+    const got = await new Promise((ok) => get(o.url(gen, '0-127.parts'), (res) => {
+      const chunks = [];
+      let moved = false;
+      res.on('data', (c) => {
+        chunks.push(c);
+        if (moved) return;
+        moved = true;
+        res.pause();
+        renameSync(join(gen, '100'), join(gen, 'hundred.tmp'));
+        setTimeout(() => res.resume(), 20);
+      });
+      res.on('end', () => ok({ length: Number(res.headers['content-length']), body: Buffer.concat(chunks) }));
+      res.on('error', () => ok({ length: Number(res.headers['content-length']), body: Buffer.concat(chunks) }));
+      res.on('aborted', () => {});
+    }));
+    assert.ok(got.body.length < got.length, `cut short: ${got.body.length} of ${got.length}`);
     while (o.stats.joined.sending) await new Promise((ok) => setTimeout(ok, 5));
+    assert.deepEqual([o.stats.joined.cut, o.stats.joined.sending], [1, 0]);
+    assert.ok(isMiss(await raw(o.url(gen, '0-127.parts'))), 'then it is a miss');
   } finally { o.s.close(); }
-  const opened = [];
-  const lost = await origin({ joinedLimits: { openTemp: async () => {
-    opened.push(1);
-    if (!gone) { gone = true; renameSync(join(gen, '100'), join(gen, 'hundred.tmp')); }
-    return { write: async (_b, _o, n) => ({ bytesWritten: n }), close: async () => { opened.pop(); } };
-  } } });
-  try {
-    assert.ok(isMiss(await raw(lost.url(gen, '0-127.parts'))));
-    assert.deepEqual([gone, opened, lost.stats.joined.files, lost.stats.joined.fileBytes], [true, [], 0, 0]);
-  } finally { lost.s.close(); }
 });
 
 test('#5239 every file a page reads today is answered as before, joined objects asked for or not', async () => {
