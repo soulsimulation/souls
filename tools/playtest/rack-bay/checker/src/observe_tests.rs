@@ -56,6 +56,12 @@ fn base() -> State {
     let mut state = State::start(id(1), named(PLACE));
     state.nodes.insert(id(2), node(GROUND, id(1), None, Vec3::ZERO, BTreeMap::new()));
     state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::ZERO, body_fields()));
+    // Named public yard supplies actual mapped ground even before any solids exist.
+    let area = "eden:place@12200000000000000000000000000000000000000000000000000000000000000006";
+    let signed = |n: i64| if n >= 0 {Value::Uint(n as u64)} else {Value::Nint((-1-n) as u64)};
+    let ring = [[-10000,-10000],[10000,-10000],[10000,20000],[-10000,20000]].into_iter()
+        .map(|p|Value::Array(p.into_iter().map(signed).collect())).collect();
+    state.nodes.insert(id(20),node(area,id(2),None,Vec3::ZERO,BTreeMap::from([(11,Value::Array(ring))])));
     state
 }
 fn observe(state: &State, entries: &J, kinds: &Kinds) -> J {
