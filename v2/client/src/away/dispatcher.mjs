@@ -126,7 +126,9 @@ export async function dispatch(options) {
     await withControl(o.home, () => {
       const current = readState(o.home);
       if (current.generation !== generation) return;
-      current.failedStarts = result?.ok === true || result?.started === true ? 0 : (current.failedStarts ?? 0) + 1;
+      // Spawning a process does not prove the harness ran: login/config errors can exit immediately.
+      // Deliberate owner-return/off cancellation already yielded above without counting a failure.
+      current.failedStarts = result?.ok === true ? 0 : (current.failedStarts ?? 0) + 1;
       if (current.failedStarts >= 3) { current.restingReason = 'three-failed-starts'; eachWake('resting', 'three failed agent starts; run away on to retry'); }
       writeState(o.home, current);
     });

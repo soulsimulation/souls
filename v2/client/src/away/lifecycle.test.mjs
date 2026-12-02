@@ -10,6 +10,7 @@ import { awayCommand } from './away.mjs';
 import { runAgent, taggedRequest } from './runner.mjs';
 import { holdPresence } from './presence.mjs';
 import { logWake, readLog, droppedLogRows } from './log.mjs';
+import { readState, writeState } from './state.mjs';
 const root = fileURLToPath(new URL('../../../../.local/5749/', import.meta.url)); mkdirSync(root, { recursive: true });
 function home(t) { const h = mkdtempSync(join(root, 'lifecycle-')); t.after(() => rmSync(h, { recursive: true, force: true })); return h; }
 function fixture(t) {
@@ -18,6 +19,41 @@ function fixture(t) {
   const ask = async (_, req) => req.do === 'snapshot' ? { ok: true, ownerPresent: owner, pending } : req.do === 'claim' ? { ok: true, pending: pending.filter((w) => req.wakeIds.includes(w.wakeId)) } : { ok: true };
   return { home: h, souls, ask, monitor: false, present: () => { owner = true; } };
 }
+test('three spawned agents that exit unsuccessfully stop even owner-message retries', async (t) => {
+  const f = fixture(t); await setMode(f, true);
+  const script = join(f.home, 'failed-agent.mjs'); writeFileSync(script, 'process.exit(1);');
+  const ask = async (s, req) => {
+    const answer = await f.ask(s, req);
+    if (answer.pending) answer.pending = answer.pending.map((w) => ({ ...w, kind: 'message' }));
+    return answer;
+  };
+  let launches = 0;
+  const run = (turn) => {
+    launches++;
+    return runAgent({ home: f.home, script: 'unused', command: { file: process.execPath, prefix: [script] }, harness: 'claude', turn });
+  };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    assert.equal((await dispatch({ ...f, ask, run })).ok, false);
+    assert.equal(readState(f.home).failedStarts, attempt);
+  }
+  assert.equal((await dispatch({ ...f, ask, run })).reason, 'three-failed-starts');
+  assert.equal(launches, 3);
+  const status = await awayStatus({ ...f, ask });
+  assert.equal(status.restingReason, 'three-failed-starts');
+  assert.equal(status.budget.deliveredLastHour, 0);
+  const rows = readLog(f.home);
+  assert.equal(rows.filter((r) => r.event === 'started').length, 3);
+  assert.equal(rows.filter((r) => r.event === 'failed' && r.outcome === 'agent-turn-failed').length, 3);
+  assert.equal(rows.at(-1).event, 'resting');
+});
+test('a successful subprocess resets consecutive agent failures', async (t) => {
+  const f = fixture(t); await setMode(f, true);
+  writeState(f.home, { ...readState(f.home), failedStarts: 2 });
+  const script = join(f.home, 'successful-agent.mjs'); writeFileSync(script, 'process.exit(0);');
+  await dispatch({ ...f, run: (turn) => runAgent({ home: f.home, script: 'unused', command: { file: process.execPath, prefix: [script] }, harness: 'claude', turn }) });
+  assert.equal(readState(f.home).failedStarts, 0);
+  assert.equal(readState(f.home).restingReason, null);
+});
 test('owner budget is shared across staggered Souls, persists across on/off; messages bypass it', async (t) => {
   const f = fixture(t); let time = 1000; const o = { ...f, now: () => time, run: async () => ({ ok: true }) }; await setMode(o, true);
   for (let i = 0; i < 4; i++) { time += 1000; assert.equal((await dispatch(o)).reason, 'completed'); }
@@ -30,12 +66,16 @@ test('owner budget is shared across staggered Souls, persists across on/off; mes
 });
 test('returning owner aborts a running child; off removes job despite unavailable daemon', async (t) => {
   const f = fixture(t); await setMode(f, true);
+  writeState(f.home, { ...readState(f.home), failedStarts: 2 });
   const script = join(f.home, 'standin.mjs'); writeFileSync(script, 'setInterval(() => {}, 1000);');
   const { spawn } = await import('node:child_process');
   const running = dispatch({ ...f, monitor: true, pollMs: 10, run: async (turn) => runAgent({ home: f.home, script: 'unused', command: process.execPath,
     harness: 'claude', turn, spawnAgent: (command, _args, opts) => spawn(command, [script], opts) }) });
   const until = Date.now() + 2000; while (!existsSync(join(f.home, 'away', 'child.json'))) { assert.ok(Date.now() < until); await new Promise((r) => setTimeout(r, 5)); }
   f.present(); assert.equal((await running).reason, 'owner returned');
+  assert.equal(readState(f.home).failedStarts, 2);
+  assert.equal(readState(f.home).restingReason, null);
+  assert.equal(readLog(f.home).at(-1).event, 'cancelled');
   assert.equal(existsSync(join(f.home, 'away', 'child.json')), false);
   let removed = false;
   const result = await awayCommand(['off'], { ...f, ask: async () => { throw Object.assign(new Error('offline'), { code: 'offline' }); }, remove: async () => { removed = true; return { removed: true }; } });
@@ -68,6 +108,9 @@ test('off kills a launched stand-in and waits for dispatcher ownership to end', 
   const result = await awayCommand(['off'], { ...f, remove: async () => ({ removed: true }) });
   assert.equal(result.ok, true); assert.equal(result.removed, true); assert.equal(existsSync(join(f.home, 'away', 'turn.lock')), false);
   assert.match((await running).reason, /off/);
+  assert.equal(readState(f.home).failedStarts, 0);
+  assert.equal(readState(f.home).restingReason, null);
+  assert.equal(readLog(f.home).at(-1).event, 'cancelled');
 });
 test('independent dispatcher processes share an atomic owner lock', async (t) => {
   const h = home(t); await setMode({ home: h, souls: [], ask: async () => ({ ok: true }) }, true);
