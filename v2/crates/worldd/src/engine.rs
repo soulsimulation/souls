@@ -1449,6 +1449,7 @@ impl Engine {
             }
         }
         self.restore_finishing(live);
+        self.restore_member_leaves(live);
         Ok(())
     }
 
@@ -1478,6 +1479,11 @@ impl Engine {
                 .members(child)
                 .is_some_and(|members| members.iter().any(|m| m.body == a.body))
             {
+                if steps::pending_member_leave(&current, child)
+                    .is_some_and(|pending| pending.id == a.id && pending.target != a.target)
+                {
+                    self.keep_member_leave(&mut current, child, a, now)?;
+                }
                 for pending in self
                     .held
                     .values_mut()
@@ -1843,6 +1849,31 @@ impl Engine {
                     .map_err(|r| held_up(r, lone));
                 if let Err(r) = left {
                     self.activities.stream.truncate(said);
+                    if lone && r.name == "support.none" {
+                        // The refused leave published no physical change. Keep the original supported state
+                        // and persist the explicit request before waiting for admitted lowering.
+                        let mut supported = live.frozen();
+                        if self.keep_member_leave(&mut supported, activity, a, now)? {
+                            // A held standing part cannot follow a stale ordinary walk while leave waits.
+                            let driver = c.claims(a.body).and_then(|claims| {
+                                claims
+                                    .family()
+                                    .resources
+                                    .iter()
+                                    .filter(|r| r.class == replica::bodies::Class::Locomotion)
+                                    .find_map(|r| claims.holder(&r.name))
+                            });
+                            if let Some(driver) = driver {
+                                let mode = c.input(a.body).expect("claimed body").mode;
+                                c.set(
+                                    a.body,
+                                    driver,
+                                    sim::controller::Part::Velocity(Vec3::ZERO, mode),
+                                )?;
+                            }
+                            return Ok(());
+                        }
+                    }
                     return Err(r);
                 }
                 // A carry ends with its activity: what it carried stays where the last sample put it.

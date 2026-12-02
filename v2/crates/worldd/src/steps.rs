@@ -17,13 +17,6 @@ pub(crate) struct Walk {
 }
 
 impl Engine {
-    /// A taken/failed preparation is not the terminal answer to an accepted safe-release request.
-    pub fn member_leave_pending(&self, tree: &Tree, intent: Id) -> bool {
-        self.activities.ids().into_iter().any(|activity| {
-            pending_member_leave(tree, activity).is_some_and(|leave| leave.id == intent)
-        })
-    }
-
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
         let mut tree = live.frozen();
@@ -144,8 +137,7 @@ impl Engine {
 
 /// The parent activity whose live memberships authorize an ordinary working crew. This is provenance, not progress.
 pub const F_MEMBER_ACTIVITY: u64 = 152;
-
-/// An explicit leave waiting for safe support: intent, Soul, body, original parent target.
+/// An explicit leave waiting for safe support: intent, Soul, body, original leave target (parent or child).
 /// No motion phase is stored: recovery reads the real part and crew.
 pub const F_MEMBER_LEAVE: u64 = 154;
 
@@ -180,6 +172,257 @@ fn parent_activity(tree: &Tree, activity: Id) -> Option<Id> {
 }
 
 impl Engine {
+    /// Keep the actual leave request, not a replacement join or a build-step cursor.
+    pub(super) fn keep_member_leave(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        act: &Act,
+        now: Micros,
+    ) -> R<bool> {
+        let Some(parent) = parent_activity(tree, activity) else {
+            return Ok(false);
+        };
+        let standing = tree
+            .node(
+                tree.handle(activity)
+                    .ok_or_else(|| refusal("activity-missing", show(activity)))?,
+            )
+            .and_then(|crew| crew.parent())
+            .and_then(|part| tree.handle(part))
+            .and_then(|h| tree.node(h))
+            .is_some_and(|part| {
+                self.asm
+                    .as_ref()
+                    .is_some_and(|asm| asm.structure().stands(part.kind().as_str()))
+            });
+        if !standing {
+            return Ok(false);
+        }
+        if !self.activities.members(parent).is_some_and(|members| {
+            members
+                .iter()
+                .any(|m| m.body == act.body && m.soul == act.soul)
+        }) {
+            return Ok(false);
+        }
+        let start = self.activities.stream.len();
+        self.set_goal(
+            tree,
+            now,
+            activity,
+            vec![(
+                F_MEMBER_LEAVE,
+                Value::Array(vec![
+                    act.id.to_value(),
+                    act.soul.to_value(),
+                    act.body.to_value(),
+                    act.target.unwrap_or(activity).to_value(),
+                ]),
+            )],
+        )?;
+        for effect in &mut self.activities.stream[start..] {
+            effect.envelope.actor = Actor::Soul(act.soul);
+            effect.envelope.cause = Cause::Intent(act.id);
+        }
+        let original = act.clone();
+        if !self
+            .held
+            .get(&activity)
+            .is_some_and(|acts| acts.iter().any(|a| a.id == act.id))
+        {
+            self.hold(activity, &original);
+        }
+        self.collect(None);
+        Ok(true)
+    }
+
+    /// A taken/failed preparation is not the terminal answer to an accepted safe-release request.
+    pub fn member_leave_pending(&self, tree: &Tree, intent: Id) -> bool {
+        self.activities.ids().into_iter().any(|activity| {
+            pending_member_leave(tree, activity).is_some_and(|leave| leave.id == intent)
+        })
+    }
+
+    pub(super) fn restore_member_leaves(&mut self, tree: &Tree) {
+        let requests: Vec<_> = self
+            .activities
+            .ids()
+            .into_iter()
+            .filter_map(|activity| pending_member_leave(tree, activity).map(|act| (activity, act)))
+            .collect();
+        for (activity, act) in requests {
+            if self.activities.members(activity).is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|m| m.body == act.body && m.soul == act.soul)
+            }) && !self
+                .held
+                .get(&activity)
+                .is_some_and(|acts| acts.iter().any(|a| a.id == act.id))
+            {
+                self.hold(activity, &act);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn member_leave_step(
+        &mut self,
+        tree: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        now: Micros,
+        crew: Id,
+        hands: &[replica::activity::Member],
+        members: &[replica::activity::Member],
+    ) -> R<Vec<Walk>> {
+        let leave = pending_member_leave(tree, crew)
+            .ok_or_else(|| refusal("member.leave-missing", show(crew)))?;
+        if self.raising.contains_key(&crew)
+            || self.taking.contains_key(&crew)
+            || self.carries.contains_key(&crew)
+            || self.asm.as_ref().is_some_and(|a| a.busy(crew))
+        {
+            return Ok(Vec::new());
+        }
+        let held = holds_on(tree, crew);
+        if held
+            .as_ref()
+            .is_some_and(|h| h.phase == sim::activity::carry::grips::RELEASED)
+        {
+            // Remove the pending copy before the final leave can call unhold: one request, one completion.
+            let held = self.held.remove(&crew);
+            if let Err(error) = self.act(tree, c, slots, town, &leave, now) {
+                if let Some(held) = held {
+                    self.held.insert(crew, held);
+                }
+                return Err(error);
+            }
+            let mut current = self.member_tree(tree)?;
+            if current.handle(crew).is_some() {
+                let start = self.activities.stream.len();
+                self.set_goal(
+                    &mut current,
+                    now,
+                    crew,
+                    vec![(F_MEMBER_LEAVE, Value::Array(Vec::new()))],
+                )?;
+                for effect in &mut self.activities.stream[start..] {
+                    effect.envelope.actor = Actor::Soul(leave.soul);
+                    effect.envelope.cause = Cause::Intent(leave.id);
+                }
+                self.collect(None);
+            }
+            if let Some(held) = held {
+                self.rerun
+                    .extend(held.into_iter().filter(|a| a.id != leave.id));
+            }
+            self.answered.push(leave.id);
+            return Ok(Vec::new());
+        }
+        let part = held
+            .map(|h| h.load)
+            .or_else(|| tree.node(tree.handle(crew)?)?.parent())
+            .ok_or_else(|| refusal("raise-needs-a-part", show(crew)))?;
+        let node = tree
+            .node(
+                tree.handle(part)
+                    .ok_or_else(|| refusal("part-missing", show(part)))?,
+            )
+            .ok_or_else(|| refusal("part-missing", show(part)))?;
+        let spec = self
+            .raise_specs
+            .get(plain(node.kind().as_str()))
+            .copied()
+            .ok_or_else(|| {
+                refusal(
+                    "raise.no-foot",
+                    format!("{} names no foot to turn about", show(part)),
+                )
+            })?;
+        let Some(helper) = hands.iter().find(|m| {
+            m.body != leave.body
+                && members
+                    .iter()
+                    .any(|p| p.body == m.body && p.soul == m.soul && p.intent == m.intent)
+        }) else {
+            let helper = members
+                .iter()
+                .find(|m| {
+                    m.body != leave.body
+                        && self.activities.holder(m.body).is_none()
+                        && c.body(m.body).is_some()
+                })
+                .ok_or_else(|| {
+                    refusal(
+                        "raise.crew-too-small",
+                        "safe lowering waits for a second current member",
+                    )
+                })?;
+            let mut current = tree.frozen();
+            self.activities.next = current.next();
+            self.activities.join(
+                &mut current,
+                &mut self.mint,
+                c,
+                Ask {
+                    soul: helper.soul,
+                    intent: helper.intent,
+                    at: now,
+                },
+                helper.body,
+                crew,
+                &Name::new(replica::activity::ANY).expect("literal name"),
+                1,
+            )?;
+            self.collect(None);
+            return Ok(Vec::new());
+        };
+        // The real holder remains at its contact. The helper approaches the other declared contact
+        // under its own current join; the existing lower admission judges both endpoints and the whole way.
+        let (ground, feet) = stands(c, leave.body)?;
+        let gh = tree
+            .handle(ground)
+            .ok_or_else(|| refusal("part-nowhere", show(ground)))?;
+        let x = sim::ground::scene::xform_to(tree, tree.handle(part).expect("part"), gh)
+            .map_err(|e| refusal("member.pose", e))?;
+        let geo = sim::activity::carry::raise::Raise::down(spec, x.pos, x.rot, None, feet)?;
+        let point = geo.footer_at();
+        let (other, at) = stands(c, helper.body)?;
+        if other != ground {
+            return Err(refusal(
+                "raise.crew-apart",
+                "holders stand on different grounds",
+            ));
+        }
+        if apart(at, point) > skills::route::AT_SPOT {
+            return Ok(vec![Walk {
+                activity: crew,
+                body: helper.body,
+                soul: helper.soul,
+                join: helper.intent,
+                node: ground,
+                point,
+                facing: sim::controller::facing_toward(point, x.pos)
+                    .unwrap_or(replica::pose::Quat::IDENTITY),
+                crew: false,
+                heading: None,
+            }]);
+        }
+        let lower = Act {
+            id: leave.id,
+            soul: leave.soul,
+            body: leave.body,
+            verb: Verb::Lower,
+            target: Some(crew),
+            params: BTreeMap::from([(1, part.to_value())]),
+        };
+        self.act_on(tree, c, slots, town, &lower, now)?;
+        Ok(Vec::new())
+    }
+
     fn step_entry(&self, kind: &str) -> Option<&Json> {
         self.entries
             .obj()?
@@ -238,6 +481,16 @@ impl Engine {
         body: Id,
         now: Micros,
     ) -> (Micros, Actor, Cause) {
+        if let Some(leave) = pending_member_leave(tree, activity)
+            && leave.body == body
+            && self.activities.members(activity).is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|m| m.body == body && m.soul == leave.soul)
+            })
+        {
+            return (now, Actor::Soul(leave.soul), Cause::Intent(leave.id));
+        }
         let current = || {
             let parent = parent_activity(tree, activity)?;
             if !self.activities.started(parent) {
@@ -387,6 +640,9 @@ impl Engine {
             .map(|(id, _, m)| (id, m.to_vec()))
             .collect();
         for (crew, hands) in &crews {
+            if pending_member_leave(&tree, *crew).is_some() {
+                return self.member_leave_step(&tree, c, slots, town, now, *crew, hands, members);
+            }
             if hands.iter().any(|m| {
                 !members
                     .iter()
@@ -1620,7 +1876,25 @@ mod leave_tests {
             assert_eq!(e.member_waits[&parent].0, "raise.crew-too-small");
             assert!(e.activities.holder(body).is_some());
             assert!(e.asm.as_ref().unwrap().ready.is_empty());
-            assert!(!e.answered.iter().any(|answer| *answer == leave.id));
+            assert!(!e.answered.contains(&leave.id));
+
+            // Restart while waiting: the committed request, rather than an in-memory cursor, resumes the release.
+            for (b, _) in &bodies {
+                let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
+                for driver in drivers {
+                    c.release(*b, driver).unwrap();
+                }
+            }
+            e.held.clear();
+            e.restore(&tree, &mut c, &mut Slots::new()).unwrap();
+            assert_eq!(e.held[&child].len(), 1);
+            assert_eq!(e.held[&child][0].id, leave.id);
+            assert_eq!(e.held[&child][0].target, Some(parent));
+            assert!(e.member_leave_pending(&tree, leave.id));
+            e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 2_100);
+            flush(&mut e, &mut tree);
+            assert_eq!(e.member_waits[&parent].0, "raise.crew-too-small");
+            assert!(e.answered.is_empty());
 
             // A new current member joins the parent once; the runner must supply the working-crew join.
             let helper_join = Ask {
@@ -1671,7 +1945,7 @@ mod leave_tests {
             flush(&mut e, &mut tree);
             assert!(e.waits(leave.id));
             assert!(e.member_leave_pending(&tree, leave.id));
-            assert!(!e.answered.iter().any(|answer| *answer == leave.id));
+            assert!(!e.answered.contains(&leave.id));
             let mut samples = 0;
             for now in (53_050..=30_003_050).step_by(50_000) {
                 c.step(&town.surfaces, 50_000, now);
@@ -1719,7 +1993,7 @@ mod leave_tests {
                         Some(child)
                     );
                     assert!(e.activities.holder(body).is_some());
-                    assert!(!e.answered.iter().any(|answer| *answer == leave.id));
+                    assert!(!e.answered.contains(&leave.id));
                 } else {
                     break;
                 }
@@ -1841,8 +2115,9 @@ mod leave_tests {
                 "a revoked join never authorizes recovery"
             );
         }
+        let leave_effects = e.out.len();
         e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 2_000);
-        assert_eq!(e.member_waits.contains_key(&parent), carrying);
+        assert_eq!(e.member_waits.contains_key(&parent), carrying && !standing);
         if standing && carrying {
             assert_eq!(e.activities.members(child).unwrap().len(), 1);
             assert_eq!(e.activities.members(child).unwrap()[0].body, partner);
@@ -1874,10 +2149,20 @@ mod leave_tests {
             assert_eq!(load_node.slot(), None);
         }
         assert!(
-            e.out
+            e.out[..leave_effects]
                 .iter()
                 .all(|effect| effect.envelope.cause == Cause::Intent(leave.id)
                     && effect.envelope.actor == Actor::Soul(soul))
         );
+        if standing && carrying {
+            assert!(
+                e.out[leave_effects..]
+                    .iter()
+                    .all(
+                        |effect| effect.envelope.cause == Cause::Intent(partner_join.intent)
+                            && effect.envelope.actor == Actor::Soul(partner_soul)
+                    )
+            );
+        }
     }
 }
