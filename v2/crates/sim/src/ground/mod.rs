@@ -106,6 +106,9 @@ pub mod open;
 pub mod scene;
 pub mod sizes;
 
+#[cfg(test)]
+mod resting_parts;
+
 use crate::gaits::{Ground, WADE_DEPTH};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
