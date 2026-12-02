@@ -138,6 +138,13 @@ export class WorldBroadcast {
   private ride: { azimuth: number; checked: number } | null = null;
   /** C21: the planner's beat last frame, for the cut log. */
   private lastBeat: { kind: string; lead: string; wide: boolean } | null = null;
+  /** C21 fix round (under the flag only): the one cut clock, the wall second of the last cut on screen whatever path
+   *  made it (the planner's own, a change of choice on the old path, a switch between the planner and the old path);
+   *  the director, the programme and the planner's limiter all keep their spacing from it. And whether the last frame
+   *  was the planner's (null before any), and the choice it showed. */
+  private cutClock = -Infinity;
+  private wasPlanned: boolean | null = null;
+  private shownKey: string | null = null;
   /** #2202 (B2): moving tracking shots on gatherings and activity (broadcast-tracking.ts). */
   private tracker = new Tracker();
   private trackPrepared = -Infinity;
@@ -191,6 +198,13 @@ export class WorldBroadcast {
     this.staged = null;
     const shot = this.direct(frame, records, scene, tick, dt, aspect, wallSeconds, movementDt, renderRoots);
     if (!shot || !('planned' in shot)) this.stage?.leave();
+    if (this.stage && shot?.pose) {
+      // C21 fix round: one cut clock for every path
+      const planned = 'planned' in shot, key = this.choice?.key ?? null;
+      const cut = planned ? !!shot.planned?.cut : key !== this.shownKey;
+      if (this.wasPlanned !== null && (cut || planned !== this.wasPlanned)) { this.cutClock = wallSeconds; this.picker.noteCut(wallSeconds); }
+      this.wasPlanned = planned; this.shownKey = key;
+    }
     this.shown = shot?.pose ?? null;
     // #2202: the camera's own cost per frame (ms), last 600 frames, for the cost budget (docs/design/auto-camera.md §5).
     const cost = ((globalThis as unknown as { __soulsBroadcastCost?: number[] }).__soulsBroadcastCost ??= []); cost.push(performance.now() - started); if (cost.length > 600) cost.shift();
@@ -229,14 +243,16 @@ export class WorldBroadcast {
     this.opening = null;
     const { focus, phase } = choice, members = choice.members.filter(id => frame[id]);
     const ridden = frame[focus] && records[focus]?.body?.family !== 'floater' ? ridingCarrier(frame[focus].p, this.hints?.().carriers ?? []) : null;
-    if (ridden) { this.lastTick = tick; this.signature = ''; return { pose: this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots), shot: `${choice.label}:ride-side` }; }
+    // (C21 fix round: while the planner films, a Soul getting on a ride is a switch to the old path, a cut: it waits
+    // MIN_CUT after the last cut on screen, and the planner films the rider meanwhile)
+    if (ridden && !(this.stage?.filming && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.signature = ''; return { pose: this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots), shot: `${choice.label}:ride-side` }; }
     this.ride = null;
     if (this.stage) {
       // C21: the planner films the choice (camera/broadcast-page.ts); null falls through to the old path
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
-      const out = this.stage.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, kind => ROUTE[kind] === 'new');
+      const out = this.stage.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new');
       if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; }
       else if (out) {
         this.lastTick = tick; this.signature = ''; this.tracker.reset(); this.staged = out.lead;

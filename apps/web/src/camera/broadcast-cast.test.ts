@@ -52,3 +52,22 @@ test('without the cast option every choice is as before', () => {
   assert.deepEqual(off, plain);
   assert.ok(!plain.some((k) => k.key.startsWith('cast:')));
 });
+
+test('one cut clock: a cut made on another path (the planner\'s, a ride\'s) holds the next change of choice for MIN_CUT', () => {
+  // the MVP's reel (busy Eden): the director cut to the balloon 0.2 s after a cut of the planner's, which it never heard of
+  const sp = (t: number) => new Map([['a', { thread: 't', at: t - 1 }], ['b', { thread: 't', at: t - 3 }]]);
+  const g = (t: number) => (t >= 40 && t < 42.5 ? 'high-five' : 'idle');
+  const scene = (t: number): DirectorInput => ({ bodies: [body('a', 0, 0, g(t)), body('b', 1, 0, g(t))], speaking: sp(t), now: t, landmarks: L });
+  const first = (noted: number | null) => {
+    const d = new WorldDirector(1, { cast: true });
+    for (let t = 0; t < 60; t += 0.25) {
+      if (noted !== null && t === noted) d.noteCut(t);
+      if (t >= 40 && d.choose(scene(t))?.key === 'pair:high-five:a:b') return t;
+      if (t < 40) d.choose(scene(t));
+    }
+    return Infinity;
+  };
+  assert.ok(first(null) <= 40.5, 'with no other cut, the gesture is framed at its start');
+  const held = first(39.75);
+  assert.ok(held >= 39.75 + MIN_CUT && held <= 39.75 + MIN_CUT + 0.5, `framed at ${held}, the other cut at 39.75`);
+});
