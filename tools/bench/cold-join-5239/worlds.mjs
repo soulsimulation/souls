@@ -93,7 +93,7 @@ process.on('exit', () => { writeFileSync(process.env.PEAK_FILE, String(process.r
   const origins = await Promise.all(Array.from({ length: PROCS }, async (_, k) => {
     const statsFile = join(out, `stats-${k}.json`), peakFile = join(out, `peak-${k}.txt`);
     const child = spawn(process.execPath, ['--import', pathToFileURL(hook).href, arm === 'main' ? join(mainDir, 'origin-main.mjs') : arm === '5666' ? join(mainDir, 'origin-5666.mjs') : join(root, 'v2/tools/origin/origin.mjs'), join(out, 'www'), '0'], {
-      env: { PATH: process.env.PATH, ...(process.env.ORIGIN_NODE_OPTIONS ? { NODE_OPTIONS: process.env.ORIGIN_NODE_OPTIONS } : {}), ORIGIN_CACHE_MB: '32', ORIGIN_STATS: statsFile, ORIGIN_STATS_MS: '20', ORIGIN_JOINED_DIR: join(out, 'temps'), PEAK_FILE: peakFile }, stdio: ['ignore', 'pipe', 'inherit'] });
+      env: { PATH: process.env.PATH, ...(process.env.ORIGIN_NODE_OPTIONS ? { NODE_OPTIONS: process.env.ORIGIN_NODE_OPTIONS } : {}), ORIGIN_PROCESSES: '1', ORIGIN_CACHE_MB: '32', ORIGIN_STATS: statsFile, ORIGIN_STATS_MS: '20', ORIGIN_JOINED_DIR: join(out, 'temps'), PEAK_FILE: peakFile }, stdio: ['ignore', 'pipe', 'inherit'] });
     let text = '';
     child.stdout.on('data', (d) => { text += d; });
     const ended = new Promise((ok) => child.on('exit', ok));

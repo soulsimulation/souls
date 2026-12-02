@@ -94,7 +94,8 @@ point();
 // --- the origin: its own process
 const statsFile = join(out, 'origin-stats.json');
 const origin = spawn(process.execPath, ['--import', pathToFileURL(hook).href, arm === 'main' ? join(mainDir, 'origin-main.mjs') : arm === '5666' ? join(mainDir, 'origin-5666.mjs') : join(root, 'v2/tools/origin/origin.mjs'), join(out, 'www'), '0'], {
-  env: { PATH: process.env.PATH, ORIGIN_STATS: statsFile, ORIGIN_STATS_MS: '50', ORIGIN_JOINED_DIR: join(out, 'temps'), PEAK_FILE: peakFile }, stdio: ['ignore', 'pipe', 'inherit'] });
+  // One serving process, as on a Mac and in #5666's runs (on Linux the origin would otherwise start one per core).
+  env: { PATH: process.env.PATH, ORIGIN_PROCESSES: '1', ORIGIN_STATS: statsFile, ORIGIN_STATS_MS: '50', ORIGIN_JOINED_DIR: join(out, 'temps'), PEAK_FILE: peakFile }, stdio: ['ignore', 'pipe', 'inherit'] });
 let text = '';
 origin.stdout.on('data', (d) => { text += d; });
 const ended = new Promise((ok) => origin.on('exit', ok));
@@ -169,7 +170,13 @@ globalThis.setInterval = (fn, ms) => {
   return 0;
 };
 
-const t0 = performance.now(), cpu0 = JSON.parse(readFileSync(statsFile, 'utf8')).processes[0].cpu_s;
+const cpuNow = async () => { // the stats file can be read while it is being replaced: read it again
+  for (let tries = 0; ; tries++) {
+    try { return JSON.parse(readFileSync(statsFile, 'utf8')).processes[0].cpu_s; } catch (e) { if (tries > 100) throw e; }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+const cpu0 = await cpuNow(), t0 = performance.now();
 const writing = realInterval(() => { if (newest < PARTS - 2) { write(newest + 1); point(); } }, 500);
 viewers.forEach(({ v, scope }, k) => {
   const at = shape === 'even' ? (k * SPREAD_MS) / VIEWERS : k < VIEWERS * 0.75 ? (k * 500) / (VIEWERS * 0.75) : 500 + ((k - VIEWERS * 0.75) * (SPREAD_MS - 500)) / (VIEWERS * 0.25);
@@ -179,7 +186,7 @@ while (viewers.some(({ v }) => !v.done) && performance.now() - t0 < SPREAD_MS + 
 const tEnd = performance.now();
 clearInterval(writing);
 await new Promise((r) => setTimeout(r, 300));
-const cpu1 = JSON.parse(readFileSync(statsFile, 'utf8')).processes[0].cpu_s;
+const cpu1 = await cpuNow();
 clearInterval(sample);
 origin.kill('SIGTERM');
 await ended;
