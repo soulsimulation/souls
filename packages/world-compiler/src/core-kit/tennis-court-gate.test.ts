@@ -1,10 +1,10 @@
 // #5628: core-tennis-court@2 has a gate in the middle of each end of its fence; @1 keeps its bytes and its fence.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import terrain from '../terrain.json' with { type: 'json' };
-import { COURT_GATE_W, TENNIS_COURT_2 } from './tennis-court-gate.family.ts';
-import { coreLibrary } from '../../library.ts';
-import { WorldModel } from '../../model.ts';
+import terrain from './terrain.json' with { type: 'json' };
+import { COURT_GATE_W, TENNIS_COURT_2 } from './families/tennis-court-gate.family.ts';
+import { coreLibrary } from '../library.ts';
+import { WorldModel } from '../model.ts';
 
 // Eden 2026's sports-tennis-1: 12 m across x, 18 m along z.
 const area: [number, number][] = [[93.5, 94.5], [105.5, 94.5], [105.5, 112.5], [93.5, 112.5]];
