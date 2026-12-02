@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { Agent, get } from 'node:http';
+import { Agent, get, request } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, TEXT, createOrigin } from './origin.mjs';
+import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, TEXT, createOrigin, sharedFiles } from './origin.mjs';
 import { joinedFor, readJoined } from '../../../apps/web/src/v2-engine/source/joined.ts';
 import { readWorldRoutes } from './world-routes.mjs';
 import { localAddresses, worldAddress } from '../../web/src/source/address.ts';
@@ -366,6 +366,105 @@ test('#4018: concurrent requests for one immutable file share one read and one b
     }
   }
   rmSync(name);
+});
+
+/** Reads each path as it is written (fetch would tidy it), a few at a time: how many of each status. */
+async function readAll(port, paths, method = 'GET') {
+  const agent = new Agent({ keepAlive: true, maxSockets: 16 }), seen = {};
+  for (let at = 0; at < paths.length; at += 16) {
+    await Promise.all(paths.slice(at, at + 16).map((path) => new Promise((ok, no) => {
+      request({ host: '127.0.0.1', port, path, method, agent }, (res) => {
+        seen[res.statusCode] = (seen[res.statusCode] ?? 0) + 1;
+        res.resume();
+        res.on('end', ok);
+      }).on('error', no).end();
+    })));
+  }
+  agent.destroy();
+  return seen;
+}
+
+test('#5667 what is kept to count paths has a fixed limit, however many files viewers read; the totals stay exact', async () => {
+  // What a page reads: a generation's parts, some with their words, its baseline and the baseline's words.
+  const gen = `counted/views/s/g/${'a'.repeat(64)}`, files = ['baseline', 'baseline.text'];
+  for (let n = 0; n < 5000; n++) files.push(String(n), ...(n % 5 ? [] : [`${n}.text`]));
+  mkdirSync(join(dir, gen), { recursive: true });
+  let bytes = 0;
+  for (const f of files) { writeFileSync(join(dir, gen, f), f); bytes += f.length; }
+  const { server: s, stats } = createOrigin(dir);
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+  const port = s.address().port, paths = files.map((f) => `/${gen}/${f}`);
+  try {
+    assert.deepEqual(await readAll(port, paths), { 200: files.length });
+    assert.ok(stats.perPath.size <= 4096, `${stats.perPath.size} paths are kept`);
+    assert.ok(stats.perPath.size >= 2048, `the newest are counted (${stats.perPath.size})`);
+    assert.deepEqual([stats.immutable, stats.bytes], [files.length, { counted: bytes }], 'the totals are exact');
+    const kept = stats.perPath.size;
+    // Not served, so not counted: a part not written yet, a temporary file, a query string.
+    assert.deepEqual(await readAll(port, [`/${gen}/5000`, `/${gen}/7.tmp`, `/${gen}/7?x=1`]), { 404: 3 });
+    assert.deepEqual([stats.perPath.size, stats.immutable, stats.miss], [kept, files.length, 3]);
+    assert.deepEqual(await readAll(port, [`/${gen}/4999`], 'HEAD'), { 200: 1 });
+    assert.deepEqual([stats.perPath.size, stats.immutable, stats.bytes.counted], [kept, files.length + 1, bytes]);
+  } finally { s.close(); }
+});
+
+test('#5667 one file is one path and one world, however its path is written: no name a viewer made up is kept', async () => {
+  mkdirSync(join(dir, 'spelled', 'g'), { recursive: true });
+  writeFileSync(join(dir, 'spelled', 'g', '7'), 'part 7');
+  const { server: s, stats } = createOrigin(dir);
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+  try {
+    const paths = ['/spelled/g/7', '/spelled//g/7', '/./spelled/g/./7', '/spelled/g/%37'];
+    for (let k = 0; k < 300; k++) paths.push(`/made-up-${k}/../spelled/g/7`);
+    assert.deepEqual(await readAll(s.address().port, paths), { 200: paths.length }, 'each is served, as before');
+    assert.deepEqual(stats.bytes, { spelled: paths.length * 6 });
+    assert.equal(stats.perPath.size, 1);
+    assert.equal(stats.immutable, paths.length);
+  } finally { s.close(); }
+});
+
+test('#5667 counting the newest paths: never more than the limit, a path in use keeps its count, one let go starts again', async () => {
+  const { recentCounts } = await import('./origin.mjs');
+  const counts = recentCounts(8), of = (key) => new Map(counts.entries()).get(key);
+  for (let k = 0; k < 1000; k++) {
+    counts.add(`only once ${k}`);
+    counts.add('in use');
+    assert.ok(counts.size <= 8, `${counts.size} kept`);
+  }
+  assert.equal(of('in use'), 1000);
+  assert.equal(counts.size + counts.dropped, 1001, 'each path is kept or was let go, once');
+  assert.equal(new Set(counts.entries().map(([key]) => key)).size, counts.size, 'none is kept twice');
+  // One that comes back while it is still kept, even as the first that needs room, goes on from its count.
+  const back = recentCounts(8);
+  for (const key of ['a', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) back.add(key);
+  assert.deepEqual([back.size, back.dropped], [8, 0]);
+  back.add('a');
+  assert.equal(new Map(back.entries()).get('a'), 3);
+  assert.deepEqual([back.size, back.dropped], [5, 3]);
+  // One that comes back after it was let go starts again, and was counted as let go.
+  back.add('b');
+  assert.equal(new Map(back.entries()).get('b'), 1);
+  assert.deepEqual([back.size, back.dropped], [6, 3]);
+});
+
+test('#5667 files held in memory count what keeping each one costs, not only its bytes: tiny and empty ones have a limit too', async () => {
+  const folder = join(dir, 'tiny');
+  mkdirSync(folder, { recursive: true });
+  for (const size of [0, 1]) {
+    const shared = sharedFiles(256 * 1024), all = [];
+    for (let n = 0; n < 1000; n++) {
+      const file = join(folder, `${size}-${n}`);
+      writeFileSync(file, Buffer.alloc(size, 7));
+      all.push([file, await shared(file)]);
+    }
+    // From the newest back: one still held is the same entry.
+    let held = 0;
+    for (const [file, entry] of all.toReversed()) {
+      if (await shared(file) !== entry) break;
+      held++;
+    }
+    assert.ok(held >= 200 && held <= 256, `${held} of 1000 files of ${size} bytes are held in 256 KB`);
+  }
 });
 
 const raw = (url, headers = {}) => new Promise((ok, no) => get(url, { headers }, (res) => {

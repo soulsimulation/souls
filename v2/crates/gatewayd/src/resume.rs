@@ -7,6 +7,10 @@
 //! let go, newer than anything sent, or when the gateway holds nothing for the grant (it restarted). Resume by cursor
 //! with a plain "start again" is Discord's gateway design.
 //!
+//! A grant's kept frames are bounded twice: [`KEPT`] frames and [`KEPT_BYTES`] bytes, the oldest let go first (the
+//! newest is always kept). A grant with no socket for [`crate::RESUME_WINDOW`] is let go whole; if it is held again,
+//! its new frames start after a gap ([`Kept::after_gap`]), and a cursor from before them cannot resume.
+//!
 //! Several frames can share a version: a refusal does not move it, nor do two answers in one tick. So a client also
 //! says how many frames it applied at its cursor's version (`seen`, 1 when it does not say), and gets the rest of
 //! them before the frames after its cursor. Without the count a refusal at the cursor's version was never replayed,
@@ -18,6 +22,9 @@ use replica::encode::Value;
 
 /// Frames kept per grant.
 pub const KEPT: usize = 256;
+/// Bytes of frames kept per grant, at most (the newest frame is kept whatever its size). An answer is a few hundred
+/// bytes, so [`KEPT`] of them fit; a grant answered with large frames keeps fewer, not more memory.
+pub const KEPT_BYTES: usize = 256 << 10;
 
 /// Told to a client whose cursor cannot be resumed from: it must fetch its state again and start a new stream.
 pub const CANNOT_RESUME: &str = "stream.cannot-resume";
@@ -78,9 +85,27 @@ pub struct Kept {
     frames: VecDeque<(Cursor, Vec<u8>)>,
     /// The version of the newest frame let go, if any was, and how many frames at that version were let go.
     dropped: Option<(Cursor, usize)>,
+    /// The bytes of the frames kept.
+    bytes: usize,
+    /// The grant was let go before these frames were kept: what came before them is not here.
+    gap: bool,
 }
 
 impl Kept {
+    /// A grant's frames kept again after it was let go: a cursor at or before the first of them cannot resume, since
+    /// frames sent before them may have been let go unseen.
+    pub fn after_gap() -> Kept {
+        Kept {
+            gap: true,
+            ..Kept::default()
+        }
+    }
+
+    /// How many frames are kept, and their bytes.
+    pub fn size(&self) -> (usize, usize) {
+        (self.frames.len(), self.bytes)
+    }
+
     /// Keeps a frame the world sent, with its version.
     pub fn push(&mut self, at: Cursor, frame: Vec<u8>) {
         if self
@@ -89,16 +114,26 @@ impl Kept {
             .is_some_and(|(c, _)| c.place != at.place)
         {
             // Another lineage or zone: nothing kept before it can be resumed into it.
-            while let Some((c, _)) = self.frames.pop_front() {
-                self.let_go(c);
-            }
+            while self.pop() {}
         }
-        if self.frames.len() == KEPT
-            && let Some((c, _)) = self.frames.pop_front()
-        {
-            self.let_go(c);
+        if self.frames.len() == KEPT {
+            self.pop();
         }
+        self.bytes += frame.len();
         self.frames.push_back((at, frame));
+        while self.bytes > KEPT_BYTES && self.frames.len() > 1 {
+            self.pop();
+        }
+    }
+
+    /// Lets the oldest frame go; `false` when none is kept.
+    fn pop(&mut self) -> bool {
+        let Some((c, f)) = self.frames.pop_front() else {
+            return false;
+        };
+        self.bytes -= f.len();
+        self.let_go(c);
+        true
     }
 
     fn let_go(&mut self, c: Cursor) {
@@ -112,9 +147,13 @@ impl Kept {
     /// The frames a client has not applied: those at `cursor` after the first `seen` of them, then those after it;
     /// or [`Resume::CannotResume`], also when one of them was let go.
     pub fn resume(&self, cursor: &Cursor, seen: usize) -> Resume {
-        let Some((newest, _)) = self.frames.back() else {
+        let (Some((oldest, _)), Some((newest, _))) = (self.frames.front(), self.frames.back())
+        else {
             return Resume::CannotResume;
         };
+        if self.gap && !cursor.after(oldest) {
+            return Resume::CannotResume;
+        }
         let let_go_at_cursor = match &self.dropped {
             Some((d, _)) if d.after(cursor) => return Resume::CannotResume,
             Some((d, n)) if d.at(cursor) => *n,
@@ -219,6 +258,41 @@ mod tests {
         );
         assert_eq!(k.resume(&at(1, 1), 9), Resume::Resumed(vec![vec![4]]));
         assert_eq!(k.resume(&at(1, 2), 1), Resume::Resumed(vec![]));
+    }
+
+    #[test]
+    fn frames_are_kept_to_a_byte_bound_and_the_newest_always() {
+        let mut k = Kept::default();
+        let big = KEPT_BYTES / 4;
+        for s in 1..=8 {
+            k.push(at(1, s), vec![0; big]);
+        }
+        assert_eq!(k.size(), (4, 4 * big), "the oldest four let go");
+        assert_eq!(k.resume(&at(1, 3), 1), Resume::CannotResume, "4 let go");
+        assert!(matches!(k.resume(&at(1, 4), 1), Resume::Resumed(f) if f.len() == 4));
+        assert!(matches!(k.resume(&at(1, 5), 1), Resume::Resumed(f) if f.len() == 3));
+        k.push(at(1, 9), vec![0; KEPT_BYTES * 2]);
+        assert_eq!(k.size(), (1, KEPT_BYTES * 2), "one frame over the bound");
+        assert!(matches!(k.resume(&at(1, 8), 1), Resume::Resumed(f) if f.len() == 1));
+    }
+
+    #[test]
+    fn after_a_gap_a_cursor_from_before_cannot_resume() {
+        let mut k = Kept::after_gap();
+        for s in [5, 6, 7] {
+            k.push(at(1, s), vec![u8::try_from(s).unwrap()]);
+        }
+        assert_eq!(
+            k.resume(&at(1, 2), 1),
+            Resume::CannotResume,
+            "frames 3 and 4 may be lost"
+        );
+        assert_eq!(
+            k.resume(&at(1, 5), 1),
+            Resume::CannotResume,
+            "at the first frame"
+        );
+        assert_eq!(k.resume(&at(1, 6), 1), Resume::Resumed(vec![vec![7]]));
     }
 
     #[test]

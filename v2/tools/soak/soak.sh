@@ -10,7 +10,8 @@
 # Env: HOURS (default 24), AGENTS (default 1000), SEED (default 1), WORLD_CPUS (default 36-46), DRIVER_CPUS (default
 # 47), BIN (the folder holding release worldd, gatewayd and driver; default <run folder>/bin), MALLOC_ARENA_MAX
 # (default 2, passed to the world and the gateway), MIN_FREE_GB (default 20: below it the run stops, saying so),
-# SLOT_LOCK (a farm slot folder this run holds while it runs, e.g. the farm's locks/slot4).
+# SLOT_LOCK (a farm slot folder this run holds while it runs, e.g. the farm's locks/slot4), ARMS (`even` runs every
+# hour even), TAIL (seconds the gateway and the sampler run on after the restart, its sockets closed; default 65).
 #
 # Stop it: `touch <run folder>/STOP` (the sampler and the driver stop within a minute) or `systemctl --user stop
 # <unit>`. Every process it starts ends with it, by pid. After the last hour it kills the world with SIGKILL and
@@ -74,7 +75,7 @@ for h in $(seq 0 $((HOURS - 1))); do
   free=$(df -BG --output=avail "$D" | tail -1 | tr -dc 0-9)
   [ "$free" -lt "${MIN_FREE_GB:-20}" ] && { log "disk: ${free} GB free, under ${MIN_FREE_GB:-20}; stopping"; break; }
   kill -0 "$WP" 2> /dev/null || { log "world exited before hour $h"; break; }
-  arm=uneven; [ $((h % 2)) = 1 ] && arm=even
+  arm=uneven; [ $((h % 2)) = 1 ] || [ "${ARMS:-}" = even ] && arm=even
   R=$D/runs/h$(printf %02d "$h")-$arm; mkdir -p "$R"
   # The hour starts at its due time, so a slow drain never shifts the hours against the minute file.
   due=$((T0 + h * 3600)); now=$(date +%s); [ "$now" -lt "$due" ] && sleep $((due - now))
@@ -100,5 +101,5 @@ if [ ! -f "$D/STOP" ] && kill -0 "$WP" 2> /dev/null; then
   log "restart: killed at $k, serving after $(echo "$r - $k" | bc) s"
   echo "killed $k serving $r seconds $(echo "$r - $k" | bc)" > "$D/restart.txt"
 fi
-sleep 65
+sleep "${TAIL:-65}"
 log "soak ended"

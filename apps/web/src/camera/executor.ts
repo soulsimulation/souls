@@ -99,6 +99,9 @@ export class CutLimiter {
    *  count a minute does not, since the other answers are a camera that stays blind or one that goes through a wall. */
   urgent(t: number): boolean { const last = this.at[this.at.length - 1]; return last === undefined || t < last || t - last >= MOTION.cutGap; }
   record(t: number): void { this.at.push(t); }
+  /** C21 fix round: a cut made elsewhere at `t` (Broadcast's one cut clock), counted unless one within half a second
+   *  of it is already counted (the same cut, seen twice). */
+  seen(t: number): void { if (!this.at.some((c) => Math.abs(c - t) < 0.5)) { this.at.push(t); this.at.sort((a, b) => a - b); } }
 }
 
 /** Seconds a change of `by` needs to keep under a peak speed and a peak acceleration on the blend's curve (which

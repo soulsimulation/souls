@@ -4,16 +4,16 @@
 # that call it in Node and in a headless browser (K1, #2638). Later tasks add their steps to a leg here, not new jobs.
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
-# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-edit, wasm or client
-# (ci-scope.mjs JOBS, the v2-* names). No argument (or `all`) runs every leg in turn, the same checks as the six legs
-# together.
+# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-edit, worldd-nightly,
+# wasm or client (ci-scope.mjs JOBS, the v2-* names; worldd-nightly only in the daily full run). No argument (or `all`)
+# runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
 # A leg builds what its own steps read: the WASM package (wasm_pkg) where a step loads it, the binaries the client
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-edit | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-edit | worldd-nightly | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -96,7 +96,9 @@ tests_worldd() {
 }
 tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
-# by name, after the rest: `--include-ignored` would also run the tests ignored for a gap or a facts file CI lacks.
+# by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
+# the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
+# or a facts file CI lacks.
 tests_worldd_nightly() {
   local names
   names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
@@ -104,6 +106,11 @@ tests_worldd_nightly() {
   [[ -n $names ]] || { echo "v2: no nightly tests found in edit_served" >&2; return 1; }
   # shellcheck disable=SC2086 # one filter per name
   step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+}
+# The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
+# Daily full run only, on the worldd leg (about 23 minutes on 2 Dec), not the nightly leg, which nears its 45 minutes.
+tests_worldd_slots() {
+  step tests-worldd-slots cargo test -p worldd --locked --test slot_exits -- --ignored --test-threads=1
 }
 
 small_node() {
@@ -410,11 +417,12 @@ if on rust; then
   [[ -z $full ]] || rules_drift
 fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
-if on worldd; then tests_worldd; fi
-if on worldd-edit; then
-  tests_worldd_edit
-  [[ -z $full ]] || tests_worldd_nightly
+if on worldd; then
+  tests_worldd
+  [[ -z $full ]] || tests_worldd_slots
 fi
+if on worldd-edit; then tests_worldd_edit; fi
+if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

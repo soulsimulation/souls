@@ -730,6 +730,100 @@ fn walk_east(
     panic!("the walk of {body:?} was not answered in 30 s");
 }
 
+/// #5695: a world killed while the world carried a Soul down from a raised standing slot (#5669: a stage's 940 mm, a
+/// lectern's 100 mm) restarts with the body over its floor but above it. It is never set down there at once: placed
+/// where the log had it, its height kept, it is carried on down to the floor under it (`climb-out`, said with the first
+/// tick), no tick moving it more than a walk's 35 mm up or down or 70 mm sideways, and its next walk is done. Two
+/// restarts from one log go the same, tick for tick.
+#[test]
+fn a_restart_mid_step_down_carries_the_body_down_at_a_walks_climb() {
+    for above in [940_000, 500_000, 100_000] {
+        let one = step_down_restart(above);
+        assert!(one.len() > 2, "{above} µm: carried over ticks: {one:?}");
+        assert_eq!(
+            one,
+            step_down_restart(above),
+            "{above} µm: two restarts from one log go the same"
+        );
+    }
+}
+
+/// A restart of a body logged `above` µm over a point of the open ground: its position after each tick until it lands.
+fn step_down_restart(above: i64) -> Vec<Vec3> {
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let foot = (0..400)
+        .flat_map(|i| (0..400).map(move |j| Vec3::new(-40_000_000 + i * 200_000, 0, j * 200_000)))
+        .find(|&p| on(&town, ground, p) && on(&town, ground, Vec3::new(p.x + 1_000_000, 0, p.z)))
+        .expect("a point on the ground with ground 1 m east");
+    let body = id(1);
+    let first = town.surfaces[&ground]
+        .place(body, frame, foot, Quat::IDENTITY)
+        .unwrap();
+    let floor = first.pose.position;
+    let high = Vec3::new(floor.x, floor.y + above, floor.z);
+    let placed = Placed::from([(
+        body,
+        (
+            Pose {
+                frame,
+                position: high,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            },
+            None,
+        ),
+    )]);
+    let mut b = Bodies::new(town, TICK).expect("the bodies");
+    b.add_body_at(humanoid(), first, &placed)
+        .expect("a body above its floor starts");
+    b.begin(0);
+    let p = b.runner.controller.body(body).unwrap().pose.position;
+    assert_eq!(p, high, "placed where the log had it, its height kept");
+    assert!(b.runner.controller.carried(body), "carried on down");
+    let mut trace = vec![p];
+    let mut now = 0;
+    while b.runner.controller.carried(body) {
+        now += TICK;
+        assert!(now < 10 * S, "landed within 10 s");
+        b.step(now);
+        trace.push(b.runner.controller.body(body).unwrap().pose.position);
+    }
+    let said = restarted(&mut b);
+    assert_eq!(said.len(), 1, "{said:?}");
+    let (who, how, from, to) = &said[0];
+    assert_eq!((*who, how.as_str()), (body, "climb-out"));
+    assert_eq!(
+        (from.x, from.z),
+        (high.x, high.z),
+        "from where the log had it"
+    );
+    assert_eq!((to.x, to.z), (floor.x, floor.z), "to the floor under it");
+    for w in trace.windows(2) {
+        let (a, q) = (w[0], w[1]);
+        let side = ((q.x - a.x).pow(2) + (q.z - a.z).pow(2)).isqrt();
+        assert!(side <= 70_000, "{above} µm: {side} µm sideways in a tick");
+        assert!(
+            (q.y - a.y).abs() <= 35_000,
+            "{above} µm: {} µm up or down in a tick",
+            q.y - a.y
+        );
+    }
+    let landed = b.runner.controller.body(body).unwrap().pose;
+    assert_eq!(landed.position, floor, "on the floor under it");
+    assert!(matches!(landed.support, Support::Surface { .. }));
+    let (r, moved) = walk_east(&mut b, ground, body, id(100), &mut now);
+    r.expect("its next walk is done");
+    assert!(moved, "it walked");
+    trace
+}
+
 /// Two bodies the log had at one point where neither may stand: each is placed at a legal point, never on the
 /// other (at least a body's width apart), each named and told, and both walks are done.
 #[test]

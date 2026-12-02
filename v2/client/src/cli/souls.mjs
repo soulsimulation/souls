@@ -65,6 +65,8 @@
 //   souls.mjs part take|put|unseat <crew id> ...   a crew building with parts: `help carry` lists every step (0.135)
 //   souls.mjs join <activity id> [<place> | any]   walks to the place and joins any open activity near, in one call; `look`'s
 //                                             `to_join` lists each open one and each wanted step with its command (#5375)
+//   souls.mjs join <thing id> [<role> | any]; leave <thing id>   takes or leaves a role at a thing with roles (a
+//                                             lecture: speaker, listener) by its own form, in one call (#5673)
 //   souls.mjs carry open <load> --to <bay> <slot>   opens a crew at the load's front with that slot as its goal (#5375)
 //   souls.mjs lie <id>                        lies down on that bed (stand again with act rise)
 //   souls.mjs pray "<words>"                  a prayer to the world's creator (G11); the answer comes to `wait`
@@ -185,6 +187,7 @@ export const OPS = [
   'inspect',
   'join',
   'here',
+  'leave',
   'lie',
   'listen',
   'look',
@@ -430,6 +433,11 @@ export function requestOf(argv) {
     if (rest[0] === undefined || rest.length > 2) return { refused: 'join-usage', detail: 'join <activity id> [<place> | any]: `look` lists the open ones near (to_join), each with its command' };
     Object.assign(req, { activity: rest[0], ...(rest[1] !== undefined ? { place: rest[1] } : {}) });
   }
+  // #5673: leave <thing id>: the form only the role this Soul holds there may send, waited for (together/join.mjs).
+  if (op === 'leave') {
+    if (rest.length !== 1) return { refused: 'leave-usage', detail: 'leave <id>: what you joined with `join <id>`; `look` shows it' };
+    Object.assign(req, { op: 'join', activity: rest[0], leave: true });
+  }
   if (op === 'together') {
     // 0.134 T1: together offer <touch> <body id>, or together accept|decline <offer id>.
     if (rest[0] === 'offer') Object.assign(req, { do: 'offer', touch: rest[1], to: rest.length > 3 ? rest.slice(2) : rest[2] });
@@ -578,20 +586,29 @@ const ENDED = (a) => a !== undefined && a.answer !== 'accepted';
  * D1: the act's answer, once its receipt has its final phase: `done` (a receipt), `refused` with the reason, or a
  * joint move's `resolved` with its outcome. Still going after `ms`, the answer says so and how to check. An act not
  * sent (refused here) is returned as it is. `ask` is the daemon's; the receipt op reads the answers it already holds.
+ * #5670: an owner's message that arrives while the act runs ends the wait at once, the act still running, so the
+ * agent can change its mind (`mail: false`, a step of a command of several steps, waits to its end as before).
  */
-export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, now = Date.now, sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
+export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = true, now = Date.now, sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   if (!sent || sent.ok !== true || sent.sequence === undefined) return sent;
   const until = now() + ms;
   // An activity whose moves keep up longer than this wait (`lasts_s`, the daemon's: a dance held until the next act,
   // an hour at most, or a long `for=`) is said once the world has it under way, with when the world ends it at the
   // latest. Any other act (a walk, a sit, whose deadline may be long) is waited for as before.
   const outlastsWait = sent.lasts_s !== undefined && sent.lasts_s * 1000 + ACT_WAIT_MARGIN_MS > ms;
+  // #5670: the open messages at the first read (the daemon lists them on a quiet read and takes none: `pending` and
+  // `listen` still have them). One open then, or one this act serves (`--for`), never ends the wait, unless the daemon
+  // says it was given it after the act was sent (`since_act`: it came before the first read).
+  let open = null;
   for (;;) {
     const polled = await ask({ op: 'receipt', sequence: sent.sequence, quiet: true }, DAEMON_PATIENCE_MS);
     const last = polled?.ok ? polled.receipt.answers.at(-1) : undefined;
+    const listed = mail && Array.isArray(polled?.mail) ? polled.mail : null;
+    const message = listed ? listed.find((m) => !m.serving && (m.since_act === true || (open && !open.has(m.id)))) : undefined;
+    if (listed && !open) open = new Set(listed.map((m) => m.id));
     const outlasts = outlastsWait && last?.answer === 'accepted';
     const over = now() >= until || outlasts;
-    if (ENDED(last) || over) {
+    if (ENDED(last) || over || message) {
       // The last read closes the answer as any command does: the copy's version and what changed since the act.
       const r = await ask({ op: 'receipt', sequence: sent.sequence }, DAEMON_PATIENCE_MS);
       const end = r?.ok ? r.receipt.answers.at(-1) : last;
@@ -618,6 +635,10 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, now = D
           // A walk that could not get there: what it waited for, as the world's ladder named it (daemon stuck.mjs).
           ...(phase === 'refused' && r?.receipt?.why ? { why: r.receipt.why } : {}) };
       }
+      if (message) {
+        return { ...sent, ...(r?.ok ? r : {}), phase: 'running', stillRunning: true, message: { id: message.id, text: String(message.text), at: message.at },
+          detail: `a new message from your owner came while this act runs: the act goes on unless your next act replaces it or \`stop ${sent.sequence}\` ends it; serve the message with \`act <act> --for ${message.id}\`` };
+      }
       if (outlasts) {
         const held = sent.lasts_s >= FOR_MOST_S;
         return { ...sent, ...(r?.ok ? r : {}), phase: 'running', stillRunning: true, ...(last.ends_by ? { ends_by: last.ends_by } : {}),
@@ -640,7 +661,8 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, now = D
 export async function riseFirst(ask, req, answer, { ms = ACT_WAIT_MS, end = actEnd } = {}) {
   const hint = answer?.try;
   if (answer?.phase !== 'refused' || answer.reason !== 'resource-held' || !/^[^\s:]+:rise$/.test(String(hint?.act ?? '')) || !hint.then) return answer;
-  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS });
+  // #5670: the rise waits to its end whatever arrives, so the act asked is always sent; that act's wait may end early.
+  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS, mail: false });
   if (rose?.phase !== 'done') return rose;
   const again = await end(ask, await ask(req, DAEMON_PATIENCE_MS), { ms });
   return again && typeof again === 'object' ? { ...again, rose: { from: hint.from ?? null, sequence: rose.sequence } } : again;
@@ -951,15 +973,17 @@ if (isMain(import.meta.url)) {
         : call(home, soul, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: within }));
       if (req.op === 'listen') { await listen(ask, out, { follow: req.follow === true }); process.exit(0); }
       // #5375: `join` and `carry open` are several steps, each waited for to its end, in one call.
-      const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r) });
+      // #5670: a step of these waits to its end whatever arrives (a crew is never left half-formed); the message waits
+      // in `pending` and `listen` until the command answers. A single act or look returns when one arrives.
+      const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false });
       const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
         : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended) : null;
-      let answer = steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req) }) : await ask(req, ms);
+      let answer = steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
       // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
       if (asked.wait && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
       // #5067: a put refused out of reach that names where it would be admitted carries the crew there and asks again.
       if (asked.wait && req.op === 'carry') answer = await goOn(answer, ended);
-      if (asked.wait && req.op === 'carry') answer = await putFromAdmitted(answer, req, async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r) }));
+      if (asked.wait && req.op === 'carry') answer = await putFromAdmitted(answer, req, async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false }));
       // 0.135 C: an offered crew is named once its node is in the copy, for the steps that follow.
       if (req.op === 'carry' && req.do === 'offer' && answer?.ok && answer.before) Object.assign(answer, await newCrew(ask, answer.before));
       if (req.op === 'carry' && req.do !== 'open') await nextOf(ask, req, answer);
