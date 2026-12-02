@@ -375,6 +375,8 @@ pub struct Rebuilt {
     classes: BTreeMap<Size, (Fresh, Option<&'static str>)>,
     after: Basis,
     before_layout: Arc<SurfaceLayout>,
+    /// Checked canonical pre-state needed by a part whose activity is new to the map tree.
+    prerequisites: Arc<Vec<replica::effects::Effect>>,
     /// Why the whole ground was built for a change on the open ground, when it was (G3b).
     pub why: Option<&'static str>,
 }
@@ -398,6 +400,7 @@ impl Rebuilt {
             classes: self.classes.clone(),
             after: self.after.clone(),
             before_layout: Arc::clone(&self.before_layout),
+            prerequisites: Arc::clone(&self.prerequisites),
             why: self.why,
         }
     }
@@ -1016,6 +1019,7 @@ impl Town {
     ) -> Result<Rebuilt, String> {
         crate::commit::off_clock();
         // What the part changes is read in the tree before it is applied to it in place: no second copy (G3b).
+        let prerequisites = Arc::new(Self::prerequisites(base, part));
         let ids = changed(base, part);
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
         // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
@@ -1159,6 +1163,7 @@ impl Town {
             classes.insert(size, (f, w));
         }
         Ok(Rebuilt {
+            prerequisites,
             after,
             before_layout: Arc::clone(&basis.layout),
             classes,
@@ -1438,6 +1443,121 @@ impl Town {
         Some(out)
     }
 
+    /// Retain only the part's referenced nodes and their ancestry, before applying it to canonical facts.
+    /// Installation projects absent nodes in the same transaction as the part. Existing nodes are never repaired:
+    /// their frames must accept the retained transfers/motions, and independent door writes remain untouched.
+    fn prerequisites(tree: &Tree, part: &Part) -> Vec<replica::effects::Effect> {
+        use replica::effects::{Body, Change, ChangeRec, Effect, Envelope, Rest, TransferRec};
+        use replica::pose::{HandOff, Pose};
+        let mut refs = BTreeSet::new();
+        for effect in &part.effects {
+            refs.insert(effect.envelope.node);
+            match &effect.body {
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match &c.change {
+                            Change::Create { pose, .. } => {
+                                refs.insert(pose.frame.node);
+                            }
+                            Change::Remove { node } | Change::Set { node, .. } => {
+                                refs.insert(*node);
+                            }
+                            Change::Reparent { node, from, pose } => {
+                                refs.extend([*node, from.node, pose.frame.node]);
+                            }
+                            Change::Motion(m) => {
+                                refs.extend([m.node, m.pose.frame.node]);
+                            }
+                            Change::Link { ends, .. } => {
+                                refs.extend(ends);
+                            }
+                            Change::Unlink { link } => {
+                                if let Some((_, ends, ..)) = tree.link(*link) {
+                                    refs.extend(ends);
+                                }
+                            }
+                        }
+                    }
+                }
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                    refs.extend([*node, pose.frame.node]);
+                }
+                _ => {}
+            }
+        }
+        let mut nodes = BTreeMap::new();
+        for id in refs {
+            let mut at = tree.handle(id);
+            while let Some(node) = at.and_then(|h| tree.node(h)) {
+                let Some(parent) = node.parent() else {
+                    break;
+                };
+                if nodes.contains_key(&node.id()) {
+                    break;
+                }
+                let Some(place) = node.place() else {
+                    break;
+                };
+                let pose = Pose {
+                    frame: Frame {
+                        node: parent,
+                        slot: node.slot(),
+                    },
+                    position: place.position,
+                    orientation: place.orientation,
+                    support: place.support,
+                };
+                let mut cs = vec![ChangeRec {
+                    change: Change::Create {
+                        node: node.id(),
+                        kind: node.kind().clone(),
+                        pose,
+                        audience: node.audience(),
+                        fields: node.fields().clone(),
+                    },
+                    rest: Rest::new(),
+                }];
+                if let Some(m) = node.moved() {
+                    cs.push(ChangeRec {
+                        change: Change::Motion(HandOff {
+                            node: node.id(),
+                            at: m.at,
+                            from: m.owner,
+                            to: m.owner,
+                            pose,
+                            linear: m.linear,
+                            angular: m.angular,
+                        }),
+                        rest: Rest::new(),
+                    });
+                }
+                nodes.insert(
+                    node.id(),
+                    (
+                        node.depth(),
+                        Effect {
+                            envelope: Envelope {
+                                sequence: 0,
+                                at: 0,
+                                cause: Cause::World,
+                                actor: Actor::World,
+                                audience: node.audience(),
+                                node: parent,
+                            },
+                            body: Body::Changes(cs),
+                            events: None,
+                            rest: Rest::new(),
+                        },
+                    ),
+                );
+                at = tree.handle(parent);
+            }
+        }
+        let mut nodes: Vec<_> = nodes.into_values().collect();
+        nodes.sort_by_key(|(depth, _)| *depth);
+        nodes.into_iter().map(|(_, effect)| effect).collect()
+    }
+
     /// Lookup-only preflight before the caller commits the same prepared map and part.
     pub fn check_install(&self, r: &Rebuilt) -> Result<(), Refusal> {
         if !r.classes.keys().eq(self.classes.keys()) {
@@ -1481,6 +1601,22 @@ impl Town {
         self.keep_scratches();
         self.check_install(&r)?;
         let mut p = part.clone();
+        let mut effects: Vec<_> = r
+            .prerequisites
+            .iter()
+            .filter(|e| {
+                let replica::effects::Body::Changes(cs) = &e.body else {
+                    unreachable!()
+                };
+                let replica::effects::Change::Create { node, .. } = &cs[0].change else {
+                    unreachable!()
+                };
+                self.tree.handle(*node).is_none()
+            })
+            .cloned()
+            .collect();
+        effects.append(&mut p.effects);
+        p.effects = effects;
         for (k, e) in p.effects.iter_mut().enumerate() {
             e.envelope.sequence = self.doors.next + k as u64;
         }
@@ -1491,7 +1627,7 @@ impl Town {
             &self.doors.rules,
             commit,
         )?;
-        self.doors.next += part.effects.len() as u64;
+        self.doors.next += p.effects.len() as u64;
         let Rebuilt {
             mut touched,
             versions,
@@ -4447,6 +4583,7 @@ mod prepared_transport_tests {
         let prepared = Rebuilt {
             after: town.basis(),
             before_layout: Arc::clone(&town.basis.layout),
+            prerequisites: Arc::new(Vec::new()),
             classes: BTreeMap::new(),
             touched: BTreeSet::from([floor]),
             versions: Versions::default(),

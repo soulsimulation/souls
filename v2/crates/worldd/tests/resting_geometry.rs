@@ -433,3 +433,113 @@ fn held_transfer_installs_new_crew_and_final_load_poses() {
             .is_err()
     );
 }
+
+#[test]
+fn existing_frame_conflict_refuses_without_repair_or_paired_write() {
+    use replica::pose::{HandOff, Owner, Track};
+    let (canonical, header, rules, ground, object, engine) = fixture(true, None);
+    let mut older = canonical.frozen();
+    let root = header.zone;
+    let transfer = Id::new(Scope([97; 16]), 6).unwrap();
+    let pose = Pose {
+        frame: Frame {
+            node: root,
+            slot: None,
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: root,
+            height: 0,
+        },
+    };
+    let effect = |node, body| Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body,
+        events: None,
+        rest: Rest::new(),
+    };
+    apply(
+        &mut older,
+        &header,
+        vec![
+            effect(
+                object,
+                Body::Transfer(TransferRec::Leave {
+                    transfer,
+                    node: object,
+                    lineage: header.lineage,
+                    zone: header.zone,
+                    pose,
+                }),
+            ),
+            effect(
+                root,
+                Body::Transfer(TransferRec::Arrive {
+                    transfer,
+                    carried: Vec::new(),
+                }),
+            ),
+        ],
+    );
+    let next = older.next();
+    let mut town = Town::new(older, ground, Doors::new(header.clone(), rules, next)).unwrap();
+    let mut effects = engine.resting_solids(&canonical, 0).unwrap();
+    effects.push(effect(
+        object,
+        Body::Changes(vec![ChangeRec {
+            change: Change::Motion(HandOff {
+                node: object,
+                at: 0,
+                from: Owner::Mover,
+                to: Owner::Track(Track::Rest),
+                pose: Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    ..pose
+                },
+                linear: Vec3::ZERO,
+                angular: Vec3::ZERO,
+            }),
+            rest: Rest::new(),
+        }]),
+    ));
+    for (k, e) in effects.iter_mut().enumerate() {
+        e.envelope.sequence = canonical.next() + k as u64;
+    }
+    let part = Part::of_effects(header.hash().to_bytes(), effects).unwrap();
+    let rebuilt = Town::rebuild(
+        canonical.frozen(),
+        &header,
+        ground,
+        &town.versions,
+        &town.basis(),
+        &part,
+    )
+    .unwrap();
+    let before = town.tree.to_state();
+    let versions = town.versions.clone();
+    let next = town.doors.next;
+    let called = std::cell::Cell::new(false);
+    sim::commit::mark_clock_thread();
+    let refusal = town
+        .install_then(rebuilt, &part, || {
+            called.set(true);
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(refusal.name, "frame-mismatch");
+    assert!(!called.get());
+    assert_eq!(town.tree.to_state(), before);
+    assert_eq!(town.versions, versions);
+    assert_eq!(town.doors.next, next);
+}
