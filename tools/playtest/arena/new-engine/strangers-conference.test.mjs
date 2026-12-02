@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
@@ -574,6 +574,35 @@ test('the wraps change nothing: the same bytes, answers, errors and posts with t
 const move = (name, fields, node) => entry(0, { node, cause: { by: 'world' }, actor: { by: 'world' }, events: [{ name, fields }] });
 const placed = (at, x, y = 0, more = {}) => ({ node: BODY[0], at, frame: 'g/', place: [x * 1000, y * 1000, 0], vel: [0, 0, 0], ...more });
 const movesIn = (...parts) => movesOf({ souls: [SOULS[0]], rows: parts.map((entries, k) => part(k + 1, reading(), entries)) });
+
+// #5720: on the test farm a lane's folder is a link. The stream worker's `replica` resolves by the hook to the package's
+// path as given; imported by its file URL, the same file is realpathed into a second copy, and a wrap of that copy's
+// player saw no part (every part a break) and no link. Run in its own process: the hook is one per process.
+test('behind a linked folder, both wraps are on the stream worker\'s own player: its parts are read and its links kept', () => {
+  const at = join(REPO_ROOT, '.local', 'strangers-conference-link');
+  mkdirSync(at, { recursive: true });
+  const dir = mkdtempSync(join(at, 'pkg-'));
+  mkdirSync(join(dir, 'real'));
+  writeFileSync(join(dir, 'real', 'replica.js'), 'export class StreamPlayer { play() { return "{}"; } playDeferred() { return "{}"; } query() { return new Uint8Array([0x80]); } snapshot() { return new Uint8Array([0x80]); } }\nexport const OWN = { ...Object.getOwnPropertyDescriptors(StreamPlayer.prototype) };\n');
+  symlinkSync('real', join(dir, 'link'));
+  const bytes = Buffer.from(file(0, [log(5, 2, [[8, [said('souls:effect')]]])])).toString('hex');
+  const child = `
+    const [link, hex] = process.argv.slice(1);
+    const { hookOnce, tapLinks } = await import(${JSON.stringify(join(REPO_ROOT, 'tools/playtest/observer/new-engine/stream.mjs'))});
+    const { conferenceWatch } = await import(${JSON.stringify(join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-conference.mjs'))});
+    hookOnce(link);
+    globalThis.self = { postMessage() {} };
+    const watch = await conferenceWatch({ nodes: new Map(), links: () => [], until: async () => true }, { pkg: link });
+    await tapLinks(link);
+    await watch.begin([]);
+    const { StreamPlayer, OWN } = await import('replica');
+    new StreamPlayer().play(Uint8Array.from(Buffer.from(hex, 'hex')));
+    self.postMessage({ t: 'part', p: { number: 0, from: 0, to: 9 } });
+    const rows = watch.look(false).record.rows;
+    console.log(JSON.stringify({ rows: rows.map((r) => (r.t === 'break' ? r.why : r.t + ':' + r.entries.length)), links: StreamPlayer.prototype.query !== OWN.query.value }));`;
+  const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', child, join(dir, 'link'), bytes], { cwd: REPO_ROOT, encoding: 'utf8' }));
+  assert.deepEqual(out, { rows: ['part:1'], links: true });
+});
 
 test('a move by the world is read by its known answer, and a step-aside only where its field 3 is the body it is on', () => {
   // #5620's rule: field 1 is the walker it was done for (Soul 1), field 3 the body moved (Soul 0)
