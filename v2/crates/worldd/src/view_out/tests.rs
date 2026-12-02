@@ -5584,7 +5584,40 @@ fn beside_writer<'a>(
     )
     .unwrap();
     w.generation_parts = generation_parts;
+    // As a writer opened with this generation size: one stopped between a generation's last part and its rollover
+    // rolls over at the open, at the same place (`open_spooled`).
+    if w.rollover_due() && !w.fresh {
+        w.rollover().unwrap();
+        w.prune().unwrap();
+        w.prune_store().unwrap();
+        w.pointer(None).unwrap();
+    }
     w
+}
+
+/// What a viewer reads now is on the disk: the generation the pointer names has its baseline, and its newest part,
+/// with its text.
+fn beside_shown_is_written(views: &Path, at: &str) {
+    let pointer = fs::read(views.join(POINTER)).unwrap();
+    let generation = match object_map(&pointer).unwrap().get(&8) {
+        Some(Value::Bytes(id)) => replica::encode::to_hex(id),
+        other => panic!("{at}: the pointer names no generation: {other:?}"),
+    };
+    let dir = views.join("g").join(generation);
+    assert!(
+        dir.join("baseline").is_file(),
+        "{at}: the pointer's baseline"
+    );
+    if let Some(n) = stream::Pointer::read(&pointer).unwrap().newest {
+        assert!(
+            dir.join(n.to_string()).is_file(),
+            "{at}: the pointer's part {n}"
+        );
+        assert!(
+            dir.join(format!("{n}.text")).is_file(),
+            "{at}: the pointer's part {n}'s text"
+        );
+    }
 }
 
 fn beside_record(h: &Header, r: u64) -> Vec<u8> {
@@ -5616,10 +5649,10 @@ fn beside_generations<S>(w: &PublicWriter<S>) -> BTreeMap<String, Vec<(String, V
     out
 }
 
-/// A slow disk holds back the part writer's thread, never the stream's: with each sync taking 300 ms, the stream's
-/// thread cuts eight parts in far less time than one sync a part would take, while its parts are still being written
-/// (none is acknowledged before it is named); once written, every part is on the disk, in order, and the pointer names
-/// the last.
+/// A slow disk holds back the part writer's thread, never the stream's: with the part writer's own syncs taking 300 ms
+/// each (at least one a part), the stream's thread cuts eight parts in far less time than one such sync a part would
+/// take, while its parts are still being written; no record is acknowledged before its part is named; once written,
+/// every part is on the disk, in order, and the pointer names the last.
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
@@ -5640,7 +5673,16 @@ fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
     for r in 0..8 {
         out.push(r, &beside_record(&h, r)).unwrap();
         out.flush().unwrap();
-        assert!(out.durable_cursor() <= out.source_cursor());
+        let acked = out.durable_cursor();
+        assert!(acked <= out.source_cursor());
+        // A record a part, record `n` in part `n`: an acknowledged record's part is named.
+        if acked > opened {
+            assert!(
+                out.generation_dir().join((acked - 1).to_string()).is_file(),
+                "record {} acknowledged before its part is named",
+                acked - 1
+            );
+        }
     }
     let cut = began.elapsed();
     let behind = out.durable_cursor();
@@ -5706,7 +5748,7 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
     };
     assert!(reference.0.len() >= 3, "rollovers: {}", reference.0.len());
     let mut kills = 0;
-    for at in (1..=120u64).step_by(5) {
+    for at in 1..=120u64 {
         let run = d.join(format!("kill-{at}"));
         let (views, spool) = (run.join("views"), run.join("spool"));
         let store = Memory::default();
@@ -5734,6 +5776,8 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
             assert_eq!(e.name, "stream-write", "a kill stops the stream: {e:?}");
             assert!(acknowledged < RECORDS, "kill {at}: all acknowledged");
         }
+        // The disk at the kill, before a restart writes anything: what the pointer shows is there.
+        beside_shown_is_written(&out.dir, &format!("kill at name {at}"));
         drop(out);
         let mut again = beside_writer(&views, &spool, &store, &h, 3);
         assert!(

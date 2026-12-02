@@ -341,6 +341,8 @@ impl Spool {
             return super::remove_old_generations(&old);
         };
         if let Ok(mut held) = self.prunes.lock() {
+            // The newest rollover's alone: its list keeps the current generation, an older one's may not.
+            held.folders.clear();
             held.folders.push(old);
         }
         let _ = t.try_send(());
@@ -908,7 +910,7 @@ impl<S: ObjectStore> Cleanup<S> {
         // Passes in a row that were refused and deleted nothing: the back-off's step.
         let mut stuck = 0usize;
         loop {
-            // Old generations' folders on this disk first: they wait on nothing in the store.
+            // Old generations' folders on this disk first in each pass (the newest rollover's list only).
             let folders = self
                 .prunes
                 .lock()

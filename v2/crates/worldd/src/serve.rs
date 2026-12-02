@@ -4651,8 +4651,8 @@ fn serve(args: &[String]) -> R<()> {
                 writer.write_beside()?;
                 // ... and a stop (SIGTERM, SIGINT) gives it up to 8 s to hold the spool's head first, inside the
                 // unit's 10 s stop timeout; best effort.
-                // A stopping world writes nothing new to `views/`: the stream thread is asked to stop cutting first, and
-                // the drain backs up only what is already spooled.
+                // A stopping world cuts nothing new: the stream thread is asked to stop cutting first, the part writer
+                // finishes what was cut, and the drain backs up what is spooled.
                 let stopping = Arc::new((
                     std::sync::atomic::AtomicBool::new(false),
                     std::sync::atomic::AtomicBool::new(false),

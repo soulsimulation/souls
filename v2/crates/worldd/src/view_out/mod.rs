@@ -4844,7 +4844,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if let Some(began) = began {
             let wall = trace::now_ms();
             eprintln!(
-                "stream-trace part {number} [{}, {}] ms, {} entries, {}: cut began {} ms after its end, written in {} ms",
+                "stream-trace part {number} [{}, {}] ms, {} entries, {}: cut began {} ms after its end, handed to its writer in {} ms",
                 sp.from.div_euclid(1000),
                 sp.to.div_euclid(1000),
                 sp.entries,
