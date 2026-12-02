@@ -2879,6 +2879,14 @@ impl Bodies {
         done
     }
 
+    /// #5759: seated `body`, whose Soul's client is away too long (`crate::away`), stands up as the wind-down stands a
+    /// body ([`Do::Stand`]): the world's rise, by the path every rise takes, so its seat is freed through the slots.
+    pub fn stand_away(&mut self, body: Id) {
+        if self.slots.held_by(body).is_some() {
+            self.wind_move(body, Ask::Rise);
+        }
+    }
+
     /// One move of the rule's, by the path every move intent takes ([`Bodies::start`]), under a fresh id.
     fn wind_move(&mut self, body: Id, ask: Ask) {
         let Ok(id) = self.mint.mint() else { return };

@@ -6580,6 +6580,21 @@ impl Clock {
         for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
             self.away.again(soul, now);
         }
+        // #5759: one seated by a form on another thing's seat (a lecture's listener) stands up; the form's links end
+        // with the seat ([`crate::acts::Acts::untie`]).
+        for &(soul, _) in &gone {
+            let body = self
+                .life
+                .as_ref()
+                .map_or(Some(soul), |l| l.life.body_of(soul));
+            if let Some(body) = body
+                && self
+                    .forms
+                    .still_seated(self.replica.tree(), Some(&*b), body)
+            {
+                b.stand_away(body);
+            }
+        }
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the

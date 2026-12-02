@@ -153,6 +153,11 @@ holder it stays in the crew holding it. Either way the world says `souls:hold-ke
 souls:member-gone, 4: the Soul missing}`. An activity whose last member goes ends, so none outlives two minutes with
 nobody connected.
 
+A body its form seated on another thing's seat and linked from it (a lecture's listener on a bench, #5759) is not a
+member of an activity: at the same two minutes it stands up by the world's rise, the one the idle wind-down uses (B3's
+rise to the seat's stand point), and the form's links end as the seat is left, as at any rise. Its seat is then free. A
+plain sit or lie, which links nothing, is left to the wind-down, so a Soul asleep in its bed stays asleep.
+
 ## Versions and the checker
 
 12. **The first frame each way never changes:** `{1: protocol version, 2: build hash}`, and, from a world that cannot
