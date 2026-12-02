@@ -2485,12 +2485,10 @@ impl Bodies {
                 .chain(moved.iter().map(|&(_, _, to)| to))
                 .collect();
             let walks = |to| {
-                self.runner.controller.ground(s) == sim::gaits::Ground::Dry
-                    && self
-                        .runner
-                        .controller
-                        .body(s)
-                        .is_some_and(|b| self.town.walks_straight_to(b, to))
+                self.runner
+                    .controller
+                    .body(s)
+                    .is_some_and(|b| self.town.may_walk_to(b, to))
             };
             let Some(to) = sim::unstick::aside(&self.town, node, from, line, &taken, walks) else {
                 continue;

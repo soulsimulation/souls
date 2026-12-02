@@ -918,26 +918,24 @@ impl Town {
             .unwrap_or(Size::Standard)
     }
 
-    /// Whether `body`, on dry ground, could walk straight from where it stands to `to` (µm, its node's frame), #5628:
-    /// both points on one part of the map for its size, so a walk joins them, and the walk on the plan a step takes
-    /// ending on `to` ([`Surface::walks_to`], the surface for its size): no wall, fence or solid between, at its
-    /// radius, on flat or sloped ground. The world's step aside moves a still body only where this holds. Off the map
-    /// (no dry ground within the edge's rounding at either point): false. A body on wet ground is the caller's to
-    /// leave out: its piece is the wet surface's.
-    pub fn walks_straight_to(&self, body: &Body, to: Vec3) -> bool {
+    /// Whether `body` could walk from where it stands to `to` (µm, its node's frame), #5628: both points on dry ground
+    /// of one part of the map for its size, the walkable area a walk's route is searched in ([`Map::may_reach`]), so
+    /// a walk joins them. Ground a fence or a wall shuts off from where it stands is another part: false. Not a
+    /// straight line: a body in a doorway may be stepped to a spot past the door's jamb, which a walk reaches round
+    /// it. The world's step aside moves a still body only where this holds. Off the map (no dry ground within the
+    /// edge's rounding at either point): false.
+    pub fn may_walk_to(&self, body: &Body, to: Vec3) -> bool {
         let node = node_of(body);
-        let Ok((map, surfaces, ..)) = self.geometry(self.size_of(body.id)) else {
+        let Ok((map, ..)) = self.geometry(self.size_of(body.id)) else {
             return false;
         };
-        let p = body.pose.position;
-        let (Some(s), Some(a), Some(b)) = (
-            surfaces.get(&node),
-            map.spot_near(node, p, AT_EDGE),
+        let (Some(a), Some(b)) = (
+            map.spot_near(node, body.pose.position, AT_EDGE),
             map.spot_near(node, to, AT_EDGE),
         ) else {
             return false;
         };
-        map.may_reach(a.piece, b.piece) && s.walks_to(body, [to.x, to.z])
+        map.may_reach(a.piece, b.piece)
     }
 
     /// A successful class change invalidates that body's line; refused changes never call this.

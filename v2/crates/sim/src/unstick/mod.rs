@@ -136,8 +136,8 @@ pub fn away(at: Vec3, line: (Vec3, Vec3)) -> i64 {
 /// The smallest step that takes a still body at `at` on `node` out of the walker's `line` (from, to), when it is on
 /// that line (within [`CLEAR`] across it, between the walker and the line's end): across the line to [`CLEAR`] from
 /// it, the nearer side first, then each side a [`CLEAR`] further, up to three; a point on legal ground, at least
-/// two standard radii from every body in `taken`, and one `walks` says the body could walk straight to from where it
-/// stands (#5628: never across a fence or a wall into ground no walk leaves, `Town::walks_straight_to`). None when no
+/// two standard radii from every body in `taken`, and one `walks` says the body could walk to from where it stands
+/// (#5628: never across a fence or a wall into ground no walk leaves, `Town::may_walk_to`). None when no
 /// such point is found: the body is not moved, and the walker waits or goes round as for any blocked way.
 pub fn aside(
     world: &impl Unstick,
@@ -990,11 +990,10 @@ impl Ladder {
                             .filter(|&at| len(at, sp) <= reach)
                             .collect::<Vec<_>>();
                         let walks = |to| {
-                            runner.controller.ground(s) == crate::gaits::Ground::Dry
-                                && runner
-                                    .controller
-                                    .body(s)
-                                    .is_some_and(|b| town.walks_straight_to(b, to))
+                            runner
+                                .controller
+                                .body(s)
+                                .is_some_and(|b| town.may_walk_to(b, to))
                         };
                         if let Some(to) = aside(town, sn, sp, line, &taken, walks) {
                             let track = Track {
@@ -1321,59 +1320,19 @@ mod tests {
         assert!(found > 100, "the cases step bodies aside ({found})");
     }
 
-    /// #5628: a step aside goes only where the body could walk. Two courts 0.64 m apart (a fence cut out at a body's
-    /// radius), the first sloped 0.5 m along z: a body near the gap reaches points on its own court, up or down the
-    /// slope and across it, and never one on the other court, however near; so `aside` steps it onto its own side,
-    /// or nowhere.
+    /// #5628: a step aside goes only where `walks` says the body could walk. A body 0.2 m from a fence at z = 10 m,
+    /// the ground past it (z above 10 m) shut off from its own, and a walker passing along a line just past the fence:
+    /// `aside` steps the body onto its own side, the nearer spot first and then a step further, up to three, and never
+    /// across. With every spot allowed (the rule before #5628) one is across.
     #[test]
     fn a_step_aside_never_crosses_a_fence() {
         let node = Id::new(replica::ids::Scope([7; 16]), 3).unwrap();
-        let piece = |vertices: Vec<[i32; 3]>| crate::ground::Piece {
-            outline: vec![vertices.clone()],
-            vertices,
-            triangles: vec![[0, 1, 2], [0, 2, 3]],
-            ground: Ground::Dry,
-        };
-        let surface = crate::mover::Surface::new(
-            node,
-            vec![
-                piece(vec![
-                    [0, 0, 0],
-                    [10_000, 0, 0],
-                    [10_000, 500, 10_000],
-                    [0, 500, 10_000],
-                ]),
-                piece(vec![
-                    [0, 0, 10_640],
-                    [10_000, 0, 10_640],
-                    [10_000, 0, 20_000],
-                    [0, 0, 20_000],
-                ]),
-            ],
-        );
-        let frame = replica::pose::Frame { node, slot: None };
         let at = Vec3::new(5_000_000, 0, 9_800_000);
-        let body = surface
-            .place(
-                Id::new(replica::ids::Scope([7; 16]), 4).unwrap(),
-                frame,
-                at,
-                replica::pose::Quat::IDENTITY,
-            )
-            .expect("a body on the first court");
-        let reach = |x: i64, z: i64| surface.walks_to(&body, [x, z]);
-        assert!(reach(5_000_000, 9_140_000), "down the slope");
-        assert!(reach(5_000_000, 9_990_000), "up to the court's edge");
-        assert!(reach(3_000_000, 9_800_000), "across the slope");
-        assert!(!reach(5_000_000, 10_700_000), "across the gap");
-        assert!(!reach(5_000_000, 11_120_000), "far across the gap");
-        // A walker passing along the gap's line: each spot the body is stepped to is on its own court (the nearer side
-        // first, then a step further, up to three); with those taken, none across the gap is given.
         let line = (
             Vec3::new(0, 0, 10_300_000),
             Vec3::new(10_000_000, 0, 10_300_000),
         );
-        let walks = |to: Vec3| surface.walks_to(&body, [to.x, to.z]);
+        let walks = |to: Vec3| to.z < 10_000_000;
         let mut taken: Vec<Vec3> = Vec::new();
         while let Some(to) = aside(&Open, node, at, line, &taken, walks) {
             taken.push(to);
@@ -1385,7 +1344,7 @@ mod tests {
         while let Some(to) = aside(&Open, node, at, line, &before, |_| true) {
             before.push(to);
         }
-        assert!(before.iter().any(|t| t.z > 10_640_000), "{before:?}");
+        assert!(before.iter().any(|t| t.z > 10_000_000), "{before:?}");
     }
 
     /// A surface's `holds` (its cells, then its triangles) says a point is on the ground exactly when
