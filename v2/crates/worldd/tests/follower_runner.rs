@@ -35,7 +35,8 @@ fn world() -> (Town, Runner, [replica::ids::Id; 3]) {
 fn a_real_follow_keeps_walker_distance_from_a_stranger() {
     let (mut town, mut runner, [follower, _, stranger]) = world();
     let original = runner.controller.body(stranger).unwrap().pose.position;
-    for _ in 0..20 {
+    let mut passed = false;
+    for _ in 0..200 {
         runner.tick(&mut town).unwrap();
         let a = runner.controller.body(follower).unwrap().pose.position;
         let b = runner.controller.body(stranger).unwrap().pose.position;
@@ -46,7 +47,15 @@ fn a_real_follow_keeps_walker_distance_from_a_stranger() {
             "follow crossed the walker clearance"
         );
         assert_eq!(b, original, "a follower never moves the stranger");
+        if a.x > b.x + 315_000 {
+            passed = true;
+            break;
+        }
     }
+    assert!(
+        passed,
+        "the follower must pass the stranger, not merely stop safely"
+    );
 }
 
 #[test]
