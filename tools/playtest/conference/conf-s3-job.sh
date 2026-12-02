@@ -4,7 +4,7 @@
 # rehearsal filmed by the camera reel's take (conf-s3-film.mjs). Everything it writes is in the job's own new folders
 # ($FARM_DATA/s3f and $FARM_DATA/r3) or the checkout's build output; it removes nothing itself and signals nothing.
 set -euo pipefail
-D=$FARM_DATA/s3f
+D=$FARM_DATA/s3f2
 R=$FARM_DATA/r3
 S=$PWD
 stop() { echo "STOP: $*"; exit 3; }
