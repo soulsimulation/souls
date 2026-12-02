@@ -259,3 +259,86 @@ test('#5377: a put refused for one of its own holders on the site says to walk t
   await nextOf(async () => ({ ok: true }), req, other);
   assert.doesNotMatch(String(other.next ?? ''), /carry to/);
 });
+
+// #5673: a thing with roles (the hall's lecture): `look`'s offer line, `join <id> [role|any]` and `leave <id>`, each
+// by the entry's own forms. Rows as the copy gives them: the lecture's links by kind (`linked`), a seated body's slot.
+const KINDS = join(import.meta.dirname, '../../../../content/kinds');
+const entryAt = (f) => JSON.parse(readFileSync(join(KINDS, f), 'utf8'));
+const LECTURE = entryAt('hall/lecture.json'), BENCH = entryAt('seating/bench.json');
+const rk = { [LECTURE.kind]: LECTURE, [BENCH.kind]: BENCH };
+const [talk, benchL, benchR] = [40, 41, 42].map(id);
+const hall = (linked = {}, seated = []) => {
+  const rows = rowsOf([
+    [talk, Object.defineProperty({ id: talk, name: 'presentation-lectern', kind: LECTURE.kind, parent: ground, pos: [0, 0, 4e6] }, 'linked', { value: linked })],
+    [benchL, { id: benchL, name: 'audience-left', kind: BENCH.kind, parent: ground, pos: [-1.4e6, 0, 0] }],
+    [benchR, { id: benchR, name: 'audience-right', kind: BENCH.kind, parent: ground, pos: [1.4e6, 0, 0] }],
+  ]);
+  for (const [who, bench, slot] of seated) Object.defineProperty(rows.get(who), 'slot', { value: slot }).parent = bench;
+  return rows;
+};
+const roleCtx = (rows, as = me, ids = mine) => ({ served, kinds: rk, mine: ids, me: as, metres: metresOf(rows), entryOf: (r) => (r ? rk[r.entry ?? r.kind] : null), at: placer(rows, (k) => rows.get(k)?.slot ?? null, (r) => (r ? rk[r.entry ?? r.kind] : null)) });
+
+test('#5673: look offers the lecture\'s roles with their free places and the exact join and leave, also when nobody opened anything', () => {
+  const rows = hall(), ctx = roleCtx(rows), nameOf = (k) => rows.get(k)?.name ?? k;
+  const open = openNear(rows, ctx);
+  assert.deepEqual(open.map((a) => [a.id, a.thing, a.roles.map((r) => [r.role, r.enter, r.exit, r.free])]),
+    [[talk, true, [['speaker', 'take_the_lectern', 'step_down', 1], ['listener', 'attend', 'leave', 4]]]], 'the forms that link and unlink each role, read from the entry');
+  const [line] = toJoinLines(open, [], { nameOf });
+  assert.equal(line, `the hall lecture (${talk}, 7.2 m) has free places: speaker, listener (4). Joining walks you to your place and you stay until you send \`leave ${talk}\`: \`join ${talk} speaker\` or \`join ${talk}\``);
+  assert.equal(commandIn(line), `join ${talk}`, 'the strangers\' policy runs the plain join: a listener');
+  // Ada speaking and one seat taken: the line says so; a Soul that holds a role is told how to go.
+  const busy = hall({ 'eden:speaker': [ada], 'eden:listener': [bo] }, [[bo, benchL, 1]]);
+  assert.equal(toJoinLines(openNear(busy, roleCtx(busy)), [], { nameOf: (k) => busy.get(k)?.name ?? k })[0],
+    `the hall lecture (${talk}, 7.2 m, speaker Ada) has free places: listener (3). Joining walks you to your place and you stay until you send \`leave ${talk}\`: \`join ${talk}\``);
+  const bos = roleCtx(busy, bo, [id(103), bo]);
+  assert.equal(toJoinLines(openNear(busy, bos), [], { nameOf })[0], `you are the listener at the hall lecture (${talk}): stay as long as you like; to go: \`leave ${talk}\``);
+});
+
+test('#5673: join plans the form of the role asked, any takes a role nobody depends on, a refused join names the next step', () => {
+  const rows = hall(), ctx = roleCtx(rows);
+  assert.deepEqual(joinPlan(rows, { activity: talk, place: 'speaker' }, ctx),
+    { thing: talk, word: 'hall lecture', role: 'speaker', place: 'speaker', form: 'take_the_lectern', act: [`take_the_lectern:${talk}`] });
+  // No role, or any: a listener, on the nearest free seat to this Soul (Me stands east: the right bench, its right end).
+  const listen = { thing: talk, word: 'hall lecture', role: 'listener', place: 'listener', form: 'attend', act: [`attend:${talk}`, `seat=${benchR}/right`], seat: `${benchR}/right` };
+  assert.deepEqual(joinPlan(rows, { activity: talk }, ctx), listen);
+  assert.deepEqual(joinPlan(rows, { activity: talk, place: 'any' }, ctx), listen);
+  assert.equal(joinPlan(rows, { activity: talk, skip: [`${benchR}/right`] }, ctx).seat, `${benchR}/left`, 'a seat taken on the way is skipped');
+  // The speaker's place is taken: refused by name, with the free places and the command that joins one.
+  const taken = hall({ 'eden:speaker': [ada] });
+  assert.deepEqual(joinPlan(taken, { activity: talk, place: 'speaker' }, roleCtx(taken)),
+    { code: 'role-taken', detail: `speaker by Ada; free: listener (4): \`join ${talk}\`` });
+  assert.equal(joinPlan(taken, { activity: talk, place: 'juggler' }, roleCtx(taken)).code, 'role-unknown');
+  const full = hall({}, [[ada, benchL, 1], [bo, benchL, 2], [cy, benchR, 1], [frame2, benchR, 2]]);
+  assert.deepEqual(joinPlan(full, { activity: talk, place: 'listener' }, roleCtx(full)),
+    { code: 'role-taken', detail: `listener has no free seat; free: speaker: \`join ${talk}\`` });
+  assert.equal(joinPlan(full, { activity: talk }, roleCtx(full)).role, 'speaker', 'any with every seat taken: the role left');
+  // In a role already: no second join; leave sends the form only that role may send.
+  const mineL = hall({ 'eden:listener': [me] }, [[me, benchR, 2]]);
+  assert.equal(joinPlan(mineL, { activity: talk }, roleCtx(mineL)).code, 'already-joined');
+  assert.deepEqual(joinPlan(mineL, { activity: talk, leave: true }, roleCtx(mineL)), { thing: talk, word: 'hall lecture', role: 'listener', form: 'leave', act: [`leave:${talk}`] });
+  const mineS = hall({ 'eden:speaker': [me] });
+  assert.deepEqual(joinPlan(mineS, { activity: talk, leave: true }, roleCtx(mineS)).act, [`step_down:${talk}`]);
+  assert.deepEqual(joinPlan(rows, { activity: talk, leave: true }, ctx), { code: 'not-joined', detail: `you hold no place at the hall lecture (${talk}): \`look\`` });
+});
+
+test('#5673: join and leave send the one form, waited for to its end; a seat taken on the way is asked once more', async () => {
+  const plan = { ok: true, thing: talk, word: 'hall lecture', role: 'listener', place: 'listener', form: 'attend', act: [`attend:${talk}`, `seat=${benchR}/right`], seat: `${benchR}/right` };
+  const d = recorder((r) => (r.op === 'join' ? plan : { ok: true, phase: 'done', sequence: 7 }));
+  assert.deepEqual(await joinSteps(d.ask, { activity: talk }, d.end),
+    { ok: true, joined: talk, word: 'hall lecture', role: 'listener', seat: `${benchR}/right`, next: `you are the listener: speak with \`say\` when you like; to go: \`leave ${talk}\`` });
+  assert.deepEqual(d.asked, [{ op: 'join', step: 'plan', activity: talk }, { op: 'act', acts: [`attend:${talk}`, `seat=${benchR}/right`] }]);
+  let acts = 0;
+  const raced = recorder((r) => (r.op === 'join' ? (r.skip ? { ...plan, act: [`attend:${talk}`, `seat=${benchR}/left`], seat: `${benchR}/left` } : plan)
+    : acts++ ? { ok: true, phase: 'done' } : { ok: false, code: 'slot-taken', detail: 'taken' }));
+  assert.equal((await joinSteps(raced.ask, { activity: talk }, raced.end)).seat, `${benchR}/left`);
+  assert.deepEqual(raced.asked[2], { op: 'join', step: 'plan', activity: talk, skip: [`${benchR}/right`] });
+  const no = recorder((r) => (r.op === 'join' ? { ...plan, seat: undefined, act: [`take_the_lectern:${talk}`], role: 'speaker' } : { ok: false, code: 'link-full', detail: 'full' }));
+  assert.deepEqual(await joinSteps(no.ask, { activity: talk, place: 'speaker' }, no.end), { ok: false, code: 'link-full', detail: 'full', joined: false, note: `not joined: the hall lecture (${talk}) is as it was` });
+  // leave <id>: the command line, then its plan and its one form.
+  assert.deepEqual(requestOf(['leave', talk]).req, { op: 'join', activity: talk, leave: true });
+  assert.equal(requestOf(['leave']).refused, 'leave-usage');
+  assert.deepEqual(requestOf(['join', talk, 'speaker']).req, { op: 'join', activity: talk, place: 'speaker' });
+  const out = recorder((r) => (r.op === 'join' ? { ok: true, thing: talk, word: 'hall lecture', role: 'speaker', form: 'step_down', act: [`step_down:${talk}`] } : { ok: true, phase: 'done' }));
+  assert.deepEqual(await joinSteps(out.ask, { activity: talk, leave: true }, out.end), { ok: true, left: talk, role: 'speaker', next: 'you are free: `look`' });
+  assert.deepEqual(out.asked, [{ op: 'join', step: 'plan', activity: talk, leave: true }, { op: 'act', acts: [`step_down:${talk}`] }]);
+});

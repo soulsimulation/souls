@@ -421,6 +421,10 @@ function nodeOf(copy, d, path, own) {
   if (Array.isArray(braced)) Object.defineProperty(row, 'braced', { value: new Set(braced.map(Number)) });
   const ends = (m.get(9) ?? []).map(([, l]) => l).filter((l) => l instanceof Map && plainKind(l.get(1)) !== 'souls:body-of' && Array.isArray(l.get(2)));
   if (ends.length) Object.defineProperty(row, 'links', { value: ends.flatMap((l) => l.get(2).map(idText)).filter((e) => e !== id) });
+  // #5673: the same other ends by link kind (`eden:speaker`: [body ids]), for a thing with roles (not enumerable)
+  const linked = {};
+  for (const l of ends) (linked[plainKind(l.get(1))] ??= []).push(...l.get(2).map(idText).filter((e) => e !== id));
+  if (ends.length) Object.defineProperty(row, 'linked', { value: linked });
   return { d, ref, row, children, under: [...path, name] };
 }
 
