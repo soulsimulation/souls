@@ -888,3 +888,230 @@ mod selection_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod leave_tests {
+    use super::*;
+    use replica::activity::Role;
+    use replica::bodies::{Class, Family, Resource, Want};
+    use replica::effects::{Change, Part};
+    use replica::pose::Mode;
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::world_model::{Audience, Kind};
+    use sim::controller::Part as InputPart;
+    use sim::links::Doors;
+    use sim::walk::town::Town;
+
+    #[test]
+    fn last_parent_member_leave_releases_its_walking_child_with_leave_provenance() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let mut tree = imported.tree;
+        let mut rules = imported.rules;
+        let header = Header::read(&imported.log.0).unwrap();
+        let ground = imported.nodes["ground"];
+        let n = |s: &str| Name::new(s).unwrap();
+        let kind_name = n(
+            "test:member_activity@12200000000000000000000000000000000000000000000000000000000000000003",
+        );
+        let body_name = n(
+            "test:member_body@12200000000000000000000000000000000000000000000000000000000000000002",
+        );
+        let Value::Map(mut header_fields) = header.to_value() else {
+            panic!("header map")
+        };
+        let Some(Value::Array(pins)) = header_fields.get_mut(&6) else {
+            panic!("header kinds")
+        };
+        pins.extend([
+            Value::Text(kind_name.clone()),
+            Value::Text(body_name.clone()),
+        ]);
+        let header =
+            Header::read(&replica::encode::encode(&Value::Map(header_fields)).unwrap()).unwrap();
+        let kind = |owner: &str| Kind {
+            owner: owner.into(),
+            children: BTreeSet::new(),
+            slots: BTreeMap::new(),
+            hands: None,
+            fields: Default::default(),
+        };
+        rules
+            .kinds
+            .insert(kind_name.as_str().into(), kind("activity"));
+        rules
+            .kinds
+            .insert(body_name.as_str().into(), kind("family"));
+        let ground_kind = tree
+            .node(tree.handle(ground).unwrap())
+            .unwrap()
+            .kind()
+            .as_str()
+            .to_owned();
+        rules
+            .kinds
+            .get_mut(&ground_kind)
+            .unwrap()
+            .children
+            .insert("test:member_activity".into());
+        rules
+            .kinds
+            .get_mut(&ground_kind)
+            .unwrap()
+            .children
+            .insert("body".into());
+        let mut mint = Minter::new(Scope([0x57; 16]));
+        let body = mint.mint().unwrap();
+        let soul = mint.mint().unwrap();
+        rules.souls.insert(soul);
+        let at = Vec3::new(-40_000_000, 0, 30_000_000);
+        let pose = Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: at,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        };
+        let mut put = crate::carrier::entry(
+            &tree,
+            ground,
+            vec![Change::Create {
+                node: body,
+                kind: body_name,
+                pose,
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }],
+            0,
+            Cause::World,
+            Actor::World,
+        )
+        .unwrap();
+        put.envelope.sequence = tree.next();
+        let part = Part::of_effects(header.hash().to_bytes(), vec![put]).unwrap();
+        tree.commit(&header, &part, &rules).unwrap();
+        let town = Town::new(
+            tree.frozen(),
+            ground,
+            Doors::new(header.clone(), rules.clone(), tree.next()),
+        )
+        .unwrap();
+        let mut c = Controller::new();
+        c.add(
+            Family {
+                name: n("test:walker"),
+                resources: vec![Resource {
+                    name: n("test:legs"),
+                    class: Class::Locomotion,
+                    slot: None,
+                }],
+            },
+            town.surfaces[&ground]
+                .place(body, pose.frame, at, Quat::IDENTITY)
+                .unwrap(),
+        )
+        .unwrap();
+        let role = n("test:worker");
+        let ak = ActivityKind {
+            name: kind_name.clone(),
+            revision: 1,
+            roles: vec![Role {
+                name: role.clone(),
+                place: n("souls:here"),
+                claims: vec![Want::All(Class::Locomotion)],
+                mv: None,
+                stands: Vec::new(),
+                within: None,
+                link: None,
+            }],
+            proposal_lasts: 60_000_000,
+            leave_within: 0,
+            most: 1,
+            beat: false,
+            follows: None,
+        };
+        let mut e = Engine::new(header.clone(), rules, vec![ak], Scope([0x58; 16]));
+        e.activities.next = tree.next();
+        let join = Ask {
+            soul,
+            intent: mint.mint().unwrap(),
+            at: 1_000,
+        };
+        let parent = e
+            .activities
+            .propose(&mut tree, &mut mint, join, &kind_name, ground)
+            .unwrap();
+        e.activities
+            .join(&mut tree, &mut mint, &mut c, join, body, parent, &role, 1)
+            .unwrap();
+        e.activities
+            .start_members(&mut tree, &mut c, join, parent)
+            .unwrap();
+        let child = e
+            .activities
+            .propose(&mut tree, &mut mint, join, &kind_name, ground)
+            .unwrap();
+        e.activities
+            .join(&mut tree, &mut mint, &mut c, join, body, child, &role, 1)
+            .unwrap();
+        e.activities.start(&mut tree, &mut c, join, child).unwrap();
+        let mut mark = crate::carrier::entry(
+            &tree,
+            child,
+            vec![Change::Set {
+                node: child,
+                field: F_MEMBER_ACTIVITY,
+                to: parent.to_value(),
+                by: None,
+            }],
+            1_000,
+            Cause::Intent(join.intent),
+            Actor::Soul(soul),
+        )
+        .unwrap();
+        mark.envelope.sequence = tree.next();
+        tree.commit(
+            &header,
+            &Part::of_effects(header.hash().to_bytes(), vec![mark]).unwrap(),
+            &e.rules,
+        )
+        .unwrap();
+        e.activities.stream.clear();
+        let driver = *c.claims(body).unwrap().running().keys().next().unwrap();
+        c.set(
+            body,
+            driver,
+            InputPart::Velocity(Vec3::new(400_000, 0, 0), Mode::Surface),
+        )
+        .unwrap();
+        assert_ne!(c.input(body).unwrap().velocity, Vec3::ZERO);
+        let leave = Act {
+            id: mint.mint().unwrap(),
+            soul,
+            body,
+            verb: Verb::Leave,
+            target: Some(parent),
+            params: BTreeMap::new(),
+        };
+        e.act(&tree, &mut c, &mut Slots::new(), &town, &leave, 2_000)
+            .unwrap();
+        assert!(
+            e.activities.holder(body).is_none(),
+            "last parent leave must release child locomotion"
+        );
+        assert!(c.claims(body).unwrap().running().is_empty());
+        assert_eq!(c.input(body).unwrap().velocity, Vec3::ZERO);
+        assert_eq!(c.body(body).unwrap().pose.position, at);
+        assert!(
+            e.out
+                .iter()
+                .all(|effect| effect.envelope.cause == Cause::Intent(leave.id)
+                    && effect.envelope.actor == Actor::Soul(soul))
+        );
+    }
+}
