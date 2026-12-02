@@ -277,7 +277,9 @@ and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run t
 worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
 worldd's tests came within minutes of the 45-minute limit). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on `v2-worldd-edit`): since 29 Nov a3 and a4, the bay builds, about 6 and 15 to 23 minutes; `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
+on a seventh leg of its own, `v2-worldd-nightly`, which only those runs have): a3 and a4, the bay builds, about 6 and 15
+to 23 minutes, and the real-grips step-out, about 15 (on 2 Dec, after edit_served's 23 minutes in one job, they ran
+into its 45-minute limit); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
 wait on an open fix run under a named `PENDING #<issue>` marker: printed while they fail, and failing the run once

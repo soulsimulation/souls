@@ -8,7 +8,9 @@ import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs
 
 const names = files => jobsFor(files).include.map(j => j.name);
 /** Full scope from a diff: every job but the path-only ones (the kinds' case files, F1). */
-const FULL = JOBS.filter(j => !j.pathsOnly).map(j => j.name);
+const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly).
+const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
 
 /** The parallel legs of a kind split by test-legs.mjs (launcher-0 ...), in matrix order. */
 const LEGS = kind => JOBS.filter(j => j.kind === kind).map(j => j.name);
@@ -449,8 +451,8 @@ test('low-risk: exact prefixes; one file outside the allowlist runs the full bat
     assert.notEqual(jobsFor([...LOW, f]).scope, 'low-risk', f);
   // a PR carries a changelog fragment, which the path map does not name: beside any outside file, every job runs
   for (const f of ['apps/server/src/world.ts', 'tools/proof/tier.mjs', 'AGENTS.md', 'pnpm-lock.yaml', '.github/workflows/ci.yml'])
-    assert.deepEqual(names([...LOW, f]), JOBS.map(j => j.name), f);
-  assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), JOBS.map(j => j.name), 'an unmapped path, no fragment');
+    assert.deepEqual(names([...LOW, f]), BY_DIFF, f);
+  assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), BY_DIFF, 'an unmapped path, no fragment');
   assert.equal(smokeFor([...LOW, 'apps/server/src/world.ts']), true);
 });
 
@@ -461,7 +463,7 @@ test('low-risk: an empty, missing or unreadable diff runs the full battery', () 
     assert.equal(smokeFor(files), true, String(files));
   }
   assert.equal(changedFiles('abc', 'def', () => { throw Error('bad object'); }), null);
-  const light = JOBS.filter(j => !j.heavy).map(j => j.name);
+  const light = JOBS.filter(j => !j.heavy && !j.fullOnly).map(j => j.name);
   for (const [event, matrix] of [['pull_request', light], ['merge_group', light], ['push', light], ['schedule', JOBS.map(j => j.name)]]) {
     const empty = run('--files', '', '--event', event, '--labels', '["ci:run"]');
     assert.deepEqual([empty.scope, empty.matrix, empty.smoke], ['full', matrix, 'true'], event);
@@ -473,7 +475,13 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
   assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['soul-tools', 'kinds', ...V2_NAMES], 'false', 'false', 'true']);
   const mixed = run('--files', [...a, ...b, 'apps/server/src/world.ts', 'changes/server.md'].join(','), '--event', 'merge_group');
-  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy).map(j => j.name), 'true']);
+  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly).map(j => j.name), 'true']);
+});
+
+test('v2-worldd-nightly runs only in the daily and manual full runs, the runs where ci.sh runs the nightly tests', () => {
+  for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes('v2-worldd-nightly'), event);
+  for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes('v2-worldd-nightly'), event);
+  for (const f of ['v2/crates/worldd/tests/edit_served.rs', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes('v2-worldd-nightly'), f);
 });
 
 

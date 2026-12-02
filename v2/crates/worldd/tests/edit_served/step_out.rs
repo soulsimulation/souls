@@ -147,7 +147,7 @@ fn live(w: &Seeded, bodies: &[Id]) -> BTreeMap<Id, (Vec3, bool)> {
 /// Where each of `bodies` stands, at rest, as the running world itself holds it ([`live`]): two reads 0.6 s apart are
 /// the same, to the micrometre, no body moves in either, and each body's last row in the log ([`last_row`]) says the
 /// same. Never a moving body's row. Every source is printed, with the world time it was read, where one differs.
-fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
+pub(super) fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
     let t0 = Instant::now();
     let mut last: Option<Vec<Vec3>> = None;
     loop {
