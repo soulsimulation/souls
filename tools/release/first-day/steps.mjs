@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 const OUT = resolve(process.env.FIRST_DAY_OUT ?? '.local/first-day/run');
-const { DIRECTORY, GATEWAY, ADVERT, WORLD = 'dev', TAKE = 'a', SOUL } = process.env;
+const { DIRECTORY, GATEWAY, ADVERT, WORLD, TAKE = 'a', SOUL } = process.env;
 mkdirSync(join(OUT, 'shots'), { recursive: true });
 const t0 = Date.now(), table = [];
 const row = (step, pass, what, shot) => { const r = { step, pass, seconds: +((Date.now() - t0) / 1000).toFixed(1), what, shot }; table.push(r); appendFileSync(join(OUT, 'steps.jsonl'), JSON.stringify(r) + '\n'); };
@@ -44,7 +44,9 @@ export default async function steps(page, { mark }) {
   row(2, true, 'world drawn', null);
   // 3: New Soul shows the prompt
   // 4 (stand-in): the agent asks
-  const agent = spawn(process.execPath, [join(import.meta.dirname, 'agent.mjs'), join(OUT, 'agent'), DIRECTORY, WORLD, GATEWAY, ADVERT], { stdio: ['ignore', 'pipe', 'inherit'] });
+  // the world as the directory knows it: old-page.mjs registers the page's slug (registerCreator), not run.sh's `dev`
+  const world = WORLD ?? new URL(page.url()).pathname.match(/^\/w\/([^/]+)\//)?.[1] ?? 'dev';
+  const agent = spawn(process.execPath, [join(import.meta.dirname, 'agent.mjs'), join(OUT, 'agent'), DIRECTORY, world, GATEWAY, ADVERT], { stdio: ['ignore', 'pipe', 'inherit'] });
   const events = [];
   agent.stdout.on('data', (d) => { for (const l of String(d).split('\n')) { try { const j = JSON.parse(l); events.push(j); appendFileSync(join(OUT, 'agent.jsonl'), l + '\n'); } catch { /* partial */ } } });
   const ev = async (step, ms = 60_000) => { for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(100)) { const e = events.find((x) => x.step === step); if (e) return e; } throw Error(`agent: no ${step} in ${ms} ms`); };

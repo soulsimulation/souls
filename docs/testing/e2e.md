@@ -9,6 +9,10 @@ Install Chromium into the workspace cache first:
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium
 ```
 
+On the test farm, main's Chromium (`chromium-1248`, Playwright 1.64.1) is already in Playwright's default folder for the
+farm user. A job leaves `PLAYWRIGHT_BROWSERS_PATH` unset, and on the farm's Ubuntu 20.04 it sets
+`PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64` (as `.github/workflows/release.yml` does) before it installs or launches.
+
 ## Local smoke
 
 `local-smoke.md` is the quick proof that the app works: one command boots an isolated instance on a free port, opens
