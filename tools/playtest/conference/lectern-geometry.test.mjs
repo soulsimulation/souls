@@ -17,7 +17,7 @@ import {idPhase} from '../../../mars/viewer/app/engine-view/activity-poses.ts';
 import {WorldIdleLife} from '../../../apps/web/src/WorldIdleLife.ts';
 import {conferenceRenderedFacing} from '../../proof/drivers/conference-native-page.mjs';
 
-const entry=JSON.parse(await readFile(new URL('../../../content/kinds/hall/lecture.json',import.meta.url),'utf8'));
+const entry=JSON.parse(await readFile(new URL('../../../content/kinds/hall/screen_lecture.json',import.meta.url),'utf8'));
 const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../mars/viewer/public/modular/environment/',import.meta.url));
 const metre=(v)=>v.map(n=>n/1000);
 const old=structuredClone(entry);

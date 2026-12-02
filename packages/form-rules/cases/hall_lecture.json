@@ -71,27 +71,6 @@
       "state": { "actor": "b1", "now_us": 3600000000, "nodes": { "h1": { "kind": "eden:hall_lecture", "links": { "listener": ["b3"] } }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
       "expect": { "verdict": "no", "reason": "already_linked", "need": 2, "detail": { "link": "listener", "count": 1 }, "fix": null }
-    },
-    {
-      "name": "show_slide_by_the_speaker",
-      "act": { "this": "h1", "form": "show_slide", "args": { "slide": "p_slide_1" } },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:hall_lecture", "links": { "speaker": ["b1"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "yes" }
-    },
-    {
-      "name": "clear_slide_every_need_met",
-      "act": { "this": "h1", "form": "clear_slide" },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:hall_lecture", "fields": { "slide": { "text": "p_slide_1" } }, "links": { "speaker": ["b1"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "yes" }
-    },
-    {
-      "name": "clear_slide_on_a_dark_screen",
-      "act": { "this": "h1", "form": "clear_slide" },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:hall_lecture", "links": { "speaker": ["b1"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "slide", "found": null, "wanted": { "not": null } } }
     }
   ]
 }

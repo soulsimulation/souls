@@ -265,8 +265,8 @@
           "op": "define",
           "def": {
             "schema": "def/1",
-            "name": "core-hall_lecture",
-            "version": 2,
+            "name": "core-screen_lecture",
+            "version": 1,
             "description": "A lecture: one Soul speaks at the lectern, with slides; others sit near it.",
             "tags": [
               "hall",
@@ -455,7 +455,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall_lecture@2",
+          "def": "core/screen_lecture@1",
           "name": "presentation-lectern",
           "p": [
             0,

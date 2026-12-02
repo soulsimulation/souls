@@ -18,17 +18,18 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const names = ['Presenter', 'Cedar', 'Maple', 'Willow', 'Birch'];
 
-/** Retain shipped revisions; compile this local rehearsal's lecture from its current entry. */
+/** Retain shipped revisions; compile this rehearsal's lecture from the screen lecture's entry (#5766: its own entry, so
+ *  Eden's classroom lecture keeps its bytes; the screen 3.2 m behind would not fit that room). */
 export function rehearsalTemplate(eden) {
   const wanted = ['core-hall_lecture', 'core-conference_question'];
   const definitions = eden.batches.flatMap((batch) => batch.ops).filter((op) =>
     op.op === 'define' && wanted.includes(op.def.name));
   assert.deepEqual(definitions.map((op) => op.def.name).sort(), [...wanted].sort(), 'existing furniture definitions');
-  const lecture = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/hall/lecture.json'), 'utf8'));
-  assert.equal(lecture.kind, 'eden:hall_lecture', 'canonical lecture entry');
+  const lecture = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/hall/screen_lecture.json'), 'utf8'));
+  assert.equal(lecture.kind, 'eden:screen_lecture', 'canonical lecture entry');
   const current = defOf(lecture);
   assert(current?.make, 'canonical lecture picture is required');
-  const localLecture = { op: 'define', def: { ...current, version: 2 } };
+  const localLecture = { op: 'define', def: current };
   // A seated body faces its seat's way and the world never turns it there, so each bench is placed facing the
   // speaker's standing place (the lectern's slot, turned with the lectern): a placement's yaw turns its +z to
   // (sin r, cos r) on x and z, as the facts' export composes it.
@@ -40,7 +41,7 @@ export function rehearsalTemplate(eden) {
     schema: 'genesis/1', name: 'Presentation rehearsal', description: 'A lectern and four audience seats.',
     constants: { extent: 50, ground: 'land' },
     batches: [{ group: 'conference-rehearsal', ops: [...definitions, localLecture,
-      { op: 'place', def: 'core/hall_lecture@2', name: 'presentation-lectern', ...lectern },
+      { op: 'place', def: `core/screen_lecture@${current.version}`, name: 'presentation-lectern', ...lectern },
       { op: 'place', def: 'core/conference_question@1', name: 'question-stand', p: [3, 0, 3] },
       bench('audience-left', [-1.4, 0, 0]),
       bench('audience-right', [1.4, 0, 0]),
@@ -487,7 +488,7 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
     report.clientSHA256 = hash(client);
     for (let index = 0; index < 5; index++) seats.push(await pairServedSeat({ world: running.world, page: running.page, directory, folder: join(directory, 'people', String(index)), index, record }));
     const find = async (words, kind) => (await seats[0].cli('find', words)).found.filter((node) => node.kind === kind);
-    const lecture = (await find('presentation-lectern', 'eden:hall_lecture'))[0]?.id;
+    const lecture = (await find('presentation-lectern', 'eden:screen_lecture'))[0]?.id;
     const question = (await find('question-stand', 'eden:conference_question'))[0]?.id;
     const benches = (await find('audience', 'eden:bench')).sort((a, b) => a.name.localeCompare(b.name)).map((node) => node.id);
     assert(lecture && question && benches.length === 2, 'existing conference fixtures are visible to the served client');
@@ -511,7 +512,7 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
     let pictures = 0;
     // Stage 3 (#5269): what poses.mjs needs to read the bodies back from the world's history: who is who, and when each
     // speaker's walk onto the lectern and off it was sent and answered. No token, key or answer is kept here.
-    const slotMm = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/hall/lecture.json'), 'utf8')).slots.lectern.at_mm;
+    const slotMm = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/hall/screen_lecture.json'), 'utf8')).slots.lectern.at_mm;
     const cast = { seats: seats.map((s) => ({ label: s.label, body: s.body })), lecture, benches, slotMm, windows: [], startMs: Date.now(), endMs: null };
     const saveCast = () => writeFileSync(join(directory, 'cast.json'), JSON.stringify(cast, null, 2));
     for (const seat of seats) {

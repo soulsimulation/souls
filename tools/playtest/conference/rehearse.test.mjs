@@ -42,21 +42,22 @@ test('the rehearsal reuses both existing definitions and refuses an incomplete f
   assert.throws(() => rehearsalTemplate({ batches: [{ ops: [definitions[0]] }] }), /existing furniture/);
 });
 
-test('the local lecture revision is compiled from the current entry without rewriting the shipped revision', async () => {
+test('the rehearsal lecture is compiled from the screen lecture entry without rewriting the shipped revision', async () => {
   const read = file => JSON.parse(readFileSync(new URL(file, import.meta.url)));
   const eden = read('../../../worlds/templates/eden-2026.json');
-  const canonical = read('../../../content/kinds/hall/lecture.json');
+  const canonical = read('../../../content/kinds/hall/screen_lecture.json');
   const { defOf } = await import('../../entry/look.mjs');
   const original = eden.batches.flatMap(b => b.ops).find(o => o.op === 'define' && o.def.name === 'core-hall_lecture');
   const originalBytes = JSON.stringify(original);
   const scene = rehearsalTemplate(eden);
   const ops = scene.batches.flatMap(b => b.ops);
-  const newDef = ops.find(o => o.op === 'define' && o.def.name === 'core-hall_lecture' && o.def.version === 2);
-  assert(newDef, 'the current entry needs a new local definition revision');
-  assert.deepEqual(newDef.def, { ...defOf(canonical), version: 2 }, 'complete canonical make/state/size, not a hand-copied subset');
+  // #5766: the screen lecture is its own entry (Eden's classroom keeps eden:hall_lecture's bytes), so its own def
+  const newDef = ops.find(o => o.op === 'define' && o.def.name === 'core-screen_lecture' && o.def.version === 1);
+  assert(newDef, 'the screen lecture entry needs a local definition');
+  assert.deepEqual(newDef.def, defOf(canonical), 'complete canonical make/state/size, not a hand-copied subset');
   assert.equal(JSON.stringify(ops.find(o => o.op === 'define' && o.def.name === 'core-hall_lecture' && o.def.version === 1)), originalBytes);
   assert.equal(JSON.stringify(original), originalBytes, 'generator must not mutate the shipped definition');
-  assert.equal(ops.find(o => o.op === 'place' && o.name === 'presentation-lectern').def, 'core/hall_lecture@2');
+  assert.equal(ops.find(o => o.op === 'place' && o.name === 'presentation-lectern').def, 'core/screen_lecture@1');
   assert.deepEqual(read('../../../worlds/templates/conference-rehearsal.json'), scene);
   const { WorldModel, applyBatch, correctKitDefines, coreLibrary } = await import('../../../packages/world-compiler/src/index.ts');
   const model = new WorldModel({ constants: scene.constants, seed: 1 });
@@ -68,9 +69,9 @@ test('the local lecture revision is compiled from the current entry without rewr
   const placed = [...model.entities.values()].find(e => e.name === 'presentation-lectern');
   assert(placed, 'normal WorldModel must place the lecture');
   const resolved = model.resolvedDef(placed.def);
-  assert.equal(resolved.ref, 'core-hall_lecture@2');
+  assert.equal(resolved.ref, 'core-screen_lecture@1');
   assert.deepEqual(resolved.make, newDef.def.make);
-  assert.equal(resolved.version, 2);
+  assert.equal(resolved.version, 1);
 });
 
 test('normal export preserves the canonical local lecture revision in the public boot facts', async () => {
@@ -82,16 +83,16 @@ test('normal export preserves the canonical local lecture revision in the public
     'worlds/templates/conference-rehearsal.json', '--out', out], { cwd: root, timeout: 30000, stdio: 'pipe' });
   const facts = JSON.parse(readFileSync(out, 'utf8'));
   const thing = facts.things.find(t => t.name === 'presentation-lectern');
-  assert.equal(thing.ref, 'core-hall_lecture@2');
+  assert.equal(thing.ref, 'core-screen_lecture@1');
   const kind = facts.kinds.find(k => k.ref === thing.ref);
-  assert.equal(kind.name, 'core:hall_lecture', 'ordinary native importer maps this public name to eden:hall_lecture');
+  assert.equal(kind.name, 'core:screen_lecture', 'ordinary native importer maps this public name to eden:screen_lecture');
   const stored = facts.ground.defs.filter(d => d.ref === thing.ref);
   assert.equal(stored.length, 1, 'the page must receive this exact world-local StoredDef');
   const def = JSON.parse(stored[0].body);
-  const entry = JSON.parse(readFileSync(join(root, 'content/kinds/hall/lecture.json'), 'utf8'));
+  const entry = JSON.parse(readFileSync(join(root, 'content/kinds/hall/screen_lecture.json'), 'utf8'));
   const { defOf } = await import('../../entry/look.mjs');
   const canonical = defOf(entry);
-  assert.equal(def.version, 2);
+  assert.equal(def.version, 1);
   assert.equal(def.hash, kind.hash);
   for (const key of ['make', 'state']) assert.deepEqual(def[key], canonical[key], `public boot ${key} must match the current entry`);
   assert.deepEqual(def.size, { ...canonical.size, scale: [1, 1] }, 'normal StoredDef adds only its declared identity size scale');
@@ -285,7 +286,7 @@ test('the concise proof can deliberately interrupt only the first speaker while 
 
 test('authored speaker faces the actual audience and listeners face the stage in both helper and tracked scene', () => {
   const read = file => JSON.parse(readFileSync(new URL(file, import.meta.url)));
-  const canonical = read('../../../content/kinds/hall/lecture.json');
+  const canonical = read('../../../content/kinds/hall/screen_lecture.json');
   const bench = read('../../../content/kinds/seating/bench.json');
   const scene = rehearsalTemplate(read('../../../worlds/templates/eden-2026.json'));
   const tracked = read('../../../worlds/templates/conference-rehearsal.json');
