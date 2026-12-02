@@ -49,3 +49,12 @@ test('runtime output stays in ignored local storage through existing ancestor sy
       assert.throws(() => localOutputPath(root, path), /runtime output/);
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
+
+test('private runtime segments are rejected lexically without case sensitivity', async () => {
+  const {localOutputPath} = await import('./input-path.mjs');
+  const root = fileURLToPath(new URL('../../../', import.meta.url));
+  for (const path of ['.local/_PRIVATE/unopened.json', '.local/STRANGERS-CONFERENCE-TESTS/unopened.json']) {
+    assert.throws(() => planInputPath(root, path), /plan input/);
+    assert.throws(() => localOutputPath(root, path), /runtime output/);
+  }
+});
