@@ -1251,7 +1251,8 @@ impl Storage for Gated {
             shut = self.shut.1.wait(shut).unwrap();
         }
         drop(shut);
-        self.syncs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.syncs
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.disk.sync()
     }
 
@@ -1316,7 +1317,8 @@ fn a_stuck_disk_keeps_the_clock_and_every_tick() {
     };
     beat(5);
     let (reply, to_chair) = channel();
-    w.door().arrive(intent(p[0].0, 1, "eden:walk", Some(chair()), None), reply);
+    w.door()
+        .arrive(intent(p[0].0, 1, "eden:walk", Some(chair()), None), reply);
     let (reply, stroll) = channel();
     w.door().arrive(
         intent(
@@ -1363,7 +1365,10 @@ fn a_stuck_disk_keeps_the_clock_and_every_tick() {
         "the backlog went to the disk a batch at a time: {syncs} syncs for {waiting} ticks"
     );
     assert!(m.log_waiting.most() >= held, "the gauge kept its most");
-    assert!(left < waiting, "the backlog was answered: {left} left of {waiting}");
+    assert!(
+        left < waiting,
+        "the backlog was answered: {left} left of {waiting}"
+    );
 
     // No tick lost: the recording in lockstep writes the same effects and ends in the same state.
     let log = bytes(&disk);
@@ -1402,5 +1407,9 @@ fn a_stuck_disk_keeps_the_clock_and_every_tick() {
     let k = answers::start(lamp_world().replica, toggles::rules(), Mem::with(log), cfg).unwrap();
     let restarted = run_to(&k, 0);
     k.stop();
-    assert_eq!(restarted.state.to_vec(), state, "the restart has the last state");
+    assert_eq!(
+        restarted.state.to_vec(),
+        state,
+        "the restart has the last state"
+    );
 }
