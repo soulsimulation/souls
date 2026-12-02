@@ -20,6 +20,14 @@ V2_BIN="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.arg
 SOULS_REPLICA_PKG="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).pkg)' "$OUT/engine-build.json")"
 export V2_BIN SOULS_REPLICA_PKG
 node --test tools/playtest/join-once/join-once.test.mjs v2/client/src/together/join.test.mjs
-JOIN_ONCE_OUT="$OUT/run" BRAIN_MODE=fake node tools/playtest/join-once/join-once.mjs run --case meal --dir "$OUT/run" --film 2>&1 | tee "$OUT/run.log"
-echo "frames: $(ls "$OUT/run/frames" | wc -l)"
-ls -la "$OUT/run/page.webm"
+FILM=()
+if node --input-type=module -e 'import { existsSync } from "node:fs"; import { resolvePlaywright, browsersPath } from "./tools/playtest/lib/platform.mjs"; browsersPath(); const pw = resolvePlaywright(); process.exit(pw && existsSync(pw.chromium.executablePath()) ? 0 : 1);'; then
+  FILM=(--film)
+else
+  echo "no Chromium for Playwright: the walk runs without --film"
+fi
+JOIN_ONCE_OUT="$OUT/run" BRAIN_MODE=fake node tools/playtest/join-once/join-once.mjs run --case meal --dir "$OUT/run" "${FILM[@]}" 2>&1 | tee "$OUT/run.log"
+if [ "${#FILM[@]}" -gt 0 ]; then
+  echo "frames: $(ls "$OUT/run/frames" | wc -l)"
+  ls -la "$OUT/run/page.webm"
+fi
