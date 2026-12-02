@@ -1,11 +1,12 @@
 //! #5617, on a served world: after a restart, a Soul sent to a point where another Soul stands, sits or was arriving
 //! must not end on top of it, and every Soul walks away afterwards.
 //!
-//! Ten Souls on N2's test world with one chair. Before the restart: A walks to point P; B is sent to P (the control);
-//! S sits on the chair; T is sent to the chair's own point; E is walking to point Q when the world is killed. The world
-//! is killed (SIGKILL, its own child) and served again from its log alone, or from a checkpoint taken by
-//! `--checkpoint-every`. After it: C is sent to P; D and F are sent to P together; U to the chair's point; V to Q, then
-//! E to Q again. Then every Soul walks away to a point of its own (S rises first).
+//! Ten Souls on N2's test world and a chair its creator places. Before the restart: A walks to point P; B is sent to P
+//! (the control); S sits on the chair; T is sent to the point where S sits; E is walking to point Q when the world is
+//! killed. The world is killed (SIGKILL, its own child) and served again from its whole log (the start's checkpoint at
+//! record 1), or from a later checkpoint (`--checkpoint-every`), as the world's start line says. After it: C is sent
+//! to P; D and F are sent to P together; U to where S sits; V to Q, then E to Q again. Then every Soul walks away to a
+//! point of its own (S rises first).
 //!
 //! Positions come from [`rest`]: the running world's own copy of the tree by a whole sync over its socket, two reads
 //! 0.6 s apart that agree with no body moving, and the log's last body row for each, all the same; never
@@ -233,25 +234,24 @@ fn walk_all(hands: &mut [Hand], ground: Id, walks: &[(usize, Vec3)]) -> Vec<(u64
 }
 
 fn run(kind: Restart) {
+    // A chair a creator places, of the fixture chair's kind and fields, as the G1f seat test does.
     let (text, chair_name) = seat_world();
     let (x, z) = clear_row(&text);
     let im = import_eden::load(&text).unwrap();
-    let chair = im.nodes[chair_name];
-    let chair_at = {
-        let t = &im.tree;
-        t.node(t.handle(chair).unwrap())
-            .unwrap()
-            .place()
-            .unwrap()
-            .position
-    };
+    let source = im
+        .tree
+        .node(im.tree.handle(im.nodes[chair_name]).unwrap())
+        .unwrap();
     let d = scratch(match kind {
         Restart::Log => "r5617l",
         Restart::Checkpoint => "r5617c",
     });
     // A, B, S, T, E, C, D, F, U, V: 2 m apart along x from (x, z).
     let names = ["A", "B", "S", "T", "E", "C", "D", "F", "U", "V"];
-    let w = seed(&d, &text, names.len() as u64, (x, z));
+    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let w = seed_entries(&d, &text, names.len() as u64, (x, z), Some(&entries));
+    let (maker, actor) = creator(0x56);
+    static_creator(&w, maker);
     let seeded = checkpoints(&w);
     let socket = d.join("s");
     // A Soul's body is born when it first acts (C3): looked up only after.
@@ -266,7 +266,32 @@ fn run(kind: Restart) {
     let (a, b, s, t, e, c, dd, f, u, v) = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
     let p = v3((x + 6) * M, 0, (z + 5) * M);
     let q = v3((x + 30) * M, 0, (z + 5) * M);
-    let chair_point = v3(chair_at.x, 0, chair_at.z);
+    let op = Op::Place {
+        name: 1,
+        kind: source.kind().clone(),
+        parent: Ref::Node(g),
+        at: Spot {
+            slot: None,
+            position: v3((x + 14) * M, 0, (z + 5) * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: g,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: source.fields().clone(),
+    };
+    let mut made = connect_socket(&socket);
+    made.set_read_timeout(Some(Duration::from_secs(90)))
+        .unwrap();
+    let bytes = edit_intent(&w, actor, 1, 0, op);
+    made.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    made.write_all(&bytes).unwrap();
+    let placed = socket_answer(&mut made);
+    assert_eq!(placed.kind, 1, "the chair commits: {placed:?}");
+    let chair = placed.names[&1];
 
     // The reader's known case: A alone to a clear point.
     let r = walk_all(&mut hands, g, &[(a, p)]);
@@ -287,11 +312,14 @@ fn run(kind: Restart) {
         gap(ab[0], ab[1]) / 1000
     );
     let sat = hands[s].act("eden:sit", chair, BTreeMap::new());
-    say!("{kind:?}: S sits {sat:?}");
+    assert_eq!(sat.kind, 1, "S sits: {sat:?}");
+    // The point where S sits, on the ground under it.
+    let seat = rest(&w, &socket, &[body_of_k(s)])[0];
+    let chair_point = v3(seat.x, 0, seat.z);
     let r = walk_all(&mut hands, g, &[(t, chair_point)]);
     let st = rest(&w, &socket, &[body_of_k(s), body_of_k(t)]);
     say!(
-        "{kind:?}: before the restart, T to the chair's point: {r:?}, T {} mm from seated S",
+        "{kind:?}: before the restart, T to where S sits: {r:?}, T {} mm from seated S",
         gap(st[0], st[1]) / 1000
     );
     // E walking to Q when the world is killed.
@@ -308,9 +336,22 @@ fn run(kind: Restart) {
          start lines {said:?}",
         accepted.kind
     );
+    // The world's own start line: the checkpoint it restored from (the record it stands at) and the records it read
+    // after it. From the log: the first start's own checkpoint, at record 1 or none, and the whole log after it.
+    let from = said
+        .iter()
+        .find_map(|l| {
+            l.split("checkpoint Some(")
+                .nth(1)?
+                .split(')')
+                .next()?
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap_or(0);
     match kind {
-        Restart::Log => assert_eq!(before, seeded, "a restart from the log alone"),
-        Restart::Checkpoint => assert!(before > seeded, "a restart from a checkpoint"),
+        Restart::Log => assert!(from <= 1, "a restart from the log alone: {said:?}"),
+        Restart::Checkpoint => assert!(from > 1, "a restart from a checkpoint: {said:?}"),
     }
     let mut hands: Vec<Hand> = w
         .souls
@@ -352,7 +393,7 @@ fn run(kind: Restart) {
     let su = rest(&w, &socket, &[body_of_k(s), body_of_k(t), body_of_k(u)]);
     let seated = gap(su[0], su[2]);
     say!(
-        "{kind:?}: after the restart, U to the chair's point: {r:?}, U {} mm from seated S, {} mm from T",
+        "{kind:?}: after the restart, U to where S sits: {r:?}, U {} mm from seated S, {} mm from T",
         seated / 1000,
         gap(su[1], su[2]) / 1000
     );

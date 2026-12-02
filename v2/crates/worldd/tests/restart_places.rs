@@ -307,3 +307,62 @@ fn a_soul_sent_after_a_restart_to_a_point_where_another_stands_keeps_a_bodys_roo
         "after the restart, no two bodies closer than two radii ({WIDTH} µm): one sent {one:?}, several {several:?}"
     );
 }
+
+/// With no restart: a body standing on the point that holds no place there (it was put there and never walked), then
+/// X sent to the point, then Y. Before #5617's fix X was given the point itself, ended short of it beside Z (`done`, its
+/// place let go), and Y was then given X's place: each overlapped the one before. Same rule as above.
+#[test]
+fn a_body_holding_no_place_and_a_walk_that_ended_short_are_never_stood_on() {
+    let (t, ground) = town();
+    let p = open_point(&t, ground);
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let souls: Vec<(Id, &str)> = vec![(id(1), "Z"), (id(2), "X"), (id(3), "Y")];
+    let starts = [
+        p,
+        Vec3::new(p.x - 3 * M, 0, p.z - 5 * M),
+        Vec3::new(p.x + 3 * M, 0, p.z - 5 * M),
+    ];
+    let mut b = Bodies::new(t, TICK).expect("the bodies");
+    for ((s, _), q) in souls.iter().zip(starts) {
+        let m = b.town.surfaces[&ground]
+            .place(*s, frame, q, Quat::IDENTITY)
+            .unwrap();
+        b.add_body_at(humanoid(), m, &Placed::new()).unwrap();
+    }
+    b.begin(0);
+    let (mut order, mut now) = (0, 0);
+    let (x, y) = (souls[1].0, souls[2].0);
+    let rx = walk_all(&mut b, ground, &[(x, p)], &mut order, &mut now);
+    let ry = walk_all(&mut b, ground, &[(y, p)], &mut order, &mut now);
+    let pair = closest(&b, &souls);
+    println!(
+        "no restart: X to the point {rx:?}, Y {ry:?}; granted {}; closest pair {} mm ({})",
+        granted(&b, &souls, p),
+        pair.0 / 1000,
+        pair.1
+    );
+    let away: Vec<(Id, Vec3)> = souls
+        .iter()
+        .enumerate()
+        .map(|(k, (s, _))| {
+            (
+                *s,
+                Vec3::new(p.x - 3 * M + 3 * M * k as i64, 0, p.z + 3 * M),
+            )
+        })
+        .collect();
+    let from: Vec<Vec3> = souls.iter().map(|(s, _)| at(&b, *s)).collect();
+    let r = walk_all(&mut b, ground, &away, &mut order, &mut now);
+    for (k, (s, n)) in souls.iter().enumerate() {
+        let moved = gap(at(&b, *s), from[k]);
+        println!("{n} walks away: {:?}, moved {} mm", r[k], moved / 1000);
+        assert!(r[k].is_ok() && moved >= 900_000, "{n} walks away");
+    }
+    assert!(
+        pair.0 >= WIDTH,
+        "no two bodies closer than two radii: {pair:?}"
+    );
+}
