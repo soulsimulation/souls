@@ -1469,9 +1469,7 @@ mod tests {
         let gw = gateway();
         gw.link.set_wake(Arc::new(|| {}));
         let soul = grant("soul");
-        let Grant::Actor(actor) = soul else {
-            unreachable!("a Soul's grant")
-        };
+        let Grant::Actor(actor) = soul;
         let a = sign_in(&gw, soul);
         assert_eq!(gw.holding(soul, 3, a.session, 1), Ok(()));
         let sent = gw
