@@ -1071,4 +1071,24 @@ fn member_scope_requires_start_restores_without_claims_and_leave_revokes_steps()
     let published = w.acts.stream.last().expect("new membership step effect");
     assert_eq!(published.envelope.cause, Cause::Intent(again.intent));
     assert_eq!(published.envelope.actor, Actor::Soul(again.soul));
+    let mut forgotten = Activities::restore(
+        w.acts.header.clone(),
+        w.acts.rules.clone(),
+        vec![pair()],
+        &w.tree,
+        &mut controller(w.root, &w.bodies),
+    )
+    .unwrap();
+    assert!(forgotten.member_scopes.contains(&root));
+    forgotten.forgotten(root);
+    assert!(
+        !forgotten.member_scopes.contains(&root),
+        "forgotten activity releases its membership marker"
+    );
+    w.leave(0, root, 8_000);
+    w.leave(1, root, 9_000);
+    assert!(
+        !w.acts.member_scopes.contains(&root),
+        "last leave releases its membership marker"
+    );
 }
