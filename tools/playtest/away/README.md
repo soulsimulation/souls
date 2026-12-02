@@ -1,0 +1,76 @@
+# Away playtests
+
+This first stage supplies the nine scene timelines, conservative score judges,
+fake-clock checks of existing schedule/wake parts, and an executable real-wall
+baseline stand-in. It does not yet automate the director scenes. Unrun scenes,
+missing film, and unobserved dispatcher behavior remain `UNKNOWN`.
+
+Run from the checkout:
+
+```sh
+node --test tools/playtest/away/*.test.mjs
+node tools/playtest/away/run.mjs plan
+node tools/playtest/away/run.mjs parts
+node tools/playtest/away/run.mjs baseline
+```
+
+`baseline` creates a plan and an initially unknown table under ignored scratch.
+It never starts a world or model. It keeps separate baseline and integrated
+columns. `parts` imports the actual client schedule and wake modules, supplies
+an injected clock and reports its layer as `fake-clock-parts`. An idle hour of
+these parts is not an idle hour of the future dispatcher.
+
+The actual scheduled-headless baseline uses an isolated fresh local world,
+at least eight test Souls, the real schedule and `pending --check`, and a
+stand-in that says only the marker the test owner requested. It verifies that
+marker from the public stream and the correct body, separately from receipts.
+It creates no installed scheduler job and makes no model calls. It polls the
+documented baseline scheduler path itself. A pass cannot prove the dispatcher,
+director decisions, appointment arrival or page film.
+
+```sh
+node tools/playtest/away/plumbing.mjs --checkout "$CHECKOUT" \
+  --bin "$V2_BIN" --pkg "$V2_REPLICA_PKG" --web "$V2_WEB" \
+  --out .local/away/wall-baseline-1 --quiet-window
+```
+
+Run with `--due 3600` for the real sixty-minute wake, at least twice over the
+tranche. `--due 60,300` checks one- and five-minute wakes. `--souls 20` scales
+the fixture. All homes and world data stay under the output folder. The runner
+accepts prebuilt artifacts only and refuses without the coordinator-confirmed
+quiet window. A build or high load detected while running invalidates measured
+status. Run detached and keep the foreground chat available. These real-world
+paths have not yet been exercised by this first-stage change.
+
+Director work uses the shared `arena/adapters/codex-headless.mjs` adapter with
+the exact models and repeats in `scenes.json`, and the harness's existing login.
+No model substitution is allowed. Each director receives only the served skill,
+the public client and one owner ask; a fresh scene uses a fresh director session.
+Implementation context and failure hints never enter its prompt. The fixture
+must first bind scene place labels to public nodes and materialize its dinner
+table, hall, calendar and seats. A template name alone does not prove these exist.
+The five-Soul case requires one shared owner home, not merely five accounts.
+The generic stand-in fixture does not establish that case.
+
+For a measured scene, record the existing page uncut at real speed using the
+shared observer, inspect frames, and collect public-stream observation windows,
+dispatcher turn coverage and token usage. `run.mjs score --evidence <file>`
+scores local evidence. An evidence object has `scene`, `director`, `repeat`,
+`awaySeconds`, `observations` (`source: public-stream`, `soul`, `place`, `at`),
+`coverage` (`source: public-stream` or `dispatcher`, `from`, `to`), `turns`
+(`at`, `tokensIn`, `tokensOut`) and `idle` intervals (`from`, `to`). Times are
+seconds since scene start. `right`, `answered`, `setup`, `recovered` and `told`
+contain independent judgements: `{pass, reason, evidence: [local reference]}`.
+Answers also carry `latencySeconds`. These judgements must come from checked
+transcript/film observations, never the director's own completion claim.
+
+No observations means `UNKNOWN`; a done receipt never proves arrival. Missing
+token usage stays unknown. For dropped intentions, recovery and owner review,
+keep the independent judgement and its local evidence reference. Send director
+failures to the assigned Astra judge, route defects to the file owner, and rerun
+after the tool or wording changes. Keep raw transcripts local; publish checked
+scores only after the publication check.
+
+The final real paired Soul, hours-later appointment and owner review need a
+dedicated explicitly authorized run. Do not use the maintainer's Souls or
+production test data. No local or stand-in score proves that final requirement.
