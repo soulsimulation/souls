@@ -29,8 +29,8 @@
 //!   the crowd allows (0.133 A2-4: no mark, `order-ended`; the body is not settled).
 //! - **Bodies holding no place** (#5617). A body standing on walkable ground that asks for no place (its grant lost at
 //!   a restart, which builds the bodies from the log's rows, not their asks; its walk ended short; it rose, was born
-//!   or arrived some other way) and that no skill moves blocks every place within a body's room of it (up to three on
-//!   a ring), so nobody is granted a place on it. A body that holds no place stands off the ring's grid, so it can
+//!   or arrived some other way), that no skill moves and that is in no crew blocks every place within both bodies'
+//!   radii of it (up to three on a ring), so nobody is granted a place on it. A body that holds no place stands off the ring's grid, so it can
 //!   block more places than a holder's one; in a full room with no overflow that can leave none free. One in a seat,
 //!   carried or on its way keeps none. Read from the marks the tables already take, at the first ask a pass answers.
 //!
@@ -334,6 +334,9 @@ pub struct Spots {
     /// The askers whose place a change of the ground took away (`ground-changed`), until the runner reads them: it
     /// lets go of their old grant and plans each again ([`Spots::revoked`]).
     revoked: Vec<Id>,
+    /// The bodies in a crew, as the marks of this pass say (#5605): a place one holds keeps no room from another
+    /// target's places, as the world moves it with its crew's load or keeps it at its grip.
+    pub crews: BTreeSet<Id>,
 }
 
 /// Where a crowded target's overflow points lie on one ground (A2-5): its centre there (the target's point in that
@@ -1164,8 +1167,8 @@ impl Spots {
 
     /// One release/grant pass in the existing caller order, with shared physical occupancy across class caches.
     /// `others` are the bodies that ask for no place (#5617): each as its mark gives it (who, the node it stands on,
-    /// where, µm, that node's frame) and its class. Where one stands on walkable ground, no place within a body's room
-    /// of it is granted, as if it held one there: a body standing on a point it holds no place for (its grant lost at
+    /// where, µm, that node's frame) and its class. Where one stands on walkable ground, no place within both bodies'
+    /// radii of it is granted, as if it held one there: a body standing on a point it holds no place for (its grant lost at
     /// a restart, its walk ended short, it rose or arrived another way) is never given to another to stand on.
     pub fn write_sized(
         &mut self,
@@ -1343,8 +1346,8 @@ impl Spots {
                 .enumerate()
                 .filter_map(|(i, p)| {
                     self.held
-                        .values()
-                        .any(|h| {
+                        .iter()
+                        .any(|(who, h)| {
                             // A body on an overflow point keeps its space from every table's places (A2-5).
                             if h.overflow.is_some() {
                                 let c = (size.radius_mm() + h.size.radius_mm() + 140) * 1000;
@@ -1355,26 +1358,33 @@ impl Spots {
                             // #5254) lies nearer its neighbours than a pitch: it keeps a body's room from every holder,
                             // and every place keeps it from a holder of one.
                             let fine = |(ring, k): (u16, u16)| ring == 0 && k > 0;
-                            if h.target.node != t.node
-                                || (*size == Size::Standard
-                                    && h.size == Size::Standard
-                                    && !fine((p.ring, p.k))
-                                    && !fine(h.place))
-                            {
+                            if h.target.node != t.node {
                                 return false;
                             }
-                            let clearance = (size.radius_mm() + h.size.radius_mm() + 140) * 1000;
+                            let standard = *size == Size::Standard
+                                && h.size == Size::Standard
+                                && !fine((p.ring, p.k))
+                                && !fine(h.place);
+                            // A holder of another target on the same node keeps the two bodies from overlapping
+                            // (both radii): two points sent to a step apart are never granted places inside each
+                            // other (#5605). A crew's member is not kept so: the world moves it with its load or
+                            // keeps it at its grip, and a crew works within reach of its own and other crews.
+                            let clearance = match standard {
+                                true if h.target == t || self.crews.contains(who) => return false,
+                                true => (size.radius_mm() + h.size.radius_mm()) * 1000,
+                                false => (size.radius_mm() + h.size.radius_mm() + 140) * 1000,
+                            };
                             let dx = i128::from(p.world.x - h.world.x);
                             let dz = i128::from(p.world.z - h.world.z);
                             dx * dx + dz * dz < i128::from(clearance) * i128::from(clearance)
                         })
                         .then_some(i)
-                        // A body at rest there that asks for no place blocks it too (#5617).
+                        // A body at rest there that asks for no place blocks it too, within both radii (#5617).
                         .or_else(|| {
                             still
                                 .iter()
                                 .any(|(w, s)| {
-                                    let c = (size.radius_mm() + s.radius_mm() + 140) * 1000;
+                                    let c = (size.radius_mm() + s.radius_mm()) * 1000;
                                     (w.y - p.world.y).abs() < LEVEL && flat(*w, p.world) < c
                                 })
                                 .then_some(i)

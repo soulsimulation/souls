@@ -131,6 +131,10 @@ written in the same entry to field 149, `[load]`, and set to `[]` with the goal 
 refused `goal.load-unknown` for a thing not in the world and `goal.load-not-the-crews` when the crew holds or was
 opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
 none known, only a filled slot is refused.
+After a restart sets a crew's load down (#5665), its node's field 151 is `[load, why]` until the crew holds anything
+again or its own lift, take, put or set-down runs: a walk that still names the crew is refused, never walked as its
+Soul's own, `in-a-crew` while the load goes down and `crew.load-set-down` once it is down, each saying the load was set
+down by the world (`souls:world-restarted`), with `try: activity:leave <crew>`.
 
 A crew says `souls:activity-ready`, `{1: crew, 2: load, 3: the step}`, to its members wherever they stand, once its
 load's next step passes that step's own checks as its members stand (#5412): `part:take` for a part, judged by the

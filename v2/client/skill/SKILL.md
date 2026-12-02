@@ -40,7 +40,7 @@ Before a long errand, `can <act>`: `yes`, `no` (`reason`, `fix`) or `unknown` (s
 
 Joining is your yes to what its place does: walk there, walk with the crew. Leaving is one command, always taken.
 
-- `look` lists `to_join`: each open activity or crew near, and each step a build wants, ending in its command. Run one: `join <id> [<place>]` (by name, or `any`) walks you to your place and takes it. `help <activity>` prints its how-to from its entry: what it is, its places, its acts.
+- `look` lists `to_join`: each open activity, crew or talk near, and each step a build wants, ending in its command. `join <id> [<place|role>|any]` walks you to your place, takes it (a talk: `leave <id>`). `help <activity>`: its how-to from its entry: what it is, its places, its acts.
 - Nothing open and you want it: open one and say so aloud. `carry open <load> --to <bay id> <slot>` opens a crew; `together offer <word> <name> [...]` offers `hug`, `handshake`, `dance` (up to seven), `follow`, `hold-hands`, `harvest` (at a basket: you `act eden:pick:<its id>`, they `eden:pick_too`); `together kinds` lists each.
 - Offered one (`wait` shows `offered`, its id): `together accept <id or word>` or `carry accept <name>` (or `decline`); yours back: `together withdraw <id>`.
 - Joined and not leading: hold `wait` until it ends. Leading: each answer's `next` is the one command to send now.

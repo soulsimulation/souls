@@ -12,7 +12,9 @@
 //!   ([`AT_CORNER`]), and a new line is searched for ([`View::search`], counted in [`Spent`]) only for a new leg's
 //!   end or node, when the walker is pushed more than [`OFF_LINE`] off it, at the end
 //!   of a line that stops short of the leg's end, or when a straight walk to the next corner, checked once in
-//!   [`CHECK`] calls, is refused.
+//!   [`CHECK`] calls, is refused. The stretch past the first piece's edge is the one stretch no search worked out:
+//!   a walker refused on it, and offered it again by the next search, goes by the next piece's own line instead
+//!   (#5650, [`Past`]), so it never walks into the same thing twice.
 //! - **A crossing.** At the near end: a shut door is asked to open and the opening written at the end of that tick
 //!   (N4's writer, the world as the cause and the walker as the Soul), and the body stands. Then the controller
 //!   carries it along the
@@ -124,6 +126,9 @@ pub struct Spent {
     pub lines_off: u64,
     pub lines_end: u64,
     pub lines_blocked: u64,
+    /// Lines that took the next piece's own line past an edge, their walker refused on the straight stretch there
+    /// before (#5650, [`Past`]).
+    pub lines_by_route: u64,
 }
 
 impl Spent {
@@ -139,6 +144,7 @@ impl Spent {
         self.lines_off += o.lines_off;
         self.lines_end += o.lines_end;
         self.lines_blocked += o.lines_blocked;
+        self.lines_by_route += o.lines_by_route;
     }
 }
 
@@ -2237,17 +2243,25 @@ impl Lines<'_> {
     }
 
     /// Forgets `id`'s line (K18b): its next corner is asked for as a new line's. A thread's run cannot take an entry
-    /// out of its kept part, so that line is left aimed at no point a walk asks for, which reads as none.
+    /// out of its kept part, so that line is left aimed at no point a walk asks for, which reads as none. So is a
+    /// line whose walker was refused a stretch past an edge (#5650): the line found next reads what was refused.
     fn forget(&mut self, id: Id) {
+        let nowhere = Vec3::new(i64::MIN, i64::MIN, i64::MIN);
         match self {
             Lines::All(v) => {
                 if let Ok(i) = v.binary_search_by_key(&id, |e| e.0) {
-                    v.remove(i);
+                    if v[i].1.refused.is_some() {
+                        // Kept for what it was refused alone: no corner of it is given ([`Town::next_corner`]).
+                        v[i].1.to = nowhere;
+                        v[i].1.points.clear();
+                    } else {
+                        v.remove(i);
+                    }
                 }
             }
             Lines::Part(kept, new) => {
                 if let Ok(i) = kept.binary_search_by_key(&id, |e| e.0) {
-                    kept[i].1.to = Vec3::new(i64::MIN, i64::MIN, i64::MIN);
+                    kept[i].1.to = nowhere;
                 }
                 new.retain(|e| e.0 != id);
             }
@@ -2297,6 +2311,26 @@ pub struct Line {
     whole: bool,
     /// Corner calls until the next straight-walk check.
     check: u32,
+    /// Its straight stretch past the edge of the piece it was searched on, where it has one with another way.
+    past: Option<Past>,
+    /// A straight stretch past an edge its walker was refused ([`Past::stretch`]): a line that offers it again goes
+    /// by the next piece's own line ([`Line::reroute`]).
+    refused: Option<[[i64; 2]; 2]>,
+}
+
+/// A line's straight stretch past the edge of the piece it was searched on (#5650): from the edge to the next portal
+/// the route crosses, or the goal. The route search works out no way across the next piece, so nothing says a body
+/// can walk this stretch; a walker refused on it and searched for again from the first piece would be given it
+/// again, and go to and fro between the edge and what stands in the way until its order ends.
+#[derive(Clone, Debug)]
+struct Past {
+    /// The stretch's far end: an index into the line's points.
+    at: usize,
+    /// The stretch as the route gave it: the edge's point, then the next portal's middle or the goal, x and z mm.
+    stretch: [[i64; 2]; 2],
+    /// The line with the stretch replaced by the next piece's own line between its ends, its corners moved out as
+    /// [`View::round`] moves them.
+    by_route: Vec<[i64; 2]>,
 }
 
 /// The planner's side of a tick's corners (K18b, #3175): what it found for the last tick's asks, by walker (the leg's
@@ -2321,7 +2355,21 @@ impl Line {
             next: 1,
             whole,
             check: CHECK + (body.id.counter() % u64::from(CHECK)) as u32,
+            past: None,
+            refused: None,
         }
+    }
+
+    /// Takes the next piece's own line in place of its straight stretch past the edge, when that stretch is the one
+    /// its walker was `refused` (#5650), and remembers the refusal, so a later line that offers the stretch is
+    /// carried round it too. Whether it did.
+    fn reroute(&mut self, refused: [[i64; 2]; 2]) -> bool {
+        let Some(past) = self.past.take_if(|past| past.stretch == refused) else {
+            return false;
+        };
+        self.points = past.by_route;
+        self.refused = Some(refused);
+        true
     }
 
     /// Moves on past the corners `p` has reached or gone past. Why the line no longer serves, if it does not: `p` is
@@ -2978,10 +3026,13 @@ impl World for Town {
             return Err(refusal("body-class-unprepared", "standing spot geometry"));
         }
         // The bodies at rest that ask for no place (#5617): no place near one is granted. A body on its way somewhere
-        // (a walk to a thing, walked out by the world) is not at rest. Their ground is read only when an ask is answered.
+        // (a walk to a thing, walked out by the world) is not at rest, nor is a crew's member, which the world moves with
+        // its load or keeps at its grip (#5605). Their ground is read only when an ask is answered.
         let others = marks
             .iter()
-            .filter(|m| m.rests && m.spot.is_none() && !m.carried && m.crossing.is_none())
+            .filter(|m| {
+                m.rests && !m.crew && m.spot.is_none() && !m.carried && m.crossing.is_none()
+            })
             .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
             .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
             .collect::<Vec<_>>();
@@ -3025,6 +3076,7 @@ impl World for Town {
                 },
             );
         }
+        spots.crews = marks.iter().filter(|m| m.crew).map(|m| m.who).collect();
         spots.write_sized(&mut ClassGrounds(gs), &asks, &others, at)
     }
 
@@ -3376,6 +3428,11 @@ impl<'a> View<'a> {
                     if self.clear(body, c, AT_CORNER)? {
                         return Ok(c);
                     }
+                    // Refused on the straight stretch past an edge: remembered for the line found next (#5650).
+                    let stretch = l.past.as_ref().filter(|past| past.at == l.next);
+                    if let Some(stretch) = stretch.map(|past| past.stretch) {
+                        l.refused = Some(stretch);
+                    }
                     Why::Blocked
                 }
             },
@@ -3387,7 +3444,7 @@ impl<'a> View<'a> {
             Why::End => s.lines_end += 1,
             Why::Blocked => s.lines_blocked += 1,
         });
-        let l = match plans {
+        let mut l = match plans {
             None => self.search(body, to)?,
             Some(plans) => match plans.found.get(&body.id).filter(|(t, _)| *t == to) {
                 Some((_, Ok(l))) if l.node == node => l.clone(),
@@ -3406,6 +3463,14 @@ impl<'a> View<'a> {
                 }
             },
         };
+        // The straight stretch past an edge that this walker was refused is not walked again (#5650): where the new
+        // line offers it, the walker goes by the next piece's own line. The line it replaces holds what was refused.
+        let refused = lines.get_mut(body.id).and_then(|old| old.refused);
+        if let Some(refused) = refused
+            && l.reroute(refused)
+        {
+            self.spend(|s| s.lines_by_route += 1);
+        }
         let c = l.points[l.next];
         lines.insert(body.id, l);
         Ok(c)
@@ -3738,22 +3803,86 @@ impl<'a> View<'a> {
             return Ok(l);
         }
         let mut whole = corners.last() == Some(&end);
+        let mut points = vec![p];
+        points.extend(corners.iter().map(|c| [c[0] * 1000, c[1] * 1000]));
         // On the open ground the first line ends on its square's edge: the line goes on to the next portal the route
         // crosses (its middle, the ground's frame), or the goal, so the walker is searched for again inside the next
         // square, not on the edge between the two.
+        let mut past = None;
         if !whole && node == self.ground {
-            match r.waypoints.get(1) {
-                Some(w) => corners.push([w[0], w[2]]),
+            let edge = corners[corners.len() - 1];
+            let on = match r.waypoints.get(1) {
+                Some(w) => [w[0], w[2]],
                 None => {
-                    corners.push(end);
                     whole = true;
+                    end
                 }
-            }
+            };
+            // That stretch is straight, whatever stands on the next piece: the piece's own line is kept beside it,
+            // for a walker refused on it (#5650). Its time is the search's.
+            let t0 = self.now();
+            let by_route = self.by_route(body, &r, &points, edge, on);
+            let t1 = self.now();
+            self.spend(|s| s.search_ns += t1.saturating_sub(t0));
+            past = by_route.map(|by_route| Past {
+                at: points.len(),
+                stretch: [edge, on],
+                by_route,
+            });
+            points.push([on[0] * 1000, on[1] * 1000]);
         }
-        let mut points = vec![p];
-        points.extend(corners.iter().map(|c| [c[0] * 1000, c[1] * 1000]));
         self.round(body, &mut points);
-        Ok(line(points, whole))
+        let mut l = line(points, whole);
+        l.past = past;
+        Ok(l)
+    }
+
+    /// `line` (where the body stands, then its first piece's corners, the last the point `edge` on the piece's edge,
+    /// µm) carried on to `on` by the next piece's own line (#5650), its corners moved out ([`View::round`]): `edge`
+    /// and `on` (x and z mm) are the ends of the stretch route `r` crosses that piece by. `None` where the route goes
+    /// on across a link, not a piece, or the piece's own line is that straight stretch.
+    fn by_route(
+        &self,
+        body: &Body,
+        r: &Route,
+        line: &[[i64; 2]],
+        edge: [i64; 2],
+        on: [i64; 2],
+    ) -> Option<Vec<[i64; 2]>> {
+        let node = node_of(body);
+        let &(_, next) = r.crossed.get(1)?;
+        // A link crossed there is no piece of this node's: only a patch the route crosses is.
+        r.hops
+            .iter()
+            .any(|h| matches!(h, Hop::Patch { at, piece } if *piece == next && at.node == node))
+            .then_some(())?;
+        // Both ends on one piece, and no abilities, so no shore to cross: the line inside it, no search of portals.
+        let spot = |[x, z]: [i64; 2]| Spot {
+            piece: next,
+            at: [x, 0, z],
+        };
+        let mut scratch = self.scratch.borrow_mut();
+        let inside = self
+            .map
+            .route_in(&mut scratch, self.tree, spot(edge), spot(on), 0)
+            .ok()?;
+        drop(scratch);
+        // Its own ends may have been moved onto the piece by the grid's rounding: the stretch's ends are kept.
+        let n = inside.first_line.len();
+        let between = inside.first_line.get(1..n.saturating_sub(1))?;
+        if between.is_empty() {
+            return None;
+        }
+        let mut points = line.to_vec();
+        points.extend(
+            between
+                .iter()
+                .chain([&on])
+                .map(|c| [c[0] * 1000, c[1] * 1000]),
+        );
+        points.dedup();
+        self.round(body, &mut points);
+        Some(points)
     }
 
     /// Each corner between a line's first and last point, moved [`ROUND`] out from its turn (or [`AT_CORNER`], where

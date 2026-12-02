@@ -143,6 +143,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          # current Modal clients refuse builder 2023.12; set here so a candidate with an older remote-suite.sh gets it too
+          MODAL_IMAGE_BUILDER_VERSION: '2025.06'
           SIM_GATE_CACHE: ${{ runner.temp }}/gate-cache
           SHA: ${{ steps.refs.outputs.sha }}
           BASELINE: ${{ steps.refs.outputs.baseline }}

@@ -15,6 +15,8 @@ while [ $# -gt 0 ]; do case "$1" in --ref) REF="$2"; shift;; --baseline-ref) BAS
   --only) ONLY="$2"; shift;; *) echo "unknown arg $1"; exit 2;; esac; shift; done
 # --only V1-types,V4-web,…: a scoped candidate run (release-gate.sh --scope auto) of exactly these contract steps
 command -v modal >/dev/null || { echo "modal CLI not found: pip install modal && modal token new"; exit 2; }
+# Current Modal clients refuse image builder 2023.12, the workspace default, so the gate image is built with 2025.06
+export MODAL_IMAGE_BUILDER_VERSION="${MODAL_IMAGE_BUILDER_VERSION:-2025.06}"
 [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] || echo "note: uncommitted changes are NOT shipped (git archive $REF)"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -43,10 +45,14 @@ git -C "$ROOT" show "$REF:pnpm-lock.yaml" > "$STAGE/deps/pnpm-lock.yaml"
 git -C "$ROOT" show "$REF:pnpm-workspace.yaml" > "$STAGE/deps/pnpm-workspace.yaml"
 # Media (tools/assets, not in git): the source ref's manifest and puller key modal_suite.py's cached asset layer, and every
 # extracted tree pulls its own manifest from that cache before the suite. Refs without a manifest carry their media in git.
+# pull.mjs keeps its repository-relative path so its own relative import (../lib/is-main.mjs, since #4161) resolves.
 if git -C "$ROOT" cat-file -e "$REF:tools/assets/manifest.json" 2>/dev/null; then
-  mkdir -p "$STAGE/assets"
+  mkdir -p "$STAGE/assets/tools/assets" "$STAGE/assets/tools/lib"
   git -C "$ROOT" show "$REF:tools/assets/manifest.json" > "$STAGE/assets/manifest.json"
-  git -C "$ROOT" show "$REF:tools/assets/pull.mjs" > "$STAGE/assets/pull.mjs"
+  git -C "$ROOT" show "$REF:tools/assets/pull.mjs" > "$STAGE/assets/tools/assets/pull.mjs"
+  if git -C "$ROOT" cat-file -e "$REF:tools/lib/is-main.mjs" 2>/dev/null; then
+    git -C "$ROOT" show "$REF:tools/lib/is-main.mjs" > "$STAGE/assets/tools/lib/is-main.mjs"
+  fi
 fi
 # Z3: the gitignored inputs of the full campus re-extraction (V3-mars-engine, CAMPUS_FULL=1), as the exact bytes the
 # harness pins in campus-assets.json; one-validation.sh copies them into each tree. Missing or different bytes stop here.

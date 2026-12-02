@@ -93,10 +93,12 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    off a point it may stand on and reach clear of every doorway and stair while another body stands within 1.4 m of
    the point (#5279 follow-up). Such an end carries field 7 (how far short, mm) and field 11, the other body nearest
    the point then (within 1.4 m). A walk to its own granted spot ends so only when a
-   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. A body
-   standing on the ground that holds no spot (after a restart, which rebuilds bodies from the log's rows and not their
-   grants; after a walk that ended short; born or risen there), at rest, blocks every spot within a body's room of it,
-   so no walker is granted a spot on it (#5617). A seated body does not, yet. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. Places
+   granted for two points a step apart keep both bodies' radii from each other (#5605), except from a place a crew's
+   member holds: the world moves it with its load or keeps it at its grip. A body standing on the ground that holds
+   no spot (after a restart, which rebuilds bodies from the log's rows and not their grants; after a walk that ended
+   short; born or risen there), at rest and in no crew, blocks every spot within both bodies' radii of it, so no
+   walker is granted a spot on it (#5617). A seated body does not, yet. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at
@@ -144,6 +146,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    reads as it reads the ladder's; the next row heals the log. Left out, by name, while the others start: only a body
    with no recorded build, or one whose ground holds no legal point for its build at all (a world with no ground).
    One bad row never leaves a world refusing every move.
+   A load a restart finds riding its carry is set down where it was (`souls:carry-set-down`, why
+   `souls:world-restarted`), and its crew's node says so (`sim::activity::carry::F_SET_DOWN`, #5665) until the crew
+   holds anything again or its own lift, take, put or set-down runs. A walk that still names that crew, sent before the restart or after, is refused, never walked
+   as its Soul's own: `in-a-crew` while the load goes down, `crew.load-set-down` once it is down, each saying the load
+   was set down, with `activity:leave <crew>` as the next step.
 
 ## The controller (B1)
 

@@ -647,6 +647,9 @@ pub struct Runner {
     /// The loads being carried, as the world last sampled them ([`Carried`]): a walker keeps apart from each as from
     /// bodies standing in a row, unless it carries it. Set by the world each tick ([`Runner::carrying`]).
     carried: Vec<Carried>,
+    /// The bodies in a crew, as the world last read them (#5605): their marks say so to the spot tables. Set by the
+    /// world each tick ([`Runner::crews`]).
+    crews: BTreeSet<Id>,
 }
 
 /// A load being carried (moving-group rule 3: a carry's rider), as a walker's `Ask::Near` sees it: the walkers' map
@@ -1076,6 +1079,7 @@ impl Runner {
             out_places: BTreeMap::new(),
             out_lines: BTreeMap::new(),
             carried: Vec::new(),
+            crews: BTreeSet::new(),
         }
     }
 
@@ -1198,8 +1202,13 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks) =
-            (&self.controller, &self.fields, &self.staying, &self.asks);
+        let (controller, fields, staying, asks, crews) = (
+            &self.controller,
+            &self.fields,
+            &self.staying,
+            &self.asks,
+            &self.crews,
+        );
         let bodies: Vec<&Moved> = controller.bodies().collect();
         let running = self.running_bodies();
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
@@ -1218,6 +1227,7 @@ impl Runner {
             // Held off the ground or moved by a skill, it is not at rest.
             rests: !running.contains(&b.id)
                 && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
+            crew: crews.contains(&b.id),
         })
     }
 
@@ -1316,6 +1326,11 @@ impl Runner {
     /// next tick's walkers keep apart from, besides each other.
     pub fn carrying(&mut self, carried: Vec<Carried>) {
         self.carried = carried;
+    }
+
+    /// The bodies in a crew now (#5605): a place one of them holds keeps no rest room from another target's places.
+    pub fn crews(&mut self, bodies: BTreeSet<Id>) {
+        self.crews = bodies;
     }
 
     /// The paired edit already rebound these exact bodies off-clock; ordinary reground remains for other callers.
