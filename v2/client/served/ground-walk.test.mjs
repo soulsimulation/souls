@@ -193,7 +193,8 @@ test('served ground walk: current planner result moves the ordinarily joined bod
   const [a,b,c]=seats;
   assert.ok(seats.every(s=>s.body.frame===a.body.frame));
   const beforePoint=c.body.point;
-  const targetPoint=recoveredSource?[a.body.point[0],a.body.point[1],a.body.point[2]+1500000]:[20000000,0,21000000];
+  // Clear of both radii (560 mm) of b, born at (20.5, 20.866) m: a body at rest keeps its room (#5617).
+  const targetPoint=recoveredSource?[a.body.point[0],a.body.point[1],a.body.point[2]+1500000]:[20000000,0,21200000];
   if(recoveredSource){for(const s of seats){assert.ok(s.body.point[0]>=-21000000&&s.body.point[0]<=-19000000&&s.body.point[2]>=-21000000&&s.body.point[2]<=-19000000,'actual first-ring C3 body is in the reviewed clear patch');}assert.ok(targetPoint[0]>=-22000000&&targetPoint[0]<=-18000000&&targetPoint[2]>=-22000000&&targetPoint[2]<=-17000000);}
   reports.initialBodies=seats.map(s=>s.body);reports.walkTarget=targetPoint;save();
   const walked=await request(c.rt.socket,{op:'act',verb:'eden:walk',target:c.body.frame,params:{1:targetPoint}});reports.walkReply=walked;reports.walkReads=[];save();assert.equal(walked.ok,true);assert.equal(walked.sent,true);
