@@ -11,7 +11,7 @@ import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, type PlanFrame } from './follow-page.ts';
-import { Programme, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
+import { inView, Programme, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 
 export type StageShot = { pose: Pose; beat: Beat; lead: string };
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
@@ -24,8 +24,9 @@ export class BroadcastStage {
   private readonly programme: Programme;
   /** The finder's steady clock (seconds of frames shown), and the groups of the last update. */
   private t = 0; private groups: Group[] = [];
-  /** Wall seconds of the planner's last cut, and since when it has been stuck (null: not stuck). */
-  private lastCut = -Infinity; private stuckSince: number | null = null;
+  /** The last cut of Broadcast's one clock already told to the planner (wall seconds), and since when the planner has
+   *  been stuck (null: not stuck). */
+  private noted = -Infinity; private stuckSince: number | null = null;
   /** Off the planner (a town view, a ride, the old path, nothing): the next shot starts afresh. */
   private away = true;
   /** The beat on screen, for the cut log. */
@@ -39,10 +40,16 @@ export class BroadcastStage {
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
   }
 
+  /** Whether the planner filmed the last frame (false after `leave`). */
+  get filming(): boolean { return !this.away; }
+
   /** This frame's shot of `choice` from the camera at `eye`/`look`; 'reject' when the planner cannot film it; null
-   *  when the planner does not film it this frame (its lead is not drawn, or its kind goes the old way). */
-  shot(choice: ProgrammeChoice, f: PlanFrame, eye: Vec3, look: Vec3, now: number, route: StageRoute): StageShot | 'reject' | null {
+   *  when the planner does not film it this frame (its lead is not drawn, or its kind goes the old way). `lastCutAt`:
+   *  Broadcast's one cut clock, the last cut on screen whatever path made it (wall seconds). */
+  shot(choice: ProgrammeChoice, f: PlanFrame, eye: Vec3, look: Vec3, now: number, lastCutAt: number, route: StageRoute): StageShot | 'reject' | null {
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
+    // every cut on screen counts in the planner's own limiter too (a start after a change of lead is not counted there)
+    if (lastCutAt > this.noted) { this.noted = lastCutAt; this.follow.noteCut(now - lastCutAt); }
     this.follow.advance(f);
     this.t += f.step;
     const focus = f.entities[choice.focus];
@@ -52,7 +59,7 @@ export class BroadcastStage {
     const pose = this.follow.pose;
     this.stuckSince = pose?.reason === 'stuck' ? this.stuckSince ?? now : null;
     const drawn = (id: string) => !!f.entities[id] || this.groups.some((x) => x.id === id);
-    const b = this.programme.next(now, choice, group, this.lastCut, this.stuckSince === null ? 0 : now - this.stuckSince, drawn);
+    const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn);
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;
@@ -65,8 +72,11 @@ export class BroadcastStage {
       input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: scene.scene } : {}) } : null;
     }
     if (!input) { this.leave(); return null; }
+    // no jump cuts: when every Soul of the subject is in the picture already, a new lead is cut to only for a clear
+    // change of framing (planner.ts `same`)
+    const souls = input.members.filter((m) => !!f.entities[m.id]);
+    if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
-    if (out.cut) this.lastCut = now;
     this.beat = b;
     return { pose: out, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead };
   }
