@@ -20,6 +20,9 @@ use replica::intents::{Intent, Target};
 use replica::rules::json;
 use worldd::answers;
 
+mod world_child;
+use world_child::SpawnWorld;
+
 fn worldd() -> Command {
     Command::new(env!("CARGO_BIN_EXE_worldd"))
 }
@@ -93,7 +96,13 @@ fn run(mut c: Command) -> Run {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    let mut child = c.spawn().expect("it starts");
+    // A world started through a namespace and its shell is theirs, as before.
+    let mut child = if c.get_program() == env!("CARGO_BIN_EXE_worldd") {
+        c.spawn_world()
+    } else {
+        c.spawn()
+    }
+    .expect("it starts");
     let (tx, lines) = channel();
     let all = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let began = Instant::now();
