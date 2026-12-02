@@ -1,0 +1,93 @@
+// #5737 D2–D4: public-rule checks and description-to-entry acceptance.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {libraryKinds} from '../../entry/plan.mjs';
+import {makePlan, PRESETS} from './make-plan.mjs';
+import {checkPlan, checkEscape} from './check-plan.mjs';
+
+const kinds = libraryKinds();
+const two = () => makePlan(PRESETS.two_bays, {kinds});
+const checked = plan => checkPlan(plan, {kinds});
+
+test('maker reproduces every corrected two-bay place and join in order', () => {
+  const entry = JSON.parse(readFileSync(new URL('../../../content/kinds/construction/deck_row_2.json', import.meta.url)));
+  assert.deepEqual(two().slots, entry.slots);
+  assert.deepEqual(Object.keys(two().slots), Object.keys(entry.slots));
+});
+
+test('approach direction preserves the far frame final turn and named connectors', () => {
+  const plan = two();
+  assert.equal(plan.slots.frame_3.approach_mdeg, 180000);
+  assert.equal(plan.slots.frame_3.turn_mdeg ?? 0, 0);
+  assert.equal(plan.slots.frame_2.approach_mdeg ?? 0, 0);
+  assert.equal(plan.slots.frame_1.approach_mdeg ?? 0, 0);
+  assert.equal(plan.slots.beam_2_low_l.joins[1].its, 'seat_back_l_0');
+});
+
+for (const [name, description] of Object.entries(PRESETS)) test(`${name}: full build order, reach, escape and arrival`, () => {
+  const plan = makePlan(description, {kinds}), result = checked(plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.order.length, Object.keys(plan.slots).length);
+  assert.equal(new Set(result.order).size, result.order.length);
+  assert.equal(result.steps.length, result.order.length);
+  assert.ok(result.maxCrew >= 2);
+  assert.equal(result.heldAtEnd, 0);
+  assert.deepEqual(plan.children.build, {kind: 'mars:carry_activity', most: 1});
+  assert.equal(result.rules.support, 'sim::structure::Structure');
+  assert.equal(result.rules.escape, 'sim::ground::exits::check');
+});
+
+test('largest crew includes holders retained while another part arrives', () => {
+  const result = checked(two());
+  const retained = result.steps.find(step => step.retainedHolders > 0);
+  assert.ok(retained);
+  assert.equal(retained.crew, retained.retainedHolders + retained.incomingCrew);
+  assert.equal(result.maxCrew, Math.max(...result.steps.map(step => step.crew)));
+});
+
+test('broken sheet with no supporting joins names the sheet and actual support refusal', () => {
+  const plan = two();
+  plan.slots.sheet_1_1.joins = [];
+  const result = checked(plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.place, 'sheet_1_1');
+  assert.equal(result.reason, 'support.none');
+});
+
+test('broken elevated sheet names its unreachable grips', () => {
+  const plan = two();
+  plan.slots.sheet_1_1.at_mm[1] = 10000;
+  const result = checked(plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.place, 'sheet_1_1');
+  assert.equal(result.reason, 'part.grip-out-of-reach');
+});
+
+test('broken far-frame approach names the obstructing arrival', () => {
+  const plan = two();
+  plan.slots.frame_3.approach_mdeg = 0;
+  const result = checked(plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.place, 'frame_3');
+  assert.equal(result.reason, 'carry-load-blocked');
+});
+
+test('one wall leaves an exit; closing a real enclosure traps an interior ground component', () => {
+  const wall = (name, box) => ({name, box});
+  const walls = [wall('west', [-2100, 0, -2100, -1900, 2400, 2100]),
+    wall('east', [1900, 0, -2100, 2100, 2400, 2100]),
+    wall('north', [-2100, 0, -2100, 2100, 2400, -1900]),
+    wall('south', [-2100, 0, 1900, 2100, 2400, 2100])];
+  assert.equal(checkEscape(walls.slice(0, 1)).ok, true);
+  assert.equal(checkEscape(walls.slice(0, 3)).ok, true);
+  const result = checkEscape(walls);
+  assert.equal(result.ok, false);
+  assert.equal(result.place, 'south');
+  assert.equal(result.reason, 'no-way-out');
+});
+
+test('maker refuses unsupported storeys and beam heights with a reason', () => {
+  assert.throws(() => makePlan({...PRESETS.two_bays, levels: 3}, {kinds}), /unsupported-levels/);
+  assert.throws(() => makePlan({...PRESETS.two_bays, deckMm: 3500}, {kinds}), /unsupported-height/);
+});
