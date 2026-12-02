@@ -45,7 +45,7 @@
 // Written to <out>/<name>/: the clip (<name>.mp4) and its sidecar, run.json (the scene, each Soul's body, every command
 // and its answer), the world's folder and logs. Never commit them.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage } from '../playtest/arena/new-engine/old-page.mjs';
@@ -135,7 +135,7 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
       t0 = Date.now();
       for (const b of scene.beats ?? []) whoOf(b).forEach((id, i) => beats.push(sleep(b.at + i * (b.stagger ?? 0)).then(() => doOne(id, b.do, (Date.now() - t0) / 1000))));
     };
-    const take = { url: world.page, out: join(dir, `${scene.name}.mp4`), seconds: scene.seconds, size: `${w}x${h}`, hour: scene.hour ?? '12:00', headed, log };
+    const take = { url: world.page, out: join(dir, `${scene.name}.mp4`), seconds: scene.seconds, size: `${w}x${h}`, hour: scene.hour ?? '12:00', headed, log, meta: { kind: 'staged', world: { template: basename(scene.world.template, '.json') } } };
     let sidecar, planned = null;
     if (camera?.plan) {
       // a planned camera: the scene plays first, then its span is planned from the world's history (shoot.mjs, the
