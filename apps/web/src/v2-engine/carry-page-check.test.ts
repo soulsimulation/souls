@@ -62,7 +62,7 @@ export class CarryFrameCheck {
     for (const [load, evidence] of Object.entries(page.evidence)) {
       const parent = evidence?.frames[0]?.record.parent;
       const crew = page.contactStates.find(c => c.crew === parent && c.members?.length);
-      if (crew && !page.observations.some(o => o.grips.load === load && o.grips.phase !== 'souls:released'))
+      if (crew && !page.observations.some(o => o.grips.load === load && o.grips.phase !== 'souls:released' && o.grips.holds.length > 0))
         add(load, 'unknown', 'unknown', 'carried-load-without-world-contacts');
     }
     for (const observation of page.observations) {
@@ -142,6 +142,19 @@ test('held assignment on a plan cannot pass after its observation or world conta
   page.contactStates[0].field = 'absent'; page.contactStates[0].grips = null;
   check.faults.length=0;check.check(page, new Map(), new Map());
   assert.equal(check.faults[0].fault, 'missing-world-contact-field');
+});
+
+test('a crew-parented load with an empty active hold cannot pass as a contacted load',()=>{
+  const page=oneFrame(),g={...page.observations[0].grips,holds:[]};
+  page.observations[0].grips=g;page.bodies={};
+  page.contactStates=[{crew:g.crew,at:0,field:'valid',grips:g,members:page.observations[0].members}];
+  const record={id:g.load,parent:g.crew,slot:null,pos:[0,0,0] as [number,number,number],rot:[2**30,0,0,0] as [number,number,number,number],kind:'test:board',at:0};
+  page.evidence[g.load]={source:'native-records',at:0,frames:[{id:g.load,record,recordAt:0,bracket:[],slotPoint:null}]};
+  const check=new CarryFrameCheck();check.check(page,new Map(),new Map());
+  assert(check.faults.some(f=>f.fault==='carried-load-without-world-contacts'));
+  record.parent='ground';
+  const supported=new CarryFrameCheck();supported.check(page,new Map(),new Map());
+  assert.deepEqual(supported.faults,[],'a supported load can keep crew members after all contacts release');
 });
 
 type Recording = {format: 'carry-page-recording/1'; provenance: string; expectedLoads: number;
