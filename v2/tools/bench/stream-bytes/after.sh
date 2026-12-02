@@ -16,7 +16,7 @@ for S in 6 25 100; do
   node v2/tools/bench/stream-bytes/part-bytes.mjs "$FARM_DATA/stream-bytes-t3-before/s$S/r1/world" > "$a" || echo "reanalyse s$S exit $?"
   node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify({before:+process.argv[2],parts:a.parts,secs:a.secs,bytesPerS:a.bytesPerS,field6Packer:a.field6Packer,contextForm:a.contextForm,counterfactual:a.counterfactual}))' "$a" "$S" || echo "summary s$S exit $?"
 done
-node --test apps/web/src/v2-engine/stream-format.test.ts 2>&1 | tail -8
+node --test apps/web/src/v2-engine/stream-format.test.ts apps/web/src/v2-engine/source/generations.test.ts 2>&1 | tail -8
 (cd apps/web && npx tsc --noEmit -p .) && echo "web tsc ok" || echo "web tsc exit $?"
 if [ ! -e v2/target ]; then ln -s "$CARGO_TARGET_DIR" v2/target; fi
 ls -ld v2/target
