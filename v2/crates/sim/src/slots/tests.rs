@@ -2172,7 +2172,15 @@ fn stood_then_rise(w: &mut World) -> (Id, i64) {
 fn run_near_until(w: &mut World, until: i64) {
     while let Some(t) = w.due.fire(until) {
         w.slots
-            .fire(&mut w.c, &mut w.due, &mut w.mint, &mut w.moves, &Near, &w.floors, &t)
+            .fire(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &t,
+            )
             .expect("a move's timer");
     }
 }
@@ -2204,7 +2212,10 @@ fn a_body_that_stood_in_a_raised_slot_steps_down_at_a_walk() {
             assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
             let q = w.c.body(b).expect("a body").pose.position;
             let side = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt();
-            assert!(side <= i128::from(walk), "{height} µm: {side} µm sideways in a tick");
+            assert!(
+                side <= i128::from(walk),
+                "{height} µm: {side} µm sideways in a tick"
+            );
             assert!(
                 (q.y - last.y).abs() <= climb,
                 "{height} µm: {} µm up or down in a tick",
@@ -2213,7 +2224,10 @@ fn a_body_that_stood_in_a_raised_slot_steps_down_at_a_walk() {
             last = q;
         }
         let p = w.c.body(b).expect("a body").pose;
-        assert_eq!((p.position.x, p.position.y, p.position.z), (stand.x, 0, stand.z));
+        assert_eq!(
+            (p.position.x, p.position.y, p.position.z),
+            (stand.x, 0, stand.z)
+        );
         assert!(matches!(p.support, Support::Surface { .. }));
         assert!(ticks >= height / climb, "{ticks} ticks down {height} µm");
         assert_eq!(w.c.input(b).expect("a body").stance, Stance::Stand);
@@ -2244,7 +2258,11 @@ fn a_body_that_stood_over_its_things_box_comes_down_only_off_it() {
     );
     let (b, contact) = stood_then_rise(&mut w);
     let p = w.c.body(b).expect("a body").pose;
-    assert_eq!(p.position, Vec3::new(0, height, 20_000), "at the slot's point");
+    assert_eq!(
+        p.position,
+        Vec3::new(0, height, 20_000),
+        "at the slot's point"
+    );
     let frame = Frame {
         node: fixture(1),
         slot: None,
@@ -2257,9 +2275,16 @@ fn a_body_that_stood_over_its_things_box_comes_down_only_off_it() {
         let q = w.c.body(b).expect("a body").pose.position;
         let side = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt();
         assert!(side <= 70_000, "{side} µm sideways in a tick");
-        assert!((q.y - last.y).abs() <= 35_000, "{} µm up or down", q.y - last.y);
+        assert!(
+            (q.y - last.y).abs() <= 35_000,
+            "{} µm up or down",
+            q.y - last.y
+        );
         let flat = Vec3::new(q.x, 0, q.z);
-        if w.floors[&fixture(1)].place(b, frame, flat, Quat::IDENTITY).is_err() {
+        if w.floors[&fixture(1)]
+            .place(b, frame, flat, Quat::IDENTITY)
+            .is_err()
+        {
             over += 1;
             assert_eq!(q.y, height, "over the cut at its slot's height: {q:?}");
         }
