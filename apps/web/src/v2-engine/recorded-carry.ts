@@ -17,7 +17,7 @@ export const worldPoint=(pose:NativePose,p:V3):V3=>rotate(pose.q,p.map(x=>x/1e6)
 function put<T>(list:Timed<T>[],at:number,value:T){let i=list.findIndex(x=>x.at>=at);if(i<0)i=list.length;if(list[i]?.at===at)list[i]={at,value};else list.splice(i,0,{at,value});}
 function at<T>(list:Timed<T>[]|undefined,time:number):T|undefined{if(!list)return;for(let i=list.length-1;i>=0;i--)if(list[i].at<=time)return list[i].value;}
 function putGrips(list:Timed<CarryGrips>[],at:number,value:CarryGrips){const same=JSON.stringify(value);if(list.some(r=>r.at===at&&JSON.stringify(r.value)===same))return;let i=list.findIndex(r=>r.at>at);if(i<0)i=list.length;list.splice(i,0,{at,value});}
-export type CarryObservation={grips:CarryGrips;members:CrewMember[]|null;pose:NativePose|null;at:number};
+export type CarryObservation={grips:CarryGrips;members:CrewMember[]|null;pose:NativePose|null;at:number;contactAt?:number;contactUntil?:number};
 export class RecordedCarry{
  error:string|null=null;
  readonly nodes=new Map<string,NodeRec>();
@@ -82,7 +82,11 @@ export class RecordedCarry{
  }
  private change(c:CarryChange){
   if(c.members){const h=this.members.get(c.node)??[];put(h,c.at,c.members);this.members.set(c.node,h);}
-  if(c.grips){const h=this.grips.get(c.node)??[];putGrips(h,c.at,c.grips);this.grips.set(c.node,h);}
+  if(c.grips){const h=this.grips.get(c.node)??[];putGrips(h,c.at,c.grips);this.grips.set(c.node,h);
+   // The exact field Set is visible before the final node metadata at the end of its public part.
+   const prior=this.record(c.node,c.at),records=this.records.get(c.node);
+   if(prior&&records){const value={...prior,carryGrips:c.grips,carryField:'valid' as const};this.poseStarts.set(value,this.poseStarts.get(prior)??c.at);put(records,c.at,value);}
+  }
   if(c.pose){const n=this.nodes.get(c.node),h=this.records.get(c.node)??[];if(n){const value={...n,...c.pose};this.poseStarts.set(value,c.at);put(h,c.at,value);this.index(value);this.records.set(c.node,h);}}
  }
  private record(id:string,time:number,kept?:Kept):NodeRec|null|undefined{return kept?.frame===id&&time>=kept.from?kept.record.value:at(this.records.get(id),time);}
@@ -124,7 +128,17 @@ export class RecordedCarry{
    frames.push({id:key,record:n,recordAt:Number.isFinite(poseAt)?poseAt:Number.MIN_SAFE_INTEGER,bracket,slotPoint});key=parent;
   }return{source:'native-records',at:time,frames};
  }
- observations(time:number):CarryObservation[]{if(this.error)return[];const out:CarryObservation[]=[];for(const[id,h]of this.grips){const g=at(h,time);if(g&&(g.phase!=='souls:released'||time-g.sinceUs<300000))out.push({grips:g,members:at(this.members.get(id),time)??null,pose:g.phase==='souls:released'&&this.keptAt(g.load,time)?null:this.pose(g.load,time),at:time});}return out;}
+ /** Sample contacts only inside one recorded phase. A phase boundary never interpolates away a world handoff. */
+ private contactAt(h:Timed<CarryGrips>[],time:number){
+  let i=h.length-1;while(i>=0&&h[i].at>time)i--;if(i<0)return null;
+  const a=h[i],b=h[i+1],g=a.value;
+  const samePhase=b&&b.at>a.at&&b.value.load===g.load&&b.value.phase===g.phase&&b.value.sinceUs===g.sinceUs&&b.value.holds.length===g.holds.length&&g.holds.every(x=>b.value.holds.some(y=>y.body===x.body&&y.grip===x.grip));
+  if(!samePhase)return{grips:g,contactAt:a.at};
+  const u=(time-a.at)/(b.at-a.at),grips={...g,holds:g.holds.map(x=>{const y=b.value.holds.find(y=>y.body===x.body)!;return{...x,handsUm:x.handsUm.map((p,k)=>p.map((v,j)=>v+(y.handsUm[k][j]-v)*u)as V3)as[V3,V3]};})};
+  const orders=new Map<string,[number,number]|null>();for(const hold of g.holds)orders.set(hold.body,this.anatomical(g,hold.body));this.orders.set(grips,orders);
+  return{grips,contactAt:a.at,contactUntil:b.at};
+ }
+ observations(time:number):CarryObservation[]{if(this.error)return[];const out:CarryObservation[]=[];for(const[id,h]of this.grips){const sampled=this.contactAt(h,time),g=sampled?.grips;if(g&&(g.holds.length||this.record(id,time))&&(g.phase!=='souls:released'||time-g.sinceUs<300000))out.push({...sampled!,members:at(this.members.get(id),time)??null,pose:g.phase==='souls:released'&&this.keptAt(g.load,time)?null:this.pose(g.load,time),at:time});}return out;}
  /** Upcoming validated assignments can prepare on the page's existing behind-native clock, never become active early. */
  preparing(time:number){const out:{grips:CarryGrips;holds:CarryGrips['holds']}[]=[];for(const h of this.grips.values()){
   const next=h.find(r=>r.at>time&&r.value.phase!=='souls:released');if(!next||next.at-time>300000||this.keptAt(next.value.load,time))continue;
@@ -137,7 +151,8 @@ export class RecordedCarry{
  releaseBefore(body:string,time:number){let result:CarryGrips|null=null;for(const h of this.grips.values()){for(let i=0;i<h.length&&h[i].at<=time;i++){const r=h[i],holds=r.value.holds.filter(p=>p.body===body);let g:CarryGrips|null=null;if(r.value.phase==='souls:released'&&holds.length)g={...r.value,holds};else if(!holds.length&&i>0){const old=h[i-1].value,removed=old.holds.filter(p=>p.body===body);if(removed.length)g={...old,phase:'souls:released',sinceUs:r.at,untilUs:undefined,holds:removed};}if(g&&(!result||g.sinceUs>result.sinceUs))result=g;}}return result;}
  contactStates(time:number){
   const ids=new Set([...this.grips.keys(),...this.members.keys()]);return[...ids].map(crew=>{const node=this.record(crew,time),grips=at(this.grips.get(crew),time)??null,members=at(this.members.get(crew),time)??null;
-   return{crew,at:time,field:node?.carryField??(grips?'valid' as const:'unknown' as const),grips,members};});
+   const ended=!node&&!grips?.holds.length;
+   return{crew,at:time,field:node?.carryField??(grips?'valid' as const:'unknown' as const),grips:ended?null:grips,members:ended?null:members};});
  }
  phaseHistory(crew:string,time:number){return(this.grips.get(crew)??[]).filter(r=>r.at<=time).map(r=>r.value);}
  /** The first body `is` accepts that is in an unreleased, unexpired hold at `time`: the world keeps it turned to its hold. */
@@ -159,7 +174,7 @@ export class RecordedCarry{
   const cached=this.orders.get(g);if(cached?.has(body))return cached.get(body)!;
   // Follow only this uninterrupted assignment. A released/missing body ends it, even when a later grip is identical.
   const history=this.grips.get(g.crew)??[];let index=history.findIndex(r=>r.value===g);if(index<0)index=history.findIndex(r=>r.at===g.sinceUs);
-  let first=g;for(let i=index-1;i>=0;i--){const prior=history[i].value;if(prior.phase==='souls:released'||prior.load!==g.load||!prior.holds.some(h=>h.body===body&&h.grip===hold.grip&&JSON.stringify(h.handsUm)===JSON.stringify(hold.handsUm)))break;first=prior;}
+  let first=g;for(let i=index-1;i>=0;i--){const prior=history[i].value;if(prior.phase==='souls:released'||prior.load!==g.load||!prior.holds.some(h=>h.body===body&&h.grip===hold.grip))break;first=prior;}
   const inherited=this.orders.get(first);if(inherited?.has(body)){const order=inherited.get(body)!;let cache=this.orders.get(g);if(!cache)this.orders.set(g,cache=new Map());cache.set(body,order);return order;}
   const pose=this.pose(g.load,first.sinceUs),person=this.pose(body,first.sinceUs);if(!pose||!person)return null;
   const points=hold.handsUm.map(p=>worldPoint(pose,p)),right=rotate(person.q,[0,0,1]);

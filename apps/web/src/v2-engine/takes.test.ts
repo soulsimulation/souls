@@ -26,7 +26,7 @@ test('the replay draws each body where its samples have it, facing the way it wa
   for (const k of [0, 5, 13, 20]) {
     const at = sampleTake(take, k * take.dt).entities.v2_a_1, want = positionAt(walker.samples, (FROM + k) * TICK_US)!;
     assert.ok(Math.abs(at.p[0] - want[0] / 1000) < 0.002 && Math.abs(at.p[2] - want[2] / 1000) < 0.002, `tick ${k}: ${at.p} vs ${want}`);
-    assert.ok(Math.abs(at.yaw) < 0.002, 'walking +x is heading 0 (atan2(dz, dx))');
+    assert.ok(Math.abs(at.yaw-(k===0?1:0))<.002, 'the first step turns from placed facing into +x without changing its path');
     assert.equal(at.activity, 'walk');
     assert.ok(Math.abs((at.speed ?? 0) - 1) < 0.03, `speed ${at.speed}`);
   }
@@ -203,4 +203,46 @@ test('P5d review: a seat sample a tick after the record\'s contact does not flic
     samples: [{ at: us(0), p: Q, seat: bed }, { at: us(2.45), p: Q, seat: bed }, { at: us(2.5), p: Q }, { at: us(3.1), p: S0 }],
     seatMoves: [{ kind: 'rise', start: us(2), contact: us(2.5), end: us(2.8) }] };
   for (const s of ticksIn(2, 2.45)) assert.equal(activityAt(lying, us(s)), 'lie', `lying until its contact at ${s}`);
+});
+
+test('a late first motion sample cannot replace the preceding chunk facing with a zero-speed travel heading',()=>{
+ const start=1_000_000_000_000,first=start+1_050_000;
+ const before:Body={entity:'late-motion',soul:'soul-late',name:'Late',heading:Math.PI,samples:[{at:0,p:[-41000,0,35000]}]};
+ const after:Body={...before,heading:.64,samples:[...before.samples,{at:first,p:[-40930,0,35000]},{at:first+200000,p:[-40650,0,35000]},{at:first+400000,p:[-40370,0,35000]},{at:first+500000,p:[-40370,0,35000]}],turns:[{at:first+500000,from:-Math.PI,to:.64}]};
+ const a=chunkOf([before],start/TICK_US,frame,10).take as unknown as Take,b=chunkOf([after],start/TICK_US+10,frame,10).take as unknown as Take;
+ const left=sampleTake(a,.5-1e-6).entities[before.entity],right=sampleTake(b,0).entities[before.entity];
+ assert(turnBy(left.yaw,right.yaw)<.002,`chunk handoff ${left.yaw} -> ${right.yaw}`);
+ assert.deepEqual(right.p,positionAt(after.samples,start+500000)!.map(v=>Math.round(v)/1000),'positions still follow their recorded samples');
+});
+
+test('first motion and a sharp recorded corner turn the drawing without changing the recorded path',()=>{
+ const samples=[{at:t0+100000,p:[0,0,0] as [number,number,number]},{at:t0+1100000,p:[1400,0,0] as [number,number,number]},{at:t0+2100000,p:[1400,0,-1400] as [number,number,number]}];
+ const body:Body={entity:'first-corner',soul:'soul-corner',name:'Corner',heading:Math.PI,samples};
+ const take=chunkOf([body],FROM,frame,50).take as unknown as Take;
+ let prior=sampleTake(take,0).entities[body.entity];
+ for(let i=1;i<150;i++){const t=i/60,next=sampleTake(take,t).entities[body.entity];assert(turnBy(prior.yaw,next.yaw)<=1.5*TURN_RATE/60+.003,`heading at ${t}: ${prior.yaw} -> ${next.yaw}`);for(let k=0;k<3;k++)assert(Math.abs(next.p[k]-positionAt(samples,t0+t*1e6)![k]/1000)<.0011);prior=next;}
+});
+
+
+test('retained short chunks preserve walk and rest clocks after the originating chunk', () => {
+  const body: Body = {entity:'clock-body', soul:'clock-soul', name:'Clock', heading:0,
+    samples:[{at:0,p:[0,0,0]},{at:500_000,p:[0,0,0]},{at:2_000_000,p:[1500,0,0]},{at:5_000_000,p:[1500,0,0]}]};
+  const chunks=Array.from({length:10},(_,i)=>chunkOf([body],i*10,frame,10).take as unknown as Take);
+  const whole=chunkOf([body],0,frame,100).take as unknown as Take;
+  const reader=(take:Take, history:Take[])=>{
+    const people=new TakePeople(take);people.setWaterHistory(history);
+    let value: import('../../../../mars/viewer/app/engine-view/humans.ts').SampledHuman;
+    (people as unknown as {humans:{setFrame:(frames:typeof value[])=>void}}).humans.setFrame=frames=>{value=frames[0];};
+    return {at:(t:number)=>{people.show(t,t);return value!;},dispose:()=>people.dispose()};
+  };
+  const reference=reader(whole,[whole]);
+  try {for(const at of [1.49,1.5,1.99,2,2.49,2.5,3,3.5,4]){
+    const i=Math.floor(at/.5), sampled=reader(chunks[i],chunks);
+    try {const got=sampled.at(at-i*.5),want=reference.at(at);
+      for(const key of ['walkAge','restAge','restAgeAtWalk'] as const){
+        if(want[key]===undefined) assert.equal(got[key],undefined,`${key} at ${at}`);
+        else assert(Math.abs((got[key]??-100)-want[key]!)<1e-6,`${key} at ${at}: ${got[key]} vs ${want[key]}`);
+      }
+    }finally{sampled.dispose();}
+  }}finally{reference.dispose();}
 });

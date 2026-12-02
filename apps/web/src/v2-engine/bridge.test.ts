@@ -427,7 +427,7 @@ test('a Soul that walked up to a turned chair sits facing out of it, never the w
     const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
     return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E];
   };
-  assert.ok(Math.abs(Math.abs(at(0.5).yaw) - Math.PI) < 0.002, `walking west: ${at(0.5).yaw}`);
+  assert.ok(Math.abs(Math.abs(at(0.6).yaw) - Math.PI) < 0.002, `walking west after its initial turn: ${at(0.6).yaw}`);
   assert.equal(at(3).activity, 'sit');
   assert.ok(Math.abs(at(3).yaw) < 0.002, `seated, it faces out of the chair (+x): ${at(3).yaw}`);
   assert.equal(at(5).activity, 'idle');

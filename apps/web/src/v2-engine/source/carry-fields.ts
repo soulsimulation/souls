@@ -43,16 +43,16 @@ export function carryFields(rec:{slots?:number[][];crewMembers?:CrewMember[];car
  if(rec.crewMembers!==undefined||rec.carryGrips!==undefined)rec.carryField=!f.has(6)?'absent':rec.carryGrips?'valid':'invalid';
  const rides=rec.crewMembers&&!rec.slots&&riderPoints(f.get(15));if(rides)rec.slots=rides;
 }
-/** The native field-4 Set retains its OWN entry timestamp, independently of grip events. */
+/** Every native field/event retains its effect timestamp; a grip phase onset is not its hand sample time. */
 export function carryChanges(entries:unknown[]):CarryChange[]{
  const out:CarryChange[]=[];
  for(const raw of entries){const e=map(raw),at=whole(e.get(2));
   for(const raw of (e.get(7)as unknown[]|undefined)??[]){const c=map(raw);if(c.get(1)!==4)continue;const field=whole(c.get(3));
    if(field===4){const members=crewMembers(c.get(4));if(members)out.push({at,node:nativeId(c.get(2)),members});}
-   if(field===6){const grips=carryGrips(c.get(4));if(grips)out.push({at:grips.sinceUs,node:nativeId(c.get(2)),grips});}
+   if(field===6){const grips=carryGrips(c.get(4));if(grips)out.push({at,node:nativeId(c.get(2)),grips});}
   }
   for(const raw of (e.get(8)as unknown[]|undefined)??[]){const ev=map(raw);
-   if(ev.get(1)==='souls:carry-grips'){const grips=carryGrips(ev.get(2));if(grips)out.push({at:grips.sinceUs,node:nativeId(e.get(6)),grips});}
+   if(ev.get(1)==='souls:carry-grips'){const grips=carryGrips(ev.get(2));if(grips)out.push({at,node:nativeId(e.get(6)),grips});}
   }
   const transfer=e.get(9);if(transfer instanceof Map&&transfer.get(1)===1){const p=map(transfer.get(6)),f=frame(p.get(1)),q=p.get(3);if(!Array.isArray(q)||q.length!==4)throw Error('carry-record: transfer rotation');out.push({at,node:nativeId(transfer.get(3)),pose:{parent:f.parent,slot:f.slot,pos:point(p.get(2)),rot:q.map(whole)as Q4}});}
  }

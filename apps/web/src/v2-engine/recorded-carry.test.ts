@@ -38,3 +38,30 @@ test('depicted-time identity and parent slot replacements survive later removal 
 });
 
 test('public CBOR bigint fields survive identical and changed node metadata without truncation',async()=>{const{encode,decode}=await import('cborg'),{fieldsOf}=await import('./source/kinds-state.ts');const exact=1n<<60n,fields=fieldsOf(decode(encode(new Map([[64,exact]])),{useMaps:true}));assert.equal(typeof fields![64],'bigint');const r=base();r.receive(part({from:0,to:0,nodes:[node('load','ground',[0,0,0],{fields})]}));r.receive(part({from:1,to:1,nodes:[node('load','ground',[0,0,0],{fields:{...fields!}})]}));r.receive(part({from:2,to:2,nodes:[node('load','ground',[0,0,0],{fields:{64:exact+1n},slots:[[1,1000,0,0]]})]}));assert.equal(r.nodeAt('load',1)?.fields?.[64],exact);assert.equal(r.nodeAt('load',2)?.fields?.[64],exact+1n);assert.deepEqual(r.nodeAt('load',2)?.slots,[[1,1000,0,0]]);});
+
+
+test('moving contacts interpolate samples without restarting their phase or swapping anatomical hands',()=>{
+ const r=base(),a={role:'side',body:'a',soul:'s',link:'l',intent:'i'};
+ const g=(height:number)=>({crew:'crew',load:'load',phase:'souls:raise',sinceUs:0,holds:[{body:'a',grip:'point:side',gripUm:[0,0,0]as[number,number,number],handsUm:[[0,height,-100000],[0,height,100000]]as[[number,number,number],[number,number,number]]}]});
+ r.receive(part({nodes:[node('a','ground')],samples:[tick('a',0,0),tick('a',1000000,0,q(Math.PI))],carryChanges:[{at:0,node:'crew',members:[a]},{at:0,node:'crew',grips:g(0)},{at:1000000,node:'crew',grips:g(1000000)}]}));
+ const middle=r.observations(500000)[0];assert.equal(middle.grips.sinceUs,0);assert.equal(middle.contactAt,0);assert.equal(middle.contactUntil,1000000);
+ assert.deepEqual(middle.grips.holds[0].handsUm,[[0,500000,-100000],[0,500000,100000]]);
+ assert.deepEqual(r.anatomical(middle.grips,'a'),[0,1]);assert.deepEqual(r.anatomical(r.observations(1000000)[0].grips,'a'),[0,1]);
+ r.receive(part({from:1000000,to:2000000,carryChanges:[{at:1500000,node:'crew',grips:{...g(2000000),phase:'souls:held',sinceUs:1500000}}]}));
+ assert.equal(r.observations(1499999)[0].grips.holds[0].handsUm[0][1],1000000,'a world phase boundary is not smoothed away');
+});
+
+test('a deleted crew with an explicitly empty assignment is no longer an active hold',()=>{
+ const r=base();r.receive(part({removed:['crew'],carryChanges:[{at:500000,node:'crew',grips:{crew:'crew',load:'load',phase:'souls:held',sinceUs:500000,holds:[]}}]}));
+ assert.deepEqual(r.observations(600000),[]);assert.equal(r.contactStates(600000)[0].grips,null);
+});
+
+
+test('an exact contact Set establishes the field before the part final metadata arrives',()=>{
+ const r=base(),g={crew:'crew',load:'load',phase:'souls:raise',sinceUs:200000,holds:[]};
+ r.receive(part({from:0,to:0,nodes:[node('crew','ground',[0,0,0],{carryField:'absent'})]}));
+ r.receive(part({from:0,to:500000,nodes:[node('crew','ground',[0,0,0],{carryField:'valid',carryGrips:g})],carryChanges:[{at:200000,node:'crew',grips:g}]}));
+ assert.equal(r.contactStates(199999)[0].field,'absent');assert.equal(r.contactStates(200000)[0].field,'valid');
+ r.receive(part({from:500000,to:600000,nodes:[node('crew','ground',[0,0,0],{carryField:'absent'})]}));
+ assert.equal(r.contactStates(600000)[0].field,'absent','a later missing field must still fail');
+});

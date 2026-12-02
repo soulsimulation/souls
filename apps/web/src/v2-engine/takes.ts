@@ -291,7 +291,10 @@ function lastHeading(s: readonly WorldSample[], upTo: number, t: number, fallbac
     if (s[k - 1].seat?.heading !== undefined && !s[k].seat) return { heading: s[k - 1].seat!.heading!, at: s[k].at };
     if (s[k - 1].seat || s[k].seat) continue;
     const dx = s[k].p[0] - s[k - 1].p[0], dz = s[k].p[2] - s[k - 1].p[2];
-    if (Math.hypot(dx, dz) >= 1) return { heading: Math.atan2(dz, dx), at: s[k].at };
+    // A genesis position can predate the first live movement by an epoch. Its tiny average speed is not a
+    // travel heading; using it retroactively flipped already-drawn idle chunks when that sample arrived.
+    const distance = Math.hypot(dx, dz), seconds = (s[k].at - s[k - 1].at) / 1e6;
+    if (distance >= 1 && seconds > 0 && distance / POS_Q / seconds >= WALKING) return { heading: Math.atan2(dz, dx), at: s[k].at };
   }
   return { heading: fallback, at: -Infinity };
 }
@@ -376,7 +379,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
       if (!turn || differ(turn.to, e.sit)) turn = { at: e.at, from: standingFacingAt(standing, e.at, attained) ?? attained, to: e.sit };
       ordinary = e.sit;
     } else {
-      const wasMoving = moving, wasSeen = seen;
+      const wasSeen = seen;
       moving = e.walking!; seen = true;
       if (e.seat) {
         const into = !seated; seated = true;
@@ -395,8 +398,9 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
         // A matching native target already turning before the first step retains that original phase.
         if (!turn || !pending || owned !== null && differ(owned, attained) || differ(e.toward, turn.to))
           turn = { at: e.at, from: owned ?? attained, to: e.toward };
-      } else if (!wasMoving && wasSeen && differ(e.toward, attained, WALK_START_TURN)) {
-        // P5d D3: a walk from rest turns into its travel over the drawing's turn, not in one tick
+      } else if (differ(e.toward, attained, WALK_START_TURN)) {
+        // The first recorded segment and sharp corners retain the same bounded drawing turn as a walk
+        // from rest. Positions stay on the native path; an active carry overrides this facing below.
         turn = { at: e.at, from: attained, to: e.toward };
       } else turn = null;
       ordinary = e.toward;
@@ -471,9 +475,10 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     for (let k = 0; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
       p = positionAt(b.samples, t)!;
-      const m = motionAt(b.samples, t, heading, b.turns, carryHeading(b.entity, t), b.seatMoves);
+      const m = motionAt(b.samples, t, heading, b.turns, null, b.seatMoves);
+      const carried = carryHeading(b.entity, t, m.heading);
       const seatHere = seatNow(b, t);
-      heading = m.heading;
+      heading = carried ?? m.heading;
       const walking = m.speed >= WALKING;
       // 0.134 B4: a gesture aimed at another body faces it and names it the partner (the old paired poses meet it); a
       // held hand is the old renderer's hand hold with it. An aimed gesture at a thing (B1) turns the standing body
@@ -484,7 +489,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !seatHere ? [g.toward[0], g.toward[1]] : null;
       const ordinary = aim && Math.hypot(aim[0] - p[0], aim[1] - p[2]) > 1 ? Math.atan2(aim[1] - p[2], aim[0] - p[0]) : heading;
       const handoff = aim ? null : handoffAt(t);
-      const standing = !seatHere && carryHeading(b.entity, t) === null
+      const standing = !seatHere && carried === null
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
       const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);

@@ -13,19 +13,25 @@ let current:CarriedParts|null=null;
 let bodies:ReadonlyMap<string,string>=new Map();
 export const setNativeBodyEntities=(map:ReadonlyMap<string,string>)=>{bodies=map;};
 export const nativeBodyEntities=()=>bodies;
-export const setCarryPage=(parts:CarriedParts|null)=>{current=parts;setCarryHeading(parts?carryHeadingAt:null);};
+export const setCarryPage=(parts:CarriedParts|null)=>{current=parts;setCarryHeading(parts?(entity,at,ordinary)=>carryHeadingAt(entity,at,bodies,parts,ordinary):null);};
 /** carry-heading.ts: the heading (atan2(dz, dx), as bridge.ts reads a turn) the world has the body drawn as
- *  `entity` turned to at `at` µs while it is in an unreleased native hold, or has let go and not stepped away, else null. The live take only: a replayed past
+ *  `entity` turned to at `at` µs while it prepares or is in an unreleased native hold, or has let go and not stepped away, else null. The live take only: a replayed past
  *  builds its chunks in the history worker, which has no carry feed, so its carriers still face their travel. */
-export function carryHeadingAt(entity:string,at:number,byBody:ReadonlyMap<string,string>=bodies,source:CarriedParts|null=current):number|null{
- if(!source)return null;const body=source.recorded.facing(at,b=>byBody.get(b)===entity),pose=body?source.recorded.pose(body,at):null;
- return pose?-2*Math.atan2(pose.q[2],pose.q[0]):null;}
-/** A raise's holds (#5067: phase `souls:raise` or `souls:lower`, a lifter and a footer, `point:foot`) are said once, at
- *  its start; their hands are placed by rule on each frame (the engine's `raise::Spec::hold_up`, `FOOT_HOLD`): the
- *  lifter's two hands on its post where the post is 1.9 m above the foot, or at its top while that is lower, the
- *  footer's 0.4 m up its post from the foot, each 0.1 m either side along the post, within the post's length. The
- *  same holds carried on unchanged into the phase that follows (`souls:held`, `souls:released`) keep the rule; holds
- *  the world says again are its own. */
+export function carryHeadingAt(entity:string,at:number,byBody:ReadonlyMap<string,string>=bodies,source:CarriedParts|null=current,ordinary?:number):number|null{
+ if(!source)return null;
+ const records=source.recorded,active=records.facing(at,b=>byBody.get(b)===entity),preparation=active?undefined:records.preparing(at).find(p=>p.holds.some(h=>byBody.get(h.body)===entity)),body=active??preparation?.holds.find(h=>byBody.get(h.body)===entity)?.body,pose=body?records.pose(body,at):null;
+ if(!pose)return null;
+ const heading=-2*Math.atan2(pose.q[2],pose.q[0]);
+ if(!preparation||ordinary===undefined)return heading;
+ // Preparing owns no contact yet: turn in over its existing reach-in interval, using this clock's world facing.
+ const u=Math.max(0,Math.min(1,(at-(preparation.grips.sinceUs-300000))/300000)),weight=u*u*(3-2*u),delta=Math.atan2(Math.sin(heading-ordinary),Math.cos(heading-ordinary));
+ return ordinary+delta*weight;}
+/** Legacy contact stand-ins, used only when the world supplies no changing contact samples:
+ * - LIFT_HAND: the lifter slides to 1.9 m above the foot, or the post top while lower.
+ * - FOOT_HOLD: the footer holds 0.4 m up the post.
+ * - HAND_HALF: the two palms lie 0.1 m either side of that point.
+ * Replace all three with timestamped load-local hand points throughout raise/lower and the following hold.
+ * New sampled contacts already take precedence below; these rules only draw older start-only recordings. */
 export const RAISE_PHASES=new Set(['souls:raise','souls:lower']);
 const LIFT_HAND=1.9,FOOT_HOLD=.4,HAND_HALF=.1;
 export function raiseRule(records:CarriedParts['recorded'],g:CarryGrips,at:number):boolean{
@@ -49,10 +55,14 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
   const n=records.nodeAt(g.load,at);if(!n){errors.push('load-node:'+g.load);continue;}loads[layerDraws(n)&&n.origin?n.origin:entityId(g.load)]=o.pose;
   const released=g.phase==='souls:released';
   if(!released&&!o.members){errors.push('crew-members:'+g.crew);continue;}
-  if(!released&&(o.members!.length!==g.holds.length||o.members!.some(m=>!g.holds.some(h=>h.body===m.body))))errors.push('crew-contacts:'+g.crew);
+  // A fed, supported part may retain a member who has explicitly let go. Contacts must belong to members;
+  // membership alone does not assert that the member still has a hand on the load.
+  if(!released&&g.holds.some(h=>!o.members!.some(m=>m.body===h.body)))errors.push('crew-contacts:'+g.crew);
   if(!released&&g.untilUs!==undefined&&at>=g.untilUs){errors.push('expired-phase:'+g.crew);continue;}
   const weight=released?Math.max(0,1-(at-g.sinceUs)/300000):1;
-  const ruled=raiseRule(records,g,at);
+  // Legacy start-only raises use the named stand-in above. Timestamped world samples supersede that rule.
+  const sampled='contactUntil'in o&&o.contactUntil!==undefined||'contactAt'in o&&o.contactAt!==undefined&&o.contactAt>g.sinceUs;
+  const ruled=!sampled&&raiseRule(records,g,at);
   evidence[g.load]=records.evidence(g.load,at);
   if(!weight)continue;
   for(const h of g.holds){const entity=byBody.get(h.body),order=records.anatomical(g,h.body);if(!entity||!order){errors.push('carrier-frame:'+h.body);continue;}

@@ -147,6 +147,8 @@ function blendSeatDrawn(v: View, joints: THREE.Object3D[], target: { bones: Draw
   if (origin.feet) v.legs.forEach((leg, i) => place(leg.foot, leg.lower.localToWorld(v.ankle[i].clone()).add(origin.feet![i].clone().lerp(offsets[i], k))));
 }
 type View = {
+  carrySample?: SampledHuman;
+  carryProbe?: HumanViews;
   postureOrigins?: Map<string, DrawnOrigin>;
   clipOrigins?: Map<string, DrawnOrigin>;
   clipContext?: object;
@@ -459,7 +461,7 @@ export type Reach = (entity: string, from: THREE.Vector3, out: THREE.Vector3) =>
 const BLEND = DT / 0.2; // Walk↔Idle crossfade: a stopped walker is standing within 0.2 s (§3)
 const POSE_BLEND = DT / 0.4; // sit / warm / postures in and out over 0.4 s
 /** How far a native carry's arms extend (fraction of their length), and how much less the body is planned for. */
-const CARRY_EXTENSION = 0.88, CARRY_PLAN_MARGIN = 0.08;
+const CARRY_EXTENSION = BODY_MODEL.maxExtension, CARRY_PLAN_REACH = 0.8;
 const WALK_EPS = 0.08; // m/s: Walk plays iff ground speed ≥ this (engine locomotion/walk.ts WALK_MIN, MOVEMENT.md §3)
 const SEAT_DEFAULT = 0.45; // m, when the seat fixture is unknown (take replay)
 const SEAT_MATCH = 0.8; // m, body point to nearest seat point (covers the sit-down / stand-up approach line)
@@ -702,6 +704,7 @@ export class HumanViews {
       v.appearance?.retire();
       v.rig.mixer.stopAllAction();
       v.rig.mixer.uncacheRoot(v.rig.model);
+      v.carryProbe?.clear();
       disposeSkeletons(v.rig.model);
     }
     this.views.clear();
@@ -869,6 +872,7 @@ export class HumanViews {
         v.rig.mixer.stopAllAction();
         v.rig.mixer.uncacheRoot(v.rig.model);
         v.appearance?.retire();
+        v.carryProbe?.clear();
         disposeSkeletons(v.rig.model);
         this.group.remove(v.rig.holder); if (v.bike) this.group.remove(v.bike);
         this.views.delete(id);this.clearHeldPictures(id);
@@ -938,12 +942,12 @@ export class HumanViews {
     // A latch below the hips keeps its small bend (`knees`).
     const style = styleFor(v.activity, walking), standing = style === 'knees' && !!v.handActuator && ts.length > 0 && ts.every((t) => t.up >= d.hipH);
     // entry 43: taking or putting a handle-held thing (a kettle) leans like the vessel stages: 'hips' flickered its hips 4 cm
-    // A native carry's arms stop at CARRY_EXTENSION of their length: plan the body for that reach, less a margin for the
-    // gait's sway. Planned for the usual 0.92, the shoulders stopped where the far hand of a held beam fell up to 4 cm
-    // short of its contact. A walking carrier is planned as a standing one: the walk's own limits (8 cm, 25 degrees)
-    // left that hand up to 8 cm short, and the hands stay on the load before the gait keeps its shape.
+    // Plan a carry with room for gait sway, but let the arm use its ordinary measured reach. An overhead
+    // contact can use the standing heel rise; choosing a squat merely because the activity is idle cannot reach it.
+    // Walking carriers use the same contact-driven posture while their native body point stays fixed.
     const carried = v.carryWeight !== undefined && !!hands && !!(hands.left || hands.right);
-    const pz = solvePosture(d, ts, v.transfer && v.transfer.endTick === undefined && v.activity === 'reach' && !walking ? 'lean' : standing ? 'stand' : carried && walking ? styleFor(v.activity, false) : style, carried ? CARRY_EXTENSION - CARRY_PLAN_MARGIN : undefined);
+    const overheadCarry = carried && ts.some(t => t.up > d.pivotH + d.sh.up);
+    const pz = solvePosture(d, ts, overheadCarry ? 'up' : v.transfer && v.transfer.endTick === undefined && v.activity === 'reach' && !walking ? 'lean' : standing ? 'stand' : carried && walking ? styleFor(v.activity, false) : style, carried ? CARRY_PLAN_REACH : undefined);
     // A low latch may need a small bend as well as a hand reach. Ease the whole
     // solved posture on the same timeline so the torso cannot pop in/out.
     if(v.handActuator){const k=handActuatorFrame(v.handActuator,(v.handActuatorTime??0)-v.handActuator.startTick*DT).weight;for(const key of ['drop','bend','rise','kneel'] as const)pz[key]*=k;}
@@ -1041,7 +1045,7 @@ export class HumanViews {
       // A live arrival can finish many unique templates together. Defer only new rigs, keeping every existing actor
       // on the current sample (and its old body until a replacement can be made). No pose is queued across frames.
       if((!v||v.rig.template!==wanted)&&(!rigBudget||rigBudget.remaining>0)){
-        if(v){v.rig.mixer.stopAllAction();v.rig.mixer.uncacheRoot(v.rig.model);v.appearance?.retire();disposeSkeletons(v.rig.model);v.rig.holder.removeFromParent();this.views.delete(f.id);this.clearHeldPictures(f.id);}
+        if(v){v.rig.mixer.stopAllAction();v.rig.mixer.uncacheRoot(v.rig.model);v.appearance?.retire();v.carryProbe?.clear();disposeSkeletons(v.rig.model);v.rig.holder.removeFromParent();this.views.delete(f.id);this.clearHeldPictures(f.id);}
         v=this.make(f.id, { p: [...f.p], yaw: f.yaw, walkW: 0, walkT: 0, idleT: 0, sitW: 0, warmW: 0, expressionT: t, pose: NEUTRAL, hands: {}, pr: null }, act,f.publicSoulKey,f.bodyModel);if(rigBudget)rigBudget.remaining--;
       }
       if(!v)continue;
@@ -1059,6 +1063,8 @@ export class HumanViews {
       v.grip = f.grip;
       v.gripSlot = f.gripSlot;
       v.carryWeight = f.carryWeight;
+      v.carrySample=f.carryWeight!==undefined&&f.carryWeight<1?f:undefined;
+      if(!v.carrySample&&v.carryProbe){v.carryProbe.clear();v.carryProbe=undefined;}
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       const seatHeight = seatPlan?.activity === 'stand-up' ? f.seatOrigin?.height ?? f.seatHeight : f.seatHeight;
@@ -1118,6 +1124,7 @@ export class HumanViews {
         v.rig.mixer.stopAllAction();
         v.rig.mixer.uncacheRoot(v.rig.model);
         v.appearance?.retire();
+        v.carryProbe?.clear();
         disposeSkeletons(v.rig.model);
         this.group.remove(v.rig.holder); if (v.bike) this.group.remove(v.bike);
         this.views.delete(id);this.clearHeldPictures(id);
@@ -1931,10 +1938,32 @@ export class HumanViews {
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
     this.drawHeld(v);
+    if(v.carrySample)this.blendNativeCarry(v,tSec);
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
     if(expression)v.diag.expression=expression;
     if(water)v.diag.water=water;
     if(hgDiag)v.diag.handGame=hgDiag;
+  }
+
+  /** Prepare/release between two complete poses at the SAME native body point and clock. Solving IK on a
+   * half-crouched body first made an unreachable target suddenly enter reach halfway through the blend. */
+  private blendNativeCarry(v:View,time:number){
+    const sample=v.carrySample!,weight=sample.carryWeight!,h=v.rig.holder;
+    const probe=v.carryProbe??=new HumanViews(false);
+    probe.setTemplates([v.rig.template]);
+    if(sample.bodyModel)probe.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
+    const draw=(carried:boolean)=>{
+      probe.setFrame([{...sample,...(carried?{carryWeight:1}:{hands:undefined,carryWeight:undefined})}],time);probe.render(1);
+      const view=probe.views.get(h.name)!;
+      return{bones:poseBones(view.rig.model).map(o=>({p:o.position.clone(),q:o.quaternion.clone()})),palms:view.arms.map(a=>palm(a,V()))};
+    };
+    const from=draw(false),to=draw(true),bones=poseBones(v.rig.model);
+    bones.forEach((bone,i)=>{bone.position.lerpVectors(from.bones[i].p,to.bones[i].p,weight);bone.quaternion.slerpQuaternions(from.bones[i].q,to.bones[i].q,weight);});
+    h.updateMatrixWorld(true);
+    // Keep an unclaimed palm on the chord of its actual free/contact endpoints. Ease the correction to zero
+    // at both endpoints so the free authored arm and the active contact pose meet without a mesh discontinuity.
+    const correction=smooth(Math.min(1,weight/.05,(1-weight)/.05));
+    v.arms.forEach((arm,i)=>{const target=from.palms[i].lerp(to.palms[i],weight),pole=arm.lower.getWorldPosition(V()).sub(arm.upper.getWorldPosition(V()));armTo(arm,target,correction,CARRY_EXTENSION,h,pole);});
   }
 
   private prepareHeld(v: View, blocked: boolean): boolean {

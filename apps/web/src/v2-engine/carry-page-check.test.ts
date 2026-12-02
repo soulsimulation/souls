@@ -36,6 +36,7 @@ export class CarryFrameCheck {
   readonly phases = new Set<string>();
   readonly faults: Fault[] = [];
   private previous = new Map<string, {at: number; drawn: Drawn; part: string; phase: string}>();
+  private assignments = new Map<string, {load:string;phase:string}>();
   private names: (id: string) => string;
   constructor(names: (id: string) => string = id => id) { this.names = names; }
   check(page: CarryPageFrame, drawn: ReadonlyMap<string, Drawn>, byBody: ReadonlyMap<string, string>) {
@@ -45,6 +46,17 @@ export class CarryFrameCheck {
         ...(metres === undefined ? {} : {metres})});
     for (const error of page.errors) { const split = error.indexOf(':');
       add(split < 0 ? 'recording' : error.slice(split + 1), 'unknown', 'unknown', split < 0 ? error : error.slice(0, split)); }
+    // Standing loads are parented to the plan, not the crew. Independent contact states still identify their
+    // assignment, so removing its observation or contact field cannot turn a held frame into an empty pass.
+    for (const state of page.contactStates) {
+      if(state.grips){if(state.grips.holds.length&&state.grips.phase!=='souls:released')this.assignments.set(state.crew,state.grips);else this.assignments.delete(state.crew);}
+      const assigned=this.assignments.get(state.crew);
+      // A crew assembling before its first accepted hold has no claimed contacts yet.
+      if (assigned && (state.field === 'absent' || state.field === 'invalid'))
+        add(assigned.load, assigned.phase, 'unknown', 'missing-world-contact-field');
+      if (state.grips?.holds.length && state.grips.phase !== 'souls:released' && !page.observations.some(o => o.grips.crew === state.crew))
+        add(state.grips.load, state.grips.phase, 'unknown', 'assignment-without-observation');
+    }
     // A carried part without any grip record cannot disappear from the check merely by disappearing from
     // observations. The independent recorded parent frame still says which crew physically carries it.
     for (const [load, evidence] of Object.entries(page.evidence)) {
@@ -57,16 +69,18 @@ export class CarryFrameCheck {
       const {grips: g, pose, members} = observation;
       if (g.phase === 'souls:released') continue;
       this.loads.add(g.load); this.phases.add(g.phase);
-      if (!members?.length || !g.holds.length) add(g.load, g.phase, 'unknown', 'missing-crew');
-      for (const member of members ?? []) if (!g.holds.some(h => h.body === member.body))
-        add(g.load, g.phase, member.body, 'missing-world-contact');
+      if (g.holds.length && !members?.length) add(g.load, g.phase, 'unknown', 'missing-crew');
+      for (const hold of g.holds) if (!members?.some(m => m.body === hold.body))
+        add(g.load, g.phase, hold.body, 'contact-without-membership');
       if (!pose) { add(g.load, g.phase, 'unknown', 'missing-load-pose'); continue; }
       for (const hold of g.holds) {
         const entity = byBody.get(hold.body), target = entity && page.bodies[entity], actual = entity && drawn.get(entity);
         if (!target || !actual) { add(g.load, g.phase, hold.body, 'missing-drawn-holder'); continue; }
         // Start-only raise holds do not describe the sliding contact later in the raise. Keep this missing fact
         // visible, independently of the numerical comparison; it cannot become a measured contact pass.
-        if ((g.phase === 'souls:raise' || g.phase === 'souls:lower') && page.at > g.sinceUs)
+        // Published updates remain authoritative until replaced, including the final unchanged phase tail.
+        if ((g.phase === 'souls:raise' || g.phase === 'souls:lower') && page.at > g.sinceUs &&
+          observation.contactUntil === undefined && (observation.contactAt ?? g.sinceUs) <= g.sinceUs)
           add(g.load, g.phase, hold.body, 'raise-contact-track-not-published');
         for (const [side, index] of [['left', 0], ['right', 1]] as const) {
           this.contacts++;
@@ -117,6 +131,17 @@ test('jump bound scales with the frame interval, including both sides of a phase
   assert.equal(check.faults.length, 0);
   page.at++; drawn.get('person')!.root = [.1, 0, 0]; check.check(page, drawn, map);
   assert.equal(check.faults[0].fault, 'root-jump'); assert.equal(check.faults[0].frame, 2);
+});
+
+test('held assignment on a plan cannot pass after its observation or world contact field disappears', () => {
+  const page = oneFrame(), g = {...page.observations[0].grips, phase: 'souls:held'};
+  page.contactStates = [{crew: g.crew, at: 0, field: 'valid', grips: g, members: page.observations[0].members}];
+  page.observations = []; // No crew-parented load: standing on the plan must still be checked.
+  const check = new CarryFrameCheck(); check.check(page, new Map(), new Map());
+  assert.equal(check.faults[0].fault, 'assignment-without-observation');
+  page.contactStates[0].field = 'absent'; page.contactStates[0].grips = null;
+  check.faults.length=0;check.check(page, new Map(), new Map());
+  assert.equal(check.faults[0].fault, 'missing-world-contact-field');
 });
 
 type Recording = {format: 'carry-page-recording/1'; provenance: string; expectedLoads: number;
@@ -190,7 +215,7 @@ if (process.env.CARRY_PAGE_CHECK_FULL === '1') test('full public recording throu
   };
   try {
     for (const message of recording.messages) {
-      if (message.t === 'part') for (const change of message.p.carryChanges ?? []) if (change.grips) boundaries.add(change.at);
+      if (message.t === 'part') for (const change of message.p.carryChanges ?? []) if (change.grips) { boundaries.add(change.at); boundaries.add(change.grips.sinceUs-300000); boundaries.add(change.grips.sinceUs+300000); }
       source.receive(message); setNativeBodyEntities(bridge.nativeBodies); bridge.receive(message); setNativeBodyEntities(bridge.nativeBodies);
       if (message.t === 'part') sample(message.p.to - 2e6);
     }
