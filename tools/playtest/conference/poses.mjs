@@ -50,7 +50,7 @@ export function placed(sample, nodes) {
  *  motion record (so thinned samples are never read as one tick), once per record. The page's validated timeline
  *  (`historyTimeline`) is not used: it refuses a bundle whose records are out of time order or past its window, and
  *  then gives no rows at all. A time whose seek fails is kept as a refused span. Also each bundle read, as found. */
-export async function rowsAt({ history, times, pkg }) {
+export async function rowsAt({ history, times, pkg, slotAt = () => null, marks = new Set() }) {
   const { hookOnce } = await import('../observer/new-engine/stream.mjs');
   hookOnce(pkg);
   const replica = await import('replica');
@@ -84,12 +84,21 @@ export async function rowsAt({ history, times, pkg }) {
     }
     for (const n of nodes.values()) {
       if (!n.kind?.startsWith('souls:body') || !n.parent) continue;
-      // a motion record written since the last time asked is a row at its own time; otherwise (none, or an older one
-      // kept on the node) the body is as it is at the time asked. One row per body per time, in time order.
-      const stamp = n.at !== null && n.at > prevAsked && n.at <= at ? n.at : at;
-      if (lastRow.get(n.id) >= stamp) continue;
-      lastRow.set(n.id, stamp);
-      rows.push({ ...placed([n.id, n.parent, n.slot, stamp, ...n.pos, n.rot], nodes), parentKind: nodes.get(n.parent)?.kind ?? null, askedAt: at });
+      // A body in a slot is stored at its parent's origin: its place is the slot's point, from the parent's entry.
+      const parentKind = nodes.get(n.parent)?.kind ?? null, off = n.slot === null ? null : slotAt(parentKind, n.slot);
+      const row = { ...placed([n.id, n.parent, n.slot, at, ...n.pos, n.rot], nodes), parentKind, askedAt: at };
+      if (off) { const r = rotate(frameOf(nodes, n.parent).rot, off.map((v) => v * 1000)); row.p = row.p.map((v, i) => v + r[i] / 1e6); }
+      // The history keeps a walking body's place about once a second (its course runs between): a motion record
+      // written since the last time asked is a row at its own time. Any other change (a frame, a slot, a place with no
+      // new record) is a row at the time asked, after a copy of the body as it was at the time asked before, so a jump
+      // shows as one. A body that has not changed gives no row.
+      const fresh = n.at !== null && n.at > prevAsked && n.at <= at, last = lastRow.get(n.id);
+      const changed = !last || last.frame !== row.frame || last.slot !== row.slot || Math.hypot(...row.p.map((v, i) => v - last.p[i])) > 0.001 || turn(row.yaw, last.yaw) > 0.5;
+      if (!fresh && !changed && !marks.has(at)) continue; // at a mark (a window's start or end) every body is a row
+      if (fresh) row.at = n.at;
+      else if (last && prevAsked > last.at) rows.push({ ...last, at: prevAsked, held: true });
+      rows.push(row);
+      lastRow.set(n.id, row);
     }
     prevAsked = at;
   }
@@ -156,8 +165,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   for (const s of new Set(cast.windows.map((w) => w.label))) {
     const on = cast.windows.find((w) => w.label === s && w.form === 'take_the_lectern'), off = cast.windows.find((w) => w.label === s && w.form === 'step_down');
     if (on && off) for (let t = on.endMs * 1000 + 2e6; t < off.startMs * 1000; t += 1e6) times.add(t);
+    // and every tick from its step down to the run's end, to see where it went
+    if (off) for (let t = off.endMs * 1000 + 1e6; t <= toUs; t += TICK_US) times.add(t);
   }
-  const { rows, bundles, nodes, refused } = await rowsAt({ history: join(dir, 'page/world/world/history'), times: [...times].sort((a, b) => a - b), pkg: REPLICA_PKG });
+  // each slot's point (m) by its number, 1 for the first declared, from the entries the rehearsal places
+  const entrySlots = (file) => Object.values(JSON.parse(readFileSync(join(REPO_ROOT, file), 'utf8')).slots).map((s) => s.at_mm.map((v) => v / 1000));
+  const slotPoints = { 'eden:hall_lecture': entrySlots('content/kinds/hall/lecture.json'), 'eden:bench': entrySlots('content/kinds/seating/bench.json') };
+  const slotAt = (kind, slot) => slotPoints[kind?.split('@')[0]]?.[slot - 1] ?? null;
+  const marks = new Set(cast.windows.flatMap((w) => [w.startMs * 1000, w.startMs * 1000 + Math.floor((w.endMs - w.startMs) * 1000 / TICK_US + 20) * TICK_US]));
+  const { rows, bundles, nodes, refused } = await rowsAt({ history: join(dir, 'page/world/world/history'), times: [...times].sort((a, b) => a - b), pkg: REPLICA_PKG, slotAt, marks });
+  // where each speaker went after its step down: the same trace, from that window's end to the run's end
+  const r3 = (n) => Math.round(n * 1000) / 1000, after = [];
+  for (const w of cast.windows.filter((x) => x.form === 'step_down')) {
+    const body = cast.seats.find((s) => s.label === w.label)?.body;
+    after.push({ label: w.label, trace: rows.filter((r) => r.body === body && r.at > w.endMs * 1000 + 1e6).slice(0, 40)
+      .map((r) => [Math.round((r.at / 1000 - cast.startMs) / 10) / 100, ...r.p.map(r3), Math.round(r.yaw * 1800 / Math.PI) / 10, r.frame === cast.lecture ? 'lecture' : (r.parentKind ?? '?').split('@')[0], r.slot]) });
+  }
   const lecture = frameOf(nodes, cast.lecture);
   const slot = rotate(lecture.rot, cast.slotMm.map((n) => n * 1000)), speakerAt = lecture.pos.map((n, i) => (n + slot[i]) / 1e6);
   // times from the run's start, in seconds: the windows, the bundles and any refused span on one clock
@@ -167,7 +190,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     floorY: lecture.pos[1] / 1e6, speakerAt: speakerAt.map((n) => Math.round(n * 1000) / 1000),
     runSeconds: since(toUs), windowsSeconds: cast.windows.map((w) => ({ label: w.label, form: w.form, from: since(w.startMs * 1000), to: since(w.endMs * 1000) })),
     bundlesSeconds: bundles.map((b) => ({ from: since(b.start), length: b.length / 1e6, seeks: b.seeks })),
-    refusedSeconds: refused.map((x) => ({ from: since(x.fromUs), to: since(x.toUs), why: x.why })),
+    refusedSeconds: refused.map((x) => ({ from: since(x.fromUs), to: since(x.toUs), why: x.why })), afterStepDown: after,
     ...judge({ rows, cast, floorY: lecture.pos[1] / 1e6, speakerAt, refused }) };
   if (!result.lecturePresent) { result.verdict = 'no-result'; result.why.push('the lecture is not in the history'); }
   writeFileSync(args.includes('--out') ? resolve(args[args.indexOf('--out') + 1]) : join(dir, 'poses.json'), JSON.stringify(result, null, 2));
