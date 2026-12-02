@@ -15,8 +15,8 @@ test('an owner says only what a person would: no role, id, command or join line'
 
 test('each Soul wears its own body preset, from the catalogue', () => {
   const cast = readCast(), catalogue = { bodies: ['pip', 'kalama', 'ghost', 'kweku', 'duck'].map((preset) => ({ preset })) };
-  assert.deepEqual(bodiesFor(cast, catalogue), ['pip', 'kalama', 'ghost', 'kweku']);
-  assert.throws(() => bodiesFor(cast, { bodies: [{ preset: 'pip' }] }), /no kalama/);
+  assert.deepEqual(bodiesFor(cast, catalogue), ['default', 'pip', 'ghost', 'kweku']);
+  assert.throws(() => bodiesFor(cast, { bodies: [{ preset: 'pip' }] }), /no ghost/);
   assert.throws(() => bodiesFor({ seats: [{ body: 'pip' }, { body: 'pip' }] }, catalogue), /its own body/);
 });
 

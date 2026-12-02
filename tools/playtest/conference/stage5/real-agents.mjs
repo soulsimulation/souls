@@ -87,6 +87,10 @@ export function checkoutNames(root = REPO_ROOT) {
 /** The checkout's names a session was given (`session`: its init event's skills and agents). */
 export const fromCheckout = (session, names) => [...(session?.skills ?? []), ...(session?.agents ?? [])].filter((n) => names.has(n));
 
+/** A seat whose Soul keeps the world's own standard body: every preset is large or giant, and the lectern has no stand
+ *  point for a large body (`place-no-stand-point`, run 2), so the speaker keeps it. */
+export const DEFAULT_BODY = 'default';
+
 /** Spots clear of the hall's benches (x, z m), one a seat: a body is changed where its new size fits. */
 export const DRESSING = [[-3, -3], [-1, -3.5], [1, -3.5], [3, -3]];
 
@@ -209,7 +213,7 @@ async function film({ url, dir, size = { width: 1280, height: 720 } }) {
 export function bodiesFor(cast, catalogue) {
   const have = new Set((catalogue?.bodies ?? []).map((b) => b.preset));
   const want = cast.seats.map((s) => s.body);
-  for (const b of want) assert(have.has(b), `the body catalogue has no ${b}`);
+  for (const b of want) assert(b === DEFAULT_BODY || have.has(b), `the body catalogue has no ${b}`);
   assert.equal(new Set(want).size, want.length, 'each seat its own body');
   return want;
 }
@@ -278,7 +282,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
       const seat = await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i });
       seats.push(seat);
       // the cast's setup, before the owner speaks: the Soul's own body preset, through its own client
-      const worn = await dress(seat, wears[i], DRESSING[i]);
+      const worn = wears[i] === DEFAULT_BODY ? { at: null } : await dress(seat, wears[i], DRESSING[i]);
       out.seats[s.name] = { body: wears[i], dressedAt: worn.at };
       say(`${s.name}: paired, wears ${wears[i]}`);
     }

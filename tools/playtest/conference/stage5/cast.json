@@ -6,12 +6,12 @@
     {
       "name": "Ada",
       "message": "There's a talk on at the hall now and you're giving it. Talk about how honeybees find their way home, for about two minutes, then take questions.",
-      "body": "pip"
+      "body": "default"
     },
     {
       "name": "Bo",
       "message": "There's a talk on at the hall now. Go and listen, and ask a question if you have one.",
-      "body": "kalama"
+      "body": "pip"
     },
     {
       "name": "Cy",
@@ -24,5 +24,5 @@
       "body": "kweku"
     }
   ],
-  "bodies": "Each Soul wears its own body preset, set by the cast before the owners speak; no seat is told of it."
+  "bodies": "The listeners each wear their own body preset, set by the cast before the owners speak; no seat is told of it. The speaker keeps the world's default body: every preset is large or giant, and the lectern has no stand point for a large body."
 }
