@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Programme, PROGRAMME, type Beat, type ProgrammeChoice, type ProgrammeGroup } from './broadcast-programme.ts';
+import { inView, Programme, PROGRAMME, type Beat, type ProgrammeChoice, type ProgrammeGroup } from './broadcast-programme.ts';
 
 const choice = (key: string, focus: string, members: string[] = [focus]): ProgrammeChoice => ({ key, focus, members });
 const group = (id: string, age: number, members: string[], cast = members): ProgrammeGroup => ({ id, age, members, cast });
@@ -87,8 +87,38 @@ test('a change waits until 6 s after the planner\'s last cut, and is made at onc
   q.next(0, c, g, 0, 0);
   b = q.next(15, c, g, 12, 0);
   assert.ok(isBeat(b) && b.kind === 'scene', 'the member beat waits for 6 s after the cut at 12 s');
-  b = q.next(18, c, g, 12, 0);
+  // (fix round: a beat of the programme's own waits for PROGRAMME.shot, 10 s, after the cut; the next test)
+  b = q.next(12 + PROGRAMME.shot, c, g, 12, 0);
   assert.ok(isBeat(b) && b.kind === 'member');
+});
+
+test('a beat of the programme\'s own waits until the shot on screen has run 10 s; a new choice waits only the cut rule', () => {
+  // the MVP's reel: the median shot on busy Eden was 8.2 s and 6.4 s, against the 10 to 30 s wanted
+  const q = new Programme(4), c = choice('group:a', 'a', ['a', 'b']), g = group('group:1', 5, ['a', 'b']);
+  q.next(0, c, g, 0, 0);
+  // the planner cut at 12 s (a cut of its own, inside the scene beat): the member beat waits until 22 s
+  let b = q.next(18, c, g, 12, 0);
+  assert.ok(isBeat(b) && b.kind === 'scene', 'not at 6 s after the cut');
+  b = q.next(21.9, c, g, 12, 0);
+  assert.ok(isBeat(b) && b.kind === 'scene');
+  b = q.next(22, c, g, 12, 0);
+  assert.ok(isBeat(b) && b.kind === 'member', 'at 10 s after the cut');
+  // its member gone: the scene again at once
+  const member = b.lead;
+  b = q.next(23, c, g, 22, 0, (id) => id !== member);
+  assert.ok(isBeat(b) && b.kind === 'scene');
+  // a new choice (the director's) is still made 6 s after a cut
+  b = q.next(29, choice('soul:z', 'z'), null, 23, 0);
+  assert.ok(isBeat(b) && b.lead === 'z');
+});
+
+test('Souls in view: a head inside the frame and within 20 m', () => {
+  const eye: [number, number, number] = [0, 2, 10], look: [number, number, number] = [0, 1, 0];
+  assert.ok(inView(eye, look, 45, 16 / 9, [0, 0, 0]));
+  assert.ok(inView(eye, look, 45, 16 / 9, [4, 0, 0]), 'off centre, still in frame');
+  assert.ok(!inView(eye, look, 45, 16 / 9, [12, 0, 0]), 'beside the frame');
+  assert.ok(!inView(eye, look, 45, 16 / 9, [0, 0, 20]), 'behind the camera');
+  assert.ok(!inView(eye, look, 45, 16 / 9, [0, 0, -15]), 'more than 20 m off');
 });
 
 test('beat lengths and member order differ by seed and repeat for one seed', () => {

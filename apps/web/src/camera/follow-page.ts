@@ -294,6 +294,10 @@ export class NewFollow {
   /** The ride clock's step for this frame: once a frame, before `subject` (rides.ts RideClock). */
   advance(f: PlanFrame): void { this.played = this.clock.step(f.tick * f.dt, f.step); }
 
+  /** C21 fix round: a cut Broadcast showed `ago` seconds before this frame (its one cut clock): the planner's own cuts
+   *  keep their spacing from it (planner.ts `noteCut`). */
+  noteCut(ago: number): void { this.planner.noteCut(this.t - Math.max(0, ago)); }
+
   /** C21: a scene's turn (Broadcast) has no ride bounds and no room goal (`subject` sets both as a side effect). */
   asScene(): void { this.space.own = []; this.interior.goal = null; }
 

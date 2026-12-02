@@ -4,8 +4,9 @@
 // - a scene of several Souls: the scene (wide, unless it was shown in the last `rewide` seconds), then one member
 //   closer, then the scene again, then the next member of the cast, ... Lengths are drawn from the seed within ranges,
 //   so it is no fixed beat; a pair (a hug: a few seconds) is the scene only;
-// - one cut rule for everything: a beat with another lead waits until `cut` seconds after the planner's last cut (its
-//   own cuts count), unless the old lead is gone;
+// - one cut rule for everything: a beat with another lead waits until `cut` seconds after the last cut on screen
+//   (Broadcast's one cut clock: the planner's cuts, the director's, a switch to or from the old path), and a beat of
+//   the scene's own timetable until `shot` seconds, unless the old lead is gone;
 // - a choice the planner has been `stuck` on for `stuck` seconds is answered `{ why: 'stuck' }`: the caller rejects it.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 
@@ -26,11 +27,33 @@ export const PROGRAMME = {
   rewide: 120,
   /** Scene beats and member beats last a seeded time within these ranges (seconds). */
   scene: [10, 14] as const, member: [8, 12] as const,
-  /** Never a change of lead within this long after the planner's last cut (seconds). */
+  /** Never a change of lead within this long after the last cut on screen, whatever path made it (seconds). */
   cut: 6,
+  /** A beat of the programme's own (the next one in a scene's timetable) waits until the shot on screen has run this
+   *  long since the last cut (seconds): the low end of the 10 to 30 s wanted (the MVP's median on busy Eden was 6 to
+   *  8 s). A new choice keeps `cut`; a lead that is gone is left at once. */
+  shot: 10,
   /** The planner stuck this long rejects the choice (seconds). */
   stuck: 5,
 };
+
+/** Whether a Soul standing at `p` is in the picture from `eye` looking at `look` (vertical `fov` degrees, `aspect`):
+ *  its head inside the frame and within 20 m (the reel's own count of Souls shown, without the occlusion test). The
+ *  stage asks it of every Soul of a new subject: all of them in the picture already means a cut to it is a cut only
+ *  if the framing changes clearly (planner.ts `same`). */
+export function inView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+  const hx = p[0] - eye[0], hy = p[1] + 1.6 - eye[1], hz = p[2] - eye[2];
+  if (Math.hypot(hx, hy, hz) > 20) return false;
+  let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
+  const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+  // right = forward x up (0, 1, 0); up' = right x forward
+  let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+  const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
+  const z = hx * fx + hy * fy + hz * fz;
+  if (z <= 0.3) return false;
+  const half = Math.tan((fov * Math.PI) / 360);
+  return Math.abs((hx * rx + hz * rz) / (z * half * aspect)) <= 1 && Math.abs((hx * ux + hy * uy + hz * uz) / (z * half)) <= 1;
+}
 
 /** A number in [0, 1) from the seed and some text (the same seed films alike). */
 function unit(seed: number, text: string): number {
@@ -61,7 +84,8 @@ export class Programme {
   next(t: number, choice: ProgrammeChoice, group: ProgrammeGroup | null, lastCutAt: number, stuckFor: number, drawn: (id: string) => boolean = () => true): Beat | Reject {
     if (stuckFor >= PROGRAMME.stuck) { this.cur = null; return { why: 'stuck' }; }
     const cur = this.cur, want = this.want(t, choice, group, drawn);
-    if (cur && want !== cur && want.lead !== cur.lead && t - lastCutAt < PROGRAMME.cut && drawn(cur.lead)) return this.shown(cur, t);
+    const own = !!cur && want.key === cur.key && want.scene !== null && want.scene === cur.scene;
+    if (cur && want !== cur && want.lead !== cur.lead && t - lastCutAt < (own ? PROGRAMME.shot : PROGRAMME.cut) && drawn(cur.lead)) return this.shown(cur, t);
     this.cur = want;
     return this.shown(want, t);
   }
@@ -103,7 +127,7 @@ export class Programme {
       this.sceneMembers.set(group.id, group.members);
       return { kind: 'scene', lead: group.id, wide, scene: group.id, why: wide ? 'scene' : 'scene-again', key: choice.key, until: pair ? Infinity : t + this.length('scene', group.id, 0), n: 0, order };
     }
-    if (t < cur.until) return cur;
+    if (t < cur.until && drawn(cur.lead)) return cur;
     // the next beat: a member closer (in turn through the order, skipping one no longer drawn), else the scene again
     const n = cur.n + 1, base = { key: choice.key, n, order: cur.order, scene: group.id, wide: false };
     if (n % 2 === 1) {

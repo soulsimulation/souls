@@ -228,6 +228,10 @@ export class WorldDirector {
     if (raw !== undefined && !this.talkRaw.has(key)) this.talkBanned.set(raw, Math.max(this.talkBanned.get(raw) ?? -Infinity, until));
     else this.banned.set(key, until); if (this.current?.key === key) { this.since = -Infinity; this.lastCut = -Infinity; } }
 
+  /** C21 fix round (`?broadcast=new` only): a cut Broadcast showed at `now` on another path (the planner's own, a
+   *  switch to a ride or back): the next change of choice keeps MIN_CUT from it too. One cut clock for every path. */
+  noteCut(now: number) { this.lastCut = Math.max(this.lastCut, now); }
+
   private normalizeTalk(all: SubjectChoice[]) {
     const circles = all.filter(c => c.key.startsWith('talk:'));
     if (!circles.length && !this.talkScenes.length) return;
