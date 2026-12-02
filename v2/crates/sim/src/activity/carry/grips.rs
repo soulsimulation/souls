@@ -3,8 +3,9 @@
 //!
 //! - **The rule** ([`assign`]): the load's two outermost grips along its own long axis are its ends' (as
 //!   [`Load::of`] has them), the back taking the one nearer the carry's back as the load is held in its slot, the front
-//!   the other; its grips between them ([`INNER`] at most) go to its side carriers in join order, from the back toward
-//!   the front ([`Load::side_places`]). A load lifted the other way round ([`Load::reversed`]) or taken turned as it
+//!   the other; each of its grips between them ([`INNER`] at most) goes to the side carrier standing nearest it along
+//!   the load, in join order, each taking the free one nearest it (E202, [`super::pair_sides`], as the lift checks it),
+//!   so a side beside a grip holds that grip whichever end the opener took. A load lifted the other way round ([`Load::reversed`]) or taken turned as it
 //!   lay is read as it is held, so its back carrier holds the grip at its back.
 //! - **Kept, not renumbered.** The holds are written on the carry's activity node ([`F_GRIPS`]) and said to its
 //!   audience ([`GRIPS`]) whenever they change: at the lift ([`CARRY`]), a take ([`LIFT`] on its track, [`CARRY`] once
@@ -59,46 +60,42 @@ pub const STAND_HAND_HALF: i64 = 150_000;
 /// holds it upright.
 pub const STAND_HOLD: i64 = 1_050_000;
 
-/// How high above a standing part's foot each holder's two hands are, µm (#5067): on its post's outer face, where a
-/// standing body holds a frame upright (not on all fours at the foot, nor overhead).
+/// How high above a standing part's foot each holder's two hands are, µm (#5067): on its end, where a standing body
+/// holds a frame upright (not on all fours at the foot, nor overhead).
 pub const HOLD_HANDS: [i64; 2] = [1_050_000, 1_350_000];
 
-/// How far off a standing part's outer face its holders stand, µm (#5067): behind its posts, outside the bay.
+/// How far beyond a standing part's end its holders stand, µm (#5067, E209): beside it in its own plane, never where a
+/// part joining its faces goes.
 pub const HOLD_STAND: i64 = 350_000;
 
-/// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067): each holder keeps its post (the
-/// side of the part its hands are on now) and holds it from the part's outer side, `outer` (its own +z, 1, or −z, −1:
-/// away from its bay's other upright, else its back), both hands on that post's outward face at [`HOLD_HANDS`]
-/// above its foot, the lower first: out of the space between the frames, where the beams go. `half` is half the part
-/// in its own frame: a post's middle is its thickness in from the part's edge.
-pub fn standing(holds: &[Hold], half: Vec3, outer: i64) -> Vec<Hold> {
+/// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067, E209): each holder keeps its end
+/// (the side of the part its hands are on now) and holds it there, in the part's own plane, as it is held when carried
+/// standing ([`assign`]): both hands on that end's outer edge at [`HOLD_HANDS`] above its foot, the lower first. `half`
+/// is half the part in its own frame, its plane its x and y.
+pub fn standing(holds: &[Hold], half: Vec3) -> Vec<Hold> {
     holds
         .iter()
         .map(|h| {
-            let x = (half.x - half.z)
+            let x = half.x
                 * if h.hands[0].x + h.hands[1].x < 0 {
                     -1
                 } else {
                     1
                 };
             Hold {
-                hands: HOLD_HANDS.map(|y| Vec3::new(x, y, outer * half.z)),
+                hands: HOLD_HANDS.map(|y| Vec3::new(x, y, 0)),
                 ..h.clone()
             }
         })
         .collect()
 }
 
-/// Where the holder of `hold` (a [`standing`] hold) stands in the part's own frame, and the point it faces (#5067):
-/// [`HOLD_STAND`] off the part's outer face, behind its post, on the floor.
-pub fn stance(hold: &Hold, half: Vec3) -> (Vec3, Vec3) {
-    let (x, z) = (hold.hands[0].x, hold.hands[0].z);
-    // On its outer face by `standing`; a hold on no face (z 0) is taken to be on the back.
-    let out = if z > 0 { 1 } else { -1 };
-    (
-        Vec3::new(x, 0, z + out * HOLD_STAND),
-        Vec3::new(x, 0, out * half.z),
-    )
+/// Where the holder of `hold` (a [`standing`] hold) stands in the part's own frame, and the point it faces (#5067,
+/// E209): [`HOLD_STAND`] beyond the end its hands are on, in the part's plane, on the floor, facing that end.
+pub fn stance(hold: &Hold) -> (Vec3, Vec3) {
+    let x = hold.hands[0].x;
+    let out = if x < 0 { -1 } else { 1 };
+    (Vec3::new(x + out * HOLD_STAND, 0, 0), Vec3::new(x, 0, 0))
 }
 
 /// The phases a carry's holds are in: on a take's track into their hands, carried, on a seating's set-in track, on
@@ -314,27 +311,14 @@ pub fn assign(
     }
     // Where along the carry, from its back toward its front, a point of the load lies as it is held.
     let x = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.x + held.0.x) };
-    let along_carry = |a: Vec3, b: Vec3| -> R<std::cmp::Ordering> { Ok(x(a)?.cmp(&x(b)?)) };
     let (first, last) = (&grips[0], &grips[n - 1]);
     let (back_grip, front_grip) = if x(last.at)? < x(first.at)? {
         (last, first)
     } else {
         (first, last)
     };
-    // The grips between, as many as `Load::of` keeps, from the carry's back toward its front.
-    let mut inner: Vec<(usize, &Grip)> = grips[1..n - 1].iter().take(INNER).enumerate().collect();
-    let mut err = None;
-    inner.sort_by(|(i, a), (j, b)| match along_carry(a.at, b.at) {
-        Ok(std::cmp::Ordering::Equal) => i.cmp(j),
-        Ok(o) => o,
-        Err(e) => {
-            err.get_or_insert(e);
-            i.cmp(j)
-        }
-    });
-    if let Some(e) = err {
-        return Err(e);
-    }
+    // The grips between, as many as `Load::of` keeps, in the load's own order.
+    let inner: Vec<&Grip> = grips[1..n - 1].iter().take(INNER).collect();
     let unit = {
         let l = load.long;
         let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
@@ -435,8 +419,14 @@ pub fn assign(
         })
     };
     let mut out = vec![hold(front, front_grip, None)?, hold(back, back_grip, None)?];
-    for ((body, place), (_, g)) in sides.iter().zip(inner.iter()) {
-        out.push(hold(*body, g, Some(place[1]))?);
+    // E202 (#5424): each side holds the free grip between the ends it stands nearest along the carry, ties to the lower
+    // number in the load's own order (`super::pair_sides`, as the lift checks it), not the k-th to join the k-th grip.
+    let along: Vec<i64> = inner.iter().map(|g| x(g.at)).collect::<R<_>>()?;
+    let stood: Vec<i64> = sides.iter().map(|(_, p)| p[0]).collect();
+    for ((body, place), k) in sides.iter().zip(super::pair_sides(&along, &stood)) {
+        if let Some(k) = k {
+            out.push(hold(*body, inner[k], Some(place[1]))?);
+        }
     }
     Ok(out)
 }
@@ -495,7 +485,8 @@ mod tests {
         let e = entry("construction", "rack_beam");
         let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
         let (front, back, side) = (id(1), id(2), id(3));
-        let sides = [(side, [0, -400_000])];
+        // E202: the side stands beside the grip nearest the carry's back between its ends, and holds that one.
+        let sides = [(side, [-650_000, -400_000])];
         let h = assign(&g, &load, load.held().unwrap(), front, back, &sides).unwrap();
         assert_eq!(names(&h), ["grip_r", "grip_l", "grip_l2"]);
         // Lifted the other way round, its + end behind: the front takes the other end.
@@ -521,6 +512,35 @@ mod tests {
         let across = |p: Vec3| held.1.rotate(p).unwrap().z + held.0.z;
         let mid = h.iter().find(|h| h.body == side).unwrap();
         assert!(across(mid.hands[0]) <= across(mid.at));
+    }
+
+    /// E202 (#5424): the generator lifted the other way round, its sides joined in either order: each side holds the
+    /// grip it stands beside, and the lift's check admits them by the same pairing (`super::super::pair_sides`).
+    #[test]
+    fn e202_sides_hold_the_grip_they_stand_beside_either_way_round_in_either_order() {
+        use crate::activity::carry::{Carry, SIDE_REACH};
+        let e = entry("construction", "generator");
+        let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+        let r = load.reversed().unwrap();
+        let [b, f] = r.places();
+        let off = r.half_width + SIDE_REACH;
+        // Reversed, its own grip_2 (−0.45 m) is 0.45 m toward the carry's front, grip_3 toward its back.
+        let by_2 = (id(3), [450_000, off]);
+        let by_3 = (id(4), [-450_000, -off]);
+        let (f3, b3) = (Vec3::new(f, 0, 0), Vec3::new(b, 0, 0));
+        for (sides, want) in [
+            ([by_2, by_3], ["grip_2", "grip_3"]),
+            ([by_3, by_2], ["grip_3", "grip_2"]),
+        ] {
+            let check = r.check_sides(4, [f, 0], [b, 0], [0, 0], None, &sides, &g);
+            assert!(check.is_ok(), "{check:?}");
+            let places: Vec<(Id, [i64; 2])> = sides
+                .iter()
+                .map(|(who, p)| (*who, Carry::place_of(f3, b3, Vec3::new(p[0], 0, p[1]))))
+                .collect();
+            let h = assign(&g, &load, r.held().unwrap(), id(1), id(2), &places).unwrap();
+            assert_eq!(names(&h), ["grip_1", "grip_4", want[0], want[1]]);
+        }
     }
 
     #[test]
@@ -640,7 +660,7 @@ mod tests {
                 let (f, b) = ([ends[0] + d, 0], [ends[1] - d, 0]);
                 let h = assign(&g, &load, held, front, back, &[]).unwrap();
                 let within = far(f, plan(&h[0])) <= GRIP_REACH && far(b, plan(&h[1])) <= GRIP_REACH;
-                let check = load.check_lift(load.crew as usize, f, b, [0, 0], None);
+                let check = load.check_lift(load.crew as usize, f, b, [0, 0], None, &g);
                 assert_eq!(
                     check.is_ok(),
                     within,
@@ -678,7 +698,7 @@ mod tests {
                     .zip(&h[2..])
                     .all(|((_, p), hold)| far(*p, plan(hold)) <= GRIP_REACH);
                 let crew = 2 + at.len();
-                let check = load.check_sides(crew, f, b, [0, 0], None, &at);
+                let check = load.check_sides(crew, f, b, [0, 0], None, &at, &g);
                 assert_eq!(
                     check.is_ok(),
                     within,

@@ -2,9 +2,10 @@
 // stream's nodes. No world runs here: strangers.mjs is the run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { commandIn, wordsOf, toJoin, decide, followUp, live, rng, thinkOf, shared } from './strangers-policy.mjs';
-import { judgeNodes, THINK, CASES } from './strangers.mjs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { commandIn, wordsOf, toJoin, decide, followUp, live, rng, thinkOf, shared, named } from './strangers-policy.mjs';
+import { judgeNodes, seatSummary, THINK, CASES } from './strangers.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { join } from 'node:path';
 
@@ -46,6 +47,33 @@ test('to_join lines: joins first; a wanted step is opened only when it shares th
   assert.equal(decide({ look, pending: { command: 'carry leave c-1', from: 'next' } }).command, 'carry leave c-1');
   assert.equal(decide({ look, message: 'x', refused: new Set(['join a-1']) }).command, 'wait');
   assert.ok(shared('help build the rack bay', 'beams wanted in the bay') >= 1);
+  // #5377: the deck bay wants "a rack upright 12ft": rack and bay, never in a row, so it is not the owner's rack bay
+  const deck = 'deck-bay (d-1, 20 m) slot upright_a wants a rack upright 12ft, 2 hands: `carry open f-9 --to d-1 upright_a`';
+  assert.equal(named('Please help build the rack bay.', deck), 0);
+  assert.equal(named('Please help build the rack bay.', 'rack-bay (b-3, 21 m) slot upright_a wants a rack upright'), 2);
+  assert.equal(decide({ look: { to_join: [deck] }, message: 'Please help build the rack bay.' }).command, 'wait');
+  assert.equal(decide({ look: { to_join: [deck, ...opening.to_join] }, message: 'Please help build the rack bay.' }).command, 'carry open f-2 --to b-3 upright_a');
+});
+
+test('#5377: a goal look lists past look\'s budget is read, and a place it can fill is the next turn\'s command', async () => {
+  const msg = 'Please help build the rack bay.';
+  const lines = ['shade-site (s-1, 21 m): 0 of 5 places filled, 0 being brought, 2 more can be filled now: `look s-1`',
+    'bent_a of shade-site: a timber bent, 2 hands, a loose one 18 m away (t-1): `carry open t-1 --to s-1 bent_a`',
+    'rack-bay (b-3, 22 m): 2 of 6 places filled, 0 being brought, 4 more can be filled now: `look b-3`'];
+  assert.deepEqual(decide({ look: { to_join: lines }, message: msg }), { command: 'look b-3', why: 'read the owner\'s goal', line: lines[2] });
+  assert.equal(decide({ look: { to_join: lines.slice(0, 2) }, message: msg }).command, 'wait', 'another assembly\'s look is not read');
+  let clock = 0;
+  const sent = [];
+  const answers = {
+    pending: { ok: true, open: [{ id: 'm1', text: msg }] },
+    look: { ok: true, to_join: lines },
+    'look b-3': { ok: true, places: [], can_fill: ['beam_low_l of rack-bay: a rack beam, 2 hands, a loose one 3 m away (p-4): `carry open p-4 --to b-3 beam_low_l`'] },
+  };
+  const cli = async (...w) => { sent.push(w.join(' ')); return answers[w.join(' ')] ?? { ok: true }; };
+  const rows = [];
+  await live({ cli, think: [2, 3], untilMs: 9_000, now: () => clock, nap: async (ms) => { clock += ms; }, note: (r) => rows.push(r) });
+  assert.deepEqual(sent.slice(2, 5), ['look', 'look b-3', 'carry open p-4 --to b-3 beam_low_l']);
+  assert.equal(rows.filter((r) => r.turn > 0)[1].why, 'can_fill');
 });
 
 test('after an answer: a refusal\'s try, else a next that is a command', () => {
@@ -55,6 +83,22 @@ test('after an answer: a refusal\'s try, else a next that is a command', () => {
   assert.equal(followUp({ ok: true, next: 'wait for an accept (`wait` shows joined); then take it (part take <crew id> <part>)' })?.command, 'wait');
   assert.equal(followUp({ ok: true, next: 'when every carrier has arrived, one of you seats it (part put c <bay id> <slot>)' }), null);
   assert.deepEqual(followUp({ ok: true, events: [{ kind: 'joined', next: '`carry to c-1 b-3 upright_a`' }] }), { command: 'carry to c-1 b-3 upright_a', from: 'next' });
+});
+
+test('#5377: a refused command whose try went through may be chosen again from a look', async () => {
+  let clock = 0;
+  const sent = [];
+  const take = 'part take c-6 f-1';
+  const answers = {
+    pending: { ok: true, open: [{ id: 'm1', text: 'Please help build the rack bay.' }] },
+    look: { ok: true, to_join: [`your crew (c-6) for upright_b of rack-bay has the 2 hands rack-frame-1 takes and holds nothing yet: take it: \`${take}\``] },
+    'act walk:c-6': { ok: true },
+  };
+  let takes = 0;
+  const cli = async (...w) => { const k = w.join(' '); sent.push(k); if (k === take) return ++takes === 1 ? { ok: false, code: 'part.grip-out-of-reach', try: { act: 'walk:c-6' } } : { ok: true }; return answers[k] ?? { ok: true }; };
+  await live({ cli, think: [2, 3], untilMs: 12_000, now: () => clock, nap: async (ms) => { clock += ms; }, note: () => {} });
+  assert.deepEqual(sent.slice(2, 6), ['look', take, 'act walk:c-6', 'look']);
+  assert.equal(sent[6], take, 'taken again once its try went through');
 });
 
 test('T1.3: think times are each seat\'s own, uneven, within 2 to 90 s, and repeat by seed', () => {
@@ -112,4 +156,13 @@ test('the rack bay case is the template\'s own yard: one bay of six slots, two f
   assert.deepEqual([count('mars:frame_stand'), count('mars:rack_upright'), count('mars:rack_beam'), count('mars:rack_bay')], [1, 2, 4, 1]);
   const bay = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/construction/rack_bay.json'), 'utf8'));
   assert.equal(Object.keys(bay.slots).length, CASES['rack-bay'].goal.slots);
+});
+
+test('#5412: a seat\'s summary reads each crew\'s ready its client showed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'strangers-ready-'));
+  try {
+    const wait = { words: ['wait', '30'], answer: { ok: true, events: [{ kind: 'carry', what: 'ready', activity: 'c-1', load: 'rack beam 7', load_id: 'b-7', step: 'part:take' }, { kind: 'carry', what: 'joined' }] } };
+    writeFileSync(join(dir, 'commands.jsonl'), [JSON.stringify({ words: ['look'], answer: { ok: true } }), JSON.stringify(wait)].join('\n') + '\n');
+    assert.deepEqual(seatSummary(dir).ready, [{ activity: 'c-1', load: 'b-7', step: 'part:take' }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

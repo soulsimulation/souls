@@ -29,6 +29,9 @@ test('the offerer hears another join, the start, a leave and the end, each by na
   assert.deepEqual(shown(entry('souls:activity-started', {}, { actor: null })), [{ kind: 'together', what: 'started', activity: dance, touch: 'dance-together' }]);
   assert.deepEqual(shown(entry('souls:activity-left')), [{ kind: 'together', what: 'left', activity: dance, touch: 'dance-together', who: 'Bo',
     note: `Bo left the dance-together; you are the only one left in it, and it holds you (other acts are refused) until you leave: together leave ${dance}` }]);
+  // #5378: a member the world took out, its client away too long, is named with what happened.
+  assert.deepEqual(shown(entry('souls:member-gone', { 1: dance, 2: boBody, 3: bo, 4: 5 }, { actor: null })), [{ kind: 'together',
+    what: 'gone', activity: dance, touch: 'dance-together', who: 'Bo', note: 'Bo was taken out of the dance-together: their client was away two minutes' }]);
   // The leave that removes the activity is its end; one gone from the copy is still named by the kinds kept.
   const end = memberNotes(entry('souls:activity-left', {}, { actor: me, removed: [dance] }), mine)[0];
   assert.deepEqual(shownEvent(new Map(), end, { mine, kinds: new Map([[dance, DANCE]]) }), { kind: 'together', what: 'ended', activity: dance, touch: 'dance-together' });
@@ -45,6 +48,11 @@ test('a carry set down tells each carrier why, the load by name; a decline is na
   assert.deepEqual(shownEvent(rows, declined, { mine }), { kind: 'together', what: 'declined', activity: dance, touch: 'dance-together', who: 'Bo' });
   const offered = { kind: 'together', what: 'offered', touch: 'hug', offer: id(11), from: boBody };
   assert.deepEqual(shownEvent(rows, offered, { mine }), { ...offered, from: 'Bo', from_id: boBody });
+});
+
+test('#5412: a crew ready for its load\'s step tells each member, the load by name and the step', () => {
+  const n = memberNotes(entry('souls:activity-ready', { 1: crew, 2: beam, 3: 'part:take' }, { actor: null, node: crew }), mine);
+  assert.deepEqual(shownEvent(rows, n[0], { mine }), { kind: 'carry', what: 'ready', activity: crew, load: 'rack beam 7', load_id: beam, step: 'part:take' });
 });
 
 test('look names the activities this Soul is in and with whom; inspect gives members, roles and the leave', () => {
@@ -95,7 +103,7 @@ test('#5374 T4.1, T4.4, T4.5: each empty slot states what fits and how many carr
 test('#5374 T4.2, T4.3: each empty slot says it can be seated now or what it waits on, from the world; and the crew bringing a part', () => {
   const bayEntry = { slots: { upright_a: { admits: 'thing', kinds: ['mars:rack_upright'] }, upright_b: { admits: 'thing', kinds: ['mars:rack_upright'] },
     beam_low_l: { admits: 'thing', kinds: ['mars:rack_beam'] }, beam_low_r: { admits: 'thing', kinds: ['mars:rack_beam'] } } };
-  // The world's waits (field 147 on the bay, as `../brief/copy.mjs` reads it) and a crew's goal (field 7): not printed.
+  // The world's waits (field 147 on the bay, as `../brief/copy.mjs` reads it) and a crew's goal (field 148): not printed.
   const withFacts = (waits, goal) => {
     const r = new Map([...rows].map(([k, v]) => [k, { ...v }]));
     if (waits) Object.defineProperty(r.get(bay), 'waits', { value: new Map(waits) });

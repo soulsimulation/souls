@@ -1596,6 +1596,8 @@ impl Town {
         // on at most `threads` threads, and the buildings the map read, in the same order as reading them again gave.
         let open = OpenGround::of(tree, ground, size.radius_mm())?;
         let cuts = open.cut_all(threads);
+        // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
+        let terrain = open.terrain().cloned().map(Arc::new);
         // The map and the open ground's own surface, from the same cut: on two threads when it may fan out.
         let ground_of = || {
             let (mut pieces, mut meets, mut squares) = (Vec::new(), Vec::new(), BTreeMap::new());
@@ -1612,8 +1614,8 @@ impl Town {
             }
             let on = open.on_terrain(&pieces);
             let mut surface = Surface::new(ground, pieces);
-            if let Some(t) = open.terrain() {
-                surface = surface.on_terrain(t.clone(), on);
+            if let Some(t) = &terrain {
+                surface = surface.on_terrain_shared(Arc::clone(t), on);
             }
             (surface, meets, squares, square_pieces, square_flags)
         };
@@ -1643,7 +1645,6 @@ impl Town {
         let (map, mut read, joins) = built?;
         let (surface, meets, squares, square_pieces, square_flags) = ground_part;
         let mut surfaces = BTreeMap::new();
-        let terrain = open.terrain().cloned().map(Arc::new);
         let gdoors = ground_doors(tree, ground)?;
         surfaces.insert(ground, surface);
         // The map's reads end with the open ground's gates (its `of_ground`).
@@ -1691,13 +1692,13 @@ impl Town {
             ),
             size,
             classes: BTreeMap::new(),
+            index: Index::of(tree, ground, terrain.clone())?,
             open: Arc::new(OpenCut {
                 squares,
                 meets,
                 doors: gdoors,
                 terrain,
             }),
-            index: Index::of(tree, ground)?,
             known: Arc::new(known),
             reach: Arc::new(reach),
             joined: Arc::new(joined),
@@ -3536,6 +3537,33 @@ impl<'a> View<'a> {
         None
     }
 
+    /// Why a walk from `from` was refused every place by `to` (`spot-none-free`; each a node and a point in its frame),
+    /// and what to do next (#5582): no ground under the walker, no way on foot to any place on the spot tables' rings
+    /// round `to`, else no place there is free to it, and which of the two keeps it off (a holder, a way shut) is not
+    /// known here. Map lookups only, no route search.
+    pub fn why_none_free(&self, from: (Id, Vec3), (node, to): (Id, Vec3)) -> &'static str {
+        if self.map.spot_near(from.0, from.1, AT_EDGE).is_none() {
+            return "no ground to walk on is under this body; next: act life:leave, then act life:join, to start again \
+                    where Souls arrive";
+        }
+        let reached = |k: i64| {
+            let n = (6_283 * k / 1_000).max(1);
+            (0..n).any(|j| {
+                Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, k * crate::spots::PITCH)))
+                    .and_then(|off| to.plus(off))
+                    .is_ok_and(|q| self.stand_reached(node, q, from).is_some())
+            })
+        };
+        if (0..=crate::spots::RINGS).any(reached) {
+            "no place there is free to this body: each is held, or no way to it was found; next: look, then walk to \
+             something else it lists"
+        } else {
+            "no place to stand within 7 m of it can be reached on foot from where this body stands; next: look, then \
+             walk to something else it lists"
+        }
+    }
+
     /// [`View::stand_near`] for a move at thing `door`: when it is a doorway's door, a place in that doorway counts
     /// (#3688), so a knock from a room whose floor stops short of the door reaches its panel.
     pub fn stand_near_door(
@@ -4581,5 +4609,172 @@ mod start_classes_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shared_ground_tests {
+    use super::*;
+    use crate::ground::scene::F_SOLIDS;
+    use replica::effects::{Body as EffectBody, Change, ChangeRec, Effect, Envelope, Rest};
+    use replica::ids::Scope;
+    use replica::world_model::Audience;
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([95; 16]), n).unwrap()
+    }
+
+    /// The nodes whose surface `a` and `b` hold as one cut, not two copies.
+    fn shared(a: &Town, b: &Town) -> BTreeSet<Id> {
+        let one = |(n, s): (&Id, &Surface)| b.surfaces.get(n).is_some_and(|o| s.same_cut(o));
+        a.surfaces
+            .iter()
+            .filter(|e| one(*e))
+            .map(|(n, _)| *n)
+            .collect()
+    }
+
+    /// M15 (#5514): the clock's, the planner's and the build check's towns hold one copy of the ground (each node's
+    /// surface, the route map's pieces, the terrain). An edit that cuts a building's floors again, installed in all
+    /// three as a world installs it, gives them its floors as cut again; the pieces it writes are copied for the town
+    /// that writes them, and nothing else stops being shared.
+    #[test]
+    fn the_three_towns_hold_one_ground_and_an_edit_copies_only_what_it_cuts() {
+        let facts = testworld::generate(1, 200).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let root = imported.nodes["world"];
+        let ground = imported.nodes["ground"];
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let doors = Doors::new(header, imported.rules, next);
+        let (mut town, mut planner) =
+            Town::with_planner_on(imported.tree, ground, doors, 1).unwrap();
+        let mut check = town.duplicate();
+        let all: BTreeSet<Id> = town.surfaces.keys().copied().collect();
+        assert!(all.len() > 1, "the test world has floors");
+        for other in [&planner, &check] {
+            assert_eq!(shared(&town, other), all, "every node's surface is one cut");
+            assert_eq!(
+                town.map.pieces_not_shared_with(&other.map),
+                Vec::<Id>::new(),
+                "the map's pieces are one copy"
+            );
+            let (t, o) = (&town.basis.open.terrain, &other.basis.open.terrain);
+            assert_eq!(
+                t.as_ref().map(Arc::as_ptr),
+                o.as_ref().map(Arc::as_ptr),
+                "one terrain"
+            );
+        }
+
+        // A creator's edit: a thing with solids on a building's floor grows into a wall across it.
+        let tree = &town.tree;
+        let solid_on = |f: Id| {
+            let mut stack: Vec<_> = tree.handle(f).into_iter().collect();
+            while let Some(h) = stack.pop() {
+                for &c in tree.children(h).unwrap_or(&[]) {
+                    let n = tree.node(c)?;
+                    if n.fields().contains_key(&F_SOLIDS) {
+                        return Some(n.id());
+                    }
+                    stack.push(c);
+                }
+            }
+            None
+        };
+        let node = town
+            .buildings
+            .iter()
+            .filter(|b| b.thing != ground)
+            .find_map(|b| b.floors.keys().find_map(|&f| solid_on(f)))
+            .expect("a thing with solids on a floor");
+        let wall = [0u64, 0, 4_000, 500, 0, 0, 1_500, 5, 0];
+        let e = Effect {
+            envelope: Envelope {
+                sequence: town.doors.next,
+                at: 0,
+                cause: Cause::Intent(id(9_000)),
+                actor: Actor::Creator(id(9_001)),
+                audience: Audience::Everyone,
+                node,
+            },
+            body: EffectBody::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node,
+                    field: F_SOLIDS,
+                    to: Value::Array(vec![Value::Array(
+                        wall.iter().map(|&v| Value::Uint(v)).collect(),
+                    )]),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let bytes = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(town.doors.header.hash().to_bytes())),
+            (2, Value::Array(vec![e.to_value()])),
+        ])))
+        .unwrap();
+        let part = Part::read(&bytes).unwrap();
+        let (base, header, versions, basis) = (
+            town.tree.frozen(),
+            town.doors.header.clone(),
+            town.versions.clone(),
+            town.basis(),
+        );
+        let r = Town::rebuild(base, &header, ground, &versions, &basis, &part).unwrap();
+        assert!(!r.whole(), "only the building is cut again");
+        let cut: BTreeSet<Id> = match &r.fresh {
+            Fresh::Buildings(bs) => bs.iter().flat_map(|(_, f)| f.keys().copied()).collect(),
+            _ => panic!("a building read again"),
+        };
+        let before: BTreeMap<Id, Surface> = town.surfaces.clone();
+        let (live, worker) = r.into_pair();
+        let third = live.copy();
+        for (t, r) in [
+            (&mut town, live),
+            (&mut planner, worker),
+            (&mut check, third),
+        ] {
+            t.install(r, &part)
+                .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+        }
+        let all: BTreeSet<Id> = town.surfaces.keys().copied().collect();
+        for other in [&planner, &check] {
+            assert_eq!(
+                shared(&town, other),
+                all,
+                "after the edit, still one cut of each node"
+            );
+        }
+        for (n, s) in &town.surfaces {
+            let kept = before.get(n).is_some_and(|b| b.same_cut(s));
+            assert_eq!(
+                !kept,
+                cut.contains(n),
+                "{}: only the floors cut again are new",
+                show(*n)
+            );
+        }
+        // The map's pieces each town holds apart: the re-cut floors' own (each map puts them on itself), and the open
+        // ground's pieces whose doorways onto the building the edit wrote. Nothing on any other node.
+        let apart = town.map.pieces_not_shared_with(&planner.map);
+        assert_eq!(apart, town.map.pieces_not_shared_with(&check.map));
+        let pieces = town.map.counts().0;
+        let on_ground = apart.iter().filter(|&&n| n == ground).count();
+        assert!(
+            apart.iter().all(|n| *n == ground || cut.contains(n)),
+            "only the re-cut floors' and the open ground's pieces are copied"
+        );
+        assert!(
+            on_ground * 20 < pieces,
+            "{on_ground} of the map's {pieces} pieces copied on the open ground"
+        );
+        println!(
+            "M15: {} of {pieces} pieces held apart after the edit ({on_ground} on the open ground)",
+            apart.len()
+        );
     }
 }

@@ -102,3 +102,15 @@ test('a hill in the terrain blocks sight where no tile stands', () => {
   assert.equal(map.sight(2, 1.6, 10, 2, 1.6, 60), CLEAR);
   assert.ok(Math.abs(map.groundAt(32, 5) - 10) < 0.01);
 });
+
+test('a doorway in a wall drawn whole is clear up to its lintel, and only between its jambs (C16)', () => {
+  // the wall runs unbroken across its doorway: 1.2 m wide, 2.1 m high, at the wall's middle
+  const { map } = mapOf(wall, node('house', 'eden:house', [5, 0, 5], { doorways: [[0, 0, 0, 1200, 2100]] }));
+  assert.equal(map.sight(5, 1.5, 3, 5, 1.5, 7), CLEAR); // through the opening
+  assert.equal(map.sight(4.3, 1.5, 3, 5.6, 1.2, 7), CLEAR); // and at a slant
+  assert.equal(map.sight(5, 2.5, 3, 5, 2.5, 7), BLOCKED); // the lintel and the wall over it
+  assert.equal(map.sight(6, 1.5, 3, 6, 1.5, 7), BLOCKED); // beside the jamb
+  assert.equal(map.sight(2, 1.5, 3, 2, 1.5, 7), BLOCKED); // the wall away from the door
+  // without the doorway the wall is whole
+  assert.equal(mapOf(wall).map.sight(5, 1.5, 3, 5, 1.5, 7), BLOCKED);
+});

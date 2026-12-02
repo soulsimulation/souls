@@ -40,7 +40,7 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
  if(!source)return null;const records=source.recorded,loads:Record<string,NativePose>={},bodies:Record<string,NativeCarryBody>={},observations=records.observations(at),errors:string[]=[],evidence:CarryPageFrame['evidence']={},ambiguous=new Set<string>();
  if(records.error)errors.push('carry-record:'+records.error);
  // Static construction parts keep their recorded quaternion too; the actual furnished piece path stays untouched.
- for(const n of records.nodesAt(at)){const id=n.id;if(!source.isLoadKind(n.kind)&&!observations.some(o=>o.grips.load===id))continue;
+ for(const n of records.loadNodesAt(at,new Set(observations.map(o=>o.grips.load)))){const id=n.id;
   if(n.soul||/:(body|humanoid)(@|$)/.test(n.kind))continue;
   const pose=records.pose(id,at);if(pose){loads[layerDraws(n)&&n.origin?n.origin:entityId(id)]=pose;evidence[id]=records.evidence(id,at);}
  }

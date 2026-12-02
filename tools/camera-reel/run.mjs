@@ -5,14 +5,18 @@
 // the takes joined side by side.
 //
 //   node tools/camera-reel/run.mjs (--scene <id>[,<id>…] | --set tuning|held-out) [--variants old,new]
-//        [--out <folder>] [--port 7440] [--software]
+//        [--out <folder>] [--port 7440] [--jobs N] [--software]
 //
-// --variants  comma-separated names: `old` (today's page), `new` (`?camera=new`), or `name=query` for any other
-//             (`old,old-b=` films two pages of the old camera; `new,wide=camera=new&shot=wide`). Left to right in the
+// --variants  comma-separated names: `old` (the old Follow, `?camera=old`), `new` (the page's default, the new Follow
+//             since C13), or `name=query` for any other (`old,old-b=camera=old` films two pages of the old camera;
+//             `new,wide=shot=wide`). Left to right in the
 //             side-by-side clip in this order.
 // --out       default .local/camera-reel/runs/<UTC stamp>/; one folder per scene.
 // --port      the first of 20 loopback ports (default 7440): the page's front door and launcher, the engine's four,
 //             and the launcher's shell worlds in the top ten.
+// --jobs      how many world templates run at once (default 1), each in its own process of this runner with its own 20
+//             ports (the first job's from --port, the next 20 above, …). For a machine with cores and a GPU to spare:
+//             the report's frame rates say whether it had them.
 // --software  record with SwiftShader instead of the machine's GPU.
 //
 // Per world template: the world is started once (the catalogue's template, exported to facts with its world's map; a
@@ -32,7 +36,7 @@
 // command and answer, the alignment and its residual). report.json and the printed table say which worlds started
 // and how long they took, which scenes staged and which failed, and why. Nothing here is committed: it is all under
 // .local/.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
@@ -41,13 +45,15 @@ import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage, releaseBin } from '../playtest/arena/new-engine/old-page.mjs';
 import { pairSeat, REPLICA_PKG } from '../playtest/arena/new-engine/seat.mjs';
 import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
-import { alignFrames, alignTakes, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
+import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
 import { openTake } from './take.mjs';
 import { renderLabels } from './labels.mjs';
 
 const FACTS = join(REPO_ROOT, '.local/camera-reel/facts');
 /** The escape hatch (#5342): two pages of one world further apart than this after alignment are reported first. */
 export const DRIFT_LIMIT_S = 0.2;
+/** A take whose page drew slower than this (median, frames a second) is flagged: not fit for judging camera motion. */
+export const LOW_FPS = 20;
 /** How long a world may take to start (the new engine's world, then the launcher's page shell), and the launcher's
  *  wait for that shell (its own default is 90 s): Eden 2026 takes minutes on a busy machine (#5342). */
 const WORLD_START_MS = 600_000, SHELL_WAIT_MS = 540_000;
@@ -104,11 +110,15 @@ async function setupStep(step, ctx, poll = true) {
   const seat = ctx.seats[step.who];
   let words = substitute(step.cmd, ctx);
   let { answer, state } = await toEnd(seat, words, { ...ctx, poll });
+  // a ride away from its stop (`boarding-frame-away`) is asked again every 10 s until it is back or setup runs out
+  while (state === 'refused' && /boarding-frame-away/.test(answer?.code ?? answer?.reason ?? '') && Date.now() < ctx.until - 10_000) { await sleep(10_000); ({ answer, state } = await toEnd(seat, words, { ...ctx, poll })); }
   const code = answer?.code ?? answer?.reason ?? '';
   if (state === 'refused' && /no-ground-there/.test(code) && words[1]?.startsWith('walk:')) {
     const m = nearestWalk(answer);
     if (m) { words = [...words]; words[1] = `walk:${m[1]},${m[2]}`; ({ answer, state } = await toEnd(seat, words, ctx)); }
   }
+  // a walk that ends a step short of its point (`walk.stopped-short`) is sent once more, as its refusal says
+  if (state === 'refused' && /stopped-short/.test(code)) ({ answer, state } = await toEnd(seat, words, ctx));
   if (state === 'timeout') failStage(`setup ran past setup_max_s at ${step.who}: ${step.cmd.join(' ')}`);
   if (state === 'refused') failStage(`setup refused at ${step.who}: ${step.cmd.join(' ')} → ${code || JSON.stringify(answer).slice(0, 200)}`);
   for (const [v, key] of Object.entries(step.capture ?? {})) {
@@ -307,7 +317,10 @@ function cut(scene, record, takes, dir, labels, log) {
       const startedAtMs = t.meta.frames[0].at, ticks = JSON.parse(readFileSync(join(dir, `${t.variant.name}.ticks.json`), 'utf8'));
       return { name: t.variant.name, url: t.url, size: t.meta.size, gl: t.meta.gl.renderer, software: t.meta.gl.software, frames: t.meta.frames, rows: logRows(camLog), dropped: camLog.dropped, ticks, startedAtMs, durationSec: (t.meta.frames.at(-1).at - startedAtMs) / 1000 };
     });
-    record.takes = got.map(({ name, url, size, gl, software, frames, rows, dropped, ticks }) => ({ name, url, size, gl, software, frames: frames.length, logRows: rows.length, dropped, tickRows: ticks.length }));
+    const during = { fromMs: record.startMs, toMs: record.startMs + scene.length_s * 1000 };
+    record.takes = got.map(({ name, url, size, gl, software, frames, rows, dropped, ticks }) => ({ name, url, size, gl, software, frames: frames.length, logRows: rows.length, dropped, tickRows: ticks.length, fps: drawnFps(rows, during) }));
+    record.lowFps = record.takes.filter((t) => !(t.fps.medianFps >= LOW_FPS)).map((t) => t.name);
+    log(`drawn: ${record.takes.map((t) => `${t.name} ${t.fps.medianFps} fps median, ${t.fps.p5Fps} 5th percentile, ${t.gl}`).join('; ')}${record.lowFps.length ? ` — UNDER ${LOW_FPS} FPS: ${record.lowFps.join(', ')}` : ''}`);
     const a = alignFrames(got, { startEpochMs: record.startMs, lengthS: scene.length_s });
     record.align = { startTick: a.startTick, lengthS: a.lengthS, residual: a.residual, residualOneOffset: a.residualOneOffset, behindWorld: a.behindWorld, takes: a.takes.map(({ pick: _p, ...t }) => t) };
     try { record.align.oneOffset = alignTakes(got, { startEpochMs: record.startMs, lengthS: scene.length_s }).drift; } catch { /* comparison only */ }
@@ -331,7 +344,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--software') o.software = true;
-    else if (['--scene', '--set', '--variants', '--out', '--port'].includes(k)) o[k.slice(2)] = argv[++i];
+    else if (['--scene', '--set', '--variants', '--out', '--port', '--jobs', '--part'].includes(k)) o[k.slice(2)] = argv[++i];
     else throw Error(`unknown argument ${k}`);
   }
   return o;
@@ -347,35 +360,64 @@ if (isMain(import.meta.url)) {
   const scenes = selectScenes(cat, o), variants = parseVariants(o.variants ?? 'old,new');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const out = resolve(o.out ?? join(REPO_ROOT, '.local/camera-reel/runs', stamp)), port = Number(o.port ?? 7440);
-  mkdirSync(join(out, '_labels'), { recursive: true });
+  const jobs = Math.max(1, Number(o.jobs ?? 1) || 1), worlds = byWorld(scenes);
   v2Web();
-  const bin = releaseBin(), t0 = Date.now(), report = { variants: variants.map((v) => v.name), load: os.loadavg().map((x) => +x.toFixed(1)), worlds: [], scenes: [] };
-  const labels = await renderLabels(variants.map((v) => v.name), join(out, '_labels'));
-  const writeReport = () => writeFileSync(join(out, 'report.json'), JSON.stringify({ ...report, wallS: +((Date.now() - t0) / 1000).toFixed(1) }, null, 1));
-  for (const [name, list] of byWorld(scenes)) {
-    console.error(`== ${name}: ${list.length} scene(s)`);
-    const w0 = Date.now(), world = await startWorld(name, { cat, out, port, bin });
-    const row = { name, scenes: list.length, startS: world.startS, attempts: world.attempts, loadAtStart: os.loadavg().map((x) => +x.toFixed(1)) };
-    report.worlds.push(row);
-    for (const scene of list) {
-      console.error(`== ${scene.n} ${scene.id} (${scene.world})`);
-      let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software });
-      if (!r.staged && scene.fallback && world.old) {
-        console.error(`${scene.id}: ${r.reason}; trying its fallback`);
-        const { note: _note, ...fields } = scene.fallback;
-        r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software })), fallback: true, firstReason: r.reason };
-        writeFileSync(join(out, scene.id, 'scene.json'), JSON.stringify(r, null, 1));
+  const bin = releaseBin(), t0 = Date.now(), report = { variants: variants.map((v) => v.name), jobs, load: os.loadavg().map((x) => +x.toFixed(1)), worlds: [], scenes: [] };
+  // --part <world> (set by --jobs): this process is one world's job, its report and labels under _worlds/<world>/
+  const reportFile = o.part ? join(out, '_worlds', o.part, 'report.json') : join(out, 'report.json');
+  const writeReport = () => writeFileSync(reportFile, JSON.stringify({ ...report, wallS: +((Date.now() - t0) / 1000).toFixed(1) }, null, 1));
+  if (jobs > 1 && worlds.length > 1) {
+    // one process of this runner per world template, `jobs` at a time: a world's start and a scene's cut never hold up
+    // another world's takes
+    const parts = worlds.map(([name, list]) => ({ name, row: { name, scenes: list.length, startS: null, attempts: [] }, scenes: [] })), queue = [...worlds.entries()];
+    const job = async (slot) => {
+      for (let next; (next = queue.shift());) {
+        const [i, [name, list]] = next;
+        mkdirSync(join(out, '_worlds', name), { recursive: true });
+        const child = spawn(process.execPath, [process.argv[1], '--scene', list.map((s) => s.id).join(','), '--variants', o.variants ?? 'old,new', '--out', out, '--port', String(port + 20 * slot), '--part', name, ...(o.software ? ['--software'] : [])],
+          { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, V2_BIN: bin } });
+        const end = async () => { child.kill('SIGTERM'); };
+        running.add(end);
+        const code = await new Promise((done) => child.on('exit', done));
+        running.delete(end);
+        try { const r = JSON.parse(readFileSync(join(out, '_worlds', name, 'report.json'), 'utf8')); parts[i] = { name, row: r.worlds[0], scenes: r.scenes }; }
+        catch { parts[i].scenes = list.map((s) => ({ id: s.id, n: s.n, world: name, staged: false, reason: `not staged: the world's job ended (${code}) without a report` })); }
+        report.worlds = parts.map((p) => p.row); report.scenes = parts.flatMap((p) => p.scenes);
+        writeReport();
       }
-      const { commands: _c, ...brief } = r;
-      report.scenes.push(brief);
+    };
+    await Promise.all(Array.from({ length: Math.min(jobs, worlds.length) }, (_, slot) => job(slot)));
+  } else {
+    const labelsDir = o.part ? join(out, '_worlds', o.part, '_labels') : join(out, '_labels');
+    mkdirSync(labelsDir, { recursive: true });
+    const labels = await renderLabels(variants.map((v) => v.name), labelsDir);
+    for (const [name, list] of worlds) {
+      console.error(`== ${name}: ${list.length} scene(s)`);
+      const w0 = Date.now(), world = await startWorld(name, { cat, out, port, bin });
+      const row = { name, scenes: list.length, startS: world.startS, attempts: world.attempts, loadAtStart: os.loadavg().map((x) => +x.toFixed(1)) };
+      report.worlds.push(row);
+      for (const scene of list) {
+        console.error(`== ${scene.n} ${scene.id} (${scene.world})`);
+        let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software });
+        if (!r.staged && scene.fallback && world.old) {
+          console.error(`${scene.id}: ${r.reason}; trying its fallback`);
+          const { note: _note, ...fields } = scene.fallback;
+          r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software })), fallback: true, firstReason: r.reason };
+          writeFileSync(join(out, scene.id, 'scene.json'), JSON.stringify(r, null, 1));
+        }
+        const { commands: _c, ...brief } = r;
+        report.scenes.push(brief);
+        writeReport();
+      }
+      await stopWorld(world);
+      row.wallS = +((Date.now() - w0) / 1000).toFixed(1); row.perSceneS = +(row.wallS / list.length).toFixed(1); row.loadAtEnd = os.loadavg().map((x) => +x.toFixed(1));
       writeReport();
     }
-    await stopWorld(world);
-    row.wallS = +((Date.now() - w0) / 1000).toFixed(1); row.perSceneS = +(row.wallS / list.length).toFixed(1); row.loadAtEnd = os.loadavg().map((x) => +x.toFixed(1));
-    writeReport();
   }
   writeReport();
   for (const w of report.worlds) console.log(`${w.name.padEnd(20)} start ${w.startS ?? 'FAILED'} s (${w.attempts.length} attempt(s)), ${w.scenes} scene(s) in ${w.wallS} s: ${w.perSceneS} s a scene`);
-  for (const s of report.scenes) console.log([String(s.n).padStart(2), s.id.padEnd(32), s.staged ? (s.side ? 'filmed' : 'staged, not cut') : 'FAILED', s.align?.residual ? `residual ${s.align.residual.maxS}s` : '', s.reason ?? s.cutError ?? ''].join('  '));
-  console.log(`${report.scenes.filter((s) => s.side).length}/${report.scenes.length} filmed in ${((Date.now() - t0) / 60000).toFixed(1)} min; ${join(out, 'report.json')}`);
+  const fps = (s) => (s.takes ?? []).map((t) => `${t.name} ${t.fps?.medianFps ?? '-'}/${t.fps?.p5Fps ?? '-'} fps${t.fps?.medianFps >= LOW_FPS ? '' : ' LOW'}${t.software && !o.software ? ' SOFTWARE GL' : ''}`).join(', ');
+  for (const s of report.scenes) console.log([String(s.n).padStart(2), s.id.padEnd(32), s.staged ? (s.side ? 'filmed' : 'staged, not cut') : 'FAILED', s.align?.residual ? `residual ${s.align.residual.maxS}s` : '', fps(s), s.reason ?? s.cutError ?? ''].join('  '));
+  const low = report.scenes.filter((s) => s.lowFps?.length);
+  console.log(`${report.scenes.filter((s) => s.side).length}/${report.scenes.length} filmed in ${((Date.now() - t0) / 60000).toFixed(1)} min; frame rates are median/5th percentile drawn; ${low.length} scene(s) with a take under ${LOW_FPS} fps${low.length ? ` (${low.map((s) => s.id).join(', ')})` : ''}; ${reportFile}`);
 }

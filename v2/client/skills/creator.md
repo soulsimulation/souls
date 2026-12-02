@@ -19,9 +19,12 @@ With the client a world serves (`<world url>/eden.mjs`), the command is `node ed
 2. `node souls-god.mjs describe`: everything in the world (`nodes`: `id`, `kind`, `parent`) and what you can place
    (`kinds`: each kind and the kinds it `admits`). Read it before you build, and again whenever you are unsure.
 
-If the home has no creator yet, pair first: `node souls-god.mjs pair <world url> --creator <creator grant>`. It prints
-a link and a short code; the world's owner opens the link signed in and approves. Then run `status`: while the
-pairing is still collecting its approval it waits (up to 20 s), and if the owner has not approved yet it says so.
+If the home has no creator yet, pair first, in two steps. `node souls-god.mjs pair <world url> --creator <creator grant>`
+asks once and returns: it prints a link and a short code, and nothing is left running. Give them to the world's owner,
+who opens the link signed in (or the card on the world page), checks the code and approves or declines. When they say
+they have answered, run `node souls-god.mjs start`: it waits here for the answer (up to 90 s; `--within <s>`, at most
+600). Exit 0 approved, then `status`; 1 declined or refused (if declined, do not ask again unless told to); 2 no answer
+yet: run `start` again, it waits for the same request.
 
 On a large world, save `node souls-god.mjs describe > world.json` in your scratch folder. Inspect selected JSON with
 `jq '.kinds | keys' world.json` and `jq '.nodes[] | select(.kind == "eden:ground")' world.json`; filter other kinds or
@@ -68,6 +71,7 @@ node ids the same way. This keeps the whole world out of your tool output. Refre
 | `place ... --facing <id\|n\|e\|s\|w>`, `move <id> --facing ...` | turned to face another thing or a compass point |
 | `place <kind> --in <id> --at x,y,z --row <n> --gap <m> [--along x\|z]` | a row of `n`, `--gap` metres apart, centred on `--at` (along x unless `--along z`): one batch, all or none; `names` are `1..n` west to east |
 | `place <kind> --in <id> --at x,y,z --grid <C>x<R> --gap <m>[,<m>]` | a grid, `C` along x and `R` along z, centred on `--at`; at most 64 things. With `--facing n\|e\|s\|w` they all face it. If any spot is refused, nothing is placed and the refusal names the op (`check` first to see) |
+| How parts rest | a part that stands only seated or held (a rack frame: its entry names a `foot` and it is tallest) placed loose, not into a slot, lies flat as a crew sets it down: front face up, its top along the parent's +x (a `--facing` or a yaw turns it as it lies). A beam, a 2x4 and a sheet lie as drawn. To stand a frame, place it into a stand's or a bay's slot. Rows and 2x2 grids that clear them: 2.4 m frames `--along z --gap 1.6` or `--grid 2x2 --gap 2.8,1.6` (2.44 by 1.22 m), 12 ft frames `--along z --gap 1.6` or `--gap 4,1.6` (3.66 by 1.22 m), beams `--gap 0.5` or `--gap 0.5,3.1` (0.05 by 2.74 m), 2x4s `--along z --gap 0.3` or `--gap 2.2,0.3` (1.83 by 0.04 m), sheets `--along z --gap 1.5` or `--gap 2.2,1.5` (1.83 by 1.22 m); side by side, never stacked |
 | `undo` | the newest edit taken back; the answer's `changed` says what changed |
 | `redo` | the newest undo done again, with the same ids; a new edit clears it |
 | `<edit verb> ... --build <name> --step <name>` | one step of a build: the world keeps that batch under the build's name |

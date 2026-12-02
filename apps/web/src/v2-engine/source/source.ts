@@ -36,6 +36,10 @@ export type NodeRec = {
   outline?: number[][];
   /** A floor's surfaces `[y, [[x, z] …]]` mm in its thing's frame (field 14). */
   surfaces?: [number, number[][]][];
+  /** E205: a floor's stair and ladder links (field 21, `sim::links::F_STAIRS`), each the world's own row: the link, its
+   *  kind (`eden:ladder` …), its width and bottom and top heights mm, and its points `[x, z]` mm in the floor's frame (a
+   *  face's rungs give the foot twice: climbed straight up there, then across to the face). */
+  ways?: WayRow[];
   /** Today's def ref of an imported thing (import-eden's field 2, `name@version`). */
   def?: string;
   /** Its def's params (import-eden's field 19, W3), when it has any. */
@@ -91,6 +95,26 @@ export type NodeRec = {
   entry?: Uint8Array;
 };
 
+/** E205: one stair or ladder row of a floor (`NodeRec.ways`). */
+export type WayRow = { link: string; kind: string; width: number; y0: number; y1: number; points: [number, number][] };
+
+/** E205: a floor's field 21 as `WayRow`s, read only in the shape the importer writes it (`[[link, kind, to, width, y0,
+ *  y1, [[x, z] …]] …]`); a row in any other shape says nothing. Undefined when there is none. */
+export function wayRows(v: unknown, key: (id: unknown) => string): WayRow[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const n = (x: unknown) => (typeof x === 'bigint' ? Number(x) : typeof x === 'number' ? x : NaN);
+  const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
+  let out: WayRow[] | undefined;
+  for (const r of v) {
+    if (!Array.isArray(r) || r.length < 7 || !Array.isArray(r[6])) continue;
+    const kind = text(r[1]), [width, y0, y1] = [n(r[3]), n(r[4]), n(r[5])];
+    const points = (r[6] as unknown[]).map((p) => (Array.isArray(p) && p.length >= 2 ? [n(p[0]), n(p[1])] as [number, number] : null));
+    if (!kind || ![width, y0, y1].every(Number.isFinite) || points.some((p) => !p || !p.every(Number.isFinite))) continue;
+    try { (out ??= []).push({ link: key(r[0]), kind, width, y0, y1, points: points as [number, number][] }); } catch { /* a link the page cannot name says nothing */ }
+  }
+  return out;
+}
+
 /** Where the world is: its newest part's end, world time against wall time, and the world time up to which a still
  * world wrote nothing (V5b, #3460); the worker gives the latest `quietUntil` it found with every part before it
  * played, and keeps it after (it never steps back). */
@@ -118,6 +142,9 @@ export type RunEndRec = { body: string; at: number; how: string; run?: string };
  * utterance in it (V1b). */
 export type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; hash: boolean | null; said?: SaidRec[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: RunEndRec[]; carryChanges?: CarryChange[];
   carryError?: string;
+  /** #5584: the samples, in this part, of the drawn nodes it removed (`samples` has none of theirs), in entry order; absent
+   *  when there are none. Only the carry recording reads them: a load's way down with a crew that goes as it lands. */
+  removedSamples?: SampleRec[];
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
   courses?: Record<string, number[]>;
   /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */

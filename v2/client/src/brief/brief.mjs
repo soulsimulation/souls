@@ -4,6 +4,8 @@
 // - **my room**: its name, the things in it by name (the interest set), nearest my body first, each with its id and
 //   metres when the copy places it, as many as fit, the rest left to `find`; the other bodies in it counted.
 // - **souls near**: the other Souls within SOULS_NEAR_M by name and metres, nearest first, a few: whom to ask.
+// - **to_join**: each open activity near this Soul and each wanted step (a structure's slot that can be seated now, a
+//   part that fits it), one line each ending in its exact command (`../together/join.mjs`, #5375).
 // - **work**: group work near that wants hands (crew offers to me, crews short of carriers), as the client reads it
 //   from the copy (`../carry/carry.mjs` `workLines`).
 // - **me**: what my body is doing (its act still going, else seated or standing) and what it holds.
@@ -148,7 +150,7 @@ export function roomOf(rows, me) {
  * is what my body is doing (a line), `holding` what is in its hands, `metres(row)` how far a row is from my body
  * (undefined when the copy does not place it): then the room's things go nearest first, each `<name> (<id>, <n> m)`.
  */
-export function brief(rows, { me, places, changes = [], heard = [], doing = [], souls = [], work = [], now, holding, metres, ageMs = 0, version, most = BRIEF_MOST } = {}) {
+export function brief(rows, { me, places, changes = [], heard = [], doing = [], souls = [], work = [], toJoin = [], now, holding, metres, ageMs = 0, version, most = BRIEF_MOST } = {}) {
   const at = whereOf(rows, me), room = roomOf(rows, me), mine = at?.body.id ?? me;
   const said = heard.length ? { heard: heardBlock(heard) } : {};
   if (!room) return { room: null, note: 'The copy holds nothing yet.', ...said, age: ageText(ageMs), changed: changedBlock(changes) };
@@ -181,6 +183,7 @@ export function brief(rows, { me, places, changes = [], heard = [], doing = [], 
     ...(now ? { doing: now } : {}),
     ...(holding ? { holding: holding.length ? holding : 'nothing' } : {}),
     ...(doing.length ? { in: doing } : {}),
+    ...(toJoin.length ? { to_join: toJoin } : {}),
     ...(work.length ? { work: work.slice(0, WORK_SHOWN) } : {}),
     ...said,
     ...(near.length ? { souls_near: near } : {}),

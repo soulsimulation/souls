@@ -11,10 +11,13 @@
 #                                                      client.tar is the served client (v2/client/served/build.mjs,
 #                                                      R17 #2818), each served file a `served` line of the manifest;
 #                                                      directoryd, origin.tar (install.sh origin) and units.tar (their
-#                                                      two unit files) are the directory and the viewers' origin;
+#                                                      unit files) are the directory and the viewers' origin;
+#                                                      watch.tar (install.sh watch) the watcher's look (M10);
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
 #                                                      Eden's stock with its libraries (reseed/stock, #4837); ops/
-#                                                      the placement scripts (install.sh ops), for `placement`
+#                                                      the placement scripts (install.sh ops), for `placement`;
+#                                                      templates/ the repository's own templates (worlds/templates/
+#                                                      <name>/facts.json and entry.json: `empty`, E105)
 #   bash release.sh publish <version> <sha> <date>     in a checkout of main: the tag, the GitHub Release and the
 #                                                      changelog pull request, each only if it is not there yet
 #   RELEASE_TARGET=<ssh target> bash release.sh remote stage <bundle>
@@ -26,8 +29,10 @@
 #   move <sha> [<canary world>|@eden]   the canary's pin by `deploy` (O7), then every other world's, then the gateway by
 #                                  `gateway-upgrade` (O16), then the page, then the served client
 #                                  ($LIB/client, which a world's address serves), then the directory (souls-directory)
-#                                  and the viewers' origin (souls-origin), each restarted once on the release's program
-#                                  and unit and checked healthy, else put back on its previous ones; each step done
+#                                  and the viewers' origin (souls-origin), then the watcher's look (souls-watch-look,
+#                                  $LIB/watch) where $ETC/watch.env says the operator installed it, each restarted once
+#                                  on the release's program and unit and checked healthy, else put back on its previous
+#                                  ones; each step done
 #                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
@@ -58,7 +63,9 @@
 #                                  world-aside and kinds); with <label>, resumes that reseed. check changes nothing
 #   reseed-undo <label> check|run  undoes that reseed, with the undo the release it moved to carried
 #   placement <sha> check|run      New world on this release's build ($ETC/placement.json; with none, nothing to do):
-#                                  each template of the catalogue (a folder with a `template` file) seeded, published
+#                                  each template of the catalogue (a folder with a `template` file) and each of the
+#                                  repository's the release carries (templates/, from its facts with the release's
+#                                  kinds as its entries, E105) seeded, published
 #                                  by the release's publish-template and dry-run forked by its worldd, in a folder
 #                                  beside the catalogue; check stops there and changes nothing. run then, with
 #                                  souls-place.path stopped (a placement in flight waited for) and the directory down
@@ -79,10 +86,13 @@ ETC=${RELEASE_ETC:-/etc/souls}
 UNITS=${RELEASE_UNITS:-/etc/systemd/system}
 export WORLDS_ROOT
 # The artifacts of a release, by their names under builds/<hash>/; worldd's hash is its build (O1, O7). directoryd,
-# origin.tar and units.tar (souls-directory.service, souls-origin.service) are the directory and the viewers' origin.
-ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar)
-# The two services the move restarts after the worlds and the gateway; the scratch machine runs neither (scratch.sh).
-SERVICES=${RELEASE_SERVICES-directory origin}
+# origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service) are the directory,
+# the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
+# production checkout, so each release refreshes this copy).
+ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar)
+# The services the move restarts after the worlds and the gateway; the scratch machine runs none (scratch.sh). The
+# look moves only where the operator installed it ($ETC/watch.env, v2/docs/runbook/alerts.md).
+SERVICES=${RELEASE_SERVICES-directory origin watch}
 # What moves them, carried with the release; world-aside sets a world's store objects aside for a reseed (0.133 R13);
 # assets-check, the gateway's uploads checker (#1960), goes in beside the gateway when the gateway moves; store-copy is
 # store-switch.sh's copy tool (v2/docs/runbook/store-switch.md), carried so the host need not build it; templates is
@@ -156,9 +166,12 @@ bundle() {
   bash "$(dirname "$0")/../install.sh" origin "$out/origin"
   COPYFILE_DISABLE=1 tar -C "$out/origin" -cf "$out/artifacts/origin.tar" .
   mkdir -p "$out/units"
-  cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" "$out/units/"
+  cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" \
+    "$(dirname "$0")/../units/souls-watch-look.service" "$out/units/"
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
-  rm -rf "$out/origin" "$out/units"
+  bash "$(dirname "$0")/../install.sh" watch "$out/watch"
+  COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
+  rm -rf "$out/origin" "$out/units" "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$page" -cf "$out/artifacts/page.tar" .
   # The served client (R17): its files by name, version, length and hash, as soul-client.json gives them. Its version
   # is x.y.z (build.mjs), so a minor release's (0.132) is stamped 0.132.0; a patch's (0.131.1) is its own.
@@ -181,6 +194,14 @@ bundle() {
   mkdir -p "$out/reseed/stock/library"
   cp "$(dirname "$0")/../../../../content/worlds/eden/stock.json" "$out/reseed/stock/stock.json"
   cp "$(dirname "$0")/../../../../content/library/"*.json "$out/reseed/stock/library/"
+  # The repository's own templates (E105, #5419): each worlds/templates/<name>/ holding a facts.json, with its entry
+  # point, which `placement` seeds with the whole kind library (reseed/kinds) and publishes into the catalogue.
+  mkdir -p "$out/templates"
+  for t in "$(dirname "$0")"/../../../../worlds/templates/*/facts.json; do
+    [ -f "$t" ] || continue
+    mkdir -p "$out/templates/$(basename "$(dirname "$t")")"
+    cp "$(dirname "$t")"/{facts,entry}.json "$out/templates/$(basename "$(dirname "$t")")/"
+  done
   for a in "${ARTIFACTS[@]}"; do
     lines+=("$(printf '{"name":"%s","hash":"%s","bytes":%s}' "$a" "$(hash "$out/artifacts/$a")" "$(wc -c < "$out/artifacts/$a" | tr -d ' ')")")
   done
@@ -236,13 +257,22 @@ stage() {
   install -m 644 "$from/manifest.json" "$rel/manifest.json"
   install -m 755 "$from/release.sh" "$rel/release.sh"
   for n in "${TOOLS[@]}"; do install -m 755 "$from/bin/$n" "$rel/bin/$n"; done
-  rm -rf "$rel/reseed" "$rel/ops"
+  rm -rf "$rel/reseed" "$rel/ops" "$rel/templates"
   cp -R "$from/reseed" "$rel/reseed"
   cp -R "$from/ops" "$rel/ops"
+  if [ -d "$from/templates" ]; then cp -R "$from/templates" "$rel/templates"; fi
   verify "$sha"
 }
 
-worlds() { find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
+every_world() { find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
+# A world whose worldd unit is disabled was stopped on purpose, its data kept (29 Nov: five test worlds, Gene's
+# choice). A release leaves it stopped: it is not deployed (which restarts), its gateway is not upgraded, and it is not
+# a world the release must move.
+stopped() { [ "$(systemctl is-enabled "worldd@$1.service" 2> /dev/null)" = disabled ]; }
+worlds() {
+  local w
+  for w in $(every_world); do stopped "$w" || echo "$w"; done
+}
 # The directory's store for deploy's pins: the one worldd@'s launcher reads (#1960 B6). The install's drop-in gives
 # worldd@ the secrets file after the unit's directory.env, so its store settings (only those) come from there and win,
 # as systemd reads them (0.133 ST2: the store is set in secrets.env only).
@@ -405,9 +435,10 @@ console.log(`changed: ${changed.join(" ")}`);'
 # sends: a view token for a grant no Soul holds (minted with the install's view key, two minutes), then `put` one
 # message for it. `accepted` is the directory's id for it: the gateway has its mailbox and the directory took its key.
 # Nothing reads the message (no client signs in for that grant, no page holds it) and it expires unread. Exits 1
-# unless every gateway accepted.
+# unless every gateway accepted. MAILBOX_PROBE <etc> [<world> ...]: the worlds named after <etc> were stopped on purpose
+# (worldd disabled): their gateways are not asked, as the move leaves them stopped.
 MAILBOX_PROBE='const fs = require("fs"), crypto = require("crypto"), path = require("path");
-const etc = process.argv[1], GRANT = `soul-${"f".repeat(32)}-0`;
+const etc = process.argv[1], off = new Set(process.argv.slice(2)), GRANT = `soul-${"f".repeat(32)}-0`;
 const files = fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort();
 const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/), i = w.indexOf(f); return i < 0 ? null : w[i + 1]; };
 const cborText = (s) => { const b = Buffer.from(s); const h = b.length < 24 ? [0x60 + b.length] : b.length < 256 ? [0x78, b.length] : [0x79, b.length >> 8, b.length & 255]; return Buffer.concat([Buffer.from(h), b]); };
@@ -415,8 +446,8 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
   const expires = Math.floor(Date.now() / 1000) + 120, body = `view.${expires}.${GRANT}`;
   const token = `${body}.${crypto.createHmac("sha256", Buffer.from(fs.readFileSync(viewKey, "utf8").trim(), "hex")).update(body).digest("hex")}`;
   const ws = new WebSocket(`ws://${listen}/v2/ws`); ws.binaryType = "arraybuffer";
-  let step = 0;
-  const end = (what) => { clearTimeout(t); try { ws.close(); } catch {} done(what); };
+  let step = 0, over = false;
+  const end = (what) => { if (over) return; over = true; clearTimeout(t); try { ws.close(); } catch {} done(what); };
   const t = setTimeout(() => end("no-answer"), 10_000);
   ws.onopen = () => ws.send(Buffer.from([0xa2, 0x01, 0x02, 0x02, 0x40]));
   ws.onerror = () => end("not-reachable");
@@ -437,6 +468,7 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
   if (!files.length) console.log("mailbox: no gateway here to check");
   for (const f of files) {
     const world = f.slice(8, -4), v = fs.readFileSync(path.join(etc, f), "utf8").match(/^\s*(?:export\s+)?GATEWAYD_ARGS=(.*)$/m)?.[1] ?? "";
+    if (off.has(world)) { console.log(`mailbox: ${world}: not asked, stopped on purpose (worldd@${world} is disabled)`); continue; }
     const listen = flag(v, "--listen"), viewKey = flag(v, "--view-key");
     const got = !listen ? "refused no-listen" : !viewKey ? "refused no-view-key" : await probe(world, listen, viewKey);
     if (!got.startsWith("accepted")) bad++;
@@ -456,7 +488,16 @@ mailbox() {
       fi
       node -e "$MAILBOX_CFG" "$ETC" apply "$u" "$g"
       ;;
-    check) node -e "$MAILBOX_PROBE" "$ETC" ;;
+    check)
+      local f w off=()
+      for f in "$ETC"/gateway-*.env; do
+        [ -e "$f" ] || continue
+        w=${f##*/gateway-}
+        w=${w%.env}
+        ! stopped "$w" || off+=("$w")
+      done
+      node -e "$MAILBOX_PROBE" "$ETC" ${off[@]+"${off[@]}"}
+      ;;
     *) die "mailbox plan|apply|check" ;;
   esac
 }
@@ -475,6 +516,7 @@ move() {
   worldd=$(artifact "$rel/manifest.json" worldd) gw=$(artifact "$rel/manifest.json" gatewayd)
   page=$(artifact "$rel/manifest.json" page.tar) client=$(artifact "$rel/manifest.json" client.tar)
   all=$(worlds)
+  for w in $(every_world); do ! stopped "$w" || echo "move: $w stays stopped: worldd@$w is disabled"; done
   [ -n "$all" ] || refuse "release.no-worlds: nothing under $WORLDS_ROOT/worlds"
   # @eden: Eden's world (the cut-over's, $ETC/cutover.env), the canary of a release that reseeded it (0.133 R13)
   if [ "$canary" = @eden ]; then
@@ -525,7 +567,7 @@ move() {
   if [ -f "$rel/moved/gateway" ]; then
     echo "move: the gateway already moved by this release"
     for w in $changed; do
-      case $w in key | directory) ;; *) echo "move: souls-gateway@$w restarts for its mailbox"; systemctl restart "souls-gateway@$w" || true ;; esac
+      case $w in key | directory) ;; *) stopped "$w" || { echo "move: souls-gateway@$w restarts for its mailbox"; systemctl restart "souls-gateway@$w" || true; } ;; esac
     done
   else
     echo "move: gateway-upgrade to ${gw:0:16}…"
@@ -573,6 +615,14 @@ move() {
       origin)
         service "$rel" origin souls-origin.service origin.tar 200 \
           "${RELEASE_ORIGIN_URL:-http://localhost:7320}$(stream_path "${order[@]}")"
+        ;;
+      watch)
+        # Its token is set (the runbook makes one), so a look asked without it answers 401: up, and still guarded.
+        if [ -f "$ETC/watch.env" ]; then
+          service "$rel" watch souls-watch-look.service watch.tar 401 "${RELEASE_WATCH_URL:-http://127.0.0.1:8091}/ops/watch"
+        else
+          echo "move: no $ETC/watch.env: the watcher's look is not installed on this machine"
+        fi
         ;;
     esac
   done
@@ -761,6 +811,13 @@ catalogue() (
     if [ -f "$t/template" ]; then echo "$(basename "$t") $(hash "$t/template")"; fi
   done
 )
+# The repository's templates a staged release carries (bundle: worlds/templates/<name>/facts.json), one name a line.
+repository() (
+  shopt -s nullglob
+  for t in "$1"/templates/*/facts.json; do
+    basename "$(dirname "$t")"
+  done
+)
 # swap <new> <live> <prev>: the previous <live> kept as <prev> (replacing an older one), then <new> renamed to <live>,
 # over a file in one rename, so it is never missing. Returns 1 at the first failure, with what it did recorded.
 swap() {
@@ -839,7 +896,7 @@ republish() {
 }
 
 placement() {
-  local sha=${1:-} act=${2:-} cfg=$ETC/placement.json rel lib tpl pin h w next was now names t s dir= plan=()
+  local sha=${1:-} act=${2:-} cfg=$ETC/placement.json rel lib tpl pin h w next was now names own t s dir= plan=()
   [[ $sha =~ ^[0-9a-f]{40}$ ]] && { [ "$act" = check ] || [ "$act" = run ]; } || die "placement <sha> check|run"
   rel=$DATA/releases/$sha
   [ -f "$rel/manifest.json" ] || refuse "release.not-staged: $sha"
@@ -863,12 +920,29 @@ placement() {
   rm -rf "$next"
   mkdir -p "$next"
   was=$(catalogue "$tpl")
-  names=$(awk '{print $1}' <<< "$was" | paste -sd ' ' -)
-  echo "placement: ${sha:0:12}: worldd ${h:0:16}…, templates: ${names:-none}"
+  # The catalogue's templates, and the repository's own the release carries (E105: `empty`), which are made again from
+  # the repository each release, with the release's whole kind library as their entries, whether or not one is there.
+  own=$(repository "$rel")
+  names=$({ awk '{print $1}' <<< "$was"; printf '%s\n' $own; } | awk 'NF' | sort -u | paste -sd ' ' -)
+  echo "placement: ${sha:0:12}: worldd ${h:0:16}…, templates: ${names:-none}${own:+ (from the repository: $(paste -sd ' ' - <<< "$own"))}"
   for t in $names; do
     [[ $t != .* ]] || refuse "release.placement-stray: $tpl/$t is listed by the directory as a template no release can name: move it out"
   done
-  for t in $names; do republish "$t" "$tpl/$t" "$next/$t" "$w" "$rel/bin/templates"; done
+  for t in $own; do
+    [[ $t =~ ^[a-z0-9][a-z0-9-]*$ ]] || refuse "release.template-unreadable: the repository's template '$t' is not a name the directory lists"
+  done
+  for t in $names; do
+    if [ -f "$rel/templates/$t/facts.json" ]; then
+      # its facts and entry point as the repository has them, its entries the release's kinds (reseed/kinds)
+      [ -d "$rel/reseed/kinds" ] || refuse "release.template-unreadable: $t: this release carries no kinds"
+      mkdir -p "$next/$t/source"
+      cp "$rel/templates/$t/"*.json "$next/$t/source/"
+      cp -R "$rel/reseed/kinds" "$next/$t/source/entries"
+      republish "$t" "$next/$t/source" "$next/$t" "$w" "$rel/bin/templates"
+    else
+      republish "$t" "$tpl/$t" "$next/$t" "$w" "$rel/bin/templates"
+    fi
+  done
   cmp -s "$w" "$lib/worldd" || plan+=("the library's worldd")
   diff -rq "$rel/ops" "$lib/ops" > /dev/null 2>&1 || plan+=("its ops/")
   [ "$pin" = "$h" ] || plan+=("the pin (was ${pin:0:16}…)")

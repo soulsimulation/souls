@@ -2,12 +2,13 @@
 //   node --test tools/camera-reel/reel.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alignFrames, alignTakes, findKey, pickList, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl } from './reel.mjs';
+import { alignFrames, alignTakes, drawnFps, findKey, pickList, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl } from './reel.mjs';
 import { parseRange } from './sheet.mjs';
 
 test('variants are named query strings; new ones need no code', () => {
-  assert.deepEqual(parseVariants('old,new'), [{ name: 'old', query: '' }, { name: 'new', query: 'camera=new' }]);
-  assert.deepEqual(parseVariants('old,old-b='), [{ name: 'old', query: '' }, { name: 'old-b', query: '' }]);
+  assert.deepEqual(parseVariants('old,new'), [{ name: 'old', query: 'camera=old' }, { name: 'new', query: '' }]);
+  assert.deepEqual(parseVariants('old,old-b=camera=old'), [{ name: 'old', query: 'camera=old' }, { name: 'old-b', query: 'camera=old' }]);
+  assert.deepEqual(parseVariants('new,new-b='), [{ name: 'new', query: '' }, { name: 'new-b', query: '' }]);
   assert.deepEqual(parseVariants('wide=camera=new&shot=wide'), [{ name: 'wide', query: 'camera=new&shot=wide' }]);
   assert.throws(() => parseVariants('old,old'), /each name once/);
   assert.throws(() => parseVariants('mystery'), /no variant mystery/);
@@ -82,4 +83,16 @@ test('takes are picked frame by frame by the tick each frame showed; a stall is 
   assert.ok(late.residual.maxS <= 0.04, JSON.stringify(late.residual));
   assert.ok(late.residualOneOffset.maxS > 0.7, JSON.stringify(late.residualOneOffset));
   assert.equal(pickList(['a.jpg', 'b.jpg']), "ffconcat version 1.0\nfile 'a.jpg'\nduration 0.040000\nfile 'b.jpg'\nduration 0.040000\nfile 'b.jpg'\n");
+});
+
+test('a take\'s drawn frame rate: the median and the slowest twentieth, inside the scene only', () => {
+  // 40 frames at 20 ms, then one 500 ms stall, then 2 more; frames before the scene are left out
+  const rows = [[0, 1], [400, 1]];
+  for (let i = 0; i <= 40; i++) rows.push([1000 + i * 20, 2]);
+  rows.push([2300, 3], [2320, 3]);
+  assert.deepEqual(drawnFps(rows, { fromMs: 1000, toMs: 3000 }), { frames: 43, medianFps: 50, p5Fps: 50 });
+  const slow = Array.from({ length: 20 }, (_, i) => [i * 100, 1]);
+  slow.push([1900 + 400, 1]);
+  assert.deepEqual(drawnFps(slow), { frames: 21, medianFps: 10, p5Fps: 2.5 });
+  assert.deepEqual(drawnFps([[5, 1]]), { frames: 1, medianFps: null, p5Fps: null });
 });

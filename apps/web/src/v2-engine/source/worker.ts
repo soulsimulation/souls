@@ -10,7 +10,7 @@ import * as replica from 'replica';
 import { decode } from 'cborg';
 import { encode } from './profile.ts';
 import { sha256Hex } from '@souls/world-compiler';
-import { publicLinks, publicSoul, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
+import { publicLinks, publicSoul, wayRows, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
 import { readChanged } from './changed.ts';
 import { skyFields } from './sky-record.ts';
@@ -124,6 +124,8 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(f.get(12))) rec.solids = rows(f.get(12));
   if (Array.isArray(f.get(13))) rec.slots = rows(f.get(13));
   if (f.has(14)) rec.surfaces = (f.get(14) as unknown[][]).map((r) => [num(r[0]), rows(r[1])!]);
+  const ways = wayRows(f.get(21), key); // E205: a floor's stair and ladder links (`sim::links::F_STAIRS`)
+  if (ways) rec.ways = ways;
   if (Array.isArray(f.get(16))) rec.line = rows(f.get(16));
   if (f.has(17)) rec.lineWidth = num(f.get(17));
   if (f.has(18)) rec.waterLevel = num(f.get(18));
@@ -287,7 +289,10 @@ async function run(stream: URL) {
     // First-day round 4: when each still thing on a course moves on (a balloon at its stop takes off). A part that spans
     // the kept time's start also says it as of that start, as the parts before it, which are given none, would have.
     const leaves = kept ? { ...(rest.from < keepFrom ? courseLeaves(replica.courseAt, onCourse(), keepFrom) : {}), ...courseLeaves(replica.courseAt, onCourse(), rest.to) } : {};
-    if (rest) post({ t: 'part', p: { ...rest, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}) } }, transfer);
+    // #5584: a node this part removed (not one only hidden: it is still known), in a frame that is still drawn
+    const ended = new Set(gone.filter(id => !known.has(id)));
+    const removedSamples = ended.size ? samples.filter(s => ended.has(s[0]) && drawn.has(s[1])) : [];
+    if (rest) post({ t: 'part', p: { ...rest, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}) } }, transfer);
     else post({ t: 'snapshot', s: { nodes: visible, removed: gone } }, transfer);
   };
   // #4535: a baseline in a format this page's bundle cannot read is never played: the page reloads for the new one

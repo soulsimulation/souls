@@ -37,6 +37,18 @@
     -850,
     1900,
     0
+   ],
+   "joins": [
+    {
+     "to": "bent_a",
+     "own": "end_l",
+     "its": "seat_front_l"
+    },
+    {
+     "to": "bent_b",
+     "own": "end_r",
+     "its": "seat_back_l"
+    }
    ]
   },
   "rail_r": {
@@ -49,6 +61,18 @@
     850,
     1900,
     0
+   ],
+   "joins": [
+    {
+     "to": "bent_a",
+     "own": "end_l",
+     "its": "seat_front_r"
+    },
+    {
+     "to": "bent_b",
+     "own": "end_r",
+     "its": "seat_back_r"
+    }
    ]
   },
   "joist_back": {
@@ -61,6 +85,14 @@
     0,
     2000,
     -900
+   ],
+   "joins": [
+    {
+     "to": "rail_l"
+    },
+    {
+     "to": "rail_r"
+    }
    ]
   },
   "joist_front": {
@@ -73,6 +105,14 @@
     0,
     2000,
     900
+   ],
+   "joins": [
+    {
+     "to": "rail_l"
+    },
+    {
+     "to": "rail_r"
+    }
    ]
   },
   "sheet": {
@@ -85,6 +125,14 @@
     0,
     2038,
     0
+   ],
+   "joins": [
+    {
+     "to": "joist_back"
+    },
+    {
+     "to": "joist_front"
+    }
    ]
   },
   "flight": {
@@ -97,6 +145,11 @@
     3500,
     0,
     0
+   ],
+   "joins": [
+    {
+     "to": "rail_r"
+    }
    ]
   }
  },

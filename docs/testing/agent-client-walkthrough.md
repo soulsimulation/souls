@@ -176,6 +176,8 @@ node eden.mjs carry leave "$CREW"; (cd ../b && node eden.mjs carry leave "$CREW"
 crew that comes apart (one leaves, one stops while the other walks on, or the load meets something) sets the load down
 where it is: both `wait`s show `{"kind":"carry","what":"set-down","load":"<its name>","why":"partner-left"}` (or
 `carriers-apart`, `carry-blocked`), and `carry list` then shows `holds: []`.
+A `carry-blocked` answer's `next` is the take again; the take's `next` is the `carry to` with `--via` the first clear
+point the world named.
 
 ## 10. Build a rack bay and take it down (four Souls, a seeded yard)
 
@@ -202,7 +204,19 @@ empty slot says what fits (`takes`), how many carry it (`hands`), and, from the 
 the empty slots it `waits_on` (a beam waits on the frames it joins); a crew whose goal is that slot is named under
 `bringing`. With every slot filled it says `status: built`.
 
-A seated frame stays held by whoever is left in its crew until beams join it. The second frame goes to `upright_b`
+`look`'s `to_join` gives a bay near in one count line (`9 of 26 places filled, 1 being brought, 3 more can be
+filled now: look <id>`), then the places that wait on nothing and no crew is bringing, nearest loose part first, each ending in its
+`carry open`. `look <bay id>` prints every place, and under `can_fill` the places that can be filled now with their
+`carry open` lines as `look` gives them, for a bay whose places `look`'s four lines left out. Where the world states which frames are braced, a frame's holder is
+told `braced: it stands without its holders` or `not braced: it stands only while held`.
+
+`help rack bay` prints the bay's own how-to from its entry (who carries what, what waits on what, when the holders
+can let go). A part an open crew is already for gets no second crew: `carry open` answers `carry-load-claimed` and its
+`next` is the `join` of that crew.
+
+A seated frame stays held by whoever is left in its crew until beams join it. Once a beam is seated on each side,
+`look`'s `to_join` tells the frame's holders to let go (`carry leave`); a seated beam's crew is told at once, and every
+crew once the bay is built. The second frame goes to `upright_b`
 the same way, then the beams to `beam_low_l`, `beam_low_r`, `beam_high_l`, `beam_high_r`; `part unseat` takes each
 out again, `part put "$CREW" here` lays it on the ground. `node eden.mjs help carry` has every step.
 

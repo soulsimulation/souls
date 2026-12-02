@@ -1138,7 +1138,7 @@ pub fn way_rows(
         }
     };
     let mut stairs = Vec::new();
-    let mut row = |kind: &str, path: [[i64; 2]; 2], bottom: i64, top: i64, width: i64, to: i64| {
+    let mut row = |kind: &str, path: &[[i64; 2]], bottom: i64, top: i64, width: i64, to: i64| {
         let k = stairs.len();
         stairs.push(J::Obj(vec![
             ("id".to_owned(), J::s(&format!("{id}-{kind}-{k}"))),
@@ -1147,7 +1147,7 @@ pub fn way_rows(
             ("to".to_owned(), n(to)),
             (
                 "path".to_owned(),
-                J::Arr(path.into_iter().map(pt).collect()),
+                J::Arr(path.iter().copied().map(pt).collect()),
             ),
             ("width".to_owned(), n(width)),
             ("y0".to_owned(), n(bottom)),
@@ -1156,12 +1156,21 @@ pub fn way_rows(
     };
     for s in &w.stairs {
         let to = level_at(s.top, s.to);
-        row("stairs", [s.from, s.to], s.bottom, s.top, s.width, to);
+        row("stairs", &[s.from, s.to], s.bottom, s.top, s.width, to);
     }
+    // A ladder up a face is its rungs (N14): its row gives its foot twice, so the world climbs it straight up there
+    // (`sim::links`), not along a slope from the foot to the face.
     for l in &w.ladders {
         let path = l.path(half);
         let to = level_at(l.top, path[1]);
-        row("ladder", path, l.bottom, l.top, l.width, to);
+        row(
+            "ladder",
+            &[path[0], path[0], path[1]],
+            l.bottom,
+            l.top,
+            l.width,
+            to,
+        );
     }
     (floors, stairs)
 }
@@ -1173,6 +1182,12 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     let text = declared.as_deref().unwrap_or(text);
     // A kind that declares ways holds floors, seeded or not: a creator's place of one brings them (`placed::way_ops`).
     let with_ways = declared_ways(entries)?;
+    // E107: the kinds whose entry says the ground under their slots stays open (`geometry.under`), by plain name.
+    let open_under: BTreeSet<String> = (entries.iter())
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .filter(replica::kinds::defined::under_open)
+        .filter_map(|e| Some(plain(e.get("kind")?.str()?).to_owned()))
+        .collect();
     let f = json::parse(text)?;
     if s(&f, "format")? != "souls/import-eden/1" {
         return Err("not a souls/import-eden/1 file".into());
@@ -1522,6 +1537,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 })
                 .collect::<R<_>>()?;
             fields.insert(F_SLOTS, Value::Array(rows));
+        }
+        if open_under.contains(entry_name(&kind, &fields)) {
+            fields.insert(replica::kinds::defined::F_UNDER_OPEN, Value::Uint(1));
         }
         let mut pose = pose4(need(t, "pose")?)?;
         if let (Some(n), Some(p)) = (slot, t.get("parent").and_then(Json::str))

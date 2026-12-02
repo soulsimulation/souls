@@ -27,6 +27,7 @@ import { checkStep, arrivalChecks, mine } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
 import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON } from './script.mjs';
+import { seenWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
 const CLEANUP = new Set();
@@ -57,7 +58,7 @@ export async function firstDay(opts) {
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, browser = null, agentDir = null, sessionId = null, soul = null, settings = null;
+  let stack = null, browser = null, agentDir = null, sessionId = null, soul = null, settings = null, archiveMade = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, JSON.stringify(e) + '\n');
   // From S6's "I approved it." on, one agent process for every later ask (`liveSession`), as a person keeps one session
   // open; S4's turns each start their own (they need a fresh process and the person's settings between turns).
@@ -91,6 +92,24 @@ export async function firstDay(opts) {
     browser = await openBrowser({ out, headed, profile: target.profile ?? null });
     const page = await browser.context.newPage(), con = watchConsole(page);
     const home = target.site ? new URL('/', target.site).href : new URL('/', worldPage).href;
+    // memory M1 (#5481): on the live site, every world the run's account makes is archived at the end, also when the run
+    // stops half way (a signal runs CLEANUP); a world left running holds about 1.9 GB for ever (fd-god-a, 27 Nov)
+    if (target.site) {
+      const keeper = await browser.context.newPage();
+      await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+      // signed out, the account can make no world (the run stops at its sign-in check below)
+      const before = await seenWorlds(keeper).catch((e) => { log(`worlds before the run: ${e.message}`); return null; });
+      if (before) {
+        archiveMade = async () => {
+          CLEANUP.delete(archiveMade); archiveMade = null;
+          await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+          rep.archived = await archiveMadeSince(keeper, before);
+          if (rep.archived.length) log(`archived the worlds this run made: ${JSON.stringify(rep.archived)}`);
+          if (!allArchived(rep.archived)) { rep.aborted ??= 'a world this run made is still running'; log(rep.aborted); }
+        };
+        CLEANUP.add(archiveMade);
+      }
+    }
 
     // S1 home page
     let s = def('S1'), n = con.errors.length, t0 = Date.now();
@@ -396,12 +415,18 @@ export async function firstDay(opts) {
     return finish();
   } finally {
     live?.close();
+    await archiveNow();
     await browser?.close().catch(() => {});
     if (agentDir) log(`stopped ${stopAgentProcesses(agentDir)} agent process(es)`);
     await stack?.stop();
   }
 
+  async function archiveNow() {
+    await archiveMade?.().catch((e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; log(rep.aborted); });
+  }
+
   async function finish() {
+    await archiveNow();
     rep.endedAt = new Date().toISOString();
     rep.soul = soul;
     const toJudge = steps.filter((x) => x.judged !== false && !x.skipped && x.shots?.length);

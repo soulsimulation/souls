@@ -43,8 +43,10 @@ export function postureKind(activity: string, base?: string): PostureKind {
  */
 export type PostureNow = { rise?: number; tilt?: { act: string; k: number }; flat?: { act: string; k: number; ago?: number }; frame?: ActivityFrame | null; activity?: 'sit-down' | 'stand-up'; since?: number; settle: number };
 /** A change of posture in the record: the activity (and base) before it, the activity after it, its age (s); `before`:
- *  the change before it, when that was still being drawn as this one came. */
-export type PostureChange = { from: string; fromBase?: string; to: string; age: number; fromAge?: number; fromWalk?: { weight: number; distance: number }; before?: PostureChange };
+ *  the change before it, when that was still being drawn as this one came. `timing` (P5d): the world's record of the sit
+ *  or rise it is (seconds, relative to the change): its start, its contact with the seat, and when its glide lands (a
+ *  sit's end; a rise's step off). With it the seat clip plays over the record (seat-transition.ts). */
+export type PostureChange = { from: string; fromBase?: string; to: string; age: number; fromAge?: number; fromWalk?: { weight: number; distance: number }; before?: PostureChange; timing?: { start: number; contact: number; land: number } };
 
 const S = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
 type Phase = { s: number; at: (u: number) => Omit<PostureNow, 'settle'> & { settle?: number } };
@@ -195,5 +197,6 @@ export function blendFrames(prev: ActivityFrame | null, cur: ActivityFrame | nul
   const out: ActivityFrame = { ...near, pairedContact: !!(prev?.pairedContact || cur?.pairedContact), hands: hands[0] || hands[1] ? hands : null, handW: w, rootHands: undefined, lying: lying ? { ...lying, raise: mix(prev?.lying?.raise, cur?.lying?.raise) } : null,
     feetOut: mix(prev?.feetOut, cur?.feetOut), hop: mix(prev?.hop, cur?.hop), lean: mix(prev?.lean, cur?.lean), side: mix(prev?.side, cur?.side), look: mix(prev?.look, cur?.look) };
   if (prev?.mouth !== undefined || cur?.mouth !== undefined) out.mouth = mix(prev?.mouth, cur?.mouth);
+  if (prev?.lookYaw !== undefined || cur?.lookYaw !== undefined) out.lookYaw = mix(prev?.lookYaw, cur?.lookYaw);
   return out;
 }

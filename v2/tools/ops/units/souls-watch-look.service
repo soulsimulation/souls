@@ -1,0 +1,18 @@
+# The watcher's look (O15 #2808, M10 #5490; v2/docs/runbook/alerts.md): GET /ops/watch answered from files only, on
+# loopback; the front door routes /ops/watch to it. It runs the copy each release puts in /usr/local/lib/souls/watch
+# (install.sh watch, release.sh move), which the souls user can read; a release moves it only on a machine whose
+# operator installed the look (/etc/souls/watch.env, which holds its token).
+[Unit]
+Description=Souls watcher look, GET /ops/watch from files only (O15, M10 #5490)
+After=network-online.target
+
+[Service]
+User=souls
+EnvironmentFile=/etc/souls/watch.env
+ExecStart=/usr/bin/node /usr/local/lib/souls/watch/watch/look.mjs --root /var/lib/souls/worlds --port 8091 --host 127.0.0.1
+Restart=always
+RestartSec=2
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

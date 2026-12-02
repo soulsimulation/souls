@@ -27,6 +27,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   shares a step with another's floor). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
   past that is refused `edit.checker-busy` at once and sent again by its sender (`refused_busy`). Nothing to do for
   one slow edit; a `whole.count` that keeps growing names the kind of edit to make cheaper.
+- **Was it planned?** [alerts.md](alerts.md#unplanned-restarts) says which restarts count as unplanned, what message
+  each sends, and the read-only command that counts them since a release, with the reasons (#5640).
 - **Exit 87, `disk-failed`.** The world's log or text store failed to write (`worldd: disk-failed: <reason>` in the
   journal), so it stopped rather than run on without a record of what happened. It restarts from its log, as after
   any exit. If it keeps coming back, check the disk (free space, read-only mount, errors) and the text store's
@@ -185,7 +187,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   on the machine (`world-limits.mjs`, slug to instance through the world-authority map) and runs `systemctl
   daemon-reload`; the cap applies at the world's next start, or at once with `memory-bounds.sh apply` (below). A
   world not listed keeps the unit's `MemoryMax=2G`. Each world's own `MemoryMax` is what ends a world that overruns, so
-  only that world is killed and restarted; `souls.slice`'s 18 GB (14 GB until 24 Nov) is a backstop sized never to be reached (24 Nov: a 3 GB
+  only that world is killed and restarted; `souls.slice`'s 24 GB (14 GB until 24 Nov, 18 GB until 29 Nov) is a backstop sized never to be reached (24 Nov: a 3 GB
   slice cap ended Eden when a fourth world started), and its `MemoryLow` of 2 GB lets Eden's own `MemoryLow` count. To
   put the slice and the limits on a machine live, restarting nothing: `sudo bash v2/tools/ops/memory-bounds.sh apply`
   (it backs up what it replaces and prints the undo, `memory-bounds.sh undo <backup>`); `memory-bounds.sh check` reads
@@ -198,6 +200,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   `MemoryHigh` at 75 % of the limit: no exit in 10 s, the neighbours' tick 99th percentile up 11 and 18 %), a world held slow instead of restarted.
   A world past `MemoryMax` is ended by the kernel (`oom-kill`) and restarted; file cache from log writes is reclaimed
   before that and never ends a world.
+  A world runs with two allocator arenas (`MALLOC_ARENA_MAX=2` in `worldd@.service`), and 30 s after it first
+  listens it gives back, once, the memory its start-up freed; its log says `memory: start-up memory given back:
+  anonymous <before> MB before, <after> MB after, in <n> ms` (M2, #5482). Before this an idle world held about twice
+  what it used. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
+  units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
+  its next start.
 
 ## Never held
 

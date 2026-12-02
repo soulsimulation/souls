@@ -100,7 +100,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at
    all, or with no such point within 15 m, is refused `spot-none-free`. A target with no standing place on its 10 rings
    (the middle of a pond wider than they reach) has the rings go on out to 15 m, to the first with one: the walk ends on
-   its nearest bank, and only a target with none within 15 m is refused `spot-none-near` (0.133). A done walk's
+   its nearest bank, and only a target with none within 15 m is refused `spot-none-near` (0.133). Both refusals say
+   in their words (field 8) what keeps the walker from a place (no ground under it, no place there it can reach on
+   foot, no place there free to it; not yet which body or way keeps it off) and what to do next; so do a birth's
+   refusals, `birth-off-surface` and `birth-no-free-place` (#5582).
+   The open ground reaches as far as its terrain's tiles, whether or not anything stands there (#5582). A done walk's
    `souls:move-ended` carries field 7: how far from its target the body ended, mm (0 on or inside its area; to a body,
    from that body), which the client gives as `away_m` on the walk's receipt. A walk that ends any other way
    (refused, stopped, replaced, timed out) carries none. **A goal in a doorway or on a stair (#5254).** A point within
@@ -112,9 +116,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    with no ground within 0.4 m is refused at the start, below). **A point on the open ground
    (FOR-FABLE 14, the client's `walk x,z`).** A walk to a point of the open ground, its height not read, goes to the
    ground a body may stand on at that point on the plan, the open ground's own (at its terrain's height) or a floor's
-   (a deck's top, a frame's standing place, a room), whichever is nearest the walker's own level, those its walk
-   may reach first: a Soul on a frame's standing place sent to a
-   point beside the frame's foot climbs down to it; one on a deck sent to a point on it stays up. A point with no such
+   (a deck's top, a room), whichever is nearest the walker's own level, those its walk may reach first: a Soul on
+   a deck sent to a point beside a frame's foot climbs down to it; one sent to a point on the deck stays up. A point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
    stair's clearance is moved out of it as above.
@@ -180,7 +183,11 @@ or set down a tick ago is reached where it is, not where the walkers' town last 
 change its ground), and a form's approach to a thing in a slot walks to the slot's point, not its holder's origin.
 
 **Aimed moves** (0.134 B1). A move that touches nothing says so with the effector `aim` (`{1: 4}`): a point, a wave, a
-nod, a bow and a look aim at their target instead of reaching it. An aimed move has no contact, and its reach is the
+nod, a bow and a look aim at their target instead of reaching it. An aimed move that takes one hand takes the free hand
+on its target's side (P4e, `Reach::side`): worldd compares the body's forward (its facing turning +x; in a slot, the
+thing's +z, the way its seat faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
+for a body in a slot of a thing whose entry has a `ride` (a thing with only a `vehicle` is not excluded), or when a
+running move holds that hand (a thing carried in it does not), it takes the first free hand as before. The record's `limbs` name the hand, and the page raises that arm. An aimed move has no contact, and its reach is the
 target's distance, as the geometry measures it, up to `AIM_MOST` (20 m). Every other move touches, and its reach
 stays at most `REACH_MOST` (700 mm), so a hand still reaches no farther than an arm. Within 20 m distance alone is
 checked; a wall between does not block an aim. Beyond it, up to `SIGHT` (60 m, the client's sight), an aim at a thing
@@ -200,12 +207,41 @@ body to face it first (worldd's `face_to`), near or far; the page draws that tur
 the model geometry, and a point to stand at. Sitting and lying are moves (`sit.diag`, `lie.diag`). At a move's contact
 instant the controller hands the body from the floor into the slot (`Controller::slot_in`, T4's hand-off from mover to
 slot) with the stance the request named. Postures are the controller's stance input: stand, sit, lie. Rising
-(`rise.diag`) is the reverse: at contact the body is handed back onto the floor at the stand point
-(`Controller::stand`).
+(`rise.diag`) is the reverse: at contact the body is handed back onto the floor where it sat (`Controller::stand`).
+
+Neither is a jump (P4d). Over the sit's start-up the world glides the body from where it stands onto its place in the
+seat (`Controller::glide`: a short straight move of the root by a time, eased `u²(3 - 2u)`, with no driver), so
+contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
+long as a sit's lowering), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
+support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
+pushed under a table) the body is handed over at contact as before. A sit (not a lie) turns the body the way the seat
+faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
+seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
+body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the
+thing's +z: right for a chair, an armchair, a bench, a pew or a theatre row, wrong for a seat whose stand point is on
+another side (a picnic table's far seats, a chess table's, logs round a fire, amphitheatre steps); a facing per slot
+is its own task. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
+Each sit, lie and rise is written as a `souls:form-move` record (the move, the seat's thing as its target, its start
+and phase ends), and again with how it ended when it is cut short, so a viewer plays its clip over the world's time.
 
 - **Reserved at commit.** One tick's requests are taken together and ordered by a stable key: the body's id, then the
   seat's. The first takes the seat. Each later request is refused `place-taken`, and the refusal names the holder. The
   hold is keyed by the seat's thing, so finding the holder is one lookup, never a scan.
+- **A sit keeps clear of other bodies** (P4e). Another body on the seat's floor, nearer the seat's place than the
+  sitter (at the same distance, a lower id, so two side by side never refuse each other for good), standing still
+  within the landing room (315 mm, `controller::LANDING_ROOM`) of the line from the sitter to its place refuses the
+  sit, lie or standing slot `place-way-taken`, naming that body (the lowest id) and saying to ask again once it has
+  moved, or ask it to move; nothing is reserved and nothing moves. One moving across that line (a glide or a carry in
+  progress, or any velocity: a walk) holds the request in place, unanswered (`slots::WAY_CROSSING`,
+  `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and ended `left` if the Soul
+  leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and the sit is refused by
+  name. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
+within it behind or beside the seat's place is in the way too. No timeout is added. A sit beyond the move's reach is refused
+  `out-of-reach` by the move, never for its way, and boarding a cabin at its stop is never judged for the way. A
+  queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
+  risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
+  when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
+  (`Slots::way_refused`).
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.
@@ -244,8 +280,13 @@ slot) with the stance the request named. Postures are the controller's stance in
   free (a seat moving with its cabin counts only at its own stop, `Slots::at_own_stop`), placed at the floor's nearest
   legal point (`resume-placed`), where its next walk is answered. Rule 9 above has the whole restart rule. A thing's
   boxes are refreshed when an edit changes anything under it.
-- **A taken stand point.** `slots::clear_spot` finds the nearest clear point, and the body walks there. It never
-  appears there.
+- **A taken stand point.** A rise never lands on a standing body (P4e): `slots::rise_point` passes over each point
+  within the landing room of another body standing there, so with one at the stand point the rise climbs out as
+  above, to the nearest clear floor (`climb-out`), or ends `off-surface` with the body seated when there is none, its
+  words naming the body that stands there. A body moving across the stand point when the rise is asked holds it in
+  place, seated and unanswered (`place-way-crossing`), until it is clear; riders leaving a cabin at its stop are not
+  held.
+  `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
 
 ## Moves from the gateway (I4b)
 

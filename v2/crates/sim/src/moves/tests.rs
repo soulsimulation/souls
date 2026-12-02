@@ -11,7 +11,7 @@ use replica::ids::{Id, Minter, Scope};
 use replica::moves::{Effector, Move};
 use replica::pose::{Frame, Quat, Vec3, fixture};
 
-use super::{Fired, Moves, Reach, library, load};
+use super::{Fired, Moves, Reach, Side, library, load};
 use crate::controller::Controller;
 use crate::ground::Piece;
 use crate::mover::Surface;
@@ -529,4 +529,74 @@ fn a_look_or_point_at_a_seen_thing_beyond_reach_is_made_from_afar() {
         aimed_at("touch", &touch).expect_err("an arm").name,
         "out-of-reach"
     );
+}
+
+/// P4e R3's geometry: every distance within reach, and the side of the body each target lies on.
+struct Sided(Option<Side>);
+
+impl Reach for Sided {
+    fn distance(&self, _: Id, _: &Effector, _: Option<&Name>, _: Id, _: &Name) -> Option<i64> {
+        Some(0)
+    }
+    fn side(&self, _: Id, _: Id, _: &Name) -> Option<Side> {
+        self.0
+    }
+}
+
+/// The hands content move `name`'s record takes when its target lies on `side`, with `held` held by another skill.
+fn hands_of(name: &str, side: Option<Side>, held: Option<&str>) -> Vec<String> {
+    let mv = content_move(name);
+    let mut w = world();
+    if let Some(h) = held {
+        let other = SkillShape {
+            name: Name::new("test:hold").unwrap(),
+            claims: vec![Want::Named(Name::new(h).unwrap())],
+            blocks: vec![],
+            // a hand another move holds, which a point's own claim on the hands takes over as it starts
+            cancelled_by: vec![Class::Manipulator],
+        };
+        w.c.claim(w.body, &other).expect("another skill holds it");
+    }
+    let n = w
+        .moves
+        .start(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &Sided(side),
+            w.body,
+            &mv,
+            w.target,
+            0,
+        )
+        .expect("started");
+    w.moves
+        .record(n)
+        .expect("in progress")
+        .limbs
+        .iter()
+        .map(|l| l.as_str().to_owned())
+        .filter(|l| l.starts_with("souls:hand"))
+        .collect()
+}
+
+/// P4e R3: an aimed move takes the free hand on its target's side, the other when that one is held, and the first
+/// free when the side is not known (straight ahead); a move that is not aimed is never changed.
+#[test]
+fn an_aimed_move_takes_the_free_hand_on_its_targets_side() {
+    let (left, right) = ("souls:hand-left", "souls:hand-right");
+    assert_eq!(hands_of("point", Some(Side::Right), None), [right]);
+    assert_eq!(hands_of("point", Some(Side::Left), None), [left]);
+    assert_eq!(
+        hands_of("point", Some(Side::Right), Some(right)),
+        [left],
+        "the right hand held: the left"
+    );
+    assert_eq!(hands_of("point", None, None), [left], "today's hand");
+    assert_eq!(
+        hands_of("touch", Some(Side::Right), None),
+        hands_of("touch", None, None),
+        "not aimed: unchanged"
+    );
+    assert_eq!(hands_of("touch", Some(Side::Right), None), [left]);
 }

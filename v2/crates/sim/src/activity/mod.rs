@@ -88,7 +88,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::activity::{
-    ANY, ActivityKind, F_MEMBERS, F_STATE, MEMBER, Member, Node, RoleLink, State,
+    ANY, ActivityKind, F_MEMBERS, F_STATE, MEMBER, MEMBER_GONE, Member, Node, RoleLink, State,
 };
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Refusal, Rest,
@@ -1243,7 +1243,45 @@ impl Activities {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
-        self.load_word(tree, activity, load, "souls:carry-set-down", why, by)
+        self.carry_set_down_with(tree, activity, load, why, by, BTreeMap::new())
+    }
+
+    /// [`Activities::carry_set_down`] with the fields `more` after its three (worldd #5441: who was off its place).
+    pub fn carry_set_down_with(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+        more: BTreeMap<u64, Value>,
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let mut fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, load.to_value()),
+            (3, Value::Text(name(why))),
+        ]);
+        for (n, v) in more {
+            fields.entry(n).or_insert(v);
+        }
+        let node = if tree.handle(activity).is_some() {
+            activity
+        } else {
+            load
+        };
+        self.emit(
+            tree,
+            node,
+            audience,
+            by,
+            "souls:carry-set-down",
+            fields,
+            Vec::new(),
+        )
     }
 
     /// The world's word of the way `activity`'s carriers walk `load` (0.135 R2: one that turns it, found at the lift):
@@ -1328,6 +1366,66 @@ impl Activities {
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         self.load_word(tree, activity, load, "souls:hold-kept", why, by)
+    }
+
+    /// The world's word that crew `activity` keeps holding `load` up because member `missing` (a Soul) is gone and
+    /// letting go would drop it (#5378): `souls:hold-kept`, `{1: activity, 2: load, 3: souls:member-gone, 4: the Soul
+    /// missing}`.
+    pub fn hold_kept_missing(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        missing: Id,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, load.to_value()),
+            (3, Value::Text(name(MEMBER_GONE))),
+            (4, missing.to_value()),
+        ]);
+        self.emit(
+            tree,
+            activity,
+            audience,
+            by,
+            "souls:hold-kept",
+            fields,
+            Vec::new(),
+        )
+    }
+
+    /// The world's word that member `body` of Soul `soul` was taken out of `activity`, its Soul's client away since
+    /// `since` (#5378, [`MEMBER_GONE`]), said to `audience` at the activity's node, or at the body when the node went
+    /// with the member.
+    #[allow(clippy::too_many_arguments)]
+    pub fn member_gone(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        audience: Audience,
+        body: Id,
+        soul: Id,
+        since: Micros,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, body.to_value()),
+            (3, soul.to_value()),
+            (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
+        ]);
+        let node = if tree.handle(activity).is_some() {
+            activity
+        } else {
+            body
+        };
+        self.emit(tree, node, audience, by, MEMBER_GONE, fields, Vec::new())
     }
 
     /// Ends kept hold `activity` (0.135 A2: its last holder left the world and its part was kept as it stood), as

@@ -16,7 +16,7 @@ gateway: [gateway-upgrade.md](runbook/gateway-upgrade.md) (O16); the machine's l
 
 `release-v2.yml` refuses a head where any of these has no successful run, one line per check by name
 (`refused: release.missing-check: <name> has not passed at <sha>`). The list is read from between the markers below;
-change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the five v2 legs (0.133 R13): a
+change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the six v2 legs (0.133 R13): a
 pull request enters the queue only with `ci-ok` green at its own head, which needs every v2 leg its paths select, the
 queue's run checks that the combined code compiles, and the queued commit lands on main as itself. Main's own push run
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
@@ -25,9 +25,10 @@ that tree (`cargo check`).
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the five CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the six CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
+- `v2-worldd-edit`: another of those legs (worldd's tests/edit_served.rs)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
 - `ci-ok`: the light set of every change (build and types, bundle, smoke, affected tests)
@@ -81,9 +82,14 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    (`/w/<world>/<views/world.json stream>pointer`, or `/v1/feed` when no world has a stream). When it does not, its
    previous program and unit go back, it is restarted on them, and the release stops with
    `release.directory-unhealthy` or `release.origin-unhealthy`, saying what the previous one answers.
+   Then, on a machine whose operator installed the watcher's look (`/etc/souls/watch.env`,
+   [alerts](runbook/alerts.md)), the look the same way: its files (`watch.tar`, `install.sh watch`) in
+   `/usr/local/lib/souls/watch` and `souls-watch-look.service`, which must answer `401` to `/ops/watch` without its
+   token, else `release.watch-unhealthy`; elsewhere the move says the look is not installed and goes on.
    Then `mailbox check`: one owner's message, for a grant no Soul holds (nothing reads it; it expires unread), sent
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
-   (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`.
+   (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
+   `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
    is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
    restarted): it keeps its build, is named, and the other worlds move; the move then stops with
@@ -129,7 +135,17 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    folder with a `template` file: `eden-2026`, `mars-camp`) is seeded again from what it carries (facts, entries,
    moves, entry point, body catalogue) by the release's `worldd`, published by its `publish-template` and dry-run
    forked by its `worldd`, all in `.templates.next` beside the catalogue, never in it (the directory lists every folder
-   in it holding a `template` file; a dot-named one is refused, `release.placement-stray`). A dry run stops there and
+   in it holding a `template` file; a dot-named one is refused, `release.placement-stray`). The repository's own
+   templates are made the same way, from the repository instead of the catalogue: each `worlds/templates/<name>/`
+   holding a `facts.json` and its `entry.json` (today `empty`, E105: open flat grass 200 m across, its entry point at
+   the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
+   `node v2/tools/import-eden/export/export.ts --template worlds/templates/empty/genesis.json --out
+   worlds/templates/empty/facts.json`) is carried in the bundle's `templates/`, seeded with the release's whole kind
+   library (`reseed/kinds`, content/kinds at its commit) as its entries, published and dry-run forked, and goes into
+   the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
+   to the library therefore reaches every empty world made after the next release, and **not an empty world made
+   before it**: that world is a fork, its boot pins the entries it was made with, and `entries stage` keeps a fork's
+   (above). Until that changes, such a world gets the new kind only if it is made again. A dry run stops there and
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing

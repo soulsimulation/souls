@@ -118,7 +118,36 @@ kind's `proposal_lasts`, unchanged), or started, when the joiner's role claims a
 not joined while its load is lifted (`carry-lifted`). A join at a full role is refused `role-taken` naming who holds
 it and the free places (`free: mars:back, mars:side (4)`), one at a full activity `activity-full`. A joiner stands within its
 role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
-refused `together.too-far`. A lapsed proposal is gone and is proposed again.
+refused `together.too-far`; one resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
+the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
+
+While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
+whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done
+(a lift, a take, a put, a set-down, a goal, a walk while the crew walks) is answered `souls:already-done`. `carry:goal`
+(target the crew; 1 the bay, 2 the slot's number), from the crew's first member only, sets the crew node's field 148 to
+`[bay, slot]`, refused for a filled slot or one that does not admit the load, and `[]` once a part is seated there or
+the load is set down. Its parameter 3 names the crew's load while the crew holds none and was opened on none (#5412):
+written in the same entry to field 149, `[load]`, and set to `[]` with the goal or once the crew holds anything;
+refused `goal.load-unknown` for a thing not in the world and `goal.load-not-the-crews` when the crew holds or was
+opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
+none known, only a filled slot is refused.
+
+A crew says `souls:activity-ready`, `{1: crew, 2: load, 3: the step}`, to its members wherever they stand, once its
+load's next step passes that step's own checks as its members stand (#5412): `part:take` for a part, judged by the
+take's checks, and `carry:lift` for any other load, judged by the lift's. It says it again only after it has stopped
+being ready. A crew that is not started, knows no load, or holds its load already never says it, nor one whose part is
+seated in a bay (its unseat is judged by the structure rule at its commit).
+
+A member whose Soul's client has been away two minutes leaves its activities (#5378): the gateway tells the world on
+its own connection when a Soul's first socket signs in and its last one goes, and every Soul connected each time it
+connects (`{33: {1: [[grant, 1 | 0], ...], 2: 1 whole | 0}}`, recorded as an input); a gateway connection that ends
+leaves nobody connected, and before its first whole word the world takes nobody out. The member leaves as its own leave
+would (a carry breaks off and its load is set down where it is), caused and acted by the world, and its members are
+told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}`; its body is not moved. Where letting go
+would drop a part its crew holds up, its share of the hold is kept on the crew's node and it leaves; as the part's only
+holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:
+souls:member-gone, 4: the Soul missing}`. An activity whose last member goes ends, so none outlives two minutes with
+nobody connected.
 
 ## Versions and the checker
 

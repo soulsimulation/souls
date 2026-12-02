@@ -27,7 +27,9 @@
 //   takes a seat still links the whole thing.
 // - **ride**: the thing whose frame holds the body (a balloon's or a wheel's seat, a bench's, a group's carried
 //   rider), from the tree, never from a footprint. `moving` is true for a thing on a course or with moving seats
-//   (fields 80 and 88). `box` is the thing's size from its solids (field 12), scaled (field 23).
+//   (fields 80 and 88): `course` says the thing itself travels, `seat` that the body's own seat moves with its cabin.
+//   `box` is the thing's size from its solids (field 12), scaled (field 23). `pose` is where the thing was placed in
+//   the world (metres, unit quaternion) and `frame` its parent's pose: a course's places are in that frame (C10).
 // - **place**: the floor the body stands on (an `eden:floor`, its level from field 5), the room that holds it (an
 //   `eden:room` ancestor, else the room of that floor whose outline, field 11, holds the body's point) and the
 //   building (the floor's parent thing). Null parts on the open ground.
@@ -38,6 +40,7 @@
 // for any point the camera has interpolated itself. Units: positions µm in node records and samples, mm in outlines,
 // solids and every answer here.
 import type { NodeRec, PartRec, SampleRec, SaidRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { mul, rotate } from './space-map/inputs.ts';
 
 export type Member = { body: string; role: string | null; soul: string | null };
 export type Activity = {
@@ -53,8 +56,12 @@ export type Activity = {
 };
 /** A thing's size, mm in its own frame: the box around its solids. */
 export type Box = { cx: number; cz: number; hx: number; hz: number; y0: number; y1: number };
-export type Ride = { id: string; kind: string; slot: number | null; moving: boolean; box: Box | null };
-export type Reserved = { id: string; kind: string | null; box: Box | null };
+/** A world pose: metres and a unit quaternion `[w, x, y, z]`. */
+export type Pose = { p: [number, number, number]; q: [number, number, number, number] };
+export type Ride = { id: string; kind: string; slot: number | null; moving: boolean; box: Box | null; course: boolean; seat: boolean; pose: Pose | null; frame: Pose | null };
+/** `pose`: where the thing stands in the world (C15: a thing in use is framed where it is; a thing walked to is a
+ *  destination), null when its node is not known. */
+export type Reserved = { id: string; kind: string | null; box: Box | null; pose: Pose | null };
 export type Place = {
   floor: string | null; level: number | null;
   room: string | null; roomName: string | null;
@@ -76,7 +83,7 @@ type Node = {
   id: string; kind: string; plain: string; parent: string | null; slot: number | null;
   pos: [number, number, number]; rot: [number, number, number, number]; at: number;
   soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number;
-  solids?: number[][]; scale?: number; moving: boolean; outline?: number[][]; level?: number; name?: string | null;
+  solids?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
 };
 
 const MEMBER = 'souls:member', RESERVES = 'souls:reserves';
@@ -98,7 +105,8 @@ function slim(n: NodeRec): Node {
     ...(typeof state === 'number' ? { state } : {}),
     ...(n.solids ? { solids: n.solids } : {}),
     ...(n.scale ? { scale: n.scale } : {}),
-    moving: !!(n.course || n.seats),
+    moving: !!(n.course || n.seats), course: !!n.course,
+    ...(n.seats ? { seats: Object.keys(n.seats).map(Number) } : {}),
     ...(plain === 'room' && n.outline ? { outline: n.outline } : {}),
     ...((plain === 'floor' || plain === 'room') && typeof level === 'number' ? { level } : {}),
     ...(n.placeName !== undefined ? { name: n.placeName } : {}),
@@ -283,13 +291,28 @@ export class WorldFacts {
     const id = this.reservedBy.get(body);
     if (!id) return null;
     const t = this.nodes.get(id);
-    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids, t?.scale) };
+    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids, t?.scale), pose: t ? this.pose(id) : null };
   }
 
   private ride(n: Node): Ride | null {
     const p = n.parent ? this.nodes.get(n.parent) : undefined;
     if (!p || PLACES.has(p.plain)) return null;
-    return { id: p.id, kind: p.kind, slot: n.slot, moving: p.moving, box: boxOf(p.solids, p.scale) };
+    return { id: p.id, kind: p.kind, slot: n.slot, moving: p.moving, box: boxOf(p.solids, p.scale), course: p.course,
+      seat: n.slot !== null && !!p.seats?.includes(n.slot), pose: this.pose(p.id), frame: this.pose(p.parent) };
+  }
+
+  /** Where node `id` was placed in the world (a course moves it on from there); the world's own frame for null. */
+  private pose(id: string | null): Pose | null {
+    let p: Pose['p'] = [0, 0, 0], q: Pose['q'] = [1, 0, 0, 0];
+    for (let n = id === null ? undefined : this.nodes.get(id), depth = 0; id !== null; depth++) {
+      if (!n || depth > 32) return null;
+      const nq: Pose['q'] = n.rot.every((v) => v === 0) ? [1, 0, 0, 0] : [n.rot[0] / 2 ** 30, n.rot[1] / 2 ** 30, n.rot[2] / 2 ** 30, n.rot[3] / 2 ** 30];
+      const r = rotate(nq, p);
+      p = [n.pos[0] / 1e6 + r[0], n.pos[1] / 1e6 + r[1], n.pos[2] / 1e6 + r[2]]; q = mul(nq, q);
+      if (n.parent === null) break;
+      n = this.nodes.get(n.parent);
+    }
+    return { p, q };
   }
 
   private place(n: Node | undefined): Place {

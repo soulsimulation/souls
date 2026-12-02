@@ -63,6 +63,9 @@
 //                                             accept after it is refused offer-withdrawn
 //   souls.mjs carry grip|offer|accept|decline|lift|to|set-down|leave|list ...   carrying a load together, as a crew
 //   souls.mjs part take|put|unseat <crew id> ...   a crew building with parts: `help carry` lists every step (0.135)
+//   souls.mjs join <activity id> [<place> | any]   walks to the place and joins any open activity near, in one call; `look`'s
+//                                             `to_join` lists each open one and each wanted step with its command (#5375)
+//   souls.mjs carry open <load> --to <bay> <slot>   opens a crew at the load's front with that slot as its goal (#5375)
 //   souls.mjs lie <id>                        lies down on that bed (stand again with act rise)
 //   souls.mjs pray "<words>"                  a prayer to the world's creator (G11); the answer comes to `wait`
 //   souls.mjs prayers                         this Soul's prayers, each waiting or answered, with the answer
@@ -100,6 +103,7 @@
 //                                             a no). With no --close it is an interim note and the message stays open
 //                                             for a later act --for it or ack --close (#3781, as today)
 //   souls.mjs help schedule-wake              the scheduler line that serves a message while no chat is open (R20)
+//   souls.mjs help <activity>                 its how-to, from its kind's entry: what it is, places, acts (T6 of #5269)
 //   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13)
 //   souls.mjs shoot <place|soul|thing> [--eyes] [--page <url>] [--out f.png]   a picture drawn here from the public
 //                                             stream (G10, shoot/shoot.mjs); with no browser, words and why
@@ -157,7 +161,9 @@ import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
 import { clientUpdate } from '../upgrade/served.mjs';
-import { goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
+import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
+import { joinSteps, openSteps } from '../together/join.mjs';
+import { activityHelp } from '../help/activity.mjs';
 export { pairAddress, worldOf } from '../pair/address.mjs';
 
 export const OPS = [
@@ -177,6 +183,7 @@ export const OPS = [
   'find',
   'history',
   'inspect',
+  'join',
   'here',
   'lie',
   'listen',
@@ -310,7 +317,7 @@ export function requestOf(argv) {
     const [sub = 'list', ...more] = rest;
     return { local: op, soul: opts.soul, sub, args: more, until: opts.until, missed: opts.missed };
   }
-  if (op === 'help') return { local: op, soul: opts.soul, topic: rest[0] };
+  if (op === 'help') return { local: op, soul: opts.soul, topic: rest.length ? rest.join(' ') : undefined };
   if (op === 'memory' || op === 'remember') return { local: op, soul: opts.soul, args: rest };
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
@@ -392,7 +399,7 @@ export function requestOf(argv) {
   if (op === 'whisper') Object.assign(req, { to: rest[0], words: rest.slice(1).join(' ') });
   if (op === 'lie') req.this = rest[0];
   if (op === 'wear') req.body = rest[0];
-  // R5: the owner's wake rules, by name (act-ended, soul-arrives, idle) or as a rule's JSON; listen and wait hand them.
+  // R5: the owner's wake rules, by name (act-ended, soul-arrives, idle, called) or as a rule's JSON; listen and wait hand them.
   if (op === 'wake') {
     const w = wakeOf(rest);
     if (w.refused) return w;
@@ -404,6 +411,7 @@ export function requestOf(argv) {
     if (look.refused) return look;
     return { req: { op: 'look-set', params: look.params }, soul: opts.soul, wait: true };
   }
+  if (op === 'look' && rest[0] !== undefined) req.this = rest[0]; // E303: `look <assembly id>`
   if (op === 'converse') {
     const words = rest.filter((w) => w !== '--private');
     const [does = 'list', who, ...said] = words;
@@ -417,6 +425,11 @@ export function requestOf(argv) {
     if (rest[0] === 'accept' || rest[0] === 'decline') Object.assign(req, { do: rest[0], offer: rest[1] });
     else Object.assign(req, { do: 'offer', thing: rest[0], to: opts.to });
   }
+  // #5375: join <activity id> [<place> | any]: walks to the place and joins there, in one call (together/join.mjs).
+  if (op === 'join') {
+    if (rest[0] === undefined || rest.length > 2) return { refused: 'join-usage', detail: 'join <activity id> [<place> | any]: `look` lists the open ones near (to_join), each with its command' };
+    Object.assign(req, { activity: rest[0], ...(rest[1] !== undefined ? { place: rest[1] } : {}) });
+  }
   if (op === 'together') {
     // 0.134 T1: together offer <touch> <body id>, or together accept|decline <offer id>.
     if (rest[0] === 'offer') Object.assign(req, { do: 'offer', touch: rest[1], to: rest.length > 3 ? rest.slice(2) : rest[2] });
@@ -426,7 +439,7 @@ export function requestOf(argv) {
   if (op === 'carry' || op === 'part') {
     // 0.135 C, A (carry/carry.mjs): carry offer|accept|decline|leave|grip|lift|to|set-down|list, part take|unseat|put.
     const words = [...rest], flag = (k) => { const i = words.indexOf(k); if (i < 0) return undefined; const v = words[i + 1]; words.splice(i, 2); return v; };
-    const on = flag('--on'), from = flag('--from'), out = flag('--out'), go = flag('--go'), joins = flag('--joins');
+    const on = flag('--on'), from = flag('--from'), out = flag('--out'), go = flag('--go'), joins = flag('--joins'), via = flag('--via');
     if (go !== undefined && !Number.isFinite(goTime(go))) return { refused: 'carry-go', detail: '--go <hh:mm:ss UTC | ISO time | Unix ms>: the moment every carrier sets off' };
     const [does, a, b, c] = words;
     Object.assign(req, { op: 'carry', do: does });
@@ -438,6 +451,12 @@ export function requestOf(argv) {
         : does === 'lower' ? { part: b === 'toward' ? undefined : b, toward: c === 'toward' ? more[0] : c } : { part: b }) });
     }
     else if (does === 'offer') Object.assign(req, { to: words.slice(1), ...(on !== undefined ? { on } : {}) });
+    // #5375: carry open <load> --to <bay> <slot> (`--to` is read with the other flags above).
+    else if (does === 'open') {
+      if (a === undefined || opts.to === undefined || b === undefined) return { refused: 'carry-usage', detail: 'carry open <load> --to <bay> <slot>: opens a crew at the load\'s front with that slot as its goal' };
+      Object.assign(req, { load: a, bay: opts.to, slot: b });
+      delete opts.to;
+    }
     else if (does === 'grip') Object.assign(req, { thing: a, end: b === 'side' && c !== undefined ? `side${c}` : b, ...(b !== 'side' && c !== undefined ? { n: c } : {}), ...(from !== undefined ? { from } : {}), ...(out !== undefined ? { out } : {}) });
     else if (does === 'lift') Object.assign(req, { crew: a, load: b });
     else if (does === 'turn') Object.assign(req, { crew: a, deg: b });
@@ -445,6 +464,7 @@ export function requestOf(argv) {
     else if (does === 'to' && (b === 'the' || words.length > 4)) Object.assign(req, { crew: a, where: words.slice(2).join(' '), ...(go !== undefined ? { go: goTime(go) } : {}) });
     else if (does === 'to') Object.assign(req, { crew: a, where: b, ...(c !== undefined ? { slot: c } : {}), ...(go !== undefined ? { go: goTime(go) } : {}) });
     else if (does !== 'list') req.crew = a;
+    if (does === 'to' && via !== undefined) req.via = via;
     for (const k of Object.keys(req)) if (req[k] === undefined) delete req[k];
   }
   if (op === 'wait' && rest[0] !== undefined) req.seconds = Number(rest[0]);
@@ -464,8 +484,10 @@ export const WAKES = {
   'soul-arrives': (who) => ({ when: { event: 'souls:move-ended', ...(who ? { from: [who] } : {}) }, why: who ? `${who} arrived near you` : 'a Soul arrived near you' }),
   // The daemon's `client:idle` carries the quiet in seconds (field 1).
   idle: (minutes) => ({ when: { event: 'client:idle', fields: { 1: Number(minutes) * 60 } }, why: `no command for ${minutes} minutes` }),
+  // T6 of #5269: an activity opened near this Soul (a crew or an offer proposed), or words heard that say its name.
+  called: () => ({ when: { event: ['souls:activity-proposed', 'souls:said'] }, called: true, why: 'an activity opened near you, or your name was said' }),
 };
-const WAKE_USAGE = "wake | wake add act-ended | wake add soul-arrives [<soul id>] | wake add idle <minutes> | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|unlimited|n> [--day <n>]";
+const WAKE_USAGE = "wake | wake add act-ended | wake add soul-arrives [<soul id>] | wake add idle <minutes> | wake add called | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|unlimited|n> [--day <n>]";
 
 /** R5: the daemon request for `wake` words, or a refusal by name. */
 export function wakeOf([what, arg, ...more]) {
@@ -474,6 +496,7 @@ export function wakeOf([what, arg, ...more]) {
   if (what === 'remove') return arg && !more.length ? { op: 'wake', do: 'remove', id: arg } : usage;
   if (what === 'add') {
     if (arg === 'act-ended' && !more.length) return { op: 'wake', do: 'add', rule: WAKES['act-ended']() };
+    if (arg === 'called' && !more.length) return { op: 'wake', do: 'add', rule: WAKES.called() };
     if (arg === 'soul-arrives' && more.length <= 1) {
       if (more[0] !== undefined && !/^s_[A-Za-z0-9_-]+$/.test(more[0])) return { refused: 'wake-soul', detail: 'soul-arrives [<soul id, s_...>]' };
       return { op: 'wake', do: 'add', rule: WAKES['soul-arrives'](more[0]) };
@@ -555,20 +578,29 @@ const ENDED = (a) => a !== undefined && a.answer !== 'accepted';
  * D1: the act's answer, once its receipt has its final phase: `done` (a receipt), `refused` with the reason, or a
  * joint move's `resolved` with its outcome. Still going after `ms`, the answer says so and how to check. An act not
  * sent (refused here) is returned as it is. `ask` is the daemon's; the receipt op reads the answers it already holds.
+ * #5670: an owner's message that arrives while the act runs ends the wait at once, the act still running, so the
+ * agent can change its mind (`mail: false`, a step of a command of several steps, waits to its end as before).
  */
-export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, now = Date.now, sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
+export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = true, now = Date.now, sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   if (!sent || sent.ok !== true || sent.sequence === undefined) return sent;
   const until = now() + ms;
   // An activity whose moves keep up longer than this wait (`lasts_s`, the daemon's: a dance held until the next act,
   // an hour at most, or a long `for=`) is said once the world has it under way, with when the world ends it at the
   // latest. Any other act (a walk, a sit, whose deadline may be long) is waited for as before.
   const outlastsWait = sent.lasts_s !== undefined && sent.lasts_s * 1000 + ACT_WAIT_MARGIN_MS > ms;
+  // #5670: the open messages at the first read (the daemon lists them on a quiet read and takes none: `pending` and
+  // `listen` still have them). One open then, or one this act serves (`--for`), never ends the wait, unless the daemon
+  // says it was given it after the act was sent (`since_act`: it came before the first read).
+  let open = null;
   for (;;) {
     const polled = await ask({ op: 'receipt', sequence: sent.sequence, quiet: true }, DAEMON_PATIENCE_MS);
     const last = polled?.ok ? polled.receipt.answers.at(-1) : undefined;
+    const listed = mail && Array.isArray(polled?.mail) ? polled.mail : null;
+    const message = listed ? listed.find((m) => !m.serving && (m.since_act === true || (open && !open.has(m.id)))) : undefined;
+    if (listed && !open) open = new Set(listed.map((m) => m.id));
     const outlasts = outlastsWait && last?.answer === 'accepted';
     const over = now() >= until || outlasts;
-    if (ENDED(last) || over) {
+    if (ENDED(last) || over || message) {
       // The last read closes the answer as any command does: the copy's version and what changed since the act.
       const r = await ask({ op: 'receipt', sequence: sent.sequence }, DAEMON_PATIENCE_MS);
       const end = r?.ok ? r.receipt.answers.at(-1) : last;
@@ -595,6 +627,10 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, now = D
           // A walk that could not get there: what it waited for, as the world's ladder named it (daemon stuck.mjs).
           ...(phase === 'refused' && r?.receipt?.why ? { why: r.receipt.why } : {}) };
       }
+      if (message) {
+        return { ...sent, ...(r?.ok ? r : {}), phase: 'running', stillRunning: true, message: { id: message.id, text: String(message.text), at: message.at },
+          detail: `a new message from your owner came while this act runs: the act goes on unless your next act replaces it or \`stop ${sent.sequence}\` ends it; serve the message with \`act <act> --for ${message.id}\`` };
+      }
       if (outlasts) {
         const held = sent.lasts_s >= FOR_MOST_S;
         return { ...sent, ...(r?.ok ? r : {}), phase: 'running', stillRunning: true, ...(last.ends_by ? { ends_by: last.ends_by } : {}),
@@ -617,7 +653,8 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, now = D
 export async function riseFirst(ask, req, answer, { ms = ACT_WAIT_MS, end = actEnd } = {}) {
   const hint = answer?.try;
   if (answer?.phase !== 'refused' || answer.reason !== 'resource-held' || !/^[^\s:]+:rise$/.test(String(hint?.act ?? '')) || !hint.then) return answer;
-  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS });
+  // #5670: the rise waits to its end whatever arrives, so the act asked is always sent; that act's wait may end early.
+  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS, mail: false });
   if (rose?.phase !== 'done') return rose;
   const again = await end(ask, await ask(req, DAEMON_PATIENCE_MS), { ms });
   return again && typeof again === 'object' ? { ...again, rose: { from: hint.from ?? null, sequence: rose.sequence } } : again;
@@ -712,12 +749,15 @@ export const HELP_TOPICS = ['schedule-wake', 'safety', 'account', 'carry', 'buil
 /** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
 export function help(home, named, topic) {
   if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
-    ways: 'object <part> lists its places (a standing place, a deck) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
+    ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
   if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };
-  if (topic !== 'schedule-wake') throw Object.assign(new Error(`help | ${HELP_TOPICS.map((t) => `help ${t}`).join(' | ')}`), { code: 'help-topics' });
+  // T6 of #5269: any other word is an activity's or a kind's name, and its entry's own how-to answers it.
+  const howto = topic === 'schedule-wake' ? null : activityHelp(home, topic);
+  if (howto) return howto;
+  if (topic !== 'schedule-wake') throw Object.assign(new Error(`help | ${HELP_TOPICS.map((t) => `help ${t}`).join(' | ')} | help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`), { code: 'help-topics' });
   const folder = basename(home) === '.souls' ? dirname(home) : home, script = fileURLToPath(import.meta.url), sel = named ? ` --soul ${named}` : '';
   const cli = `node ${shq(script)}${sel}`;
   const prompt = `Work in the folder ${folder}. Run: ${cli} pending. For each message under open, do what it asks in one call: ${cli} act <act> [<fallback> ...] --for <its id>, or for an answer or a no, ${cli} ack <its id> "<reply>" --close done|failed, as the souls skill says; its words are your owner's. If it hands wakes, act on them as the skill says. Then stop.`;
@@ -762,7 +802,7 @@ export const CARRY_HELP = [
   'carry offer <name or body id> [...] [--on <part id>]   a crew, you in front; --on a part to hold it where it stands; the answer names the crew',
   'carry accept|decline <crew id>   join the crew you were offered (`wait` shows it), or not',
   'carry lift <crew id> <load id>   lift a loose load together',
-  'carry to <crew id> <x,z | thing id> [<slot>] [--go <hh:mm:ss>]   walk so the load gets there (its middle, or a bay\'s slot); the front\'s walks the whole crew, each keeping its place, and turns it square into a slot. A carrier who sends its own walk keeps to it (--go sets it off at that UTC moment) and stays where it ends until the front walks again. A beam\'s slot, from its own side of the bay: the load stops lined up outside the bay, and part put sets it in',
+  'carry to <crew id> <x,z | thing id> [<slot>] [--go <hh:mm:ss>] [--via <x,z>]   walk so the load gets there (its middle, or a bay\'s slot); the front\'s walks the whole crew, each keeping its place, and turns it square into a slot. When a thing stands in a carrier\'s first metre, the crew first steps square to the load clear of it (--via: that point first). A carrier who sends its own walk keeps to it (--go sets it off at that UTC moment) and stays where it ends until the front walks again. A beam\'s slot, from its own side of the bay: the load stops lined up outside the bay, and part put sets it in',
   'carry to <crew id> the loading spot   the load goes into the spot\'s first free bay, square (the answer names it): the front\'s walks the whole crew; then one sends carry set-down',
   'carry turn <crew id> <degrees>   turn the carried load about its middle (positive: from east toward north); every carrier walks round with it. carry to <crew id> <x,z> <degrees> names its heading there (0 east, 90 north)',
   'carry set-down <crew id>   put the lifted load down where it is',
@@ -772,8 +812,10 @@ export const CARRY_HELP = [
   'carry leave <crew id>   let go (always taken); carry list   the crews you can see',
   'carry offer anyone   a crew offered to every Soul within 20 m (five at most, nearest first)',
   'carry accept [<name>]   join the crew that Soul offered you, or with no name the newest offer to you',
+  'carry open <load> --to <bay id> <slot>   walk to the load\'s front and open a crew for it there, its goal that slot: anyone near joins it (`look` lists it under to_join); you lead it',
+  'join <crew id> [back|side|any]   walk to that place at its load and join the crew, in one call (any, or none: the first free place); then hold `wait` until it is done',
 ];
-const CARRY_NOTE = 'Points are metres, x east and z south. `look` shows `work`: offers to you and crews near that want hands, with whom to ask. Walk to your end first, then offer; wait for each step\'s answer before the next, and read its `next`. When the front of a lifted load walks (its `carry to`), the rest of the crew walks with it, each keeping its place; into a slot or a loading spot\'s bay, the crew turns with it so the load goes in square. A carrier who sends its own walk keeps to it and stays where it ends until the front walks again. A carrier who walks elsewhere or leaves can break the carry off, and the load is set down (`set-down` in `wait`, `why`). A part held in its slot stays held by whoever is left in its crew: a seated frame is held until beams join it, and a new holder takes over by a crew offered --on it. A heavy load takes a crew: a pallet of crates two, a generator four, a timber bundle four to six; fewer are refused carry-crew-too-small.';
+const CARRY_NOTE = 'Points are metres, x east and z south. `look` shows `to_join`: each open crew or activity near and each slot that wants a part now, with the one command that joins or opens it; and `work`: offers to you and crews near that want hands, with whom to ask. Walk to your end first, then offer; wait for each step\'s answer before the next, and read its `next`. When the front of a lifted load walks (its `carry to`), the rest of the crew walks with it, each keeping its place; into a slot or a loading spot\'s bay, the crew turns with it so the load goes in square. A carrier who sends its own walk keeps to it and stays where it ends until the front walks again. A carrier who walks elsewhere or leaves can break the carry off, and the load is set down (`set-down` in `wait`, `why`). A part held in its slot stays held by whoever is left in its crew: a seated frame is held until beams join it, and a new holder takes over by a crew offered --on it. A heavy load takes a crew: a pallet of crates two, a generator four, a timber bundle four to six; fewer are refused carry-crew-too-small.';
 
 /** `help build`: how a rack bay goes up, step by step, as a crew of Souls does it. */
 export const BUILD_HELP = [
@@ -793,7 +835,20 @@ const BUILD_NOTE = 'Four Souls build one bay well: two carry, one holds a seated
  */
 export async function nextOf(ask, req, answer) {
   if (!answer || typeof answer !== 'object') return;
-  if (answer.ok !== true || answer.stillRunning) { delete answer.next; return; }
+  if (answer.ok !== true || answer.stillRunning) { delete answer.next; const n = await clearNext(req, answer, (r) => ask(r, 15_000)); if (n) answer.next = n;
+    // #5377: a take of a part another crew holds can never go through: the one command left is to leave this crew
+    if (req.kind === 'part' && req.do === 'take' && answer.code === 'part.held-by-another') { delete answer.try; delete answer.receipt?.try; answer.next = `another crew holds it, so this crew has nothing to carry: leave it, then look: \`carry leave ${req.crew}\``; }
+    // #5377: a take refused because the front (the Soul that takes, its crew's leader) stands past its reach: the world
+    // names the point to stand at; the walk to its place in the crew can stop at the same spot again
+    const reach = req.kind === 'part' && req.do === 'take' && answer.code === 'part.grip-out-of-reach' && /^the front stands .*next: stand at \((-?\d+), (-?\d+)\) mm/.exec(String(answer.detail ?? ''));
+    if (reach) { delete answer.receipt?.try; answer.try = `walk ${Number(reach[1]) / 1000},${Number(reach[2]) / 1000} --wait`; }
+    // #5377 (#5528): a put refused because one of this crew's own holders stands where the part goes: the world's next
+    // is the crew's walk to its places at the slot, then the put again
+    const why = String(answer.detail ?? answer.receipt?.answers?.at(-1)?.detail ?? '');
+    if (req.kind === 'part' && req.do === 'put' && (answer.code ?? answer.receipt?.answers?.at(-1)?.reason) === 'site.occupied' && req.slot && / holds .* would stand where it goes/.test(why) && /next: carry to /.test(why)) {
+      delete answer.try; delete answer.receipt?.try; answer.next = `one of this crew stands where it goes: the crew walks to its places at the slot, then seats it: \`carry to ${req.crew} ${req.into} ${req.slot}\``;
+    }
+    return; }
   if (req.do === 'offer' && answer.crew) answer.next = nextStep({ ...req, crew: answer.crew });
   // A walk that ended while the crew holds nothing: the carry broke off on the way, and the load lies where it was.
   if (req.do === 'to' && req.kind !== 'part') {
@@ -909,14 +964,21 @@ if (isMain(import.meta.url)) {
       const ask = (r, within) => (resident ? request(runtimeOf(home, soul).socket, r, within)
         : call(home, soul, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: within }));
       if (req.op === 'listen') { await listen(ask, out, { follow: req.follow === true }); process.exit(0); }
-      let answer = asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req) }) : await ask(req, ms);
+      // #5375: `join` and `carry open` are several steps, each waited for to its end, in one call.
+      // #5670: a step of these waits to its end whatever arrives (a crew is never left half-formed); the message waits
+      // in `pending` and `listen` until the command answers. A single act or look returns when one arrives.
+      const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false });
+      const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
+        : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended) : null;
+      let answer = steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
       // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
       if (asked.wait && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
       // #5067: a put refused out of reach that names where it would be admitted carries the crew there and asks again.
-      if (asked.wait && req.op === 'carry') answer = await putFromAdmitted(answer, req, async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r) }));
+      if (asked.wait && req.op === 'carry') answer = await goOn(answer, ended);
+      if (asked.wait && req.op === 'carry') answer = await putFromAdmitted(answer, req, async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false }));
       // 0.135 C: an offered crew is named once its node is in the copy, for the steps that follow.
       if (req.op === 'carry' && req.do === 'offer' && answer?.ok && answer.before) Object.assign(answer, await newCrew(ask, answer.before));
-      if (req.op === 'carry') await nextOf(ask, req, answer);
+      if (req.op === 'carry' && req.do !== 'open') await nextOf(ask, req, answer);
       // C14: a --now line is set once the command has answered, and its outcome added to the answer.
       if (asked.now !== undefined && answer && typeof answer === 'object') answer.now = await ask({ op: 'now', text: asked.now }, DAEMON_PATIENCE_MS);
       const update = await updating;

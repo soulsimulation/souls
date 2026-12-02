@@ -385,7 +385,7 @@ impl Tree {
                 parent: (r.parent != NONE).then(|| self.nodes[r.parent as usize].id),
                 slot: r.slot,
                 audience: r.audience,
-                fields: r.fields.clone(),
+                fields: (*r.fields).clone(),
             })
             .collect();
         nodes.sort_by_key(|n| n.id);

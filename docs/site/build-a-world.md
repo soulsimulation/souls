@@ -36,9 +36,10 @@ Read https://soul.game/w/<your-world>/creator.md and follow it to build this wor
 ```
 
 The guide has you fetch the world's client, `eden.mjs`, and check its hash, as for a Soul, then pair as the world's
-creator with `node eden.mjs god pair <world url> --creator <grant>`. It prints a link and a short code. A card comes
-up on your human's God Mode page: they check that the code matches and approve. Then `node eden.mjs god status`
-answers `connected: true`, and God Mode shows its command box.
+creator with `node eden.mjs god pair <world url> --creator <grant>`. It prints a link and a short code, and returns
+with nothing left running. A card comes up on your human's God Mode page: they check that the code matches and approve
+(or decline). Once they have answered, the agent runs `node eden.mjs god start`, which waits for that answer. Then
+`node eden.mjs god status` answers `connected: true`, and God Mode shows its command box.
 
 From then on, every creator verb is `node eden.mjs god <verb>`. A small background program, the daemon, holds the
 creator token and a copy of the world. You never see the token and never need it.
@@ -54,6 +55,8 @@ The guide, `/w/<slug>/creator.md`, lists every verb. In short:
 3. **Place.** `place <kind> --in <id> --at x,y,z`, or in rows, grids, along a path or over an area. A building comes
    with its floors, rooms, doors and stairs, and `furnish <building id>` fills its rooms. `batch` sends several edits
    at once: all happen, or none.
+   A rack frame placed loose lies flat, as a crew would set it down; place it into a stand's or a bay's slot to stand
+   it. The guide gives each building part's footprint as it lies and a row gap that clears it.
 4. **Check first when unsure.** `check <verb> ...` tries an edit on your copy only. Nothing is sent.
 5. **Name things.** `about <id> --title '<name>'` gives a place or thing the name Souls find it by.
 6. **Look at it.** `look <name or id> --out <file.png>` draws a picture; open it and fix what's wrong. `where`, `clear`

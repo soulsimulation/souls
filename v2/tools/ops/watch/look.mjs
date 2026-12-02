@@ -15,13 +15,29 @@
 //   `stalled`      its health file was rewritten between two reads PAUSE_MS apart and no tick was counted;
 //   `lag`          a queue's oldest item is older than the declared bound (`--lag-bound-ms`, default LAG_BOUND_MS);
 //   `restart-loop` the supervisor's own verdict: five starts in five minutes and not serving.
+// Memory (M10, #5490), numbers the watcher judges: the anonymous bytes of the Engine v2 programs' slice (`--cgroup`,
+// default /sys/fs/cgroup/souls.slice: `memory.stat` anon) against its cap (`memory.max`), the slice's kill counter
+// (`memory.events` oom_kill, which counts every kill below it and never goes back), and for each world its own
+// cgroup's counter, its last `exit oom-kill` and its starts in the last 15 minutes, both from the supervisor's restart
+// record (`health/<world>.log`): systemd makes a world's cgroup afresh at each restart, so its own counter is 0 again
+// by the time anyone looks, and the restart record is what names the world killed. A world's public name (its slug)
+// comes from the front door's world routes (`--routes`), when there are any.
+// Unplanned starts (#5640), from the same restart record, each with when the world ended, when it started again and
+// how it ended: see unplanned(). A start after a planned stop (a release, an operator's stop, a sleep) is not one.
 // Each look writes `<root>/watcher.json` ({"at_unix_ms"}), which the site owner's health page shows as the watcher's
 // last look (A4). It reports; it restarts nothing.
 //
 //   node look.mjs --root <worlds root> [--alarms <directory>/alarms/<machine>] [--lag-bound-ms 5000] [--port 8091] [--host 127.0.0.1]
+//     [--cgroup /sys/fs/cgroup/souls.slice] [--routes /var/lib/souls/routes/worlds.json] [--no-mark]
+// `--no-mark` leaves watcher.json alone: a look by hand that must change nothing.
+//   node look.mjs --restarts --root <worlds root> [--since <ISO time>] [--routes <file>]
+// `--restarts` prints each world's unplanned starts since a time (a release's), and their reasons, and exits: it opens
+// no port, writes nothing and reads only the records under `<root>/health` (a copy of that folder will do), the names
+// of `<root>`'s world folders, and the routes.
 // With WATCH_TOKEN set, a look needs `Authorization: Bearer $WATCH_TOKEN`. The answer carries world ids and trouble
 // codes only: no Soul, account, token or words.
-import { isMain } from '../../../../tools/lib/is-main.mjs';
+// is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the release installs this look with it (install.sh watch).
+import { isMain } from '../is-main.mjs';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -31,6 +47,10 @@ export const PATH = '/ops/watch';
 export const STALE_MS = 10_000;     // five missed writes of O4's 2 s health file
 export const PAUSE_MS = 2_500;      // longer than one health write, so a living writer has written again
 export const LAG_BOUND_MS = 5_000;  // a queue's oldest item; a tick's budget is 50 ms
+export const CGROUP = '/sys/fs/cgroup/souls.slice';
+export const ROUTES = '/var/lib/souls/routes/worlds.json';
+export const STARTS_WINDOW_MS = 15 * 60_000;
+export const KEPT_LINES = 200;      // the lines of a restart record the supervisor keeps (health.rs KEEP)
 
 const json = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
@@ -42,17 +62,105 @@ export function asleep(alarms) {
   } catch { return new Set(); }
 }
 
-/** One look at every world on the machine: `{at_unix_ms, worlds: [{world, state, trouble, detail}]}`. */
-export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+const text = (file) => { try { return readFileSync(file, 'utf8'); } catch { return null; } };
+/** `<key> <number>` lines (memory.stat, memory.events): the number for `key`, or null. */
+const field = (file, key) => {
+  const m = new RegExp(`^${key} (\\d+)$`, 'm').exec(text(file) ?? '');
+  return m ? Number(m[1]) : null;
+};
+
+/** The slice's memory: `{anon_bytes, cap_bytes, oom_kill}` (cap null when it has none), or null with no slice here. */
+export function sliceMemory(cgroup) {
+  const anon = field(join(cgroup, 'memory.stat'), 'anon');
+  if (anon == null) return null;
+  const max = (text(join(cgroup, 'memory.max')) ?? '').trim();
+  return { anon_bytes: anon, cap_bytes: /^\d+$/.test(max) ? Number(max) : null, oom_kill: field(join(cgroup, 'memory.events'), 'oom_kill') ?? 0 };
+}
+
+/** The supervisor's restart record, oldest first: `[{at, what, how}]` (`how` is an exit's text), or null when there
+ *  is none to read. Lines it cannot read are skipped, as the supervisor skips them (health.rs `read`). */
+export function record(root, world) {
+  return text(join(root, 'health', `${world}.log`))?.split('\n').flatMap((line) => {
+    const m = /^(\d+) (?:(start|ready|stop)\b|exit (.+))/.exec(line);
+    return m ? [{ at: Number(m[1]), what: m[2] ?? 'exit', how: m[3] ?? null }] : [];
+  }) ?? null;
+}
+
+/** A run the record has no end for: the machine stopped without stopping its worlds, or the end could not be written. */
+export const NO_END = 'no end recorded';
+
+/** The starts nobody planned, oldest first: `[{ended_ms, started_ms, how}]`, `how` as the supervisor wrote it
+ *  (`tick-stalled (exited 86)`, `disk-failed (exited 87)`, `oom-kill (killed KILL)`, `signal (dumped SEGV)`, ...).
+ *  A start is judged by how the run before it ended. The supervisor writes `stop` for an end that is no failure: a
+ *  release's or an operator's stop, or a sleep (exit 75), whose next start is the wake. One planned stop is written as
+ *  an exit: a world that takes over TimeoutStopSec to stop is killed (`timeout (killed KILL)`). Once a run has served,
+ *  only a stop's time-out gives that (a frozen one is `watchdog`), so it counts only for a run known never to have
+ *  served. A record's first start is never counted: nothing says how the run before it ended. */
+export function unplanned(events) {
+  return events.flatMap((e, i) => {
+    const before = events[i - 1];
+    if (e.what !== 'start' || !before || before.what === 'stop') return [];
+    if (before.what !== 'exit') return [{ ended_ms: null, started_ms: e.at, how: NO_END }];
+    if (before.how === 'timeout (killed KILL)' && events[i - 2]?.what !== 'start') return [];
+    return [{ ended_ms: before.at, started_ms: e.at, how: before.how }];
+  });
+}
+
+/** From the restart record: starts within STARTS_WINDOW_MS of `now`, the last `exit oom-kill`'s time, and every
+ *  unplanned start it holds (null with no record). */
+export function restarts(root, world, now) {
+  const events = record(root, world);
+  const oom = events?.findLast((e) => e.what === 'exit' && e.how.split(' ')[0] === 'oom-kill');
+  return {
+    starts_15m: (events ?? []).filter((e) => e.what === 'start' && now - e.at < STARTS_WINDOW_MS).length,
+    last_oom_ms: oom?.at ?? null,
+    unplanned: events && unplanned(events),
+  };
+}
+
+/** Each world's unplanned starts since `since` ms, with the count of each reason. `complete` is false when the
+ *  record may have dropped lines from after `since`: the count is then "at least". A world with no record to read has
+ *  a null count, never 0, and is never complete. */
+export function report(root, { since = 0, routes = ROUTES } = {}) {
+  const named = names(routes), iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
+  const rows = worlds(root).map((world) => {
+    const events = record(root, world), name = named.get(world) ?? null;
+    if (!events?.length) return { world, name, unplanned: null, reasons: {}, restarts: [], record_from: null, complete: false };
+    const found = unplanned(events).filter((u) => u.started_ms >= since), reasons = {};
+    for (const u of found) reasons[u.how] = (reasons[u.how] ?? 0) + 1;
+    return { world, name, unplanned: found.length, reasons,
+      restarts: found.map((u) => ({ ended: iso(u.ended_ms), started: iso(u.started_ms), how: u.how })),
+      record_from: iso(events[0].at), complete: events.length < KEPT_LINES || events[0].at < since };
+  });
+  return { since: iso(since), total: rows.reduce((n, r) => n + (r.unplanned ?? 0), 0), complete: rows.every((r) => r.complete), worlds: rows };
+}
+
+/** World id -> public name, from the front door's routes (`stream: /s/w/<world>/...`). */
+export function names(routes) {
+  const out = new Map();
+  try {
+    for (const [slug, e] of Object.entries(JSON.parse(readFileSync(routes, 'utf8')).worlds ?? {})) {
+      const m = /^\/s\/w\/([0-9a-f]+-[0-9a-f]+-\d+)\//.exec(e?.stream ?? '');
+      if (m && !out.has(m[1])) out.set(m[1], slug);
+    }
+  } catch { /* no routes here: ids only */ }
+  return out;
+}
+
+/** One look at every world on the machine: `{at_unix_ms, memory, worlds: [{world, name, state, trouble, detail,
+ *  oom_kill, last_oom_ms, starts_15m, unplanned}]}`. */
+export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const sleeping = asleep(alarms);
   const all = worlds(root);
   const first = new Map(all.map((w) => [w, healthFile(root, w)]));
   await pause(PAUSE_MS);
   const t = now();
+  const named = names(routes);
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
     const state = sleeping.has(world) ? 'asleep' : (sup?.state ?? 'unknown');
-    const row = { world, state, trouble: null, detail: null };
+    const row = { world, name: named.get(world) ?? null, state, trouble: null, detail: null,
+      oom_kill: field(join(cgroup, `worldd@${world}.service`, 'memory.events'), 'oom_kill'), ...restarts(root, world, t) };
     if (!AWAKE.has(state)) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };
     const h = healthFile(root, world), before = first.get(world);
@@ -66,12 +174,12 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, now = Date
     return row;
   });
   const tmp = join(root, 'watcher.json.tmp');
-  try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: t })); renameSync(tmp, join(root, 'watcher.json')); } catch { /* the page shows the last look that was written */ }
-  return { at_unix_ms: t, worlds: rows };
+  if (mark) try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: t })); renameSync(tmp, join(root, 'watcher.json')); } catch { /* the page shows the last look that was written */ }
+  return { at_unix_ms: t, memory: sliceMemory(cgroup), worlds: rows };
 }
 
 /** A server for the look alone. */
-export function serve({ root, alarms, lagBoundMs, token = process.env.WATCH_TOKEN, pause }) {
+export function serve({ root, alarms, lagBoundMs, cgroup, routes, mark, token = process.env.WATCH_TOKEN, pause }) {
   return createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -79,13 +187,24 @@ export function serve({ root, alarms, lagBoundMs, token = process.env.WATCH_TOKE
     };
     if (new URL(req.url, 'http://x').pathname !== PATH || req.method !== 'GET') return send(404, { error: 'not-found' });
     if (token && req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'not-the-watcher' });
-    send(200, await look(root, { alarms, lagBoundMs, pause }));
+    send(200, await look(root, { alarms, lagBoundMs, cgroup, routes, mark, pause }));
   });
 }
 
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
   const root = opt('root', process.env.WORLDS_ROOT ?? '/var/lib/souls/worlds');
-  const server = serve({ root, alarms: opt('alarms', join(root, 'directory', 'alarms', process.env.SOULS_MACHINE ?? 'local')), lagBoundMs: Number(opt('lag-bound-ms', LAG_BOUND_MS)) });
-  server.listen(Number(opt('port', 8091)), opt('host', '127.0.0.1'), () => console.log(`watch look ${server.address().port}`));
+  if (argv.includes('--restarts')) {
+    const since = argv.includes('--since') ? Date.parse(opt('since')) : 0;
+    const told = Number.isFinite(since) ? report(root, { since, routes: opt('routes', ROUTES) }) : null;
+    if (told?.worlds.length) console.log(JSON.stringify(told, null, 2));
+    else {
+      console.error(told ? `no worlds under ${root}` : '--since: not a time (give one like 2026-11-30T12:00:00Z)');
+      process.exitCode = 2;
+    }
+  } else {
+    const server = serve({ root, alarms: opt('alarms', join(root, 'directory', 'alarms', process.env.SOULS_MACHINE ?? 'local')), lagBoundMs: Number(opt('lag-bound-ms', LAG_BOUND_MS)),
+      cgroup: opt('cgroup', CGROUP), routes: opt('routes', ROUTES), mark: !argv.includes('--no-mark') });
+    server.listen(Number(opt('port', 8091)), opt('host', '127.0.0.1'), () => console.log(`watch look ${server.address().port}`));
+  }
 }

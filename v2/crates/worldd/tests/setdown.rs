@@ -562,7 +562,7 @@ fn serve_on(
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");

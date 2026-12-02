@@ -12,7 +12,8 @@
 //!   slot above [`STEP`] and within [`BODY_HIGH`] (a seat, a surface, a bunk) also has the box its legs span, up to
 //!   that slot (`scene::under_slots`): no body stands inside a bench or a table, and a walk to one ends beside it. Not
 //!   a thing more than [`scene::UNDER_MOST`] across (a campfire's ring of logs, a swing set), a building, or one with a
-//!   slot at floor height inside that box (a kiosk its vendor stands in), nor a rack's part ([`scene::UNDER_NEVER`]).
+//!   slot at floor height inside that box (a kiosk its vendor stands in), nor one whose kind says its ground stays open
+//!   (`geometry.under: "open"`, [`scene::F_UNDER_OPEN`]: a rack's part).
 //!   The box is the legs' whole span, so their cuts never seal a pocket between two such things. A seat's stand point
 //!   is never moved into ground sealed off from the main ground (`View::sealed`). Every reader of a thing's boxes in the engine
 //!   sees it (the cut, a seat's footprint a body climbs out over at a rise or a restart, G2's safety); the import's
@@ -538,9 +539,29 @@ fn spans(y0: i64, y1: i64, floor: i64) -> bool {
     y1 > floor + BODY_LOW * 1000 && y0 < floor + BODY_HIGH * 1000
 }
 
+/// How far beyond a body's radius the walkers' ground is cut round a box, mm: [`MARGIN`] and 1 ([`prepare`]).
+pub const CUT_ROOM: i64 = MARGIN + 1;
+
+/// Whether the walkers' ground, cut round the box `ring` (µm) for a body of `radius` mm, leaves a body whose feet are
+/// at `p` (µm) off it (#5547): `p` within the box grown as [`prepare`] grows it (by the radius and [`CUT_ROOM`], an
+/// octagon), its edge and a millimetre of the grid's rounding counted in. Before, a put judged its crew against a circle
+/// of the radius and the margin, and a back 341 mm from a post stood clear of it but off the ground cut round it.
+pub fn cut_round(ring: &[[i64; 2]; 4], p: [i64; 2], radius: i64) -> bool {
+    let d = radius + CUT_ROOM + 1;
+    let Some(oct) = grow_box(ring, d) else {
+        return scene::within(ring, p, d * 1000);
+    };
+    let cross = |a: [i64; 2], b: [i64; 2]| {
+        i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+            - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0])
+    };
+    let sides: Vec<i128> = (0..8).map(|k| cross(oct[k], oct[(k + 1) % 8])).collect();
+    sides.iter().all(|&c| c >= 0) || sides.iter().all(|&c| c <= 0)
+}
+
 fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
     let q = quat(t.yaw_mdeg)?;
-    let d = radius + MARGIN + 1;
+    let d = radius + CUT_ROOM;
     let g = |p: [i64; 2]| on_grid(&q, &t, p);
     let mut levels: Vec<(i64, Vec<Vec<P>>)> = Vec::new();
     for sf in &s.surfaces {
@@ -1405,5 +1426,74 @@ impl Cache {
             Entry::Occupied(e) => e.into_mut(),
             Entry::Vacant(e) => e.insert(cut_floor(&Scene::of(tree, node)?, radius, Turn::NONE)?),
         })
+    }
+}
+
+#[cfg(test)]
+mod cut_round_tests {
+    use super::*;
+    use replica::ids::Scope;
+    use replica::pose::Frame;
+
+    /// #5547: a floor 6 m square with a 76 mm post in its middle (a rack frame's post, 2.4 m high), cut for the
+    /// standard body. Every point of a quarter-millimetre sweep out from the post, straight out from a face and out from a
+    /// corner at 45 and 22.5 degrees, that the cut floor leaves no place on is one [`cut_round`] counts in; straight out from a face it counts
+    /// in none 5 mm beyond the cut. The circle a put judged its crew by before (the radius and the margin) missed some.
+    #[test]
+    fn cut_round_holds_every_point_the_cut_ground_leaves_off_it() {
+        let m = 3_000_000;
+        let post = [
+            [-38_000, -38_000],
+            [38_000, -38_000],
+            [38_000, 38_000],
+            [-38_000, 38_000],
+        ];
+        let s = Scene {
+            surfaces: vec![scene::Surface {
+                y: 0,
+                ring: vec![[-m, -m], [m, -m], [m, m], [-m, m]],
+            }],
+            solids: vec![Solid {
+                ring: post,
+                y0: 0,
+                y1: 2_438_000,
+            }],
+            ..Scene::default()
+        };
+        let patch = cut_floor(&s, HUMAN_RADIUS, Turn::NONE).unwrap();
+        let node = Id::new(Scope([7; 16]), 1).unwrap();
+        let floor = crate::mover::Surface::new(node, patch.pieces);
+        let frame = Frame { node, slot: None };
+        let (mut off, mut missed, mut last) = (0, 0, 0);
+        for (corner, (dx, dz)) in [(false, (1_000, 0)), (true, (707, 707)), (true, (924, 383))] {
+            for k in 1_000..=1_800 {
+                let p = [
+                    38_000 + dx * k / 4,
+                    if corner { 38_000 } else { 0 } + dz * k / 4,
+                ];
+                let at = Vec3::new(p[0], 0, p[1]);
+                let cut = floor.place(node, frame, at, Quat::IDENTITY).is_err();
+                let counted = cut_round(&post, p, HUMAN_RADIUS);
+                assert!(!cut || counted, "off the cut ground, not counted in: {p:?}");
+                if cut {
+                    off += 1;
+                    missed += usize::from(!scene::within(&post, p, (HUMAN_RADIUS + MARGIN) * 1000));
+                    if !corner {
+                        last = k;
+                    }
+                }
+                if !corner && counted {
+                    assert!(
+                        k <= last + 20,
+                        "counted in 5 mm beyond the cut: {k} quarter mm, cut to {last}"
+                    );
+                }
+            }
+        }
+        println!(
+            "{off} points off the cut ground, the face's cut to {last} quarter mm; the old circle missed {missed}"
+        );
+        assert!(off > 0 && last > 1_200, "the sweep reaches the cut");
+        assert!(missed > 0, "the old circle missed the cut's edge");
     }
 }

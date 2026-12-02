@@ -78,10 +78,14 @@ test('reservation from souls:reserves, known before the body arrives, gone with 
   f.snapshot(world);
   assert.equal(f.of('a')!.reserved, null);
   f.part(part(1, [node('a', 'souls:body@1', 'ground', { soul: 'soul-a', pos: [9_000_000, 0, 0], links: [['souls:reserves', 'bench']] })]));
-  assert.deepEqual(f.of('a')!.reserved, { id: 'bench', kind: 'core/bench@1', box: boxOf([[0, 0, 900, 250, 90_000, 0, 450, 0, 0]]) });
+  const { pose, ...reserved } = f.of('a')!.reserved!;
+  assert.deepEqual(reserved, { id: 'bench', kind: 'core/bench@1', box: boxOf([[0, 0, 900, 250, 90_000, 0, 450, 0, 0]]) });
+  assert.ok(pose && pose.p.length === 3, 'the reserved thing has its place in the world (C15)');
   assert.equal(f.of('a')!.ride, null, 'walking to it, not on it');
   f.part(part(2, [node('a', 'souls:body@1', 'bench', { soul: 'soul-a', slot: 0, links: [['souls:reserves', 'bench']] })]));
-  assert.deepEqual(f.of('a')!.ride, { id: 'bench', kind: 'core/bench@1', slot: 0, moving: false, box: boxOf([[0, 0, 900, 250, 90_000, 0, 450, 0, 0]]) });
+  { const { pose, frame, ...ride } = f.of('a')!.ride!;
+    assert.deepEqual(ride, { id: 'bench', kind: 'core/bench@1', slot: 0, moving: false, course: false, seat: false, box: boxOf([[0, 0, 900, 250, 90_000, 0, 450, 0, 0]]) });
+    assert.ok(pose && frame, 'where it was placed, and its parent frame'); }
   f.part(part(3, [node('a', 'souls:body@1', 'ground', { soul: 'soul-a' })]));
   assert.equal(f.of('a')!.reserved, null);
   assert.equal(f.of('a')!.ride, null);
@@ -91,7 +95,9 @@ test('a ride is the thing the body is a child of; on a course it moves; its size
   const f = new WorldFacts();
   f.snapshot(world);
   f.part(part(1, [node('b', 'souls:body@1', 'balloon', { soul: 'soul-b', slot: 2 })]));
-  assert.deepEqual(f.of('b')!.ride, { id: 'balloon', kind: 'core/balloon@1', slot: 2, moving: true, box: { cx: 0, cz: 0, hx: 2000, hz: 2000, y0: 0, y1: 24_000 } });
+  { const { pose, frame, ...ride } = f.of('b')!.ride!;
+    assert.deepEqual(ride, { id: 'balloon', kind: 'core/balloon@1', slot: 2, moving: true, course: true, seat: false, box: { cx: 0, cz: 0, hx: 2000, hz: 2000, y0: 0, y1: 24_000 } });
+    assert.ok(pose && frame); }
   // a sample moves it back onto the ground between records
   f.part(part(2, [], { samples: [['b', 'ground', null, 2_500_000, 1, 2, 3]] }));
   assert.equal(f.of('b')!.ride, null);

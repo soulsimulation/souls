@@ -212,6 +212,10 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
     fn seen(&self, body: Id, thing: Id) -> bool {
         self.inner.seen(body, thing)
     }
+
+    fn side(&self, body: Id, target: Id, point: &Name) -> Option<crate::moves::Side> {
+        self.inner.side(body, target, point)
+    }
 }
 
 /// [`SeatReach`] for `body` and the seat `place` of `slots`, over `inner`.
@@ -228,7 +232,11 @@ fn seat_reach<'b, R: Reach>(
             (replica::pose::Support::Slot, Some(p)) => {
                 (at(p).unwrap_or(b.pose.position), Some(p.floor))
             }
-            _ => (b.pose.position, Some(crate::walk::node_of(b))),
+            // A body the world glides onto its seat is measured from where it stood (P4d).
+            _ => (
+                slots.sit_from(body).unwrap_or(b.pose.position),
+                Some(crate::walk::node_of(b)),
+            ),
         }
     });
     SeatReach {
@@ -473,7 +481,9 @@ struct Waiting {
 /// rule a walk to a thing keeps too): the way the step's stand point says (its `face`), else toward the walk's point,
 /// else (on the point) toward the thing's origin. The node is read as the runner read it (the world's geometry, else
 /// the tree), the point in its parent's frame; a body standing in another frame has it carried over through the tree.
-/// None for a body in a slot, a node gone, or nothing to turn to.
+/// None for a body in a slot, a node gone, or nothing to turn to. A walk right before a `sit` (not a `lie`, not a
+/// standing slot) into a slot of the thing it walked to ends with the body's back to the seat (P4d D4): the way the
+/// seat faces ([`crate::slots::PlaceAt::sat_facing`]), whatever its stand point says.
 fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica::pose::Quat> {
     let Some(Step::WalkTo { at, on, face, .. }) = fr.runner.step() else {
         return None;
@@ -481,6 +491,20 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
     let b = w.controller.body(fr.body)?;
     if b.pose.frame.slot.is_some() {
         return None;
+    }
+    if let Some(Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: place,
+    }) = fr.runner.next_step()
+        && place == on
+        && let Some(place_at) = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.place_in(place.unwrap_or(fr.node), *slot))
+    {
+        return place_at.sat_facing().ok();
     }
     let node = on.unwrap_or(fr.node);
     let (parent, origin) = match w.geometry.read(node) {
@@ -631,6 +655,11 @@ pub struct Forms {
     /// Runs whose rise ended while the world still carries their body out of the seat (E11d, a climb out): each is
     /// woken by how its move ended once the body stands on the floor ([`Forms::tick`]).
     landing: BTreeMap<RunId, Name>,
+    /// Runs whose sit a body moving across its way holds (P4e, `place-way-crossing`): node, slot, lie and stand, asked
+    /// again each tick ([`Forms::tick`]) until it starts or is refused.
+    seat_way: BTreeMap<RunId, (Id, u64, bool, bool)>,
+    /// Runs whose rise a body moving across the stand point holds (P4e), asked again each tick.
+    rise_way: BTreeSet<RunId>,
     /// The slots each kind declares, by the kind's full name: a slot argument on another thing names one of these
     /// (E14, [`other_slots`]).
     slots_of: BTreeMap<String, BTreeSet<u64>>,
@@ -1131,6 +1160,11 @@ impl Forms {
                 detail: show(body),
             });
         };
+        // A sit held while a body crosses its way (P4e) has no move to finish: it ends `left` now, never seated later.
+        if self.seat_way.contains_key(&run) || self.rise_way.contains(&run) {
+            self.finish(w, run, name("left"), now);
+            return Ok(());
+        }
         self.wake(w, run, Woke::Leave, now);
         Ok(())
     }
@@ -1420,7 +1454,10 @@ impl Forms {
         }
         // An act that waits behind its run's seat step (below) keeps its steps as asked: it is turned and fitted to the
         // body's place once, when it starts and is opened again, never twice.
+        // A run whose sit or rise a crossing body holds (P4e) has no move under way: it is left at once, below, and the
+        // new act starts now, never queued behind a sit that would seat the body after its Soul asked otherwise.
         let asked = running
+            .filter(|old| !self.seat_way.contains_key(old) && !self.rise_way.contains(old))
             .and_then(|old| self.runs.get(&old))
             .and_then(|fr| fr.runner.step())
             .is_some_and(posture)
@@ -2146,7 +2183,16 @@ impl Forms {
                     .pop()
                     .map(|(_, r)| r);
                 match taken {
-                    Some(Ok(n)) => fr.mv = Some(n),
+                    Some(Ok(n)) => {
+                        fr.mv = Some(n);
+                        // A sit, lie or standing slot's move is a record for viewers, as a move's is (P4d D6).
+                        if let Some(r) = w.moves.record(n) {
+                            self.out.push(seat_move(run, fr, body, r, now));
+                        }
+                    }
+                    Some(Err(r)) if r.name == crate::slots::WAY_CROSSING => {
+                        self.seat_way.insert(run, (node, slot, lie, stand));
+                    }
                     Some(Err(r)) => self.refused(w, run, r, now),
                     None => self.wake(w, run, Woke::Moved(name("place-unknown")), now),
                 }
@@ -2212,7 +2258,16 @@ impl Forms {
                     found,
                     now,
                 ) {
-                    Ok(n) => fr.mv = Some(n),
+                    Ok(n) => {
+                        fr.mv = Some(n);
+                        // A rise is a record for viewers, as a move is (P4d D6).
+                        if let Some(r) = w.moves.record(n) {
+                            self.out.push(seat_move(run, fr, body, r, now));
+                        }
+                    }
+                    Err(r) if r.name == crate::slots::WAY_CROSSING => {
+                        self.rise_way.insert(run);
+                    }
                     Err(r) => self.refused(w, run, r, now),
                 }
             }
@@ -2378,6 +2433,8 @@ impl Forms {
     ) {
         self.planning.remove(&run);
         self.landing.remove(&run);
+        self.seat_way.remove(&run);
+        self.rise_way.remove(&run);
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
         };
@@ -2516,6 +2573,22 @@ impl Forms {
                 && self.runs.contains_key(&run)
             {
                 self.wake(w, run, Woke::Moved(how), now);
+            }
+        }
+        for (run, (node, slot, lie, stand)) in std::mem::take(&mut self.seat_way) {
+            if self.runs.contains_key(&run) {
+                let sit = Next::Sit {
+                    node,
+                    slot,
+                    lie,
+                    stand,
+                };
+                self.handle(w, run, sit, now);
+            }
+        }
+        for run in std::mem::take(&mut self.rise_way) {
+            if self.runs.contains_key(&run) {
+                self.handle(w, run, Next::Rise, now);
             }
         }
         // A run whose walk is running (an entry in the walks) and lost its claim on the legs (its Soul's own walk took
@@ -2772,13 +2845,38 @@ fn drives(tree: &Tree, body: Id, node: Id, entry: &replica::rules::json::Value) 
 
 /// `v` with every text as bytes: a move record's names (a contact point such as `grip`) need not be namespaced, and an
 /// entry's texts must be (rule 10), so the record goes out as `souls:act-ended`'s how does (#3741).
-fn as_bytes(v: Value) -> Value {
+pub fn as_bytes(v: Value) -> Value {
     match v {
         Value::Text(t) => Value::Bytes(t.as_str().as_bytes().to_vec()),
         Value::Array(a) => Value::Array(a.into_iter().map(as_bytes).collect()),
         Value::Map(m) => Value::Map(m.into_iter().map(|(k, v)| (k, as_bytes(v))).collect()),
         v => v,
     }
+}
+
+/// A sit, lie or rise of run `run` as a record for viewers (P4d D6): the `souls:form-move` entry a move writes, with
+/// the run, the body and the move's record `r`, its target the seat's thing.
+fn seat_move(
+    run: RunId,
+    fr: &FormRun,
+    body: Id,
+    r: &replica::moves::MoveRecord,
+    now: Micros,
+) -> Effect {
+    let o = Open {
+        run,
+        body,
+        node: fr.node,
+        intent: fr.intent.id,
+        actor: fr.intent.actor,
+        link: None,
+    };
+    let fields = BTreeMap::from([
+        (1, Value::Uint(run)),
+        (2, body.to_value()),
+        (3, as_bytes(r.to_value())),
+    ]);
+    entry(&o, now, Vec::new(), name(MOVED), fields)
 }
 
 /// One entry of run `o` at `at`: `changes`, and one event, `event`, that names them all.

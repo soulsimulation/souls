@@ -9,7 +9,10 @@
 // `variant` (e.g. old, new) and `bodies_by_seat` ({ a: <body id>, ... }) added by the runner. Without them the scene is
 // the nearest directory named like a catalogue scene (else the file name), the variant the file name up to its first
 // dot, and the subject each row's first subject. Directories are searched for *.json files whose `format` is the log's.
-// Formulas: catalogue.json `derived`, `measures`, `detectors`. Times printed are seconds from the scene log's first row.
+// Formulas: catalogue.json `derived`, `measures`, `detectors`. Only the scene's window is scored: the rows whose tick lies
+// from `align.startTick` for `align.lengthS` seconds of the `scene.json` the runner writes beside each take (a log also
+// holds the seconds of setup before the scene starts). A log with no such scene.json is scored whole, and says so.
+// Times printed are seconds from the first row scored.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +64,26 @@ export function parseLog(log) {
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const centre = (s) => [s.px, s.py + 1.0, s.pz];
+/** Shot names that are a close shot taken on purpose: Follow's, and a room's close and near views. */
+const CLOSE_SHOTS = new Set(['close', 'room-close', 'room-near']);
+/** Whether another logged body stands in the line from the eye to the subject's head (1.55 m) or torso (1.0 m):
+ *  within 0.22 m of the line, between 0.1 and 1.7 m over its own feet, and nearer the eye than the subject. */
+function coveredBySoul(d) {
+  if (!d.s) return false;
+  const E = d.f.E, s = d.s;
+  for (const [, o] of d.f.subs) {
+    if (o === s || Math.hypot(o.px - s.px, o.pz - s.pz) < 0.3) continue;
+    for (const h of [1.55, 1.0]) {
+      const tx = s.px - E[0], ty = s.py + h - E[1], tz = s.pz - E[2], flat = tx * tx + tz * tz;
+      if (flat < 1e-6) continue;
+      const u = ((o.px - E[0]) * tx + (o.pz - E[2]) * tz) / flat;
+      if (u <= 0.02 || u >= 0.98) continue;
+      const y = E[1] + ty * u - o.py;
+      if (y >= 0.1 && y <= 1.7 && Math.hypot(E[0] + tx * u - o.px, E[2] + tz * u - o.pz) < 0.22) return true;
+    }
+  }
+  return false;
+}
 const wrap = (d) => ((d + 540) % 360) - 180;
 
 function headIn(s, f) {
@@ -203,13 +226,23 @@ function ranges(ds, bad) {
   return out;
 }
 
-/** The scorecard of one log: every measure and detector, with the time ranges each one flags. */
-export function scoreLog(log, scene = null) {
+const TICK_S = 0.05;
+/** The scene's window from the runner's scene.json (`align`): `{ startTick, endTick }`, or null when it has none. */
+export function sceneWindow(record) {
+  const a = record?.align;
+  return Number.isFinite(a?.startTick) && Number.isFinite(a?.lengthS) ? { startTick: a.startTick, endTick: a.startTick + a.lengthS / TICK_S } : null;
+}
+
+/** The scorecard of one log: every measure and detector, with the time ranges each one flags. With `window`, only the
+ *  rows whose tick lies in it. */
+export function scoreLog(log, scene = null, window = null) {
+  if (window) { const k = log.frame.indexOf('tick'); log = { ...log, rows: log.rows.filter((r) => r[k] >= window.startTick && r[k] <= window.endTick) }; }
   const frames = parseLog(log);
   if (!frames.length) return null;
   const t0 = frames[0].t;
   const modeName = scene?.camera?.mode ?? (Object.entries(MODES).find(([, v]) => v === mostCommon(frames.map((f) => f.mode)))?.[0] ?? 'follow');
-  // the runner names bodies as the Soul client does (`<hex>-<n>`); the page logs its own form of them (`v2_<hex>_<n>_b`)
+  // the runner names bodies as the Soul client does (`<hex>-<n>`); the page logs its own form of them (`v2_<hex>_<n>`,
+  // with a letter a, b or c when the page gave the body a default look: take-bodies.ts entityWithLook)
   const known = new Map((log.bodies ?? []).map((b) => [bodyKey(b), b]));
   const mode = MODES[modeName], bySeat = Object.fromEntries(Object.entries(log.bodies_by_seat ?? {}).map(([k, b]) => [k, known.get(bodyKey(b)) ?? b]));
   const subjectId = scene?.camera?.subject ? bySeat[scene.camera.subject] ?? null : null;
@@ -220,15 +253,16 @@ export function scoreLog(log, scene = null) {
   const V = ds.filter(valid), seconds = (a) => a.reduce((x, d, i) => x + (i ? Math.min(500, d.f.dt) : 0), 0) / 1000;
   const total = (frames.at(-1).t - t0) / 1000, minutes = Math.max(total, 1e-6) / 60;
   const landscape = (d) => (scene?.shape ? scene.shape === 'landscape' : d.f.aspect >= 1);
-  const out = { frames: frames.length, seconds: total, valid: V.length, left: { user: seconds(ds.filter((d) => d.f.user !== 0)), 'wrong-mode': seconds(ds.filter((d) => d.f.user === 0 && d.f.mode !== mode)), 'no-subject': seconds(ds.filter((d) => d.f.user === 0 && d.f.mode === mode && !d.s)) }, measures: {}, ranges: {} };
+  const out = { window, frames: frames.length, seconds: total, valid: V.length, left: { user: seconds(ds.filter((d) => d.f.user !== 0)), 'wrong-mode': seconds(ds.filter((d) => d.f.user === 0 && d.f.mode !== mode)), 'no-subject': seconds(ds.filter((d) => d.f.user === 0 && d.f.mode === mode && !d.s)) }, measures: {}, ranges: {} };
   const share = (num, den) => ({ value: den ? num / den : NaN, num, den });
 
-  // overhead
-  const notRiding = V.filter((d) => !d.riding);
-  out.measures.overhead = { ...share(notRiding.filter((d) => d.down > 35 && d.f.high === 0).length, notRiding.length), high: V.length ? V.filter((d) => d.f.high === 1).length / V.length : NaN };
+  // overhead: over 50 degrees down; the share over 35 is printed beside it
+  const notRiding = V.filter((d) => !d.riding), over = (down, deg, d) => down > deg && d.f.high === 0;
+  const overShare = (fs, down) => ({ ...share(fs.filter((d) => over(down(d), 50, d)).length, fs.length), over35: fs.length ? fs.filter((d) => over(down(d), 35, d)).length / fs.length : NaN });
+  out.measures.overhead = { ...overShare(notRiding, (d) => d.down), high: V.length ? V.filter((d) => d.f.high === 1).length / V.length : NaN };
   out.measures.overhead.marked = modeName === 'follow' && out.measures.overhead.high > 0.1;
-  out.ranges.overhead = ranges(V, (d) => !d.riding && d.down > 35 && d.f.high === 0);
-  if (groupIds) { const g = notRiding.filter((d) => d.group); out.measures['overhead-group'] = share(g.filter((d) => d.group.down > 35 && d.f.high === 0).length, g.length); }
+  out.ranges.overhead = ranges(V, (d) => !d.riding && over(d.down, 50, d));
+  if (groupIds) out.measures['overhead-group'] = overShare(notRiding.filter((d) => d.group), (d) => d.group.down);
 
   // forced climbs
   const climbs = [];
@@ -272,13 +306,20 @@ export function scoreLog(log, scene = null) {
     const down = group ? d.group.down : d.down;
     if (!high) { if (d.riding ? down < -30 || down > 45 : down < -10 || down > 25) return false; }
     const size = group ? d.group.size : d.size, [lo, hi] = d.riding ? [0.02, 0.6] : group ? [0.08, 0.8] : landscape(d) ? [0.12, 0.8] : [0.08, 0.6];
-    if (size < lo * half || size > hi) return false;
+    // a close shot taken on purpose (C17) has no upper bound on size: head and shoulders is what it is for
+    if (size < lo * half || (size > hi && !(allowClose && CLOSE_SHOTS.has(d.f.shotName)))) return false;
     if (!d.riding && behindSince.has(d) && d.t - behindSince.get(d) > 6000) return false;
     return true;
   };
   behindRuns(false);
+  let allowClose = false; const strict = V.filter((d) => good(d, false)).length; allowClose = true;
   const goodS = V.filter((d) => good(d, false));
-  out.measures['good-angle'] = share(goodS.length, V.length);
+  out.measures['good-angle'] = { ...share(goodS.length, V.length), withoutCloseAllowance: V.length ? strict / V.length : NaN };
+  // hidden by another Soul (C17): the log's hidden test casts against the world only, so a body standing in the
+  // line from the eye to the followed head or torso is counted here, from the positions the log holds
+  const crowd = V.filter((d) => coveredBySoul(d));
+  out.measures['hidden-by-soul'] = share(crowd.length, V.length);
+  out.ranges['hidden-by-soul'] = ranges(V, (d) => coveredBySoul(d));
   out.ranges['good-angle'] = ranges(V, (d) => !good(d, false));
   if (groupIds) { behindRuns(true); const g = V.filter((d) => d.group); out.measures['good-angle-group'] = share(g.filter((d) => good(d, true)).length, g.length); }
 
@@ -327,17 +368,35 @@ export function scoreLog(log, scene = null) {
     }
   }
   out.measures.glide = { value: glides.length }; out.ranges.glide = glides;
-  const jut = zigzags(lobes(ds, (d) => d.ddist, (d) => d.s && d.riding && d.f.user === 0, 0.3, 0.5));
-  out.measures.jutting = { value: jut.length }; out.ranges.jutting = jut;
+  const riderFrame = (d) => d.s && d.riding && d.f.user === 0, jut = zigzags(lobes(ds, (d) => d.ddist, riderFrame, 0.3, 0.5));
+  // each jolt counts; a zigzag of dist counts when no jolt falls in it
+  const jolts = joltsOf(ds, riderFrame), slow = jut.filter((z) => !jolts.some((j) => j.end >= z.start && j.start <= z.end));
+  out.measures.jutting = { value: jolts.length + slow.length, jolts: jolts.length }; out.ranges.jutting = [...slow, ...jolts].sort((a, b) => a.start - b.start);
   const sampledBlocked = frames.some((f) => f.blocked === 0 || f.blocked === 1), passes = [];
-  for (let i = 0; i < frames.length; i++) if (frames[i].blocked === 1 && !cuts.isCut[i]) { const t = frames[i].t; if (passes.length && t - passes.at(-1).end < 1000) passes.at(-1).end = t; else passes.push({ start: t, end: t }); }
+  // `blocked` is the line from the last sampled eye to this one: a cut on any frame since that sample is the camera
+  // being set down, not a pass through what lies between (C12)
+  const cutSince = (i) => { for (let j = i; j >= 0; j--) { if (cuts.isCut[j]) return true; if (j < i && frames[j].blocked !== -1) return false; } return false; };
+  for (let i = 0; i < frames.length; i++) if (frames[i].blocked === 1 && !cutSince(i)) { const t = frames[i].t; if (passes.length && t - passes.at(-1).end < 1000) passes.at(-1).end = t; else passes.push({ start: t, end: t }); }
   out.measures['wall-pass'] = { value: sampledBlocked ? passes.length : NaN }; out.ranges['wall-pass'] = passes;
 
   for (const k of Object.keys(out.ranges)) out.ranges[k] = out.ranges[k].map((r) => ({ start: (r.start - t0) / 1000, end: (r.end - t0) / 1000 }));
   out.mode = modeName;
   return out;
 }
-const bodyKey = (id) => String(id).toLowerCase().replace(/^v2_/, '').replace(/_b$/, '').replace(/_/g, '-');
+/** Jolts: dist changing by 0.5 m or more in under 0.3 s, toward or away, with no cut; jolts less than 1 s apart are one. */
+export function joltsOf(ds, use) {
+  const out = [];
+  for (let i = 1; i < ds.length; i++) {
+    const d = ds[i];
+    if (!use(d) || d.dist === undefined) continue;
+    let from = null;
+    for (let j = i - 1; j >= 0 && d.t - ds[j].t < 300 && ds[j].seg === d.seg && use(ds[j]) && ds[j].dist !== undefined; j--) if (Math.abs(d.dist - ds[j].dist) >= 0.5) { from = ds[j]; break; }
+    if (!from) continue;
+    if (out.length && d.t - out.at(-1).end < 1000) out.at(-1).end = d.t; else out.push({ start: from.t, end: d.t });
+  }
+  return out;
+}
+export const bodyKey = (id) => String(id).toLowerCase().replace(/^v2_/, '').replace(/_[abc]$/, '').replace(/_/g, '-');
 function groupStill(d, prev) {
   if (!prev?.group) return true;
   const span = (d.t - prev.t) / 1000; if (!(span > 0)) return true;
@@ -349,19 +408,20 @@ function mostCommon(xs) { const c = new Map(); for (const x of xs) c.set(x, (c.g
 
 /** How each measure prints, and how bad a scene is by it (higher is worse). */
 const SHOWN = [
-  ['overhead', 'Overhead time', (m) => pct(m.value) + (Number.isFinite(m.high) ? ` (high ${pct(m.high)}${m.marked ? ' !' : ''})` : ''), (m) => m.value],
-  ['overhead-group', 'Overhead time, group', (m) => pct(m.value), (m) => m.value],
+  ['overhead', 'Overhead time, over 50°', (m) => pct(m.value) + ` (over 35° ${pct(m.over35)}` + (Number.isFinite(m.high) ? `, high ${pct(m.high)}${m.marked ? ' !' : ''}` : '') + ')', (m) => m.value],
+  ['overhead-group', 'Overhead time, group', (m) => `${pct(m.value)} (over 35° ${pct(m.over35)})`, (m) => m.value],
   ['forced-climbs', 'Forced climbs', (m) => `${m.value} (${num(m.perMinute)}/min)`, (m) => m.perMinute],
   ['zigzags', 'Zigzags', (m) => `${m.value} (${num(m.perMinute)}/min)`, (m) => m.perMinute],
   ['head-outside', 'Head outside the frame', (m) => pct(m.value), (m) => m.value],
   ['head-outside-any', 'Head outside, any member', (m) => pct(m.value), (m) => m.value],
-  ['good-angle', 'Good-angle time', (m) => pct(m.value), (m) => 1 - m.value],
+  ['good-angle', 'Good-angle time', (m) => pct(m.value) + (Number.isFinite(m.withoutCloseAllowance) && Math.abs(m.withoutCloseAllowance - m.value) > 5e-4 ? ` (${pct(m.withoutCloseAllowance)} without the close-shot allowance)` : ''), (m) => 1 - m.value],
+  ['hidden-by-soul', 'Another Soul in the line', (m) => pct(m.value), (m) => m.value],
   ['good-angle-group', 'Good-angle time, group', (m) => pct(m.value), (m) => 1 - m.value],
   ['sky', 'Horizon or sky, outdoors', (m) => pct(m.value), (m) => 1 - m.value],
   ['cuts', 'Cuts', (m) => `${m.value} (${num(m.perMinute)}/min, gap ${num(m.shortestGap)} s, ${m.underLimit} under ${m.limit} s, ${m.jumpCuts} jump)`, (m) => m.underLimit + m.jumpCuts + m.perMinute / 10],
   ['cost', 'Camera cost, ms', (m) => `${num(m.value, 3)} mean, ${num(m.p95, 3)} p95 (dt ${num(m.dt, 1)})`, (m) => m.value],
   ['glide', 'Detector: glide', (m) => String(m.value), (m) => m.value],
-  ['jutting', 'Detector: jutting', (m) => String(m.value), (m) => m.value],
+  ['jutting', 'Detector: jutting', (m) => `${m.value}${m.jolts ? ` (${m.jolts} single jolt${m.jolts === 1 ? '' : 's'})` : ''}`, (m) => m.value],
   ['wall-pass', 'Detector: wall pass', (m) => (Number.isFinite(m.value) ? String(m.value) : 'n/a'), (m) => m.value],
 ];
 const pct = (v) => (Number.isFinite(v) ? (100 * v).toFixed(1) + '%' : 'n/a');
@@ -373,16 +433,18 @@ const span = (r) => (r.end - r.start < 0.05 ? `${r.start.toFixed(1)}s` : `${r.st
 function totals(cards) {
   const t = {}, sum = (k, f) => cards.reduce((a, c) => a + (c.measures[k] ? f(c.measures[k], c) : 0), 0);
   const minutes = cards.reduce((a, c) => a + c.seconds / 60, 0) || 1e-6;
-  for (const k of ['overhead', 'overhead-group', 'head-outside', 'head-outside-any', 'good-angle', 'good-angle-group', 'sky']) {
+  for (const k of ['overhead', 'overhead-group', 'head-outside', 'head-outside-any', 'good-angle', 'good-angle-group', 'sky', 'hidden-by-soul']) {
     const den = sum(k, (m) => m.den ?? 0); if (cards.some((c) => c.measures[k])) t[k] = { value: den ? sum(k, (m) => m.num ?? 0) / den : NaN };
+    if (t[k] && k.startsWith('overhead')) t[k].over35 = den ? sum(k, (m) => (m.over35 * m.den) || 0) / den : NaN;
   }
+  if (t['good-angle']) { const den = sum('good-angle', (m) => m.den ?? 0); t['good-angle'].withoutCloseAllowance = den ? sum('good-angle', (m) => (m.withoutCloseAllowance * m.den) || 0) / den : NaN; }
   if (t.overhead) { const v = cards.reduce((a, c) => a + c.valid, 0); t.overhead.high = v ? sum('overhead', (m, c) => (Number.isFinite(m.high) ? m.high * c.valid : 0)) / v : NaN; }
   for (const k of ['forced-climbs', 'zigzags']) t[k] = { value: sum(k, (m) => m.value), perMinute: sum(k, (m) => m.value) / minutes };
   const cutN = sum('cuts', (m) => m.value), gaps = cards.map((c) => c.measures.cuts.shortestGap).filter(Number.isFinite);
   t.cuts = { value: cutN, perMinute: cutN / minutes, shortestGap: gaps.length ? Math.min(...gaps) : NaN, underLimit: sum('cuts', (m) => m.underLimit), jumpCuts: sum('cuts', (m) => m.jumpCuts), limit: '6/8' };
   const frames = cards.reduce((a, c) => a + c.frames, 0);
   t.cost = { value: sum('cost', (m, c) => m.value * c.frames) / frames, p95: Math.max(...cards.map((c) => c.measures.cost.p95)), dt: sum('cost', (m, c) => m.dt * c.frames) / frames };
-  for (const k of ['glide', 'jutting']) t[k] = { value: sum(k, (m) => m.value) };
+  for (const k of ['glide', 'jutting']) t[k] = { value: sum(k, (m) => m.value), jolts: sum(k, (m) => m.jolts ?? 0) };
   const walls = cards.filter((c) => Number.isFinite(c.measures['wall-pass'].value));
   t['wall-pass'] = { value: walls.length ? walls.reduce((a, c) => a + c.measures['wall-pass'].value, 0) : NaN };
   return t;
@@ -403,8 +465,10 @@ export function report(entries, cat) {
   const order = [...scenes.keys()].sort((a, b) => (cat.scenes.findIndex((s) => s.id === a) + 1 || 1e9) - (cat.scenes.findIndex((s) => s.id === b) + 1 || 1e9) || a.localeCompare(b));
   for (const id of order) {
     const by = scenes.get(id), any = Object.values(by)[0], sc = cat.scenes.find((s) => s.id === id);
-    printTable(`${id}${sc ? ` (${sc.set}, ${sc.camera.mode}, ${sc.shape})` : ''}: ${num(any.seconds, 1)} s, ${variants.map((v) => by[v] ? `${v} ${by[v].valid}/${by[v].frames} valid, left out ${Object.entries(by[v].left).filter(([, s]) => s > 0.05).map(([k, s]) => `${k} ${s.toFixed(1)} s`).join(', ') || 'none'}` : `${v} missing`).join('; ')}`, by, variants, out);
+    printTable(`${id}${sc ? ` (${sc.set}, ${sc.camera.mode}, ${sc.shape})` : ''}: ${num(any.seconds, 1)} s${any.window ? '' : ' (whole log: no scene.json window beside it)'}, ${variants.map((v) => by[v] ? `${v} ${by[v].valid}/${by[v].frames} valid, left out ${Object.entries(by[v].left).filter(([, s]) => s > 0.05).map(([k, s]) => `${k} ${s.toFixed(1)} s`).join(', ') || 'none'}` : `${v} missing`).join('; ')}`, by, variants, out);
   }
+  const whole = entries.filter((e) => !e.card.window).length;
+  if (whole) out.push(`\nNote: ${whole} log${whole === 1 ? '' : 's'} scored whole, with no scene.json window beside ${whole === 1 ? 'it' : 'them'}: setup time before the scene counts.`);
   const tot = Object.fromEntries(variants.map((v) => [v, totals(entries.filter((e) => e.variant === v).map((e) => e.card))]));
   printTable(`Total over ${scenes.size} scene${scenes.size === 1 ? '' : 's'}`, tot, variants, out);
   out.push('\n== Ten worst scenes per measure');
@@ -430,7 +494,8 @@ export function scoreFiles(paths, cat = loadCatalogue()) {
     if (!scene) for (let d = dirname(file); d !== dirname(d); d = dirname(d)) if (ids.has(basename(d))) { scene = basename(d); break; }
     scene ??= basename(file).replace(/\.json$/, '');
     const variant = log.variant ?? basename(file).split('.')[0];
-    const card = scoreLog(log, cat.scenes.find((s) => s.id === scene) ?? null);
+    let record = null; try { record = JSON.parse(readFileSync(join(dirname(file), 'scene.json'), 'utf8')); } catch { /* scored whole */ }
+    const card = scoreLog(log, cat.scenes.find((s) => s.id === scene) ?? null, sceneWindow(record));
     if (card) entries.push({ file, scene, variant, card });
   }
   return entries;

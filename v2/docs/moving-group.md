@@ -105,14 +105,39 @@ is set down there (`souls:carry-blocked`). A walk that names no heading and goes
 is.
 
 
-A carrier's own act takes its legs back (B2) and it walks its own way, still in the carry, as before (a late carrier's
-own `carry to` does not fight the group); once its own walk ends while the front's still goes, it stays where it chose
-(a scripted crew's carrier that arrives first is not dragged on past its place), and no turn of that walk moves it: it
-takes its place again at the front's next walk, where the carry's frame has it then, turned as the frame is. The leave
+**Bound while loaded (#5373).** From the lift (or take) until the load rests or is seated, a carrier walks only with
+its crew: a walk that names the crew (walk parameter 4, the crew's id: the client's `carry to`) leads it, whoever of
+the crew sends it ("the front" above is that leader), and one sent by another member while it goes is already done
+(`souls:already-done`). Any other walk or act is refused `in-a-crew`, try `activity:leave`. With the crew's goal
+(`F_GOAL`), one who did not open the crew walks it only to within the load's length and 2 m of the goal's slot. The leave
 rule is the carry's: a side's leave with the load's crew left closes up, its order cancelled; a carry that breaks off
 (`souls:partner-left`, `souls:carriers-apart`, `souls:carry-blocked`) stops the front's walk with that reason and
 cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the
 orders.
+
+**Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
+whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks
+on. When a carrier is more than half a metre off its place (`engine::HELD_UP`, half of `STRETCH`: an end's distance from
+the other against the span at the lift or take, a side's drift from its place) and further off than when the walk began,
+the leader's walk stops, refused `souls:crew-held-up`, and the carriers' orders are cancelled (`Engine::held_up`, read in
+worldd's `keep_carry_orders`). Nothing is set down: the crew keeps holding its load, and any member may walk it another
+way or leave. The refusal names the carrier, how far off its place it is, where it stands and where its place is, the
+thing in its straight way (or `nothing in its way`), and the next step: a metre square to the load either side of the
+leader, clear of that thing, then on. Past 1 m the carry still breaks off `souls:carriers-apart` as above, with the same
+facts in its refusal, where the load was set down and `next: part take <crew> <part>`; its `souls:carry-set-down` adds
+fields 4 (the carrier), 5 (how far off its place, µm) and 6 (the thing in its way, absent when none).
+
+**Seated parts are in the crew's way (#5571).** A part lower than a step where it lies (a beam, a 2x4, a rail) has no
+walk outline of its own, so seated in a slot at knee or chest height it is in no walker's map. The engine reads each
+part seated in a slot its holder gives a point for, with no boxes of its own, by its kind's bounds (`engine::Seated`):
+each carry step checks the load against them with the rest of its ground's geometry, and a crew walk is held up
+(`souls:crew-held-up`, the load still held) when a carrier, looked 0.1 s ahead on its walk (`engine::SEATED_AHEAD`, no
+further than the leader's goal), would newly meet one within a body's height. The refusal says `<carrier> would walk
+into <part>, seated in <holder>` and names points a metre or two aside whose ways keep bodies and load clear. A carrier
+that starts beside or inside a seated part may walk out of it. When the leader's walk names a goal (a slot's mouth, say),
+every point named after a hold-up or a `souls:carry-blocked` also leaves the load's way on to that goal clear, the load
+turned with the leader as a crew walk turns it (`engine::swing_clear`); besides the points aside, points a metre to
+three short of the goal or beside its line are tried. With none such, the points whose step alone is clear are named.
 
 
 **Others keep apart from a carried load.** The walkers' map learns where a load rests only when it is set down or

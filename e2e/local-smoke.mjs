@@ -181,6 +181,14 @@ const SCENE_PROBE = (entityId) => {
   return { ready: true, residents: e.residents().length, figure, stats: e.stats(), webgl: !!gl && !gl.isContextLost() };
 };
 
+// Reports what the page had when its entry (main-*.js) finished, thrown or not, and counts the app's pages put in #root.
+const FIRST_LOAD_PROBE = () => {
+  window.__smokeApps = 0;
+  new MutationObserver((ms) => { for (const m of ms) if (m.target.id === 'root') for (const n of m.addedNodes) if (n.classList?.contains('human-world')) window.__smokeApps++; })
+    .observe(document, { childList: true, subtree: true });
+  document.addEventListener('load', (e) => { if (/\/main-[\w-]+\.js$/.test(e.target.src ?? '')) window.__smokeEntryRan({ root: !!document.getElementById('root'), readyState: document.readyState }); }, true);
+};
+
 export async function run(a) {
   const startedAt = new Date();
   const stamp = startedAt.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -258,6 +266,36 @@ export async function run(a) {
     const diag = await fetch(`${base}/__sim/launcher`).then((r) => r.json());
     summary.processes.worlds = (diag.children ?? []).map((c) => ({ slug: c.slug, port: c.port, pid: c.pid }));
     check(s, 'processes', summary.processes.worlds.length === 1, `launcher pid ${launcher.pid}; world ${summary.processes.worlds.map((w) => `${w.slug} pid ${w.pid} :${w.port}`).join(', ')}`);
+    write();
+
+    s = start('Open the world with its code in before #root (main.css held back)');
+    const first = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    try {
+      const p = await first.newPage(), errors = [];
+      p.on('pageerror', (e) => errors.push(String(e?.message ?? e).slice(0, 200)));
+      let entryRan; const ran = new Promise((r) => { entryRan = r; });
+      await p.exposeFunction('__smokeEntryRan', (seen) => entryRan(seen));
+      await p.addInitScript(FIRST_LOAD_PROBE);
+      await p.route(/\/assets\/main-[\w-]+\.css$/, async (r) => { await ran; await r.continue(); });   // an entry that never runs: the check below fails
+      await p.goto(`${base}/w/${made.slug}/`, { waitUntil: 'commit' });
+      const seen = await Promise.race([ran, sleep(a.timeoutSeconds * 1000).then(() => null)]);
+      entryRan(null);
+      check(s, 'expect', seen && !seen.root && seen.readyState === 'loading', seen ? `the entry ran with #root ${seen.root ? 'there' : 'not parsed yet'} (${seen.readyState})` : 'the entry never ran while main.css was held');
+      await p.waitForFunction(() => document.readyState !== 'loading', null, { timeout: a.timeoutSeconds * 1000 });
+      if (errors.length) {                                                // what the visitor is left with
+        await sleep(3000);
+        const left = await p.evaluate(() => `${document.querySelector('#root')?.childElementCount ?? 'no'} element(s) in #root, loading screen ${document.getElementById('boot-arrival') ? 'still up' : 'gone'}`);
+        const file = join(shots, '0-first-load-failed.png');
+        if (await p.screenshot({ path: file, timeout: 60_000 }).then(() => true, () => false)) summary.screenshots.push(rel(file));
+        check(s, 'expect', false, `${errors[0]} (3 s later: ${left})`);
+      }
+      check(s, 'expect', true, 'no page error');
+      await p.getByRole('button', { name: 'New Soul' }).first().waitFor({ state: 'visible', timeout: a.timeoutSeconds * 1000 });
+      await p.waitForFunction(() => !document.querySelector('.viewer-arrival') && !!document.querySelector('canvas'), null, { timeout: a.timeoutSeconds * 1000 });
+      check(s, 'expect', errors.length === 0, errors[0] ?? 'New Soul shows, the loading screen is gone, no page error');
+      const apps = await p.evaluate(() => window.__smokeApps);
+      check(s, 'expect', apps === 1, `the app's page was put in #root ${apps} time(s)`);
+    } finally { await first.close(); }
     write();
 
     context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, ...(a.clip ? { recordVideo: { dir: join(out, 'video'), size: { width: 1280, height: 720 } } } : {}) });

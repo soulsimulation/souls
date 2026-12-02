@@ -53,10 +53,20 @@ test('setup publishes source-bound readiness only after screenshot completion an
     const ready = JSON.parse(fs.readFileSync(join(dir, 'setup-ready.json')));
     assert.equal(ready.source.product, 'fixture-source'); assert.equal(ready.source.artifactSHA256, 'fixture-artifact');
     assert.match(ready.screenshotSHA256, /^[a-f0-9]{64}$/); assert.match(ready.source.driverSHA256, /^[a-f0-9]{64}$/);
-    assert.match(ready.source.oracleSHA256, /^[a-f0-9]{64}$/); assert.ok(ready.deadline - Date.now() <= 25000);
+    assert.match(ready.source.oracleSHA256, /^[a-f0-9]{64}$/); assert.ok(ready.deadline - Date.now() <= 600000 && ready.deadline - Date.now() > 25000);
     fs.writeFileSync(join(dir, 'setup-approval.json'), JSON.stringify({ approved: true, nonce: ready.nonce, screenshotSHA256: ready.screenshotSHA256 }));
     await run;
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test('the setup window is 600 s by default, CARRY_SETUP_WINDOW_S seconds within 25 to 1800 when set', async () => {
+  const { setupWindowMs } = await import('./carry-native-page.mjs');
+  assert.equal(setupWindowMs({}), 600000);
+  assert.equal(setupWindowMs({ CARRY_SETUP_WINDOW_S: '120' }), 120000);
+  assert.equal(setupWindowMs({ CARRY_SETUP_WINDOW_S: '25' }), 25000);
+  assert.equal(setupWindowMs({ CARRY_SETUP_WINDOW_S: '1800' }), 1800000);
+  assert.equal(setupWindowMs({ CARRY_SETUP_WINDOW_S: '5' }), 25000);
+  assert.equal(setupWindowMs({ CARRY_SETUP_WINDOW_S: '99999' }), 1800000);
+  assert.equal(setupWindowMs({ CARRY_SETUP_WINDOW_S: 'soon' }), 600000);
 });
 test('a served file whose body never arrives is a cancelled load in bounded time, never an endless wait', async () => {
   const { readAsset } = await import('./carry-native-page.mjs');
@@ -65,4 +75,17 @@ test('a served file whose body never arrives is a cancelled load in bounded time
   await readAsset(state, '/assets/never.js', { body: () => new Promise(() => {}) }, 20);
   assert.equal(Object.keys(state.loaded).join(), '/assets/whole.js');
   assert.deepEqual(state.cancelledLoads, [{ path: '/assets/never.js', error: 'Error: carry-proof.asset-body-timeout' }]);
+});
+test('the restart step waits for the page to draw the world again past where it came back, and is a recorded step', async () => {
+  const { restartStep } = await import('./carry-native-page.mjs');
+  const frames = [{ tick: 400, souls: 2, arriving: false }, { tick: 401, souls: 2, arriving: false }, { tick: 430, souls: 0, arriving: true },
+    { tick: 415, souls: 2, arriving: false }, { tick: 421, souls: 2, arriving: false }];
+  const page = { evaluate: async () => frames.shift() ?? { tick: 999, souls: 2, arriving: false } }, shots = [], asked = [];
+  const restartWorld = async (step, { reconnected }) => { asked.push(step); await reconnected(); return { step, ok: true }; };
+  const out = await restartStep({ page, signal: new AbortController().signal, restartWorld, shot: async s => shots.push(s), souls: 2 });
+  assert.deepEqual(asked, ['world-restarted']); assert.deepEqual(shots, ['world-restarted']);
+  assert.deepEqual(out, { step: 'world-restarted', ok: true, ticks: { before: 400, back: 401, drawn: 421 } });
+  await assert.rejects(restartStep({ page, signal: new AbortController().signal, shot: async () => {}, souls: 2 }), /carry-proof\.restart-unavailable/);
+  const stopped = new AbortController(); stopped.abort(Error('owner-aborted'));
+  await assert.rejects(restartStep({ page: { evaluate: async () => null }, signal: stopped.signal, restartWorld, shot: async () => {}, souls: 2 }), /owner-aborted/);
 });

@@ -362,6 +362,9 @@ struct Soul {
     id: Id,
     lineage: Scope,
     sequence: u64,
+    /// The crew this Soul last acted in (#5373): each of its walks names it (walk parameter 4), as the client's
+    /// `carry to` does, so a loaded carrier's walk walks its crew. Its leave forgets it.
+    crew: Option<Id>,
 }
 
 impl Soul {
@@ -389,6 +392,7 @@ impl Soul {
             id,
             lineage,
             sequence: 0,
+            crew: None,
         }
     }
 
@@ -397,7 +401,28 @@ impl Soul {
     }
 
     /// [`Soul::send`] with a target or none (a leave of the world, `life:leave`).
-    async fn send_on(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+    async fn send_on(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        mut parameters: BTreeMap<u64, Value>,
+    ) {
+        match (verb, target) {
+            ("activity:leave", _) => self.crew = None,
+            (v, Some(t))
+                if v.starts_with("carry:")
+                    || v.starts_with("part:")
+                    || matches!(v, "activity:accept" | "activity:join" | "activity:start") =>
+            {
+                self.crew = Some(t)
+            }
+            (v, _) if v.ends_with(":walk") => {
+                if let Some(c) = self.crew {
+                    parameters.entry(4).or_insert(c.to_value());
+                }
+            }
+            _ => {}
+        }
         self.sequence += 1;
         let i = Intent {
             actor: Actor::Soul(self.id),
@@ -841,9 +866,10 @@ fn post_world(d: &Path) -> (String, (i64, i64)) {
 /// 0.135 C7: the beam carried with no destination named, its two carriers walking east either side of a post that
 /// stands on the line between them. Each walks clear of the post, but the beam would sweep through it: the carry
 /// stops where the beam meets it, the beam set down at its last sample (`souls:carry-set-down`, why
-/// `souls:carry-blocked`), never past the post and never through it. The front's walk led its crew (moving-group rule
-/// 3), so it stops there, ended by that reason; the back, which walked its own way, is not held: its walk arrives, the
-/// beam is no longer carried, and both may leave.
+/// `souls:carry-blocked`), never past the post and never through it. The two walks are sent together: the one that
+/// starts first leads its crew (moving-group rule 3, #5373: any member's), so it stops there, ended by that reason; the
+/// other is already done (a loaded carrier never walks its own way), so it stops with it; the set-down after is already
+/// done too, and both may leave.
 #[tokio::test(flavor = "multi_thread")]
 async fn c7_a_load_carried_with_no_destination_stops_at_a_post_between_its_carriers() {
     use sim::activity::carry::{Fixed, outline};
@@ -878,15 +904,15 @@ async fn c7_a_load_carried_with_no_destination_stops_at_a_post_between_its_carri
         point(east(spot(beam_at(), back, true))),
     )
     .await;
+    // #5373: whichever of the two walks starts first leads the crew and stops with it; the other is already done.
     let (wa, wb) = (a.answer().await, b.answer().await);
-    assert_eq!(
-        wa,
-        Err("souls:carry-blocked".to_owned()),
-        "the front's walk led the carry: it stops with it"
+    let blocked = Err("souls:carry-blocked".to_owned());
+    assert!(
+        (wa == blocked && wb.is_ok()) || (wb == blocked && wa.is_ok()),
+        "the leader's walk stops with the carry, the other's is already done: {wa:?} {wb:?}"
     );
-    wb.expect("the back walks on past the post, its own way");
     let down = b.act("carry:set-down", carry, BTreeMap::new()).await;
-    assert_eq!(down, Err("not-carried".to_owned()), "the carry had stopped");
+    down.expect("the carry had stopped and its load is down: already done");
     for s in [&mut a, &mut b] {
         s.act("activity:leave", carry, BTreeMap::new())
             .await
@@ -951,8 +977,8 @@ async fn c7_a_load_carried_with_no_destination_stops_at_a_post_between_its_carri
     let middle = set.position.x + m.x;
     println!(
         "C7: {samples} samples of the carry, none through the post; it stopped with the beam's middle at x {} mm, \
-         {} mm short of the post's west face; set down there, its middle at x {} mm (souls:carry-blocked); the \
-         carriers walked on and left",
+         {} mm short of the post's west face; set down there, its middle at x {} mm (souls:carry-blocked); both \
+         carriers stopped with it and left",
         east_most / 1000,
         (post.0 - 100_000 - east_most) / 1000,
         middle / 1000
@@ -2157,7 +2183,7 @@ async fn group_a_blocked_way_stops_the_whole_group() {
         "the back stopped with the front"
     );
     let down = b.act("carry:set-down", carry, BTreeMap::new()).await;
-    assert_eq!(down, Err("not-carried".to_owned()), "the carry had stopped");
+    down.expect("the carry had stopped and its load is down: already done (#5373)");
     for s in [&mut a, &mut b] {
         s.act("activity:leave", carry, BTreeMap::new())
             .await
@@ -2306,10 +2332,16 @@ async fn group_a_passer_by_walks_round_a_carried_load() {
 
 #[path = "carry_served/grips.rs"]
 mod grips;
+#[path = "carry_served/height.rs"]
+mod height;
 #[path = "carry_served/hoist.rs"]
 mod hoist;
+#[path = "carry_served/lying.rs"]
+mod lying;
 #[path = "carry_served/raise.rs"]
 mod raise;
+#[path = "carry_served/ready.rs"]
+mod ready;
 #[path = "carry_served/slot_points.rs"]
 mod slot_points;
 #[path = "carry_served/walk_goal.rs"]

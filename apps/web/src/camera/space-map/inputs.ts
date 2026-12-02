@@ -15,6 +15,8 @@ type Q4 = [number, number, number, number];
 const QS = 2 ** 30, MDEG = Math.PI / 180000;
 /** A roof's height over its top room's ceiling (the stream publishes no roof; a gable rises about this much). */
 export const ROOF_RISE = 1.5;
+/** A doorway's opening where the stream gives it no height, metres. */
+export const DOOR_HEIGHT = 2;
 /** Kinds whose solids are soft cover (a canopy one sees through in parts), by plain name. */
 export const SOFT_KINDS = /(^|[:_-])(tree|woodland|forest|oak|pine|birch|willow|palm|bush|shrub|hedge|canopy|foliage|cypress|maple|fir|spruce)/;
 
@@ -38,12 +40,12 @@ export function worldPose(nodes: ReadonlyMap<string, MapNode>, id: string): { p:
   return { p: [p[0] / 1e6, p[1] / 1e6, p[2] / 1e6], q };
 }
 
-function rotate(q: Q4, v: [number, number, number]): [number, number, number] {
+export function rotate(q: Q4, v: [number, number, number]): [number, number, number] {
   const [w, x, y, z] = q, [vx, vy, vz] = v;
   const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
   return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
 }
-const mul = (a: Q4, b: Q4): Q4 => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+export const mul = (a: Q4, b: Q4): Q4 => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
   a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
 /** The turn about +y of q (three's sense: x turns toward -z). */
 const yawOf = (q: Q4) => { const v = rotate(q, [1, 0, 0]); return Math.atan2(-v[2], v[0]); };
@@ -114,9 +116,9 @@ export function itemsOf(nodes: ReadonlyMap<string, MapNode>, n: MapNode): Item[]
   if (n.doorways?.length && pose) {
     const yaw = yawOf(pose.q);
     for (const d of n.doorways) {
-      const [x, z, ymd, width] = d; // [x, z, yaw mdeg, width, height] mm
+      const [x, z, ymd, width, height] = d; // [x, z, yaw mdeg, width, height] mm
       const c = rotate(pose.q, [x / 1000, 0, z / 1000]);
-      out.push({ t: 'door', x: pose.p[0] + c[0], z: pose.p[2] + c[2], yaw: yaw + ymd * MDEG, width: width / 1000 });
+      out.push({ t: 'door', x: pose.p[0] + c[0], z: pose.p[2] + c[2], yaw: yaw + ymd * MDEG, width: width / 1000, y: pose.p[1], height: height > 0 ? height / 1000 : DOOR_HEIGHT });
     }
   }
   return out;

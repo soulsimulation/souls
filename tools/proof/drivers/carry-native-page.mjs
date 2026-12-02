@@ -114,6 +114,7 @@ const SCENES = {
       beams: ['ed', 'fi', [['rack-beam-1', ['4.978,20'], 'beam_low_l'], ['rack-beam-2', ['4,16', '8,16', '7.022,20'], 'beam_low_r']]],
       six: { load: 'rack-beam-3', front: 'ada', back: 'bo', sides: [['cy', 'right', 1], ['di', 'left', 2], ['ed', 'right', 3], ['fi', 'left', 4]], mouth: '4.978,20', slot: 'beam_high_l' } } },
   // A two-person carry interrupted (N5; CARRY_SCENE=interrupt): two lift the loose rack beam 4 and walk it south; the
+  // world server is restarted on the same data mid-carry with the page open (E206, `restartStep`); the
   // back carrier sends a walk of its own away (`carry to <crew> x,z` from a carrier who is not the front), the carriers
   // come apart, the world breaks the carry off and sets the beam down (carriers-apart); both come back to its ends,
   // lift it again and carry it on, and set it down.
@@ -352,6 +353,12 @@ export function validateSetupApproval(ready, approval, signal, now = Date.now())
     throw Error('carry-proof.setup-review-mismatch');
   return true;
 }
+/** The setup review's window in ms: 600 s, or CARRY_SETUP_WINDOW_S seconds kept within 25 to 1800 (25 s was too short
+ * for a lane to look at setup.png and write its approval: survey-climb-a34's two runs). */
+export const setupWindowMs = (env = process.env) => {
+  const s = Number(env.CARRY_SETUP_WINDOW_S ?? 600);
+  return Math.min(1800, Math.max(25, Number.isFinite(s) ? s : 600)) * 1000;
+};
 export async function setupGate(state, page, signal) {
   const paths = state.paths, screenshot = join(paths.dir, 'setup.png');
   await page.screenshot({ path: screenshot });
@@ -360,7 +367,7 @@ export async function setupGate(state, page, signal) {
   const ready = { schema: 'carry-setup-ready/1', nonce: randomUUID(), screenshot: 'setup.png', screenshotSHA256: hash(readFileSync(screenshot)),
     source: { product: provenance.sourceHead, artifactSHA256: provenance.artifactPin.hash,
       driverSHA256: hash(readFileSync(new URL(import.meta.url))), oracleSHA256: hash(readFileSync(new URL('../../playtest/carry-contact/oracle.mjs', import.meta.url))) },
-    deadline: Date.now() + 25000 };
+    deadline: Date.now() + setupWindowMs() };
   const temporary = join(paths.dir, 'setup-ready-' + ready.nonce + '.tmp');
   const fd = openSync(temporary, 'wx', 0o600);
   try { writeFileSync(fd, JSON.stringify(ready, null, 2) + '\n'); fsyncSync(fd); } finally { closeSync(fd); }
@@ -793,9 +800,27 @@ async function sixBeamSurvey({ state, page, paths, signal, check, arm, root }) {
     save(state, 'carry-phases.json', { survey: true, steps: state.steps ?? [], phases: [] });
   }
 }
-/** A two-person carry interrupted (N5): lifted, walked, broken off by one carrier walking away, set down by the world,
- *  lifted again and carried on. The break's answer and the load's state are measured. */
-async function interruptSurvey({ state, page, paths, signal, check, arm, root }) {
+/** A survey step (E206): the owner restarts the world server on the same data with the page left open
+ *  (`restartWorld`, run.sh's SIGUSR1); the page has reconnected when it draws the scene's Souls again and its tick has
+ *  moved on a second (20 ticks) past where it stood when the world came back. Recorded as the step `world-restarted`. */
+export async function restartStep({ page, signal, restartWorld, shot, souls }) {
+  if (typeof restartWorld !== 'function') throw Error('carry-proof.restart-unavailable');
+  const frame = () => page.evaluate(() => { const f = window.__soulsEntity?.gameFrame(); return f ? { tick: f.tick, souls: f.souls.length, arriving: !!document.querySelector('.viewer-arrival') } : null; });
+  const before = await frame(); let back = null, drawn = null;
+  const entry = await restartWorld('world-restarted', { reconnected: async () => {
+    back = await frame();
+    for (;;) {
+      signal.throwIfAborted(); drawn = await frame();
+      if (drawn && drawn.souls >= souls && !drawn.arriving && typeof drawn.tick === 'number' && drawn.tick >= (back?.tick ?? -Infinity) + 20) return;
+      await delay(100, signal);
+    }
+  } });
+  await shot('world-restarted');
+  return { ...entry, ticks: { before: before?.tick ?? null, back: back?.tick ?? null, drawn: drawn?.tick ?? null } };
+}
+/** A two-person carry interrupted (N5): lifted, walked, the world restarted mid-carry (E206), broken off by one carrier
+ *  walking away, set down by the world, lifted again and carried on. The break's answer and the load's state are measured. */
+async function interruptSurvey({ state, page, paths, signal, check, arm, root, restartWorld }) {
   const I = SCENE.interrupt, wait = ms => delay(ms, signal), shot = async step => { await page.screenshot({ path: join(paths.dir, step + '.png') }); (state.steps ??= []).push({ step, at: new Date().toISOString() }); };
   check('candidate-arm', arm === 'candidate'); const manifest = await verifyAssets(state, check);
   const load = await find(state, I.load);
@@ -808,6 +833,7 @@ async function interruptSurvey({ state, page, paths, signal, check, arm, root })
     await watchBeam({ state, page, check, beam: load, manifest, root, carriers: [I.front, I.back] });
     await retried(state, I.front, 'carry', 'lift', state.crew, load.id); await wait(2500); await shot('lifted');
     await retried(state, I.front, 'carry', 'to', state.crew, I.first[0]); await wait(I.first[1]); await shot('walking');
+    out.restart = await restartStep({ page, signal, restartWorld, shot, souls: SCENE.who.length });
     const away = await asked(state, I.back, 'carry', 'to', state.crew, I.away); await wait(5000); await shot('carriers-apart');
     out.away = { ok: away.ok === true, carry: away.carry ?? null, next: away.next ?? null };
     await Promise.all([gripAt(state, I.front, load.id, 'front'), gripAt(state, I.back, load.id, 'back')]); await shot('back-at-its-ends');
@@ -876,7 +902,7 @@ async function watchBeam({ state, page, check, beam, manifest, root, carriers = 
     state.watch = { installed: true };
   } catch (error) { state.watch = { installed: false, error: String(error.message ?? error) }; diagnostic(state, 'survey-watch-unavailable', state.watch); }
 }
-export default async function ({ page, paths, signal, fixture, check, expectHttp, arm }) {
+export default async function ({ page, paths, signal, fixture, check, expectHttp, arm, restartWorld }) {
   const state = states.get(fixture.dir), root = state.recipe.checkout;
   // This is a published optional client document route, not a waived asset/stream/measurement failure.
   expectHttp('/safety.md', 404, 'Optional standalone client documentation is not routed by the old-page front door.');
@@ -890,7 +916,7 @@ export default async function ({ page, paths, signal, fixture, check, expectHttp
   if (SCENE.third) return firstThird({ state, page, paths, signal, check, arm, root });
   if (SCENE.carry) return carrySurvey({ state, page, paths, signal, check, arm, root });
   if (SCENE.deckwalk) return deckWalk({ state, page, paths, signal, check, arm });
-  if (SCENE.interrupt) return interruptSurvey({ state, page, paths, signal, check, arm, root });
+  if (SCENE.interrupt) return interruptSurvey({ state, page, paths, signal, check, arm, root, restartWorld });
   if (SCENE.sixbeam) return sixBeamSurvey({ state, page, paths, signal, check, arm, root });
   if (SCENE.crews) return crewsSurvey({ state, page, paths, signal, check, arm });
   await offer(state);
