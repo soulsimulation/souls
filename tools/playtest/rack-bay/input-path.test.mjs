@@ -32,3 +32,20 @@ test('input policy rejects private subtrees and credential names before and afte
     assert.throws(() => planInputPath(root, '../outside.json'), /plan input/);
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
+
+test('runtime output stays in ignored local storage through existing ancestor symlinks', async () => {
+  const {localOutputPath} = await import('./input-path.mjs');
+  const scratch = fileURLToPath(new URL('../../../.local/', import.meta.url));
+  const root = mkdtempSync(join(scratch, 'output-path-fixture-'));
+  try {
+    mkdirSync(join(root, '.local/allowed'), {recursive: true});
+    mkdirSync(join(root, 'outside'), {recursive: true});
+    mkdirSync(join(root, '.local/strangers-conference-tests'), {recursive: true});
+    symlinkSync(join(root, 'outside'), join(root, '.local/escape'));
+    symlinkSync(join(root, '.local/strangers-conference-tests'), join(root, '.local/hidden'));
+    assert.equal(localOutputPath(root, '.local/allowed/new/deep'), join(root, '.local/allowed/new/deep'));
+    for (const path of ['outside/new', '.local/escape/new/deep', '.local/hidden/new',
+      '.local/_private/new', '.local/credentials/new', '.local/.env', '../outside'])
+      assert.throws(() => localOutputPath(root, path), /runtime output/);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
