@@ -3,6 +3,7 @@
 // (#1963; 0.135 P3). Gene: tests, proofs, promotional clips and a Soul's highlights all rest on this.
 //
 //   node tools/launch-video/scene.mjs <scene.json> [--out .local/launch-video] [--keep] [--size 1280x720] [--headed]
+//        [--bodies <dir>: a body catalogue, v2/tools/import-body/presets.ts --out <dir>; each Soul wears its "body"]
 //   node tools/launch-video/scene.mjs --span --page <a world's old page> --from <moment> (--to <moment> | --seconds n)
 //        --camera '<camera json>' | <file> [--speed 1|2|4|8] [--world-dir <its folder>] [--out <file.mp4>] [--size 1280x720]
 //
@@ -30,7 +31,7 @@
 // scene/2:
 //   { "name", "seconds", "hour"?: "HH:MM", "size"?: "1280x720",
 //     "world": { "template": "worlds/templates/<name>.json" | "<file>", "add"?: [<god ops, as a template's batch>] },
-//     "souls": [{ "id": "ada" }],
+//     "souls": [{ "id": "ada", "body"?: "<preset>" }],   (a body needs --bodies: a built catalogue, below)
 //     "setup"?: [{ "souls": ["ada"] | "*", "do": ["act", "?bench", "--wait"] }],
 //     "beats": [{ "at": 0, "souls": ["ada", "bo"] | "*", "do": ["say", "hello"], "stagger"?: 1.5 }],
 //     "camera"?: { "follow": "ada" } | { "fixed": {…} } | { "path": [{…}] } | { "plan": {…} } }
@@ -62,6 +63,7 @@ export function checkScene(scene) {
   if (!(scene?.seconds > 0)) errs.push('seconds: the take\'s length');
   if (typeof scene?.world?.template !== 'string') errs.push('world.template: a template file');
   if (!ids.length || !ids.every((id) => /^[a-z][a-z0-9-]{0,31}$/.test(id ?? ''))) errs.push('souls[].id: lowercase letters, digits, dashes');
+  if (!(scene?.souls ?? []).every((s) => s?.body === undefined || /^[a-z][a-z0-9-]{0,40}$/.test(s.body))) errs.push('souls[].body: the name of a body preset');
   for (const [k, list] of [['setup', scene?.setup ?? []], ['beats', scene?.beats ?? []]]) list.forEach((b, i) => {
     if (b.souls !== '*' && !(Array.isArray(b.souls) && b.souls.every((id) => ids.includes(id)))) errs.push(`${k}[${i}].souls: "*" or ids of the scene's Souls`);
     if (!Array.isArray(b.do) || !b.do.length || !b.do.every((w) => typeof w === 'string')) errs.push(`${k}[${i}].do: a command's words`);
@@ -102,7 +104,7 @@ export async function bind(seat, words, bodies) {
   return out;
 }
 
-export async function stage(scene, { out, keep = false, size = null, headed = false, log = (s) => console.error(`scene: ${s}`) }) {
+export async function stage(scene, { out, keep = false, size = null, headed = false, bodies = null, log = (s) => console.error(`scene: ${s}`) }) {
   const errs = checkScene(scene);
   if (errs.length) throw Error(`scene: ${errs.join('; ')}`);
   const dir = resolve(out, scene.name);
@@ -111,13 +113,15 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
   mkdirSync(dir, { recursive: true });
   const run = { scene, startedAt: new Date().toISOString(), bodies: {}, commands: [] };
   const save = () => writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 1));
-  const world = await startOldPage({ template: scene.world.template, add: scene.world.add ?? [], dir: join(dir, 'world'), log });
+  const world = await startOldPage({ template: scene.world.template, add: scene.world.add ?? [], dir: join(dir, 'world'), bodies, log });
+  run.page = world.page; // reshoot.mjs films a kept world again from here (private: never published)
   const seats = {};
   try {
     log(`old page ${world.page}`);
     for (const s of scene.souls) {
       seats[s.id] = await pairSeat({ world: world.world, dir: join(dir, 'seats'), label: s.id });
       run.bodies[s.id] = (await seats[s.id].join()).body;
+      if (s.body) run.commands.push({ at: 'join', soul: s.id, words: ['wear', s.body], answer: await seats[s.id].cli('wear', s.body) });
       log(`${s.id}: ${seats[s.id].soul}, body ${run.bodies[s.id]}`);
     }
     const doOne = async (id, words, at) => {
@@ -135,7 +139,7 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
       t0 = Date.now();
       for (const b of scene.beats ?? []) whoOf(b).forEach((id, i) => beats.push(sleep(b.at + i * (b.stagger ?? 0)).then(() => doOne(id, b.do, (Date.now() - t0) / 1000))));
     };
-    const take = { url: world.page, out: join(dir, `${scene.name}.mp4`), seconds: scene.seconds, size: `${w}x${h}`, hour: scene.hour ?? '12:00', headed, log, meta: { kind: 'staged', world: { template: basename(scene.world.template, '.json') } } };
+    const take = { url: world.page, out: join(dir, `${scene.name}.mp4`), seconds: scene.seconds, size: `${w}x${h}`, hour: scene.hour ?? '12:00', headed, log, meta: { kind: 'staged', recording: { id: scene.name }, world: { template: basename(scene.world.template, '.json') } } };
     let sidecar, planned = null;
     if (camera?.plan) {
       // a planned camera: the scene plays first, then its span is planned from the world's history (shoot.mjs, the
@@ -146,7 +150,7 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
       const p = camera.plan;
       planned = (await shoot({ recording: dir, from: 0, seconds: scene.seconds, aspect: w / h, subjects: p.subjects ?? null, moves: p.moves, framings: p.framings, log })).shot;
       writeFileSync(join(dir, `${scene.name}.shot.json`), JSON.stringify(planned));
-      sidecar = await capture({ ...take, shot: planned });
+      sidecar = await capture({ ...take, shot: planned, cameraLog: true }); // its drawn frames: reshoot.mjs checks a re-shoot against them
     } else {
       sidecar = await capture({ ...take, shot: camera && !camera.follow ? cameraShot(camera, scene.seconds, w / h) : null, follow: camera?.follow ? seats[camera.follow].soul : null, onPlay: play });
       await Promise.all(beats);
@@ -222,7 +226,7 @@ if (isMain(import.meta.url)) {
   const file = process.argv[2];
   if (!file || file.startsWith('--')) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 40).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
   const scene = JSON.parse(readFileSync(resolve(file), 'utf8'));
-  const r = await stage(scene, { out: arg('out', join(REPO_ROOT, '.local/launch-video')), keep: process.argv.includes('--keep'), size: arg('size', null), headed: process.argv.includes('--headed') });
+  const r = await stage(scene, { out: arg('out', join(REPO_ROOT, '.local/launch-video')), keep: process.argv.includes('--keep'), size: arg('size', null), headed: process.argv.includes('--headed'), bodies: arg('bodies', null) });
   console.log(JSON.stringify({ clip: r.clip, run: join(r.dir, 'run.json'), seconds: r.sidecar.seconds, fps: r.sidecar.pacing?.fps, gpu: r.sidecar.gpu, camera: r.run.take.camera, commands: r.run.commands.length, errors: r.run.commands.filter((c) => c.error).length }));
   if (!process.argv.includes('--keep')) process.exit(0);
   console.error(`scene: kept: ${r.world.page} (Ctrl-C stops it)`);

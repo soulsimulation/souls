@@ -67,17 +67,18 @@ export function compact(v) {
   return v === null || (typeof v === 'number' && !Number.isFinite(v)) ? undefined : v;
 }
 
-/** recordingMeta(clip, fields) → the description. fields: {tool (required), world: {id, template}, place: {id, x, z},
+/** recordingMeta(clip, fields) → the description. fields: {tool (required), recording: {id} (a staged recording a clip
+ *  was filmed or re-shot from), world: {id, template}, place: {id, x, z},
  *  worldTime: {from, to, unit}, wallTime: {from, to}, kind: 'live'|'staged', camera: {mode, …settings}, change, author}.
  *  `change` and `author` fall back to RECORDING_CHANGE and RECORDING_AUTHOR when set. */
 export function recordingMeta(clip, fields, { probe = probeClip, commit = commitOf, env = process.env } = {}) {
-  const { tool, world, place, worldTime, wallTime, kind, camera, change = env.RECORDING_CHANGE, author = env.RECORDING_AUTHOR } = fields ?? {};
+  const { tool, recording, world, place, worldTime, wallTime, kind, camera, change = env.RECORDING_CHANGE, author = env.RECORDING_AUTHOR } = fields ?? {};
   if (!tool) throw Error('recording meta: a producer tool is required');
   if (kind != null && !KINDS.includes(kind)) throw Error(`recording meta: kind is ${KINDS.join(' or ')}, not ${kind}`);
   const pr = change == null || change === '' ? undefined : Number(String(change).replace(/^#/, ''));
   if (pr !== undefined && !(Number.isInteger(pr) && pr > 0)) throw Error('recording meta: change is a pull request number');
   return compact({
-    schema: SCHEMA, producer: { tool, commit: commit() },
+    schema: SCHEMA, producer: { tool, commit: commit() }, recording,
     world, place, worldTime, wallTime: wallTime && { from: utc(wallTime.from), to: utc(wallTime.to) },
     kind, camera, ...probe(clip), change: pr, author: author || undefined,
   });

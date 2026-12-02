@@ -33,27 +33,30 @@ import { sidecar as describe } from '../recording-meta/meta.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The page's address for a take: `?hour=` for the light, `?track=` for a planned camera (served by the capture). */
-export function takeUrl(url, { hour = null, shot = false } = {}) {
+/** The page's address for a take: `?hour=` for the light, `?track=` for a planned camera (served by the capture),
+ *  `?camera-log=1` for the page's log of every drawn frame (apps/web/src/camera/log.ts). */
+export function takeUrl(url, { hour = null, shot = false, cameraLog = false } = {}) {
   const u = new URL(url);
   if (hour) u.searchParams.set('hour', hour);
   if (shot) u.searchParams.set('track', '/__lv/shot.json');
+  if (cameraLog) u.searchParams.set('camera-log', '1');
   return u.href;
 }
 /** A take's length: a range's exactly (its ticks at its dt), a live track's its seconds, else the asked seconds. */
 export const takeSeconds = (shot, seconds) => (shot && !shot.live ? (shot.toTick - shot.fromTick) * shot.dt : shot?.live ? shot.seconds : seconds);
 
-/** A take's fields for tools/recording-meta (#5779). `meta`: what the caller knows ({kind, world, place}); a range of
- *  history gives its take ticks; the wall span is from the recording's start to its stop. */
+/** A take's fields for tools/recording-meta (#5779). `meta`: what the caller knows ({kind, recording, world, place, and
+ *  camera: more settings}); a range of history gives its take ticks; the wall span is from the recording's start to its
+ *  stop. */
 export function captureFields({ shot = null, follow = null, speed = 1, hour = null, playedAt = null, endedAt = null, meta = {} }) {
   return { tool: 'launch-video/capture', ...meta, wallTime: { from: playedAt, to: endedAt },
     worldTime: shot && !shot.live ? { from: shot.fromTick, to: shot.toTick, unit: 'tick' } : undefined,
-    camera: { mode: shot ? 'shot' : follow ? 'follow' : 'page', move: shot?.move, live: shot ? !!shot.live : undefined, speed: shot && !shot.live ? speed : undefined, hour } };
+    camera: { mode: shot ? 'shot' : follow ? 'follow' : 'page', move: shot?.move, live: shot ? !!shot.live : undefined, speed: shot && !shot.live ? speed : undefined, hour, ...meta.camera } };
 }
 
 /** Records one take. `onPlay()` is called as the recording starts (a staged scene's beats run from then). → the sidecar */
 /** `remote`: a staged world on a real site (https), as rack-bay/staged.mjs films one; never a live public world. */
-export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, log = () => {} }) {
+export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, cameraLog = false, log = () => {} }) {
   if (![1, 2, 4, 8].includes(speed) || (speed > 1 && (!shot || shot.live))) throw Error('--speed: 1, 2, 4 or 8, for a range of history');
   if (!url || !(/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url) || (remote && /^https:\/\//.test(url)))) throw Error('--url must be a local world URL');
   out = resolve(out);
@@ -75,7 +78,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       const file = createWriteStream(raw); let pending = Promise.resolve();
       await page.exposeFunction('__lvChunk', (b64) => { pending = pending.then(() => new Promise((r) => file.write(Buffer.from(b64, 'base64'), r))); });
       if (shot) await page.route((u) => u.pathname === '/__lv/shot.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(shot) }));
-      await page.goto(takeUrl(url, { hour, shot: !!shot }), { waitUntil: 'domcontentloaded' });
+      await page.goto(takeUrl(url, { hour, shot: !!shot, cameraLog }), { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(worldArrived, null, { timeout: 180_000 });
       await page.waitForFunction(() => !!window.__edenSound, null, { timeout: 60_000 });
       await page.mouse.click(width / 2, height / 2); // a real gesture: unlocks the page's sound
@@ -123,6 +126,8 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length };
       }, { seconds, fps, mbps });
       endedAt = Date.now();
+      // `cameraLog`: every frame the page drew (its tick, the camera, each Soul's place and head on screen), for reshoot.mjs
+      if (cameraLog) writeFileSync(`${out}.camera-log.json`, JSON.stringify(await page.evaluate(() => window.__soulsCameraLog?.drain() ?? null)));
       await pending; await new Promise((r) => file.end(r));
     } finally { await browser.close(); }
   } finally { release(); }

@@ -25,6 +25,9 @@ export type PathRequest = {
    *  are still judged on the subject alone. */
   context?: (t: number) => readonly Vec3[];
   hz?: number; moves?: readonly MoveKind[]; framings?: readonly Framing[]; ground?: (x: number, z: number) => number;
+  /** A lens, as a vertical field of view in degrees, for every framing (default: each framing's own). The framing's
+   *  size in frame is kept: the camera stands further back for a longer lens. */
+  fov?: number;
   /** Shift the taste: a weight per score part (default WEIGHTS). */
   weights?: Partial<typeof WEIGHTS>;
 };
@@ -103,7 +106,7 @@ export function findPath(req: PathRequest): PathResult {
   const ranked: Candidate[] = [], rejected: Candidate[] = [];
   const consider = (pull: boolean) => {
     for (const move of req.moves ?? MOVES) for (const side of [1, -1] as const) for (const framing of req.framings ?? FRAMINGS) {
-      const spec = moveSpec(move, track, req.subjects, { duration: req.duration, aspect: req.aspect, framing, side, ground: req.ground });
+      const spec = moveSpec(move, track, req.subjects, { duration: req.duration, aspect: req.aspect, framing, side, ground: req.ground, fov: req.fov });
       // 'desired' only: the move itself is judged, not a rescue of it. A move the world does not allow is rejected whole.
       // Indoors (the second pass) the camera may also come in along its own line of sight to just short of the wall
       // behind it ('pull'), held for the whole shot: still one continuous move.
