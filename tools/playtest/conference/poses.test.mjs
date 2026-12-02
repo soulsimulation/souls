@@ -11,8 +11,11 @@ const seated = (yaw) => [{ body: 'b2', frame: 'bench', slot: 1, at: 1.5e6, p: [-
 const toward = Math.atan2(0 + 1.8, 4.52 - 0.02);
 
 test('a walk off at a walk, on the floor, with a listener facing the speaker, passes', () => {
-  const r = judge({ rows: [...walk(), ...seated(toward)], cast, floorY: 0, speakerAt: [0, 0, 4.52] });
+  // the speaker still seated on a bench as its window opens is counted, not judged as a walk at seat height
+  const before = { body: 'b1', frame: 'bench', slot: 2, at: 1e6 - TICK_US / 2, p: [-1.4, 0.465, 0], yaw: 0 };
+  const r = judge({ rows: [before, ...walk(), ...seated(toward)], cast: { ...cast, windows: [{ ...cast.windows[0], startMs: 900 }] }, floorY: 0, speakerAt: [0, 0, 4.52] });
   assert.equal(r.verdict, 'pass', r.why.join('; '));
+  assert.equal(r.walks[0].benchRows, 1);
   assert.equal(r.walks[0].oneTickPairs, 9);
   assert(Math.abs(r.walks[0].maxStepOneTickM - 0.07) < 1e-9);
 });

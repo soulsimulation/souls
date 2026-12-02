@@ -7,7 +7,7 @@
 // - each seated listener facing the speaker's standing place within 20 degrees.
 // A missing reading is NO RESULT, never a pass. Rows are the history's own: how often a body has one is printed.
 //
-//   node tools/playtest/conference/poses.mjs --dir <a rehearse.mjs run folder>   → <dir>/poses.json (labels only)
+//   node tools/playtest/conference/poses.mjs --dir <a rehearse.mjs run folder> [--out <file>]   → <dir>/poses.json (labels only)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -45,39 +45,53 @@ export function placed(sample, nodes) {
   return { body, frame, slot, at, p: [(f.pos[0] + r[0]) / 1e6, (f.pos[1] + r[1]) / 1e6, (f.pos[2] + r[2]) / 1e6], yaw: yawOf(mul(f.rot, rot ?? ONE)) };
 }
 
-/** Every body row in the history between `fromUs` and `toUs`, in order, with the lecture's frame at each one. */
-export async function rowsIn({ history, fromUs, toUs, pkg }) {
+/** The world's state at each time in `times` (µs, ascending), read from its history folder by the replica's own
+ *  point-in-time seek (`historyAt`, V4's `state_at`): every body there as a row, stamped with the time of its own last
+ *  motion record (so thinned samples are never read as one tick), once per record. The page's validated timeline
+ *  (`historyTimeline`) is not used: it refuses a bundle whose records are out of time order or past its window, and
+ *  then gives no rows at all. A time whose seek fails is kept as a refused span. Also each bundle read, as found. */
+export async function rowsAt({ history, times, pkg }) {
   const { hookOnce } = await import('../observer/new-engine/stream.mjs');
   hookOnce(pkg);
-  const base = pathToFileURL(resolve(history) + '/').href, self = { onmessage: null, postMessage: (m) => waiting?.(m) };
-  let waiting = null;
-  globalThis.self = self;
-  await import(pathToFileURL(join(REPO_ROOT, 'apps/web/src/v2-engine/history-worker.ts')).href);
-  const now = Math.max(toUs, Date.now() * 1000);
-  const seek = (at, seq) => new Promise((ok, no) => { waiting = (m) => (m.t === 'seeked' ? ok(m.s) : no(Error(m.message))); self.onmessage({ data: { base, seq, at, now } }); });
-  const rows = [], nodesAt = new Map(), refused = [];
-  let at = fromUs, seq = 0, bundles = 0;
-  for (; bundles < 10_000; bundles++) {
-    // A bundle the replica refuses is kept as a refused span, read past a second at a time; nothing in it is a row.
-    let s;
-    try { s = await seek(at, ++seq); } catch (err) {
+  const replica = await import('replica');
+  await replica.default();
+  const web = (f) => import(pathToFileURL(join(REPO_ROOT, 'apps/web/src/v2-engine', f)).href);
+  const [{ walk, dayIndexKey, headerKey }, { decode }, { nativeId }] = await Promise.all([web('history-keys.ts'), web('source/profile.ts'), web('source/carry-fields.ts')]);
+  const { inflateRawSync } = await import('node:zlib');
+  const { existsSync } = await import('node:fs');
+  const base = pathToFileURL(resolve(history) + '/'), file = (k) => { const u = new URL(k, base); return existsSync(u) ? readFileSync(u) : null; };
+  const header = file(headerKey()), text = new TextDecoder(), num = (v) => (typeof v === 'bigint' ? Number(v) : v);
+  if (!header) throw new Error(`no history header in ${history}`);
+  const dayIndex = async (day) => { const b = file(dayIndexKey(day)); return b ? decode(b).get(3).map((r) => [num(r[0]), text.decode(r[1]), r[2]]) : null; };
+  const node = (v) => { const pose = v.get(7), moved = v.get(8);
+    return { id: nativeId(v.get(1)), kind: v.get(2), parent: v.has(3) ? nativeId(v.get(3)) : null, slot: v.has(4) ? num(v.get(4)) : null,
+      pos: (pose?.get(2) ?? [0, 0, 0]).map(num), rot: (pose?.get(3) ?? [Q, 0, 0, 0]).map(num), at: moved ? num(moved.get(1)) : null }; };
+  const now = Math.max(...times, Date.now() * 1000), inflated = new Map(), bundles = new Map(), rows = [], seen = new Set(), refused = [];
+  let nodes = new Map();
+  for (const at of times) {
+    try {
+      const f = await walk(at, now, undefined, dayIndex);
+      if (!f) throw new Error(`no history at ${at}`);
+      if (!inflated.has(f.key)) inflated.set(f.key, inflateRawSync(file(f.key)));
+      const out = decode(replica.historyAt(header, inflated.get(f.key), f.sha, BigInt(at), false));
+      if (!bundles.has(f.key)) bundles.set(f.key, { start: num(out.get(4)), length: num(out.get(5)), seeks: 0 });
+      bundles.get(f.key).seeks++;
+      nodes = new Map(out.get(2).map((v) => [node(v).id, node(v)]));
+    } catch (err) {
       const last = refused.at(-1), why = String(err?.message ?? err);
-      if (last && last.why === why && last.toUs === at - 1e6) last.toUs = at; else refused.push({ fromUs: at, toUs: at, why });
-      if ((at += 1e6) > toUs) break;
+      if (last && last.why === why) last.toUs = at; else refused.push({ fromUs: at, toUs: at, why });
       continue;
     }
-    const nodes = new Map(s.nodes.map((n) => [n.id, n]));
-    for (const t of s.timeline?.transitions ?? []) {
-      for (const n of t.nodes) nodes.set(n.id, n);
-      for (const id of t.removed) nodes.delete(id);
-      if (t.at < fromUs || t.at > toUs) continue;
-      for (const smp of t.samples) if (nodes.get(smp[0])?.kind?.startsWith('souls:body')) rows.push({ ...placed(smp, nodes), parentKind: nodes.get(smp[1])?.kind ?? null });
-      nodesAt.set(t.at, nodes);
+    for (const n of nodes.values()) {
+      if (!n.kind?.startsWith('souls:body') || !n.parent) continue;
+      // a body at rest has no motion record: it is a row at the time asked, once per time
+      const stamp = n.at ?? at, k = `${n.id} ${stamp} ${n.parent} ${n.slot}`;
+      if (n.at !== null && seen.has(k)) continue;
+      seen.add(k);
+      rows.push({ ...placed([n.id, n.parent, n.slot, stamp, ...n.pos, n.rot], nodes), parentKind: nodes.get(n.parent)?.kind ?? null, askedAt: at });
     }
-    if (s.next === null || s.next > toUs || s.next <= at) break;
-    at = s.next;
   }
-  return { rows, bundles: bundles + 1, nodesAt, refused };
+  return { rows, nodes, refused, bundles: [...bundles.values()] };
 }
 
 /** The judgement, from rows and the run's own marks: `cast` = {seats: [{label, body}], lecture, benches, speakers,
@@ -91,8 +105,10 @@ export function judge({ rows, cast, floorY, speakerAt, refused = [] }) {
   for (const w of cast.windows) {
     const body = cast.seats.find((s) => s.label === w.label)?.body, all = byBody.get(body) ?? [];
     // the window runs to 1 s after the form's done, so a last tick of the walk is not missed
-    const own = all.filter((r) => r.at >= w.startMs * 1000 && r.at <= w.endMs * 1000 + 1e6);
-    const res = { label: w.label, form: w.form, rows: own.length, oneTickPairs: 0, longerGaps: 0, maxStepOneTickM: 0, maxStepPerTickM: 0, maxTurnOneTickDeg: 0,
+    // rows seated on a bench (before the speaker rises, or after it sits again) are counted, not walked
+    const inWindow = all.filter((r) => r.at >= w.startMs * 1000 && r.at <= w.endMs * 1000 + 1e6), onBench = (r) => r.slot !== null && cast.benches.includes(r.frame);
+    const own = inWindow.filter((r) => !onBench(r));
+    const res = { label: w.label, form: w.form, rows: own.length, benchRows: inWindow.length - own.length, oneTickPairs: 0, longerGaps: 0, maxStepOneTickM: 0, maxStepPerTickM: 0, maxTurnOneTickDeg: 0,
       feetY: own.length ? [Math.min(...own.map((r) => r.p[1] - floorY)), Math.max(...own.map((r) => r.p[1] - floorY))] : null, inSeat: own.filter((r) => r.slot !== null && r.frame !== cast.lecture).length };
     for (let i = 1; i < own.length; i++) {
       const a = own[i - 1], b = own[i], ticks = Math.max(1, Math.round((b.at - a.at) / TICK_US)), d = Math.hypot(...b.p.map((n, k) => n - a.p[k]));
@@ -122,20 +138,33 @@ export function judge({ rows, cast, floorY, speakerAt, refused = [] }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2), dir = resolve(args[args.indexOf('--dir') + 1]);
   if (!args.includes('--dir')) throw new Error('usage: poses.mjs --dir <rehearse.mjs run folder>');
-  const cast = JSON.parse(readFileSync(join(dir, 'cast.json'), 'utf8'));
+  const raw = JSON.parse(readFileSync(join(dir, 'cast.json'), 'utf8'));
+  // the served client's ids, in the history's own spelling (`<hex>.<n>`)
+  const native = (id) => (typeof id === 'string' ? id.replace(/^([0-9a-f]{32})[-:](\d+)$/, '$1.$2') : id);
+  const cast = { ...raw, seats: raw.seats.map((s) => ({ ...s, body: native(s.body) })), lecture: native(raw.lecture), benches: raw.benches.map(native) };
   const { REPLICA_PKG } = await import('../arena/new-engine/seat.mjs');
   const fromUs = cast.startMs * 1000, toUs = cast.endMs * 1000;
-  const { rows, bundles, nodesAt, refused } = await rowsIn({ history: join(dir, 'page/world/world/history'), fromUs, toUs, pkg: REPLICA_PKG });
-  const last = [...nodesAt.values()].at(-1) ?? new Map(), lecture = frameOf(last, cast.lecture);
+  // every tick of each walk window and the second after it; listeners each second between a speaker's two walks
+  const times = new Set();
+  for (const w of cast.windows) for (let t = w.startMs * 1000; t <= w.endMs * 1000 + 1e6; t += TICK_US) times.add(t);
+  for (const s of new Set(cast.windows.map((w) => w.label))) {
+    const on = cast.windows.find((w) => w.label === s && w.form === 'take_the_lectern'), off = cast.windows.find((w) => w.label === s && w.form === 'step_down');
+    if (on && off) for (let t = on.endMs * 1000 + 2e6; t < off.startMs * 1000; t += 1e6) times.add(t);
+  }
+  const { rows, bundles, nodes, refused } = await rowsAt({ history: join(dir, 'page/world/world/history'), times: [...times].sort((a, b) => a - b), pkg: REPLICA_PKG });
+  const lecture = frameOf(nodes, cast.lecture);
   const slot = rotate(lecture.rot, cast.slotMm.map((n) => n * 1000)), speakerAt = lecture.pos.map((n, i) => (n + slot[i]) / 1e6);
-  // times from the run's start, in seconds: the windows and any refused span on one clock
+  // times from the run's start, in seconds: the windows, the bundles and any refused span on one clock
   const since = (us) => Math.round((us - fromUs) / 1e5) / 10;
-  const result = { rowsRead: rows.length, bundles, lecturePresent: last.has(cast.lecture), floorY: lecture.pos[1] / 1e6,
+  const result = { rowsRead: rows.length, seeks: times.size, lecturePresent: nodes.has(cast.lecture),
+    castFound: { bodies: cast.seats.filter((s) => nodes.has(s.body)).length, benches: cast.benches.filter((b) => nodes.has(b)).length },
+    floorY: lecture.pos[1] / 1e6, speakerAt: speakerAt.map((n) => Math.round(n * 1000) / 1000),
     runSeconds: since(toUs), windowsSeconds: cast.windows.map((w) => ({ label: w.label, form: w.form, from: since(w.startMs * 1000), to: since(w.endMs * 1000) })),
+    bundlesSeconds: bundles.map((b) => ({ from: since(b.start), length: b.length / 1e6, seeks: b.seeks })),
     refusedSeconds: refused.map((x) => ({ from: since(x.fromUs), to: since(x.toUs), why: x.why })),
     ...judge({ rows, cast, floorY: lecture.pos[1] / 1e6, speakerAt, refused }) };
   if (!result.lecturePresent) { result.verdict = 'no-result'; result.why.push('the lecture is not in the history'); }
-  writeFileSync(join(dir, 'poses.json'), JSON.stringify(result, null, 2));
+  writeFileSync(args.includes('--out') ? resolve(args[args.indexOf('--out') + 1]) : join(dir, 'poses.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
   process.exitCode = result.verdict === 'pass' ? 0 : 1;
 }
