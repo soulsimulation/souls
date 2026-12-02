@@ -22,7 +22,7 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { startWorld, stopWorld } from '../arena/new-engine/world.mjs';
 import { CLI, REPLICA_PKG, lastJson, pairSeat, seatEnv } from '../arena/new-engine/seat.mjs';
 import { clientKey, closeViewers, hookOnce, pageKey, streamViewer } from '../observer/new-engine/stream.mjs';
-import { holdersOf, poseOn, turned } from '../arena/new-engine/holders.mjs';
+import { holdersOf, poseOn, turned } from './holders.mjs';
 import { FACTS, PLAN, ROW, frameBatch, partsBatch, places } from './first-build.mjs';
 import { pairCreator } from './rack-bay.mjs';
 
@@ -181,7 +181,9 @@ export function heldAt(events, k, body) {
   return [...last.values()].filter((e) => e.fields[3] !== 'souls:released' && e.bodies.includes(body)).map((e) => ({ crew: e.fields[1], part: e.fields[2], phase: e.fields[3] }));
 }
 
-const PLAN_SLOTS = Object.values(JSON.parse(readFileSync(join(REPO_ROOT, PLAN), 'utf8')).slots);
+const NAMED_SLOTS = JSON.parse(readFileSync(join(REPO_ROOT, PLAN), 'utf8')).slots;
+const PLAN_SLOTS = Object.values(NAMED_SLOTS);
+export const FRAME_SLOT = Object.keys(NAMED_SLOTS).indexOf('frame_1') + 1;
 /** A place of the plan, mm, for `poseOn`; any other kind's isn't known here. */
 export const slotMm = (kind, n) => (kind === 'mars:deck_row_2' ? PLAN_SLOTS[n - 1]?.at_mm ?? null : null);
 const mm1 = (um) => Math.round(um / 100) / 10;
@@ -193,8 +195,8 @@ export function frameFacts(nodes, linksOf) {
   const [frame] = kind('mars:rack_upright_12ft'), [plan] = kind('mars:deck_row_2');
   if (!frame || !plan) return null;
   const at = poseOn(nodes, frame.id, slotMm), site = poseOn(nodes, plan.id, slotMm);
-  const up = at && turned(at.rot, [0, 1, 0])[1], place = site && turned(site.rot, PLAN_SLOTS[0].at_mm.map((c) => c * 1000)).map((c, k) => c + site.pos[k]);
-  const inPlace = frame.parent === plan.id && frame.slot === 1;
+  const up = at && turned(at.rot, [0, 1, 0])[1], place = site && turned(site.rot, NAMED_SLOTS.frame_1.at_mm.map((c) => c * 1000)).map((c, k) => c + site.pos[k]);
+  const inPlace = frame.parent === plan.id && frame.slot === FRAME_SLOT;
   return { frame: frame.id, plan: plan.id, parent: frame.parent, slot: frame.slot, onGround: !!at && frame.parent === at.ground,
     at: at && at.pos.map(Math.round), up: up && Math.round(up * 1e4) / 1e4, inPlace, standing: up > 0.9999, lying: Math.abs(up) < 0.01,
     offPlaceMm: at && place ? planMm(at.pos, place) : null, joins: linksOf(clientKey(frame.id)).filter((l) => /:joint$/.test(l.type)).length,

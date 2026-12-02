@@ -69,6 +69,10 @@ export function holdersOf(nodes, slotMm) {
     const kept = Number(crew.fields?.[F_KEPT] ?? 0), members = Array.isArray(crew.crewMembers) ? crew.crewMembers : null;
     if (!members || (!members.length && !kept)) continue;
     const under = nodes.get(crew.parent), riding = [...nodes.values()].filter((n) => n.parent === crew.id);
+    // A build's membership activity lives under its plan but owns no load.
+    // The caller's entry lookup identifies plans; missing grips on a real part
+    // still produce the existing explicit "not read" observation.
+    if (!riding.length && under && slotMm(plain(under.kind), 1)) continue;
     const parts = riding.length ? riding : under && !isGround(under.kind) ? [under] : [];
     for (const part of parts) {
       out.push({ crew: crew.id, part: part.id, how: riding.length ? 'carried' : 'standing', counted: members.length + kept, kept,

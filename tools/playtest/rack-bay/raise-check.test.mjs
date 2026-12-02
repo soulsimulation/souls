@@ -2,7 +2,7 @@
 // links and tokens everywhere), the stream's events and samples, and world 1's rule. No world runs here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandsIn, factsIn, frameFacts, heldAt, keep, namesInSource, notAtHands, raised, slotMm, unexplained } from './raise-check.mjs';
+import { FRAME_SLOT, commandsIn, factsIn, frameFacts, heldAt, keep, namesInSource, notAtHands, raised, slotMm, unexplained } from './raise-check.mjs';
 
 const id = (n) => `${'ab'.repeat(16)}-${n}`, known = (x) => [id(1), id(2), id(3)].includes(x);
 const codes = namesInSource();
@@ -91,7 +91,7 @@ function world({ frame = {}, crew = {}, bodies = [[5.0295, 5.604], [2.9705, 5.60
   const hold = (body, x) => ({ body, handsUm: [[x, 1_050_000, 0], [x, 1_350_000, 0]] });
   return new Map([{ id: 'g.0', kind: 'eden:ground', parent: 'z.0' },
     { id: 's.1', kind: 'mars:deck_row_2@3', parent: 'g.0', slot: null, pos: [4e6, 0, 8.5e6], rot: [ONE, 0, 0, 0] },
-    { id: 'f.1', kind: 'mars:rack_upright_12ft@1', parent: 's.1', slot: 1, pos: [0, 0, 0], rot: [ONE, 0, 0, 0], ...frame },
+    { id: 'f.1', kind: 'mars:rack_upright_12ft@1', parent: 's.1', slot: FRAME_SLOT, pos: [0, 0, 0], rot: [ONE, 0, 0, 0], ...frame },
     { id: 'c.1', kind: 'mars:carry_activity@1', parent: 'f.1', slot: null, pos: [0, 0, 0], rot: [ONE, 0, 0, 0], crewMembers: [{ body: 'b.1' }, { body: 'b.2' }], carryField: 'valid',
       carryGrips: { load: 'f.1', phase: 'souls:held', holds: [hold('b.1', 609_500), hold('b.2', -609_500)] }, ...crew },
     ...bodies.map(([x, z], i) => ({ id: `b.${i + 1}`, kind: 'souls:body@1', parent: 'g.0', slot: null, pos: [x * 1e6, 0, z * 1e6], rot: [ONE, 0, 0, 0] })),
@@ -103,12 +103,12 @@ test('world 1\'s rule: standing in its place, at its place, two counted; the dis
   const f = facts();
   assert.deepEqual([raised(f), f.at, f.up, f.offPlaceMm, f.joins, f.holders[0].members.map((x) => x.mm), notAtHands(f)], [true, [4e6, 0, 5.604e6], 1, 0, 0, [420, 420], []]);
   assert.equal(frameFacts(world(), () => [{ type: 'mars:joint', end: 'x' }, { type: 'souls:member', end: 'y' }]).joins, 1);
-  assert.deepEqual(slotMm('mars:deck_row_2', 1), [0, 0, -2896]);
+  assert.deepEqual(slotMm('mars:deck_row_2', FRAME_SLOT), [0, 0, -2896]);
   // lying as E305 lays it: its foot 60 mm from its place, its top toward −z
   const lying = facts({ frame: { parent: 'g.0', slot: null, pos: [4e6, 38_000, 5.544e6], rot: [H / Math.SQRT2, H / Math.SQRT2, H / Math.SQRT2, -H / Math.SQRT2].map(Math.round) }, crew: { parent: 'g.0' } });
   assert.deepEqual([lying.offPlaceMm, lying.onGround, raised(lying)], [60, true, false]);
   // deliberate mistakes, each caught
-  assert.equal(raised(facts({ frame: { slot: 2 } })), false, 'another place');
+  assert.equal(raised(facts({ frame: { slot: 1 } })), false, 'another place');
   assert.equal(raised(facts({ frame: { parent: 'g.0', slot: null, pos: [4e6, 0, 5.604e6] } })), false, 'at its place, not in it');
   assert.equal(raised(facts({ frame: { pos: [0, 0, 3000] } })), false, '3 mm off');
   assert.equal(raised(facts({ frame: { rot: [H, H, 0, 0] } })), false, 'in it, lying');
