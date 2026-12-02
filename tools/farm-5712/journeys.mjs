@@ -43,7 +43,10 @@ if (ready) {
   say(`ready ${ready.page}`);
   const FIRST = join(ROOT, 'tools/release/first-day/steps.mjs'), VIEW = join(import.meta.dirname, 'view-steps.mjs');
   const base = `${ready.page}?hour=12:00`;
-  await record('first-run-a', base, FIRST, { TAKE: 'a', DIRECTORY: ready.directory, GATEWAY: ready.gateway, ADVERT: `${ready.engine}views/world.json`, NAME: 'Wren' });
+  // old-page.mjs registers the world in the directory under the page's slug (registerCreator), not run.sh's `dev`
+  const WORLD = new URL(ready.page).pathname.match(/^\/w\/([^/]+)\//)?.[1] ?? 'dev';
+  say(`world ${WORLD}`);
+  await record('first-run-a', base, FIRST, { TAKE: 'a', WORLD, DIRECTORY: ready.directory, GATEWAY: ready.gateway, ADVERT: `${ready.engine}views/world.json`, NAME: 'Wren' });
   const soul = existsSync(join(OUT, 'table.json')) ? JSON.parse(readFileSync(join(OUT, 'table.json'), 'utf8')).soul : null;
   say(`soul ${soul ?? 'none'}`);
   if (soul) await record('first-run-b', `${base}#soul/${soul}`, FIRST, { TAKE: 'b', SOUL: soul });
