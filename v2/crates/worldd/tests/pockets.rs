@@ -170,8 +170,9 @@ fn join(dir: &Path, n: u64, lineage: Scope) -> Client {
 /// joined), where it last stood by every body row in the world's log, and the world's step-aside entries on it (from,
 /// to). Not `body_at`: that reads `logged`, which leaves out records with no effects (#5620).
 fn read_log(dir: &Path, n: usize) -> (Option<Vec3>, Vec<(Value, Value)>) {
-    let (mut order, mut at, mut asides): (Vec<Id>, BTreeMap<Id, Vec3>, Vec<(Value, Value, Value)>) =
-        (Vec::new(), BTreeMap::new(), Vec::new());
+    let mut order: Vec<Id> = Vec::new();
+    let mut at: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let mut asides: Vec<(Value, Value, Value)> = Vec::new();
     for r in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
         .unwrap()
         .records
