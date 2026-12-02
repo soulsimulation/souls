@@ -4,13 +4,16 @@
 //! `goal-unreachable` though a way led round the side. It now goes by the next square's own line.
 //!
 //! The world is the passage across z = 0 of sim's `tests/edge_loop.rs`, moved so the Soul is born between its walls,
-//! 1 m from the edge. `cargo test -p worldd --locked --test edit_served edge_walk -- --nocapture`. The Soul's place is
+//! half a metre from the edge. `cargo test -p worldd --locked --test edit_served edge_walk -- --nocapture`. The Soul's place is
 //! read at rest ([`rest`]).
 use super::step_out::rest;
 use super::*;
 
-/// Where the Soul is born, m: between the walls, 1 m from the edge z = 0.
-const BORN: (i64, i64) = (6, 1);
+/// Where the Soul is seeded, m. A birth takes a spot 1 m from there (`sim::life`'s ring; this Soul's is the one at
+/// 30 degrees): [`BORN`].
+const SEEDED: (i64, i64) = (6, 0);
+/// Where the Soul is born, µm: between the walls, half a metre from the edge z = 0.
+const BORN: (i64, i64) = (6_866_000, 500_000);
 /// Its goal on the z < 0 square, µm.
 const GOAL: (i64, i64) = (3_817_000, -2_250_000);
 
@@ -78,14 +81,14 @@ fn events_named(w: &Seeded, name: &str) -> usize {
 #[test]
 fn a_soul_in_a_slanted_passage_across_a_square_edge_walks_out_to_its_goal() {
     let d = scratch("edgewalk");
-    let w = seed(&d, &passage_world(), 1, BORN);
+    let w = seed(&d, &passage_world(), 1, SEEDED);
     let socket = d.join("s");
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
     let goal = v3(GOAL.0, 0, GOAL.1);
-    // No Soul stands in a world until it acts (C3): this walk births the Soul where it was seeded, and is its walk
-    // out of the passage.
+    // No Soul stands in a world until it acts (C3): this walk births the Soul at its birth spot, and is its walk out
+    // of the passage.
     let t0 = Instant::now();
     hand.walk_to(w.ground, goal);
     let got = socket_end(&mut hand.s);
@@ -109,9 +112,9 @@ fn a_soul_in_a_slanted_passage_across_a_square_edge_walks_out_to_its_goal() {
         way.len(),
         walk_end(&w, body)
     );
-    // The known case the readers are checked on: the Soul is born where it was seeded, between the walls.
-    let seeded = v3(BORN.0 * M, 0, BORN.1 * M);
-    assert!(apart_mm(born, seeded) <= 100, "born at {born:?}");
+    // The known case the readers are checked on: the Soul is born at its birth spot, between the walls.
+    let spot = v3(BORN.0, 0, BORN.1);
+    assert!(apart_mm(born, spot) <= 100, "born at {born:?}");
     assert_eq!(got.kind, 1, "the walk out of the passage ends: {got:?}");
     assert!(off <= 1_000, "at rest at {at:?}, {off} mm from its goal");
     assert_eq!(made_way, 0, "the world moved nobody");
