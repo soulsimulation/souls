@@ -83,7 +83,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    space), field 45 (a new route, `[count, [[x, y, z] or [x, y, z, link],
    ...]]`, walked from its first leg: N10's reroute, or the way to a standing spot N9 granted) and field 46 (1: the
    world walks it out to legal ground, and the walk stands); it shows field 47 (1) on a body standing on its own
-   granted spot. Ending a walk by name is the world's: it ends the run. Field 48 is the queue spot the world assigns
+   granted spot. Ending a walk by name is the world's: it ends the run. A walk N10 ends `goal-unreachable` with its
+   body inside both radii of another (not a crew's member, nor a walk to a place of the same thing) is then stepped
+   back out by the least step, up to 2 m, away from where it was going first, at its walking speed in a straight line
+   that passes no body nearer than it is or than one radius and slack (as the shoulder turn squeezes past) and that
+   its own walk could take on its surface for its size (no wall or fence on the way), keeping its room from where
+   bodies the world is carrying land: it stands with the room a walk answered done keeps
+   (#5711). The entry is a `souls:step-aside` with the walker as both field 1 and field 3. Field 48 is the queue spot the world assigns
    a body (B7, `[x, y, z]` in its floor's frame). **Crowds (0.133 A2-4).** A wide link is taken in turns too while
    its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
    (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link
@@ -98,7 +104,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    member holds (or one of two Souls walking hand in hand): the world moves it with its load or keeps it at its grip.
    Two places of one thing keep no room from each other either, as its def spaced them: a walk to a point within a
    loose load's stand places (its ends and sides widened by 150 mm) is to that load's place, and a member's walk to its
-   place in an activity (a handshake, holding hands) is to that activity's. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   place in an activity (a handshake, holding hands) is to that activity's. A body standing on the ground at rest that
+   holds no spot (after a restart, which rebuilds bodies from the log's rows and not their grants; after a walk that
+   ended short; born or risen there) counts as holding the place it stands on, by the same rule: no walker is granted
+   a spot inside both bodies' radii of it, unless it is in a crew (#5617). A seated body does not, yet. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at

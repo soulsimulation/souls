@@ -1186,6 +1186,16 @@ impl Controller {
         self.bodies.get(&body)?.track.as_ref().and_then(|t| t.link)
     }
 
+    /// Where a carried `body` lands: the node and point its track or glide ends at (#5711).
+    pub fn lands_at(&self, body: Id) -> Option<(Id, Vec3)> {
+        let s = self.bodies.get(&body)?;
+        match (&s.track, &s.glide) {
+            (Some(t), _) => Some((t.to, t.arrive.or_else(|| t.line.last().copied())?)),
+            (None, Some((g, _))) => Some((g.land.unwrap_or(s.moved.pose.frame.node), g.to)),
+            (None, None) => None,
+        }
+    }
+
     /// Whether `body` is being carried, across a link or by the world's own rule (a track or a glide).
     pub fn carried(&self, body: Id) -> bool {
         self.bodies

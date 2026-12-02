@@ -1215,6 +1215,7 @@ impl Runner {
             &self.places_of,
         );
         let bodies: Vec<&Moved> = controller.bodies().collect();
+        let running = self.running_bodies();
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
             who: b.id,
             node: node_of(b),
@@ -1228,6 +1229,9 @@ impl Runner {
                 .get(&b.id)
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
                 .copied(),
+            // Held off the ground or moved by a skill, it is not at rest.
+            rests: !running.contains(&b.id)
+                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
             crew: crews.contains(&b.id),
             place_of: asks
                 .get(&b.id)
@@ -1336,6 +1340,17 @@ impl Runner {
     /// The bodies in a crew now (#5605): a place one of them holds keeps no rest room from another target's places.
     pub fn crews(&mut self, bodies: BTreeSet<Id>) {
         self.crews = bodies;
+    }
+
+    /// Whether `body` is in a crew now, as the world last said ([`Runner::crews`]).
+    pub fn in_crew(&self, body: Id) -> bool {
+        self.crews.contains(&body)
+    }
+
+    /// The thing whose place `body`'s walk goes to, while its ask lasts ([`Runner::places_of`]).
+    pub fn thing_of(&self, body: Id) -> Option<Id> {
+        let (_, order) = self.asks.get(&body)?;
+        self.places_of.get(order).copied()
     }
 
     /// The walks just started that are to a place of a thing, each `(order, thing)` (#5605): two places of one thing

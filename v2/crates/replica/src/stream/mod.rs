@@ -38,7 +38,7 @@
 //! 8. **Checkpoint public observations** (#3639, [`public::PublicPlayer`]). The old constructor and fields retain
 //!    their meanings. An explicit pointer field8 is a 32-byte SHA-256 baseline/generation id. Its immutable files
 //!    are `g/<hex>/baseline`, `baseline.text`, and numbered parts/text. A baseline is
-//!    `{1: 1, 2: exact header hash, 3: authorized projection, 4: physical source cursor}`. The projection retains
+//!    `{1: format (1 or 2, rule 9), 2: exact header hash, 3: authorized projection, 4: physical source cursor}`. The projection retains
 //!    exact root kind/fields, live nodes/links, public flight context, public timers/time and opaque public flying
 //!    nodes/owned links; it never includes the global arrived ledger or private ancestors. Opaque references are not nodes.
 //!    Public queries keep all six R1 shapes; unresolved frame paths refuse `frame-unavailable` without stopping
@@ -48,7 +48,10 @@
 //!    the producer attach field10 context beside the unchanged R3 public effects/events. Context is
 //!    `{1: 1, 2: baseline digest, 3: prior projection digest, 4: result digest, 5: projection delta,
 //!    6: complete physical cursor, 7: [[actual duplicate-Arrive sequence, visible transfer], ...],
-//!    8: [[authorized changed node, version], ...]}`. Deltas replace scalar/time fields and upsert/remove id rows
+//!    8: [[authorized changed node, version], ...]}`. In a generation whose baseline is format 2 (2 Dec 2026) field10
+//!    holds `{1: 2, 2: that context, lz-packed}` instead (about 60% of a busy world's part bytes were the plain
+//!    context); a format-1 generation keeps it plain, and a page that reads only format 1 reloads at a format-2
+//!    baseline, so it never meets a packed one. Deltas replace scalar/time fields and upsert/remove id rows
 //!    for nodes, links, flights and timers. The trusted producer authorizes observations; a hash alone does not.
 //!    The public observer stores them atomically, preserving actual motion samples/events, public sequence gaps
 //!    and terminal private gaps, without a second engine apply, manufactured history or private transfer ledger.

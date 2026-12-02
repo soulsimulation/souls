@@ -1,0 +1,80 @@
+// The join-once cases (join-once.mjs): one per activity whose entry Souls join with one command. Each is data only:
+//
+//   entry       the kind's entry under content/kinds (its roles, its enter and exit forms)
+//   thing       its place in the world: name, p [x, y, z] metres, r (radians about up)
+//   seats       Eden's own furniture placed near it (def as in content/worlds/eden/map.json)
+//   people      the Souls, in the order they join: name, role (the lead role, asked by name; none: the plain `join`)
+//               and away [x, z], the point each walks to on its own after it leaves
+//   holdMs      how long they stay joined; camera {eye, at} for --film; restToleranceM: how near its walk's point a
+//               Soul at rest must read (look rounds metres)
+//
+// To add an activity: its entry, then one case here with the same fields.
+
+/** #5381: a shared meal. One cook at the pot end of a laid table, three diners on two benches along it. */
+export const meal = {
+  name: 'meal',
+  title: 'Shared meal',
+  description: 'A laid table with a pot at one end and a bench along each side.',
+  entry: 'content/kinds/food/shared_meal.json',
+  thing: { name: 'meal-table', p: [0, 0, 3] },
+  // a bench seats its two facing its own +z; turned a quarter about up, each faces the table across 0.8 m
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west', p: [-1.25, 0, 3], r: Math.PI / 2 },
+    { def: 'core/bench@1', name: 'bench-east', p: [1.25, 0, 3], r: -Math.PI / 2 },
+  ],
+  people: [
+    { name: 'Cook', role: 'cook', away: [0, -3] },
+    { name: 'Ash', away: [-5, 1] },
+    { name: 'Bay', away: [5, 1] },
+    { name: 'Elm', away: [-5, 5] },
+  ],
+  holdMs: 30_000,
+  camera: { eye: [6, 4.5, 9], at: [0, 0.8, 3] },
+  restToleranceM: 0.6,
+};
+
+/** #5382: a party. One host at the cake end of a party table, three guests on two benches along it. */
+export const party = {
+  name: 'party',
+  title: 'Party',
+  description: 'A party table with a cake at one end, presents and balloons, and a bench along each side.',
+  entry: 'content/kinds/celebration/party.json',
+  thing: { name: 'party-table', p: [0, 0, 3] },
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west', p: [-1.25, 0, 3], r: Math.PI / 2 },
+    { def: 'core/bench@1', name: 'bench-east', p: [1.25, 0, 3], r: -Math.PI / 2 },
+  ],
+  people: [
+    { name: 'Host', role: 'host', away: [0, -3] },
+    { name: 'Ash', away: [-5, 1] },
+    { name: 'Bay', away: [5, 1] },
+    { name: 'Elm', away: [-5, 5] },
+  ],
+  holdMs: 30_000,
+  camera: { eye: [6, 4.5, 9], at: [0, 0.8, 3] },
+  restToleranceM: 0.6,
+};
+
+/** #5383: a card game. One dealer at the deck end of a card table, three players on two benches along it. */
+export const game = {
+  name: 'game',
+  title: 'Card game',
+  description: 'A green card table with a deck at one end and a bench along each side.',
+  entry: 'content/kinds/games/card_game.json',
+  thing: { name: 'card-game', p: [0, 0, 3] },
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west', p: [-1.25, 0, 3], r: Math.PI / 2 },
+    { def: 'core/bench@1', name: 'bench-east', p: [1.25, 0, 3], r: -Math.PI / 2 },
+  ],
+  people: [
+    { name: 'Dealer', role: 'dealer', away: [0, -3] },
+    { name: 'Ash', away: [-5, 1] },
+    { name: 'Bay', away: [5, 1] },
+    { name: 'Elm', away: [-5, 5] },
+  ],
+  holdMs: 30_000,
+  camera: { eye: [6, 4.5, 9], at: [0, 0.8, 3] },
+  restToleranceM: 0.6,
+};
+
+export const CASES = { meal, party, game };

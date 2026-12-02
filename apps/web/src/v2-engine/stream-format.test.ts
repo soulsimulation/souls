@@ -11,7 +11,7 @@ const baseline = (format: number, extra: [number, unknown][] = []) =>
   encode(new Map<number, unknown>([[1, format], [2, new Uint8Array(32)], [3, new Map([[1, 9]])], [4, 7], ...extra]));
 
 test('a baseline names its format in its first bytes, whole or as a ranged head', () => {
-  assert.deepEqual(STREAM_FORMATS, [1]);
+  assert.deepEqual(STREAM_FORMATS, [1, 2]);
   for (const f of [1, 2, 23, 24, 255, 256, 4000]) {
     assert.equal(formatOf(baseline(f)), f);
     assert.equal(formatOf(baseline(f).slice(0, 16)), f);
@@ -24,7 +24,8 @@ test('a baseline names its format in its first bytes, whole or as a ranged head'
 test('a compatible stream is read: the same format, or the same with a field this page does not know (R16 field 5)', () => {
   assert.equal(unreadFormat(baseline(1)), null);
   assert.equal(unreadFormat(baseline(1, [[5, 3]])), null);
-  assert.equal(unreadFormat(baseline(2)), 2);
+  assert.equal(unreadFormat(baseline(2)), null, 'packed contexts (2 Dec 2026)');
+  assert.equal(unreadFormat(baseline(3)), 3);
   assert.equal(unreadFormat(baseline(0)), 0, 'one older than this page reads is not read either');
 });
 

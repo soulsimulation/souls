@@ -12,6 +12,7 @@ use replica::effects::{
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::stream::Player;
+use replica::stream::public::read_context;
 use replica::views::Level;
 use replica::world_model::Audience;
 use std::process::Command;
@@ -1756,7 +1757,7 @@ fn w3e_public_and_private_root_flights_return_settle_arrive_and_duplicate_events
                     let before_version = reader.version();
                     let before_next = reader.next();
                     let mut part = object_map(&bytes).unwrap();
-                    let mut context = object_map(&obj_bytes(&part, 10).unwrap()).unwrap();
+                    let mut context = read_context(&obj_bytes(&part, 10).unwrap()).unwrap();
                     let Value::Array(rows) = context.get_mut(&8).unwrap() else {
                         panic!("version rows")
                     };
@@ -1990,7 +1991,7 @@ fn w3e_store_only_restart_preserves_old_bytes_cursor_and_live_reader() {
     );
     assert_eq!(untouched.hash().unwrap(), before);
     let mut corrupted = object_map(&old).unwrap();
-    let mut context = object_map(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
+    let mut context = read_context(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
     context.insert(2, Value::Bytes(vec![0; 32]));
     corrupted.insert(10, Value::Bytes(wire(Value::Map(context)).unwrap()));
     assert_eq!(
@@ -3158,7 +3159,7 @@ fn i3822_deferred_parts_make_the_checked_state_and_a_wrong_one_is_refused_once_v
     // context (4) and the part's hash (7) alike, is not the state's.
     let last = parts.len() - 1;
     let mut corrupted = object_map(&parts[last]).unwrap();
-    let mut context = object_map(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
+    let mut context = read_context(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
     let Some(Value::Bytes(claimed)) = context.get(&4).cloned() else {
         panic!("a part's context holds its result digest")
     };
@@ -3529,7 +3530,12 @@ fn i3948_set(seq: u64, node: Id, to: u64) -> Effect {
 /// Whether `bytes` hold `id` as a record names it.
 fn i3948_names(bytes: &[u8], id: Id) -> bool {
     let pat = encode(&id.to_value()).unwrap();
-    bytes.windows(pat.len()).any(|w| w == pat)
+    let has = |b: &[u8]| b.windows(pat.len()).any(|w| w == pat);
+    // A part's context (10) may travel packed: it is searched unpacked as well.
+    let context = object_map(bytes)
+        .and_then(|p| obj_bytes(&p, 10))
+        .and_then(|c| read_context(&c));
+    has(bytes) || context.is_ok_and(|c| has(&wire(Value::Map(c)).unwrap()))
 }
 /// Whether a public player's node rows name node `id`.
 fn i3948_holds(p: &PublicPlayer, id: Id) -> bool {
@@ -3803,6 +3809,75 @@ fn i3948_a_stream_begun_before_drops_closed_contents_at_its_next_generation() {
     let again = PublicWriter::open_hiding(start(initial), &store, i3948_closed(&h)).unwrap();
     assert!(again.hides && again.handoff.is_none());
     assert_eq!(again.player.state(), &state);
+}
+
+#[test]
+/// stream-bytes-t3: a generation whose baseline is in format 1 rolls over into format 2 with no hand-off, so a reader
+/// of format 1 (a page from before) re-installs from the new baseline, where it finds a format it cannot read and
+/// reloads, instead of crossing into packed parts; a restart recovers that; the next rollover hands off again.
+fn t3_a_baseline_format_change_has_no_hand_off() {
+    use replica::stream::public::{FORMAT, PLAIN_FORMAT, baseline_format};
+    let h = header();
+    let d = scratch("t3-format");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let thing = Id::new(Scope([0x73; 16]), 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    actual
+        .apply_bytes(&w3e_packet(&h, vec![i3948_create(&h, 0, thing, h.zone, 3)]))
+        .unwrap();
+    let initial = actual.frozen();
+    let start = |initial: Replica| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial,
+        record: 0,
+        checkpoint: None,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut out = PublicWriter::open(start(actual.frozen()), &store).unwrap();
+    // As a writer before this change wrote it: the generation's baseline names format 1.
+    let mut old = object_map(&out.baseline).unwrap();
+    old.insert(1, Value::Uint(PLAIN_FORMAT));
+    out.baseline = wire(Value::Map(old)).unwrap();
+    out.player = PublicPlayer::start(h.stored(), &out.baseline).unwrap();
+    let first = out.baseline.clone();
+    out.generation_parts = 1;
+    let gen0 = out.generation_dir();
+    let p = w3e_packet(&h, vec![i3948_set(1, thing, 1)]);
+    actual.apply_bytes(&p).unwrap();
+    out.push(0, &p).unwrap();
+    out.flush().unwrap();
+    assert_ne!(out.generation_dir(), gen0, "rolled over");
+    let late = fs::read(out.generation_dir().join("baseline")).unwrap();
+    assert_eq!(baseline_format(&late), Some(FORMAT));
+    assert!(out.handoff.is_none(), "no hand-off across a format change");
+    let pointer = object_map(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert!(
+        !pointer.contains_key(&9) && !pointer.contains_key(&10),
+        "a viewer re-installs from the new baseline"
+    );
+    let state = out.player.state().clone();
+    drop(out);
+    let mut again = PublicWriter::open(start(initial), &store).unwrap();
+    assert!(again.handoff.is_none(), "a restart recovers no hand-off");
+    assert_eq!(again.player.state(), &state);
+    // A baseline whose state is not the last one is refused whatever its format: only the hand-off is skipped.
+    let refused = again.next_generation(first, Vec::new(), false).unwrap_err();
+    assert_eq!(refused.name, "stream-rollover");
+    // Format 2 to format 2: a viewer crosses as before.
+    again.generation_parts = 1;
+    let p = w3e_packet(&h, vec![i3948_set(2, thing, 2)]);
+    actual.apply_bytes(&p).unwrap();
+    again.push(1, &p).unwrap();
+    again.flush().unwrap();
+    assert!(again.handoff.is_some(), "the same format hands off again");
+    let pointer = object_map(&fs::read(again.dir.join(POINTER)).unwrap()).unwrap();
+    assert!(pointer.contains_key(&9) && pointer.contains_key(&10));
 }
 
 /// #4192: a take or a sit (a leave and its arrive in one cut), links made and ended (one to a private node, which is
@@ -5277,8 +5352,9 @@ fn i5282_a_fixed_seed_writes_the_parts_main_wrote() {
     assert_eq!(got, I5282_MAIN, "the parts differ from main's");
 }
 
-/// The SHA-256 of [`i5282_run`]'s files on main (e72df671e), before #5282.
-const I5282_MAIN: &str = "ccabf406b648d0f725e01fadba202dadbbfdbd748cdd4424c21b43ced0970c7a";
+/// The SHA-256 of [`i5282_run`]'s files: as on main (e72df671e) before #5282, except that contexts travel packed in
+/// baseline format 2 and parts take the chain packer (stream-bytes-t3).
+const I5282_MAIN: &str = "78fb99450f7fbc357cbc4604b0422b77616705eab8e66dbd2b7aa1e2d908d42f";
 
 fn i5282_run() -> (Vec<u8>, u64, u64) {
     let h = header();
@@ -5553,4 +5629,259 @@ fn i5282_run() -> (Vec<u8>, u64, u64) {
     let parts = out.public_player().next();
     let _ = fs::remove_dir_all(&d);
     (all, parts, out.whole_cuts)
+}
+
+/// The part writer's tests (2 Dec: at 1,000 agents the stream's thread was busy 98 % of its time, mostly waiting on
+/// its parts' syncs, and viewers fell minutes behind): a spooled public writer, `generation_parts` a part (0: never),
+/// and record `r` of a fixed log (a node made, then a field set to `r`).
+fn beside_writer<'a>(
+    views: &Path,
+    spool: &Path,
+    store: &'a directoryd::directory::store::Memory,
+    h: &Header,
+    generation_parts: u64,
+) -> PublicWriter<&'a directoryd::directory::store::Memory> {
+    let mut w = PublicWriter::open_spooled(
+        PublicStart {
+            root: views,
+            header: h,
+            key: key(h),
+            initial: Replica::start(h.stored()).unwrap(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        store,
+        Closed::default(),
+        Some((spool.to_owned(), "store".to_owned())),
+    )
+    .unwrap();
+    w.generation_parts = generation_parts;
+    // As a writer opened with this generation size: one stopped between a generation's last part and its rollover
+    // rolls over at the open, at the same place (`open_spooled`).
+    if w.rollover_due() && !w.fresh {
+        w.rollover().unwrap();
+        w.prune().unwrap();
+        w.prune_store().unwrap();
+        w.pointer(None).unwrap();
+    }
+    w
+}
+
+/// What a viewer reads now is on the disk: the generation the pointer names has its baseline, and its newest part,
+/// with its text.
+fn beside_shown_is_written(views: &Path, at: &str) {
+    let pointer = fs::read(views.join(POINTER)).unwrap();
+    let generation = match object_map(&pointer).unwrap().get(&8) {
+        Some(Value::Bytes(id)) => replica::encode::to_hex(id),
+        other => panic!("{at}: the pointer names no generation: {other:?}"),
+    };
+    let dir = views.join("g").join(generation);
+    assert!(
+        dir.join("baseline").is_file(),
+        "{at}: the pointer's baseline"
+    );
+    if let Some(n) = stream::Pointer::read(&pointer).unwrap().newest {
+        assert!(
+            dir.join(n.to_string()).is_file(),
+            "{at}: the pointer's part {n}"
+        );
+        assert!(
+            dir.join(format!("{n}.text")).is_file(),
+            "{at}: the pointer's part {n}'s text"
+        );
+    }
+}
+
+fn beside_record(h: &Header, r: u64) -> Vec<u8> {
+    let body = Id::new(Scope([74; 16]), 1).unwrap();
+    let effect = if r == 0 {
+        w3e_create(h, 0, body, h.zone, Audience::Everyone)
+    } else {
+        w3e_effect(
+            r,
+            body,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: set(body, 40, Value::Uint(r)),
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    w3e_packet(h, vec![effect])
+}
+
+/// Every file of every generation, by generation: what a viewer can read (the pointer aside, whose anchor is the
+/// wall clock's).
+fn beside_generations<S>(w: &PublicWriter<S>) -> BTreeMap<String, Vec<(String, Vec<u8>)>> {
+    let mut out = BTreeMap::new();
+    for e in fs::read_dir(w.dir.join("g")).unwrap() {
+        let e = e.unwrap();
+        out.insert(e.file_name().into_string().unwrap(), files(&e.path()));
+    }
+    out
+}
+
+/// A slow disk holds back the part writer's thread, never the stream's: with the part writer's own syncs taking 300 ms
+/// each (at least one a part), the stream's thread cuts eight parts in far less time than one such sync a part would
+/// take, while its parts are still being written; no record is acknowledged before its part is named; once written,
+/// every part is on the disk, in order, and the pointer names the last.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
+    use directoryd::directory::store::Memory;
+    let h = header();
+    let d = scratch("beside-slow-disk");
+    let store = Memory::default();
+    let mut out = beside_writer(&d.join("views"), &d.join("spool"), &store, &h, 0);
+    let opened = out.durable_cursor();
+    super::io::SLOW_SYNC_MS.set(300);
+    out.write_beside().unwrap();
+    assert_eq!(
+        super::io::SLOW_SYNC_MS.get(),
+        0,
+        "the slow disk is the part writer's"
+    );
+    let began = std::time::Instant::now();
+    for r in 0..8 {
+        out.push(r, &beside_record(&h, r)).unwrap();
+        out.flush().unwrap();
+        let acked = out.durable_cursor();
+        assert!(acked <= out.source_cursor());
+        // A record a part, record `n` in part `n`: an acknowledged record's part is named.
+        if acked > opened {
+            assert!(
+                out.generation_dir().join((acked - 1).to_string()).is_file(),
+                "record {} acknowledged before its part is named",
+                acked - 1
+            );
+        }
+    }
+    let cut = began.elapsed();
+    let behind = out.durable_cursor();
+    out.wait_written().unwrap();
+    let written = began.elapsed();
+    println!(
+        "8 parts cut in {cut:?}, written in {written:?}; acknowledged at the last cut: {behind}"
+    );
+    assert_eq!(out.public_player().next(), 8, "a part a record");
+    assert!(
+        written >= Duration::from_millis(8 * 300),
+        "each part waited on a slow sync: {written:?}"
+    );
+    assert!(
+        cut < Duration::from_millis(4 * 300),
+        "the stream's thread waited on the disk: {cut:?} for 8 parts"
+    );
+    assert!(
+        behind < 8 && behind >= opened,
+        "acknowledged ahead of the disk: {behind}"
+    );
+    assert_eq!(
+        out.durable_cursor(),
+        8,
+        "every record acknowledged once written"
+    );
+    for n in 0..8 {
+        assert!(
+            out.generation_dir().join(n.to_string()).is_file(),
+            "part {n}"
+        );
+    }
+    let pointer = stream::Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert_eq!(pointer.newest, Some(7), "the pointer names the last part");
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A kill anywhere in the part writer's work (before any of its files is named, between a part's recovery objects,
+/// its head, its files and its pointer, inside a rollover) loses nothing it acknowledged: the records it said were in
+/// published parts ([`PublicWriter::durable_cursor`]) are in what a restart recovers from the disk, and once the
+/// restart has taken the log again from there, every generation's files are, byte for byte, those of a writer that
+/// was never killed (none lost, none twice, in the same order), and its public state is the same.
+#[test]
+fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
+    use directoryd::directory::store::Memory;
+    const RECORDS: u64 = 10;
+    let h = header();
+    let d = scratch("beside-kill");
+    // The reference: written here, never killed, a generation every 3 parts (so rollovers are among the kill points).
+    let reference = {
+        let store = Memory::default();
+        let mut w = beside_writer(&d.join("ref-views"), &d.join("ref-spool"), &store, &h, 3);
+        for r in 0..RECORDS {
+            w.push(r, &beside_record(&h, r)).unwrap();
+            w.flush().unwrap();
+        }
+        (
+            beside_generations(&w),
+            w.public_player().hash().unwrap(),
+            w.public_player().next(),
+        )
+    };
+    assert!(reference.0.len() >= 3, "rollovers: {}", reference.0.len());
+    let mut kills = 0;
+    for at in 1..=120u64 {
+        let run = d.join(format!("kill-{at}"));
+        let (views, spool) = (run.join("views"), run.join("spool"));
+        let store = Memory::default();
+        let mut out = beside_writer(&views, &spool, &store, &h, 3);
+        super::io::KILL_AT.set(at);
+        out.write_beside().unwrap();
+        let mut stopped = None;
+        for r in 0..RECORDS {
+            let step = out
+                .push(r, &beside_record(&h, r))
+                .and_then(|()| out.flush());
+            if let Err(e) = step {
+                stopped = Some(e);
+                break;
+            }
+        }
+        if stopped.is_none()
+            && let Err(e) = out.wait_written()
+        {
+            stopped = Some(e);
+        }
+        let acknowledged = out.durable_cursor();
+        if let Some(e) = &stopped {
+            kills += 1;
+            assert_eq!(e.name, "stream-write", "a kill stops the stream: {e:?}");
+            assert!(acknowledged < RECORDS, "kill {at}: all acknowledged");
+        }
+        // The disk at the kill, before a restart writes anything: what the pointer shows is there.
+        beside_shown_is_written(&out.dir, &format!("kill at name {at}"));
+        drop(out);
+        let mut again = beside_writer(&views, &spool, &store, &h, 3);
+        assert!(
+            again.source_cursor() >= acknowledged,
+            "kill at name {at}: {acknowledged} acknowledged, {} recovered",
+            again.source_cursor()
+        );
+        for r in again.source_cursor()..RECORDS {
+            again.push(r, &beside_record(&h, r)).unwrap();
+            again.flush().unwrap();
+        }
+        assert_eq!(
+            again.public_player().next(),
+            reference.2,
+            "kill at name {at}: parts"
+        );
+        assert_eq!(
+            again.public_player().hash().unwrap(),
+            reference.1,
+            "kill at name {at}: public state"
+        );
+        assert_eq!(
+            beside_generations(&again),
+            reference.0,
+            "kill at name {at}: the files on the disk"
+        );
+    }
+    println!("{kills} kills, each recovered to the reference");
+    assert!(kills >= 10, "kills staged: {kills}");
+    fs::remove_dir_all(&d).unwrap();
 }
