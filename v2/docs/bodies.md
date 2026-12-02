@@ -144,7 +144,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    One bad row never leaves a world refusing every move.
    A load a restart finds riding its carry is set down where it was (`souls:carry-set-down`, why
    `souls:world-restarted`), and its crew's node says so (`sim::activity::carry::F_SET_DOWN`, #5665) until the crew
-   holds anything again. A walk that still names that crew, sent before the restart or after, is refused, never walked
+   holds anything again or its own lift, take, put or set-down runs. A walk that still names that crew, sent before the restart or after, is refused, never walked
    as its Soul's own: `in-a-crew` while the load goes down, `crew.load-set-down` once it is down, each saying the load
    was set down, with `activity:leave <crew>` as the next step.
 

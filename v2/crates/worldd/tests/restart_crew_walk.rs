@@ -9,7 +9,8 @@
 //! failed only on check B, the answer's words. The fix: the crew's node says the world set its load down
 //! (`sim::activity::carry::F_SET_DOWN`), and a walk that still names the crew is refused with it.
 //!
-//! Ignored by default: each takes minutes and needs a new folder of its own under `$RESTART_OUT`, which it keeps. A
+//! Ignored by default but one (CI runs the checkpoint "after" test): each takes a minute or more and makes a new
+//! folder of its own under `$RESTART_OUT` (else under the build's temporary folder), which it keeps. A
 //! restart is the thing tested, never a fix.
 //!
 //! The world listens only once its first tick is done, and that tick begins the set-down, so nothing sent over its
@@ -681,7 +682,12 @@ struct Run {
 
 impl Run {
     async fn new(tag: &str, every: Option<&'static str>, n: u64) -> Run {
-        let out = PathBuf::from(std::env::var("RESTART_OUT").expect("RESTART_OUT, a folder"));
+        // Without RESTART_OUT (CI), a new folder of this process's own in the build's temporary folder, kept.
+        let out = std::env::var("RESTART_OUT").map(PathBuf::from).unwrap_or_else(|_| {
+            let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rcw-{}", std::process::id()));
+            std::fs::create_dir_all(&d).expect("a folder of this process's own");
+            d
+        });
         let d = out.join(tag);
         std::fs::create_dir(&d).expect("a new folder of this run's own");
         // A Unix socket's path is short, so it is in the run's folder only when that fits.
@@ -847,11 +853,12 @@ fn says_set_down(a: &Got) -> bool {
 /// The crew's old walk reaches the started world before its load is at rest (the gateway is back at once), or after
 /// (the gateway is back only once two live reads agree that the load is at rest on the ground). Only "after" can
 /// reproduce the `done` fault; "before" is expected to fail on main only on check B (INFERENCE until run).
-async fn crew(tag: &str, every: Option<&'static str>, after: bool) {
-    let mut r = Run::new(tag, every, 2).await;
+/// A crew of the run's two Souls lifts the yard's beam, and its front leads it east on a walk naming the crew, as the
+/// client's `carry to` does: (the load, the crew, the walk's sequence, where the front started, its goal). Returns
+/// while the walk goes on, the load in its crew's hands.
+async fn lead(r: &mut Run, tag: &str) -> (Id, Id, u64, Vec3, Vec3) {
     let (dir, sock, ground) = (r.dir.clone(), r.sock.clone(), r.ground);
     let (front, other) = (r.bodies[0], r.bodies[1]);
-
     // The load's known answers: where the test world laid it, on the ground, and then in its crew.
     let beam = r.nodes["yard-beam-4"];
     let x = testworld::YARD_X + 2_000 + 3 * testworld::BEAM_PITCH;
@@ -907,6 +914,14 @@ async fn crew(tag: &str, every: Option<&'static str>, after: bool) {
     r.souls[0].listen(4.0).await;
     let held = live(&sock, &[beam])[&beam];
     assert_eq!(held.within, carry, "SETUP: the load is in its crew's hands");
+    (beam, carry, old, start, goal)
+}
+
+async fn crew(tag: &str, every: Option<&'static str>, after: bool) {
+    let mut r = Run::new(tag, every, 2).await;
+    let (dir, sock, ground) = (r.dir.clone(), r.sock.clone(), r.ground);
+    let (front, other) = (r.bodies[0], r.bodies[1]);
+    let (beam, carry, old, start, goal) = lead(&mut r, tag).await;
     let from = r.kill().await;
     assert!(r.souls[0].finals(old).is_empty(), "SETUP: it was going");
     let killed = [last_row(&dir, front), last_row(&dir, other)];
@@ -1044,6 +1059,62 @@ async fn crew(tag: &str, every: Option<&'static str>, after: bool) {
     c.end();
 }
 
+/// #5665 after review: the crew's set-down mark survives a second restart, and the crew's own lift and set-down end
+/// it. The world is killed while the front leads its crew, started with the gateway away until the load is at rest,
+/// then killed and started again (two log restarts). Then the old walk is answered; the crew lifts its load again and
+/// sets it down itself; a walk naming the crew is then the front's own walk, as on main.
+async fn twice(tag: &str) {
+    let mut r = Run::new(tag, None, 2).await;
+    let (sock, ground) = (r.sock.clone(), r.ground);
+    let (beam, carry, old, _, _) = lead(&mut r, tag).await;
+    let killed = r.kill().await;
+    assert!(r.souls[0].finals(old).is_empty(), "SETUP: it was going");
+    r.unlink();
+    r.start();
+    let at = still(&sock, beam, 60, |h| h.within == ground);
+    assert!(at.is_some(), "SETUP: the load at rest before the second kill");
+    r.kill().await;
+    r.start();
+    r.link();
+    link_up(&r.gw, true).await;
+    let answer = r.souls[0].answer(old, WAIT_S).await;
+    let answer = answer.expect("NO RESULT: the old walk was not answered");
+    println!("[{tag}] the old walk after two restarts: {answer:?}");
+    let mut c = Checks {
+        tag: tag.to_owned(),
+        failed: Vec::new(),
+    };
+    c.check(
+        "J after a second restart the old walk is refused, saying the load was set down",
+        answer.kind == 2 && answer.reason == "crew.load-set-down" && says_set_down(&answer),
+        &format!("{answer:?}"),
+    );
+    let none = BTreeMap::new;
+    let load = BTreeMap::from([(1, beam.to_value())]);
+    let lift = r.souls[0].act("carry:lift", carry, load).await;
+    c.check("K the crew lifts its load again", lift.kind == 1, &format!("{lift:?}"));
+    let down = r.souls[0].act("carry:set-down", carry, none()).await;
+    c.check("L and sets it down itself", down.kind == 1, &format!("{down:?}"));
+    let from = r.at(0);
+    let to = Vec3::new(from.x, 0, from.z + 3 * M);
+    let mut walk = point(to);
+    walk.insert(worldd::engine::CREW_WALK, carry.to_value());
+    let a = r.souls[0].act("eden:walk", ground, walk).await;
+    let at = r.at(0);
+    c.check(
+        "M a walk naming the crew is then its own walk, as on main",
+        a.kind == 1 && plan(at, to) < NEAR,
+        &format!("{a:?}; at rest {} µm from its point", plan(at, to)),
+    );
+    let said = r.log_after(killed);
+    c.check(
+        "N the world moved nobody after the first kill",
+        !said.iter().any(|s| s.moves),
+        &format!("{said:?}"),
+    );
+    c.end();
+}
+
 /// An ordinary walk of a Soul in no crew, as main has it today: the gateway sends it again, the started world takes it
 /// again, and it goes on to its point and is answered `done`, once.
 async fn ordinary(tag: &str, every: Option<&'static str>) {
@@ -1128,10 +1199,17 @@ async fn crew_walk_after_the_load_is_down_after_a_log_restart() {
     crew("c-log-after", None, true).await;
 }
 
+/// Not ignored: CI runs this one (#5665 review), in a folder of its own under the build's temporary folder when
+/// `RESTART_OUT` is not set.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "#5665; takes minutes; needs RESTART_OUT"]
 async fn crew_walk_after_the_load_is_down_after_a_checkpoint_restart() {
     crew("c-ckpt-after", Some("2048"), true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "#5665; takes minutes; needs RESTART_OUT"]
+async fn crew_walk_after_two_restarts_then_the_crews_own_lift() {
+    twice("c-twice").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

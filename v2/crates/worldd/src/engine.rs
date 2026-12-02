@@ -443,6 +443,8 @@ pub struct Engine {
     /// The crews whose node says the world set their load down (#5665, `sim::activity::carry::F_SET_DOWN`), until each
     /// holds anything again: a walk still naming one is refused with it ([`Engine::bound`]).
     set_down: BTreeSet<Id>,
+    /// #5665: the crew whose mark the act now running cleared, and its entries' place in the activities' stream.
+    unmarked: Option<(Id, usize, usize)>,
 }
 
 /// A lifted carry's front walking (moving-group rule 3): its body, its walk, and where that walk turns the crew: the
@@ -1157,6 +1159,7 @@ impl Engine {
             marked: BTreeMap::new(),
             ready: BTreeSet::new(),
             set_down: BTreeSet::new(),
+            unmarked: None,
         }
     }
 
@@ -1316,8 +1319,53 @@ impl Engine {
 
     /// Runs act `a` at `now` on a copy of `live`, the bodies' controller `c`, the walkers' `town` (its ground for each
     /// size of body, for the ways carriers walk beside a part on its set-in track, #5067). Its entries wait in
-    /// [`Engine::out`].
+    /// [`Engine::out`]. #5665: a crew's own lift, take, put or set-down ends what its node says of a load the world
+    /// set down ([`Engine::unmark`]); a refused one leaves it as it was.
     pub fn act(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        a: &Act,
+        now: Micros,
+    ) -> R<()> {
+        let r = self.act_on(live, c, slots, town, a, now);
+        if let Some((crew, from, to)) = self.unmarked.take()
+            && r.is_err()
+        {
+            if self.activities.stream.len() >= to {
+                self.activities.stream.drain(from..to);
+            }
+            self.set_down.insert(crew);
+        }
+        r
+    }
+
+    /// #5665: before crew step `a` runs on `tree`, the crew's set-down mark is cleared when the step handles its load
+    /// (a lift, a set-down, a take, an unseat or a put), its entries' place in the stream kept in case it is refused.
+    fn unmark(&mut self, tree: &mut Tree, a: &Act, now: Micros) {
+        let Some(crew) = a.target.filter(|t| {
+            matches!(
+                a.verb,
+                Verb::Lift | Verb::SetDown | Verb::Take | Verb::Unseat | Verb::Put
+            ) && self.set_down.contains(t)
+        }) else {
+            return;
+        };
+        let from = self.activities.stream.len();
+        let sets = vec![(sim::activity::carry::F_SET_DOWN, Value::Array(Vec::new()))];
+        match self.set_goal(tree, now, crew, sets) {
+            Ok(()) => {
+                self.set_down.remove(&crew);
+                self.unmarked = Some((crew, from, self.activities.stream.len()));
+            }
+            Err(r) => eprintln!("worldd: the set-down of {} was not cleared: {r}", show(crew)),
+        }
+    }
+
+    /// [`Engine::act`]'s steps.
+    fn act_on(
         &mut self,
         live: &Tree,
         c: &mut Controller,
@@ -1344,6 +1392,7 @@ impl Engine {
             return Ok(());
         }
         let mut tree = live.frozen();
+        self.unmark(&mut tree, a, now);
         let target = |what| a.target.ok_or_else(|| refusal(what, "a target node"));
         let ask = Ask {
             soul: a.soul,
@@ -3353,7 +3402,9 @@ impl Engine {
             .iter()
             .copied()
             .filter(|a| {
-                self.carries.get(a).is_some_and(|c| !c.lowering()) || self.taking.contains_key(a)
+                self.carries.get(a).is_some_and(|c| !c.lowering())
+                    || self.taking.contains_key(a)
+                    || self.asm.as_ref().is_some_and(|s| s.busy(*a))
             })
             .collect();
         for a in again {
@@ -5642,8 +5693,11 @@ impl Engine {
             )));
         }
         if self.carries.get(&a).is_none_or(Carry::lowering) {
-            // #5665: a load the world is setting down is said so.
-            if let Some(said) = set_down(a) {
+            // #5665: a load the world is setting down is said so; a part on another track (an assembly's step) keeps
+            // main's words.
+            if self.carries.get(&a).is_some_and(Carry::lowering)
+                && let Some(said) = set_down(a)
+            {
                 return Some(bound(format!(
                     "{said} and is on its way down, so this walk is not taken"
                 )));
