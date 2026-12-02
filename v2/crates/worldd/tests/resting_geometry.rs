@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest,
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, TransferRec,
 };
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Scope};
@@ -309,5 +309,127 @@ fn prepared_geometry_installs_when_canonical_node_is_new_to_town() {
             )
             .is_err(),
         "the installed geometry still blocks the load's footprint"
+    );
+}
+
+#[test]
+fn held_transfer_installs_new_crew_and_final_load_poses() {
+    let (mut canonical, header, mut rules, ground, load, engine) = fixture(true, None);
+    let crew = Id::new(Scope([97; 16]), 3).unwrap();
+    let kind = canonical
+        .node(canonical.handle(load).unwrap())
+        .unwrap()
+        .kind()
+        .clone();
+    rules
+        .kinds
+        .get_mut(kind.as_str())
+        .unwrap()
+        .children
+        .insert("test:crate".into());
+    let older = canonical.frozen();
+    let next = older.next();
+    let mut town = Town::new(older, ground, Doors::new(header.clone(), rules, next)).unwrap();
+    let pose = |parent, position| Pose {
+        frame: Frame {
+            node: parent,
+            slot: None,
+        },
+        position,
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: parent,
+            height: 0,
+        },
+    };
+    changes(
+        &mut canonical,
+        &header,
+        vec![Change::Create {
+            node: crew,
+            kind,
+            pose: pose(ground, Vec3::new(-34_000_000, 0, 30_000_000)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    let mut effects = engine.resting_solids(&canonical, 0).unwrap();
+    // This fixture's crew has no physical boxes: only the load is solid.
+    effects.retain(|e| e.envelope.node == load);
+    let load_pose = pose(ground, Vec3::new(-32_000_000, 0, 30_000_000));
+    let crew_pose = pose(load, Vec3::ZERO);
+    for (i, node, dest) in [(4, load, load_pose), (5, crew, crew_pose)] {
+        let transfer = Id::new(Scope([97; 16]), i).unwrap();
+        for (at_node, body) in [
+            (
+                node,
+                Body::Transfer(TransferRec::Leave {
+                    transfer,
+                    node,
+                    lineage: header.lineage,
+                    zone: header.zone,
+                    pose: dest,
+                }),
+            ),
+            (
+                dest.frame.node,
+                Body::Transfer(TransferRec::Arrive {
+                    transfer,
+                    carried: Vec::new(),
+                }),
+            ),
+        ] {
+            effects.push(Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: at_node,
+                },
+                body,
+                events: None,
+                rest: Rest::new(),
+            });
+        }
+    }
+    for (k, effect) in effects.iter_mut().enumerate() {
+        effect.envelope.sequence = canonical.next() + k as u64;
+    }
+    let part = Part::of_effects(header.hash().to_bytes(), effects).unwrap();
+    let rebuilt = Town::rebuild(
+        canonical.frozen(),
+        &header,
+        ground,
+        &town.versions,
+        &town.basis(),
+        &part,
+    )
+    .unwrap();
+    // Canonical validation proves the fixture itself admits both destination poses.
+    canonical.commit(&header, &part, &town.doors.rules).unwrap();
+    sim::commit::mark_clock_thread();
+    town.install(rebuilt, &part)
+        .expect("the retained load and fresh crew transfers install");
+    for node in [load, crew] {
+        assert_eq!(
+            town.tree.node_state_of(node),
+            canonical.node_state_of(node),
+            "final pose and fields come from the retained part"
+        );
+    }
+    assert!(
+        town.surfaces[&ground]
+            .place(
+                Id::new(Scope([99; 16]), 1).unwrap(),
+                Frame {
+                    node: ground,
+                    slot: None
+                },
+                load_pose.position,
+                Quat::IDENTITY
+            )
+            .is_err()
     );
 }
