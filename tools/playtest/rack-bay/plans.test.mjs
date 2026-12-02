@@ -91,3 +91,19 @@ test('maker refuses unsupported storeys and beam heights with a reason', () => {
   assert.throws(() => makePlan({...PRESETS.two_bays, levels: 3}, {kinds}), /unsupported-levels/);
   assert.throws(() => makePlan({...PRESETS.two_bays, deckMm: 3500}, {kinds}), /unsupported-height/);
 });
+
+
+test('stack rows meet at a continuous plywood seam at the approved deck height', () => {
+  const plan = makePlan(PRESETS.stack, {kinds});
+  const width = kinds.get('mars:plywood_sheet').geometry.bounds_mm[0];
+  for (const bay of [1, 2]) for (const sheet of [1, 2]) {
+    const a = plan.slots[`row_1_sheet_${bay}_${sheet}`];
+    const b = plan.slots[`row_2_sheet_${bay}_${sheet}`];
+    assert.equal(a.at_mm[0] + width / 2, b.at_mm[0] - width / 2);
+    assert.equal(a.at_mm[1], b.at_mm[1]);
+    assert.equal(a.at_mm[2], b.at_mm[2]);
+    for (const slot of [a, b]) assert.ok(slot.joins.length >= 2);
+  }
+  assert.equal(plan.slots.row_1_beam_1_high_l.at_mm[1], 1800);
+  assert.equal(plan.slots.row_2_beam_1_high_l.at_mm[1], 1800);
+});
