@@ -652,7 +652,11 @@ mod tests {
             assert_eq!(r.body, a.body);
             for (p, q) in r.hands.iter().zip(a.hands) {
                 for (m, n) in [(p.x, -q.x), (p.y, q.y), (p.z, -q.z)] {
-                    assert!((m - n).abs() <= 2, "{}: {p:?} is not {q:?} turned round", r.grip);
+                    assert!(
+                        (m - n).abs() <= 2,
+                        "{}: {p:?} is not {q:?} turned round",
+                        r.grip
+                    );
                 }
             }
         }
