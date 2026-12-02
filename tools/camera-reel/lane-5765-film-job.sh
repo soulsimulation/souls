@@ -5,12 +5,12 @@
 #     broadcast-quiet-hamlet, main (broadcast=old) vs new (broadcast=new), 3 min each, one world at a time; scores and
 #     sheets of both.
 #   send <file under the run folder>: prints that file's size, sha256 and its bytes as base64 between two marker lines.
-# Everything it writes is in the job's own new folder ($FARM_DATA/f1) or the checkout's and lane's build output. It
+# Everything it writes is in the job's own new folder ($FARM_DATA/f2; f1 was the first try, which stopped at the page build) or the checkout's and lane's build output. It
 # removes nothing itself and signals nothing itself. The reel removes only what its own run made (a world's folder and
 # a take's frame and aligned folders inside its own new run folder, a /tmp link it made to its own world folder) and
 # stops the worlds and browsers it started, through their own handles.
 set -euo pipefail
-D=$FARM_DATA/f1
+D=$FARM_DATA/f2
 S=$PWD
 stop() { echo "STOP: $*"; exit 3; }
 
@@ -62,6 +62,8 @@ corepack pnpm exec tsc --noEmit -p apps/web > "$D/tsc.out" 2>&1 || rc_tsc=$?
 tail -20 "$D/tsc.out"
 echo "tsc exit $rc_tsc"
 
+echo "== $(date -u) media"
+corepack pnpm assets:pull --set web,runtime
 echo "== $(date -u) page (also the bundle gate's build), bundle gate"
 corepack pnpm --filter @souls/web build
 rc_bundle=0
@@ -69,8 +71,6 @@ node tools/test-harness/bundle-budget/budget.mjs --check > "$D/bundle.out" 2>&1 
 tail -30 "$D/bundle.out"
 echo "bundle exit $rc_bundle"
 
-echo "== $(date -u) media"
-corepack pnpm assets:pull --set web,runtime
 echo "== $(date -u) Rust programs"
 (cd v2 && cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld)
 (cd v2 && cargo build --release --locked -p assets --bin assets-check)
