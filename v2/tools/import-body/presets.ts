@@ -27,7 +27,13 @@ import { imported, measure, measured, validate, write, type Report, type Importe
 const REPO = resolve(import.meta.dirname, '../../..');
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 export type Entry = { preset: string; hash: string; size: string; height: number; hover: number; entry: string; entryHash: string; legacy: unknown[] };
-export function legacyBody(preset: string): unknown {
+/** The old page's body record for a preset (BODY-v1). #5775: `hover` (mm, the kind's) is how far the new engine's pose holds
+ *  the body above its ground point; the record names it as `poseLift` (m) so the page draws from the ground point. */
+export function legacyBody(preset: string, hover = 0): unknown {
+  const body = releasedLegacy(preset) as Record<string, unknown>;
+  return hover > 0 ? { ...body, poseLift: hover / 1000 } : body;
+}
+function releasedLegacy(preset: string): unknown {
   const shared = [PIP_PRESET, MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET].find((p) => p.id === preset);
   if (shared) return structuredClone(shared.body);
   if (CREATURE_IDS.includes(preset as typeof CREATURE_IDS[number])) return creatureBody(preset as typeof CREATURE_IDS[number]);
@@ -89,7 +95,7 @@ export async function importPresets(out: string, media = REPO) {
     // entryHash also binds additive native resource tuples; diag/model content hashes stay unchanged.
     const file = join(out, entry), data = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify({ ...data, ...extra }) + '\n');
-    bodies.push({ preset, hash: sha(body.text), size: body.size, height: body.heightMm, hover: body.hoverMm, entry, entryHash: sha(readFileSync(file)), legacy: [legacyBody(preset)] });
+    bodies.push({ preset, hash: sha(body.text), size: body.size, height: body.heightMm, hover: body.hoverMm, entry, entryHash: sha(readFileSync(file)), legacy: [legacyBody(preset, body.hoverMm)] });
   }
   try {
     for (const model of FLOATER_MODELS) {
