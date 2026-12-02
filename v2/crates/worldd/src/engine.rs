@@ -1360,7 +1360,10 @@ impl Engine {
                 self.set_down.remove(&crew);
                 self.unmarked = Some((crew, from, self.activities.stream.len()));
             }
-            Err(r) => eprintln!("worldd: the set-down of {} was not cleared: {r}", show(crew)),
+            Err(r) => eprintln!(
+                "worldd: the set-down of {} was not cleared: {r}",
+                show(crew)
+            ),
         }
     }
 

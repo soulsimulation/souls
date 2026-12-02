@@ -683,11 +683,14 @@ struct Run {
 impl Run {
     async fn new(tag: &str, every: Option<&'static str>, n: u64) -> Run {
         // Without RESTART_OUT (CI), a new folder of this process's own in the build's temporary folder, kept.
-        let out = std::env::var("RESTART_OUT").map(PathBuf::from).unwrap_or_else(|_| {
-            let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rcw-{}", std::process::id()));
-            std::fs::create_dir_all(&d).expect("a folder of this process's own");
-            d
-        });
+        let out = std::env::var("RESTART_OUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
+                    .join(format!("rcw-{}", std::process::id()));
+                std::fs::create_dir_all(&d).expect("a folder of this process's own");
+                d
+            });
         let d = out.join(tag);
         std::fs::create_dir(&d).expect("a new folder of this run's own");
         // A Unix socket's path is short, so it is in the run's folder only when that fits.
@@ -922,6 +925,7 @@ async fn crew(tag: &str, every: Option<&'static str>, after: bool) {
     let (dir, sock, ground) = (r.dir.clone(), r.sock.clone(), r.ground);
     let (front, other) = (r.bodies[0], r.bodies[1]);
     let (beam, carry, old, start, goal) = lead(&mut r, tag).await;
+    let none = BTreeMap::new;
     let from = r.kill().await;
     assert!(r.souls[0].finals(old).is_empty(), "SETUP: it was going");
     let killed = [last_row(&dir, front), last_row(&dir, other)];
@@ -1072,7 +1076,10 @@ async fn twice(tag: &str) {
     r.unlink();
     r.start();
     let at = still(&sock, beam, 60, |h| h.within == ground);
-    assert!(at.is_some(), "SETUP: the load at rest before the second kill");
+    assert!(
+        at.is_some(),
+        "SETUP: the load at rest before the second kill"
+    );
     r.kill().await;
     r.start();
     r.link();
@@ -1092,9 +1099,17 @@ async fn twice(tag: &str) {
     let none = BTreeMap::new;
     let load = BTreeMap::from([(1, beam.to_value())]);
     let lift = r.souls[0].act("carry:lift", carry, load).await;
-    c.check("K the crew lifts its load again", lift.kind == 1, &format!("{lift:?}"));
+    c.check(
+        "K the crew lifts its load again",
+        lift.kind == 1,
+        &format!("{lift:?}"),
+    );
     let down = r.souls[0].act("carry:set-down", carry, none()).await;
-    c.check("L and sets it down itself", down.kind == 1, &format!("{down:?}"));
+    c.check(
+        "L and sets it down itself",
+        down.kind == 1,
+        &format!("{down:?}"),
+    );
     let from = r.at(0);
     let to = Vec3::new(from.x, 0, from.z + 3 * M);
     let mut walk = point(to);
