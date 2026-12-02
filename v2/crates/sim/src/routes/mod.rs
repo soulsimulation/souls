@@ -355,10 +355,15 @@ fn squares_at(p: [i64; 2]) -> impl Iterator<Item = (i32, i32)> {
         p[1].div_euclid(SQUARE) as i32,
     );
     let (on_x, on_z) = (p[0].rem_euclid(SQUARE) == 0, p[1].rem_euclid(SQUARE) == 0);
-    [(0, 0, true), (-1, 0, on_x), (0, -1, on_z), (-1, -1, on_x && on_z)]
-        .into_iter()
-        .filter(|&(.., on)| on)
-        .map(move |(di, dj, _)| (sq.0 + di, sq.1 + dj))
+    [
+        (0, 0, true),
+        (-1, 0, on_x),
+        (0, -1, on_z),
+        (-1, -1, on_x && on_z),
+    ]
+    .into_iter()
+    .filter(|&(.., on)| on)
+    .map(move |(di, dj, _)| (sq.0 + di, sq.1 + dj))
 }
 
 fn cross(o: [i64; 2], a: [i64; 2], b: [i64; 2]) -> i64 {
@@ -1408,7 +1413,8 @@ impl Map {
             return self.spot_in(list, p, at.y, has);
         }
         // The open ground: the point's own square, then, on a square's edge line, the squares that share it (#5594).
-        squares_at(p).find_map(|sq| self.spot_in(self.by_patch.get(&(node, Some(sq)))?, p, at.y, has))
+        squares_at(p)
+            .find_map(|sq| self.spot_in(self.by_patch.get(&(node, Some(sq)))?, p, at.y, has))
     }
 
     /// The spot at `p` (mm) on a piece of `list` a body with `has` may stand on, the nearest `at_y` (µm) in height.

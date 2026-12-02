@@ -185,7 +185,15 @@ fn walk(t: &mut Town, who: u64, from: Vec3, to: Vec3) -> Result<Vec3, String> {
     let g = t.ground;
     let who = id(who);
     let body = t.surfaces[&g]
-        .place(who, Frame { node: g, slot: None }, from, Quat::IDENTITY)
+        .place(
+            who,
+            Frame {
+                node: g,
+                slot: None,
+            },
+            from,
+            Quat::IDENTITY,
+        )
         .map_err(|e| format!("stood: {}", e.name))?;
     let mut r = Runner::new(50_000);
     common::walk(&mut r, t, body, 1_400_000, g, to)
@@ -238,6 +246,8 @@ fn a_body_on_a_squares_line_where_the_ground_ends_walks_from_it_and_to_it() {
 /// compared by hand against the same run before the change.
 #[test]
 #[ignore = "a measurement: run in release with --ignored --nocapture"]
+// A test's own stopwatch, never the world's time (the wall-clock rule binds the engine, as in `tests/audit.rs`).
+#[allow(clippy::disallowed_methods)]
 fn cost_per_lookup() {
     let (t, _) = town_of(empty(), b"square-edge-cost");
     let g = t.ground;
