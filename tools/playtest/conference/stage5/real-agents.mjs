@@ -296,7 +296,9 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
     for (const s of seats) {
       const a = agentOf({ seat: s, model, log: say, limited: (who) => { limitedBy ??= who; }, tainted: (what) => { taintedBy ??= what; }, names });
       agents.push(a);
-      const p = spawn(process.execPath, [join(s.folder, 'eden.mjs'), 'listen', '--follow'], { cwd: s.folder, env: s.env, stdio: ['ignore', 'pipe', 'ignore'] });
+      // its own process group: the launcher runs the installed client as a child, which a kill of the launcher alone
+      // leaves running (and it starts the Soul's client again after `quit`)
+      const p = spawn(process.execPath, [join(s.folder, 'eden.mjs'), 'listen', '--follow'], { cwd: s.folder, env: s.env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
       let buf = '';
       p.stdout.on('data', (d) => {
         buf += d; const lines = buf.split('\n'); buf = lines.pop();
@@ -336,7 +338,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
     out.failed = String(e.message ?? e).slice(0, 300);
     say(`failed: ${out.failed}`);
   } finally {
-    for (const p of listeners) p.kill('SIGTERM');
+    for (const p of listeners) { try { process.kill(-p.pid, 'SIGTERM'); } catch { p.kill('SIGTERM'); } }
     if (camera) out.frames = await camera.stop().catch((e) => String(e));
     if (watching) {
       const record = watching.look(false).record;
