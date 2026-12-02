@@ -166,10 +166,12 @@ fn join(dir: &Path, n: u64, lineage: Scope) -> Client {
     soul
 }
 
-/// Where `body` last stood by every body row in the world's log, and the world's step-aside entries on it (from, to).
-/// Not `body_at`: that reads `logged`, which leaves out records with no effects (#5620).
-fn read_log(dir: &Path, body: Id) -> (Option<Vec3>, Vec<(Value, Value)>) {
-    let (mut at, mut asides) = (None, Vec::new());
+/// The `n`th body to appear in the world's body rows (from 0: the world is seeded with none, so the `n`th Soul
+/// joined), where it last stood by every body row in the world's log, and the world's step-aside entries on it (from,
+/// to). Not `body_at`: that reads `logged`, which leaves out records with no effects (#5620).
+fn read_log(dir: &Path, n: usize) -> (Option<Vec3>, Vec<(Value, Value)>) {
+    let (mut order, mut at, mut asides): (Vec<Id>, BTreeMap<Id, Vec3>, Vec<(Value, Value, Value)>) =
+        (Vec::new(), BTreeMap::new(), Vec::new());
     for r in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
         .unwrap()
         .records
@@ -180,27 +182,38 @@ fn read_log(dir: &Path, body: Id) -> (Option<Vec3>, Vec<(Value, Value)>) {
         let p = Part::read(&r).unwrap();
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                if b == body {
-                    at = Some(pose.position);
+                if !order.contains(&b) {
+                    order.push(b);
                 }
+                at.insert(b, pose.position);
             }
         }
         for e in &p.effects {
             for v in e.events.iter().flatten() {
                 // Field 3 is the body moved, 4 where from and 5 where to (`worldd::unstick::stepped_aside`).
-                if v.name.as_str() == "souls:step-aside"
-                    && v.fields.get(&3) == Some(&body.to_value())
-                {
-                    asides.push((v.fields[&4].clone(), v.fields[&5].clone()));
+                if v.name.as_str() == "souls:step-aside" {
+                    asides.push((
+                        v.fields[&3].clone(),
+                        v.fields[&4].clone(),
+                        v.fields[&5].clone(),
+                    ));
                 }
             }
         }
     }
-    (at, asides)
+    let Some(&body) = order.get(n) else {
+        return (None, Vec::new());
+    };
+    let mine = asides
+        .into_iter()
+        .filter(|a| a.0 == body.to_value())
+        .map(|a| (a.1, a.2))
+        .collect();
+    (at.get(&body).copied(), mine)
 }
 
 /// Where `body` is at rest: two reads of the log in a row that agree.
-fn at_rest(dir: &Path, body: Id) -> Vec3 {
+fn at_rest(dir: &Path, body: usize) -> Vec3 {
     for _ in 0..20 {
         let a = read_log(dir, body).0.expect("a body row");
         std::thread::sleep(Duration::from_secs(1));
@@ -235,7 +248,7 @@ fn a_soul_stepped_aside_between_the_tennis_courts_can_walk_out() {
 
     // Soul A walks into the corridor between the courts and stands there. The reader's known case: where it ended.
     let mut a = join(&dir, 1, lineage);
-    let a_id = a.1;
+    let a_id = 0;
     println!("A to the corridor {gap:?}: {:?}", a.walk(ground, gap));
     let stood = at_rest(&dir, a_id);
     println!("A at rest at {:?}", m(stood));
