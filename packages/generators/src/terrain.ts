@@ -5,6 +5,6 @@ export { prepareRoad, centreLine, gradeOf, deckAt, steepest, type Grade, type Sp
 export { snapRiver, riverLine, flowOf, offsetRing, distToRiver, type Flow, type Fall } from './river.ts';
 export { prepareBridge, prepareDeck, atOf, bridgeSpan, deckRaised, railGaps, DECK_RAISED, type At } from './bridge.ts';
 export { scatter2Points, paletteOf, SPECIES, DEFAULT_PALETTE, type PaletteEntry, type ScatterPoint, type Species } from './scatter2.ts';
-export { areaFrame, orchardPoints, SPORTS } from './areas.ts';
+export { areaFrame, fenceRuns, gateOf, orchardPoints, SPORTS } from './areas.ts';
 export { gatesOf } from './paths.ts';
 export { prepareFor } from './prepare.ts';

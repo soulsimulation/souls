@@ -19437,7 +19437,7 @@
         },
         {
           "op": "place",
-          "def": "core/tennis-court@1",
+          "def": "core/tennis-court@2",
           "name": "sports-tennis-1",
           "shape": {
             "area": [
@@ -19462,7 +19462,7 @@
         },
         {
           "op": "place",
-          "def": "core/tennis-court@1",
+          "def": "core/tennis-court@2",
           "name": "sports-tennis-2",
           "shape": {
             "area": [
