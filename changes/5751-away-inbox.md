@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-Add opt-in private offline inbox capture, bounded durable retention, and authenticated replay without changing Soul presence.
+Keep addressed words in a bounded private offline inbox, restore authenticated capture after gateway restart, and replay until the recipient acknowledges without changing Soul presence.
