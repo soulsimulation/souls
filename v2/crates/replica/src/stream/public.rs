@@ -582,8 +582,8 @@ pub fn context_delta(before: &Value, after: &Value) -> R<Value> {
 
 /// [`context`] from the digests of the states before and after and the delta between them, already worked out (#3799):
 /// the same bytes. In a generation whose baseline is [`FORMAT`] the context travels packed, `{1: 2, 2: lz-packed plain
-/// context}` (it was some 60% of a busy world's part bytes, its node rows and ids repeating part after part); in one
-/// whose baseline is [`PLAIN_FORMAT`] it stays plain, so a page that reads only that format plays it to its end.
+/// context}` (it was some 60% of a busy world's part bytes, its node rows and ids repeating part after part); in any
+/// other (a [`PLAIN_FORMAT`] one) it stays plain, so a page that reads only that format plays it to its end.
 pub fn context_with(
     baseline: &[u8],
     before: &[u8],
@@ -594,7 +594,8 @@ pub fn context_with(
     changed: &[(Id, u64)],
 ) -> R<Vec<u8>> {
     let plain = plain_context(baseline, before, after, delta, record, duplicates, changed)?;
-    if baseline_format(baseline) == Some(PLAIN_FORMAT) {
+    // Packed only where the baseline names FORMAT; any other baseline keeps the form every reader reads.
+    if baseline_format(baseline) != Some(FORMAT) {
         return Ok(plain);
     }
     encoded(&Value::Map(BTreeMap::from([
