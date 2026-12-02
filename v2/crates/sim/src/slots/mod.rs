@@ -385,7 +385,8 @@ pub fn climb_point<'a>(
 pub enum Resumed {
     /// On its floor: placed as it is.
     Stood,
-    /// Off its floor (killed during a climb out): carried on, as a climb is, to this landing.
+    /// Off its floor (killed during a climb out), or over it but above it (killed during a step down, #5695): carried
+    /// on, as a climb is, to this landing.
     Climbs(Vec3),
     /// Off its floor with no landing within [`CLIMB_BOUND`]: carried to the floor's nearest legal point
     /// ([`crate::ground::exits::nearest`]), the last resort, whose line is a way out all the same.
@@ -462,6 +463,10 @@ pub fn climb_track(floor: Id, to: Vec3) -> crate::controller::Track {
 /// How fast the world carries a body up or down at most, µm a second: a walk ([`crate::gaits::WALK`]) up the steepest
 /// ground a body stands on ([`crate::ground::STEEP`], 30°), whose rise is half its length along the slope: 35 mm a tick.
 pub const CLIMB_RATE: i64 = crate::gaits::WALK.speed / 2;
+
+/// How far above its floor a restart sets a body down at once, µm ([`Slots::resume`], #5695): a walk's climb in one
+/// 50 ms tick at [`CLIMB_RATE`], 35 mm. A body higher above it is carried down at that rate.
+pub const RESUME_ABOVE: i64 = CLIMB_RATE / 20;
 
 /// [`climb_track`] for a body stepping off a raised standing slot (#5669): from `from`, the slot's point with its
 /// height, level to `edge` (x and z: where its line first stands on the floor, [`Climb::first_on`]), then to `to` on
@@ -879,8 +884,9 @@ impl Slots {
     }
 
     /// What a restart does with a body the log had standing at `at` on `floor` (`frame`'s node), E11d. Standing on the
-    /// floor, it stands ([`Resumed::Stood`]). Off it (a kill during a climb out), it climbs on by the climb's own rule
-    /// from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
+    /// floor, it stands ([`Resumed::Stood`]); over it but more than [`RESUME_ABOVE`] above it (a step down from a raised
+    /// standing slot under way, #5669), it is carried on down to the floor under it ([`Resumed::Climbs`], #5695). Off
+    /// it (a kill during a climb out), it climbs on by the climb's own rule from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
     /// or the boxes of a thing on that floor that hold `at` ([`Resumed::Climbs`]); else the floor's nearest legal
     /// point, when its line is such a way out ([`Resumed::Nearest`]); else it is left where it is
     /// ([`Resumed::Held`]): never carried through a cut. No body standing is asked of, since a restart adds them
@@ -899,7 +905,14 @@ impl Slots {
         // A body the log had in ground sealed off from the main ground (a pocket no walk from outside reaches) is not
         // left there: it is placed out of it like a body off its floor.
         let sealed = |p: Vec3| floors.sealed(frame.node, p, build);
-        if floor.place_built(id, frame, at, facing, build).is_ok() && !sealed(at) {
+        if let Ok(b) = floor.place_built(id, frame, at, facing, build)
+            && !sealed(at)
+        {
+            // Over its floor but above it (killed while the world carried it down from a raised standing slot,
+            // #5669): carried on down to the floor under it, never set down there at once (#5695).
+            if at.y - b.pose.position.y > RESUME_ABOVE {
+                return Resumed::Climbs(b.pose.position);
+            }
             return Resumed::Stood;
         }
         let own: Vec<[[i64; 2]; 4]> = self

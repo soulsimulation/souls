@@ -127,7 +127,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    link its row keeps where it last stood. **Every body a restart starts stands at a point it may stand on, and its
    next move is answered from there.** A logged body where it may not stand (an older log, a kill mid-climb out of a
    seat, an edit since) is resumed by one rule, in order: carried on along a clean way, never through a cut, to a
-   landing or the floor's nearest legal point (`climb-out`, `resume-nearest`); else seated again in the seat it was
+   landing or the floor's nearest legal point (`climb-out`, `resume-nearest`), its height kept and no faster up or
+   down than a walk climbs (`slots::step_down_track`), so a body logged over its floor but more than 35 mm above it
+   (killed during a step down from a raised standing slot, #5695) is carried on down to the floor under it
+   (`climb-out`), never set down at once; else seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
    `resume-seated-other`); else placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
