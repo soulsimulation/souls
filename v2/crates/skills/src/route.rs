@@ -29,12 +29,9 @@
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
-//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). Held
-//!   inside the room of a body at rest (both radii and slack, [`REST`]), it first steps back out of it, its guard on,
-//!   for up to [`BACK_OUT`] ticks, so no walk stops inside a body standing still (#5605). A walk
-//!   to its own granted spot (N9) ends short only when a body at rest stands within [`REST`] of that spot (one on its
-//!   own spot too), or once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their
-//!   turn first.
+//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
+//!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
+//!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first.
 //! - **Along an edge.** The mover slides the part of a step past the ground's edge along it. A step that left the body
 //!   where it was is tried next tick turned by 45 and then 70 degrees, either way (N7 tried them in the same tick on a
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
@@ -59,7 +56,6 @@ use replica::host::{
     F_WAITING, Host, Near, Progress, Skill,
 };
 use replica::ids::Id;
-use replica::kinds::sizes::Size;
 use replica::pose::{ControllerInput, Mode, Vec3};
 use replica::time::Micros;
 
@@ -100,14 +96,6 @@ pub const ROOM: i64 = 150_000;
 /// Kept on top of two radii, µm: for the mover's rounding and for the part of a step it slides along a ground edge,
 /// which the guard does not see (#4215).
 pub const SLACK: i64 = 15_000;
-/// A standing body's radius, µm: today's walking body's size class, the radius the spot tables keep a body's room
-/// by (#5617).
-pub const BODY: i64 = Size::Standard.radius_mm() * 1_000;
-/// The room a walk keeps from a body at rest where it stops: both bodies' radii and [`SLACK`], so no walk stops inside
-/// a body standing still (#5605). Moving, and passing, bodies keep two [`ROOM`]s and slack.
-pub const REST: i64 = 2 * BODY + SLACK;
-/// The most ticks a walk done short inside a body at rest's room ([`REST`]) steps back out of it (#5605).
-pub const BACK_OUT: u32 = 20;
 /// A walker whose step the guard cut to under a quarter for this many ticks in a row yields (#4215).
 pub const HOLD: u32 = 10;
 /// A walker held this near its goal, µm, by a body at rest nearer the goal has arrived: the crowd there is as
@@ -194,8 +182,6 @@ pub struct Route {
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
     crowd: u32,
-    /// Done short inside a body at rest's room: ticks left to step back out of it (#5605).
-    backing: Option<u32>,
     /// How near its last leg's end the walk is done, µm: [`AT_GOAL`], or [`AT_SPOT`] for a form's walk right before a
     /// move, which ends on the stand point its move is reached from, not up to [`AT_GOAL`] short of it on the side
     /// it came from (0.135 E20). Held by the guard within [`AT_GOAL`] of its goal for [`HOLD`] ticks (a body standing
@@ -229,7 +215,6 @@ impl Route {
             short: false,
             landed: None,
             crowd: 0,
-            backing: None,
             arrive: AT_GOAL,
         }
     }
@@ -454,22 +439,6 @@ fn guard_by(
     [fit(v[0]), fit(v[1])]
 }
 
-/// Done short of the goal, as near as the crowd allows: it says so on its body ([`F_SHORT`]), which the world names in
-/// the walk's `done` (A2-4), and stands.
-fn short(host: &mut dyn Host, body: Id) -> Progress {
-    let _ = host.emit(
-        vec![Change::Set {
-            node: body,
-            field: F_SHORT,
-            to: Value::Uint(1),
-            by: None,
-        }],
-        None,
-    );
-    walk(host, [0, 0]);
-    Progress::Done
-}
-
 fn walk(host: &mut dyn Host, v: [i64; 2]) {
     host.control(ControllerInput {
         velocity: Vec3::new(v[0], 0, v[1]),
@@ -523,7 +492,7 @@ impl Skill for Route {
         // A new route from the world (N10's reroute): walked from its first leg.
         if let Some((n, legs)) = route_of(host.field(body, F_ROUTE), self.route) {
             (self.route, self.legs, self.leg) = (n, legs, 0);
-            (self.crossing, self.last, self.crowd, self.backing) = (None, None, 0, None);
+            (self.crossing, self.last, self.crowd) = (None, None, 0);
             // Taken: the legs are the walk's own now. The field keeps the count alone, so a read of this body (each
             // walker near it reads it every tick) does not copy the legs (#3213).
             let taken = Value::Array(vec![Value::Uint(n), Value::Array(Vec::new())]);
@@ -721,45 +690,6 @@ impl Skill for Route {
         if !wait {
             self.mark(host, body, mark);
         }
-        // Done short inside the room of a body at rest: it steps away from those it stands within REST of, its
-        // guard on, until clear of them, held or BACK_OUT ticks on; then it is done short where it stands (#5605).
-        if let Some(left) = self.backing {
-            let mut away = [0i64; 2];
-            for n in near
-                .iter()
-                .filter(|n| n.velocity.x == 0 && n.velocity.z == 0 && dist(n) < REST)
-            {
-                let u = [p.x - n.position.x, p.z - n.position.z];
-                let u = match u {
-                    [0, 0] if body < n.id => [1, 0],
-                    [0, 0] => [-1, 0],
-                    u => u,
-                };
-                // The deeper inside, the more it weighs.
-                let (l, w) = (len(u).max(1), REST - dist(n));
-                away = [away[0] + u[0] * w / l, away[1] + u[1] * w / l];
-            }
-            let la = len(away);
-            if left > 0 && la > 0 {
-                let half = self.speed / 2;
-                let want = [away[0] * half / la, away[1] * half / la];
-                let step = guard(
-                    [p.x, p.z],
-                    want,
-                    self.tick,
-                    &near,
-                    2 * self.room + SLACK,
-                    None,
-                );
-                if step != [0, 0] {
-                    self.backing = Some(left - 1);
-                    walk(host, step);
-                    return Progress::Going;
-                }
-            }
-            self.backing = None;
-            return short(host, body);
-        }
         // On a way round a body at rest (A2-2): its point, checked straight when it was found, until reached.
         let detour = match self.detour {
             Some((s, l, left))
@@ -913,26 +843,23 @@ impl Skill for Route {
         if last && !in_mouth && gap <= CROWDED && len(step) * 4 < len(want) {
             let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
-            // A walk to its own granted spot is not held by others on theirs: it passes between them (N9), unless one
-            // stands within REST of its spot, where it cannot stand clear of that one (#5605).
+            // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).
             let held = near.iter().any(|n| {
                 n.velocity.x == 0
                     && n.velocity.z == 0
                     && dist(n) <= reach
                     && to_goal(n.position) < gap
                     && mark_of(host, n.id).is_none()
-                    && !(self.spot
-                        && to_goal(n.position) >= REST
-                        && host.field(n.id, F_SETTLED).is_some())
+                    && !(self.spot && host.field(n.id, F_SETTLED).is_some())
             });
-            // A walk to its own granted spot ends short only when the spot is taken (a body at rest within REST of
-            // it, so it cannot stand there clear of that body, #5605), or once held near it CROWD_TICKS ticks in all:
-            // a way round, and the world's make-way, come first (A2-4).
+            // A walk to its own granted spot ends short only when the spot is taken (a body at rest on it), or once
+            // held near it CROWD_TICKS ticks in all: a way round, and the world's make-way, come first (A2-4).
             let taken = || {
-                near.iter()
-                    .any(|n| n.velocity.x == 0 && n.velocity.z == 0 && to_goal(n.position) < REST)
+                near.iter().any(|n| {
+                    n.velocity.x == 0 && n.velocity.z == 0 && to_goal(n.position) < 2 * self.room
+                })
             };
-            let crowd = held
+            let held = held
                 && (!self.spot || taken() || {
                     self.crowd += 1;
                     self.crowd >= CROWD_TICKS
@@ -940,23 +867,24 @@ impl Skill for Route {
             // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20) that the guard holds
             // within AT_GOAL of its goal for HOLD ticks in all is as near as it gets: a body standing just past or
             // beside the stand point is not nearer the goal, so the rule above never ends it.
-            let stand = !crowd && !self.spot && self.arrive < AT_GOAL && gap <= AT_GOAL && {
-                self.crowd += 1;
-                self.crowd >= HOLD
-            };
-            // Held by the crowd inside the room of a body at rest (two radii and slack), it steps back out of it
-            // first, then is done short (#5605).
-            if crowd
-                && near
-                    .iter()
-                    .any(|n| n.velocity.x == 0 && n.velocity.z == 0 && dist(n) < REST)
-            {
-                self.backing = Some(BACK_OUT);
+            let held = held
+                || (!self.spot && self.arrive < AT_GOAL && gap <= AT_GOAL && {
+                    self.crowd += 1;
+                    self.crowd >= HOLD
+                });
+            if held {
+                // It says so on its body: the world names it in the walk's `done` (A2-4).
+                let _ = host.emit(
+                    vec![Change::Set {
+                        node: body,
+                        field: F_SHORT,
+                        to: Value::Uint(1),
+                        by: None,
+                    }],
+                    None,
+                );
                 walk(host, [0, 0]);
-                return Progress::Going;
-            }
-            if crowd || stand {
-                return short(host, body);
+                return Progress::Done;
             }
         }
         // Each body near: ticks in a row seen at rest (one standing, not one held for a moment).

@@ -88,15 +88,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
    (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link
    taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. A walk held near its goal by a body at rest nearer it sets field 49 (1)
-   on its own body and is done short of it; held inside the room of a body at rest (both bodies' radii and slack,
-   575 mm for standard bodies, `skills::route::REST`), it first steps back out of it, for up to 1 s, so it does not
-   stop inside one (#5605); the world writes its `souls:move-ended` as
+   on its own body and is done short of it; the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
    off a point it may stand on and reach clear of every doorway and stair while another body stands within 1.4 m of
    the point (#5279 follow-up). Such an end carries field 7 (how far short, mm) and field 11, the other body nearest
    the point then (within 1.4 m). A walk to its own granted spot ends so only when a
-   body at rest stands within that room of the spot, or once held there past a way round's ticks; its spot is then released. A
-   place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. Places
+   granted for two points a step apart keep a body's room from each other (#5605). A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at

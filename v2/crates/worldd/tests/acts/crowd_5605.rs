@@ -15,8 +15,8 @@ const CROWD_TICKS: i64 = 6_000;
 /// The walk away: sent at the next tick, read 2 simulated minutes later.
 const AWAY_TICKS: i64 = 2_400;
 const R: i64 = 280_000; // a standard body's radius, µm (`Size::Standard`)
-/// Two bodies at rest stand at least two radii apart, less this, µm: the walk keeps `skills::route::REST` (two radii
-/// and slack) from a body at rest; this covers the mover's rounding and a slide along a ground edge.
+/// Two bodies at rest stand at least two radii apart, less this, µm: spot places keep a body's room from each other
+/// (#5605); this covers the mover's rounding and a slide along a ground edge.
 const TOL: i64 = 20_000;
 
 fn edge_point() -> Vec3 {
