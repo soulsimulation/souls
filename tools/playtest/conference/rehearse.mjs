@@ -359,7 +359,9 @@ async function pairServedSeat({ world, page, directory, folder, index, record })
 export async function rehearse({ directory, startFile = null, onReady = () => {} }) {
   directory = resolve(directory);
   assert(!existsSync(directory), 'use a fresh isolated output directory');
-  assert(directory.startsWith(join(REPO_ROOT, '.local') + '/'), 'rehearsal outputs belong in this checkout’s ignored .local/');
+  // A farm job's own folder (FARM_DATA) is also allowed: a checkout's path can be too long for the world's sockets.
+  const roots = [join(REPO_ROOT, '.local'), ...(process.env.FARM_DATA ? [resolve(process.env.FARM_DATA)] : [])];
+  assert(roots.some((root) => directory.startsWith(root + '/')), 'rehearsal outputs belong in this checkout’s ignored .local/ or the farm job’s own folder');
   mkdirSync(directory, { recursive: true });
   const report = { fakeMinds: true, rows: [], complete: false };
   const save = () => {
