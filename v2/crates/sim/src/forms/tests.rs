@@ -1709,6 +1709,75 @@ fn a_seated_stretch_is_made_from_the_seat_never_refused_resource_held() {
     }
 }
 
+/// #5430: a body a slot holds standing (handed in on its feet: a lectern, a place on a floor) makes any move where it
+/// stands, its legs left to the slot as a seated move's are: the slot keeps it on its place, so the move never walks it
+/// off, and it stays standing. A move that claims the legs and is not marked `seated` (a jump) was refused
+/// `resource-held` by the slot's hold; it plays, the body still held in that slot at the same point. A seated body's
+/// jump is still refused (the test above).
+#[test]
+fn a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_stands() {
+    use replica::bodies::Want;
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let stand = Step::Sit {
+        slot,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(body, chair, vec![stand], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.stance(body)),
+        Some(crate::controller::Stance::Stand),
+        "held standing"
+    );
+    let was = b.c.body(body).expect("body").pose.position;
+    let press = b
+        .library
+        .iter()
+        .find(|m| m.name.as_str() == "souls:press")
+        .expect("press")
+        .clone();
+    let mut mv = press.clone();
+    mv.name = Name::new("test:jump").expect("a name");
+    mv.claims.push(Want::All(Class::Locomotion));
+    mv.blocks.push(Class::Locomotion);
+    mv.reach = 20_000_000;
+    b.library.push(mv);
+    b.snap.far = true;
+    let jump = Step::Move {
+        name: Name::new("test:jump").expect("a name"),
+        at: None,
+        on: None,
+        repeat: None,
+    };
+    b.steps(body, body, vec![jump], intent(body, 1), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    let e = b.forms.ended.pop().expect("ended");
+    let held = b.slots.as_ref().and_then(|s| s.held_by(body));
+    let now = b.c.body(body).expect("body").pose.position;
+    println!(
+        "#5430: standing in a slot, test:jump ended {}, body in {held:?}, moved {:?}",
+        e.how.as_str(),
+        (now.x - was.x, now.y - was.y, now.z - was.z)
+    );
+    assert_eq!(e.how.as_str(), "done", "not resource-held");
+    assert_eq!(held, Some(chair), "still held in its slot");
+    assert_eq!(now, was, "at the same point");
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.stance(body)),
+        Some(crate::controller::Stance::Stand),
+        "still standing"
+    );
+}
+
 /// 0.135 E17: a form's own `walk_to` while the body is in a slot of the thing. A form that leaves the body there (a
 /// phone box's `open` from inside: no rise, no sit) is done from inside: its own walk is dropped and the run ends
 /// `done` with the body still in the slot, never refused `resource-held`. A form that moves the actor starts with the

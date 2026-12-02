@@ -2281,14 +2281,18 @@ impl Forms {
                 }
                 // A move made from a seat (`Move::seated`: a stretch, a slump) by a body in a seat, a bed or a standing
                 // slot leaves its legs where the slot holds them (#4143): it neither claims nor blocks them, which the
-                // slot's hold would refuse `resource-held` while the client's form rules say yes. Every other move (a
-                // jump, a dance, a bow) still claims the legs, and the seat's hold refuses it: a gateway sit writes no
-                // `posture`, so a form's posture need alone would let it play through the seat.
-                if found.seated
-                    && w.places
-                        .as_ref()
-                        .is_some_and(|p| p.slots.held_by(body).is_some())
-                {
+                // slot's hold would refuse `resource-held` while the client's form rules say yes. Every other move of a
+                // body seated or lying (a jump, a bow) still claims the legs, and the seat's hold refuses it: a gateway
+                // sit writes no `posture`, so a form's posture need alone would let it play through the seat.
+                // A body the slot holds standing (handed in on its feet, #5430) makes any move so: the slot keeps it
+                // on its place and standing, so no move walks it off, and its legs stay the slot's.
+                let held = w.places.as_ref().and_then(|p| {
+                    p.slots.held_by(body)?;
+                    Some(p.slots.stance(body))
+                });
+                if held.is_some_and(|stance| {
+                    found.seated || stance == Some(crate::controller::Stance::Stand)
+                }) {
                     use replica::bodies::{Class, Want};
                     found.claims.retain(|c| {
                         !matches!(

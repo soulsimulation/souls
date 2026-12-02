@@ -7,6 +7,20 @@ OUT="$FARM_DATA/5430-dance-$1"
 test ! -e "$OUT"
 mkdir -p "$OUT"
 echo "out: $OUT"
+# The engine change (sim forms): its new test, first with the change taken back out of this checkout (it must fail),
+# then with it put back (it must pass), then every forms test and the pre-push check (format, no kind names, Clippy).
+FIX="$(git diff 156d7426f5e42bfe910690076fd6eac06af66b08 HEAD -- v2/crates/sim/src/forms/mod.rs)"
+TEST=a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_stands
+printf '%s\n' "$FIX" | git apply -R
+if (cd v2 && cargo test -p sim --lib "$TEST" -- --nocapture) > "$OUT/test-without-change.log" 2>&1; then
+  echo "test without the change: PASSED (expected a failure)"; tail -n 30 "$OUT/test-without-change.log"; exit 3
+fi
+echo "test without the change: failed, as expected"; grep -E "#5430|panicked|resource-held|test result" "$OUT/test-without-change.log" | head -n 12
+printf '%s\n' "$FIX" | git apply
+git diff --stat
+(cd v2 && cargo test -p sim --lib "$TEST" -- --nocapture) 2>&1 | grep -E "#5430|test result|panicked"
+(cd v2 && cargo test -p sim --lib forms::) 2>&1 | grep -E "test result|FAILED|panicked"
+V2_QUICK_BASE=bac33c40cf28c4e65ee7fabb4d71a49b8f6ea35c bash v2/tools/ci.sh quick 2>&1 | tail -n 15
 source ~/.nvm/nvm.sh
 nvm use 22
 node --version
