@@ -1180,6 +1180,11 @@ fn node_samples(w: &Seeded, node: Id) -> Vec<Vec3> {
 fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
     let mut k = Bay::serve_fed("deck-bay-fed-stop", 4);
     k.frame();
+    // Keep the frame builders clear of the feed approach, as in the test above.
+    k.walk(
+        &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
+        "Souls 1 and 2 off west of the bay",
+    );
     let (high, j, dz) = (k.high, k.fed[0], FED_Z[0]);
     const PLACE: i64 = 1_082;
     k.walk(
@@ -1206,6 +1211,12 @@ fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
     k.walk(
         &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
         "the 2x4 carried to where it is fed from",
+    );
+    // As in the feed test above, read the completed carrier positions before
+    // judging the load's feed origin. A successful walk alone need not reach its goal.
+    rest(
+        &k.w,
+        &[body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3])],
     );
     let n0 = node_samples(&k.w, c).len();
     let p = BTreeMap::from([

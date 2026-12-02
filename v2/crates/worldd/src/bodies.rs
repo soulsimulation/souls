@@ -2879,6 +2879,28 @@ impl Bodies {
         done
     }
 
+    /// #5759: seated `body`, whose Soul's client is away too long (`crate::away`), stands up as the wind-down stands a
+    /// body ([`Do::Stand`]): the world's rise, by the path every rise takes ([`Bodies::start`]), so its seat is freed
+    /// through the slots. It is no move of the wind-down's, so the rule never holds it. Returns what that start
+    /// answered, for the caller to answer: other intents' sits and rises it committed among them.
+    pub fn stand_away(&mut self, body: Id) -> Vec<(Id, R<()>)> {
+        if self.slots.held_by(body).is_none() {
+            return Vec::new();
+        }
+        let Ok(id) = self.mint.mint() else {
+            return Vec::new();
+        };
+        self.start(vec![(
+            id,
+            Asked {
+                body,
+                actor: Actor::World,
+                ask: Ask::Rise,
+                fallbacks: Vec::new(),
+            },
+        )])
+    }
+
     /// One move of the rule's, by the path every move intent takes ([`Bodies::start`]), under a fresh id.
     fn wind_move(&mut self, body: Id, ask: Ask) {
         let Ok(id) = self.mint.mint() else { return };
