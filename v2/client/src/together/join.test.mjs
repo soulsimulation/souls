@@ -341,4 +341,10 @@ test('#5673: join and leave send the one form, waited for to its end; a seat tak
   const out = recorder((r) => (r.op === 'join' ? { ok: true, thing: talk, word: 'hall lecture', role: 'speaker', form: 'step_down', act: [`step_down:${talk}`] } : { ok: true, phase: 'done' }));
   assert.deepEqual(await joinSteps(out.ask, { activity: talk, leave: true }, out.end), { ok: true, left: talk, role: 'speaker', next: 'you are free: `look`' });
   assert.deepEqual(out.asked, [{ op: 'join', step: 'plan', activity: talk, leave: true }, { op: 'act', acts: [`step_down:${talk}`] }]);
+  // Three listeners leaving at once: the world holds the thing for one act at a time (`thing-reserved`); asked again.
+  let held = 2;
+  const busy = recorder((r) => (r.op === 'join' ? { ok: true, thing: talk, word: 'hall lecture', role: 'listener', form: 'leave', act: [`leave:${talk}`] }
+    : held-- > 0 ? { ok: false, code: 'thing-reserved', detail: 'held' } : { ok: true, phase: 'done' }));
+  assert.equal((await joinSteps(busy.ask, { activity: talk, leave: true }, busy.end, { sleep: async () => {} })).left, talk);
+  assert.equal(busy.asked.filter((r) => r.op === 'act').length, 3);
 });

@@ -325,18 +325,23 @@ export function rolePlan(rows, req, { mine, me, at, entryOf, slotOf, nameOf = (k
 /** What a holder of each role does next, plainly: the leave is always its own command. */
 const roleNext = (role, id) => `you are the ${role}: speak with \`say\` when you like; to go: \`leave ${id}\``;
 
+/** How often a form refused `thing-reserved` (another Soul's act on the same thing is running: three listeners who
+ *  leave at once) is sent again, and how long after, ms. */
+export const RESERVED_TRIES = 5, RESERVED_WAIT_MS = 1000;
+
 /**
  * `join` at a thing with roles, waited for to its end: the plan, then its one form. A seat another took while this
- * Soul walked is planned once more without it (at most twice). `leave <thing>`: its one exit form. Every refusal is the
- * answer, with a note that the thing is as it was.
+ * Soul walked is planned once more without it (at most twice); a form refused `thing-reserved` is sent again a moment
+ * later. `leave <thing>`: its one exit form. Every other refusal is the answer, with a note that the thing is as it was.
  */
-export async function roleSteps(ask, req, end, plan = null) {
+export async function roleSteps(ask, req, end, plan = null, { sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   const asked = { op: 'join', step: 'plan', activity: req.activity, ...(req.place !== undefined ? { place: req.place } : {}), ...(req.leave ? { leave: true } : {}) };
   plan ??= await ask(asked);
   const skip = [];
   for (let tries = 0; ; tries++) {
     if (plan?.ok !== true) return plan;
-    const done = await end({ op: 'act', acts: plan.act });
+    let done = await end({ op: 'act', acts: plan.act });
+    for (let k = 1; k < RESERVED_TRIES && done?.code === 'thing-reserved'; k++) { await sleep(RESERVED_WAIT_MS); done = await end({ op: 'act', acts: plan.act }); }
     const as = `the ${plan.word} (${plan.thing})`;
     if (done?.ok === true) {
       return req.leave ? { ok: true, left: plan.thing, role: plan.role, next: 'you are free: `look`' }
@@ -391,7 +396,7 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
 export async function joinSteps(ask, req, end, { sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   const asked = { op: 'join', step: 'plan', activity: req.activity, ...(req.place !== undefined ? { place: req.place } : {}), ...(req.leave ? { leave: true } : {}) };
   let plan = await ask(asked), short = null;
-  if (plan?.ok === true && plan.form) return roleSteps(ask, req, end, plan); // #5673: a thing with roles
+  if (plan?.ok === true && plan.form) return roleSteps(ask, req, end, plan, { sleep }); // #5673: a thing with roles
   for (let tries = 0; ; tries++) {
     if (plan?.ok !== true) return plan;
     const as = `${plan.word} (${plan.activity})`;
