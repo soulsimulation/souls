@@ -234,6 +234,8 @@ pub struct Measures {
     /// The Souls embodied in the world as the last tick left them, plus one; 0 before a tick has set it (or in a world
     /// with no joins). `souls` in `health.json`: the number a world's card on the home page shows (26 Nov).
     souls: AtomicU64,
+    /// The ticks handed to the log and not yet answered.
+    pub log_waiting: LogWaiting,
 }
 
 impl Measures {
@@ -361,6 +363,7 @@ impl Measures {
         }
         o.push_str("},\"stalled\":");
         STALLS.json(&mut o);
+        self.log_waiting.json(&mut o);
         clock_json(&mut o);
         DISK.json(&mut o);
         o.push_str(",\"sync\":");
@@ -557,6 +560,57 @@ impl Stalls {
             self.now_ms.load(Ordering::Relaxed),
             self.count.load(Ordering::Relaxed),
             self.longest_ms.load(Ordering::Relaxed)
+        );
+    }
+}
+
+/// The ticks handed to the log and not yet answered: while the disk is behind they wait here, and this is what they
+/// hold (`log_waiting` in `health.json`): how many, their bytes (records, inputs, parts' stored bytes and answers),
+/// and the most bytes that ever waited.
+#[derive(Default)]
+pub struct LogWaiting {
+    ticks: AtomicU64,
+    bytes: AtomicU64,
+    most: AtomicU64,
+}
+
+impl LogWaiting {
+    /// Clock thread: a tick of `bytes` handed to the log.
+    pub fn handed(&self, bytes: u64) {
+        self.ticks.fetch_add(1, Ordering::Relaxed);
+        let now = self.bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        self.most.fetch_max(now, Ordering::Relaxed);
+    }
+
+    /// Answers thread: a tick of `bytes` on the disk and answered.
+    pub fn answered(&self, bytes: u64) {
+        self.ticks.fetch_sub(1, Ordering::Relaxed);
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+
+    /// The ticks waiting now.
+    pub fn ticks(&self) -> u64 {
+        self.ticks.load(Ordering::Relaxed)
+    }
+
+    /// The bytes waiting now.
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    /// The most bytes that ever waited.
+    pub fn most(&self) -> u64 {
+        self.most.load(Ordering::Relaxed)
+    }
+
+    /// `,"log_waiting":{"ticks":n,"bytes":n,"most_bytes":n}`.
+    pub fn json(&self, o: &mut String) {
+        let _ = write!(
+            o,
+            ",\"log_waiting\":{{\"ticks\":{},\"bytes\":{},\"most_bytes\":{}}}",
+            self.ticks.load(Ordering::Relaxed),
+            self.bytes.load(Ordering::Relaxed),
+            self.most.load(Ordering::Relaxed)
         );
     }
 }

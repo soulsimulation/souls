@@ -328,6 +328,9 @@ impl<S: Storage + 'static> Drop for Log<S> {
     }
 }
 
+/// The writer's buffer kept between syncs; a bigger one is let go after its sync.
+const KEEP_BUF: usize = 4 << 20;
+
 /// The writer thread: everything queued becomes one append and one sync (rule 3); a failure stops it for good (rule 6).
 fn write_loop<S: Storage>(
     mut storage: S,
@@ -355,6 +358,12 @@ fn write_loop<S: Storage>(
         let out = out
             .and_then(|_| storage.append(&buf))
             .and_then(|_| storage.sync());
+        let wrote = buf.len() as u64;
+        // A sync that took everything a stall let queue grew the buffer to all of it: let that go, so a stall's
+        // memory does not stay held after it.
+        if buf.capacity() > KEEP_BUF {
+            buf = Vec::new();
+        }
         let mut m = shared.marks();
         match out {
             Ok(()) => {
@@ -364,7 +373,7 @@ fn write_loop<S: Storage>(
                 m.synced = Some((at.record, now));
                 at = At {
                     record: at.record + n,
-                    offset: at.offset + buf.len() as u64,
+                    offset: at.offset + wrote,
                     crc: chain,
                 };
                 m.durable = at.record;
