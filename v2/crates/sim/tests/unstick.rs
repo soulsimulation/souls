@@ -700,10 +700,14 @@ fn s5711_a_step_back_never_crosses_a_wall() {
     let b = *body_of(&s, w);
     let from = b.pose.position;
     let goal = v(1_000_000, 2_000_000);
-    // What the end-point check alone (#5628's) would allow: printed, to show the case is one the wall decides.
+    // What the end-point check alone would allow: across the wall, so the case is one the wall decides.
     let taken = [v(1_300_000, 0), v(400_000, 0)];
     let loose = sim::unstick::back_out(&s.t, f1, from, goal, &taken, |to| s.t.may_walk_to(&b, to));
     println!("s5711 wall: the end-point check alone gives {loose:?}");
+    assert!(
+        loose.is_some_and(|p| p.z.abs() >= 450_000),
+        "the end point alone would cross the wall: {loose:?}"
+    );
     let to =
         s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, None);
     let at = landed(&mut s, &[w])[0];
@@ -721,29 +725,65 @@ fn s5711_a_step_back_never_crosses_a_wall() {
     }
 }
 
-/// #5711 (the review's second finding): two walkers refused three ticks apart in one crowd land at least both radii
+/// #5711 (the review's second finding): two walkers refused one tick apart in one crowd land at least both radii
 /// from each other and from every body at rest: the second keeps its room from where the first lands, not from where
-/// the first is on its way.
+/// the first is on its way. The crowd stands on a 0.5 m grid; the first walker heads a lane down the grid's middle
+/// whose only room is 1.3 m along it; the second stands beside the lane.
 #[test]
-fn s5711_two_refusals_a_few_ticks_apart_land_apart() {
+fn s5711_two_refusals_one_tick_apart_land_apart() {
     let room = 2 * HUMAN_RADIUS * 1000;
-    let crowd = [(400, v(0, 0)), (401, v(-560_000, 0)), (402, v(560_000, 0))];
-    let mut bodies = crowd.to_vec();
-    bodies.push((410, v(0, -325_000)));
-    bodies.push((411, v(200_000, -380_000)));
-    let (mut s, _) = step_back_scene("ground", &bodies);
-    let (a, b) = (id(410), id(411));
-    let goal = v(0, 0);
-    let to_a =
-        s.l.step_back(&mut s.c, &s.t, a, id(10_410), SPEED, goal, None);
-    for _ in 0..3 {
-        s.l.step(&mut s.c, &mut s.t).expect("a tick");
+    let (a, b) = (id(700), id(701));
+    let (from_a, from_b) = (v(0, 0), v(-500_000, -500_000));
+    let open = [
+        (0, 0),
+        (0, -500),
+        (0, -1000),
+        (0, -1500),
+        (0, -2000),
+        (500, -1500),
+        (500, -2000),
+        (-500, -1500),
+        (-500, -2000),
+        (-500, -500),
+    ];
+    let mut crowd = Vec::new();
+    for x in (-1500..=1500).step_by(500) {
+        for z in (-3000..=1000).step_by(500) {
+            if !open.contains(&(x, z)) {
+                crowd.push((600 + crowd.len() as u64, v(x * 1000, z * 1000)));
+            }
+        }
     }
+    let mut bodies = crowd.clone();
+    bodies.push((700, from_a));
+    bodies.push((701, from_b));
+    let (mut s, g) = step_back_scene("ground", &bodies);
+    let to_a =
+        s.l.step_back(&mut s.c, &s.t, a, id(10_700), SPEED, v(0, 500_000), None);
+    s.l.step(&mut s.c, &mut s.t).expect("a tick");
+    let goal_b = v(-500_000, 0);
+    // What the second would get with the first counted where it stands one tick into its carry (the rule before the
+    // review): computed, to show the case is one the first walker's landing decides.
+    let bb = *body_of(&s, b);
+    let mid = body_of(&s, a).pose.position;
+    let mut taken: Vec<Vec3> = crowd.iter().map(|&(_, p)| p).collect();
+    taken.push(mid);
+    let loose = sim::unstick::back_out(&s.t, g, from_b, goal_b, &taken, |to| {
+        s.t.may_walk_to(&bb, to) && s.t.walks_straight(&bb, to)
+    });
     let to_b =
-        s.l.step_back(&mut s.c, &s.t, b, id(10_411), SPEED, goal, None);
+        s.l.step_back(&mut s.c, &s.t, b, id(10_701), SPEED, goal_b, None);
     let at = landed(&mut s, &[a, b]);
-    println!("s5711 two: {to_a:?} {to_b:?} land {at:?}");
-    assert!(to_a.is_some() && to_b.is_some(), "both step back");
+    println!(
+        "s5711 two: first {to_a:?} (one tick in at {mid:?}); second {to_b:?}, counted mid-way {loose:?}; land {at:?}"
+    );
+    let to_a = to_a.expect("the first steps back");
+    assert!(dist(from_a, to_a) >= 1_200_000, "a long carry: {to_a:?}");
+    assert!(
+        loose.is_some_and(|p| dist(p, to_a) < room),
+        "counted mid-way, the second would land in the first's room: {loose:?} {to_a:?}"
+    );
+    assert!(to_b.is_some(), "the second steps back");
     assert!(dist(at[0], at[1]) >= room - 20_000, "apart: {at:?}");
     for &(_, c) in &crowd {
         for p in &at {
