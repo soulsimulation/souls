@@ -1375,9 +1375,10 @@ fn t2_holds_again_and_with_another_partner() {
     };
     hold(&mut a, &mut b, 2, "first");
     hold(&mut a, &mut b, 2, "again, the same two");
-    // Soul 3 comes to stand 0.5 m east of Soul 1 and holds its hand.
+    // Soul 3 comes to stand 0.6 m east of Soul 1 and holds its hand: clear of both bodies' radii (560 mm), as a body at
+    // rest keeps its room from a walker's place (#5617).
     let to = Value::Array(vec![
-        Value::Nint(39_499_999),
+        Value::Nint(39_399_999),
         Value::Uint(0),
         Value::Uint(30_000_000),
     ]);

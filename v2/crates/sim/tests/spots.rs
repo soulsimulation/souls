@@ -893,8 +893,9 @@ fn a_door_is_reached_from_a_room_on_either_side() {
 }
 
 /// One walker sent from `(sx, 0)` to the point `(0, 0)` on the open ground, bodies standing still (no order) at `by`,
-/// run until its walk ends: the runner and the town after.
-fn sent_past(sx: i64, by: &[(i64, i64)]) -> (Runner, Town) {
+/// run until its walk ends: the runner and the town after. When `late`, the bodies come once the walker's spot is
+/// granted, so they stand there after the grant (a body at rest when the grant is made keeps its room, #5617).
+fn sent_past(sx: i64, by: &[(i64, i64)], late: bool) -> (Runner, Town) {
     let (mut t, _) = town();
     let g = t.ground;
     let mut c = Runner::new(TICK);
@@ -907,6 +908,12 @@ fn sent_past(sx: i64, by: &[(i64, i64)]) -> (Runner, Town) {
         id(1000),
     )
     .unwrap();
+    for _ in 0..20 {
+        if !late || c.granted.contains_key(&id(1)) {
+            break;
+        }
+        c.tick(&mut t).unwrap();
+    }
     for (k, &(x, z)) in by.iter().enumerate() {
         let b = stand(&t, id(10 + k as u64), g, Vec3::new(x, 0, z));
         c.add_body(common::humanoid(), b).unwrap();
@@ -950,7 +957,7 @@ fn a2_4_a_walk_to_a_free_spot_arrives_past_bodies_near_its_line() {
         ),
     ];
     for (label, by) in cases {
-        let (c, _) = sent_past(-6_000_000, by);
+        let (c, _) = sent_past(-6_000_000, by, false);
         let p = c.controller.body(id(1)).unwrap().pose.position;
         let spot = c.granted.get(&id(1)).copied();
         let off = spot.map(|s| flat(p, s));
@@ -975,10 +982,11 @@ fn a2_4_a_walk_to_a_free_spot_arrives_past_bodies_near_its_line() {
 }
 
 /// 0.133 A2-4 (review of #4364): a walk whose granted spot a body at rest stands on ends short of it, as near as the
-/// crowd allows, and gives the spot back: it is not settled, and the spot is released at the next tick.
+/// crowd allows, and gives the spot back: it is not settled, and the spot is released at the next tick. The body comes
+/// to rest there after the grant; one at rest before it keeps its room and is never granted over (#5617).
 #[test]
 fn a2_4_a_walk_ended_short_of_its_spot_releases_it() {
-    let (mut c, mut t) = sent_past(-6_000_000, &[(0, 0)]);
+    let (mut c, mut t) = sent_past(-6_000_000, &[(0, 0)], true);
     let p = c.controller.body(id(1)).unwrap().pose.position;
     println!(
         "A2-4 spot taken: ended {:?}; {} mm from the point; spot {:?}; short {}",
