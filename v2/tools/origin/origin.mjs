@@ -497,7 +497,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       let made;
       try { made = await joinedObjects.get(dirname(file), joined, chooseEncoding(req.headers['accept-encoding'])); } catch { return miss(); }
       stats.immutable++;
-      stats.perPath.set(rel, (stats.perPath.get(rel) ?? 0) + 1);
+      stats.perPath.add(served);
       if (req.method === 'GET') stats.bytes[rel.split('/')[0]] = (stats.bytes[rel.split('/')[0]] ?? 0) + made.size;
       res.writeHead(200, {
         'content-type': 'application/octet-stream', 'cache-control': joined.kind === 'words' ? TEXT : IMMUTABLE, etag: made.etag,
