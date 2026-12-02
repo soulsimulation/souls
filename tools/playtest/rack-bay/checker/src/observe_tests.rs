@@ -6,6 +6,11 @@ use replica::ids::{Hash, Purpose, Scope};
 use replica::stream::public::{PublicPlayer, baseline};
 use replica::world_model::End;
 
+// This fixture declares the same catalogue schema consumed by the served world.
+const CATALOGUE: &str = r#"{"format":"souls/bodies/1","bodies":[{"preset":"observer-body","hash":"1111111111111111111111111111111111111111111111111111111111111111","size":"standard","height":1750,"hover":0}]}"#;
+fn body_fields() -> BTreeMap<u64, Value> {
+    BTreeMap::from([(32, Value::Bytes(vec![0x11; 32]))])
+}
 const PLACE: &str = "souls:place@12200000000000000000000000000000000000000000000000000000000000000001";
 const GROUND: &str = "eden:ground@12200000000000000000000000000000000000000000000000000000000000000002";
 const BODY: &str = "souls:body@12200000000000000000000000000000000000000000000000000000000000000003";
@@ -49,12 +54,12 @@ fn capture(state: &State, kinds: &Kinds) -> (Header, Value) {
 fn base() -> State {
     let mut state = State::start(id(1), named(PLACE));
     state.nodes.insert(id(2), node(GROUND, id(1), None, Vec3::ZERO, BTreeMap::new()));
-    state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::ZERO, BTreeMap::new()));
+    state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::ZERO, body_fields()));
     state
 }
 fn observe(state: &State, entries: &J, kinds: &Kinds) -> J {
     let (header, projection) = capture(state, kinds);
-    inspect(&header, &projection, entries, (id(2), Vec3::new(-4_000_000, 0, -4_000_000)))
+    inspect(&header, &projection, entries, Some(CATALOGUE), (id(2), Vec3::new(-4_000_000, 0, -4_000_000)))
 }
 #[test]
 fn public_supported_hold_and_pending_leave_remain_supported() {
@@ -65,7 +70,7 @@ fn public_supported_hold_and_pending_leave_remain_supported() {
     state.nodes.insert(id(5), node(&full("mars:rack_upright_12ft"), id(4), Some(1), Vec3::ZERO, BTreeMap::new()));
     state.nodes.insert(id(6), node(HOLD, id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
     for (body, link) in [(3, 7), (8, 9)] {
-        if body == 8 { state.nodes.insert(id(body), node(BODY, id(2), None, Vec3::new(1_000_000, 0, 0), BTreeMap::new())); }
+        if body == 8 { state.nodes.insert(id(body), node(BODY, id(2), None, Vec3::new(1_000_000, 0, 0), body_fields())); }
         state.links.insert(id(link), LinkState {ty: named(replica::activity::MEMBER), ends: [id(body), id(6)], owner: End::Second, audience: Audience::Everyone});
     }
     let result = observe(&state, &entries, &kinds);
@@ -91,7 +96,22 @@ fn public_enclosed_or_illegal_body_is_a_physical_fault() {
     state.nodes.remove(&id(13));
     let open = observe(&state, &entries, &kinds);
     assert!(open.get("faults").unwrap().arr().unwrap().is_empty(), "{}", open.to_json());
-    state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::new(-1_000_000, 0, 0), BTreeMap::new()));
+    state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::new(-1_000_000, 0, 0), body_fields()));
     let illegal = observe(&state, &entries, &kinds);
     assert!(illegal.to_json().contains("soul-stuck"), "{}", illegal.to_json());
+}
+
+#[test]
+fn missing_or_mismatched_body_catalogue_is_unproved() {
+    let (entries, kinds) = pinned();
+    let mut state = base();
+    let (header, projection) = capture(&state, &kinds);
+    let entry = (id(2), Vec3::new(-4_000_000, 0, -4_000_000));
+    let missing = inspect(&header, &projection, &entries, None, entry);
+    assert_eq!(missing.get("proved"), Some(&J::Bool(false)));
+    assert!(missing.to_json().contains("body-catalogue"));
+    state.nodes.get_mut(&id(3)).unwrap().fields.insert(32, Value::Bytes(vec![0x22; 32]));
+    let mismatch = observe(&state, &entries, &kinds);
+    assert_eq!(mismatch.get("proved"), Some(&J::Bool(false)));
+    assert!(mismatch.to_json().contains("body-unknown"));
 }

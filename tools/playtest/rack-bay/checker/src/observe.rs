@@ -19,7 +19,7 @@ fn load_entries(entries: &J) -> Result<Kinds, String> {
     Ok(kinds)
 }
 
-fn inspect(_header: &Header, _projection: &Value, _entries: &J, _entry: (Id, Vec3)) -> J {
+fn inspect(_header: &Header, _projection: &Value, _entries: &J, _catalogue: Option<&str>, _entry: (Id, Vec3)) -> J {
     obj(vec![("proved", J::Bool(false)), ("faults", J::Arr(vec![])),
         ("unproved", text("public physical observer not implemented"))])
 }
