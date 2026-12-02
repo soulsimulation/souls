@@ -332,6 +332,23 @@ fn with_the_planner_a_walk_out_of_another_passage_across_another_edge_reaches_it
     reaches_planned("the passage across z = 0", passage_across_z, start, goal);
 }
 
+/// A walk taken up again from where its walker stood, on a town that holds no line for it: what a restore gives the
+/// walk code, since lines are not saved. From places before and after its refusal, the walker still reaches its goal.
+#[test]
+fn a_walk_out_of_the_passage_taken_up_again_without_its_line_reaches_its_goal() {
+    let (start, goal) = across_x();
+    let w = walked(&mut passage_across_x(), start, goal).expect("a plan");
+    for k in [5, 20, 30, 45, 70] {
+        reaches(
+            &format!("taken up again at tick {k}"),
+            &mut passage_across_x(),
+            w.rows[k.min(w.rows.len() - 1)],
+            goal,
+            ALONG_X,
+        );
+    }
+}
+
 /// The same inputs give the same steps: each walk twice, with and without the planner.
 #[test]
 fn the_walks_out_of_the_passages_repeat_themselves() {
