@@ -45,7 +45,8 @@ export function placeOf(sample, frameOf) {
 }
 
 let n = 0;
-/** The places of every body in [fromUs, toUs], with the moment's nodes. `history`: a folder or an address ending in `/`. */
+/** The places of every body in [fromUs, toUs], with the moment's nodes. `history`: a folder or an address ending in `/`.
+ *  `last`: the start of the last bundle read; `next`: the start of the bundle after it (null: none written yet). */
 export async function placesIn({ history, fromUs, toUs, pkg = REPLICA_PKG }) {
   hookOnce(pkg);
   const base = /^https?:/.test(history) ? new URL(history).href : pathToFileURL(resolve(history) + '/').href;
@@ -56,7 +57,7 @@ export async function placesIn({ history, fromUs, toUs, pkg = REPLICA_PKG }) {
   await import(`${pathToFileURL(WORKER).href}?history=${++n}`);
   const seek = (at, seq) => new Promise((ok, no) => { waiting = (m) => (m.t === 'seeked' ? ok(m.s) : no(Error(m.message))); self.onmessage({ data: { base, seq, at } }); });
   const places = [];
-  let nodes = null, at = fromUs, seq = 0;
+  let nodes = null, at = fromUs, seq = 0, next = null;
   for (let i = 0; i < 1000; i++) {
     const s = await seek(at, ++seq);
     nodes ??= s.nodes;
@@ -64,10 +65,11 @@ export async function placesIn({ history, fromUs, toUs, pkg = REPLICA_PKG }) {
     // the moment's own places, then the bundle's samples within the span
     if (i === 0) for (const nd of s.nodes) if (nd.kind.startsWith('souls:body') && nd.parent) places.push(placeOf([nd.id, nd.parent, null, at, ...nd.pos], frameOf));
     for (const smp of s.samples) if (smp[3] >= fromUs && smp[3] <= toUs) places.push(placeOf(smp, frameOf));
+    next = s.next;
     if (s.next === null || s.next > toUs || s.next <= at) break;
     at = s.next;
   }
-  return { places, nodes: nodes ?? [] };
+  return { places, nodes: nodes ?? [], last: at, next };
 }
 
 /** A world's things as its public stream draws them (0.135 P7), in the shape of its facts' things (`obstaclesOfFacts`):

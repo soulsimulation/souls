@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bind, cameraShot, checkScene, momentOf, rangeShot } from './scene.mjs';
+import { bind, cameraShot, checkScene, historyCovering, momentOf, rangeShot } from './scene.mjs';
 import { capture, takeSeconds, takeUrl } from './capture.mjs';
 
 const scene = (over = {}) => ({ name: 'a', seconds: 10, world: { template: 'worlds/templates/hello-hamlet.json' }, souls: [{ id: 'ada' }, { id: 'bo' }],
@@ -57,4 +57,15 @@ test('a span is named by moments as the page names them, and its camera is a ran
   assert.equal(s.live, undefined); assert.equal(s.fromTick, 20_000); assert.equal(s.toTick, 20_080); assert.equal(s.dt, 0.05);
   await assert.rejects(capture({ url: 'http://127.0.0.1:1/w/a/', out: join(tmpdir(), 'x.mp4'), speed: 3, shot: s }), /--speed/);
   await assert.rejects(capture({ url: 'http://127.0.0.1:1/w/a/', out: join(tmpdir(), 'x.mp4'), speed: 2 }), /for a range of history/);
+});
+
+test('a planned take waits until the world\'s history covers it, and names the gap if it never does (#5780)', async () => {
+  const answers = [Error('no history in the year before 5000000 µs'), { last: 0, next: null }, { last: 0, next: 9_000_000 }, { last: 0, next: 12_000_000, places: [] }];
+  let reads = 0, paused = 0;
+  const r = await historyCovering({ history: 'h', fromUs: 1_000_000, toUs: 10_000_000, read: async () => { const a = answers[reads++]; if (a instanceof Error) throw a; return a; }, pause: async () => { paused++; } });
+  assert.equal(r.next, 12_000_000, 'covered once a bundle starts after the take'); assert.equal(reads, 4); assert.equal(paused, 3);
+  await assert.rejects(historyCovering({ history: 'h', fromUs: 1_000_000, toUs: 10_000_000, waitS: 2, read: async () => ({ last: 4_000_000, next: null }), pause: async () => {} }),
+    /does not cover the take after 2 s: it ends in the bundle from 3.0 s into the take, with none after its end at 9.0 s/);
+  await assert.rejects(historyCovering({ history: 'h', fromUs: 0, toUs: 1, waitS: 1, read: async () => { throw Error('no history in the year before 0 µs'); }, pause: async () => {} }), /nothing at its start/);
+  await assert.rejects(historyCovering({ history: 'h', fromUs: 0, toUs: 1, read: async () => { throw Error('bad header'); }, pause: async () => {} }), /bad header/, 'another error is not waited on');
 });

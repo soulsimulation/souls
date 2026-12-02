@@ -53,6 +53,7 @@ import { startOldPage } from '../playtest/arena/new-engine/old-page.mjs';
 import { pairSeat } from '../playtest/arena/new-engine/seat.mjs';
 import { capture } from './capture.mjs';
 import { shoot, TICK_US } from './shoot.mjs';
+import { placesIn } from './v2-history.mjs';
 
 const sleep = (s) => new Promise((ok) => setTimeout(ok, s * 1000));
 
@@ -148,6 +149,8 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
       run.take = { startedAtMs: t0, seconds: scene.seconds }; save();
       await sleep(3);
       const p = camera.plan;
+      // the world's history can lag the take's end by seconds (#5780, on the test farm): plan once it covers the take
+      await historyCovering({ history: join(dir, 'world/world/world/history'), fromUs: t0 * 1000, toUs: (t0 + scene.seconds * 1000) * 1000, log });
       planned = (await shoot({ recording: dir, from: 0, seconds: scene.seconds, aspect: w / h, subjects: p.subjects ?? null, moves: p.moves, framings: p.framings, log })).shot;
       writeFileSync(join(dir, `${scene.name}.shot.json`), JSON.stringify(planned));
       sidecar = await capture({ ...take, shot: planned, cameraLog: true }); // its drawn frames: reshoot.mjs checks a re-shoot against them
@@ -161,6 +164,22 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
   } finally {
     for (const s of Object.values(seats)) await s.stop();
     if (!keep) await world.stop();
+  }
+}
+
+/** Waits, up to `waitS` seconds, until a world's history (`history`: its folder) covers [fromUs, toUs]: read as the page
+ *  reads it, a bundle that starts after `toUs` follows the span. → placesIn's answer; throws naming the gap if it never
+ *  does. `read` and `pause` are for tests. */
+export async function historyCovering({ history, fromUs, toUs, waitS = 90, read = placesIn, pause = sleep, log = () => {} }) {
+  let gap = null;
+  for (let i = 0; ; i++) {
+    try {
+      const r = await read({ history, fromUs, toUs });
+      if (r.next !== null && r.next > toUs) { if (i) log(`history covers the take after ${i} s`); return r; }
+      gap = `it ends in the bundle from ${((r.last - fromUs) / 1e6).toFixed(1)} s into the take, with none after its end at ${((toUs - fromUs) / 1e6).toFixed(1)} s`;
+    } catch (e) { if (!/no history/.test(e.message)) throw e; gap = 'nothing at its start'; }
+    if (i >= waitS) throw Error(`the world's history does not cover the take after ${waitS} s: ${gap}`);
+    await pause(1);
   }
 }
 
