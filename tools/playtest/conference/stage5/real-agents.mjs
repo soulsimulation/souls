@@ -10,8 +10,9 @@
 //   node tools/playtest/conference/stage5/real-agents.mjs run --dir <fresh> --bodies <catalogue> [--minutes 15] [--film] [--model sonnet]
 //
 // --bodies: a built body catalogue (v2/tools/import-body/presets.ts --out <dir>). Each Soul wears the preset the cast
-// names for it (`wear <preset>`, through its own client) as part of the cast's setup, before its owner speaks: no seat
-// is told of it. --film: 1280x720, uncut, real speed; its frame rate is measured from the file, not assumed.
+// names for it (`walk` to a spot clear of the benches, then `wear <preset>`, through its own client, its receipt read)
+// as part of the cast's setup, before its owner speaks: no seat is told of it. The seats run in Claude Code's safe mode,
+// so a session below this checkout is given none of its skills or agents; a session that is ends the run. --film: 1280x720, uncut, real speed; its frame rate is measured from the file, not assumed.
 //
 // A seat is a folder holding the client the world serves (`eden.mjs`) and the served skill (`skill.md`), paired and
 // approved by its own test owner. Its agent (`claude -p`, arena/adapters/claude-headless.mjs) gets a turn for each line
@@ -27,7 +28,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
@@ -78,6 +79,17 @@ export function readCast(file = CAST) {
 export const turnText = (name, lines, first) => (first ? `${kickoffText(name)}\n\n` : '')
   + lines.map((l) => `[background task] node eden.mjs listen --follow printed:\n${l}`).join('\n\n');
 
+/** The checkout's own skills and agents (`.claude/skills`, `.claude/agents`): a seat's session must be given none. */
+export function checkoutNames(root = REPO_ROOT) {
+  const names = (d, f) => (existsSync(d) ? readdirSync(d).map(f).filter(Boolean) : []);
+  return new Set([...names(join(root, '.claude/skills'), (n) => n), ...names(join(root, '.claude/agents'), (n) => n.endsWith('.md') && n.slice(0, -3))]);
+}
+/** The checkout's names a session was given (`session`: its init event's skills and agents). */
+export const fromCheckout = (session, names) => [...(session?.skills ?? []), ...(session?.agents ?? [])].filter((n) => names.has(n));
+
+/** Spots clear of the hall's benches (x, z m), one a seat: a body is changed where its new size fits. */
+export const DRESSING = [[-3, -3], [-1, -3.5], [1, -3.5], [3, -3]];
+
 /** A turn that ended on the subscription's usage limit (its words, or the CLI's error). */
 export const usageLimited = (r) => /usage limit|rate limit|limit reached|hit your limit|out of extra usage|limit will reset|resets at/i
   .test(`${r?.finalText ?? ''}\n${(r?.stream ?? []).filter((e) => e.type === 'harness_stderr' || (e.type === 'result' && e.is_error)).map((e) => e.text ?? e.result ?? '').join('\n')}`);
@@ -95,7 +107,7 @@ export function summaryOf(turns) {
 }
 
 /** A seat's agent: a session over the seat's folder, a turn for each batch of `listen --follow` lines. */
-function agentOf({ seat, model, log, limited }) {
+function agentOf({ seat, model, log, limited, tainted, names }) {
   let sessionId = randomUUID(), busy = null, idleSince = Date.now(), stopped = false;
   const queue = [], turns = [];
   const self = {
@@ -120,6 +132,8 @@ function agentOf({ seat, model, log, limited }) {
             session: init ? { tools: init.tools ?? null, skills: init.skills ?? null, agents: init.agents ?? null, mcp: (init.mcp_servers ?? []).length, model: init.model ?? null } : null });
           log(`${seat.name}: turn ${n} ended in ${Math.round((r.wallMs ?? 0) / 1000)} s, ${r.toolCalls.length} tools${r.timedOut ? ', timed out' : ''}`);
           if (usageLimited(r)) limited(seat.name);
+          const foreign = fromCheckout(rec.session, names);
+          if (foreign.length) tainted(`${seat.name}: ${foreign.join(', ')}`);
         }, (e) => { rec.error = String(e.message ?? e).slice(0, 300); log(`${seat.name}: turn ${n} failed`); })
         .finally(() => { busy = null; idleSince = Date.now(); self.next(); });
     },
@@ -153,6 +167,22 @@ async function pairSeat({ world, page, dir, client, name, index }) {
     if (s.connected && !s.syncing && s.body && s.soul) return { name, index, folder, env, soul: s.soul, body: s.body, cli };
   }
   throw new Error(`${name}: the paired Soul did not arrive`);
+}
+
+/** The cast's setup for one seat: its Soul walks to a clear spot and puts on its body preset, both through its own
+ *  client; the wear's receipt is read, and a refusal stops the run. → {at, sequence} */
+async function dress(seat, preset, [x, z]) {
+  const walked = seat.cli('walk', `${x},${z}`, '--wait');
+  assert(walked.ok !== false && !walked.refused, `${seat.name}: walk ${x},${z}: ${walked.code ?? walked.refused ?? walked.raw ?? 'refused'}`);
+  const sent = seat.cli('wear', preset);
+  assert(sent.ok === true && Number.isInteger(sent.sequence), `${seat.name}: wear ${preset}: ${sent.code ?? sent.raw ?? 'not sent'}`);
+  for (const until = Date.now() + 20_000; Date.now() < until; await sleep(250)) {
+    const r = seat.cli('receipt', String(sent.sequence));
+    const end = r.receipt?.answers?.find((a) => a.answer === 'receipt' || a.answer === 'refused');
+    if (end?.answer === 'receipt') return { at: [x, z], sequence: sent.sequence };
+    assert(!end, `${seat.name}: wear ${preset} at ${x},${z} refused: ${end?.reason ?? ''} ${end?.detail ?? ''}`);
+  }
+  throw new Error(`${seat.name}: wear ${preset}: no receipt in 20 s`);
 }
 
 /** The page filmed in Playwright's Chromium, uncut and at real speed. No pictures are taken while it films (a
@@ -218,7 +248,10 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
   useSeatLogin(process.env);
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   process.env.BRAIN_MODE = 'fake';
-  process.env.PLAYTEST_SEAT_ENV_PASS = 'BRAIN_MODE';
+  // safe mode: a seat's folder sits below this checkout, whose own skills and agents its session must not be given
+  process.env.CLAUDE_CODE_SAFE_MODE = '1';
+  process.env.PLAYTEST_SEAT_ENV_PASS = 'BRAIN_MODE CLAUDE_CODE_SAFE_MODE';
+  const names = checkoutNames();
   const t0 = Date.now(), say = (s) => log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { cast: cast.name, model, minutes, turnWallS: TURN_WALL_S, maxTurns: MAX_TURNS, quietS: QUIET_S, started: new Date(t0).toISOString(), timeline: [], seats: {} };
   const save = () => writeJson(join(dir, 'verdict.json'), out);
@@ -230,7 +263,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
   const facts = await exportFacts(template, join(dir, 'hall-facts.json'), join(REPO_ROOT, 'content/worlds/eden/map.json'));
   const { startOldPage } = await import('../../arena/new-engine/old-page.mjs');
   const { streamViewer, closeViewers } = await import('../../observer/new-engine/stream.mjs');
-  let running = null, camera = null, watching = null, viewer = null, limitedBy = null;
+  let running = null, camera = null, watching = null, viewer = null, limitedBy = null, taintedBy = null;
   const seats = [], agents = [], listeners = [];
   try {
     running = await startOldPage({ template, facts, dir: join(dir, 'page'), history: false, bodies: resolve(bodies), log: say });
@@ -245,9 +278,8 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
       const seat = await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i });
       seats.push(seat);
       // the cast's setup, before the owner speaks: the Soul's own body preset, through its own client
-      const worn = seat.cli('wear', wears[i]);
-      assert(worn.ok !== false && worn.phase !== 'refused', `${s.name}: wear ${wears[i]}: ${worn.code ?? worn.reason ?? 'refused'}`);
-      out.seats[s.name] = { body: wears[i] };
+      const worn = await dress(seat, wears[i], DRESSING[i]);
+      out.seats[s.name] = { body: wears[i], dressedAt: worn.at };
       say(`${s.name}: paired, wears ${wears[i]}`);
     }
     await watching.begin(seats.map((s) => s.soul));
@@ -258,7 +290,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
     }
     // each seat's agent, and its client's `listen --follow`: what hands the agent its turns
     for (const s of seats) {
-      const a = agentOf({ seat: s, model, log: say, limited: (who) => { limitedBy ??= who; } });
+      const a = agentOf({ seat: s, model, log: say, limited: (who) => { limitedBy ??= who; }, tainted: (what) => { taintedBy ??= what; }, names });
       agents.push(a);
       const p = spawn(process.execPath, [join(s.folder, 'eden.mjs'), 'listen', '--follow'], { cwd: s.folder, env: s.env, stdio: ['ignore', 'pipe', 'ignore'] });
       let buf = '';
@@ -287,6 +319,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
       const idle = agents.every((a) => !a.busy && !a.waiting), began = agents.every((a) => a.turns.length > 0);
       if (j.pass && idle) why = 'the judge passed';
       else if (limitedBy) why = `usage limit (${limitedBy})`;
+      else if (taintedBy) why = `a seat was given the checkout's own skills or agents (${taintedBy})`;
       else if (began && idle && agents.every((a) => Date.now() - a.idleSince >= QUIET_S * 1000)) why = `every seat idle ${QUIET_S} s`;
       else if (Date.now() >= bound) why = 'the bound';
     }

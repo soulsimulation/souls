@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
-import { bodiesFor, hallTemplate, readCast, summaryOf, turnText, usageLimited } from './real-agents.mjs';
+import { DRESSING, bodiesFor, checkoutNames, fromCheckout, hallTemplate, readCast, summaryOf, turnText, usageLimited } from './real-agents.mjs';
 
 test('an owner says only what a person would: no role, id, command or join line', () => {
   const cast = readCast();
@@ -55,4 +55,12 @@ test('a transcript is read back: each client command, how it ended, what look of
 test('a usage limit is seen in the words or the CLI\'s error', () => {
   assert.equal(usageLimited({ finalText: 'Claude usage limit reached. Your limit will reset at 5pm' }), true);
   assert.equal(usageLimited({ finalText: 'I joined the talk.', stream: [] }), false);
+});
+
+test('a seat is given none of the checkout\'s skills or agents; each Soul dresses on its own spot', () => {
+  const names = checkoutNames();
+  assert(names.has('journal') && names.has('lane'), 'the checkout\'s skills and agents are read');
+  assert.deepEqual(fromCheckout({ skills: ['journal', 'debug'], agents: ['lane', 'Explore'] }, names), ['journal', 'lane']);
+  assert.deepEqual(fromCheckout({ skills: ['debug'], agents: ['Explore'] }, names), []);
+  assert.equal(new Set(DRESSING.map((p) => p.join())).size, readCast().seats.length, 'a spot for each seat');
 });
