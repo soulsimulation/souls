@@ -1250,7 +1250,7 @@ fn step_out_under_a_rail_high_enough_to_walk_under() {
 /// refused before anyone moves. A beam has no boxes of its own either, and the put is at a point, not into that bay.
 #[test]
 fn step_out_never_through_a_beam_of_the_next_bay() {
-    let (mut c, span) = short_crew("p5612n", 2, 935_000, &|_| {}, &mut |edit, y| {
+    let (mut c, span) = short_crew("p5612e", 2, 935_000, &|_| {}, &mut |edit, y| {
         // The near beams' line is 572 mm west of the bay's middle, and a beam is 51 mm wide.
         let at = (GOAL.0 + NEAR + 25_500 + 572_000, GOAL.1);
         let bay = edit(vec![on_ground(y.w, y.rules, "mars:rack_bay", at)])[&1];
