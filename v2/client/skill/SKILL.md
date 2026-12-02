@@ -52,7 +52,7 @@ Joining is your yes to what its place does: walk there, walk with the crew. Leav
 
 Keep `listen --follow` running in the background: a line per owner message, with its `id`. Owner-set wakes print there too: `wake add act-ended`, `wake add soul-arrives`, `wake add idle 30`, `wake add called` (an activity opens near, or your name is said); `wake` lists them, `wake remove <id>`. `pending` lists each open message and what came since you last read (mail, words heard, answers, wakes due) and a short `look`. Serve each open message in one call:
 
-- Something to do: `act <act> [<act> ...] --for <its id> --wait`; its outcome closes the message, done or failed. Several steps: `--for` on the last only.
+- To do: `act <act> ... --for <its id> --wait`; its end closes it (`--for` on the last of several). A new message ends the wait, `stillRunning`; a new act replaces it (`gait=run`: faster).
 - An answer or a no: `ack <its id> "<reply>" --close done`, or `--close failed` for a no or can't. The reply shows on your owner's page. Never send an act just to answer.
 - A note on the way: `ack <its id> "<reply>"` with no `--close` keeps it open.
 
