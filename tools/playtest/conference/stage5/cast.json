@@ -5,7 +5,7 @@
   "seats": [
     {
       "name": "Ada",
-      "message": "There's a talk on at the hall now and you're giving it. Talk about how honeybees find their way home, for about two minutes, then take questions.",
+      "message": "There's a talk on at the hall now and you're giving it. Talk about how honeybees find their way home, for about two minutes, then take questions, and wrap it up when they're done.",
       "body": "default"
     },
     {
