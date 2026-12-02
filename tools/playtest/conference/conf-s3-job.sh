@@ -30,6 +30,9 @@ if [ "${1:-}" = again ]; then
   done
   R=$FARM_DATA/r
   [ -f "$R/cast.json" ] && [ -d "$R/page/world/world/history" ] || stop "no first run to read"
+  echo "== the first run's step_down sends and answers (its log, cut)"
+  grep -n "step_down" "$FARM_DATA/s3/rehearse.out" | cut -c1-500 | tail -24 || true
+  for f in "$FARM_DATA"/r/*.json; do echo "-- $(basename "$f")"; grep -o '.\{0,240\}step_down.\{0,360\}' "$f" | tail -12 || true; done
   echo "== $(date -u) bodies read back from the first run's history"
   prc=0
   node tools/playtest/conference/poses.mjs --dir "$R" --out "$D/poses.json" > "$D/poses.out" 2>&1 || prc=$?

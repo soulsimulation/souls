@@ -65,7 +65,8 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
   const dayIndex = async (day) => { const b = file(dayIndexKey(day)); return b ? decode(b).get(3).map((r) => [num(r[0]), text.decode(r[1]), r[2]]) : null; };
   const node = (v) => { const pose = v.get(7), moved = v.get(8);
     return { id: nativeId(v.get(1)), kind: v.get(2), parent: v.has(3) ? nativeId(v.get(3)) : null, slot: v.has(4) ? num(v.get(4)) : null,
-      pos: (pose?.get(2) ?? [0, 0, 0]).map(num), rot: (pose?.get(3) ?? [Q, 0, 0, 0]).map(num), at: moved ? num(moved.get(1)) : null }; };
+      pos: (pose?.get(2) ?? [0, 0, 0]).map(num), rot: (pose?.get(3) ?? [Q, 0, 0, 0]).map(num), at: moved ? num(moved.get(1)) : null,
+      course: Boolean(v.get(6)?.has?.(80)) }; };
   const now = Math.max(...times, Date.now() * 1000), inflated = new Map(), bundles = new Map(), rows = [], lastRow = new Map(), refused = [];
   let nodes = new Map(), prevAsked = -Infinity;
   for (const at of times) {
@@ -87,7 +88,8 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
       // A body in a slot is stored at its parent's origin: its place is the slot's point, from the parent's entry.
       const parentKind = nodes.get(n.parent)?.kind ?? null, off = n.slot === null ? null : slotAt(parentKind, n.slot);
       const row = { ...placed([n.id, n.parent, n.slot, at, ...n.pos, n.rot], nodes), parentKind, askedAt: at };
-      if (off) { const r = rotate(frameOf(nodes, n.parent).rot, off.map((v) => v * 1000)); row.p = row.p.map((v, i) => v + r[i] / 1e6); }
+      if (off) { const r = rotate(frameOf(nodes, n.parent).rot, off); row.p = row.p.map((v, i) => v + r[i]); } // metres
+      row.course = n.course;
       // The history keeps a walking body's place about once a second (its course runs between): a motion record
       // written since the last time asked is a row at its own time. Any other change (a frame, a slot, a place with no
       // new record) is a row at the time asked, after a copy of the body as it was at the time asked before, so a jump
@@ -95,8 +97,9 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
       const fresh = n.at !== null && n.at > prevAsked && n.at <= at, last = lastRow.get(n.id);
       const changed = !last || last.frame !== row.frame || last.slot !== row.slot || Math.hypot(...row.p.map((v, i) => v - last.p[i])) > 0.001 || turn(row.yaw, last.yaw) > 0.5;
       if (!fresh && !changed && !marks.has(at)) continue; // at a mark (a window's start or end) every body is a row
+      // a body on a course moved between its records, so its last place is not held up to the time asked before
       if (fresh) row.at = n.at;
-      else if (last && prevAsked > last.at) rows.push({ ...last, at: prevAsked, held: true });
+      else if (last && !last.course && prevAsked > last.at) rows.push({ ...last, at: prevAsked, held: true });
       rows.push(row);
       lastRow.set(n.id, row);
     }
