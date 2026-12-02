@@ -134,7 +134,10 @@ fn the_way_between_a_gates_two_posts_stays_open() {
     // body's height, but in a row, so no top lies on them. A body walks through between them.
     let p = cut();
     for z in [4300, 4500, 4700] {
-        assert!(piece_at(&p, 0, z).is_some(), "between the gate's posts at z {z} mm");
+        assert!(
+            piece_at(&p, 0, z).is_some(),
+            "between the gate's posts at z {z} mm"
+        );
     }
 }
 
@@ -151,5 +154,8 @@ fn the_box_under_the_top_seals_off_no_ground() {
     };
     let (with, without) = (pieces(), without_under_boxes(pieces));
     println!("the meal hall: {with} pieces with the boxes under tops and seats, {without} without");
-    assert!(with <= without, "a piece sealed off between the benches and the table");
+    assert!(
+        with <= without,
+        "a piece sealed off between the benches and the table"
+    );
 }

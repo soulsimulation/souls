@@ -700,8 +700,7 @@ fn under_slots(
             .max()
             .filter(|_| tops().all(|y| within(&y)) && off_one_line(legs))?,
     };
-    let under: Vec<&([Xz; 4], i64, i64)> =
-        legs.iter().filter(|(_, y0, _)| *y0 < top).collect();
+    let under: Vec<&([Xz; 4], i64, i64)> = legs.iter().filter(|(_, y0, _)| *y0 < top).collect();
     if under.len() < 2 {
         return None;
     }
