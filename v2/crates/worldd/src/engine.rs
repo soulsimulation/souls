@@ -86,7 +86,9 @@ pub(crate) fn pre_raise_next(
     if apart(resting.0, wanted.0) <= skills::route::AT_SPOT && apart(actual, target) <= 20_000 {
         return Ok(PreRaiseStep::SetDown);
     }
-    let _ = (front, destination);
+    if apart(front, destination) <= skills::route::AT_SPOT {
+        return Ok(PreRaiseStep::Turn);
+    }
     Ok(PreRaiseStep::Walk)
 }
 
