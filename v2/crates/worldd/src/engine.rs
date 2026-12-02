@@ -122,6 +122,19 @@ fn named_load(tree: &Tree, activity: Id) -> Option<Id> {
     }
 }
 
+/// What crew `activity`'s node says of a load the world set down (#5665, `sim::activity::carry::F_SET_DOWN`): the load
+/// and why, if it says so.
+fn set_down_of(tree: &Tree, activity: Id) -> Option<(Id, String)> {
+    let n = tree.handle(activity).and_then(|h| tree.node(h))?;
+    match n.fields().get(&sim::activity::carry::F_SET_DOWN)? {
+        Value::Array(v) => match v.as_slice() {
+            [load, Value::Text(why)] => Some((read_id(load).ok()?, why.as_str().to_owned())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// An engine act's verb.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
@@ -427,6 +440,9 @@ pub struct Engine {
     /// The crews that have said `souls:activity-ready` (#5412) and are ready still: each says it again only once it
     /// has stopped being ready and is ready again.
     ready: BTreeSet<Id>,
+    /// The crews whose node says the world set their load down (#5665, `sim::activity::carry::F_SET_DOWN`), until each
+    /// holds anything again: a walk still naming one is refused with it ([`Engine::bound`]).
+    set_down: BTreeSet<Id>,
 }
 
 /// A lifted carry's front walking (moving-group rule 3): its body, its walk, and where that walk turns the crew: the
@@ -1140,6 +1156,7 @@ impl Engine {
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
             ready: BTreeSet::new(),
+            set_down: BTreeSet::new(),
         }
     }
 
@@ -1288,6 +1305,10 @@ impl Engine {
             if goal_of(live, a).is_some() {
                 let riding = self.riding.iter().any(|(r, _)| *r == a);
                 self.goals.insert(a, riding);
+            }
+            // #5665: a load the world set down, said on its crew's node, is watched again.
+            if set_down_of(live, a).is_some() {
+                self.set_down.insert(a);
             }
         }
         Ok(())
@@ -2762,18 +2783,28 @@ impl Engine {
                 .iter()
                 .find_map(|m| stands(c, m.body).ok())
                 .map(|(_, at)| at.y);
-            match self.broke_off(
-                &mut carry,
-                tr,
-                now,
-                Some((here, floor)),
-                "souls:world-restarted",
-                None,
-            ) {
-                Ok(()) if carry.lowering() => {
-                    self.carries.insert(activity, carry);
+            let why = "souls:world-restarted";
+            match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
+                Ok(()) => {
+                    if carry.lowering() {
+                        self.carries.insert(activity, carry);
+                    }
+                    // #5665: the crew's node says so, so a walk that still names the crew is refused with it, even
+                    // after another restart.
+                    let said = Value::Array(vec![
+                        load.to_value(),
+                        Value::Text(Name::new(why).expect("a name")),
+                    ]);
+                    let sets = vec![(sim::activity::carry::F_SET_DOWN, said)];
+                    match self.set_goal(tr, now, activity, sets) {
+                        Ok(()) => {
+                            self.set_down.insert(activity);
+                        }
+                        Err(r) => {
+                            eprintln!("worldd: {}'s set-down was not said: {r}", show(activity));
+                        }
+                    }
                 }
-                Ok(()) => {}
                 Err(r) => eprintln!(
                     "worldd: {} was not set down after the restart: {r}",
                     show(load)
@@ -3310,6 +3341,27 @@ impl Engine {
             let sets = vec![(sim::activity::carry::F_LOAD, Value::Array(Vec::new()))];
             if let Err(r) = self.set_goal(tr, now, a, sets) {
                 eprintln!("worldd: the load of {} was not cleared: {r}", show(a));
+            }
+        }
+        // #5665: a crew the world set its load down for says so until it holds anything again (a lift or a take), or
+        // its node is gone.
+        let mut again = Vec::new();
+        self.set_down.retain(|a| {
+            if set_down_of(live, *a).is_none() {
+                return false;
+            }
+            let holds = self.carries.get(a).is_some_and(|c| !c.lowering())
+                || self.taking.contains_key(a);
+            if holds {
+                again.push(*a);
+            }
+            !holds
+        });
+        for a in again {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            let sets = vec![(sim::activity::carry::F_SET_DOWN, Value::Array(Vec::new()))];
+            if let Err(r) = self.set_goal(tr, now, a, sets) {
+                eprintln!("worldd: the set-down of {} was not cleared: {r}", show(a));
             }
         }
         self.ready_tick(live, &mut tree, c, slots, now);
@@ -5513,7 +5565,32 @@ impl Engine {
         target: Option<Id>,
         params: &BTreeMap<u64, Value>,
     ) -> Option<Refusal> {
-        let a = self.loaded_crew(body)?;
+        let named = params.get(&CREW_WALK).and_then(|v| read_id(v).ok());
+        // #5665: the world set the crew's load down (a restart), so a walk that still names the crew carries nothing:
+        // it is refused, never walked as its Soul's own, whenever it comes.
+        let set_down = |a: Id| {
+            self.set_down
+                .contains(&a)
+                .then(|| set_down_of(live, a))
+                .flatten()
+                .map(|(load, why)| format!("{} was set down by the world ({why})", show(load)))
+        };
+        let Some(a) = self.loaded_crew(body) else {
+            let a = named.filter(|a| self.member(*a, body))?;
+            if replica::move_check::form(verb) != Some("walk") {
+                return None;
+            }
+            let said = set_down(a)?;
+            return Some(refusal(
+                "crew.load-set-down",
+                format!(
+                    "{said}, so a walk naming crew {} carries nothing and is not taken; try: activity:leave {} \
+                     (then walk on your own), or lift it again with the crew",
+                    show(a),
+                    show(a)
+                ),
+            ));
+        };
         let load = self
             .carries
             .get(&a)
@@ -5563,6 +5640,10 @@ impl Engine {
             )));
         }
         if self.carries.get(&a).is_none_or(Carry::lowering) {
+            // #5665: a load the world is setting down is said so.
+            if let Some(said) = set_down(a) {
+                return Some(bound(format!("{said} and is on its way down, so this walk is not taken")));
+            }
             return Some(bound(
                 "its part is on its way into or out of its carriers' hands: wait until it is held or down".into(),
             ));
