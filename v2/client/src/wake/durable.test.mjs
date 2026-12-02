@@ -25,3 +25,14 @@ test('defaults cap wake deliveries at four hourly and twenty-four daily', () => 
   assert.equal(w.perHour(), 4);
   assert.equal(w.budget.day, 24);
 });
+
+test('bounded wake retention keeps people and promises before routine events and reports loss', () => {
+  const w = new Wakes('me');
+  w.merge([{ rule: 'person', why: 'Ada spoke', count: 1, at: 1, priority: 'people' }, { rule: 'promise', why: 'dinner', count: 1, at: 2, priority: 'promises' }]);
+  for (let n = 0; n < 60; n++) w.merge([{ rule: `routine-${n}`, why: 'event', count: 1, at: n + 3, priority: 'events' }]);
+  assert.equal(w.queue.length, 50);
+  assert.ok(w.queue.some(x => x.rule === 'person'));
+  assert.ok(w.queue.some(x => x.rule === 'promise'));
+  assert.equal(w.view(100).discarded, 12);
+  assert.deepEqual(w.queue.slice(2, 5).map(x => x.rule), ['routine-0', 'routine-1', 'routine-2']);
+});

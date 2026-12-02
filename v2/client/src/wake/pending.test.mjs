@@ -186,6 +186,9 @@ test('away claims survive restart, readers cannot steal them, and owner return r
   const refused = await ask({ op: 'act', verb: 'r2:switch_on', target: LAMP, away });
   assert.equal(refused.code, 'away-owner-present', JSON.stringify(refused));
   assert.equal(sent(), before);
+  const ownerRead = await ask({ op: 'pending', list: true });
+  assert.equal(ownerRead.wakes?.length, wakeIds.length, 'owner chat receives revoked unattended wakes');
+  await ask({ op: 'look' });
   await ask({ op: 'presence', do: 'release', sessionId: 'owner-chat' });
   assert.equal((await ask({ op: 'pending', list: true, away })).code, 'away-claim-missing');
 });
@@ -219,4 +222,25 @@ test('missed-only work survives repeated snapshots and a restart; off blocks aut
   const after = await ask({ op: 'away', do: 'snapshot' });
   assert.equal(after.cancelled.at(-1).intentionId, 's91');
   assert.equal(after.intentions.some(i => i.intentionId === 's91'), false);
+});
+
+test('owner readers receive retained wakes after away off and confirm on their next command', async () => {
+  await ask({ op: 'wake', do: 'budget', hour: 20, day: 30 });
+  const owner = await ask({ op: 'pending', list: true });
+  assert.ok(owner.wakes?.some(w => w.missed?.id === 's90'), JSON.stringify(owner));
+  await ask({ op: 'look' });
+  assert.equal((await ask({ op: 'wake', do: 'list' })).held, 0);
+});
+
+test('a delayed old cancellation cannot cancel a new scheduled intention', async () => {
+  const first = JSON.parse(souls('schedule', 'add', 'in 1h', 'wake', 'review dinner').out);
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const firstId = first.added?.id ?? first.added ?? first.entry?.id;
+  assert.equal(typeof firstId, 'string', JSON.stringify(first));
+  assert.equal((await ask({ op: 'away', do: 'cancel', intentionId: firstId })).ok, true);
+  const next = JSON.parse(souls('schedule', 'add', 'in 2h', 'wake', 'review visit').out);
+  const nextId = next.added?.id ?? next.added ?? next.entry?.id;
+  assert.notEqual(nextId, firstId);
+  assert.equal((await ask({ op: 'away', do: 'cancel', intentionId: firstId })).code, 'away-intention-not-found');
+  assert.ok((await ask({ op: 'away', do: 'snapshot' })).intentions.some(i => i.intentionId === nextId));
 });

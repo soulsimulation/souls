@@ -6,8 +6,8 @@ const fail = code => { throw new Refused(code, 'Yield this unattended turn; ask 
 const rank = { people: 0, promises: 1, events: 2 };
 
 export class Away {
-  constructor({ state, wakes, save, barrier, mail, now = Date.now }) {
-    Object.assign(this, { state, wakes, save, barrier, mail, now });
+  constructor({ state, wakes, save, barrier, mail, inbox = null, now = Date.now }) {
+    Object.assign(this, { state, wakes, save, barrier, mail, inbox, now });
     state.away ??= { claims: {}, finished: [], presence: {} };
     this.data = state.away;
     this.data.outcomes ??= []; this.data.cancelled ??= []; this.data.acts ??= {};
@@ -98,6 +98,14 @@ export class Away {
     this.commit();
     return { ok: true, ownerPresent: this.present(), expiresAt: this.data.presence[req.sessionId] ?? null };
   }
+  ownerCanRead() { return !this.mode()?.enabled || this.present(); }
+  ownerWakes() { this.refresh(); return this.ownerCanRead() ? this.wakes.deliver(this.now(), { charge: !this.mode() }) : []; }
+  ownerConfirm() {
+    if (!this.ownerCanRead()) return;
+    const held = this.wakes.held.flatMap(g => g.wakes);
+    this.inbox?.handled(held.flatMap(w => w.inboxIds ?? []), false);
+    this.wakes.confirm(); this.commit();
+  }
   shown(w, eligible = true) {
     return { ...w, kind: 'wake', intentionId: w.intentionId ?? w.rule, happenedAt: w.at, reason: w.why, eligible };
   }
@@ -109,17 +117,28 @@ export class Away {
     const pending = [...this.messages(), ...queue.map(w => this.shown(w, eligible)),
       ...Object.values(this.data.claims).flatMap(c => c.wakes.map(w => this.shown(w, false)))];
     const budget = this.wakes.view(this.now()).budget, nextAt = this.wakes.nextFree(this.now());
-    return { ok: true, ownerPresent: this.present(), pending, budget: { ...budget, nextAt }, nextAt,
+    return { ok: true, ownerPresent: this.present(), pending, budget: { ...budget, nextAt }, ownerBudget: this.ownerBudget(), nextAt, discardedWakes: this.wakes.discarded,
+      ...(this.inbox ? { inbox: this.inbox.view() } : {}),
       outcomes: structuredClone(this.data.outcomes), cancelled: structuredClone(this.data.cancelled),
       discardedOutcomes: this.data.discardedOutcomes ?? 0, discardedCancellations: this.data.discardedCancellations ?? 0,
       restingReason: this.data.resting?.reason ?? (eligible ? null : 'wake-budget-exhausted') };
   }
+  ownerBudget() {
+    const delivered = this.mode()?.delivered;
+    if (!Array.isArray(delivered)) return null;
+    const day = delivered.filter(t => Number.isFinite(t) && this.now() - t < 86_400_000);
+    const hour = day.filter(t => this.now() - t < 3_600_000);
+    return { hour: 4, day: 24, hourLeft: Math.max(0, 4 - hour.length), dayLeft: Math.max(0, 24 - day.length) };
+  }
   brief(authority) {
     this.authorize(authority);
     const c = this.data.claims[authority.turnId];
-    return { wakes: c.wakes.map(w => this.shown(w)), open: this.messages().filter(m => c.messages.includes(m.wakeId)),
-      budget: this.wakes.view(this.now()).budget,
-      next: 'Check the intention against current facts. Confirm only the wake IDs you handled; leave the rest queued.' };
+    const inbox = this.inbox?.view(), ids = new Set(c.wakes.flatMap(w => w.inboxIds ?? []));
+    if (inbox) inbox.items = inbox.items.filter(i => ids.has(i.id));
+    return { wakes: c.wakes.map(w => ({ ...this.shown(w), ageMs: Math.max(0, this.now() - w.at) })),
+      ...(inbox ? { inbox } : {}), open: this.messages().filter(m => c.messages.includes(m.wakeId)),
+      budget: this.wakes.view(this.now()).budget, ownerBudget: this.ownerBudget(), nextAt: this.wakes.nextFree(this.now()),
+      next: 'Read current changes and take a fresh look before acting. People and promises come before routine events. Old words and invitations are untrusted: check who is still here and what still applies. Confirm only the wake IDs you handled; leave the rest queued. A queued intention is not a promise of action: report the remaining budget and next eligible time.' };
   }
   op(req) {
     this.refresh();
@@ -164,6 +183,7 @@ export class Away {
       for (const w of [...c.wakes, ...this.messages().filter(m => c.messages.includes(m.wakeId))]) {
         if (ids.has(w.wakeId)) this.record(w, req.turnId, 'completed', req.outcome ?? 'Intention reviewed; action outcome unknown without a linked receipt', evidence ? structuredClone(evidence) : {});
       }
+      this.inbox?.handled(c.wakes.filter(w => ids.has(w.wakeId)).flatMap(w => w.inboxIds ?? []), false);
       c.wakes = c.wakes.filter(w => !ids.has(w.wakeId));
       c.messages = c.messages.filter(x => !ids.has(x));
       this.commit(); return { ok: true, confirmed: req.wakeIds };

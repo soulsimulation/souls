@@ -77,14 +77,14 @@ export class Wakes {
     this.held = []; // { at, wakes }
     this.delivered = []; // when each delivery was made, the last 24 hours
     this.budget = { hour: 'quiet', day: 24 };
-    this.nextWake = 1;
-    if (saved) for (const key of ['rules', 'next', 'queue', 'held', 'delivered', 'budget', 'nextWake']) {
+    this.nextWake = 1; this.discarded = 0;
+    if (saved) for (const key of ['rules', 'next', 'queue', 'held', 'delivered', 'budget', 'nextWake', 'discarded']) {
       if (saved[key] !== undefined) this[key] = structuredClone(saved[key]);
     }
   }
 
   snapshot() {
-    return structuredClone(Object.fromEntries(['rules', 'next', 'queue', 'held', 'delivered', 'budget', 'nextWake'].map(k => [k, this[k]])));
+    return structuredClone(Object.fromEntries(['rules', 'next', 'queue', 'held', 'delivered', 'budget', 'nextWake', 'discarded'].map(k => [k, this[k]])));
   }
 
   perHour() {
@@ -124,10 +124,15 @@ export class Wakes {
   merge(wakes) {
     for (const w of wakes) {
       const e = this.queue.find((x) => w.wakeId ? x.wakeId === w.wakeId : x.rule === w.rule);
-      if (e) Object.assign(e, { why: w.why, at: w.at, count: e.count + w.count, ...(w.untrusted ? { untrusted: true } : {}) });
+      if (e) Object.assign(e, { why: w.why, at: w.at, count: e.count + w.count, ...(w.untrusted ? { untrusted: true } : {}),
+        ...(w.inboxIds ? { inboxIds: [...new Set([...(e.inboxIds ?? []), ...w.inboxIds])].slice(-64) } : {}) });
       else this.queue.push({ ...w, wakeId: w.wakeId ?? `wake-${this.nextWake++}` });
     }
-    this.queue = this.queue.slice(-QUEUE_MOST);
+    if (this.queue.length > QUEUE_MOST) {
+      const priority = { people: 0, promises: 1, events: 2 };
+      this.discarded += this.queue.length - QUEUE_MOST;
+      this.queue = this.queue.sort((a, b) => (priority[a.priority] ?? 2) - (priority[b.priority] ?? 2)).slice(0, QUEUE_MOST);
+    }
   }
 
   /** Held wakes older than HELD_MS go back to the queue; what queued since is newer, so its why stands. */
@@ -149,14 +154,14 @@ export class Wakes {
   }
 
   /** What a reader is handed now: the whole queue, as one delivery charged once, if the budget allows; else none. */
-  deliver(now) {
+  deliver(now, { charge = true } = {}) {
     this.expire(now);
-    if (!this.queue.length || this.over(now)) return [];
+    if (!this.queue.length || (charge && this.over(now))) return [];
     const priority = { people: 0, promises: 1, events: 2 };
     const wakes = this.queue.sort((a, b) => (priority[a.priority] ?? 2) - (priority[b.priority] ?? 2));
     this.queue = [];
     this.held.push({ at: now, wakes });
-    this.delivered.push(now);
+    if (charge) this.delivered.push(now);
     return wakes;
   }
 
@@ -187,9 +192,11 @@ export class Wakes {
     return {
       rules: this.rules.map((r) => ({ id: r.id, when: r.when, why: r.why, fired: r.fired, ...(r.called ? { called: true } : {}),
         expiresAt: r.expiresAt === null ? null : new Date(r.expiresAt).toISOString() })),
-      queued: this.queue, held: this.held.reduce((n, g) => n + g.wakes.length, 0),
+      discarded: this.discarded, queued: this.queue, held: this.held.reduce((n, g) => n + g.wakes.length, 0),
       budget: { ...this.budget, perHour: this.perHour(),
-        deliveredLastHour: this.delivered.filter((t) => now - t < HOUR_MS).length, deliveredLast24h: this.delivered.length },
+        deliveredLastHour: this.delivered.filter((t) => now - t < HOUR_MS).length, deliveredLast24h: this.delivered.length,
+        hourLeft: this.perHour() === null ? null : Math.max(0, this.perHour() - this.delivered.filter(t => now - t < HOUR_MS).length),
+        dayLeft: this.budget.day === null ? null : Math.max(0, this.budget.day - this.delivered.length) },
     };
   }
 

@@ -65,3 +65,35 @@ test('confirmed, released and cancelled outcomes are explicit; action evidence m
   assert.equal(f.a.snapshot().outcomes.at(-1).event, 'cancelled');
   assert.throws(() => f.a.authorize({ turnId: 't2', generation: 'g1' }), { code: 'away-claim-missing' });
 });
+
+test('kept inbox is durable with its people wake; handled replay stays gone while later arrivals stay queued', async () => {
+  const { KeptInbox } = await import('./inbox.mjs');
+  const state = {}, wakes = new Wakes('me'); let saved;
+  const save = () => { state.wake = wakes.snapshot(); saved = structuredClone(state); };
+  const inbox = new KeptInbox({ state, save, now: () => 5000, wake: inboxIds => wakes.merge([{ rule: 'kept-inbox', why: 'words', at: 1000, count: 1, inboxIds, priority: 'people' }]) });
+  const barrier = () => ({ enabled: true, generation: 'g1', delivered: [1000] });
+  const a = new Away({ state, wakes, save, inbox, barrier, mail: () => [], now: () => 5000 });
+  const frame = id => ({ version: 1, items: [{ id, speaker: 'Ada', kind: 'whisper', words: 'old words', saidAt: 1000, untrusted: true }], losses: { overflow: 0, expired: 0 }, lossId: 'zero', coverage: { complete: false } });
+  inbox.receive(frame('one'), () => { assert.equal(saved.wake.queue[0].inboxIds[0], 'one'); });
+  const id = a.snapshot().pending[0].wakeId;
+  a.op({ do: 'claim', generation: 'g1', turnId: 't', wakeIds: [id] });
+  const b = a.brief({ generation: 'g1', turnId: 't' });
+  assert.equal(b.inbox.items[0].ageMs, 4000); assert.equal(b.inbox.items[0].untrusted, true);
+  assert.equal(b.budget.hourLeft, 3); assert.equal(b.ownerBudget.hourLeft, 3);
+  inbox.receive(frame('two'), () => {});
+  a.op({ do: 'confirm', generation: 'g1', turnId: 't', wakeIds: [id] });
+  inbox.receive(frame('one'), () => {});
+  assert.deepEqual(inbox.view().items.map(i => i.id), ['two']);
+  assert.deepEqual(saved.inbox.items.map(i => i.id), ['two']);
+  assert.equal(a.snapshot().pending.length, 1);
+});
+
+test('owner off releases a persisted claim before delivering without another wake charge', () => {
+  const f = fixture(); queued(f);
+  claim(f, f.a.snapshot().pending.map(w => w.wakeId));
+  f.off();
+  assert.equal(f.a.ownerWakes().length, 1);
+  assert.equal(f.wakes.delivered.length, 1);
+  f.a.ownerConfirm();
+  assert.equal(f.wakes.held.length, 0);
+});

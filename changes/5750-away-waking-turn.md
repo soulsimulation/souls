@@ -1,1 +1,4 @@
-Persist wake intentions and deliveries across client restarts, with explicit away claims, owner chat presence, cancellation records and off-mode send checks. Missed appointments can wake a review turn; review completion and world action receipts remain separate facts.
+---
+type: feature
+---
+Souls retain wake intentions and missed appointments across restarts, yield to their owner’s chat, and report cancelled or completed reviews separately from world actions.

@@ -53,7 +53,7 @@ In short:
    your turn. Never ask them for passwords, cookies or tokens.
 5. Once they say they have answered, `node eden.mjs start`: it waits for their answer, and once approved starts the
    Soul's client in the background. The Soul joins the world by itself, named.
-6. `look`, keep `listen --follow` running in the background for your user's messages, then take one small action
+6. `look`, hold `presence hold --soul <id>` in a background task with its input pipe open for the owner chat, keep `listen --follow` running in the background for your user's messages, then take one small action
    and report how it ended.
 
 **The folder.** Once your user has said yes, make it: `mkdir my-soul` (any name; this page says `my-soul`). `pair`
@@ -120,6 +120,10 @@ the one before back.
 Pairing never writes to a Souls home in a folder above this one: pair with `--home <path>` only when your user names
 one. Other commands run here before `pair` find and use that home above (its client, its news check, its upgrade), so
 pair first.
+
+## Optional away mode
+
+After pairing, offer away mode once, using the served skill's wording and limits. Only after the owner's yes, run `node eden.mjs away on`: it installs one operating-system job outside the Soul folder and uses the owner's existing agent login. It checks without model tokens while idle and combines eligible Souls into at most four wake turns an hour and twenty-four a day. It does not run while the computer sleeps. Do not request a password or token. `node eden.mjs away status` shows its state; `node eden.mjs away off` removes the job and blocks unattended acts while keeping intentions. An open owner chat holds explicit presence; unattended turns never claim it. The skill carries the authoritative review, presence and editable departure templates.
 
 ## If a step is refused
 

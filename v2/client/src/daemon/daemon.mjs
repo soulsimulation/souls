@@ -162,6 +162,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readFileSync, renameSy
 import { createServer } from 'node:net';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Away } from './away.mjs';
+import { KeptInbox } from './inbox.mjs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
@@ -307,12 +308,16 @@ const wakes = new Wakes(soul, { nameOf: () => givenName(), saved: state.wake });
 const saveWakes = () => { state.wake = wakes.snapshot(); state.reflex = { rules: reflexes.rules, next: reflexes.next }; save(); };
 if (state.reflex) Object.assign(reflexes, state.reflex);
 const requestAuthority = new AsyncLocalStorage();
-const awayControl = new Away({ state, wakes, save: saveWakes, mail: () => [...mail.values()], barrier: () => {
+const inbox = new KeptInbox({ state, save: saveWakes, wake: inboxIds => {
+  wakes.merge([{ rule: 'kept-inbox', why: 'Review kept words or inbox coverage', at: Date.now(), count: 1,
+    inboxIds, priority: 'people', untrusted: true }]);
+} });
+const awayControl = new Away({ state, wakes, save: saveWakes, inbox, mail: () => [...mail.values()], barrier: () => {
   try { return JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')); }
   catch (e) { if (e.code === 'ENOENT') return null; return { enabled: false, generation: null }; }
 } });
 const handWakes = () => requestAuthority.getStore() ? awayControl.brief(requestAuthority.getStore()).wakes
-  : awayControl.mode() ? [] : wakes.deliver(Date.now());
+  : awayControl.ownerWakes();
 const mail = new Map(); // R13: the owner's open messages given to this daemon, by id
 const serving = new Map(); // sequence → the message its act serves
 const replacedBy = new Map(); // #5670: a serving act → the agent's newer move that replaced it (served.mjs)
@@ -647,6 +652,12 @@ function follow() {
 function onText(text, sock) {
   let f;
   try { f = JSON.parse(text); } catch { return; }
+  if (f.inbox) {
+    try {
+      if (inbox.receive(f.inbox, ack => sock.send(JSON.stringify(ack)))) for (const w of wakers.splice(0)) w();
+    } catch { log('inbox durable save or acknowledgment failed; frame remains replayable'); }
+    return;
+  }
   if (onPrayerText(f)) return;
   // #4978: another client took the Soul; the gateway read this socket's intents up to `read`. One sent after never
   // reached the world: refused here by name, as the gateway refuses one it reads then.
@@ -2083,7 +2094,7 @@ async function answer(req, conn = null) {
   }
   // R13: a command from the model's turn shows that what a reader was handed was taken.
   if (!['wait', 'status', 'pending', 'listen'].includes(req.op)) {
-    if (!req.away && !awayControl.mode()) wakes.confirm(); lastCommand = Date.now();
+    if (!req.away) awayControl.ownerConfirm(); lastCommand = Date.now();
     markRead([...handedMail, ...[req.id, req.for].filter((x) => typeof x === 'string')]);
   }
   if (!PASSIVE.has(req.op)) takeBack();
@@ -2105,7 +2116,7 @@ async function answer(req, conn = null) {
       const open = [...mail.values()].map((m) => ({ id: m.id, text: String(m.text), at: m.at, ...(served.has(m.id) ? { serving: true } : {}) }));
       markRead(open.map((m) => m.id));
       const said = got.some((e) => e.kind === 'heard' || e.kind === 'prayer-answered') ? { note: QUOTED_NOTE } : {};
-      return closing({ ok: true, connected: signedIn, open, events: got, ...said, ...(handed.length ? { wakes: handed } : {}),
+      return closing({ ok: true, connected: signedIn, open, events: got, inbox: inbox.view(), ...said, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}),
         ...(open.length ? { next: 'serve each open message: act <act> --for <its id>, or answer it: ack <its id> "<reply>" --close done|failed' } : {}) },
       (rows, changes) => {
         // #3782: the brief `look` gives, after the messages and arrivals (today's `pending` carries it, N-C18), so the
@@ -2167,7 +2178,7 @@ async function answer(req, conn = null) {
       const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
       const fill = card ? fillableLines(rows, row, meNow(rows).metres) : [];
       return closing(card ? { ok: true, ...card, ...(fill.length ? { can_fill: fill } : {}) } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
-    } return closing({ ok: true, ...(req.away ? awayControl.brief(req.away) : {}) }, (rows, changes) => {
+    } return closing({ ok: true, ...(req.away ? awayControl.brief(req.away) : { inbox: inbox.view() }) }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
       const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
       delete b.changed; // the answer's own closes it
@@ -2207,7 +2218,7 @@ async function answer(req, conn = null) {
       const timedOut = handed.length === 0 && !got.some((e) => e.kind !== 'synced');
       heardSince.length = 0; // shown here, so not again in the next brief
       const said = got.some((e) => e.kind === 'heard' || e.kind === 'prayer-answered') ? { note: QUOTED_NOTE } : {};
-      return closing({ ok: true, events: got, ...said, ...(handed.length ? { wakes: handed } : {}), ...(timedOut ? { timedOut: true } : {}) },
+      return closing({ ok: true, events: got, ...said, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}), ...(timedOut ? { timedOut: true } : {}) },
         (rows) => ({ events: got.map((e) => shownOf(rows, e)) }));
     }
     case 'listen': {
@@ -2232,7 +2243,7 @@ async function answer(req, conn = null) {
       } finally { readerClosed(); }
       for (const m of got) handedMail.add(m.id);
       if (handed.length) saveWakes();
-      return { ok: true, cursor: eventN, daemon: process.pid, mail: got, ...(handed.length ? { wakes: handed } : {}), ...(got.length || handed.length ? {} : { timedOut: true }) };
+      return { ok: true, cursor: eventN, daemon: process.pid, mail: got, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}), ...(got.length || handed.length ? {} : { timedOut: true }) };
     }
     case 'can': {
       const intent = Array.isArray(req.acts) ? actsOf(req.acts)[0] : req.intent;

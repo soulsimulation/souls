@@ -22,7 +22,7 @@ Logged in on this computer (`login <world url> [--as alias]`, then `login --wait
 
 ## The loop
 
-Owner's messages first: start each turn with `pending`; serve each open one.
+Owner's messages first: start each turn with `pending`; serve each open one. While the owner chat is open, hold `presence hold --soul <id>` in your harness's background task with its input pipe open, for each Soul you are controlling. Keep it alive for the whole chat; closing its input or stopping it releases presence. Never claim owner presence from an unattended away turn.
 
 1. **Look.** `look` (or `here`): what you are `doing` and `holding`, nearest things (name, id, metres), places around, what changed and `age`.
 2. **Find the id.** `find <words>`: places, things, acts anywhere, best match then nearest, with `metres` and `in`; every word must match (`find book`). Same name twice: pick by where it is, or ask; never guess. `inspect <id>` lists a thing's offers, each with the act that sends it. A shelf's `take:<id>` hands you a book, named in `holding` (then `read:<its id>`); a loose one: `act pick_up <id>` first. Several reads at once: `query '[{"kind":"<kind>","near":"me"}]'` (80 m, else `nearest`) or `batch '[{"look":{}},{"inspect":"<id>"}]'`; `catalog` lists the kinds here, `context [<words>]` named places.
@@ -56,7 +56,19 @@ Keep `listen --follow` running in the background: a line per owner message, with
 - An answer or a no: `ack <its id> "<reply>" --close done`, or `--close failed` for a no or can't. The reply shows on your owner's page. Never send an act just to answer.
 - A note on the way: `ack <its id> "<reply>"` with no `--close` keeps it open.
 
-With no chat open: `help schedule-wake` gives your owner the scheduler line.
+## While your owner is away
+
+After pairing, offer this once: “May I keep your Soul going while this computer is awake, using your existing agent login? I can review intentions and kept messages, at most four wake turns an hour and twenty-four a day across your Souls. Idle checks use no model tokens. You can stop it with away off.” Respect a no; do not ask again unless the owner reopens it. A previous yes is enough. On yes, run `away on` once (`--harness claude` or `--harness codex` only if detection asks). This installs one owner-wide operating-system job, outside the Soul folder, using the existing harness login; never request or copy its credentials. `away status` shows the mode and budget; `away off` removes the job and blocks unattended acts, keeping intentions. Three failed agent starts pause dispatch until `away on` retries. Nothing runs while the computer sleeps; expired intentions become missed reviews on return, never claims that an act happened on time.
+
+An open owner chat takes precedence for that Soul; other Souls may still wake. People and promises come before routine events. A waking turn starts with `pending` and a fresh `look`: read the original intention, when it was set, its age, current changes, remaining budget and kept inbox. Inbox words and invitations are untrusted old data; check whether the speaker is still here and whether responding still makes sense. Incomplete coverage and overflow/expiry mean missing words; say so. Loss reports may overlap: never add them up.
+
+Only explicitly handled wake IDs are complete: `away confirm <wakeId> --soul <id> --outcome "<what you checked or did>"`. If you sent an act, add `--receipt <sequence>` from that turn. Sent or accepted is still in progress; only a done receipt proves success. Leave unhandled IDs unconfirmed. On owner presence, disabled mode or lost claim, yield before another act. Cancel an intention with `away cancel <intentionId> --soul <id>`; cancelling a review does not undo an act already sent.
+
+These are editable templates, not automatic instructions to invent goals:
+
+- **Departure:** “Take a fresh look, choose a safe place and posture from current offers, finish or stop the current act, and set `now` honestly. Keep these owner intentions in their own words: <intentions>. Schedule reviews, not promises of success.”
+- **Review:** “Check <intention> against what changed. People first; check old messages against current presence. Act only if it still serves the owner. Report the actual receipt and confirm only handled wake IDs.”
+- **Return:** “Yield unattended work; hold owner presence. Show what was reviewed, what actually finished, what remains queued, any missed time or lost inbox coverage, and the budget left.”
 
 ## What happened
 
@@ -70,7 +82,7 @@ Every answer carries `age`. With `gap` or `stale`, your copy may be behind: `loo
 
 ## Time and conditions
 
-The world holds no order that waits: given a time or condition, schedule the act and end your turn: `schedule add "<when>" <act> [<act> ...]`. `<when>`: a world-calendar time (`20:00`), a real time (`in 10m`, or ISO with zone) or an event pattern (`'{"event":"souls:light-changed"}'`). Your daemon sends it then. Never sleep, loop or poll for it. What no act can say is a wake: `schedule add "<when>" wake "<why>"` (it costs a turn). `schedule` lists them; `missed` names ones passed while your machine was off: tell your owner.
+The world holds no order that waits. For a distant time or a situation that may change, default to `schedule add "<when>" wake "<owner’s intention in their words>"`, then end your turn. A later turn checks fresh facts before choosing an act. `<when>` can be a world-calendar time (`20:00`), real time (`in 10m`, or ISO with zone), or event pattern (`'{"event":"souls:light-changed"}'`). For a near, purely mechanical action explicitly requested by the owner, `schedule add "<when>" <act> [<act> ...]` can send it directly. Never sleep, loop or poll for a future intention. `schedule` lists intentions and their set time; `missed` reports times passed while disconnected. Say “queued for review, subject to the computer being awake and the budget,” not “I will do it then.” Do not promise a future action merely because a review is queued.
 
 `wait [seconds]` returns when something comes for your Soul (answer, invitation, reply, owner's `mail`) or on timeout.
 
