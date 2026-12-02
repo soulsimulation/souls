@@ -37,16 +37,18 @@ node tools/playtest/away/plumbing.mjs --checkout "$CHECKOUT" \
   --out .local/away/wall-baseline-1 --quiet-window
 ```
 
-Run with `--due 3600` for the real sixty-minute wake, at least twice over the
-tranche. `--due 60,300` checks one- and five-minute wakes. `--souls 20` scales
+Run with `--due 3600` for a real sixty-minute stand-in wake. This is plumbing
+only; the two required long cases use real directors. `--due 60,300` checks one-
+and five-minute wakes. `--souls 20` scales
 the fixture. All homes and world data stay under the output folder. The runner
 accepts prebuilt artifacts only and refuses without the coordinator-confirmed
 quiet window. A build or high load detected while running invalidates measured
 status. Run detached and keep the foreground chat available. These real-world
 paths have not yet been exercised by this first-stage change.
 
-Director work uses the shared `arena/adapters/codex-headless.mjs` adapter with
-the exact models and repeats in `scenes.json`, and the harness's existing login.
+Director work requires the exact models and repeats in `scenes.json`, and the
+harness's existing login. The shared Codex adapter is available, but its native
+instruction provenance must satisfy the same clean-context condition.
 No model substitution is allowed. Each director receives only the served skill,
 the public client and one owner ask; a fresh scene uses a fresh director session.
 Implementation context and failure hints never enter its prompt. The fixture
@@ -117,7 +119,10 @@ and effort but includes a global instruction source. The supported prompt-input
 diagnostic confirms loaded guidance; setting the project documentation limit
 to zero does not remove it. The transport therefore refuses before any model
 turn. Inherited MCP servers were successfully disabled with their supported
-`enabled` settings. No authentication file was inspected or copied.
+`enabled` settings. `skills.include_instructions=false` suppresses the installed
+skills catalog; the sole global instruction source remains loaded. CLI
+`--ignore-user-config` skips the user configuration file, not global guidance.
+No authentication file was inspected or copied.
 
 Measured runs will use fresh collaboration directors through a transparent
 fixture bridge when the coordinator allocates their slots. The actual
@@ -126,3 +131,21 @@ authority tag on client calls and correlate actual daemon outcomes; an empty
 queue never proves completion. This bridge does not prove native Codex
 subprocess setup. Director turns, tokens, transport overhead and observer
 overhead remain separately observed measures.
+
+`actor.mjs` installs the fixture's transparent `codex` executable and prepares
+fresh actor folders. Each folder contains the served skill and a client wrapper
+with immutable authority. The owner setup wrapper has no away tags. A waking
+wrapper embeds every `SOULS_AWAY_` tag received from the actual dispatcher;
+inherited tags cannot leak between actors. No home records or credentials are
+copied. The controller supplies the unchanged dispatcher prompt and only the
+wrapper's equivalent client command as transport context.
+
+`bridge.mjs` writes a private request when the dispatcher starts it. The
+controller allocates exactly one fresh real actor with the requested model and
+effort, then supplies that actor's observed completion and identity. Missing
+usage remains null. A matching completed response exits successfully; this
+means only that the actor turn finished. Actual daemon wake outcomes and public
+stream evidence establish handling. Timeout or dispatcher cancellation writes
+a cancellation marker and fails. Never infer handling from an empty queue.
+Controller dispatch and response delay are recorded separately from product
+schedule latency. These fixtures do not establish native subprocess behavior.

@@ -26,6 +26,7 @@ export async function openDirector({ folder, model, log, executable = 'codex', t
   if (process.env.CODEX_HOME) env.CODEX_HOME = process.env.CODEX_HOME;
   const args = ['app-server', '--listen', 'stdio://', '-c', 'project_doc_max_bytes=0', '-c', 'developer_instructions=""',
     '-c', 'model_reasoning_effort="high"', '-c', 'features.apps=false', '-c', 'features.plugins=false',
+    '-c', 'skills.include_instructions=false',
     '-c', 'mcp_servers.node_repl.enabled=false', '-c', 'mcp_servers.openaiDeveloperDocs.enabled=false',
     '-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true', '-c', 'approval_policy="never"'];
   const child = spawn(executable, args, { cwd: folder, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
