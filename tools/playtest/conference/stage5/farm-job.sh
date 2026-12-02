@@ -30,6 +30,7 @@ mkdir -p "$C/tmp"
 T=$HOME/.rustup/toolchains/1.94.0-x86_64-unknown-linux-gnu
 for f in rustc cargo; do [ -x "$T/bin/$f" ] || stop "1.94.0 has no $f"; done
 command -v caddy > /dev/null || stop "no caddy"
+command -v ffmpeg > /dev/null || stop "no ffmpeg"
 PKG=$S/v2/target/wasm-load/pkg
 (
   # the builds' own caches and homes, all in this lane's setup folder
@@ -56,6 +57,10 @@ PKG=$S/v2/target/wasm-load/pkg
   echo "== $(date -u) page and character set"
   corepack pnpm --filter @souls/web build
   corepack pnpm build:viewer
+  # the body catalogue the Souls wear from: a new folder each job (the builder writes into its own new folder, and its
+  # own temporary folder under the checkout's .local/import-body, which it removes itself)
+  echo "== $(date -u) body catalogue"
+  node v2/tools/import-body/presets.ts --out "$C/bodies-${2:-setup}"
 )
 export V2_BIN=$CARGO_TARGET_DIR/release SOULS_REPLICA_PKG=$PKG BRAIN_MODE=fake PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64
 unset PLAYWRIGHT_BROWSERS_PATH
@@ -73,9 +78,21 @@ echo "$p" | node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8"))
 
 echo "== $(date -u) load before the run"
 uptime
+# the clip is filmed only on a quiet farm: a 1-minute load under 16 of 48 CPUs (set before any run)
+load=$(cut -d' ' -f1 /proc/loadavg)
+node -e "process.exit(Number('$load') < 16 ? 0 : 1)" || stop "the farm is loaded ($load), so no clip is filmed now"
 echo "== $(date -u) the run (real seats, fake world minds)"
 rc=0
-node tools/playtest/conference/stage5/real-agents.mjs run --dir "$R" --film --minutes 15 > "$FARM_DATA/${2}.out" 2>&1 || rc=$?
+node tools/playtest/conference/stage5/real-agents.mjs run --dir "$R" --bodies "$C/bodies-$2" --film --minutes 15 > "$FARM_DATA/${2}.out" 2>&1 || rc=$?
+echo "== $(date -u) load after the run"
+uptime
+if [ -f "$R/page.webm" ]; then
+  echo "== the clip, measured (ffprobe: size, duration, frames counted)"
+  ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=width,height,r_frame_rate,avg_frame_rate,nb_read_frames -show_entries format=duration -of json "$R/page.webm"
+  mkdir -p "$R/frames"
+  ffmpeg -v error -i "$R/page.webm" -vf fps=1 "$R/frames/f%04d.png"
+  ls "$R/frames" | wc -l
+fi
 echo "== $(date -u) the run ended with exit $rc; its last lines:"
 tail -40 "$FARM_DATA/${2}.out" | cut -c1-300
 echo "== processes still naming this run's folder (listed only, nothing is stopped)"
