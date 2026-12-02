@@ -22,7 +22,9 @@ use sim::log::{FileStore, Log};
 use sim::text::{Grade, Store};
 use worldd::answers::{self, STATE};
 
+mod full_pipe;
 mod world_child;
+use full_pipe::fill;
 use world_child::SpawnWorld;
 
 thread_local! {
@@ -2652,6 +2654,143 @@ fn r15_an_old_writer_is_fenced_and_never_overwrites_a_new_one_s_head() {
     old.kill();
     new.kill();
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #5634: a still world goes to sleep (exit 75) whether its stdout, where it says so, is read (the control), has no
+/// reader, or is a full pipe nothing reads; its stderr is read throughout. Before, the watch said `asleep` first: with
+/// no reader that panicked its thread, and a full pipe never returned, so the world never slept. The three run side by
+/// side, each with its own world, against one stand-in alarm daemon that acknowledges every alarm.
+#[test]
+fn w5634_a_still_world_sleeps_whatever_its_stdout_is() {
+    use std::os::unix::net::UnixListener;
+    let d = scratch("5634s");
+    let alarms = d.join("alarms");
+    let daemon = UnixListener::bind(&alarms).expect("the alarm socket");
+    std::thread::spawn(move || {
+        for mut c in daemon.incoming().flatten() {
+            let mut line = String::new();
+            let _ = BufReader::new(c.try_clone().unwrap()).read_line(&mut line);
+            let _ = c.write_all(b"ok\n");
+        }
+    });
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let runs: Vec<_> = ["open", "closed", "full"]
+            .into_iter()
+            .map(|case| {
+                let (d, alarms) = (&d, &alarms);
+                scope.spawn(move || sleeps(d, alarms, case))
+            })
+            .collect();
+        runs.into_iter()
+            .filter_map(|r| r.join().expect("a case runs").err())
+            .collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// One case of [`w5634_a_still_world_sleeps_whatever_its_stdout_is`]: none, or what went wrong.
+// A real process on the real clock: the quiet minute before a sleep is real time.
+#[allow(clippy::disallowed_methods)]
+fn sleeps(d: &Path, alarms: &Path, case: &str) -> Result<(), String> {
+    let d = d.join(case);
+    std::fs::create_dir_all(&d).expect("a folder");
+    let (dir, ..) = seeded(&d);
+    let (out, pipe) = std::io::pipe().expect("a pipe");
+    let mut c = worldd();
+    c.args(["serve", "--dir"])
+        .arg(&dir)
+        .arg("--socket")
+        .arg(d.join("s"))
+        .arg("--sleep")
+        .arg(alarms)
+        .args(["--world-name", case])
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE")
+        .stdout(pipe.try_clone().expect("its stdout"))
+        .stderr(Stdio::piped());
+    let mut child = c.spawn_world().expect("worldd serve starts");
+    // It holds a copy of the pipe's write end: kept, the world's stdout would never end.
+    drop(c);
+    let err = child.stderr.take().expect("its stderr");
+    let errs = std::thread::spawn(move || {
+        let mut all = String::new();
+        let _ = BufReader::new(err).read_to_string(&mut all);
+        all
+    });
+    // Its stdout is read until it listens; then, by the case, read on, left with no reader, or full and unread.
+    let (tx, listening) = channel();
+    std::thread::spawn(move || {
+        let mut r = BufReader::new(out);
+        let mut l = String::new();
+        while r.read_line(&mut l).is_ok_and(|n| n > 0) {
+            if l.starts_with("listening") {
+                let _ = tx.send(Some(r.into_inner()));
+                return;
+            }
+            l.clear();
+        }
+        let _ = tx.send(None);
+    });
+    let Ok(Some(out)) = listening.recv_timeout(Duration::from_secs(60)) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("{case}: it does not listen within 60 s"));
+    };
+    let mut held = None;
+    let rest = match case {
+        "open" => {
+            drop(pipe);
+            Some(std::thread::spawn(move || {
+                let mut all = String::new();
+                let _ = BufReader::new(out).read_to_string(&mut all);
+                all
+            }))
+        }
+        "closed" => {
+            drop(pipe);
+            drop(out);
+            None
+        }
+        _ => {
+            fill(pipe);
+            // Kept open and unread until it has ended.
+            held = Some(out);
+            None
+        }
+    };
+    let end = Instant::now() + Duration::from_secs(150);
+    let status = loop {
+        if let Some(s) = child.try_wait().expect("its state") {
+            break Some(s);
+        }
+        if Instant::now() > end {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    drop(held);
+    let errs = errs.join().unwrap_or_default();
+    let from = errs.char_indices().rev().nth(1500).map_or(0, |(i, _)| i);
+    let tail = &errs[from..];
+    println!("5634 {case}: {status:?}");
+    match status {
+        Some(s) if s.code() == Some(75) => {}
+        Some(s) => return Err(format!("{case}: ended {s}, not asleep: {tail}")),
+        None => return Err(format!("{case}: never slept within 150 s: {tail}")),
+    }
+    if let Some(rest) = rest {
+        let said = rest.join().unwrap_or_default();
+        if !said.contains("asleep: next due") {
+            return Err(format!("{case}: `asleep` is not said"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
 }
 
 /// R15 (0.133): a world whose stream's backup is behind (every write to the store refused) and that goes to sleep

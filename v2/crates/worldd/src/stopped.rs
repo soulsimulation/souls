@@ -215,4 +215,130 @@ mod tests {
             assert_eq!(hook, said == Some(true), "{case}: {err}");
         }
     }
+
+    const NO_HOOK: &str = "SOULS_5634_NO_HOOK";
+
+    /// Writes to `pipe` until it takes no more, and leaves a writer on it that fills any room it gets, until its reader
+    /// goes.
+    // A real pipe on the real clock.
+    #[allow(clippy::disallowed_methods)]
+    fn fill(pipe: std::io::PipeWriter) {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        let mut writer = pipe.try_clone().expect("its writer");
+        std::thread::spawn(move || while writer.write_all(&[b'.'; 512]).is_ok() {});
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut full = 0;
+        while full < 10 {
+            assert!(Instant::now() < until, "the pipe fills");
+            let mut p = libc::pollfd {
+                fd: pipe.as_raw_fd(),
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            // SAFETY: one descriptor, which `pipe` holds open; no wait.
+            let room = unsafe { libc::poll(&mut p, 1, 0) } != 0;
+            full = if room { 0 } else { full + 1 };
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// #5634: a world asked to stop before any stop hook is set (start-up, recovery, a public stream still refused)
+    /// ends by the signal within the line's half second, whether its stderr is read (the line said), has no reader, or
+    /// is a full pipe nothing reads. The handler wrote the line itself before: a full pipe held the thread that took
+    /// the signal, and the world ran on.
+    // Real processes on the real clock.
+    #[allow(clippy::disallowed_methods)]
+    #[test]
+    fn w5634_a_stop_with_no_hook_ends_by_the_signal_whatever_stderr_is() {
+        if std::env::var_os(NO_HOOK).is_some() {
+            install();
+            println!("\ninstalled");
+            // Never left running: well past the test's own wait.
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        let ms = Duration::from_millis;
+        let mut wrong = Vec::new();
+        for case in ["open", "closed", "full"] {
+            let (said, pipe) = std::io::pipe().expect("a pipe");
+            let mut child = Ended(
+                Command::new(std::env::current_exe().expect("this test"))
+                    .args([
+                        "--exact",
+                        "stopped::tests::w5634_a_stop_with_no_hook_ends_by_the_signal_whatever_stderr_is",
+                        "--nocapture",
+                    ])
+                    .env(NO_HOOK, "1")
+                    .stdout(Stdio::piped())
+                    .stderr(pipe.try_clone().expect("its stderr"))
+                    .spawn()
+                    .expect("the process starts"),
+            );
+            let out = child.0.stdout.take().expect("its stdout");
+            let (tx, lines) = channel();
+            std::thread::spawn(move || {
+                for l in BufReader::new(out).lines().map_while(Result::ok) {
+                    let _ = tx.send(l);
+                }
+            });
+            let until = Instant::now() + ms(20_000);
+            while lines
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|e| panic!("{case}: not installed within 20 s: {e}"))
+                != "installed"
+            {}
+            let said = match case {
+                "open" => {
+                    drop(pipe);
+                    Some(said)
+                }
+                "closed" => {
+                    drop(pipe);
+                    drop(said);
+                    None
+                }
+                _ => {
+                    fill(pipe);
+                    // Kept open and unread until it has ended.
+                    Some(said)
+                }
+            };
+            let sent = Instant::now();
+            // SAFETY: a signal to this test's own child, not yet waited for.
+            assert_eq!(
+                unsafe { libc::kill(child.0.id() as libc::pid_t, libc::SIGTERM) },
+                0
+            );
+            let ended = loop {
+                if let Some(status) = child.0.try_wait().expect("its state") {
+                    break Some((status, sent.elapsed()));
+                }
+                if sent.elapsed() > ms(5_000) {
+                    break None;
+                }
+                std::thread::sleep(ms(5));
+            };
+            let Some((status, took)) = ended else {
+                wrong.push(format!("{case}: still running 5 s after SIGTERM"));
+                continue;
+            };
+            println!("{case}: {status} after {} ms", took.as_millis());
+            if status.signal() != Some(libc::SIGTERM) || took > ms(2_000) {
+                wrong.push(format!("{case}: {status} after {took:?}"));
+            }
+            if let (Some(mut said), "open") = (said, case) {
+                let (tx, read) = channel();
+                std::thread::spawn(move || {
+                    let mut err = String::new();
+                    let _ = tx.send(said.read_to_string(&mut err).map(|_| err));
+                });
+                let err = read.recv_timeout(ms(10_000)).expect("its stderr ends");
+                if !err.is_ok_and(|e| e.ends_with("worldd: stopped by SIGTERM\n")) {
+                    wrong.push(format!("{case}: the line is not said last"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }

@@ -5,12 +5,14 @@
 // Times the process it watches: the wall-clock rule (K7) binds the engine, not its tests.
 #![allow(clippy::disallowed_methods)]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+mod full_pipe;
 mod world_child;
+use full_pipe::fill;
 use world_child::SpawnWorld;
 
 /// Runs `worldd --dir` with `args`, gathering its output lines until `done` holds for one, the process ends, or 20 s
@@ -128,4 +130,94 @@ fn k7_a_tick_held_for_good_ends_the_process_at_the_hard_limit() {
         t.elapsed() < Duration::from_secs(10),
         "ended at the given hard limit, not the default"
     );
+}
+
+/// #5634: a tick held for good ends the process at the hard limit, exit 86, whatever its stderr is: read (the
+/// control), with no reader, or a full pipe nothing reads. Its stdout is read throughout. Before, the watchdog's first
+/// print to a stderr with no reader panicked its thread, and to a full pipe never returned: a wedged world ran on.
+#[test]
+fn w5634_a_wedged_clock_ends_the_process_whatever_stderr_is() {
+    let mut wrong = Vec::new();
+    for case in ["open", "closed", "full"] {
+        let dir = std::env::temp_dir().join(format!("worldd-5634-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (said, pipe) = std::io::pipe().expect("a pipe");
+        let mut c = Command::new(env!("CARGO_BIN_EXE_worldd"));
+        c.arg("--dir")
+            .arg(&dir)
+            .args(["--stall-at", "40", "--watchdog-hard-ms", "1500"])
+            .stdout(Stdio::piped())
+            .stderr(pipe.try_clone().expect("its stderr"));
+        let mut child = c.spawn_world().expect("worldd starts");
+        // It holds a copy of the pipe's write end: kept, the world's stderr would never end.
+        drop(c);
+        let out = child.stdout.take().expect("its output");
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        // Ticking, well before the held tick 40 (2 s in).
+        let until = Instant::now() + Duration::from_secs(20);
+        while !rx
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .is_ok_and(|l| tick_of(&l).is_some_and(|n| n >= 2))
+        {
+            assert!(Instant::now() < until, "{case}: it ticks within 20 s");
+        }
+        let said = match case {
+            "open" => {
+                drop(pipe);
+                Some(said)
+            }
+            "closed" => {
+                drop(pipe);
+                drop(said);
+                None
+            }
+            _ => {
+                fill(pipe);
+                // Kept open and unread until it has ended.
+                Some(said)
+            }
+        };
+        let from = Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().expect("its state") {
+                break Some(s);
+            }
+            if from.elapsed() > Duration::from_secs(15) {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        println!("{case}: {status:?} {} ms after", from.elapsed().as_millis());
+        match status {
+            Some(s) if s.code() == Some(86) => {}
+            Some(s) => wrong.push(format!("{case}: ended {s}, not 86")),
+            None => {
+                wrong.push(format!("{case}: still running 15 s on"));
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+        if let (Some(mut said), "open") = (said, case) {
+            let (tx, read) = channel();
+            std::thread::spawn(move || {
+                let mut err = String::new();
+                let _ = tx.send(said.read_to_string(&mut err).map(|_| err));
+            });
+            let err = read
+                .recv_timeout(Duration::from_secs(10))
+                .expect("its stderr ends");
+            if !err.is_ok_and(|e| e.contains("worldd: tick-stalled: no tick for")) {
+                wrong.push(format!("{case}: tick-stalled is not said"));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

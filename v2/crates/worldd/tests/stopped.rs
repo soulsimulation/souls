@@ -1,7 +1,7 @@
 //! D6 (0.132): a served world stopped by SIGTERM or SIGINT leaves one line naming the signal, and still ends by that
 //! signal, as before (no new shutdown behaviour).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use directoryd::directory::stand_in::{KEY_ID, StandIn};
 
+mod full_pipe;
 mod world_child;
+use full_pipe::fill;
 use world_child::SpawnWorld;
 
 fn worldd() -> Command {
@@ -177,36 +179,13 @@ impl World {
         }
     }
 
-    /// Whether its `stopping` thread, the one a stop hook starts, is there (Linux: elsewhere not looked for).
+    /// Whether its `stopping` thread, the one that runs a stop hook (started with the handler, #5634), is there
+    /// (Linux: elsewhere not looked for).
     fn stopping(&self) -> Option<bool> {
         let tasks = std::fs::read_dir(format!("/proc/{}/task", self.0.id())).ok()?;
         Some(tasks.flatten().any(|t| {
             std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.trim() == "stopping")
         }))
-    }
-}
-
-/// Writes to `pipe` until it takes no more, and leaves a writer waiting on it that fills any room it gets, until its
-/// reader goes.
-// A real pipe on the real clock.
-#[allow(clippy::disallowed_methods)]
-fn fill(pipe: std::io::PipeWriter) {
-    use std::os::fd::AsRawFd;
-    let mut writer = pipe.try_clone().expect("its writer");
-    std::thread::spawn(move || while writer.write_all(&[b'.'; 512]).is_ok() {});
-    let until = Instant::now() + Duration::from_secs(10);
-    let mut full = 0;
-    while full < 10 {
-        assert!(Instant::now() < until, "the pipe fills");
-        let mut p = libc::pollfd {
-            fd: pipe.as_raw_fd(),
-            events: libc::POLLOUT,
-            revents: 0,
-        };
-        // SAFETY: one descriptor, which `pipe` holds open; no wait.
-        let room = unsafe { libc::poll(&mut p, 1, 0) } != 0;
-        full = if room { 0 } else { full + 1 };
-        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -280,7 +259,7 @@ fn asked_to_stop(
         listening |= l.starts_with("listening ");
     }
     if cfg!(target_os = "linux") {
-        assert_eq!(world.stopping(), Some(true), "the stop hook is set");
+        assert_eq!(world.stopping(), Some(true), "the stopping thread runs");
     }
     if let Some(store) = store {
         store.refuse_writes(usize::MAX, 503, "");
