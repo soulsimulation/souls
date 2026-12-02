@@ -14,7 +14,7 @@ import {
   conferenceFacts, conferenceGoal, conferenceRecorder, conferenceSeat, conferenceTemplate, judgeConference, movesOf, partReader,
   otherRefusals, readingOf, refusalsOf, rowOf, sourceWords, tapPlays, tapPosts, STAY_US,
 } from './strangers-conference.mjs';
-import { encode } from '../../../../apps/web/node_modules/cborg/cborg.js';
+import { decode, encode } from '../../../../apps/web/node_modules/cborg/cborg.js';
 
 const read = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), 'utf8'));
 const GOAL = conferenceGoal();
@@ -574,6 +574,47 @@ test('the wraps change nothing: the same bytes, answers, errors and posts with t
 const move = (name, fields, node) => entry(0, { node, cause: { by: 'world' }, actor: { by: 'world' }, events: [{ name, fields }] });
 const placed = (at, x, y = 0, more = {}) => ({ node: BODY[0], at, frame: 'g/', place: [x * 1000, y * 1000, 0], vel: [0, 0, 0], ...more });
 const movesIn = (...parts) => movesOf({ souls: [SOULS[0]], rows: parts.map((entries, k) => part(k + 1, reading(), entries)) });
+
+// #5720: real parts, copied from the public stream of a fake-mind conference run on the test farm (strangers-conference-
+// parts/README.md). The first few follow each other; the rest are the run's first parts with a link, an unlink, a set,
+// a pose and an event.
+const PARTS = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-conference-parts');
+const realParts = () => readdirSync(PARTS).filter((f) => /^[0-9]+$/.test(f)).map(Number).sort((a, b) => a - b).map((n) => ({ n, bytes: readFileSync(join(PARTS, String(n))) }));
+/** `bytes` as `stream/lz.rs` packs them, in one run of literals. */
+const lz = (bytes) => { const varint = (n) => (n < 128 ? [n] : [(n & 127) | 128, ...varint(Math.floor(n / 128))]); return Uint8Array.from([...varint(bytes.length), ...varint(bytes.length), ...bytes, 0]); };
+
+test('real parts of a real world are read by the judge whole: every entry, and no break', async () => {
+  const entriesOf = await partReader(), parts = realParts(), v = view({ links: { [BODY[0]]: [OWN] } });
+  assert.ok(parts.length >= 4);
+  const kinds = new Set();
+  for (const { n, bytes } of parts) {
+    const rows = entriesOf(bytes), told = decode(bytes, { useMaps: true }).get(5);
+    assert.equal(rows.length, Number(told), `part ${n}: the entries it says it holds`);
+    for (const r of rows) for (const k of ['links', 'unlinks', 'sets', 'poses', 'events']) if (r[k].length) kinds.add(k);
+  }
+  assert.deepEqual([...kinds].sort(), ['events', 'links', 'poses', 'sets', 'unlinks']);
+  // played in order, as the stream's worker plays them: the ones that follow each other in one record, each other alone
+  const record = (list) => {
+    const rec = conferenceRecorder({ name: 'conference', goal: GOAL, souls: [SOULS[0]], view: v, entriesOf });
+    rec.begin();
+    for (const { n, bytes } of list) { rec.played(bytes); rec.message({ t: 'part', p: { number: n, from: n, to: n } }); }
+    return rec.record.rows;
+  };
+  const run = parts.filter(({ n }, i) => n === parts[0].n + i);
+  const rows = [record(run), ...parts.slice(run.length).map((p) => record([p]))].flat();
+  assert.deepEqual(rows.filter((r) => r.t === 'break'), []);
+  assert.equal(rows.filter((r) => r.t === 'part').length, parts.length);
+});
+
+test('a part whose context travels packed (a format-2 generation) gives the same entries as one whose context is plain', async () => {
+  const entriesOf = await partReader();
+  for (const { n, bytes } of realParts()) {
+    const m = decode(bytes, { useMaps: true });
+    assert.ok(m.get(10) instanceof Uint8Array, `part ${n} has a plain context`);
+    const packed = encode(new Map([...m].map(([k, x]) => [k, k === 10 ? encode(new Map([[1, 2], [2, lz(x)]])) : x])));
+    assert.deepEqual(entriesOf(packed), entriesOf(bytes), `part ${n}`);
+  }
+});
 
 // #5720: on the test farm a lane's folder is a link. The stream worker's `replica` resolves by the hook to the package's
 // path as given; imported by its file URL, the same file is realpathed into a second copy, and a wrap of that copy's
