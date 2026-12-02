@@ -966,15 +966,37 @@ impl Gateway {
     }
 }
 
-/// Lets go of idle grants every [`TIDY`] ([`Gateway::let_go_idle`]) and logs the hub's gauge every [`GAUGE_EVERY`]th
-/// time, for as long as the gateway runs.
+/// Lets go of idle grants every [`TIDY`] ([`Gateway::let_go_idle`]); every [`GAUGE_EVERY`]th time, gives the memory
+/// of grants let go since the last time back to the system ([`give_back`]) and logs the hub's gauge, for as long as
+/// the gateway runs.
 pub async fn tidy(gw: Arc<Gateway>) {
+    let mut given_back = 0;
     for n in 1u64.. {
         tokio::time::sleep(TIDY).await;
         gw.let_go_idle(times::stamp());
         if n % GAUGE_EVERY == 0 {
+            let let_go = gw.hub.lock().unwrap_or_else(|e| e.into_inner()).let_go;
+            if let_go > given_back {
+                given_back = let_go;
+                let _ = tokio::task::spawn_blocking(give_back).await;
+            }
             (gw.log)(&gw.gauge());
         }
+    }
+}
+
+/// Gives the pages freed by grants let go back to the system. glibc keeps freed memory in its arenas: in the farm soak
+/// (2 Dec) a gateway that had let go of 966 of its 1,000 grants still held all 147 MB. As worldd's give-back of its
+/// start-up memory (#5482), on a blocking thread, at most once every 5 min; while it walks an arena, allocations in
+/// that arena wait for it. Linux with glibc only; elsewhere it does nothing.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: malloc_trim takes glibc's own arena locks and only returns free pages; it reads no Rust state.
+        unsafe { malloc_trim(0) };
     }
 }
 
