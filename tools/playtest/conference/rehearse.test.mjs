@@ -139,7 +139,7 @@ test('a gesture that loses the lectern fails the composition before question or 
 function meetingCast({ refusal = 'already_linked', can = 'unknown', current = true, mutateDuplicate = false, missingTerminal = false, wrongSequence = false,
   wrongReadID = false, failRepost = false, leaveRises = false, stuckActivity = false } = {}) {
   const calls = [], events = [], parents = Array(5).fill('ground'); let sequence = 0, posts = 0;
-  const question = { words: null, pending: 0, answered: 0 }, lecture = { slide: null };
+  const question = { words: null, pending: 0, answered: 0 }, lecture = { slide: null, phase: 'announced' };
   const interrupted = new Map();
   const seats = Array.from({ length: 5 }, (_, index) => ({ label: `Person${index}`, soul: `soul${index}`, body: `body${index}`,
     cli: async (...words) => {
@@ -156,7 +156,7 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
       }
       if (verb === 'together' && form === 'leave' && leaveRises) parents[index] = 'ground';
       if (verb === 'act') {
-        if (form.startsWith('take_the_lectern:')) parents[index] = 'lectern';
+        if (form.startsWith('take_the_lectern:')) { parents[index] = 'lectern'; lecture.phase = 'speaking'; }
         if (form.startsWith('attend:')) parents[index] = words.find(w => w.startsWith('seat=')).slice(5).split('/')[0];
         if (form === 'rise' || form.startsWith('step_down:') || form.startsWith('post_question:')) parents[index] = 'ground';
         if (form.startsWith('post_question:')) {
@@ -168,7 +168,7 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
           question.words = `text-reference-${++posts}`; question.pending = 1; question.answered = 0;
         }
         if (form.startsWith('show_slide:')) lecture.slide = `slide-reference-${calls.length}`;
-        if (form.startsWith('step_down:')) lecture.slide = null;
+        if (form.startsWith('step_down:')) Object.assign(lecture, { slide: null, phase: 'ended' });
         if (form.startsWith('mark_answered:')) question.answered = 1;
         if (form.startsWith('withdraw_question:')) Object.assign(question, { words: null, pending: 0, answered: 0 });
         if (form === 'wave') assert(words.includes('for=1'), 'public wave requires a duration');

@@ -362,10 +362,13 @@ export async function lecternTurns({ seats, lecture, slide = SLIDES[0], record =
   for (const seat of seats) {
     await act(seat, 'take_the_lectern', lecture, 'place=lectern');
     assert.equal(await parent(seat), lecture, `${seat.label} is at the lectern`);
+    assert.equal((await command(seat, 'inspect', lecture)).state?.phase, 'speaking', 'taking the lectern starts the talk again');
     await act(seat, 'show_slide', lecture, `slide=${slide}`);
     await act(seat, 'step_down', lecture);
     assert.notEqual(await parent(seat), lecture, `${seat.label} stepped down`);
-    assert.equal((await command(seat, 'inspect', lecture)).state?.slide, null, 'stepping down clears the screen');
+    const after = (await command(seat, 'inspect', lecture)).state;
+    assert.equal(after?.slide, null, 'stepping down clears the screen');
+    assert.equal(after?.phase, 'ended', 'stepping down ends the talk, and the lectern stays for the next speaker');
     turns.push(seat.label);
   }
   return { turns };

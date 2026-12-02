@@ -3,7 +3,7 @@
   "kind": "eden:hall_lecture",
   "owner": "thing",
   "state": {
-    "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking"], "default": "announced", "audience": { "rule": "everyone" } },
+    "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking", "ended"], "default": "announced", "audience": { "rule": "everyone" } },
     "left_us": { "n": 29, "type": "timed", "unit": "us", "default": { "value": 3600000000, "per_s": -1000000, "set_us": 0 }, "min": 0, "audience": { "rule": "everyone" } },
     "slide": { "n": 34, "type": "text", "default": null, "audience": { "rule": "everyone" } }
   },
@@ -84,7 +84,8 @@
       "effects": [
         { "change": "unlink", "link": "speaker", "from": "actor", "event": "stepped_down" },
         { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_lectern" },
-        { "change": "set", "field": "slide", "to": null, "event": "screen_cleared" }
+        { "change": "set", "field": "slide", "to": null, "event": "screen_cleared" },
+        { "change": "set", "field": "phase", "to": "ended", "event": "lecture_ended" }
       ]
     },
     "leave": {

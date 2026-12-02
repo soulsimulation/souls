@@ -434,7 +434,8 @@
                 "type": "enum",
                 "values": [
                   "announced",
-                  "speaking"
+                  "speaking",
+                  "ended"
                 ],
                 "default": "announced"
               },
