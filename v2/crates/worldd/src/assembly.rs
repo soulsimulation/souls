@@ -3602,12 +3602,10 @@ mod tests {
             .join("../../../content/kinds/construction/rack_upright_12ft.json");
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         let load = Load::of(&entry).unwrap();
+        let spec = sim::activity::carry::raise::Spec::of(&entry).unwrap();
         let unit = 1_000_000;
         for approach in [0, 180_000] {
-            // Current authored contract: -90 degrees around X, or +90 for the reverse approach.
-            let half = 759_250_125;
-            let lie = Quat::new(half, if approach == 0 { -half } else { half }, 0, 0)
-                .unwrap();
+            let lie = crate::engine::raise_approach(spec, Quat::IDENTITY, approach).unwrap();
             let wanted = (Vec3::new(0, load.rest, 0), lie);
             let (middle, node_turn) = load.lying(wanted).unwrap();
             let axis = node_turn.rotate(Vec3::new(unit, 0, 0)).unwrap();
@@ -3621,6 +3619,31 @@ mod tests {
             assert!((got.y - expected.y).abs() <= 2,
                 "approach {approach}: existing set-down must preserve the authored face; expected {expected:?}, got {got:?}");
         }
+    }
+
+    #[test]
+    fn raise_approach_composes_rotated_slots_and_refuses_asymmetric_reverse() {
+        use sim::activity::carry::raise::{Raise, Spec};
+        let spec = Spec { height: 3_657_600, half_width: 609_500,
+            half_thick: 19_000, crew: 2, symmetric: true };
+        let slot = Quat::from_yaw_mdeg(37_000).unwrap();
+        let unit = 1_000_000;
+        for approach in [0, 180_000] {
+            let lie = crate::engine::raise_approach(spec, slot, approach).unwrap();
+            let wanted = slot.rotate(Vec3::new(0, 0, if approach == 0 { -unit } else { unit })).unwrap();
+            let along = lie.rotate(Vec3::new(0, unit, 0)).unwrap();
+            assert!((along.x - wanted.x).abs() <= 2 && (along.z - wanted.z).abs() <= 2);
+            let raised = Raise::up(spec, Vec3::new(0, spec.half_thick, 0), lie, Vec3::ZERO).unwrap();
+            let stand = slot.then(Quat::from_yaw_mdeg(approach).unwrap()).unwrap();
+            let expected = stand.rotate(Vec3::new(unit, 0, 0)).unwrap();
+            let actual = raised.stand.rotate(Vec3::new(unit, 0, 0)).unwrap();
+            // Raise reconstructs yaw in integer millidegrees (under 25 micrometres at one metre).
+            assert!((actual.x - expected.x).abs() <= 25 && (actual.z - expected.z).abs() <= 25, "approach {approach}: expected {expected:?}, actual {actual:?}");
+        }
+        let asymmetric = Spec { symmetric: false, ..spec };
+        assert!(crate::engine::raise_approach(asymmetric, slot, 0).is_ok());
+        assert_eq!(crate::engine::raise_approach(asymmetric, slot, 180_000).unwrap_err().name,
+            "raise.not-at-slot");
     }
 
     /// E202 (#5424): a 12 ft frame lying along x is taken with its front at its place and its back 1 m beyond its own:
