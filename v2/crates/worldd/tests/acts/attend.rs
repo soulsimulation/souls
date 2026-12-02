@@ -1000,8 +1000,9 @@ fn level(a: Vec3, b: Vec3) -> i64 {
 
 /// #5774: a speaker at the hall lecture's lectern, handed into its standing slot by `take_the_lectern`, whose Soul's
 /// client goes away (#5378's away rule, here 1 s) steps off the lectern by the world's rise, as #5759's listener stands
-/// up (the slot's own step down, #5669: no teleport), so its `speaker` link ends with the hold (E14b) and another Soul
-/// takes the lectern. A client back within the time keeps it. A listener present on a bench meanwhile keeps its seat
+/// up (the slot's own step down, #5669: no teleport), then walks back a metre by the world's walk, off the lectern's
+/// point where the next speaker stands; its `speaker` link ends with the hold (E14b) and another Soul takes the
+/// lectern. A client back within the time keeps it. A listener present on a bench meanwhile keeps its seat
 /// and its link. Started again from its log, or from its newest checkpoint, the world reads the same.
 #[test]
 fn a5774_a_speaker_away_too_long_steps_down_and_frees_the_lectern() {
@@ -1099,7 +1100,10 @@ fn a5774_a_speaker_away_too_long_steps_down_and_frees_the_lectern() {
         "standing on the ground"
     );
     assert!(stood.y.abs() <= 10_000, "on the ground: y {}", stood.y);
-    assert!(off <= 1_000_000, "beside the lectern: {off} µm");
+    assert!(
+        (500_000..=1_500_000).contains(&off),
+        "walked back about a metre from the lectern: {off} µm"
+    );
     assert_eq!(
         linked(&r, hall_lecture(), "speaker"),
         0,
@@ -1235,7 +1239,10 @@ fn a5774_a_dealer_held_across_a_restart_and_away_too_long_frees_the_deck() {
         "standing on the ground"
     );
     assert!(stood.y.abs() <= 10_000, "on the ground: y {}", stood.y);
-    assert!(off <= 1_000_000, "beside the deck: {off} µm");
+    assert!(
+        (500_000..=1_500_000).contains(&off),
+        "walked back about a metre from the deck: {off} µm"
+    );
     assert_eq!(
         linked(&r, card_game(), "dealer"),
         0,
