@@ -295,13 +295,24 @@ export function argsOf(words) {
 }
 
 /** The daemon request the arguments make, or a refusal by name. */
-export function requestOf(argv) {
-  if (argv[0] === 'away' && ['snapshot', 'claim', 'confirm', 'release'].includes(argv[1])) {
+export function requestOf(argv, env = process.env) {
+  if (argv[0] === 'away' && ['snapshot', 'claim', 'confirm', 'release', 'cancel'].includes(argv[1])) {
     const args = [...argv.slice(2)], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
     if (k >= 0) args.splice(k, 2);
-    const env = process.env;
+    if (argv[1] === 'cancel') {
+      if (args.length !== 1 || args[0].startsWith('--')) return { refused: 'away-cancel-usage', detail: 'away cancel <intentionId> --soul <id>' };
+      return { soul, req: { op: 'away', do: 'cancel', intentionId: args[0] } };
+    }
+    const evidence = {};
+    for (const key of ['receipt', 'outcome']) {
+      const at = args.indexOf(`--${key}`); if (at < 0) continue;
+      const value = args[at + 1];
+      if (value === undefined || value.startsWith('--') || (key === 'receipt' ? !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) : !value.trim() || value.length > 512 || /[\r\n]/.test(value))) return { refused: 'away-confirm-evidence', detail: '--receipt takes a sequence number; --outcome takes one short line.' };
+      evidence[key] = key === 'receipt' ? Number(value) : value; args.splice(at, 2);
+    }
+    if (args.some((v) => v.startsWith('--'))) return { refused: 'away-usage', detail: 'away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>' };
     if (argv[1] !== 'snapshot' && (!env.SOULS_AWAY_TURN_ID || !env.SOULS_AWAY_GENERATION)) return { refused: 'away-ownership', detail: 'Only a claimed away turn can confirm or release its wakes.' };
-    return { soul, req: { op: 'away', do: argv[1], ...(argv[1] === 'snapshot' ? {} : { turnId: env.SOULS_AWAY_TURN_ID, generation: env.SOULS_AWAY_GENERATION, wakeIds: args }) } };
+    return { soul, req: { op: 'away', do: argv[1], ...(argv[1] === 'snapshot' ? {} : { turnId: env.SOULS_AWAY_TURN_ID, generation: env.SOULS_AWAY_GENERATION, wakeIds: args, ...evidence }) } };
   }
   if (argv[0] === 'away') return { local: 'away', args: argv.slice(1) };
   if (HOME_COMMANDS.includes(argv[0])) return { home: argv[0], args: argv.slice(1) };

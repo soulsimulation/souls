@@ -39,7 +39,7 @@ export async function awayCommand(args, options) {
     const state = readState(home);
     return dispatch({ ...options, run: options.run ?? ((turn) => runAgent({ home, script, command: state.command, harness: state.harness, env, turn })) });
   }
-  throw Object.assign(new Error('away on [--harness claude|codex] | away off | away status | away dispatch | away confirm <wakeId> --soul <id>'), { code: 'away-usage' });
+  throw Object.assign(new Error('away on [--harness claude|codex] | away off | away status | away dispatch | away cancel <intentionId> --soul <id> | away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>'), { code: 'away-usage' });
 }
 async function waitForDispatcher(home) {
   const until = Date.now() + 10_000;
