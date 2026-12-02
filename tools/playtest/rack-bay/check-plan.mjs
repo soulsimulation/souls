@@ -26,6 +26,7 @@ function call(input) {
 export function checkPlan(plan, {kinds = libraryKinds()} = {}) {
   return call({plan, entries: Object.fromEntries(kinds)});
 }
+export const checkApproach = (entry, slot) => call({mode: 'approach', entry, slot});
 export const checkArrival = (entry, slot, walls) => call({mode: 'arrival', entry, slot, walls});
 export const checkEscape = walls => call({mode: 'escape', walls});
 if (isMain(import.meta.url)) {

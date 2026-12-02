@@ -120,6 +120,9 @@ fn check(input: &J) -> J {
     if input.get("mode").and_then(J::str) == Some("escape") {
         return ground::escape(input);
     }
+    if input.get("mode").and_then(J::str) == Some("approach") {
+        return motion::check_approach(input.get("entry").unwrap(), input.get("slot").unwrap());
+    }
     if input.get("mode").and_then(J::str) == Some("arrival") {
         let solids: Vec<_> = arr(input.get("walls").unwrap())
             .iter()

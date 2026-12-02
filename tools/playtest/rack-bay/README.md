@@ -15,7 +15,9 @@ The presets are `two_bays`, `stack`, `corridor`, `single_bay`, and `one_wall`.
 beam heights return a named unsupported reason; this tool does not implement
 handing parts between floors. Slots state arrival order and joins. A standing
 slot's `approach_mdeg` selects local minus-Z (omitted/0) or plus-Z (180000) for
-its lay pose, without changing its final turn or connector names.
+its lay pose. The reverse adds a vertical half turn before the canonical lying
+turn and requires the existing front-back symmetry; it does not turn a load
+over. Authored final turns and connector names remain unchanged.
 
 Save output under ignored scratch before checking it. Do not redirect onto an
 existing kind entry: the generator reads the library before producing output.

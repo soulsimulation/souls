@@ -131,13 +131,8 @@ pub fn arrival(
     if standing {
         // Check the selected lay pose with the carry rule. This catches the long
         // part arriving inside an already seated neighbour before raising starts.
-        let angle = if int(slot.get("approach_mdeg")) == 180000 {
-            90000
-        } else {
-            -90000
-        };
-        let [w, _, y, _] = Quat::from_yaw_mdeg(angle).unwrap().parts();
-        let lay_turn = turn.then(Quat::new(w, y, 0, 0).unwrap()).unwrap();
+        let spec = Spec::of(entry).expect("a standing part declares a raise");
+        let lay_turn = worldd::engine::raise_approach(spec, turn, int(slot.get("approach_mdeg")))?;
         let foot = entry
             .get("state")
             .and_then(|s| s.get("member_raise_foot_mm"))
@@ -160,7 +155,6 @@ pub fn arrival(
             ends,
             &[],
         )?;
-        let spec = Spec::of(entry).expect("a standing part declares a raise");
         let raise = Raise::up(
             spec,
             Vec3::new(at.x, at.y + foot, at.z),
@@ -359,4 +353,49 @@ fn incoming(
         name: "carry.arrival-unproven",
         detail: "local arrival is clear but no incoming loaded-crew path from outside the built footprint was proved".into(),
     })
+}
+
+pub fn check_approach(entry: &J, slot: &J) -> J {
+    let load = Load::of(entry).unwrap();
+    let spec = Spec::of(entry).unwrap();
+    let turn = Quat::from_yaw_mdeg(int(slot.get("turn_mdeg"))).unwrap();
+    let direction = int(slot.get("approach_mdeg"));
+    let lay = match worldd::engine::raise_approach(spec, turn, direction) {
+        Ok(q) => q,
+        Err(r) => return failure("", r.name, r.detail),
+    };
+    let foot = Vec3::new(0, spec.half_thick, 0);
+    let node = load.lying((foot, lay)).unwrap();
+    let up = node.1.rotate(Vec3::new(0, 1_000_000, 0)).unwrap();
+    let rested = load.resting(node.0, node.1).unwrap();
+    let close = |a: Vec3, b: Vec3| {
+        (a.x - b.x).abs() <= 5 && (a.y - b.y).abs() <= 5 && (a.z - b.z).abs() <= 5
+    };
+    let same_turn = |a: Quat, b: Quat| {
+        [Vec3::new(1_000_000, 0, 0), Vec3::new(0, 1_000_000, 0)]
+            .into_iter()
+            .all(|v| close(a.rotate(v).unwrap(), b.rotate(v).unwrap()))
+    };
+    // A carry turns only about vertical. The round-trip alone would also accept
+    // an impossible tilted crew frame, so explicitly require its up axis here.
+    let compatible = close(up, Vec3::new(0, 1_000_000, 0)) && same_turn(rested.1, lay);
+    let raise = Raise::up(spec, foot, lay, Vec3::new(spec.beside(), 0, 0)).unwrap();
+    let expected = turn.then(Quat::from_yaw_mdeg(direction).unwrap()).unwrap();
+    let top = lay.rotate(Vec3::new(0, spec.height, 0)).unwrap();
+    obj(vec![
+        ("ok", J::Bool(compatible)),
+        ("restingCompatible", J::Bool(compatible)),
+        (
+            "uprightMatchesApproach",
+            J::Bool(same_turn(raise.stand, expected)),
+        ),
+        (
+            "top",
+            J::Arr(vec![
+                num(top.x / 1000),
+                num(top.y / 1000),
+                num(top.z / 1000),
+            ]),
+        ),
+    ])
 }
