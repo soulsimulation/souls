@@ -1,20 +1,27 @@
 //! D6 (0.132): a world stopped by SIGTERM or SIGINT says so, one line on stderr naming the signal, then ends as it
 //! did before: by that signal's default action, so its exit status is unchanged (143 or 130 for a shell). No save:
 //! the log and its checkpoints are what a restart reads, as after any stop. R15: once a stop hook is set
-//! ([`on_stop`], the public stream's backup drain), the signal is handed to a thread that runs it first, bounded by
-//! the hook itself, and then ends the process the same way. #5631: whatever the hook does, a panic included, the
-//! process ends by the signal within [`HOOK_WITHIN`].
+//! ([`on_stop`], the public stream's backup drain), the signal's thread runs it first, bounded by the hook itself, and
+//! then ends the process the same way. #5631: whatever the hook does, a panic included, the process ends by the signal
+//! within [`HOOK_WITHIN`]. #5634: the handler only hands the signal to the `stopping` thread, which [`install`] starts,
+//! so no thread that takes a signal ever waits on a print; with no hook set, the line has [`worldd::said::EXIT_WITHIN`].
+//! If that thread could not start, the handler ends the process by the signal at once, unsaid.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// The longest the process waits for the hook and for the line after it: the hook's own limit (1 s for the stream to
 /// park, 8 s of its backup's drain) and half a second for what it says last, inside the unit's 10 s stop timeout.
 const HOOK_WITHIN: Duration = Duration::from_millis(9_500);
 
-/// The pipe's write end the handler hands a signal to, once [`on_stop`] has set a hook; -1 before.
+/// The pipe's write end the handler hands a signal to, once [`install`] has started the `stopping` thread; -1 before.
 static HOOK: AtomicI32 = AtomicI32::new(-1);
+
+/// The stop hook, once [`on_stop`] has set it.
+type Hook = Box<dyn FnOnce() + Send>;
+static HOOKED: Mutex<Option<Hook>> = Mutex::new(None);
 
 fn line(sig: libc::c_int) -> &'static [u8] {
     if sig == libc::SIGTERM {
@@ -43,7 +50,8 @@ fn end_unsaid(sig: libc::c_int) {
     }
 }
 
-/// The handler: async-signal-safe calls only (write, signal, raise).
+/// The handler: async-signal-safe calls only (write, signal, raise). The write is to this process's own pipe, whose
+/// write end never waits.
 extern "C" fn said(sig: libc::c_int) {
     let fd = HOOK.load(Ordering::Relaxed);
     if fd >= 0 {
@@ -54,11 +62,14 @@ extern "C" fn said(sig: libc::c_int) {
         }
         return;
     }
-    end(sig);
+    end_unsaid(sig);
 }
 
-/// Installs the handler for SIGTERM and SIGINT.
+/// Starts the `stopping` thread, then installs the handler for SIGTERM and SIGINT.
 pub fn install() {
+    if let Some(fd) = stopping() {
+        HOOK.store(fd, Ordering::Relaxed);
+    }
     for sig in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: `said` is an `extern "C" fn(c_int)` that calls only async-signal-safe functions.
         unsafe {
@@ -70,15 +81,19 @@ pub fn install() {
     }
 }
 
-/// R15: runs `hook` (which bounds its own wait) when SIGTERM or SIGINT comes, before the process ends by it. Once.
-pub fn on_stop(hook: impl FnOnce() + Send + 'static) {
+/// The `stopping` thread, waiting for a signal on a pipe of its own; the pipe's write end, or none.
+fn stopping() -> Option<libc::c_int> {
     let mut fds = [0 as libc::c_int; 2];
-    // SAFETY: `fds` has room for the two descriptors pipe writes.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return;
+    // SAFETY: `fds` has room for the two descriptors pipe writes; fcntl sets a flag on this pipe's own write end.
+    let made = unsafe {
+        libc::pipe(fds.as_mut_ptr()) == 0
+            && libc::fcntl(fds[1], libc::F_SETFL, libc::O_NONBLOCK) == 0
+    };
+    if !made {
+        return None;
     }
     let read = fds[0];
-    let spawned = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("stopping".into())
         .spawn(move || {
             let mut b = 0u8;
@@ -89,20 +104,32 @@ pub fn on_stop(hook: impl FnOnce() + Send + 'static) {
             } else {
                 libc::SIGTERM
             };
+            let hook = HOOKED.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let within = if hook.is_some() {
+                HOOK_WITHIN
+            } else {
+                worldd::said::EXIT_WITHIN
+            };
             // #5631: a print in the hook panics when nothing can read stderr, and never returns when its pipe is full
             // and nothing reads it (nor does the line's write). Neither keeps the process from ending by the signal.
             let _ = std::thread::Builder::new()
                 .name("stop-limit".into())
                 .spawn(move || {
-                    std::thread::sleep(HOOK_WITHIN);
+                    std::thread::sleep(within);
                     end_unsaid(sig);
                 });
-            let _ = catch_unwind(AssertUnwindSafe(hook));
+            if let Some(hook) = hook {
+                let _ = catch_unwind(AssertUnwindSafe(hook));
+            }
             end(sig);
-        });
-    if spawned.is_ok() {
-        HOOK.store(fds[1], Ordering::Relaxed);
-    }
+        })
+        .ok()
+        .map(|_| fds[1])
+}
+
+/// R15: runs `hook` (which bounds its own wait) when SIGTERM or SIGINT comes, before the process ends by it. Once.
+pub fn on_stop(hook: impl FnOnce() + Send + 'static) {
+    *HOOKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
 }
 
 #[cfg(test)]

@@ -595,9 +595,9 @@ impl<S: ObjectStore> Worker<S> {
             match pass {
                 Ok(_) => {
                     if tries > 0 {
-                        eprintln!(
+                        crate::said::err(format!(
                             "worldd: the public stream's backup caught up after {tries} refused passes"
-                        );
+                        ));
                         report(State::Current);
                     }
                     tries = 0;
@@ -611,9 +611,10 @@ impl<S: ObjectStore> Worker<S> {
                     }
                 }
                 Err(Short::Fenced(fault)) => {
-                    eprintln!(
+                    // #5634: the line never keeps the backup from marking itself fenced.
+                    crate::said::err(format!(
                         "worldd: the public stream's backup is fenced, viewers unaffected: {fault}; it stops for good"
-                    );
+                    ));
                     self.progress.over.store(true, Ordering::Release);
                     report(State::Fenced { fault });
                     return;
@@ -630,9 +631,9 @@ impl<S: ObjectStore> Worker<S> {
                         .filter_map(|k| std::fs::metadata(self.dir.join(k)).ok())
                         .map(|m| m.len())
                         .sum();
-                    eprintln!(
+                    crate::said::err(format!(
                         "worldd: the public stream's backup is behind, viewers unaffected: {fault}; pass {tries} refused, {behind} objects ({behind_bytes} bytes) wait, the next in {wait} ms"
-                    );
+                    ));
                     report(State::Degraded {
                         fault,
                         tries,
@@ -756,8 +757,9 @@ impl<S: ObjectStore> Worker<S> {
             // No head there (a store emptied or moved): learned again, and created next pass.
             None => {
                 if self.confirmed.is_some() {
-                    eprintln!(
+                    crate::said::err(
                         "worldd: the public stream's backup finds no head in the store; it writes its own"
+                            .to_owned(),
                     );
                     self.confirm_absent()?;
                 }
@@ -777,7 +779,9 @@ impl<S: ObjectStore> Worker<S> {
             Some(o) => self.confirm(o.bytes, o.etag)?,
             None => self.confirm_absent()?,
         }
-        eprintln!("worldd: the public stream's backup learned the store's head again");
+        crate::said::err(
+            "worldd: the public stream's backup learned the store's head again".to_owned(),
+        );
         self.known = true;
         Ok(())
     }
