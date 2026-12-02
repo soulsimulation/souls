@@ -76,6 +76,37 @@ test('#5383: the card game has the same shape: a required dealer at the deck in 
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_game@1', 'core/bench@1', 'core/bench@1']);
 });
 
+test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
+  const e = entryOf(CASES.dance);
+  assert.deepEqual(e.roles.dj, { need: 'required', places: { in: 'this', slots: ['at_the_deck'] } });
+  assert.deepEqual(e.roles.dancer.places.slots, ['spot_1', 'spot_2', 'spot_3', 'spot_4', 'spot_5', 'spot_6']);
+  assert.equal(e.roles.dancer.need, 'optional');
+  for (const s of ['at_the_deck', ...e.roles.dancer.places.slots]) {
+    assert.equal(e.slots[s].admits, 'body');
+    assert.equal(e.slots[s].at_mm[1], 0, `${s} is at floor height`);
+    assert.equal(e.points[e.slots[s].stand].role, 'stand', `${s} is a standing place`);
+  }
+  assert.ok(e.geometry.bounds_mm[1] < 220, 'the floor is walked over (below the lowest height a box blocks a body at)');
+  // Each dancer faces the deck (the maintainer's review of the first clip): a slot's yaw turns the thing's +z, so the
+  // way it faces, (sin, cos) of its yaw, points from the spot at the deck to within a degree.
+  const deck = e.slots.at_the_deck.at_mm, [dx, dz] = [0, deck[2] + 600];
+  for (const s of e.roles.dancer.places.slots) {
+    const { at_mm: [x, , z], yaw_mdeg: yaw } = e.slots[s], want = Math.atan2(dx - x, dz - z), got = (yaw / 1000) * Math.PI / 180;
+    assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < Math.PI / 180, `${s} faces the deck`);
+    assert.equal(e.points[e.slots[s].stand].yaw_mdeg, yaw, `${s}: its stand point faces the same way`);
+  }
+  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
+  for (const [role, enter, exit] of [['dj', 'play_the_deck', 'stop_playing'], ['dancer', 'join_the_dance', 'leave_the_dance']]) {
+    assert.equal(e.forms[enter].who, 'anyone');
+    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
+    assert.deepEqual(e.forms[exit].who, { link: role });
+    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
+  }
+  const { template } = sceneOf(CASES.dance);
+  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/dance_floor@1']);
+  assert.deepEqual(CASES.dance.people.filter((p) => p.then).map((p) => p.then.join(' ')), ['act dance --wait', 'act dance --wait', 'act dance --wait']);
+});
+
 test('#5381: how far a thing is, read from look\'s here list', () => {
   assert.equal(metresTo({ here: ['bench-west (n2, 1.3 m)', 'meal-table (n1, 5.4 m)'] }, 'n1'), 5.4);
   assert.equal(metresTo({ here: ['meal-table (n10, 5.4 m)'] }, 'n1'), null);

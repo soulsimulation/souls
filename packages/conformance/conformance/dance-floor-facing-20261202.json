@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-02 #5430 a new revision of eden:dance_floor (content/kinds/together/dance_floor.json): each dancer spot faces the DJ deck. The maintainer reviewed the first clip and asked that dancers face the DJ instead of away. Each of the six slots spot_1 to spot_6 now has yaw_mdeg (the way a body in it faces, the thing's +z turned by it) pointing from the spot at the deck's centre: 145491, 180000, 214509, 159228, 180000 and 200772. Each spot's stand point is turned the same way. Nothing else in the entry changes: its roles, forms, slots' places, look and text are as before. Its reference changes with its bytes. No other kind changes, and no engine or client change. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

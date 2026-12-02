@@ -675,6 +675,16 @@ test('a move with no event is reported: a drop of 100 mm in one tick even in its
   assert.deepEqual(walk().counts, { named: 0, unnamed: 1, jumps: 0 });
   assert.deepEqual(walk(act('souls:form-started', 0, SOULS[1])).counts, { named: 0, unnamed: 1, jumps: 0 });
   assert.equal(movesIn([at(placed(0, 0), placed(SEC, 5))]).counts.unnamed, 0, 'under 10 mm');
+  // #5709, the full hall's 239: sitting puts its place on the seat (465 mm up), and a walk that starts, stops or turns
+  // between two records is not a jump; along the ground beyond its speeds, or up into a standing slot, still is
+  const own = (...poses) => movesIn([act('souls:form-started', 0), at(...poses)]).counts.jumps;
+  assert.equal(own(placed(0, 0), placed(SEC, 0, 465, { frame: 'b/2', sit: true })), 0, 'sat down');
+  assert.equal(own(placed(0, 0, 465, { frame: 'b/2', sit: true }), placed(SEC, 0)), 0, 'stood up');
+  assert.equal(own(placed(0, 0), placed(SEC, 0, 465, { frame: 'l/1' })), 1, 'up into a standing slot');
+  assert.equal(own(placed(0, 0), placed(4 * SEC, 70, 0, { vel: [1.4 * SEC, 0, 0] })), 0, 'a walk that started between two records');
+  assert.equal(own(placed(0, 0, 0, { vel: [1.4 * SEC, 0, 0] }), placed(SEC / 5, 100, 0, { vel: [-1.4 * SEC, 0, 0] })), 0, 'a turn');
+  assert.equal(own(placed(0, 0), placed(SEC / 10, 3000)), 1, 'three metres in a tenth of a second at rest');
+  assert.equal(own(placed(0, 0, 0, { vel: [1.4 * SEC, 0, 0] }), placed(SEC, 2000, 0, { vel: [1.4 * SEC, 0, 0] })), 1, 'farther than its speed');
   assert.equal(movesIn([at({ ...placed(0, 0), place: null })]).shown, false);
 });
 

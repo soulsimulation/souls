@@ -4,7 +4,8 @@
 //   thing       its place in the world: name, p [x, y, z] metres, r (radians about up)
 //   seats       Eden's own furniture placed near it (def as in content/worlds/eden/map.json)
 //   people      the Souls, in the order they join: name, role (the lead role, asked by name; none: the plain `join`)
-//               and away [x, z], the point each walks to on its own after it leaves
+//               and away [x, z], the point each walks to on its own after it leaves; then (optional): the one command
+//               it sends itself once it holds its place, as the client's words (a dancer's `act dance --wait`)
 //   holdMs      how long they stay joined; camera {eye, at} for --film; restToleranceM: how near its walk's point a
 //               Soul at rest must read (look rounds metres)
 //
@@ -77,4 +78,24 @@ export const game = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, game };
+/** #5430: a dance. One DJ at the deck at the floor's edge, three dancers on free spots on the floor itself, standing;
+ *  each dancer, once on its spot, dances by its own body's act. No seats: the floor's own places are its roles'. */
+export const dance = {
+  name: 'dance',
+  title: 'Dance floor',
+  description: 'A tiled dance floor with a DJ deck and two speakers at one edge.',
+  entry: 'content/kinds/together/dance_floor.json',
+  thing: { name: 'dance-floor', p: [0, 0, 5] },
+  seats: [],
+  people: [
+    { name: 'DJ', role: 'dj', away: [0, -2] },
+    { name: 'Ash', away: [-6, 4], then: ['act', 'dance', '--wait'] },
+    { name: 'Bay', away: [6, 4], then: ['act', 'dance', '--wait'] },
+    { name: 'Elm', away: [-6, 9], then: ['act', 'dance', '--wait'] },
+  ],
+  holdMs: 30_000,
+  camera: { eye: [6, 4.5, 13], at: [0, 0.8, 4.5] },
+  restToleranceM: 0.6,
+};
+
+export const CASES = { meal, party, game, dance };
