@@ -58,3 +58,9 @@ test('Windows orphan cleanup enumerates descendants and taskkills each live bran
   assert.equal(live.size, 0); assert.equal(commands.filter((c) => c.file === 'taskkill.exe').length, 2);
   assert.equal(existsSync(join(area(h), 'child.json')), false);
 });
+test('off cannot report success while a process group remains after cleanup', async (t) => {
+  const h = home(t); mkdirSync(area(h), { recursive: true });
+  writeFileSync(join(area(h), 'child.json'), JSON.stringify({ pid: 400001, turnId: 'stubborn' }));
+  const result = await awayCommand(['off'], { home: h, souls: [], platform: 'linux', kill: () => {}, waitMs: 0, remove: async () => ({ removed: true }) });
+  assert.equal(result.ok, false); assert.equal(result.code, 'away-turn-stopping');
+});
