@@ -3,7 +3,8 @@
 // order, and reads back the nodes the part changed, so the page's thread only draws. Started by `StreamSource`.
 // The words path (V1b, #3361): it hands on each part's `souls:said` events (replica's event query) and a body's name
 // and description (fields 30, 31), each with its words from the part's text file `<n>.text` (`[[reference, words],
-// ...]`, the public audience's, written by V1's writer beside the part), kept by reference across parts. A named
+// ...]`, the public audience's, written by V1's writer beside the part), a known node's kept by reference across
+// parts (WORDS_SPARE: a said line's are not needed after its part). A named
 // place's name (import-eden's field 4, a SHA-256 of its words) is a `[hash, words]` row of the same files (#3574).
 import init, { StreamPlayer, readPointer } from 'replica';
 import * as replica from 'replica';
@@ -35,6 +36,10 @@ const POLL_MS = 250;
  *  arrival's catch-up but the last few) is given no places; one that spans it, only from there. Working out every
  *  course over every old part was 5 of the 5.7 s a cold Eden took to reach now (27 Nov). */
 const COURSE_KEEP_US = 90_000_000;
+/** Words held beyond those the known nodes name before the rest are let go (2 Dec): a said line is resolved in its own
+ *  part, from that part's text file, and handed on as text, so nothing here asks for it again; kept, every line said
+ *  stayed for as long as the page was open. A later part that names a let-go word reads its own text file, as now. */
+const WORDS_SPARE = 1024;
 
 type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'error'; message: string } | { t: 'format'; format: number }
   | { t: 'catching'; behind: number };
@@ -183,6 +188,16 @@ async function run(stream: URL) {
   /** Up to when the courses' places are posted (K4): a still world writes no part, yet its rides go on moving. */
   let coursedTo = -Infinity;
   const words = new Map<string, string>();
+  /** The words each known node names (name, description, place name): the only ones a later part may need again. */
+  const named = new Map<string, string[]>();
+  let wordsKept = 0;
+  const letWordsGo = () => {
+    if (words.size <= Math.max(WORDS_SPARE, 2 * wordsKept)) return;
+    const keep = new Set<string>();
+    for (const refs of named.values()) for (const r of refs) keep.add(r);
+    for (const ref of words.keys()) if (!keep.has(ref)) words.delete(ref);
+    wordsKept = words.size;
+  };
   const known = new Map<string, NodeRec>();
   let drawn = new Set<string>();
   const text = new TextDecoder();
@@ -225,6 +240,8 @@ async function run(stream: URL) {
   };
   const resolveWords = (nodes: NodeRec[]) => {
     for (const r of nodes) {
+      const refs = [r.name, r.description, r.placeName].filter((x): x is string => !!x);
+      if (refs.length) named.set(r.id, refs); else named.delete(r.id);
       if (r.name) r.name = words.get(r.name) ?? null;
       if (r.description) r.description = words.get(r.description) ?? null;
       if (r.placeName) r.placeName = words.get(r.placeName) ?? null;
@@ -255,7 +272,7 @@ async function run(stream: URL) {
   };
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
-    for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); }
+    for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); }
     for (const node of nodes) {
       unhang(known.get(node.id));
       known.set(node.id, node);
@@ -294,6 +311,7 @@ async function run(stream: URL) {
     const removedSamples = ended.size ? samples.filter(s => ended.has(s[0]) && drawn.has(s[1])) : [];
     if (rest) post({ t: 'part', p: { ...rest, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}) } }, transfer);
     else post({ t: 'snapshot', s: { nodes: visible, removed: gone } }, transfer);
+    letWordsGo();
   };
   // #4535: a baseline in a format this page's bundle cannot read is never played: the page reloads for the new one
   // (stream-format.ts) instead of sitting frozen.
