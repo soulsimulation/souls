@@ -107,6 +107,15 @@ export async function rowsAt({ history, times, pkg, slotAt = () => null, marks =
     }
     prevAsked = at;
   }
+  // each bundle's records as the page's validated timeline reads them: how many changes and the last one's time
+  for (const [key, b] of bundles) {
+    try {
+      const sha = (await walk(b.start, now, undefined, dayIndex))?.sha;
+      const t = decode(replica.historyTimeline(header, inflated.get(key), sha, BigInt(b.start), BigInt(b.start + b.length)));
+      const ats = t.get(3).map((x) => num(x.get(1)));
+      Object.assign(b, { timelineChanges: ats.length, timelineLast: ats.length ? Math.max(...ats) : null });
+    } catch (err) { b.timelineRefused = String(err?.message ?? err); }
+  }
   return { rows, nodes, refused, bundles: [...bundles.values()], lastChange };
 }
 
@@ -187,8 +196,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const slotAt = (kind, slot) => slotPoints[kind?.split('@')[0]]?.[slot - 1] ?? null;
   const marks = new Set(cast.windows.flatMap((w) => [w.startMs * 1000, w.startMs * 1000 + Math.floor((w.endMs - w.startMs) * 1000 / TICK_US + 20) * TICK_US]));
   const { rows, bundles, nodes, refused, lastChange } = await rowsAt({ history: join(dir, 'page/world/world/history'), times: [...times].sort((a, b) => a - b), pkg: REPLICA_PKG, slotAt, marks });
-  // where each speaker went after its step down: the same trace, from that window's end to the run's end
-  const r3 = (n) => Math.round(n * 1000) / 1000, after = [];
+  // where each speaker went after its step down: the same trace, from that window's end to the run's end; and how
+  // many changes each person has in the history after the last step down's window (none means none recorded)
+  const r3 = (n) => Math.round(n * 1000) / 1000, after = [], lastOff = Math.max(...cast.windows.filter((w) => w.form === 'step_down').map((w) => w.endMs * 1000 + 1e6));
+  const changesAfterLastStepDown = Object.fromEntries(cast.seats.map((s) => [s.label, rows.filter((r) => r.body === s.body && r.at > lastOff && !r.held).length]));
   for (const w of cast.windows.filter((x) => x.form === 'step_down')) {
     const body = cast.seats.find((s) => s.label === w.label)?.body;
     after.push({ label: w.label, trace: rows.filter((r) => r.body === body && r.at > w.endMs * 1000 + 1e6).slice(0, 40)
@@ -202,8 +213,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     castFound: { bodies: cast.seats.filter((s) => nodes.has(s.body)).length, benches: cast.benches.filter((b) => nodes.has(b)).length },
     floorY: lecture.pos[1] / 1e6, speakerAt: speakerAt.map((n) => Math.round(n * 1000) / 1000),
     runSeconds: since(toUs), windowsSeconds: cast.windows.map((w) => ({ label: w.label, form: w.form, from: since(w.startMs * 1000), to: since(w.endMs * 1000) })),
-    bundlesSeconds: bundles.map((b) => ({ from: since(b.start), length: b.length / 1e6, seeks: b.seeks })),
-    refusedSeconds: refused.map((x) => ({ from: since(x.fromUs), to: since(x.toUs), why: x.why })), afterStepDown: after, lastChangeSeconds: since(lastChange),
+    bundlesSeconds: bundles.map((b) => ({ from: since(b.start), length: b.length / 1e6, seeks: b.seeks, timelineChanges: b.timelineChanges,
+      timelineLast: b.timelineLast == null ? null : since(b.timelineLast), timelineRefused: b.timelineRefused })),
+    refusedSeconds: refused.map((x) => ({ from: since(x.fromUs), to: since(x.toUs), why: x.why })), afterStepDown: after, lastChangeSeconds: since(lastChange), changesAfterLastStepDown,
     ...judge({ rows, cast, floorY: lecture.pos[1] / 1e6, speakerAt, refused, lastChange }) };
   if (!result.lecturePresent) { result.verdict = 'no-result'; result.why.push('the lecture is not in the history'); }
   writeFileSync(args.includes('--out') ? resolve(args[args.indexOf('--out') + 1]) : join(dir, 'poses.json'), JSON.stringify(result, null, 2));
