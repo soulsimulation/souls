@@ -22,3 +22,5 @@ sha256sum "$J/facts.json" "$J/bin/"*
 node tools/soak/log-stall/run.mjs "$J" "$J/bin" "$J/facts.json"
 echo "run exit $?"
 node tools/soak/log-stall/read.mjs "$J"
+# COMPARE names an earlier run's label: its samples read the same way.
+[ -z "${COMPARE:-}" ] || node tools/soak/log-stall/read.mjs "$FARM_DATA/log-stall-$COMPARE"

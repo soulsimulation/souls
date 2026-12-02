@@ -4813,6 +4813,12 @@ fn serve(args: &[String]) -> R<()> {
     println!("listening {}", socket.display());
     crate::ready();
     give_back_start_up_memory();
+    // A backlog of ticks that waited for the disk gives its memory back once answered (`answers::GiveBack`).
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let _ = answers::TRIM.set(|| {
+        // SAFETY: malloc_trim takes glibc's own arena locks and only returns free pages; it reads no Rust state.
+        unsafe { libc::malloc_trim(0) };
+    });
     // O2 (0.133 S3b): asleep when still and nothing is due for a minute (`sleep.rs`).
     if let Some(alarms) = arg(args, "--sleep") {
         let name = arg(args, "--world-name").cloned().unwrap_or_else(|| {

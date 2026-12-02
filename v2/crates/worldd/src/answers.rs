@@ -833,6 +833,8 @@ pub struct Config {
     pub planner_wait: Option<Duration>,
     /// A replay's planner batches (K18b): the recorder's `Planned` inputs, body time µs and batches taken there.
     pub planned: BTreeMap<u64, u64>,
+    /// The most bytes of waiting ticks one batch takes to the disk ([`BATCH_BYTES`]; a test sets fewer).
+    pub batch_bytes: u64,
     /// The world's rules and its activity kinds, for the engine's own acts (C2: activities, offers, carrying);
     /// without them those acts are refused `engine-acts-off`.
     pub engine: Option<(replica::tree::Rules, Vec<replica::activity::ActivityKind>)>,
@@ -1085,6 +1087,7 @@ impl Config {
             synced: None,
             planner_wait: None,
             planned: BTreeMap::new(),
+            batch_bytes: BATCH_BYTES,
             sky: None,
             define: Vec::new(),
             served: None,
@@ -1397,6 +1400,8 @@ struct Tick {
     bare: Vec<(Vec<Reply>, Vec<u8>)>,
     /// A lockstep run's report, sent after every tick before it is on the disk and in the sync copy.
     ran: Option<(Sender<Ran>, Ran)>,
+    /// Its bytes while it waits for the disk (`log_waiting` in the measures): records, parts' stored bytes and answers.
+    size: u64,
 }
 
 struct Clock {
@@ -6442,6 +6447,14 @@ impl Clock {
             })
             .collect();
         if written > 0 || !replies.is_empty() || !progress.is_empty() || !parts.is_empty() {
+            let size = bytes
+                + parts.iter().map(|p| p.stored().len()).sum::<usize>()
+                + replies.iter().map(|r| r.1.len()).sum::<usize>()
+                + progress.iter().map(|p| p.1.len()).sum::<usize>();
+            let size = u64::try_from(size).unwrap_or(u64::MAX);
+            if let Some(m) = &self.measures {
+                m.log_waiting.handed(size);
+            }
             let _ = self.answers.send(Tick {
                 inputs,
                 record,
@@ -6452,6 +6465,7 @@ impl Clock {
                 parts,
                 words: self.text.marks().0,
                 ran: None,
+                size,
             });
         }
         self.records += written;
@@ -6710,6 +6724,7 @@ fn print_audit(faults: Receiver<Fault>) {
 fn answer_loop<S: Storage + 'static>(
     mut log: Log<S>,
     ticks: Receiver<Tick>,
+    batch_bytes: u64,
     tier: Option<Arc<Tier>>,
     measures: Option<Arc<Measures>>,
     synced: Option<Sender<Synced>>,
@@ -6730,11 +6745,21 @@ fn answer_loop<S: Storage + 'static>(
         }
     };
     let mut k = 0u64;
-    // Every tick handed over by now is one batch (#4134): its words and then its records go to the disk with one wait
-    // each, however many ticks a slow sync let pile up, so a busy disk delays the answers by a sync or two, not by a
-    // sync per tick. Records are appended, and answers sent, in tick order.
+    let mut give_back = GiveBack::default();
+    // The ticks handed over by now are one batch (#4134): its words and then its records go to the disk with one wait
+    // each, so a busy disk delays the answers by a sync or two, not by a sync per tick. Records are appended, and
+    // answers sent, in tick order. A batch stops at `batch_bytes` ([`BATCH_BYTES`]): after a stall, the thousands of ticks that waited
+    // go to the disk a few MB at a time, so their copies (the log's, the views', the stream's) are made for one batch
+    // at once, never for all of them.
     while let Ok(first) = ticks.recv() {
-        let batch: Vec<Tick> = std::iter::once(first).chain(ticks.try_iter()).collect();
+        let mut bytes = first.size;
+        let mut batch = vec![first];
+        while bytes < batch_bytes
+            && let Ok(t) = ticks.try_recv()
+        {
+            bytes += t.size;
+            batch.push(t);
+        }
         let keys = k..k + batch.len() as u64;
         k = keys.end;
         if let Some(m) = &measures {
@@ -6852,10 +6877,72 @@ fn answer_loop<S: Storage + 'static>(
             }
             if let Some(m) = &measures {
                 m.queues[measures::LOG].leave(key);
+                m.log_waiting.answered(t.size);
             }
+        }
+        let left = measures.as_ref().map_or(0, |m| m.log_waiting.bytes());
+        give_back.after_batch(bytes, left);
+    }
+}
+
+/// The most bytes of waiting ticks one batch takes to the disk (see [`answer_loop`]).
+const BATCH_BYTES: u64 = 8 << 20;
+/// A backlog this big, once answered, gives its memory back to the system.
+const GIVE_BACK_PAST: u64 = 64 << 20;
+/// At most one give-back in this time.
+const GIVE_BACK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// After the disk was behind (#5482's way, for a backlog): the ticks that waited are freed once answered, but glibc
+/// keeps the pages, so a world that waited out a stall stayed that much bigger for good. Once a backlog of at least
+/// [`GIVE_BACK_PAST`] is answered down to one batch, [`TRIM`] on its own thread returns the free pages, at most once
+/// a minute; it changes no world state and never runs on the clock's thread.
+#[derive(Default)]
+struct GiveBack {
+    /// The biggest backlog since the last give-back, bytes.
+    most: u64,
+    last: Option<std::time::Instant>,
+}
+
+impl GiveBack {
+    /// A batch of `took` bytes answered, `left` bytes still waiting.
+    // Paced on the machine's clock, never the world's: it times only when memory is given back.
+    #[allow(clippy::disallowed_methods)]
+    fn after_batch(&mut self, took: u64, left: u64) {
+        self.most = self.most.max(took + left);
+        if self.most < GIVE_BACK_PAST
+            || left > BATCH_BYTES
+            || self.last.is_some_and(|t| t.elapsed() < GIVE_BACK_EVERY)
+        {
+            return;
+        }
+        let Some(trim) = TRIM.get().copied() else {
+            return;
+        };
+        let backlog = self.most;
+        self.most = 0;
+        self.last = Some(std::time::Instant::now());
+        if let Err(e) = thread::Builder::new()
+            .name("give-back".into())
+            .spawn(move || {
+                let t = std::time::Instant::now();
+                trim();
+                crate::said::out(format!(
+                    "memory: a backlog of {} MB answered; its free memory given back in {} ms",
+                    backlog >> 20,
+                    t.elapsed().as_millis()
+                ));
+            })
+        {
+            crate::said::err(format!(
+                "memory: a backlog's memory not given back: no thread: {e}"
+            ));
         }
     }
 }
+
+/// How the process gives free memory back to the system (`malloc_trim(0)` under glibc), set by `worldd serve`; with
+/// none set, a backlog's memory is not given back.
+pub static TRIM: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 /// What a restart reads back from the log besides the tree: each body's last pose off a link and the last tick logged.
 fn read_back(part: &Part, placed: &mut Placed, last: &mut Option<i64>) {
@@ -7503,12 +7590,14 @@ pub fn start<S: Storage + 'static>(
     let answer_syncs = syncs.clone();
     let answer_text = Arc::clone(&text);
     let halted = cfg.halted.take();
+    let batch_bytes = cfg.batch_bytes;
     let answering = thread::Builder::new()
         .name("answers".into())
         .spawn(move || {
             answer_loop(
                 log,
                 ticks,
+                batch_bytes,
                 answer_tier,
                 answer_measures,
                 synced,
@@ -7860,6 +7949,7 @@ pub fn start<S: Storage + 'static>(
                         bare: Vec::new(),
                         words: 0,
                         ran: Some((done, c.ran())),
+                        size: 0,
                     };
                     if let Err(e) = c.answers.send(ran)
                         && let Some((done, ran)) = e.0.ran
