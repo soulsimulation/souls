@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use import_eden::Import;
 use replica::bodies::{Class, Family, Resource, SkillShape};
-use replica::effects::{Actor, Header, Part, fixture_bytes, read_id, schema_hash};
+use replica::effects::{Actor, Header, Part, Refusal, fixture_bytes, read_id, schema_hash};
 use replica::encode::{Name, Value, decode, encode};
 use replica::host::{Host, Progress, Skill};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
@@ -20,7 +20,7 @@ use replica::intents::{Intent, Target};
 use replica::moves::Place;
 use replica::pose::{Frame, Quat, Vec3};
 use sim::links::Doors;
-use sim::log::{Mem, recover};
+use sim::log::{Mem, Storage, recover};
 use sim::recorder;
 use sim::slots::PlaceAt;
 use sim::walk::town::Town;
@@ -1218,4 +1218,198 @@ fn a_cancel_naming_an_open_walk_stops_it_where_it_stands_and_replays() {
     run_to(&k, restarted.tick + 3);
     assert_eq!(answer(&none), Err("order-not-open".into()));
     k.stop();
+}
+
+/// A disk that stops answering, as a stuck disk's `fdatasync` does (the 2 Dec soak): the log's syncs wait while the
+/// test holds them; the syncs that returned are counted.
+#[derive(Clone)]
+struct Gated {
+    disk: Mem,
+    shut: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    syncs: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Gated {
+    fn hold(&self, shut: bool) {
+        *self.shut.0.lock().unwrap() = shut;
+        self.shut.1.notify_all();
+    }
+
+    fn syncs(&self) -> u64 {
+        self.syncs.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Storage for Gated {
+    fn append(&mut self, bytes: &[u8]) -> Result<(), Refusal> {
+        self.disk.append(bytes)
+    }
+
+    fn sync(&mut self) -> Result<(), Refusal> {
+        let mut shut = self.shut.0.lock().unwrap();
+        while *shut {
+            shut = self.shut.1.wait(shut).unwrap();
+        }
+        drop(shut);
+        self.syncs
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.disk.sync()
+    }
+
+    fn read(&mut self) -> Result<Vec<u8>, Refusal> {
+        self.disk.read()
+    }
+
+    fn truncate(&mut self, len: u64) -> Result<(), Refusal> {
+        self.disk.truncate(len)
+    }
+}
+
+/// A stuck disk (2 Dec soak follow-up): while the log's syncs are held, the clock runs on and nothing reaches the disk;
+/// the ticks that wait are counted (`log_waiting`). Once the disk answers, the backlog goes to it a batch at a time
+/// (here a tick a batch), every act is answered, the log holds every tick (a lockstep replay of its inputs writes the
+/// same effects and ends in the same state), and a restart from it has its last state.
+#[test]
+fn a_stuck_disk_keeps_the_clock_and_every_tick() {
+    let p = pairs();
+    let (_, ground) = town();
+    let tick_us = 10_000;
+    let config = |planned: BTreeMap<u64, u64>| {
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.tick = Duration::from_micros(tick_us as u64);
+        cfg.planner_wait = Some(Duration::ZERO);
+        cfg.planned = planned;
+        cfg.batch_bytes = 1;
+        cfg.bodies = Some(Box::new(move |p: &Placed| bodies_ticked(p, false, tick_us)));
+        cfg
+    };
+    let disk = Mem::with(Vec::new());
+    let gated = Gated {
+        disk: disk.clone(),
+        shut: Arc::default(),
+        syncs: Arc::default(),
+    };
+    let mut cfg = config(BTreeMap::new());
+    let zero = Arc::new(OnceLock::new());
+    cfg.clock = Some(Box::new(FromZero(zero.clone(), tick_us)));
+    #[allow(clippy::disallowed_methods)] // a test's real clock
+    zero.set(std::time::Instant::now()).unwrap();
+    let w = answers::start(lamp_world().replica, toggles::rules(), gated.clone(), cfg).unwrap();
+    let m = w.measures.clone().expect("the world's measures");
+    let beat = |least: i64| {
+        for _ in 0..6_000 {
+            if w.beat.read().0 >= least {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("tick {least} within 30 s, at {}", w.beat.read().0)
+    };
+    // An answer, read past a progress answer.
+    let answered = |rx: &Receiver<Vec<u8>>| {
+        let mut had = false;
+        loop {
+            let frame = rx.recv_timeout(Duration::from_secs(20)).expect("an answer");
+            if !progress_once(&mut had, &frame) {
+                return answer_frame(&frame);
+            }
+        }
+    };
+    beat(5);
+    let (reply, to_chair) = channel();
+    w.door()
+        .arrive(intent(p[0].0, 1, "eden:walk", Some(chair()), None), reply);
+    let (reply, stroll) = channel();
+    w.door().arrive(
+        intent(
+            p[2].0,
+            1,
+            "eden:walk",
+            Some(ground),
+            Some(Vec3::new(-44_000_000, 0, 38_000_000)),
+        ),
+        reply,
+    );
+    beat(w.beat.read().0 + 5);
+    gated.hold(true);
+    std::thread::sleep(Duration::from_millis(100));
+    let (t0, d0) = (w.beat.read().0, w.durable.at().record);
+    std::thread::sleep(Duration::from_millis(1_500));
+    let (t1, d1) = (w.beat.read().0, w.durable.at().record);
+    let (waiting, held) = (m.log_waiting.ticks(), m.log_waiting.bytes());
+    println!(
+        "stuck: ticks {t0} to {t1}, durable {d0} to {d1}, {waiting} ticks waiting, {held} bytes"
+    );
+    assert!(t1 >= t0 + 50, "the clock ran on: ticks {t0} to {t1}");
+    assert_eq!(d1, d0, "nothing reached the stuck disk");
+    assert!(
+        waiting >= (t1 - t0) as u64 / 2 && held > 0,
+        "the ticks wait, counted: {waiting} ticks, {held} bytes"
+    );
+    let before = gated.syncs();
+    gated.hold(false);
+    let walked = answered(&to_chair);
+    let strolled = answered(&stroll);
+    beat(w.beat.read().0 + 30);
+    let syncs = gated.syncs() - before;
+    let left = m.log_waiting.ticks();
+    w.stop();
+    println!(
+        "after: walk {walked:?}, stroll {strolled:?}; {syncs} syncs, {left} ticks left waiting, most {} bytes",
+        m.log_waiting.most()
+    );
+    walked.expect("the walk lands");
+    strolled.expect("the stroll lands");
+    assert!(
+        syncs >= waiting,
+        "the backlog went to the disk a batch at a time: {syncs} syncs for {waiting} ticks"
+    );
+    assert!(m.log_waiting.most() >= held, "the gauge kept its most");
+    assert!(
+        left < waiting,
+        "the backlog was answered: {left} left of {waiting}"
+    );
+
+    // No tick lost: the recording in lockstep writes the same effects and ends in the same state.
+    let log = bytes(&disk);
+    let (end, state) = (last_tick(&log), last_state(&log));
+    assert!(end > t1, "the log runs past the stall: to tick {end}");
+    let again = Mem::with(Vec::new());
+    let mut cfg = config(planned(&log));
+    cfg.lockstep = true;
+    let r = answers::start(lamp_world().replica, toggles::rules(), again.clone(), cfg).unwrap();
+    let replies: Vec<_> = script(&log)
+        .into_iter()
+        .map(|(t, b)| at(&r, t, b))
+        .collect();
+    let replayed = run_to(&r, end);
+    for a in &replies {
+        answer(a).expect("the same answers");
+    }
+    r.stop();
+    let (h1, h2) = (
+        recorder::effect_hash(&recover(&log).unwrap().records),
+        recorder::effect_hash(&recover(&bytes(&again)).unwrap().records),
+    );
+    println!(
+        "replay: effect hash {} and {}; state {} and {}",
+        hex(&h1),
+        hex(&h2),
+        hex(&state),
+        hex(&replayed.state)
+    );
+    assert_eq!(h1, h2, "the replay writes the same effects");
+    assert_eq!(replayed.state.to_vec(), state, "and ends in the same state");
+
+    // A restart from the log after the stall has its last state.
+    let mut cfg = config(BTreeMap::new());
+    cfg.lockstep = true;
+    let k = answers::start(lamp_world().replica, toggles::rules(), Mem::with(log), cfg).unwrap();
+    let restarted = run_to(&k, 0);
+    k.stop();
+    assert_eq!(
+        restarted.state.to_vec(),
+        state,
+        "the restart has the last state"
+    );
 }

@@ -9,7 +9,9 @@
 //!
 //! A grant's kept frames are bounded twice: [`KEPT`] frames and [`KEPT_BYTES`] bytes, the oldest let go first (the
 //! newest is always kept). A grant with no socket for [`crate::RESUME_WINDOW`] is let go whole; if it is held again,
-//! its new frames start after a gap ([`Kept::after_gap`]), and a cursor from before them cannot resume.
+//! its new frames start after a gap ([`Kept::after_gap`]), and a cursor from before them cannot resume. So do a
+//! grant's frames from a new lineage or zone: two zones never share a counter, so a version from one says nothing of
+//! the other's.
 //!
 //! Several frames can share a version: a refusal does not move it, nor do two answers in one tick. So a client also
 //! says how many frames it applied at its cursor's version (`seen`, 1 when it does not say), and gets the rest of
@@ -61,12 +63,9 @@ impl Cursor {
         }
     }
 
-    fn after(&self, other: &Cursor) -> bool {
-        (self.epoch, self.sequence) > (other.epoch, other.sequence)
-    }
-
-    fn at(&self, other: &Cursor) -> bool {
-        (self.epoch, self.sequence) == (other.epoch, other.sequence)
+    /// Its epoch and sequence, by which frames of one lineage and zone are ordered.
+    fn version(&self) -> (u64, u64) {
+        (self.epoch, self.sequence)
     }
 }
 
@@ -79,15 +78,27 @@ pub enum Resume {
     CannotResume,
 }
 
+/// One kept frame: its version's epoch and sequence, and its bytes. Its lineage and zone are its grant's, held once in
+/// [`Kept`]: a frame costs a 32-byte slot and its bytes' allocation (208 bytes for a frame of 163). When each frame
+/// held its own copy of them (#5696), its slot was 104 bytes and three more allocations came with it (424 bytes).
+struct Frame {
+    version: (u64, u64),
+    bytes: Box<[u8]>,
+}
+
 /// One grant's kept frames.
 #[derive(Default)]
 pub struct Kept {
-    frames: VecDeque<(Cursor, Vec<u8>)>,
-    /// The version of the newest frame let go, if any was, and how many frames at that version were let go.
-    dropped: Option<(Cursor, usize)>,
+    /// The lineage and zone of every frame kept, once for them all.
+    place: Option<(Value, Value)>,
+    frames: VecDeque<Frame>,
+    /// The version (epoch and sequence) of the newest frame let go in the lineage and zone kept now, if any was, and
+    /// how many frames at that version were let go.
+    dropped: Option<((u64, u64), usize)>,
     /// The bytes of the frames kept.
     bytes: usize,
-    /// The grant was let go before these frames were kept: what came before them is not here.
+    /// The grant was let go, or its stream moved to another lineage or zone, before these frames were kept: what came
+    /// before them is not here.
     gap: bool,
 }
 
@@ -108,19 +119,26 @@ impl Kept {
 
     /// Keeps a frame the world sent, with its version.
     pub fn push(&mut self, at: Cursor, frame: Vec<u8>) {
-        if self
-            .frames
-            .front()
-            .is_some_and(|(c, _)| c.place != at.place)
-        {
-            // Another lineage or zone: nothing kept before it can be resumed into it.
-            while self.pop() {}
+        let version = at.version();
+        if self.place.as_ref() != Some(&at.place) {
+            if self.place.is_some() {
+                // Another lineage or zone, with its own counter: nothing kept before it can be resumed into it, nor
+                // can a cursor at or before its first frame, whose versions say nothing of what came before them.
+                self.frames.clear();
+                self.bytes = 0;
+                self.dropped = None;
+                self.gap = true;
+            }
+            self.place = Some(at.place);
         }
         if self.frames.len() == KEPT {
             self.pop();
         }
         self.bytes += frame.len();
-        self.frames.push_back((at, frame));
+        self.frames.push_back(Frame {
+            version,
+            bytes: frame.into_boxed_slice(),
+        });
         while self.bytes > KEPT_BYTES && self.frames.len() > 1 {
             self.pop();
         }
@@ -128,51 +146,49 @@ impl Kept {
 
     /// Lets the oldest frame go; `false` when none is kept.
     fn pop(&mut self) -> bool {
-        let Some((c, f)) = self.frames.pop_front() else {
+        let Some(f) = self.frames.pop_front() else {
             return false;
         };
-        self.bytes -= f.len();
-        self.let_go(c);
-        true
-    }
-
-    fn let_go(&mut self, c: Cursor) {
-        let n = match &self.dropped {
-            Some((d, n)) if d.place == c.place && d.at(&c) => n + 1,
+        self.bytes -= f.bytes.len();
+        let n = match self.dropped {
+            Some((d, n)) if d == f.version => n + 1,
             _ => 1,
         };
-        self.dropped = Some((c, n));
+        self.dropped = Some((f.version, n));
+        true
     }
 
     /// The frames a client has not applied: those at `cursor` after the first `seen` of them, then those after it;
     /// or [`Resume::CannotResume`], also when one of them was let go.
     pub fn resume(&self, cursor: &Cursor, seen: usize) -> Resume {
-        let (Some((oldest, _)), Some((newest, _))) = (self.frames.front(), self.frames.back())
+        let (Some(place), Some(oldest), Some(newest)) =
+            (&self.place, self.frames.front(), self.frames.back())
         else {
             return Resume::CannotResume;
         };
-        if self.gap && !cursor.after(oldest) {
+        let at = cursor.version();
+        if self.gap && at <= oldest.version {
             return Resume::CannotResume;
         }
-        let let_go_at_cursor = match &self.dropped {
-            Some((d, _)) if d.after(cursor) => return Resume::CannotResume,
-            Some((d, n)) if d.at(cursor) => *n,
+        let let_go_at_cursor = match self.dropped {
+            Some((d, _)) if d > at => return Resume::CannotResume,
+            Some((d, n)) if d == at => n,
             _ => 0,
         };
-        if newest.place != cursor.place
-            || newest.epoch != cursor.epoch
-            || cursor.after(newest)
+        if *place != cursor.place
+            || newest.version.0 != cursor.epoch
+            || at > newest.version
             || seen < let_go_at_cursor
         {
             return Resume::CannotResume;
         }
         let mut skip = seen - let_go_at_cursor;
         let mut frames = Vec::new();
-        for (c, f) in &self.frames {
-            if c.at(cursor) && skip > 0 {
+        for f in &self.frames {
+            if f.version == at && skip > 0 {
                 skip -= 1;
-            } else if c.at(cursor) || c.after(cursor) {
-                frames.push(f.clone());
+            } else if f.version >= at {
+                frames.push(f.bytes.to_vec());
             }
         }
         Resume::Resumed(frames)
@@ -293,6 +309,60 @@ mod tests {
             "at the first frame"
         );
         assert_eq!(k.resume(&at(1, 6), 1), Resume::Resumed(vec![vec![7]]));
+    }
+
+    #[test]
+    fn every_kept_cursor_in_the_newest_epoch_resumes_and_any_other_cannot() {
+        let mut k = Kept::default();
+        let mut sent = Vec::new();
+        for s in 1..=(KEPT as u64 + 40) {
+            let e = if s <= 100 { 1 } else { 2 };
+            k.push(at(e, s), s.to_be_bytes().to_vec());
+            sent.push((at(e, s), s.to_be_bytes().to_vec()));
+        }
+        let first_kept = sent.len() - KEPT;
+        for (i, (c, _)) in sent.iter().enumerate() {
+            let got = k.resume(c, 1);
+            if i >= first_kept && c.epoch == 2 {
+                let after = sent[i + 1..].iter().map(|(_, f)| f.clone()).collect();
+                assert_eq!(got, Resume::Resumed(after), "kept, at {}", c.sequence);
+            } else {
+                assert_eq!(got, Resume::CannotResume, "at {}", c.sequence);
+            }
+        }
+        assert_eq!(k.resume(&at(2, 9_999), 1), Resume::CannotResume);
+        assert_eq!(CANNOT_RESUME, "stream.cannot-resume");
+    }
+
+    #[test]
+    fn a_new_zone_resumes_only_after_its_first_frame() {
+        let there = |sequence| {
+            let mut c = at(1, sequence);
+            c.place.1 = Value::Array(vec![Value::Bytes(vec![2; 16]), Value::Uint(0)]);
+            c
+        };
+        // Away in one zone while the stream went to another and back: frame 4 of the first is not kept.
+        let mut k = Kept::default();
+        k.push(there(3), vec![3]);
+        k.push(there(4), vec![4]);
+        k.push(at(1, 1), vec![1]);
+        k.push(there(5), vec![5]);
+        assert_eq!(k.size(), (1, 1));
+        assert_eq!(k.resume(&there(3), 1), Resume::CannotResume, "4 is lost");
+        // Another zone's frame at the same version as the cursor is not one the client applied.
+        let mut k = Kept::default();
+        k.push(at(1, 5), vec![0]);
+        for s in 5..=7 {
+            k.push(there(s), vec![u8::try_from(s).unwrap()]);
+        }
+        assert_eq!(k.resume(&there(5), 1), Resume::CannotResume, "at its first");
+        assert_eq!(k.resume(&there(6), 1), Resume::Resumed(vec![vec![7]]));
+        assert_eq!(k.resume(&at(1, 5), 1), Resume::CannotResume, "the old zone");
+    }
+
+    #[test]
+    fn a_kept_frame_slot_is_32_bytes() {
+        assert_eq!(std::mem::size_of::<Frame>(), 32);
     }
 
     #[test]

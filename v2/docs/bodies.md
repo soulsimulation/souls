@@ -98,7 +98,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    member holds (or one of two Souls walking hand in hand): the world moves it with its load or keeps it at its grip.
    Two places of one thing keep no room from each other either, as its def spaced them: a walk to a point within a
    loose load's stand places (its ends and sides widened by 150 mm) is to that load's place, and a member's walk to its
-   place in an activity (a handshake, holding hands) is to that activity's. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   place in an activity (a handshake, holding hands) is to that activity's. A body standing on the ground at rest that
+   holds no spot (after a restart, which rebuilds bodies from the log's rows and not their grants; after a walk that
+   ended short; born or risen there) counts as holding the place it stands on, by the same rule: no walker is granted
+   a spot inside both bodies' radii of it, unless it is in a crew (#5617). A seated body does not, yet. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at

@@ -7,12 +7,12 @@
     "diner": { "n": 2, "from": "body", "most": 12, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "by_the_pot": { "role": "stand", "at_mm": [0, 0, -1600] }
+    "by_the_pot": { "role": "stand", "at_mm": [0, 0, -1550] }
   },
   "slots": {
-    "at_the_pot": { "admits": "body", "most": 1, "at_mm": [0, 0, -1600], "stand": "by_the_pot" }
+    "at_the_pot": { "admits": "body", "most": 1, "at_mm": [0, 0, -1550], "stand": "by_the_pot" }
   },
-  "geometry": { "bounds_mm": [900, 1000, 3400] },
+  "geometry": { "bounds_mm": [900, 1000, 3000] },
   "roles": {
     "cook": { "need": "required", "places": { "in": "this", "slots": ["at_the_pot"] } },
     "diner": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 6000 } }
