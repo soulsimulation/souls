@@ -4,8 +4,9 @@
 // `FORMAT`), and the reader's worker reads field 1 before it plays the baseline. A release whose stream an older page
 // cannot read raises that number; one that only adds what an older page ignores keeps it, and open pages run on.
 
-/** The baseline formats this bundle reads. A page released ahead of a new format lists both. */
-export const STREAM_FORMATS: readonly number[] = [1];
+/** The baseline formats this bundle reads. A page released ahead of a new format lists both. Format 2 (2 Dec 2026):
+ *  the generation's parts carry their context packed, which a page of format 1 cannot read, so it reloads. */
+export const STREAM_FORMATS: readonly number[] = [1, 2];
 /** How long the notice shows before the reload, and the least time between two reloads for one format (a page whose
  *  new bundle is not served yet tries again a minute later, never in a loop). */
 export const RELOAD_NOTICE_MS = 1_500;

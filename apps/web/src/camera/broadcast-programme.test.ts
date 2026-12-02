@@ -32,8 +32,8 @@ test('a scene is covered in beats: the wide, a member closer, the scene again', 
   // further member beats go through the cast
   const members = beats.filter((b) => b.kind === 'member').map((b) => b.lead);
   assert.ok(members.length >= 2 && new Set(members).size >= 2, members.join());
-  // a hug (a pair) gets the scene beat only
-  const hug = film(new Programme(1), choice('pair:hug:a:b', 'a', ['a', 'b']), group('group:2', 5, ['a', 'b']), 0, 30);
+  // a hug (a pair) gets the scene beat only (#5708: within PROGRAMME.hold; a pair held longer is the next test's)
+  const hug = film(new Programme(1), choice('pair:hug:a:b', 'a', ['a', 'b']), group('group:2', 5, ['a', 'b']), 0, 20);
   assert.deepEqual(hug.map((b) => b.kind), ['scene']);
 });
 
@@ -129,6 +129,53 @@ test('beat lengths and member order differ by seed and repeat for one seed', () 
   assert.ok(all.size >= 4, `${all.size} different programmes of 8 seeds`);
   const orders = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((s) => film(new Programme(s), c, g, 0, 120).filter((b) => b.kind === 'member').map((b) => b.lead).slice(0, 3).join()));
   assert.ok(orders.size >= 2, [...orders].join(' | '));
+});
+
+/** #5708: film with a planner that cuts only when asked for a fresh shot (the worst case: every other change of beat is
+ *  eased); the cuts' times and the beats. */
+function hold(p: Programme, c: ProgrammeChoice, g: ProgrammeGroup | null, seconds: number, big: ProgrammeGroup[] = []) {
+  const cuts = [0], beats: (Beat & { t: number; b: Beat })[] = [];
+  for (let t = 0; t < seconds; t += 0.25) {
+    const b = p.next(t, c, g ? { ...g, age: g.age + t } : null, cuts.at(-1)!, 0, () => true, big.map((x) => ({ ...x, age: x.age + t })));
+    assert.ok(isBeat(b));
+    if (b !== beats.at(-1)?.b) { beats.push({ ...b, t, b }); if (b.fresh || b.why === 'whole') cuts.push(t); }
+  }
+  return { cuts, beats };
+}
+
+test('no framing is held past 30 s: a pair gets a fresh member beat, a lone Soul a fresh angle (#5708)', () => {
+  // busy Eden (#5690): the dancers held 62.8 s on nearly one framing (a pair is the scene beat only, and the planner
+  // eased between near-identical framings)
+  for (const [c, g] of [[choice('pair:dance:e:f', 'e', ['e', 'f']), group('group:1', 5, ['e', 'f'])], [choice('soul:j', 'j'), null]] as const) {
+    const { cuts, beats } = hold(new Programme(7), c, g, 150);
+    const gaps = cuts.slice(1).map((t, i) => t - cuts[i]);
+    assert.ok(gaps.length >= 4 && gaps.every((x) => x <= 30), `${c.key}: gaps ${gaps.join()}`);
+    const fresh = beats.filter((b) => b.fresh);
+    assert.ok(fresh.length >= 4, c.key);
+    if (g) assert.equal(fresh[0].kind, 'member', 'the pair: one dancer closer, then the scene again');
+    else assert.ok(fresh.every((b) => b.kind === 'soul' && b.lead === 'j'), 'the lone Soul: the same Soul, another angle');
+  }
+  // a shot cut away from in time is never made fresh
+  const { beats } = hold(new Programme(7), choice('group:a', 'a', ['a', 'b', 'c']), group('group:2', 5, ['a', 'b', 'c']), 20);
+  assert.ok(beats.every((b) => !b.fresh));
+});
+
+test('a group of three or more is filmed whole at least once a minute, whatever the choice (#5708)', () => {
+  // busy Eden and the hamlet never showed more than two Souls in one shot
+  const crowd = group('group:9', 3, ['p', 'q', 'r']), pair = group('group:8', 5, ['x', 'y']);
+  const { beats } = hold(new Programme(8), choice('soul:z', 'z'), null, 200, [crowd, pair]);
+  // (each showing: from its start to the next beat's)
+  const whole = beats.flatMap((b, i) => (b.kind === 'scene' && b.lead === 'group:9' ? [[b.t, beats[i + 1]?.t ?? 200]] : []));
+  assert.ok(whole.length >= 3, whole.join());
+  assert.ok(whole[0][0] >= PROGRAMME.shot, `the first waits for the shot on screen to have ${PROGRAMME.shot} s: ${whole[0][0]}`);
+  for (let i = 1; i < whole.length; i++) assert.ok(whole[i][0] - whole[i - 1][1] <= 50, `${whole[i][0] - whole[i - 1][1]} s without the group: every minute holds some of it`);
+  assert.ok(!beats.some((b) => b.lead === 'group:8'), 'a pair is not pulled in');
+  // it runs its scene beat's length, then the choice again
+  const i = beats.findIndex((b) => b.lead === 'group:9'), [lo, hi] = PROGRAMME.scene;
+  assert.ok(beats[i + 1].lead === 'z' && beats[i + 1].t - beats[i].t >= lo && beats[i + 1].t - beats[i].t <= hi + 0.25, `${beats[i + 1].lead} after ${beats[i + 1].t - beats[i].t} s`);
+  // a group of three that is the choice's own scene is shown whole by its own beats: nothing extra
+  const own = hold(new Programme(8), choice('group:p', 'p', ['p', 'q', 'r']), crowd, 120, [crowd]);
+  assert.ok(!own.beats.some((b) => b.why === 'whole'), own.beats.map((b) => b.why).join());
 });
 
 test('stuck for 5 s rejects the choice', () => {

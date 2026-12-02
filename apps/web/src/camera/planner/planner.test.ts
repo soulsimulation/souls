@@ -668,3 +668,32 @@ test('Broadcast: a new lead whose Souls are all in the frame already is eased to
   assert.equal(film(() => still('b', 0, {})).length, 1, 'without `same` a new lead is cut to, as before');
   assert.equal(film(() => still('b', 0, { same: true }, [0, 0, -10])).length, 1, 'a Soul 10 m off: a clear change (its distance), cut to');
 });
+
+test('Broadcast: a fresh shot of the same Soul is a cut to a clearly different framing (#5708, the 30 s hold)', () => {
+  // the MVP's reel (busy Eden): the dancers were held 62.8 s on nearly one framing. Broadcast asks, on one frame, for a
+  // fresh shot (`fresh`): the planner cuts, at once, to a shot whose bearing round the Soul or distance differs clearly
+  const space = rosed(mapOf()), dt = 1 / 60;
+  const still = (extra: Partial<SubjectIn>): SubjectIn => ({ kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...extra });
+  const film = (fresh: boolean) => {
+    const p = new FollowPlanner(space), cuts: { t: number; before: Vec3; after: Vec3 }[] = [];
+    let view = VIEW;
+    for (let i = 0; i < 20 * 60; i++) {
+      const t = i * dt, pose = p.update(t, dt, still(fresh && i === 10 * 60 ? { fresh: true } : {}), view);
+      if (pose.cut) cuts.push({ t, before: view.eye, after: pose.eye });
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    return cuts.filter((c) => c.t >= 10);
+  };
+  assert.deepEqual(film(false), [], 'without `fresh` the held Soul is not cut away from');
+  const cuts = film(true);
+  assert.equal(cuts.length, 1, 'one cut');
+  assert.ok(cuts[0].t - 10 < 0.5, `at once: ${cuts[0].t}`);
+  const { before, after } = cuts[0], turn = Math.abs(wrap(Math.atan2(after[2], after[0]) - Math.atan2(before[2], before[0])));
+  const ratio = Math.hypot(...after) / Math.hypot(...before);
+  assert.ok(turn >= 30 * DEG || ratio >= 1.3 || ratio <= 1 / 1.3, `a clear change: ${(turn / DEG).toFixed(1)} degrees, ${ratio.toFixed(2)} times`);
+  // Follow (no `direct`) never takes it
+  const follow = new FollowPlanner(space);
+  let view = VIEW, cut = 0;
+  for (let i = 0; i < 12 * 60; i++) { const pose = follow.update(i * dt, dt, { ...still(i === 10 * 60 ? { fresh: true } : {}), direct: undefined }, view); if (i >= 10 * 60 && pose.cut) cut++; view = { ...view, eye: pose.eye, look: pose.look }; }
+  assert.equal(cut, 0, 'without `direct`, `fresh` is ignored');
+});

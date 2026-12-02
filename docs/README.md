@@ -59,6 +59,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | work on god mode | [god mode](architecture/godmode.md), [safety](architecture/safety.md) |
 | know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | [Soul Actions](architecture/soul-actions.md) |
 | add something a Soul can do | [adding a Soul action](architecture/adding-an-action.md) |
+| work on Souls building or acting together (rack builds, group activities) | [group builds](architecture/group-builds.md): join once, the world runs the steps |
 | work on worlds or the launcher | [worlds](architecture/worlds.md), [data](architecture/data.md), [load](architecture/load.md), [split](architecture/split.md) |
 | make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md): the goal and the rules, before any plan |
 | touch an engine | [engine contract](architecture/engine-contract.md), the [Mars engine docs](mars/README.md) |

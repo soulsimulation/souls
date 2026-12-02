@@ -249,8 +249,10 @@ async function repeat(r) {
   const s = await serve(dir);
   log(`served: gateway ${s.gatewayAt}, origin ${s.base}, stream ${s.stream}`);
   let p0 = null;
-  for (let i = 0; i < 120 && !p0?.generation; i++) { try { p0 = JSON.parse(wire.readPointer(new Uint8Array(await (await fetch(new URL('pointer', new URL(s.stream, s.base)))).arrayBuffer()))); } catch { /* not yet */ } if (!p0?.generation) await sleep(500); }
-  if (!p0?.generation) throw new Error('the stream has no generation: no baseline to start from');
+  // Wait for the first part too: it holds the import, and before it the world has no places to walk to.
+  const ready = () => p0?.generation && (p0.newest ?? -1) >= 0;
+  for (let i = 0; i < 120 && !ready(); i++) { try { p0 = JSON.parse(wire.readPointer(new Uint8Array(await (await fetch(new URL('pointer', new URL(s.stream, s.base)))).arrayBuffer()))); } catch { /* not yet */ } if (!ready()) await sleep(500); }
+  if (!ready()) throw new Error('the stream has no first part: no world to start from');
   // The world as a viewer sees it (the first generation's parts hold the import): its places to walk to.
   const file = async (f) => new Uint8Array(await (await fetch(new URL(f, new URL(s.stream, s.base)))).arrayBuffer());
   const baseline = await file(`g/${p0.generation}/baseline`);

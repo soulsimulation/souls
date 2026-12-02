@@ -12,6 +12,7 @@ use replica::effects::{
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::stream::Player;
+use replica::stream::public::read_context;
 use replica::views::Level;
 use replica::world_model::Audience;
 use std::process::Command;
@@ -1756,7 +1757,7 @@ fn w3e_public_and_private_root_flights_return_settle_arrive_and_duplicate_events
                     let before_version = reader.version();
                     let before_next = reader.next();
                     let mut part = object_map(&bytes).unwrap();
-                    let mut context = object_map(&obj_bytes(&part, 10).unwrap()).unwrap();
+                    let mut context = read_context(&obj_bytes(&part, 10).unwrap()).unwrap();
                     let Value::Array(rows) = context.get_mut(&8).unwrap() else {
                         panic!("version rows")
                     };
@@ -1990,7 +1991,7 @@ fn w3e_store_only_restart_preserves_old_bytes_cursor_and_live_reader() {
     );
     assert_eq!(untouched.hash().unwrap(), before);
     let mut corrupted = object_map(&old).unwrap();
-    let mut context = object_map(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
+    let mut context = read_context(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
     context.insert(2, Value::Bytes(vec![0; 32]));
     corrupted.insert(10, Value::Bytes(wire(Value::Map(context)).unwrap()));
     assert_eq!(
@@ -3158,7 +3159,7 @@ fn i3822_deferred_parts_make_the_checked_state_and_a_wrong_one_is_refused_once_v
     // context (4) and the part's hash (7) alike, is not the state's.
     let last = parts.len() - 1;
     let mut corrupted = object_map(&parts[last]).unwrap();
-    let mut context = object_map(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
+    let mut context = read_context(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
     let Some(Value::Bytes(claimed)) = context.get(&4).cloned() else {
         panic!("a part's context holds its result digest")
     };
@@ -3529,7 +3530,12 @@ fn i3948_set(seq: u64, node: Id, to: u64) -> Effect {
 /// Whether `bytes` hold `id` as a record names it.
 fn i3948_names(bytes: &[u8], id: Id) -> bool {
     let pat = encode(&id.to_value()).unwrap();
-    bytes.windows(pat.len()).any(|w| w == pat)
+    let has = |b: &[u8]| b.windows(pat.len()).any(|w| w == pat);
+    // A part's context (10) may travel packed: it is searched unpacked as well.
+    let context = object_map(bytes)
+        .and_then(|p| obj_bytes(&p, 10))
+        .and_then(|c| read_context(&c));
+    has(bytes) || context.is_ok_and(|c| has(&wire(Value::Map(c)).unwrap()))
 }
 /// Whether a public player's node rows name node `id`.
 fn i3948_holds(p: &PublicPlayer, id: Id) -> bool {
@@ -3803,6 +3809,75 @@ fn i3948_a_stream_begun_before_drops_closed_contents_at_its_next_generation() {
     let again = PublicWriter::open_hiding(start(initial), &store, i3948_closed(&h)).unwrap();
     assert!(again.hides && again.handoff.is_none());
     assert_eq!(again.player.state(), &state);
+}
+
+#[test]
+/// stream-bytes-t3: a generation whose baseline is in format 1 rolls over into format 2 with no hand-off, so a reader
+/// of format 1 (a page from before) re-installs from the new baseline, where it finds a format it cannot read and
+/// reloads, instead of crossing into packed parts; a restart recovers that; the next rollover hands off again.
+fn t3_a_baseline_format_change_has_no_hand_off() {
+    use replica::stream::public::{FORMAT, PLAIN_FORMAT, baseline_format};
+    let h = header();
+    let d = scratch("t3-format");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let thing = Id::new(Scope([0x73; 16]), 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    actual
+        .apply_bytes(&w3e_packet(&h, vec![i3948_create(&h, 0, thing, h.zone, 3)]))
+        .unwrap();
+    let initial = actual.frozen();
+    let start = |initial: Replica| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial,
+        record: 0,
+        checkpoint: None,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut out = PublicWriter::open(start(actual.frozen()), &store).unwrap();
+    // As a writer before this change wrote it: the generation's baseline names format 1.
+    let mut old = object_map(&out.baseline).unwrap();
+    old.insert(1, Value::Uint(PLAIN_FORMAT));
+    out.baseline = wire(Value::Map(old)).unwrap();
+    out.player = PublicPlayer::start(h.stored(), &out.baseline).unwrap();
+    let first = out.baseline.clone();
+    out.generation_parts = 1;
+    let gen0 = out.generation_dir();
+    let p = w3e_packet(&h, vec![i3948_set(1, thing, 1)]);
+    actual.apply_bytes(&p).unwrap();
+    out.push(0, &p).unwrap();
+    out.flush().unwrap();
+    assert_ne!(out.generation_dir(), gen0, "rolled over");
+    let late = fs::read(out.generation_dir().join("baseline")).unwrap();
+    assert_eq!(baseline_format(&late), Some(FORMAT));
+    assert!(out.handoff.is_none(), "no hand-off across a format change");
+    let pointer = object_map(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert!(
+        !pointer.contains_key(&9) && !pointer.contains_key(&10),
+        "a viewer re-installs from the new baseline"
+    );
+    let state = out.player.state().clone();
+    drop(out);
+    let mut again = PublicWriter::open(start(initial), &store).unwrap();
+    assert!(again.handoff.is_none(), "a restart recovers no hand-off");
+    assert_eq!(again.player.state(), &state);
+    // A baseline whose state is not the last one is refused whatever its format: only the hand-off is skipped.
+    let refused = again.next_generation(first, Vec::new(), false).unwrap_err();
+    assert_eq!(refused.name, "stream-rollover");
+    // Format 2 to format 2: a viewer crosses as before.
+    again.generation_parts = 1;
+    let p = w3e_packet(&h, vec![i3948_set(2, thing, 2)]);
+    actual.apply_bytes(&p).unwrap();
+    again.push(1, &p).unwrap();
+    again.flush().unwrap();
+    assert!(again.handoff.is_some(), "the same format hands off again");
+    let pointer = object_map(&fs::read(again.dir.join(POINTER)).unwrap()).unwrap();
+    assert!(pointer.contains_key(&9) && pointer.contains_key(&10));
 }
 
 /// #4192: a take or a sit (a leave and its arrive in one cut), links made and ended (one to a private node, which is
@@ -5277,8 +5352,9 @@ fn i5282_a_fixed_seed_writes_the_parts_main_wrote() {
     assert_eq!(got, I5282_MAIN, "the parts differ from main's");
 }
 
-/// The SHA-256 of [`i5282_run`]'s files on main (e72df671e), before #5282.
-const I5282_MAIN: &str = "ccabf406b648d0f725e01fadba202dadbbfdbd748cdd4424c21b43ced0970c7a";
+/// The SHA-256 of [`i5282_run`]'s files: as on main (e72df671e) before #5282, except that contexts travel packed in
+/// baseline format 2 and parts take the chain packer (stream-bytes-t3).
+const I5282_MAIN: &str = "78fb99450f7fbc357cbc4604b0422b77616705eab8e66dbd2b7aa1e2d908d42f";
 
 fn i5282_run() -> (Vec<u8>, u64, u64) {
     let h = header();
