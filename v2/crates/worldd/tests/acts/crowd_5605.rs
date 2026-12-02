@@ -598,6 +598,20 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         }
     }
     println!("C5605 {label} seed {seed} REST2 overlaps_mm {rest2:?}");
+    // Each body of a pair at rest nearer than two radii: how its walk away ended, and how far from its point.
+    for &(a, b, _) in &rest2 {
+        for k in [a, b] {
+            let pk = rows2b.get(&walker(k)).map_or(from[k], |r| r.0);
+            let l = lad2.get(&walker(k)).cloned().unwrap_or_default();
+            println!(
+                "C5605 {label} seed {seed} w{k:02} PAIR2 {} end {:?} off_away_mm {} away_points_apart_mm {}",
+                word(&second[k]),
+                l.ended,
+                dist(pk, away[k].unwrap()) / 1000,
+                dist(away[a].unwrap(), away[b].unwrap()) / 1000
+            );
+        }
+    }
     let min_rest2 = closest_at_rest(&rows2b, &from);
     let silent2 = second.iter().filter(|a| a.is_none()).count();
     let refused2 = refusals(&second);
