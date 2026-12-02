@@ -28,7 +28,8 @@
 //!   body is handed over at contact as before. A body that stood in a standing slot (its point is where the feet
 //!   are, perhaps raised: a lectern, a stage) is never glided or handed over at once: from the slot's point, its height
 //!   kept, the world carries it to the stand point at walking speed and no faster up or down than a walk climbs
-//!   ([`step_down_track`], #5669); with no way out there it climbs out the same way, or stays. A sit (not a lie) turns the body the way the seat faces when it starts,
+//!   ([`step_down_track`], #5669), keeping its height while over its thing's own boxes; with no way out there it
+//!   climbs out the same way, or stays. A sit (not a lie) turns the body the way the seat faces when it starts,
 //!   and a body stood up from a sit faces that way too. A sit cut before contact glides the body back to where it
 //!   began. Postures are the controller's stance input: stand, sit, lie.
 //! - **A seated body has no timer and no mover.** When the move is done, a driver with no timer ([`seated_shape`])
@@ -283,6 +284,29 @@ impl Climb<'_> {
         on
     }
 
+    /// Where the straight line from `from` to `to` first stands on the floor, sampled as [`Climb::way_out`] samples it
+    /// (x and z; `to` when no sample does). Before it the line is over water or the thing's own boxes (#5669: a body
+    /// stepping off a raised slot keeps its height until here, so it never sinks into its thing's own boxes).
+    fn first_on(&self, to: Vec3) -> Vec3 {
+        let from = self.from;
+        let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+        let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
+        (0..=n)
+            .map(|k| {
+                Vec3::new(
+                    from.x + (dx * i128::from(k) / i128::from(n)) as i64,
+                    0,
+                    from.z + (dz * i128::from(k) / i128::from(n)) as i64,
+                )
+            })
+            .find(|&p| {
+                self.floor
+                    .place_built(self.body, self.frame(), p, self.facing, self.build)
+                    .is_ok()
+            })
+            .unwrap_or(to)
+    }
+
     /// Whether `p` is within [`CLIMB_BOUND`] of `from`.
     fn near(&self, p: Vec3) -> bool {
         let (dx, dz) = (i128::from(p.x - self.from.x), i128::from(p.z - self.from.z));
@@ -440,19 +464,28 @@ pub fn climb_track(floor: Id, to: Vec3) -> crate::controller::Track {
 pub const CLIMB_RATE: i64 = crate::gaits::WALK.speed / 2;
 
 /// [`climb_track`] for a body stepping off a raised standing slot (#5669): from `from`, the slot's point with its
-/// height, to `to` on `floor`, at walking speed along the line, slower where the line is steeper than
-/// [`CLIMB_RATE`] allows, so no tick moves it more than a walk's step sideways or a walk's climb up or down.
-pub fn step_down_track(floor: Id, from: Vec3, to: Vec3) -> crate::controller::Track {
+/// height, level to `edge` (x and z: where its line first stands on the floor, [`Climb::first_on`]), then to `to` on
+/// `floor`; at walking speed, slower where a leg is steeper than [`CLIMB_RATE`] allows, so no tick moves it more than
+/// a walk's step sideways or a walk's climb up or down. Its height is kept while it is over its thing's own boxes.
+pub fn step_down_track(floor: Id, from: Vec3, edge: Vec3, to: Vec3) -> crate::controller::Track {
     let mut track = climb_track(floor, to);
+    let level = Vec3::new(edge.x, from.y, edge.z);
+    if (level.x, level.z) != (from.x, from.z) {
+        track.line.insert(0, level);
+    }
     let d = |a: i64, b: i64| i128::from(a - b) * i128::from(a - b);
-    let len = (d(from.x, to.x) + d(from.y, to.y) + d(from.z, to.z)).isqrt();
-    let rise = i128::from((from.y - to.y).abs());
-    if rise > 0 {
-        let most = i128::from(CLIMB_RATE) * len / rise;
-        track.speed = track
-            .speed
-            .min(i64::try_from(most).unwrap_or(i64::MAX))
-            .max(1);
+    let mut at = from;
+    for &p in &track.line {
+        let len = (d(at.x, p.x) + d(at.y, p.y) + d(at.z, p.z)).isqrt();
+        let rise = i128::from((at.y - p.y).abs());
+        if rise > 0 {
+            let most = i128::from(CLIMB_RATE) * len / rise;
+            track.speed = track
+                .speed
+                .min(i64::try_from(most).unwrap_or(i64::MAX))
+                .max(1);
+        }
+        at = p;
     }
     track
 }
@@ -1866,9 +1899,10 @@ impl Slots {
                 let mut from = placed;
                 from.pose.position = here.point;
                 let h = c.stand(body, driver, from, now)?;
+                let edge = clear.first_on(placed.pose.position);
                 c.carry(
                     body,
-                    step_down_track(at.floor, here.point, placed.pose.position),
+                    step_down_track(at.floor, here.point, edge, placed.pose.position),
                 )?;
                 return Ok(h);
             }
@@ -1942,7 +1976,20 @@ impl Slots {
         let h = c.stand(body, driver, placed, now)?;
         self.face_seat(c, at, body, driver)?;
         let track = if stood {
-            step_down_track(at.floor, from, landed.pose.position)
+            let line = Climb {
+                floor,
+                floors: all,
+                own,
+                taken: &|_| false,
+                body,
+                node: at.floor,
+                facing: at.facing,
+                from: Vec3::new(here.point.x, 0, here.point.z),
+                base: here.point.y - at.place.height,
+                build,
+            };
+            let edge = line.first_on(landed.pose.position);
+            step_down_track(at.floor, from, edge, landed.pose.position)
         } else {
             climb_track(at.floor, landed.pose.position)
         };

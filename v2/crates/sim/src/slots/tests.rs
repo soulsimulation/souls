@@ -2221,6 +2221,56 @@ fn a_body_that_stood_in_a_raised_slot_steps_down_at_a_walk() {
     }
 }
 
+/// #5669: a body that stood in a raised slot over its thing's own box (the floor cut back under it: the chair's
+/// footprint, as worldd registers a thing's solids) keeps the slot's height while it is over that cut, and comes down
+/// only where it stands on the floor: it never sinks into its thing's own box. Each tick is within a walk's limits.
+#[test]
+fn a_body_that_stood_over_its_things_box_comes_down_only_off_it() {
+    let height = 470_000;
+    let place = Place {
+        height,
+        stand: [0, 489_000],
+        ..chair()
+    };
+    let mut w = world_with(place, Vec3::new(0, height, 20_000), 528, 700_000);
+    w.slots.footprint(
+        w.chair,
+        vec![[
+            [-250_000, -250_000],
+            [250_000, -250_000],
+            [250_000, 228_000],
+            [-250_000, 228_000],
+        ]],
+    );
+    let (b, contact) = stood_then_rise(&mut w);
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(p.position, Vec3::new(0, height, 20_000), "at the slot's point");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let (mut t, mut last, mut over) = (contact, p.position, 0);
+    while w.c.carried(b) {
+        assert!(t < contact + 10_000_000, "landed within 10 s");
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+        let q = w.c.body(b).expect("a body").pose.position;
+        let side = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt();
+        assert!(side <= 70_000, "{side} µm sideways in a tick");
+        assert!((q.y - last.y).abs() <= 35_000, "{} µm up or down", q.y - last.y);
+        let flat = Vec3::new(q.x, 0, q.z);
+        if w.floors[&fixture(1)].place(b, frame, flat, Quat::IDENTITY).is_err() {
+            over += 1;
+            assert_eq!(q.y, height, "over the cut at its slot's height: {q:?}");
+        }
+        last = q;
+    }
+    assert!(over > 0, "it crossed the cut");
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!((p.position.x, p.position.y, p.position.z), (0, 0, 529_000));
+    assert!(matches!(p.support, Support::Surface { .. }));
+}
+
 /// #5669: a body that stood in a raised slot whose step to its stand point is no way out (no footprint for the
 /// thing, the floor cut back under its slot) is never put at the stand point at once, as a seat's sitter is: with no
 /// climb out either, its rise is refused `off-surface` and it stays in its slot, the slot held.
