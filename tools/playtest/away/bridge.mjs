@@ -13,8 +13,11 @@ export function requestOf(argv, env, config, now = Date.now()) {
   if (!MODELS.has(config.model) || config.effort !== 'high' || env.SOULS_HOME !== config.home) throw Error('Bridge owner or requested model differs.');
   if (argv[0] !== 'exec' || typeof argv.at(-1) !== 'string' || !argv.at(-1).trim()) throw Error('The dispatcher must supply its actual exec prompt.');
   const authority = Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('SOULS_AWAY_')));
-  if (!authority.SOULS_AWAY_TURN_ID || !authority.SOULS_AWAY_GENERATION) throw Error('The bridge requires the actual dispatcher authority.');
-  return { schema: 'away-bridge-request/1', requestId: randomUUID(), model: config.model, effort: 'high', home: config.home,
+  const historical = config.source === 'historical-schedule-headless';
+  if (historical) {
+    if (config.revision !== '2c4724fa623c66bab1fec3be06980fb4dfb80a7f' || Object.keys(authority).length) throw Error('Historical transport must use the exact baseline without invented dispatcher tags.');
+  } else if ((config.source && config.source !== 'integrated-dispatcher') || !authority.SOULS_AWAY_TURN_ID || !authority.SOULS_AWAY_GENERATION) throw Error('The bridge requires the actual dispatcher authority.');
+  return { schema: 'away-bridge-request/1', source: historical ? 'historical-schedule-headless' : 'integrated-dispatcher', revision: config.revision ?? null, requestId: randomUUID(), model: config.model, effort: 'high', home: config.home,
     prompt: argv.at(-1), argv, authority, requestedAt: now, expiresAt: now + (config.maxWallMs ?? 600_000) };
 }
 export function responseOf(request, response) {
@@ -31,8 +34,8 @@ export async function bridge({ config, argv, env = process.env, signal = null } 
   mkdirSync(config.queue, { recursive: true, mode: 0o700 });
   const file = join(config.queue, `${request.requestId}.request.json`), answer = join(config.queue, `${request.requestId}.response.json`);
   atomic(file, request);
-  const finish = row => appendFileSync(join(config.queue, 'turns.jsonl'), JSON.stringify({ requestId: request.requestId, turnId: request.authority.SOULS_AWAY_TURN_ID,
-    generation: request.authority.SOULS_AWAY_GENERATION, requestedAt: request.requestedAt, finishedAt: Date.now(), ...row }) + '\n', { mode: 0o600 });
+  const finish = row => appendFileSync(join(config.queue, 'turns.jsonl'), JSON.stringify({ source: request.source, requestId: request.requestId, turnId: request.authority.SOULS_AWAY_TURN_ID ?? null,
+    generation: request.authority.SOULS_AWAY_GENERATION ?? null, requestedAt: request.requestedAt, finishedAt: Date.now(), ...row }) + '\n', { mode: 0o600 });
   try {
     while (Date.now() <= request.expiresAt) {
       signal?.throwIfAborted();

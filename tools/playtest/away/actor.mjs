@@ -3,10 +3,10 @@ import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export function installBridge({ folder, home, queue, model, maxWallMs = 600_000 }) {
+export function installBridge({ folder, home, queue, model, maxWallMs = 600_000, source = 'integrated-dispatcher', revision = null }) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const config = join(folder, 'bridge.json');
-  writeFileSync(config, JSON.stringify({ home, queue, model, effort: 'high', maxWallMs }), { mode: 0o600 });
+  writeFileSync(config, JSON.stringify({ home, queue, model, effort: 'high', maxWallMs, source, revision }), { mode: 0o600 });
   const shim = join(folder, 'codex');
   writeFileSync(shim, `#!${process.execPath}\nimport { spawnSync } from 'node:child_process';\nconst r = spawnSync(${JSON.stringify(process.execPath)}, [${JSON.stringify(fileURLToPath(new URL('./bridge.mjs', import.meta.url)))}, '--config', ${JSON.stringify(config)}, ...process.argv.slice(2)], { env: process.env, stdio: 'inherit' });\nprocess.exitCode = r.status ?? 1;\n`);
   chmodSync(shim, 0o700);
