@@ -824,6 +824,7 @@ impl Engine {
         };
         ra.parked = false;
         ra.waited = 0;
+        ra.by = (a.id, a.soul);
         if !up {
             ra.up = false;
             ra.walking = false;
@@ -833,7 +834,6 @@ impl Engine {
             self.collect(Some((a.id, a.soul)));
             return Ok(());
         }
-        ra.by = (a.id, a.soul);
         let put = match self.asm.as_mut() {
             None => Err(refusal("seating-off", "the world's kinds join no parts")),
             Some(asm) => match ra.into {
