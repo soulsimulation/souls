@@ -1488,7 +1488,10 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         // 2 m out: each carrier stands about 1 m off its own end, so a point 1 m out lies within a body of it, and the
         // walk ends beside it (#5605).
         let (got, off) = sent(c, v3(far.x + side * 2 * M, 0, far.z));
-        assert!(got.kind == 1 && off <= 60_000, "away again: {off} µm off, {got:?}");
+        assert!(
+            got.kind == 1 && off <= 60_000,
+            "away again: {off} µm off, {got:?}"
+        );
     }
     close_window(
         c,

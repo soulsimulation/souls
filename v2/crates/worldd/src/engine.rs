@@ -5957,14 +5957,22 @@ impl Engine {
     }
 
     /// Every member of a live crew on `live` (#5605): the spot tables keep no rest room from a place one of them holds.
+    /// Two Souls walking hand in hand (0.135 R1) count as one: each keeps its place beside the other.
     pub fn crew_bodies(&self, live: &Tree) -> BTreeSet<Id> {
-        self.activities
+        let mut out: BTreeSet<Id> = self
+            .activities
             .ids()
             .into_iter()
             .filter(|a| self.is_crew(live, *a))
             .filter_map(|a| self.activities.members(a))
             .flat_map(|m| m.iter().map(|m| m.body))
-            .collect()
+            .collect();
+        for (_, leader, follower, _, beside) in self.following() {
+            if beside.is_some() {
+                out.extend([leader, follower]);
+            }
+        }
+        out
     }
 
     /// The loose load a walk to `at` on `node` is to a place of (#5605): a part of a load's kind lying on `node` whose
