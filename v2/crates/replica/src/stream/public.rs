@@ -24,7 +24,7 @@ const CONTEXT: u64 = 1;
 const PACKED: u64 = 2;
 
 /// A baseline's format from its first bytes (canonical: a map whose first key is 1), or None when they name none.
-fn baseline_format(b: &[u8]) -> Option<u64> {
+pub fn baseline_format(b: &[u8]) -> Option<u64> {
     let (&head, rest) = b.split_first()?;
     let rest = match head {
         0xa0..=0xb7 => rest,

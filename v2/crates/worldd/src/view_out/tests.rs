@@ -3811,6 +3811,70 @@ fn i3948_a_stream_begun_before_drops_closed_contents_at_its_next_generation() {
     assert_eq!(again.player.state(), &state);
 }
 
+#[test]
+/// stream-bytes-t3: a generation whose baseline is in format 1 rolls over into format 2 with no hand-off, so a reader
+/// of format 1 (a page from before) re-installs from the new baseline, where it finds a format it cannot read and
+/// reloads, instead of crossing into packed parts; a restart recovers that; the next rollover hands off again.
+fn t3_a_baseline_format_change_has_no_hand_off() {
+    use replica::stream::public::{FORMAT, PLAIN_FORMAT, baseline_format};
+    let h = header();
+    let d = scratch("t3-format");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let thing = Id::new(Scope([0x73; 16]), 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    actual
+        .apply_bytes(&w3e_packet(&h, vec![i3948_create(&h, 0, thing, h.zone, 3)]))
+        .unwrap();
+    let initial = actual.frozen();
+    let start = |initial: Replica| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial,
+        record: 0,
+        checkpoint: None,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut out = PublicWriter::open(start(actual.frozen()), &store).unwrap();
+    // As a writer before this change wrote it: the generation's baseline names format 1.
+    let mut old = object_map(&out.baseline).unwrap();
+    old.insert(1, Value::Uint(PLAIN_FORMAT));
+    out.baseline = wire(Value::Map(old)).unwrap();
+    out.generation_parts = 1;
+    let gen0 = out.generation_dir();
+    let p = w3e_packet(&h, vec![i3948_set(1, thing, 1)]);
+    actual.apply_bytes(&p).unwrap();
+    out.push(0, &p).unwrap();
+    out.flush().unwrap();
+    assert_ne!(out.generation_dir(), gen0, "rolled over");
+    let late = fs::read(out.generation_dir().join("baseline")).unwrap();
+    assert_eq!(baseline_format(&late), Some(FORMAT));
+    assert!(out.handoff.is_none(), "no hand-off across a format change");
+    let pointer = object_map(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert!(
+        !pointer.contains_key(&9) && !pointer.contains_key(&10),
+        "a viewer re-installs from the new baseline"
+    );
+    let state = out.player.state().clone();
+    drop(out);
+    let mut again = PublicWriter::open(start(initial), &store).unwrap();
+    assert!(again.handoff.is_none(), "a restart recovers no hand-off");
+    assert_eq!(again.player.state(), &state);
+    // Format 2 to format 2: a viewer crosses as before.
+    again.generation_parts = 1;
+    let p = w3e_packet(&h, vec![i3948_set(2, thing, 2)]);
+    actual.apply_bytes(&p).unwrap();
+    again.push(1, &p).unwrap();
+    again.flush().unwrap();
+    assert!(again.handoff.is_some(), "the same format hands off again");
+    let pointer = object_map(&fs::read(again.dir.join(POINTER)).unwrap()).unwrap();
+    assert!(pointer.contains_key(&9) && pointer.contains_key(&10));
+}
+
 /// #4192: a take or a sit (a leave and its arrive in one cut), links made and ended (one to a private node, which is
 /// never public), a node moved with what is under it, and a node made with a link to it (an activity offered) are
 /// each published from their rows, not as a whole cut, and
