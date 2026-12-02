@@ -1934,7 +1934,11 @@ mod tests {
             assert!(Instant::now() < until, "the pipe fills");
             std::thread::sleep(Duration::from_millis(5));
             let n = written.load(Ordering::Relaxed);
-            (last, still) = if n == last && n > 0 { (n, still + 1) } else { (n, 0) };
+            (last, still) = if n == last && n > 0 {
+                (n, still + 1)
+            } else {
+                (n, 0)
+            };
         }
     }
 
