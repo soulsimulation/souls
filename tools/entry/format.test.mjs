@@ -180,3 +180,17 @@ test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accep
   const flat = copy(kinds.get('mars:rack_upright_12ft')); flat.state.brace_levels.default = 0;
   refused(flat, 'state.brace_levels', 'from 1');
 });
+
+test('plan approach accepts the default and either direction, rejecting any other value', () => {
+  const entry = JSON.parse(read('content/kinds/construction/deck_row_2.json'));
+  const slot = entry.slots.frame_3;
+  for (const value of [undefined, 0, 180000]) {
+    if (value === undefined) delete slot.approach_mdeg;
+    else slot.approach_mdeg = value;
+    assert.deepEqual(F.validateEntry(entry), []);
+  }
+  for (const value of [90000, -180000, '180000', 0.5, null]) {
+    slot.approach_mdeg = value;
+    refused(entry, 'slots.frame_3.approach_mdeg');
+  }
+});
