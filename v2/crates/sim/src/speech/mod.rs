@@ -1,9 +1,13 @@
 //! Who hears (Engine v2 B11, #2742): an utterance's hearers, resolved when the world writes it and recorded with it
 //! (`replica::speech`), so a replay and every view read the same set.
 //!
-//! - **Ordinary talk reaches the Souls whose interest set holds the speaker** (R4, #2698). The interest set's rule is
-//!   here, shared with the view tier's (`worldd::views::interest`): a body enters a Soul's set closer than [`ENTER`]
-//!   and leaves it at [`LEAVE`] or farther, on the node the Soul stands on; its own body is in it.
+//! - **Ordinary talk reaches every body closer than [`LEAVE`] on the speaker's node** (#5788), whatever either did
+//!   before: talk's reach is [`LEAVE`], and two bodies that came to rest 4.2 m apart (a lecture's benches and its
+//!   lectern) hear each other. The interest set below keeps its history (a body enters it closer than [`ENTER`]): it
+//!   is the view tier's rule (`worldd::views::interest`), and it decided who heard until #5788, when a listener who sat
+//!   down after the speaker was at the lectern, never nearer than [`ENTER`], heard none of the talk.
+//! - **The interest set** (R4, #2698): a body enters a Soul's set closer than [`ENTER`] and leaves it at [`LEAVE`] or
+//!   farther, on the node the Soul stands on; its own body is in it.
 //! - **Kept on the clock thread, from the controller's index** (N16, `Controller::near`). [`Hearing::update`] works
 //!   a body's set out again only when it moved, was added or was taken out, and tells each body it entered or left:
 //!   the rule is symmetric (the same distance and the same history both ways), so "whose set holds the speaker" is
@@ -175,10 +179,11 @@ fn around(index: &Index, body: Id, r: i64) -> BTreeSet<Id> {
 }
 
 /// The record of an utterance by `speaker`, as the controller started it this tick: its words' reference and length,
-/// and the reach, audience and hearers its [`Reach`] gives now. Talk's reach is [`LEAVE`] and its hearers the Souls
-/// whose interest set holds the speaker.
+/// and the reach, audience and hearers its [`Reach`] gives now. Talk's reach is [`LEAVE`] and its hearers every body
+/// within it on the speaker's node (#5788), the speaker's own included. No reach reads the interest sets since #5788;
+/// `_hearing` keeps the callers' shape.
 pub fn said_by(
-    hearing: &Hearing,
+    _hearing: &Hearing,
     index: &Index,
     carriers: &Carriers,
     speaker: Id,
@@ -191,7 +196,7 @@ pub fn said_by(
             let hearers = hears.then_some(body).into_iter().collect();
             (radii.whisper, Audience::Of(soul), hearers)
         }
-        Reach::Talk => (LEAVE, Audience::Everyone, hearing.holders(index, speaker)),
+        Reach::Talk => (LEAVE, Audience::Everyone, around(index, speaker, LEAVE)),
         Reach::Loud => (
             radii.loud,
             Audience::Everyone,
@@ -207,7 +212,7 @@ pub fn said_by(
             (LEAVE, Audience::Of(activity), hearers)
         }
         Reach::Through(sender) => {
-            let mut hearers = hearing.holders(index, speaker);
+            let mut hearers = around(index, speaker, LEAVE);
             for r in carriers
                 .devices
                 .get(&sender)
