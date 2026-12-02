@@ -46,15 +46,15 @@ export function visibleLens(lens: Lens): { fov: number; aspect: number } {
 
 export const MOTION = {
   /** A blend's length, seconds: least and most. A change that needs longer under the limits is not "near". */
-  blendMin: 1.5, blendMax: 3,
+  blendMin: 1.5, blendMax: 4,
   /** Peak speeds of a move: turning round the subject (rad/s) and along that arc (m/s), in distance, in height,
    *  and to a hold's place (m/s). */
-  turn: 38 * DEG, arc: 4, reach: 2, rise: 0.8, slide: 4,
+  turn: 30 * DEG, arc: 2.8, reach: 2, rise: 0.8, slide: 4, // (C17: 38° and 4 m/s took a camera 10 m off a walker round it at 5 to 9 m/s, a whip)
   /** …and in distance and to a hold's place while the subject is aboard a ride (m/s): by its rider a camera that
    *  closes or opens half a metre in 0.3 s is the jolt the reel counts, the "juts in and out" of rides. */
   aboard: 1.2, aboardRise: 0.5,
   /** Peak accelerations of a move: the same five, a second. */
-  turnAccel: 60 * DEG, arcAccel: 4, reachAccel: 3, riseAccel: 1.2, slideAccel: 3,
+  turnAccel: 60 * DEG, arcAccel: 3, reachAccel: 3, riseAccel: 1.2, slideAccel: 3,
   /** A slow move (a cut was the answer and none was to be had) takes at most this long. */
   slowMost: 8,
   /** Cuts in Follow (§4.8): seconds apart, most in a minute. */

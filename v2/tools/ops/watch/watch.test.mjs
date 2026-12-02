@@ -1,12 +1,13 @@
 // The watcher (Engine v2 O15, #2808): node --test v2/tools/ops/watch/watch.test.mjs
 // Real look servers on temporary worlds roots, real requests, the waits between looks skipped.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
-import { look, serve } from './look.mjs';
+import { KEPT_LINES, look, report, serve } from './look.mjs';
 import { run, sink } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
@@ -260,6 +261,158 @@ test('M10.2 restarting: one message when a world started three times in 15 minut
   assert.equal(sent.length, 2);
   assert.match(sent[1], /^Souls recovered:\n- restarts of world 00aa1-01-0 on a \(down since/);
   A.server.close();
+});
+
+const MIN = 60_000;
+/** How a run ends and what follows, as the supervisor writes each (health.rs `exit_name`, systemd's exit variables). */
+const PLANNED = {
+  'a planned stop, a deploy or a wake (exit 75 is a stop)': ['start', 'ready', 'stop', 'start', 'ready'],
+  'a deploy while the world is starting': ['start', 'stop', 'start', 'ready'],
+  'a planned stop that took too long and was killed': ['start', 'ready', 'exit timeout (killed KILL)', 'start', 'ready'],
+  'a first start': ['start', 'ready'],
+};
+const UNPLANNED = {
+  'a crash': 'exit-code (exited 101)',
+  'a crash by a signal': 'signal (dumped SEGV)',
+  'exit 86, a wedged clock': 'tick-stalled (exited 86)',
+  'exit 87, a failed disk': 'disk-failed (exited 87)',
+  'a memory kill': 'oom-kill (killed KILL)',
+  'a frozen process': 'watchdog (dumped ABRT)',
+};
+/** Writes `lines` to `w`'s restart record, the first at `from` and a second apart; returns each line's time. */
+function write(m, w, from, lines) { return lines.map((l, k) => (m.log(w, `${from + k * 1000} ${l}`), from + k * 1000)); }
+
+test('#5640 a look tells each unplanned start by how the world ended, and no planned stop, deploy or wake is one', async () => {
+  const m = machine(), t = Date.now(), from = t - 60 * MIN, rows = [];
+  const add = (what, lines, want) => { const w = W(10 + rows.length); m.set(w, { state: 'running' }); write(m, w, from, lines); rows.push([w, what, want]); };
+  for (const [what, lines] of Object.entries(PLANNED)) add(what, lines, []);
+  for (const [what, how] of Object.entries(UNPLANNED)) add(what, ['start', 'ready', `exit ${how}`, 'start', 'ready'], [{ ended_ms: from + 2000, started_ms: from + 3000, how }]);
+  add('a start that ran out of time', ['start', 'exit timeout (killed KILL)', 'start'], [{ ended_ms: from + 1000, started_ms: from + 2000, how: 'timeout (killed KILL)' }]);
+  add('the machine stopped', ['start', 'ready', 'start'], [{ ended_ms: null, started_ms: from + 2000, how: 'no end recorded' }]);
+  add('a deploy whose new build crashed', ['start', 'ready', 'stop', 'start', 'exit exit-code (exited 1)', 'start', 'stop', 'start', 'ready'], [{ ended_ms: from + 4000, started_ms: from + 5000, how: 'exit-code (exited 1)' }]);
+  const none = W(99); m.set(none, { state: 'running' });
+  const r = await look(m.root, { alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, mark: false, now: () => t, pause: async () => m.beat() });
+  const got = Object.fromEntries(r.worlds.map((w) => [w.world, w.unplanned]));
+  for (const [w, what, want] of rows) assert.deepEqual(got[w], want, what);
+  assert.equal(got[none], null, 'no record: not known, never "none"');
+});
+
+/** A watched machine with one world, its first start an hour old: `tick()` is one run and gives what it sent. Its
+ *  look server closes when the test `t` ends, however it ends. */
+async function watched(t) {
+  const m = machine(), sent = [];
+  m.set(W(1), { state: 'running' });
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  const A = await instance('a', m);
+  t.after(() => { A.server.close(); A.server.closeAllConnections(); });
+  const it = { m, A, state: {}, send: async (text) => (sent.push(text), true),
+    async tick(io = {}) { this.state = await run([A.inst], this.state, this.send, { sleep: async () => {}, env, ...io }); return sent.splice(0); } };
+  write(m, W(1), Date.now() - 60 * MIN, ['start', 'ready']);
+  return it;
+}
+
+test('#5640 one unplanned restart sends one message with its reason; a planned stop, a deploy and a wake send none', async (t) => {
+  for (const [what, how] of Object.entries(UNPLANNED)) {
+    const it = await watched(t);
+    write(it.m, W(1), Date.now() - 50 * MIN, ['exit tick-stalled (exited 86)', 'start', 'ready']);
+    assert.deepEqual(await it.tick(), [], `${what}: the first run only learns an old restart`);
+    write(it.m, W(1), Date.now(), [`exit ${how}`, 'start', 'ready']);
+    const sent = await it.tick();
+    assert.equal(sent.length, 1, what);
+    if (how.startsWith('oom-kill')) assert.match(sent[0], /^Souls alert: the kernel ended a world for memory\n- killed: eden [^\n]*$/, 'a memory kill: the message it has now, and no other');
+    else {
+      assert.match(sent[0], /^Souls alert: a world restarted and nobody planned it\n- unplanned restart: eden \(world 00aa1-01-0\) on a, [^\n]+, ended at \d\d:\d\d UTC, started again at \d\d:\d\d UTC$/);
+      assert.ok(sent[0].includes(` on a, ${how}, ended`), what);
+    }
+    assert.deepEqual(await it.tick(), [], `${what}: said once`);
+  }
+  for (const end of ['stop', 'exit timeout (killed KILL)']) {   // a stop, a deploy's or a sleep's; a stop that took too long
+    const it = await watched(t);
+    await it.tick();
+    write(it.m, W(1), Date.now(), [end, 'start', 'ready']);
+    assert.deepEqual(await it.tick(), [], end);
+  }
+  // Not delivered: sent again. Three planned starts in 15 minutes are `restarting`, as now, and hide no crash.
+  const it = await watched(t);
+  await it.tick();
+  write(it.m, W(1), Date.now() - 5000, ['stop', 'start', 'stop', 'start', 'stop', 'start']);
+  assert.match((await it.tick()).join(), /^Souls alert: a world or machine is in trouble\n- restarts of world/);
+  write(it.m, W(1), Date.now() + 1000, ['exit disk-failed (exited 87)', 'start']);
+  it.state = await run([it.A.inst], it.state, async () => false, { sleep: async () => {}, env });
+  assert.match((await it.tick()).join(), /^Souls alert: a world restarted and nobody planned it\n[^\n]*disk-failed \(exited 87\)[^\n]*$/);
+  assert.deepEqual(await it.tick(), []);
+});
+
+test('#5640 a loop sends only `restarting`; its restarts wait for that message, and are said if it never comes', async (t) => {
+  const crash = ['exit exit-code (exited 101)', 'start'], loop = [...crash, ...crash, ...crash];
+  const it = await watched(t);
+  await it.tick();
+  write(it.m, W(1), Date.now() - 5000, loop);
+  const sent = await it.tick();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^Souls alert: a world or machine is in trouble\n- restarts of world 00aa1-01-0 on a: restarting: [^\n]*$/);
+  write(it.m, W(1), Date.now() + 1000, crash);
+  assert.deepEqual(await it.tick(), [], 'nothing while it loops');
+  // It becomes a loop on the third look only: `restarting` needs all three, so it comes on the next run, alone.
+  const late = await watched(t);
+  await late.tick();
+  let k = 0;
+  assert.deepEqual(await late.tick({ sleep: async () => { if (k++) write(late.m, W(1), Date.now() - 5000, loop); } }), [], 'held');
+  assert.match((await late.tick()).join('|'), /^Souls alert: a world or machine is in trouble\n- restarts of world[^|]*$/);
+  assert.deepEqual(await late.tick(), []);
+  // Held, then a start leaves the 15 minutes before the next run: `restarting` never comes, so both are said.
+  const two = await watched(t);
+  await two.tick();
+  let j = 0;
+  const now = Date.now(), old = join(two.m.root, 'health', `${W(1)}.log`);
+  assert.deepEqual(await two.tick({ sleep: async () => { if (j++) write(two.m, W(1), now - 1000, ['stop', 'start', ...crash, ...crash]); } }), [], 'held');
+  writeFileSync(old, readFileSync(old, 'utf8').replace(`${now - 1000} stop\n${now} start`, `${now - 16 * MIN} stop\n${now - 15 * MIN - 1} start`));
+  const said = await two.tick();
+  assert.equal(said.length, 1);
+  assert.equal(said[0].match(/- unplanned restart: eden/g).length, 2);
+});
+
+test('#5640 a look or a state from before the change tells no old restart, and a new one once the look is updated', async (t) => {
+  const it = await watched(t);
+  write(it.m, W(1), Date.now() - 50 * MIN, ['exit disk-failed (exited 87)', 'start', 'ready']);
+  const oldLook = async (...a) => { const r = await fetch(...a), body = await r.json(); for (const w of body.worlds) delete w.unplanned; return { ok: true, json: async () => body }; };
+  await it.tick({ fetchImpl: oldLook });
+  delete it.state.kills.a.told;                                 // the watcher's state as it was before #5640
+  it.state = JSON.parse(JSON.stringify(it.state));
+  assert.deepEqual(await it.tick({ fetchImpl: oldLook }), []);
+  assert.deepEqual(await it.tick(), [], 'the updated look shows the old restart: nothing');
+  write(it.m, W(1), Date.now() + 1000, ['exit disk-failed (exited 87)', 'start']);
+  assert.deepEqual(await it.tick({ fetchImpl: oldLook, now: () => Date.now() + 5000 }), [], 'a later look without the list loses nothing');
+  assert.match((await it.tick()).join(), /^Souls alert: a world restarted and nobody planned it\n[^\n]*$/);
+});
+
+test('#5640 --restarts gives each world\'s unplanned starts since a time, with the reasons, and only reads', () => {
+  const m = machine(), release = Date.parse('2026-11-30T12:00:00Z'), LOOK = join(import.meta.dirname, 'look.mjs');
+  for (const n of [1, 2, 3, 4]) m.set(W(n), { state: 'running' });
+  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  write(m, W(1), release - 10 * MIN, ['start', 'ready', 'exit tick-stalled (exited 86)', 'start', 'ready']);   // before the release
+  write(m, W(1), release, ['stop', 'start', 'ready']);                                                          // the release
+  write(m, W(1), release + 10 * MIN, ['exit tick-stalled (exited 86)', 'start', 'exit disk-failed (exited 87)', 'start', 'exit tick-stalled (exited 86)', 'start', 'ready', 'stop', 'start', 'ready']);
+  write(m, W(2), release, ['start', 'ready', 'stop', 'start']);
+  write(m, W(3), release + MIN, Array.from({ length: KEPT_LINES }, (_, k) => (k % 2 ? 'start' : 'exit oom-kill (killed KILL)')));  // full: older lines are gone
+  const files = () => readdirSync(m.root, { recursive: true }).sort().map((f) => [f, statSync(join(m.root, f)).mtimeMs]);
+  const before = files();
+  const cli = (...args) => spawnSync(process.execPath, [LOOK, '--restarts', '--root', m.root, '--routes', m.routes, ...args], { encoding: 'utf8' });
+  const r = cli('--since', '2026-11-30T12:00:00Z');
+  assert.equal(r.status, 0, r.stderr);
+  const told = JSON.parse(r.stdout), [eden, calm, full, none] = told.worlds;
+  assert.deepEqual([eden.name, eden.unplanned, eden.reasons, eden.complete], ['eden', 3, { 'tick-stalled (exited 86)': 2, 'disk-failed (exited 87)': 1 }, true]);
+  assert.deepEqual(eden.restarts[0], { ended: '2026-11-30T12:10:00.000Z', started: '2026-11-30T12:10:01.000Z', how: 'tick-stalled (exited 86)' });
+  assert.deepEqual([calm.unplanned, calm.complete], [0, true]);
+  assert.deepEqual([full.unplanned, full.complete], [KEPT_LINES / 2, false], 'at least');
+  assert.deepEqual([none.unplanned, none.complete], [null, false], 'no record: not known, never 0');
+  assert.deepEqual([told.since, told.total, told.complete], ['2026-11-30T12:00:00.000Z', 3 + KEPT_LINES / 2, false]);
+  assert.equal(JSON.parse(cli().stdout).worlds[0].unplanned, 4, 'without --since: the whole record');
+  assert.equal(report(m.root, { since: release + 2 * MIN, routes: m.routes }).worlds[2].complete, true, 'a full record that begins before the time asked about is complete');
+  assert.equal(cli('--since', 'yesterday').status, 2);
+  assert.equal(cli('--since').status, 2, 'a time must be given');
+  assert.equal(spawnSync(process.execPath, [LOOK, '--restarts', '--root', join(m.root, 'nowhere')]).status, 2, 'no worlds: a failure, never 0 restarts');
+  assert.deepEqual(files(), before, 'nothing is written');
 });
 
 test('the Discord webhook sink posts to the URL in its file and never says it; the dry sink only prints', async () => {

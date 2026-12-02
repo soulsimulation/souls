@@ -2393,8 +2393,12 @@ mod put_holders;
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
+#[path = "edit_served/edge_walk.rs"]
+mod edge_walk;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
+#[path = "edit_served/step_out.rs"]
+mod step_out;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
@@ -5921,6 +5925,18 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
+    stand_crew_env(tag, souls, bay_at, entries, build, &[])
+}
+
+/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks).
+fn stand_crew_env(
+    tag: &str,
+    souls: u64,
+    bay_at: Option<(i64, i64)>,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+    envs: &[(&str, &str)],
+) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     entries(&d.join("entries"));
@@ -5928,7 +5944,7 @@ fn stand_crew_by(
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_env(&w, &socket, None, envs);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut world = connect_socket(&socket);
@@ -7680,7 +7696,7 @@ fn a_crew_puts_a_frame_back_into_a_live_placed_stand() {
 /// - Every part ends where it started, under the same id, and every node of the world as built is still there. The
 ///   checks read the world as its log replays from the start, so the history plays back.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
+#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
 async fn a3_four_souls_build_a_bay_and_take_it_down() {
     const H: i64 = 1_200_000;
     let d = scratch("a3bay");
@@ -9097,7 +9113,7 @@ fn bay_holds(w: &Seeded, bay: Id) -> (usize, usize) {
 ///   world as built is still there; the checks read the world as its log replays from the start. A frame carried
 ///   home past another bay goes round beyond the bays' ends (#5441).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
+#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
 async fn a4_two_teams_build_three_bays_and_take_them_down() {
     let d = scratch("a4bays");
     let (facts, slots) = three_bays_world(&d);

@@ -6,8 +6,9 @@ import type { MapNode } from '../space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner.ts';
 import { ViewRoses } from '../space-map/rose.ts';
 import { OwnSpace } from '../rides.ts';
-import { BAND, candidates, CLOSE, DEG, faceOf, judge, kindOf, sideOf, wrap, type Space } from './shots.ts';
-import { SubjectModel, type SubjectIn, type Vec3 } from './subject.ts';
+import { BAND, candidates, CLOSE, DEG, faceOf, judge, kindOf, sideAlong, sideOf, wrap, type Space } from './shots.ts';
+import { SubjectModel, type MemberIn, type SubjectIn, type Vec3 } from './subject.ts';
+import { GroupFinder, type Group, type GroupActivity } from './subject-group.ts';
 
 const Q = 2 ** 30;
 const node = (id: string, kind: string, at: Vec3, extra: Partial<MapNode> = {}): MapNode =>
@@ -198,6 +199,7 @@ test('the ladder under a cut view takes no higher camera', () => {
   assert.ok(frames.some((f) => f.reason === 'wait'), 'it waited first');
   const c = planner.stats.changes;
   assert.ok((c.ease ?? 0) + (c.replan ?? 0) + (c.cut ?? 0) >= 1, JSON.stringify(c));
+  assert.equal(c.recover, undefined, 'a rung of the ladder answered: no recovery cut');
 });
 
 test('a still subject is held: the camera comes to rest', () => {
@@ -266,6 +268,138 @@ test('a wall on the camera side: the camera goes to the open side, at its height
 
 /** The map with its view rose, as the page gives it to the planner. */
 const rosed = (map: SpaceMap) => new OwnSpace(map, new ViewRoses(map));
+test('a post that only crosses the line for a moment is no failure of the shot; a wall that stays in it is', () => {
+  // C17: the walker goes east at 1.4 m/s with a camera travelling 5 m south of it; the line between them sweeps east
+  const s = { ...new SubjectModel().update(0, 1 / 60, input(along([[0, 0], [80, 0]]), 0)), moving: true, front: 0 };
+  const track = { kind: 'track' as const, az: 90 * DEG, frame: 0, dist: 5, height: 1.5, fov: 45, anchor: null };
+  const open = judge(mapOf(), s, track, null);
+  // a post where the line is half a second on, and nowhere else
+  const post = judge(mapOf(box('post', 0.7, 2.5, 0.1, 0.1, 4)), s, track, null);
+  assert.ok(post.ok && post.lasts === open.lasts, `a post going by: lasts ${post.lasts}, open ground ${open.lasts}`);
+  assert.ok(post.parts.seen < open.parts.seen, 'the moment it covers the walker still counts against the shot');
+  // a wall along the same line from there on
+  const wall = judge(mapOf(box('wall', 2.2, 2.5, 1.6, 0.1, 4)), s, track, null);
+  assert.ok(wall.ok && wall.lasts === 0.5, `a wall that stays: lasts ${wall.lasts}`);
+});
+
+test('a walk past a row of lamp posts: the camera does not step round each one', () => {
+  // C17: posts every 4 m, 2.5 m south of the walker's line; the camera starts on that side
+  const posts = Array.from({ length: 14 }, (_, i) => box(`post${i}`, 6 + 4 * i, 2.5, 0.1, 0.1, 4));
+  const space = mapOf(...posts), walk = along([[0, 0], [80, 0]]);
+  const { frames, planner } = run(space, walk, 40, { eye: [-2, 2, 7], look: [0, 1, 0], fov: 45, aspect: 16 / 9 });
+  const c = planner.stats.changes, moves = (c.ahead ?? 0) + (c.ease ?? 0) + (c.replan ?? 0) + (c.cut ?? 0);
+  assert.ok(moves <= 2, `changes of shot for the posts: ${JSON.stringify(c)}`);
+  assert.ok(jolt(frames) < 0.35, `jolt ${jolt(frames)}`);
+});
+
+test('a camera on a slow arc to where it will stand gets out of the way of a Soul that sets off towards it', () => {
+  // C17: the Soul stands for 4 s and the camera comes to rest in front of it. The camera is then sent on a 7 s arc to
+  // a place a quarter turn round the Soul (as at a beat), and the Soul walks at where the camera is now, a partner
+  // 1.8 m ahead of it (a load between them). The shot's own place is never in their way; the camera on its way to it is.
+  const space = mapOf(), planner = new FollowPlanner(space), dt = 1 / 60;
+  let view = VIEW, eye: Vec3 = [0, 0, 0], dir: Vec3 = [1, 0, 0], nearest = Infinity;
+  const at = (t: number): Vec3 => { const g = Math.max(0, t - 4.5) * 1.2; return [dir[0] * g, 0, dir[2] * g]; };
+  for (let i = 0; i < 12 * 60; i++) {
+    const t = i * dt, p = at(t), future: number[] = [];
+    for (let k = 0.1; k <= 1 + 1e-9; k += 0.1) future.push(k, ...at(t + k));
+    if (i === 4 * 60) {
+      const d = Math.hypot(eye[0], eye[2]); dir = [eye[0] / d, 0, eye[2] / d];
+      planner.shot = { kind: 'hold', az: 0, frame: 0, dist: d, height: 1.5, fov: 45, anchor: [-dir[2] * d, 1.5, dir[0] * d], over: 7, move: 'arc' };
+    }
+    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p, future, facing: Math.atan2(dir[2], dir[0]) }], company: [{ id: 'b', p: [p[0] + dir[0] * 1.8, 0, p[2] + dir[2] * 1.8], facing: 0, weight: 1 }] }, view);
+    eye = pose.eye; view = { ...view, eye: pose.eye, look: pose.look };
+    if (t > 4.5) for (const q of [p, [p[0] + dir[0] * 1.8, 0, p[2] + dir[2] * 1.8]]) nearest = Math.min(nearest, Math.hypot(eye[0] - q[0], eye[2] - q[2]));
+  }
+  assert.ok(nearest > 2, `nearest the Soul or its partner came to the camera: ${nearest.toFixed(2)} m`);
+});
+
+// C17: recovery. A slope the Soul climbs: the ground rises 0.7 m a metre from x = 4, and a line of sight that dips
+// under it is cut. The Soul stands, then walks up it; a camera left at the bottom loses it under the brow.
+const slope = (x: number) => Math.max(0, 0.7 * (x - 4));
+function hill(): Space {
+  const flat = mapOf();
+  return {
+    clearance: (x, y, z, most) => (y < slope(x) ? 0 : flat.clearance(x, y, z, most)), roomAt: () => 0, groundAt: (x) => slope(x),
+    sight(ax, ay, az, bx, by, bz) { for (let i = 1; i < 16; i++) { const u = i / 16; if (ay + (by - ay) * u < slope(ax + (bx - ax) * u) - 0.05) return BLOCKED; } return flat.sight(ax, ay, az, bx, by, bz); },
+  };
+}
+const climb1: Walk = (t) => { const x = Math.max(0, t - 6) * 1.4; return [x, slope(x), 0]; };
+/** Runs the climb. For its first 14 s the drawn scene shows the Soul from nowhere (`gate.open` false: it passes
+ *  behind something the map does not hold), so no hand-over is confirmed and the camera is left standing at the foot;
+ *  by then the Soul is 19 m off and 10 m above it, and the slope hides it. Gives the longest time the slope hides the Soul from the
+ *  camera, and the farthest the Soul gets. */
+function lostOnTheHill(planner: FollowPlanner, space: Space, gate: { open: boolean }, shut = 20, seconds = 30) {
+  let view: View = { eye: [-4, 1.5, 3], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, lost = 0, longest = 0, far = 0;
+  const dt = 1 / 60, frames: Frame[] = [];
+  for (let i = 0; i < seconds * 60; i++) {
+    const t = i * dt, p = climb1(t);
+    gate.open = !(t >= 6 && t < shut);
+    const pose = planner.update(t, dt, input(climb1, t), view);
+    view = { ...view, eye: pose.eye, look: pose.look }; frames.push({ ...pose, t, p });
+    if (t < 6) continue;
+    const hid = space.sight(pose.eye[0], pose.eye[1], pose.eye[2], p[0], p[1] + 1.5, p[2]) === BLOCKED;
+    lost = hid ? lost + dt : 0; longest = Math.max(longest, lost); far = Math.max(far, Math.hypot(pose.eye[0] - p[0], pose.eye[2] - p[2]));
+  }
+  return { longest, far, frames };
+}
+
+test('recovery: a camera that has lost a Soul climbing above it is set down by a cut where it sees it, within 2 s or so', () => {
+  const space = hill(), gate = { open: true }, planner = new FollowPlanner(space, () => gate.open), r = lostOnTheHill(planner, space, gate);
+  assert.ok(r.longest < 3.2, `the Soul was out of sight for ${r.longest.toFixed(1)} s in a row`);
+  assert.ok(r.far < 14, `the Soul got ${r.far.toFixed(1)} m away`);
+  assert.ok((planner.stats.changes.recover ?? 0) >= 1, JSON.stringify(planner.stats.changes));
+  assert.ok(r.frames.some((f) => f.reason === 'recover' && f.cut), 'the recovery is a cut, not a climb');
+  assert.ok(climb(r.frames) < 1, `no climb: ${climb(r.frames)}`);
+});
+
+test('recovery: it does not wait for the cuts-a-minute limit, and with nothing confirmed it travels behind the Soul on the ground it walked', () => {
+  // two cuts already made this minute: the ladder's own cuts are refused, the recovery is not
+  const space = hill(), gate = { open: true }, spent = new FollowPlanner(space, () => gate.open);
+  const rig = (spent as unknown as { rig: { cuts: { record(t: number): void } } }).rig; rig.cuts.record(1); rig.cuts.record(5.9);
+  const a = lostOnTheHill(spent, space, gate);
+  assert.ok(a.far < 14 && (spent.stats.changes.recover ?? 0) >= 1, `the Soul got ${a.far.toFixed(1)} m away, ${JSON.stringify(spent.stats.changes)}`);
+  // the drawn scene confirms nothing at all: the last resort, a camera travelling behind the Soul
+  const never = { open: true }, blind = new FollowPlanner(space, () => never.open), b = lostOnTheHill(blind, space, never, 1e9);
+  assert.ok((blind.stats.changes.recover ?? 0) >= 1 && b.far < 14, `${JSON.stringify(blind.stats.changes)}, ${b.far.toFixed(1)} m`);
+  assert.ok(b.frames.filter((f) => f.t > 16).every((f) => space.clearance(f.eye[0], f.eye[1], f.eye[2], 1) > 0.2), 'never in the ground');
+});
+
+test('recovery, the confirmed cut alone: the drawn scene shows the Soul only from higher than the stuck camera, and the last resort is not free', () => {
+  // The slope again, with a hedge over the Soul's own track: no line of sight from within a metre of it (z = 0), so a
+  // camera travelling behind the Soul on that track sees nothing and the last resort cannot act. The drawn scene
+  // confirms nothing until 20 s (`open`), then only views from more than a metre higher than the camera stands.
+  const base = hill(), space: Space = { ...base, sight: (ax, ay, az, bx, by, bz) => (Math.abs(az) < 1 ? BLOCKED : base.sight(ax, ay, az, bx, by, bz)) };
+  let open = false, floor = Infinity, shut = 20, reopen = Infinity;
+  const planner = new FollowPlanner(space, (_ax, ay) => open && ay > floor + 1);
+  // two cuts already made this minute: the ladder's own cuts are refused
+  const rig = (planner as unknown as { rig: { cuts: { record(t: number): void } } }).rig; rig.cuts.record(1); rig.cuts.record(5.9);
+  const P = planner as unknown as { resort: boolean; subject: Parameters<typeof judge>[1] };
+  const dt = 1 / 60, frames: Frame[] = [], recoveries: { t: number; eye: Vec3; resort: boolean; trailFree: boolean; side: number; sideBefore: number }[] = [];
+  let view: View = { eye: [-4, 1.5, 3], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
+  for (let i = 0; i < 44 * 60; i++) {
+    const t = i * dt, p = climb1(Math.min(t, 24)), before = view.eye;
+    open = (t >= shut && t < 23) || t >= reopen; if (t < shut) floor = view.eye[1];
+    if (Math.abs(t - 23) < dt / 2) reopen = 26; // lost again 3 s after the first recovery, for 3 s
+    const pose = planner.update(t, dt, input((u) => climb1(Math.min(u, 24)), t), view);
+    view = { ...view, eye: pose.eye, look: pose.look }; frames.push({ ...pose, t, p });
+    if (pose.reason === 'recover' && pose.cut) {
+      const s = P.subject, trail = { kind: 'trail' as const, az: Math.PI, frame: s.front, dist: 3.5, height: 1.5, fov: 45, anchor: null };
+      const side = (e: Vec3) => sideOf(s.line, Math.atan2(e[2] - s.centre[2], e[0] - s.centre[0]));
+      recoveries.push({ t, eye: pose.eye, resort: P.resort, trailFree: judge(space, s, trail, null).ok, side: side(pose.eye), sideBefore: side(before) });
+    }
+  }
+  const first = recoveries[0];
+  assert.ok(first, 'a recovery cut was made');
+  assert.ok(first.t >= shut && first.t <= shut + 1, `as soon as a shot is confirmed (the Soul had been lost since about 6.5 s): at ${first?.t.toFixed(1)} s`);
+  assert.equal(first.resort, false, 'the confirmed shot, not the last resort');
+  assert.equal(first.trailFree, false, 'the last resort was not free: it could not have acted');
+  assert.ok(first.eye[1] > floor + 1, `set down at the shot's own height, higher than it stood: ${first.eye[1].toFixed(1)} m against ${floor.toFixed(1)} m`);
+  assert.ok(first.side * first.sideBefore >= 0, `on its side of the line of action: ${first.sideBefore} then ${first.side}`);
+  assert.ok(climb(frames) < 1, `set down, not climbed to: ${climb(frames)}`);
+  // lost again 3 s later: no second recovery cut inside 8 s of the first
+  for (const r of recoveries.slice(1)) assert.ok(r.t - first.t >= 8 - 1e-6, `the next recovery cut is ${(r.t - first.t).toFixed(1)} s after the first`);
+});
+
 const still: Walk = () => [0, 0, 0];
 /** The subject as the model has it after standing (or walking) for `seconds`. */
 function subjectOf(walk: Walk, seconds: number, extra: (t: number) => Partial<SubjectIn> = () => ({})) {
@@ -401,4 +535,115 @@ test('the skyline counts past the rose\'s reach: a ridge 300 m off closes the sk
   // a camera to the west looks east, at the ridge; a camera to the east looks west, at open ground
   assert.ok(space.backdrop(10, 200, Math.PI, out)); assert.ok(out[2] > 10 && out[2] < 20, `skyline ${out[2]}`);
   assert.ok(space.backdrop(10, 200, 0, out)); assert.ok(out[2] < 1, `skyline ${out[2]}`);
+});
+
+// C19 (#5359): groups filmed as scenes. A cast run through the group finder, its group handed to the planner.
+type Player = { id: string; at: (t: number) => Vec3; facing?: (t: number) => number | null; active?: number };
+type SceneFrame = Pose & { t: number; at: [number, number]; line: number | null; front: number; group: Group };
+/** Runs `cast` (one published activity) for `seconds` at 60 frames a second; each frame the planner films what
+ *  `pick` makes of the group (default: the group, opening wide when `wide`). */
+function filmScene(space: Space, cast: readonly Player[], seconds: number, start: View, { wide = false, planner = new FollowPlanner(space), pick }: { wide?: boolean; planner?: FollowPlanner; pick?: (t: number, g: Group, members: MemberIn[]) => SubjectIn | null } = {}) {
+  const finder = new GroupFinder(), frames: SceneFrame[] = [], dt = 1 / 60;
+  const act: GroupActivity = { id: 'act:scene', name: null, started: true, members: cast.map((c) => ({ body: c.id })) };
+  let view = start;
+  for (let i = 0; i < seconds * 60; i++) {
+    const t = i * dt, members: MemberIn[] = cast.map((c) => {
+      const future: number[] = [];
+      for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) future.push(s, ...c.at(t + s));
+      return { id: c.id, p: c.at(t), future, facing: c.facing?.(t) ?? null, ...(c.active ? { active: c.active } : {}) };
+    });
+    const g = finder.update(t, dt, { bodies: members, activities: [act] })[0];
+    assert.ok(g, `t=${t.toFixed(2)}: a group`);
+    const subject = pick?.(t, g, members) ?? { ...g.input, scene: { ...g.scene, ...(wide ? { wide: true } : {}) } };
+    const pose = planner.update(t, dt, subject, view);
+    frames.push({ ...pose, t, at: g.scene.at, line: g.line, front: g.subject.front, group: g });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return { frames, planner };
+}
+const sceneBearing = (f: SceneFrame) => Math.atan2(f.eye[2] - f.at[1], f.eye[0] - f.at[0]);
+const changesAfterStart = (p: FollowPlanner) => Object.entries(p.stats.changes).reduce((a, [k, n]) => a + (k === 'start' ? n - 1 : n), 0);
+/** Four round a fire (bearings 60° to 240°, 2 m out, facing in): the open side is at 330°. */
+const circle: Player[] = [60, 120, 180, 240].map((deg, k) => ({ id: 'r' + k, at: (t: number): Vec3 => [10 + 2 * Math.cos(deg * DEG) + 0.03 * Math.sin(t * 2 + k), 0, 6 + 2 * Math.sin(deg * DEG)], facing: () => deg * DEG + Math.PI }));
+/** Four on a court along x, two at each end, each moving 2 m to and fro. */
+const court: Player[] = [[-8, -2], [-8, 2], [8, -2], [8, 2]].map(([x, z], k) => ({ id: 'q' + k, at: (t: number): Vec3 => [x + Math.sin(t * 0.8 + k), 0, z + Math.sin(t * 0.6 + 2 * k)], facing: () => (x < 0 ? 0 : Math.PI) }));
+
+test('a scene is held from its open side, and a thing at its centre is no wall', () => {
+  const space = rosed(mapOf(box('fire', 10, 6, 0.6, 0.6, 1.4))), { frames, planner } = filmScene(space, circle, 30, VIEW, { wide: true });
+  assert.equal(frames.filter((f) => f.reason === 'stuck').length, 0, 'never stuck');
+  for (const f of frames.filter((f) => f.t >= 14)) assert.ok(Math.abs(wrap(sceneBearing(f) - f.front)) < 60 * DEG, `t=${f.t.toFixed(2)}: ${(wrap(sceneBearing(f) - f.front) / DEG).toFixed(0)}° off the open side`);
+  assert.ok(changesAfterStart(planner) <= 2, JSON.stringify(planner.stats.changes));
+  const rest = frames.filter((f) => f.t >= 14);
+  let travel = 0;
+  for (let i = 1; i < rest.length; i++) travel += Math.hypot(rest[i].eye[0] - rest[i - 1].eye[0], rest[i].eye[1] - rest[i - 1].eye[1], rest[i].eye[2] - rest[i - 1].eye[2]);
+  assert.ok(travel < 0.5, `at rest by 14 s: ${travel.toFixed(2)} m travelled after`);
+});
+
+test('a scene opens on a high wide and comes down by a slow move; a big scene stays on it; none without scene.wide', () => {
+  const space = rosed(mapOf()), { frames } = filmScene(space, circle, 20, VIEW, { wide: true });
+  assert.equal(frames[0].shot, 'wide'); assert.ok(frames[0].high, 'a high view');
+  const f1 = frames[60];
+  const members = f1.group.input.members.slice(1);
+  assert.ok(members.every((m) => Math.hypot(m.p[0] - f1.eye[0], m.p[2] - f1.eye[2]) > 8), 'the wide stands back');
+  assert.equal(frames.filter((f) => f.cut && f.t > 0).length, 0, 'it comes down by a move of its own');
+  const late = frames.find((f) => f.t >= 14)!;
+  assert.ok(!late.high && late.eye[1] <= BAND.high + 0.05, `down by 14 s: ${late.eye[1].toFixed(2)} m`);
+  // a big scene (a court) stays on it
+  const big = filmScene(space, court, 30, VIEW, { wide: true }).frames;
+  assert.ok(big[0].group.subject.radius > 6, `the court is big: ${big[0].group.subject.radius}`);
+  assert.ok(big.every((f) => f.shot === 'wide'), 'on the high wide throughout');
+  // a small scene without scene.wide: no high wide
+  assert.ok(filmScene(space, circle, 8, VIEW).frames.every((f) => f.shot !== 'wide' && !f.high));
+});
+
+test('a court: the camera takes one side of the line and keeps it, also across a cut to a member', () => {
+  const space = rosed(mapOf()), planner = new FollowPlanner(space);
+  let side = 0, ref: number | null = null, cutAt: number | null = null;
+  const { frames } = filmScene(space, court, 50, VIEW, {
+    wide: true, planner,
+    // after 40 s, one of the players filmed closer (Follow's own subject for a Soul, with the scene)
+    pick: (t, g, members) => t < 40 ? null : { kind: 'soul', members: [members[1]], scene: g.scene },
+  });
+  for (const f of frames) {
+    // (read against the way along the line first seen: the line turns through 0° as the players move)
+    const a = sideAlong(f.line!, ref ?? f.line!, sceneBearing(f)), now = a.side; ref = a.ref;
+    if (!side) side = now;
+    assert.ok(now === 0 || now === side, `t=${f.t.toFixed(2)}: crossed the line`);
+    if (f.t >= 40 && f.cut && cutAt === null) cutAt = f.t;
+  }
+  assert.ok(side !== 0, 'a side was taken');
+  assert.ok(cutAt !== null && cutAt < 40.05, `the change to a member is a cut (${cutAt})`);
+});
+
+test('a crew that starts and stops is not re-framed at each', () => {
+  // two carry a load east: 4 s walking at 1 m/s, 3 s standing, over and over
+  const x = (t: number) => { const n = Math.floor(t / 7), r = t - 7 * n; return 4 * n + Math.min(4, r); };
+  const crew: Player[] = [{ id: 'front', at: (t) => [x(t) + 0.8, 0, 0], facing: () => 0 }, { id: 'back', at: (t) => [x(t) - 0.8, 0, 0], facing: () => 0 }];
+  const { frames, planner } = filmScene(rosed(mapOf()), crew, 40, VIEW);
+  assert.ok(changesAfterStart(planner) <= 3, JSON.stringify(planner.stats.changes));
+  assert.equal(frames.filter((f) => f.cut && f.t > 0.05).length, 0, 'no cut after the opening');
+});
+
+test('an active member\'s face counts more', () => {
+  // two face each other across x; the group's front is +z; two holds, mirror images across it
+  const model = (active: number) => {
+    const m = new SubjectModel(), pair: MemberIn[] = [{ id: 'a', p: [-1, 0, 0], facing: 0, ...(active ? { active } : {}) }, { id: 'b', p: [1, 0, 0], facing: Math.PI }];
+    let s = m.update(0, 1 / 60, { kind: 'group', members: [{ id: 'g', p: [0, 0, 0], facing: Math.PI / 2 }, ...pair] });
+    for (let i = 1; i < 60; i++) s = m.update(i / 60, 1 / 60, { kind: 'group', members: [{ id: 'g', p: [0, 0, 0], facing: Math.PI / 2 }, ...pair] });
+    return s;
+  };
+  const q = (s: ReturnType<typeof model>, deg: number) => judge(mapOf(), s, hold(s, deg), null, 0, [], true, { scene: true }).terms!.face!;
+  const plain = model(0), keen = model(1);
+  assert.ok(Math.abs(q(plain, 40) - q(plain, -40)) < 1e-9, `a tie: ${q(plain, 40)} ${q(plain, -40)}`);
+  // the hold at -40° (front +z, so toward +x) looks at a's face
+  assert.ok(q(keen, -40) > q(keen, 40) + 0.02, `${q(keen, -40)} ${q(keen, 40)}`);
+});
+
+test('a subject set down by Broadcast opens at eye level; Follow still opens on the wide', () => {
+  const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, walk = along([[0, 0], [60, 0]]);
+  const direct = run(space, walk, 6, far, new FollowPlanner(space), () => ({ direct: true })).frames;
+  assert.notEqual(direct[0].shot, 'wide'); assert.ok(!direct[0].high && heightOver(direct[0]) <= BAND.high + 0.05, `height ${heightOver(direct[0])}`);
+  assert.ok(direct.every((f) => !f.high), 'never on a high wide');
+  assert.equal(direct.filter((f) => f.cut).length, 1, 'one cut, to the shot');
+  assert.equal(run(space, walk, 2, far).frames[0].shot, 'wide');
 });

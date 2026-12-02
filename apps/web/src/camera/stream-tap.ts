@@ -4,6 +4,9 @@
 type StreamMsg = { t: string; s?: unknown; p?: unknown };
 
 export const newCamera = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera') !== 'old';
+/** C21 (#5361): Broadcast on the planner, `?broadcast=new` (with the new camera). The default is unchanged until the
+ *  owner has looked. */
+export const newBroadcast = (): boolean => newCamera() && new URLSearchParams(location.search).get('broadcast') === 'new';
 /** `?camera-log=1` with `?camera=old` (C12): the camera log takes the stream itself, to read riding and rooms
  *  from the world's tree on the old camera too (log.ts). With the new camera the log reads the new Follow's tree. */
 export const logTakesStream = (): boolean => typeof location !== 'undefined' && !newCamera() && new URLSearchParams(location.search).get('camera-log') === '1';

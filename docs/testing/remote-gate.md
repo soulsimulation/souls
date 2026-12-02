@@ -7,6 +7,8 @@ Modal client and read-only GitHub API calls. The gate
 never merges, pushes or deploys. A release attaches its receipt; see [release](../release.md).
 
 Requirements: `pip install modal && modal token new`, and a committed checkout (only committed files are shipped).
+`remote-suite.sh` builds the image with Modal's image builder 2025.06 unless `MODAL_IMAGE_BUILDER_VERSION` is set;
+current Modal clients refuse the older 2023.12 builder.
 
 ## The contract
 

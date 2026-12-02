@@ -82,6 +82,23 @@ test('a grip is the load\'s place from its entry; a standing part\'s beside its 
   near(gripSpot({ pos: [0, 0, 0] }, null, 'front'), [0, 2.2e6], 'no entry: as a standing part');
 });
 
+test('#5612: a carry grip to a standing frame leaves its carriers within what a put steps them clear of it', () => {
+  // A crew keeps its span from its take, so each end's place at its put is half that. The ground is cut 952.001 mm from
+  // the frame's middle on the crew's line (worldd, unturned); a put steps a carrier at most 0.1 m beyond its place
+  // (worldd's STEP_OUT). A walk to a standing spot is done within 50 mm of it (skills' AT_SPOT), so the nearest both of
+  // `carry grip`'s walks, each done, can leave the two is 50 mm short of where they are sent. Not a real take, and not
+  // a walk that stopped anywhere else (`walk.stopped-short` is refused, its carrier not at its end).
+  const CUT = 952_001, STEP_OUT = 100_000, AT_SPOT = 50_000;
+  const mid = at(id(4)).pos;
+  const out = (end) => Math.abs(carryIntents({ do: 'grip', thing: id(4), end }, ctx)[0].params[1][0] - mid[0]);
+  const [front, back] = [out('front'), out('back')];
+  assert.deepEqual([front, back], [959_500, 959_500]);
+  const place = (front - AT_SPOT + (back - AT_SPOT)) / 2;
+  assert.equal(place, 909_500);
+  assert.ok(place < CUT, 'so a put can need the step');
+  assert.ok(place + STEP_OUT >= CUT, 'and the step reaches clear ground');
+});
+
 test('#5067: a standing frame is approached where both part:take and carry:lift admit it, not 2.2 m off its faces', () => {
   // Beside its edges, along its own x. part:take holds it at its edges (sim grips::assign: its grips along the carriers'
   // line, no further out than its edge); carry:lift lays it along that line, its grips 0.9 m and 1.088 m from its

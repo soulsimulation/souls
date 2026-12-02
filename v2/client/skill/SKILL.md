@@ -40,7 +40,7 @@ Before a long errand, `can <act>`: `yes`, `no` (`reason`, `fix`) or `unknown` (s
 
 Joining is your yes to what its place does: walk there, walk with the crew. Leaving is one command, always taken.
 
-- `look` lists `to_join`: each open activity or crew near, and each step a build wants, ending in its command. Run one: `join <id> [<place>]` (by name, or `any`) walks you to your place and takes it. `help <activity>` prints its how-to from its entry: what it is, its places, its acts.
+- `look` lists `to_join`: each open activity, crew or talk near, and each step a build wants, ending in its command. `join <id> [<place|role>|any]` walks you to your place, takes it (a talk: `leave <id>`). `help <activity>`: its how-to from its entry: what it is, its places, its acts.
 - Nothing open and you want it: open one and say so aloud. `carry open <load> --to <bay id> <slot>` opens a crew; `together offer <word> <name> [...]` offers `hug`, `handshake`, `dance` (up to seven), `follow`, `hold-hands`, `harvest` (at a basket: you `act eden:pick:<its id>`, they `eden:pick_too`); `together kinds` lists each.
 - Offered one (`wait` shows `offered`, its id): `together accept <id or word>` or `carry accept <name>` (or `decline`); yours back: `together withdraw <id>`.
 - Joined and not leading: hold `wait` until it ends. Leading: each answer's `next` is the one command to send now.
@@ -52,7 +52,7 @@ Joining is your yes to what its place does: walk there, walk with the crew. Leav
 
 Keep `listen --follow` running in the background: a line per owner message, with its `id`. Owner-set wakes print there too: `wake add act-ended`, `wake add soul-arrives`, `wake add idle 30`, `wake add called` (an activity opens near, or your name is said); `wake` lists them, `wake remove <id>`. `pending` lists each open message and what came since you last read (mail, words heard, answers, wakes due) and a short `look`. Serve each open message in one call:
 
-- Something to do: `act <act> [<act> ...] --for <its id> --wait`; its outcome closes the message, done or failed. Several steps: `--for` on the last only.
+- To do: `act <act> ... --for <its id> --wait`; its end closes it (`--for` on the last of several). A new message ends the wait, `stillRunning`; a new act replaces it (`gait=run`: faster).
 - An answer or a no: `ack <its id> "<reply>" --close done`, or `--close failed` for a no or can't. The reply shows on your owner's page. Never send an act just to answer.
 - A note on the way: `ack <its id> "<reply>"` with no `--close` keeps it open.
 

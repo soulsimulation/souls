@@ -160,6 +160,11 @@ pub const F_GOAL: u64 = 148;
 /// judged against its load: the part it holds, else the load it was opened on, else this field. Only on the node, so
 /// it survives a restart with its goal. 149: 8 is a window's width (`crate::setdown::F_WIDTH`), 148 the goal.
 pub const F_LOAD: u64 = 149;
+/// A crew's load set down by the world, not by its crew (#5665), a field of its activity node: `[load id, why]`, the
+/// load and the set-down's reason (`souls:world-restarted`), written with the set-down a restart begins; `[]` once the
+/// crew holds anything again. A walk that still names the crew is refused with it, never walked as its Soul's own. Only
+/// on the node, so it survives another restart and goes with its crew. 151: 150 is `structure::F_BRACED`.
+pub const F_SET_DOWN: u64 = 151;
 /// How far off its load's side a side carrier's place is, µm (0.135 C5; #5067): 0.11 m more than the room a body's
 /// ground keeps from a part at its height (`crate::ground`: its radius, 0.28 m, and 0.06 m), so a side carrier who
 /// walks a few centimetres off its place still stands on ground when the part is seated beside it (at [`REACH`],

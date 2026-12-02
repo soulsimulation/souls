@@ -98,12 +98,16 @@ const LEFT = 0.75;
 export const CLOSE = { fill: 0.68, least: 2.2, azs: [0, 20 * DEG, 35 * DEG, 50 * DEG], pair: [35 * DEG, 50 * DEG, 65 * DEG], heights: [1.45, 1.8], room: 0.9, range: [0.6, 1.5] };
 /** The high wide (§4.4): `fill` of the frame, looking down `down`, between `near` and `far` metres off. */
 export const WIDE = { fill: 0.15, down: 21 * DEG, near: 9, far: 22, bearings: 8 };
+/** C19, a scene (`Scene.scene`): its high wide fills `wideFill` of the frame, as far as `wideFar` metres off; a scene
+ *  whose radius is over `big` metres (a court) is big: it opens on the high wide and stays on it. */
+export const SCENE = { wideFill: 0.22, wideFar: 30, big: 6 };
 /** The big-sky wide (the issue: "empty worlds use their freedom: big skies, horizon off-centre"): far and low, the
  *  subject low in the frame so the horizon sits near the lower third. Offered where the rose shows an open skyline
  *  (`sky` degrees at most) and a deep background (`deep` metres at least). */
 export const VISTA = { fill: 0.21, height: 1.5, drop: -0.42, sky: 6, deep: 40, bearings: 12 };
 /** A known destination (the reserved thing, a ride) is shown from behind once it is this near, and ahead within `cone`. */
-export const GOAL = { near: 8, cone: 35 * DEG };
+// (C17: 10 m, 8 before: the arc round a walker is slower now, and from 8 m the camera came behind as the Soul arrived)
+export const GOAL = { near: 10, cone: 35 * DEG };
 
 /** What the planner knows at a decision beyond the subject (C15): what scores the terms that are not the subject's own. */
 export type Scene = {
@@ -125,6 +129,8 @@ export type Scene = {
   arriving?: boolean;
   /** Metres of the path ahead with room for a camera beside it, left and right, and the path's length. */
   room?: { left: number; right: number; length: number } | null;
+  /** C19: the subject is a group filmed as a scene (`SubjectIn.scene`): its own profile and high wide. */
+  scene?: boolean;
 };
 const PLAIN: Scene = {};
 
@@ -133,6 +139,13 @@ export function sideOf(line: number | null, bearing: number): number {
   if (line === null) return 0;
   const axis = ((line % Math.PI) + Math.PI) % Math.PI, v = Math.sin(bearing - axis);
   return Math.abs(v) < Math.sin(20 * DEG) ? 0 : Math.sign(v);
+}
+/** C19: the side of a line that turns (a scene's), against the way along it `ref` it was first read: `sideOf` reads
+ *  the line modulo 180°, so its sides swap as the line passes 0°; this does not. `ref` becomes the line's nearest
+ *  representative (pass it back next time). */
+export function sideAlong(line: number, ref: number, bearing: number): { side: number; ref: number } {
+  const a = line + Math.round((ref - line) / Math.PI) * Math.PI, v = Math.sin(bearing - a);
+  return { side: Math.abs(v) < Math.sin(20 * DEG) ? 0 : Math.sign(v), ref: a };
 }
 /** A shot's type, for variety: what it is, or where it stands round its subject and how near. */
 export function typeOf(s: Subject, shot: Shot, cx = s.centre[0], cz = s.centre[2]): string {
@@ -161,11 +174,13 @@ const besideOf = (a: number) => { const d = Math.abs(wrap(a)) / DEG; for (let i 
  *  activity, a pair or more, a ride. A term with nothing to say at a decision (no thing in use, no line of action, no
  *  rose) is left out and the rest count for the whole. */
 export type Terms = { face: number; level: number; size: number; fits: number; back: number; thing: number; variety: number; dir: number; company: number };
-export const PROFILES: Record<'walker' | 'still' | 'pair' | 'ride', Terms> = {
+export const PROFILES: Record<'walker' | 'still' | 'pair' | 'ride' | 'scene', Terms> = {
   walker: { face: 0.28, level: 0.08, size: 0.16, fits: 0.18, back: 0.16, thing: 0.3, variety: 0.1, dir: 0.06, company: 0.05 },
   still: { face: 0.32, level: 0.08, size: 0.16, fits: 0.2, back: 0.16, thing: 0.1, variety: 0.08, dir: 0, company: 0.09 },
   pair: { face: 0.34, level: 0.08, size: 0.14, fits: 0.18, back: 0.14, thing: 0.08, variety: 0.08, dir: 0.06, company: 0.06 },
   ride: { face: 0.34, level: 0.2, size: 0.16, fits: 0.12, back: 0.14, thing: 0, variety: 0.04, dir: 0, company: 0 },
+  // C19: a group filmed as a scene: how many faces show above all, and the side of its line
+  scene: { face: 0.36, level: 0.08, size: 0.16, fits: 0.2, back: 0.12, thing: 0, variety: 0.06, dir: 0.1, company: 0 },
 };
 
 /** The point of the subject the camera looks at: over its centre, a little above half its height. */
@@ -263,7 +278,7 @@ export function candidates(s: Subject, fov: number, aspect: number, ctx: Scene =
   }
   // the high wide: round the subject, or round where it will be in two seconds
   if (ctx.wide) {
-    const k = s.moving ? Math.round(HOLD_AHEAD / STEP) * 3 : 0, dist = Math.min(WIDE.far, Math.max(WIDE.near, distanceFor(s, WIDE.fill, fov, aspect)));
+    const k = s.moving ? Math.round(HOLD_AHEAD / STEP) * 3 : 0, dist = Math.min(ctx.scene ? SCENE.wideFar : WIDE.far, Math.max(WIDE.near, distanceFor(s, ctx.scene ? SCENE.wideFill : WIDE.fill, fov, aspect)));
     for (let i = 0; i < WIDE.bearings; i++) place({ kind: 'wide', az: wrap(((i + 0.5) * 2 * Math.PI) / WIDE.bearings), frame: s.front, dist, height: aim + Math.tan(WIDE.down) * dist, fov, anchor: null, high: true }, s.path[k], s.path[k + 2]);
   }
   // the big-sky wide: far and low, the subject low in the frame
@@ -283,6 +298,9 @@ const TIMES = [0, 0.5, 1, 1.5, 2.5, 4], COUNTS = [3, 2, 2, 1.5, 1, 0.5], COUNT_S
 // (C15: 2.6 let a Soul walk off to a third of its size before a hold gave it up)
 const HOLD_RANGE = [0.45, 2.1], HOLD_DOWN = 8 * DEG, HOLD_UNDER = 0.9;
 
+/** The last of `TIMES` at which a sight line that is cut may begin to be taken for something passing (1.5 s): for
+ *  two samples running before it, for one at it. */
+const PASSING = 3;
 /** `lasts` of a shot that does not fail anywhere in the forecast. */
 export const NEVER = HORIZON + 1;
 
@@ -323,7 +341,7 @@ export const arriving = (s: Subject) => !!s.goal && s.moving && s.goalDist <= GO
 export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t = 0, distrust: readonly Distrust[] = [], whole = true, ctx: Scene = PLAIN): Verdict {
   const aim = aimHeight(s), head = Math.min(s.height, 2.6) * 0.9, pref = PREFS[s.kind], ride = s.kind === 'ride', into = s.rider?.down ?? 0;
   const close = shot.kind === 'close', wide = shot.kind === 'wide', range = close ? CLOSE.range : HOLD_RANGE, most = wide ? WIDE.down : into ? into + INTO : BAND.down;
-  let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false, later = 0;
+  let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false, later = 0, passing = -1;
   const room = space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]);
   for (let i = 0; i < TIMES.length; i++) {
     // (a subject that goes nowhere will not be where a straight line has it: past what is known of its future, a
@@ -366,7 +384,12 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
     if (i === 0) { now = v; okNow = good && v >= 0.5; }
     if (i === 0 && !okNow && !whole) return { ok: false, score: 0, quality: 0, now, lasts: 0, clears: Infinity, parts: { seen: 0, lasts: 0, free: 0, near: 0, pref: 0 } };
     else if (!okNow && v >= 0.5 && good && clears === Infinity) clears = at;
-    if ((!good || v < 0.5) && !failed) { failed = true; lasts = at; }
+    // (C17: a thing that only crosses the line for a moment is no failure of the shot. A sight line cut at one of the
+    // near samples (or two: the map draws a post half a metre wide) and clear again after is a post or a trunk going
+    // by: handed on from for that, a camera beside a walker stepped 15° round it at each lamp post and back at the
+    // next decision. `PASSING`.)
+    if (passing >= 0) { if (good && v >= 0.5) passing = -1; else if (!failed && (!good || i - passing >= (passing < PASSING ? 2 : 1))) { failed = true; lasts = TIMES[passing]; } }
+    if ((!good || v < 0.5) && !failed && passing < 0) { if (good && i > 0 && i <= PASSING && i + 1 < TIMES.length) passing = i; else { failed = true; lasts = at; } }
     seen += COUNTS[i] * v;
   }
   seen /= COUNT_SUM;
@@ -375,7 +398,7 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   eyeOf(shot, s.centre[0], s.centre[1], s.centre[2], eye);
   const dx = eye[0] - s.centre[0], dz = eye[2] - s.centre[2], flat = Math.hypot(dx, dz) || 1e-6, bearing = Math.atan2(dz, dx);
   const off = Math.abs(wrap(bearing - s.front));
-  const profile = PROFILES[ride ? 'ride' : s.kind === 'group' ? 'pair' : s.moving ? 'walker' : 'still'];
+  const profile = PROFILES[ride ? 'ride' : s.kind === 'group' ? (ctx.scene ? 'scene' : 'pair') : s.moving ? 'walker' : 'still'];
   // a ride has no face: its side is as good from ahead as from behind, so only the angle off its line of travel counts
   const side = off > 90 * DEG ? 180 * DEG - off : off;
   let face: number;
@@ -391,7 +414,7 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   }
   const down = Math.atan2(eye[1] - s.centre[1] - aim, flat), level = 1 - Math.min(1, Math.abs(down - (wide ? WIDE.down : into || pref.down)) / (20 * DEG));
   // size: too small costs more than too large; a standing camera is also judged by where the subject will be
-  const want = close ? CLOSE.fill : wide ? WIDE.fill : shot.drop ? VISTA.fill : s.rider ? RIDER_FILL : pref.fill;
+  const want = close ? CLOSE.fill : wide ? (ctx.scene ? SCENE.wideFill : WIDE.fill) : shot.drop ? VISTA.fill : s.rider ? RIDER_FILL : pref.fill;
   const fillAt = (d: number) => sizeOf(s, 1.6) / (2 * Math.hypot(d, eye[1] - s.centre[1] - aim) * Math.tan((shot.fov * DEG) / 2));
   const sized = (f: number) => 1 - Math.min(1, (f < want ? 1.3 * (want - f) : 0.6 * (f - want)) / want);
   const size = shot.anchor && s.moving && later > 0 ? 0.5 * sized(fillAt(flat)) + 0.5 * sized(fillAt(later)) : sized(fillAt(flat));

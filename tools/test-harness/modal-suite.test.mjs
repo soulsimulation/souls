@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_STEPS } from './release-gate.mjs';
 
@@ -113,4 +115,19 @@ test('dependencies come from an image layer keyed by the lockfile; the install l
   assert.ok(src.indexOf('add_local_dir(DEPS') < src.indexOf('add_local_dir(SRC, "/in")'));
   assert.match(src, /echo "cached layer \$lock"; pnpm install --frozen-lockfile --offline --store-dir \/pnpm-store/);
   assert.match(src, /no cached layer for lockfile \$lock/);
+});
+
+test('the media layer runs pull.mjs from a staged layout where its relative imports resolve', () => {
+  const src = readFileSync(SUITE, 'utf8'), stage = readFileSync(fileURLToPath(new URL('./remote-suite.sh', import.meta.url)), 'utf8');
+  const repo = fileURLToPath(new URL('../../', import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'souls-assets-stage-'));
+  // every file remote-suite.sh stages into <stage>/assets (copied to /assets-in), taken from this tree
+  const staged = [...stage.matchAll(/git -C "\$ROOT" show "\$REF:([^"]+)" > "\$STAGE\/assets\/([^"]+)"/g)];
+  assert.ok(staged.length >= 3);
+  for (const [, from, to] of staged) { mkdirSync(dirname(join(dir, to)), { recursive: true }); copyFileSync(join(repo, from), join(dir, to)); }
+  const run = src.match(/"node \/assets-in\/(\S+) --manifest \/assets-in\/manifest\.json/);
+  assert.ok(run, 'the media layer runs node /assets-in/<pull.mjs> --manifest /assets-in/manifest.json');
+  // import only (path in the environment, so process.argv[1] is empty and pull.mjs's main does not run)
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', 'const m = await import(process.env.PULL); console.log(typeof m.run)'],
+    { encoding: 'utf8', env: { ...process.env, PULL: join(dir, run[1]) } });
+  assert.equal(out.trim(), 'function');
 });

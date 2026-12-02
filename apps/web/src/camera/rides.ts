@@ -111,6 +111,9 @@ export type RideSubject = Pick<SubjectIn, 'carrier' | 'things' | 'rider'> & { ow
  *  a cable car's cabin, a boat's cockpit) shows only the top of its head over the side from eye level. From this far
  *  above, its head and shoulders show. Whether a rider is drawn in a car is the page's to say (`car`). */
 export const CAR_DOWN = (30 * Math.PI) / 180;
+/** …and at rest (C17: from 30° a moored sailor was a head behind its cockpit's side on the reel, the boat's own sail
+ *  beside it; the old camera's view from 50° showed head and shoulders). */
+export const CAR_REST = (42 * Math.PI) / 180;
 
 /** The ride part of a subject. `ride`: what holds the followed body; `now`: world time, µs; `at`: the body's feet;
  *  `carried`: whether the ride is carrying it now (`Carried`; a ride at rest is framed for its rider); `car`: whether
@@ -153,7 +156,7 @@ export function rideSubject(ride: Ride, places: ReadonlyMap<string, number[]>, n
  *  what is at the rider's own place (`near`) may stand in the line, so a view through the boat's own sail is no view. */
 function rider(ride: Ride, at: Vec3, own: Own[], car: boolean): RideSubject {
   const place: ThingIn = { id: ride.slot === null ? ride.id : seatKey(ride.id, ride.slot), p: at, radius: CABIN.radius, height: RIDER };
-  return { things: [place], own, near: [{ x: at[0], z: at[2], r: CABIN.radius, y0: at[1] - 1, y1: at[1] + CABIN.height }], whole: false, rest: true, rider: { down: car ? CAR_DOWN : 0 } };
+  return { things: [place], own, near: [{ x: at[0], z: at[2], r: CABIN.radius, y0: at[1] - 1, y1: at[1] + CABIN.height }], whole: false, rest: true, rider: { down: car ? CAR_REST : 0 } };
 }
 
 /** Whether point (x, y, z) is inside one of the ride's own bounds, grown by `pad`. */
