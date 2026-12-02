@@ -4,9 +4,9 @@
 # 1. Installs Playwright's Chromium at the revision the checkout's pinned Playwright (mars/viewer's @playwright/test)
 #    expects, into Playwright's default folder for this user, where later jobs find it with no setting
 #    (tools/playtest/lib/platform.mjs browsersPath). PLAYWRIGHT_SKIP_BROWSER_GC=1: no installed revision is removed.
-# 2. Builds the old page's local stack with no downloads: node_modules (pnpm store), media (shared cache, --offline),
-#    apps/web, the character set, release engine programs and the replica's WASM package (lane's CARGO_TARGET_DIR,
-#    cargo --offline; the package into the checkout's v2/target/wasm-load/pkg, where the first-day agent reads it).
+# 2. Builds the old page's local stack, fetching only the repo's own locked dependencies when not cached: node_modules
+#    (--frozen-lockfile), media (the repo's pull), apps/web, the character set, release engine programs and the
+#    replica's WASM package (lane's CARGO_TARGET_DIR, crates from Cargo.lock; the package into the checkout's v2/target/wasm-load/pkg, where the first-day agent reads it).
 # 3. journeys.mjs: the first-run, Follow and Broadcast journeys on a loopback fake-mind stack in this job's folder.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -38,17 +38,17 @@ await b.close();
 "
 date -u
 
-echo "== 2. build (offline)"
-node tools/assets/pull.mjs --offline --quiet
+echo "== 2. build"
+node tools/assets/pull.mjs --quiet
 corepack pnpm --filter @souls/web build
 corepack pnpm build:viewer
-(cd v2 && cargo build --release --locked --offline -p worldd -p gatewayd -p directoryd -p testworld)
-(cd v2 && cargo build --release --locked --offline -p assets --bin assets-check)
-(cd v2 && cargo build --release --locked --offline -p directoryd --bin register-world)
+(cd v2 && cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld)
+(cd v2 && cargo build --release --locked -p assets --bin assets-check)
+(cd v2 && cargo build --release --locked -p directoryd --bin register-world)
 BG=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' v2/Cargo.lock)
 echo "wasm-bindgen $BG"
-(cd v2 && cargo install wasm-bindgen-cli --locked --offline --root "$CARGO_TARGET_DIR/tools" --version "$BG")
-(cd v2 && cargo build -p replica --release --target wasm32-unknown-unknown --locked --offline --features vectors)
+(cd v2 && cargo install wasm-bindgen-cli --locked --root "$CARGO_TARGET_DIR/tools" --version "$BG")
+(cd v2 && cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors)
 PKG="$PWD/v2/target/wasm-load/pkg"
 "$CARGO_TARGET_DIR/tools/bin/wasm-bindgen" --target web --out-dir "$PKG" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/replica.wasm"
 date -u; echo "built"
