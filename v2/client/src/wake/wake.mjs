@@ -68,7 +68,7 @@ export function saysName(words, name) {
 
 /** One Soul's wake rules, queue, held wakes and deliveries. `nameOf()`: the Soul's own name now, or null. */
 export class Wakes {
-  constructor(self, { nameOf = () => null } = {}) {
+  constructor(self, { nameOf = () => null, saved } = {}) {
     this.self = self;
     this.nameOf = nameOf;
     this.rules = [];
@@ -76,7 +76,15 @@ export class Wakes {
     this.queue = []; // one entry per rule: { rule, why, count, at, untrusted? }
     this.held = []; // { at, wakes }
     this.delivered = []; // when each delivery was made, the last 24 hours
-    this.budget = { hour: 'normal', day: null };
+    this.budget = { hour: 'quiet', day: 24 };
+    this.nextWake = 1;
+    if (saved) for (const key of ['rules', 'next', 'queue', 'held', 'delivered', 'budget', 'nextWake']) {
+      if (saved[key] !== undefined) this[key] = structuredClone(saved[key]);
+    }
+  }
+
+  snapshot() {
+    return structuredClone(Object.fromEntries(['rules', 'next', 'queue', 'held', 'delivered', 'budget', 'nextWake'].map(k => [k, this[k]])));
   }
 
   perHour() {
@@ -85,7 +93,7 @@ export class Wakes {
   }
 
   add(rule, now) {
-    const r = { id: `w${this.next++}`, ...parseWake(rule, now), fired: 0 };
+    const r = { id: `w${this.next++}`, ...parseWake(rule, now), fired: 0, setAt: now };
     this.rules.push(r);
     return r;
   }
@@ -107,16 +115,17 @@ export class Wakes {
       any = true;
       const why = r.why ?? `${event.name}${event.actor ? ` from ${event.actor}` : ''}`;
       const untrusted = event.actor != null && event.actor !== this.self;
-      this.merge([{ rule: r.id, why, count: 1, at: now, ...(untrusted ? { untrusted: true } : {}) }]);
+      this.merge([{ rule: r.id, why, count: 1, at: now, intention: { words: r.why, setAt: r.setAt },
+        priority: untrusted ? 'people' : 'events', ...(untrusted ? { untrusted: true } : {}) }]);
     }
     return any;
   }
 
   merge(wakes) {
     for (const w of wakes) {
-      const e = this.queue.find((x) => x.rule === w.rule);
+      const e = this.queue.find((x) => w.wakeId ? x.wakeId === w.wakeId : x.rule === w.rule);
       if (e) Object.assign(e, { why: w.why, at: w.at, count: e.count + w.count, ...(w.untrusted ? { untrusted: true } : {}) });
-      else this.queue.push({ ...w });
+      else this.queue.push({ ...w, wakeId: w.wakeId ?? `wake-${this.nextWake++}` });
     }
     this.queue = this.queue.slice(-QUEUE_MOST);
   }
@@ -143,7 +152,8 @@ export class Wakes {
   deliver(now) {
     this.expire(now);
     if (!this.queue.length || this.over(now)) return [];
-    const wakes = this.queue;
+    const priority = { people: 0, promises: 1, events: 2 };
+    const wakes = this.queue.sort((a, b) => (priority[a.priority] ?? 2) - (priority[b.priority] ?? 2));
     this.queue = [];
     this.held.push({ at: now, wakes });
     this.delivered.push(now);

@@ -1,0 +1,1 @@
+Persist wake intentions and deliveries across client restarts, with explicit away claims, owner chat presence, cancellation records and off-mode send checks. Missed appointments can wake a review turn; review completion and world action receipts remain separate facts.

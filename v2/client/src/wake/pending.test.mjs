@@ -14,6 +14,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_PKG, call, request } from '../daemon/client.mjs';
 import { runtimeOf } from '../home/home.mjs';
+import { soulDirOf } from '../memory/memory.mjs';
 import { stopThenRemove } from '../../../tools/teardown/stop.mjs';
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -162,4 +163,60 @@ test('help schedule-wake gives the gated line for any harness, Claude Code and C
   assert.match(h.prompt, / pending\. For each message under open/);
   assert.match(h.prompt, /ack <its id>/);
   assert.match(h.prompt, /--for <its id>/);
+});
+
+test('away claims survive restart, readers cannot steal them, and owner return revokes authority', async () => {
+  await ask({ op: 'away', do: 'mode', enabled: true, generation: 'test-generation' });
+  await ask({ op: 'wake', do: 'add', rule: { when: { event: 'test:appointment' }, why: 'check dinner' } });
+  await ask({ op: 'event', event: { name: 'test:appointment', actor: 'other' } });
+  const snap = await ask({ op: 'away', do: 'snapshot' });
+  assert.equal(snap.ok, true, JSON.stringify(snap));
+  const wakeIds = snap.pending.filter(w => w.kind === 'wake').map(w => w.wakeId);
+  assert.ok(wakeIds.length);
+  const req = { op: 'away', do: 'claim', generation: 'test-generation', turnId: 'test-turn', wakeIds };
+  assert.equal((await ask(req)).ok, true);
+  await ask({ op: 'stop' }); await waitFor(() => !existsSync(rt.lock));
+  await call(home, SOUL, { op: 'status' }, { pkg: PKG });
+  assert.equal((await ask(req)).ok, true, 'same claim after restart');
+  assert.equal((await ask({ op: 'pending', list: true })).wakes, undefined, 'unrelated reader cannot take claimed work');
+  const away = { generation: req.generation, turnId: req.turnId };
+  assert.equal((await ask({ op: 'pending', list: true, away })).wakes.length, wakeIds.length);
+  assert.equal((await ask({ op: 'presence', do: 'claim', sessionId: 'owner-chat' })).ok, true);
+  const before = sent();
+  const refused = await ask({ op: 'act', verb: 'r2:switch_on', target: LAMP, away });
+  assert.equal(refused.code, 'away-owner-present', JSON.stringify(refused));
+  assert.equal(sent(), before);
+  await ask({ op: 'presence', do: 'release', sessionId: 'owner-chat' });
+  assert.equal((await ask({ op: 'pending', list: true, away })).code, 'away-claim-missing');
+});
+
+test('missed-only work survives repeated snapshots and a restart; off blocks autonomous acts but keeps intentions', async () => {
+  const memory = join(soulDirOf(home, SOUL), 'memory'); mkdirSync(memory, { recursive: true });
+  const file = join(memory, 'schedule.md'), at = new Date(Date.now() - 10_000).toISOString();
+  writeFileSync(file, `- s90 · ${at} · wake check the missed dinner · missed tell\n`);
+  const snap = await waitFor(async () => {
+    const s = await ask({ op: 'away', do: 'snapshot' }); return s.pending.some(w => w.missed?.id === 's90') && s;
+  });
+  const id = snap.pending.find(w => w.missed?.id === 's90').wakeId;
+  assert.equal((await ask({ op: 'pending' })).due, true);
+  await ask({ op: 'stop' }); await waitFor(() => !existsSync(rt.lock));
+  await call(home, SOUL, { op: 'status' }, { pkg: PKG });
+  assert.equal((await ask({ op: 'away', do: 'snapshot' })).pending.filter(w => w.wakeId === id).length, 1);
+  const area = join(home, 'away'); mkdirSync(area, { recursive: true });
+  writeFileSync(join(area, 'state.json'), JSON.stringify({ enabled: false, generation: 'off-generation' }));
+  const before = sent();
+  writeFileSync(file, `- s91 · ${new Date(Date.now() + 500).toISOString()} · act r2:switch_on:${LAMP}\n`);
+  await sleep(1800);
+  assert.equal(sent(), before, 'off file alone blocks the scheduled act, without mode IPC');
+  assert.match(readFileSync(file, 'utf8'), /s91/, 'owner intention stays on disk');
+  const direct = await ask({ op: 'act', verb: 'r2:switch_off', target: LAMP });
+  assert.equal(direct.ok, true, JSON.stringify(direct));
+  assert.ok(sent() > before, 'direct owner command still goes');
+  const cancelled = await ask({ op: 'away', do: 'cancel', intentionId: 's91' });
+  assert.equal(cancelled.ok, true, JSON.stringify(cancelled));
+  assert.equal(cancelled.activeAct, 'unchanged');
+  assert.equal(readFileSync(file, 'utf8').includes('s91'), false);
+  const after = await ask({ op: 'away', do: 'snapshot' });
+  assert.equal(after.cancelled.at(-1).intentionId, 's91');
+  assert.equal(after.intentions.some(i => i.intentionId === 's91'), false);
 });

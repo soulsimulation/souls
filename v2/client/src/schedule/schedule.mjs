@@ -85,7 +85,8 @@ export function parseLine(line) {
   if (!when || !does) throw new Refused('entry-parts', '<id> · <when> · <do>');
   const e = { id, ...parseTrigger(when), ...parseDo(does), until: null, missed: { rule: 'tell' } };
   for (const o of opts) {
-    if (o.startsWith('until ')) e.until = realTime(o.slice(6).trim(), 'until-not-a-time');
+    if (o.startsWith('set ')) e.setAt = realTime(o.slice(4).trim(), 'set-not-a-time');
+    else if (o.startsWith('until ')) e.until = realTime(o.slice(6).trim(), 'until-not-a-time');
     else if (o === 'missed drop' || o === 'missed tell') e.missed = { rule: o.slice(7) };
     else if (o.startsWith('missed late ')) {
       const d = DURATION.exec(o.slice(12).trim());
@@ -133,7 +134,7 @@ export function addEntry(file, { when, does, until, missed }, now) {
   if (w.startsWith('{')) { try { w = JSON.stringify(JSON.parse(w)); } catch { /* refused below, by name */ } }
   const text = readSchedule(file).entries.map((e) => Number(e.id.slice(1)));
   const id = `s${Math.max(0, ...text) + 1}`;
-  let line = `- ${id}${SEP}${w}${SEP}${does}`;
+  let line = `- ${id}${SEP}${w}${SEP}${does}${SEP}set ${new Date(now).toISOString()}`;
   if (until) line += `${SEP}until ${until}`;
   if (missed) line += `${SEP}missed ${missed}`;
   const e = parseLine(line);
@@ -155,6 +156,7 @@ export function removeEntry(file, id) {
 
 /** An entry as an answer shows it. */
 export const shown = (e) => ({
+  ...(e.setAt !== undefined ? { setAt: new Date(e.setAt).toISOString() } : {}),
   id: e.id, ...(e.real !== undefined ? { at: new Date(e.real).toISOString() } : {}), ...(e.change ? { when: e.change } : {}),
   ...(e.world ? { world: e.world } : {}), ...(e.worldUs !== undefined ? { worldUs: e.worldUs } : {}),
   ...(e.acts ? { acts: e.acts } : { wake: e.wake }),
