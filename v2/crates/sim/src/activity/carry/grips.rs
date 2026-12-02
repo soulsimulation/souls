@@ -635,23 +635,24 @@ mod tests {
         );
     }
 
-    /// A frame taken standing but turned round, a half turn about up (its rotation's `w` is 0), is held as it is turned
-    /// the right way: each grip at its own post, at the same points of the load, its ends swapped. Its turn back is
-    /// not refused by the sign rule (#5629's fault, at the carry's grips).
+    /// A frame taken standing but turned round, a half turn about up (its rotation's `w` is 0), is held as one taken
+    /// the right way round: each carrier at the post on its own side, which is the frame's other post, so its hands are
+    /// the same points mirrored across the frame (x and z turned round). Its turn back is not refused by the sign rule
+    /// (#5629's fault, at the carry's grips).
     #[test]
-    fn a_half_turned_standing_frame_is_held_at_its_own_posts() {
+    fn a_half_turned_standing_frame_is_held_at_the_posts_toward_its_carriers() {
         let e = entry("construction", "rack_upright");
         let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
         let half = Quat::new(0, 0, 1 << 30, 0).expect("a half turn about up");
         let ahead = assign(&g, &load, (Vec3::ZERO, Quat::IDENTITY), id(1), id(2), &[]).unwrap();
         let round = assign(&g, &load, (Vec3::ZERO, half), id(1), id(2), &[])
             .expect("a half-turned frame is held");
-        assert_eq!(names(&round), ["grip_low", "grip_high"]);
-        for hold in &round {
-            let same = ahead.iter().find(|h| h.grip == hold.grip).unwrap();
-            for (a, b) in hold.hands.iter().zip(same.hands) {
-                for (p, q) in [(a.x, b.x), (a.y, b.y), (a.z, b.z)] {
-                    assert!((p - q).abs() <= 2, "{}: {a:?} is not {b:?}", hold.grip);
+        assert_eq!(names(&round), names(&ahead));
+        for (r, a) in round.iter().zip(&ahead) {
+            assert_eq!(r.body, a.body);
+            for (p, q) in r.hands.iter().zip(a.hands) {
+                for (m, n) in [(p.x, -q.x), (p.y, q.y), (p.z, -q.z)] {
+                    assert!((m - n).abs() <= 2, "{}: {p:?} is not {q:?} turned round", r.grip);
                 }
             }
         }
