@@ -2977,6 +2977,14 @@ impl World for Town {
         {
             return Err(refusal("body-class-unprepared", "standing spot geometry"));
         }
+        // The bodies that ask for no place, standing where the world does not carry them (#5617): no place near one is
+        // granted. Their ground is read only when an ask is answered.
+        let others = marks
+            .iter()
+            .filter(|m| m.spot.is_none() && !m.carried && m.crossing.is_none())
+            .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
+            .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
+            .collect::<Vec<_>>();
         let Town {
             spots,
             map,
@@ -3017,7 +3025,7 @@ impl World for Town {
                 },
             );
         }
-        spots.write_sized(&mut ClassGrounds(gs), &asks, at)
+        spots.write_sized(&mut ClassGrounds(gs), &asks, &others, at)
     }
 
     fn spot(&self, who: Id, target: &Target) -> Option<Result<Granted, &'static str>> {

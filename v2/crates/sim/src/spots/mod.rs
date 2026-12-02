@@ -27,6 +27,11 @@
 //! - **Released** when its holder no longer asks for it: it left (its mark asks for another target or none,
 //!   `spot-left`) or its order ended (no mark, `order-ended`), and when its walk there ended short of it, as near as
 //!   the crowd allows (0.133 A2-4: no mark, `order-ended`; the body is not settled).
+//! - **Bodies holding no place** (#5617). A body standing on walkable ground that asks for no place (its grant lost at
+//!   a restart, which builds the bodies from the log's rows, not their asks; its walk ended short; it rose, was born
+//!   or arrived some other way) keeps a body's room from every place, as a holder does, so nobody is granted a place
+//!   on it. One in a seat or carried keeps none. Read from the marks the tables already take, at the first ask a
+//!   pass answers.
 //!
 //! - **A place to act from** (C15, #3447, [`within`]). A form's walk to a point a body cannot stand on goes to the
 //!   nearest place within the body's reach of it, by the same rule on finer rings ([`REACH_PITCH`]), held by no one:
@@ -1151,17 +1156,26 @@ impl Spots {
                 .iter()
                 .map(|a| (*a, Size::Standard))
                 .collect::<Vec<_>>(),
+            &[],
             at,
         )
     }
 
     /// One release/grant pass in the existing caller order, with shared physical occupancy across class caches.
+    /// `others` are the bodies that ask for no place (#5617): each as its mark gives it (who, the node it stands on,
+    /// where, µm, that node's frame) and its class. Where one stands on walkable ground, no place within a body's room
+    /// of it is granted, as if it held one there: a body standing on a point it holds no place for (its grant lost at
+    /// a restart, its walk ended short, it rose or arrived another way) is never given to another to stand on.
     pub fn write_sized(
         &mut self,
         grounds: &mut dyn ClassGround,
         asks: &[(Ask, Size)],
+        others: &[(Id, Id, Vec3, Size)],
         at: Micros,
     ) -> Result<(), Refusal> {
+        // Where each body that asks for no place stands, in the ground's frame, and its class; one on no walkable
+        // ground (in a seat, carried) keeps no place from anyone here. Read once, at the first ask to be answered.
+        let mut still: Option<Vec<(Vec3, Size)>> = None;
         if self.invalid_geometry {
             let holders: Vec<_> = self.held.iter().map(|(&id, &h)| (id, h)).collect();
             for (who, h) in holders {
@@ -1286,6 +1300,14 @@ impl Spots {
             if a.carried {
                 continue;
             }
+            let still: &[(Vec3, Size)] = still.get_or_insert_with(|| {
+                others
+                    .iter()
+                    .filter_map(|&(_, node, p, size)| {
+                        grounds.start(size, node, p).map(|(_, world)| (world, size))
+                    })
+                    .collect()
+            });
             let t = a.target;
             let mut g = Selected {
                 ground: grounds,
@@ -1346,6 +1368,16 @@ impl Spots {
                             dx * dx + dz * dz < i128::from(clearance) * i128::from(clearance)
                         })
                         .then_some(i)
+                        // A body standing there that asks for no place keeps its space as a holder's does (#5617).
+                        .or_else(|| {
+                            still
+                                .iter()
+                                .any(|(w, s)| {
+                                    let c = (size.radius_mm() + s.radius_mm() + 140) * 1000;
+                                    (w.y - p.world.y).abs() < LEVEL && flat(*w, p.world) < c
+                                })
+                                .then_some(i)
+                        })
                 })
                 .collect();
             // The target's own places all held or out of reach: the nearest free overflow point round it (A2-5).
@@ -1378,8 +1410,10 @@ impl Spots {
                         let held: Vec<(Vec3, i64)> = self
                             .held
                             .values()
-                            .filter(|h| flat(h.world, round.centre_world) <= reach)
-                            .map(|h| (h.world, (r + h.size.radius_mm() + 140) * 1000))
+                            .map(|h| (h.world, h.size))
+                            .chain(still.iter().copied())
+                            .filter(|(w, _)| flat(*w, round.centre_world) <= reach)
+                            .map(|(w, s)| (w, (r + s.radius_mm() + 140) * 1000))
                             .collect();
                         if let Some((i, cost)) = otb.nearest_round(&mut g, a, asker, round, &held) {
                             found = Ok((i, cost, Some(k)));
