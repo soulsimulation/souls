@@ -694,3 +694,12 @@ async fn c0_passive_ownership_reads_never_wake_a_sleeping_world() {
         "active client sync still wakes normally"
     );
 }
+
+#[path = "inbox_native_tests.rs"]
+mod native;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "explicit native acceptance proof: materialize exact engine artifacts, set GATEWAYD, then run with --ignored --exact"]
+async fn c3_native_inbox_restart_and_daemon() {
+    native::run().await;
+}
