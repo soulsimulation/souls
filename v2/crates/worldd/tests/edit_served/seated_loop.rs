@@ -2798,6 +2798,8 @@ impl Follow {
                         Input::Intent { soul, verb, .. } => {
                             self.sent.insert(*soul, (*tick, verb.as_str().to_owned()));
                         }
+                        // #5644 on v0.152.0: its recorder has no `Presence` input (#5378 came later).
+                        #[cfg(any())]
                         Input::Presence { here, away, whole } => {
                             if *whole {
                                 let mut gone: Vec<Id> = self.here.keys().copied().collect();
