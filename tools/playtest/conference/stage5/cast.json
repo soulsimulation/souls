@@ -10,17 +10,17 @@
     },
     {
       "name": "Bo",
-      "message": "There's a talk on at the hall now. Go and listen, and ask a question if you have one.",
+      "message": "There's a talk on at the hall now. Go and listen, ask a question if you have one, and come back when it's over.",
       "body": "pip"
     },
     {
       "name": "Cy",
-      "message": "There's a talk on at the hall now. Go and listen, and ask a question if you have one.",
+      "message": "There's a talk on at the hall now. Go and listen, ask a question if you have one, and come back when it's over.",
       "body": "ghost"
     },
     {
       "name": "Di",
-      "message": "There's a talk on at the hall now. Go and listen, and ask a question if you have one.",
+      "message": "There's a talk on at the hall now. Go and listen, ask a question if you have one, and come back when it's over.",
       "body": "kweku"
     }
   ],
