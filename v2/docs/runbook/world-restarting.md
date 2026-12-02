@@ -92,7 +92,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   which the newest world time the pointer names fell (about 0.4 to 1.1 s for a world that keeps up: a part is half a
   second, written 0.1 s after its end; a world clock stepped ahead of the machine's, `clock` in `health.json`, adds
   its step). `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
-  "bytes":…}` counts what the stream's thread wrote and synced since the start: one wait a part, at most eight files
+  "bytes":…}` counts what the stream wrote and synced since the start (from December 2026 on the part writer's
+  thread, `stream-files`, beside the stream's: it writes, syncs and names each part's files, the pointer, a new
+  generation's baseline and seed, in the order the stream's thread cut them, while that thread cuts the next part;
+  `"stream_files":{"queued":<steps>,"queued_bytes":<bytes>,"done":<steps>,"busy_ms":<ms>}` is what waits for it, at
+  most 64 steps, and the wall time it has spent; old generations' folders are removed on the `stream-cleanup` thread;
+  what the compactor may drop and what the pointer names are only what that thread has named): one wait a part, at most eight files
   synced (a part that starts a new generation, one in 240, writes its pointer after the generation's baseline,
   a few more; a part whose words had a removal applied while it was cut writes them, then the pointer, on their own:
   three). A part whose write is refused stops the stream (`stream-write`, `"state":"stopped"`); a restart recovers it

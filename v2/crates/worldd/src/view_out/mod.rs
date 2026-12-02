@@ -140,7 +140,8 @@ pub mod io {
     static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
     /// Nanoseconds spent in syncs, summed over the threads that synced (profile only).
     static SYNC_NS: AtomicU64 = AtomicU64::new(0);
-    /// Counts what this thread writes and syncs from now on: the stream's own thread.
+    /// Counts what this thread writes and syncs from now on: the stream's own thread, and the part writer's
+    /// ([`super::PublicWriter::write_beside`]), whose waits are a part's now.
     pub fn count_here() {
         HERE.set(1);
     }
@@ -156,8 +157,34 @@ pub mod io {
             COUNTS[0].fetch_add(n as u64, Relaxed);
         }
     }
+    #[cfg(test)]
+    thread_local! {
+        /// Each sync on this thread waits this long first, ms: a slow disk.
+        pub(super) static SLOW_SYNC_MS: Cell<u64> = const { Cell::new(0) };
+        /// Staged kill: the `n`th file this thread names, and every one after, is refused (0: none), as if the
+        /// process died just before it.
+        pub(super) static KILL_AT: Cell<u64> = const { Cell::new(0) };
+    }
+    /// A file is about to get its final name: refused from a staged kill on (tests only).
+    pub(super) fn naming() -> std::io::Result<()> {
+        #[cfg(test)]
+        {
+            let at = KILL_AT.get();
+            if at == 1 {
+                return Err(std::io::Error::other("killed (test)"));
+            }
+            if at > 1 {
+                KILL_AT.set(at - 1);
+            }
+        }
+        Ok(())
+    }
     /// A file's sync, counted, and a wait of the stream's own unless inside a [`stage`]; timed when the profile is on.
     pub(super) fn sync(f: &std::fs::File) -> std::io::Result<()> {
+        #[cfg(test)]
+        if SLOW_SYNC_MS.get() > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(SLOW_SYNC_MS.get()));
+        }
         let here = HERE.get();
         if here == 0 {
             return f.sync_all();
@@ -206,6 +233,31 @@ pub mod io {
             std::array::from_fn(|i| COUNTS[i].load(Relaxed)),
             SYNC_NS.load(Relaxed),
         )
+    }
+    /// The part writer's thread (`stream_files` in `health.json`): the steps waiting for it and their bytes, the steps
+    /// it has done, and the wall time it spent doing them (ns). Always counted: two clock reads a step.
+    static FILES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    /// A step of `bytes` handed to the part writer.
+    pub(super) fn files_queued(bytes: u64) {
+        FILES[0].fetch_add(1, Relaxed);
+        FILES[1].fetch_add(bytes, Relaxed);
+    }
+    /// A step of `bytes` taken off the part writer's queue (to run, or to drop after a refusal).
+    pub(super) fn files_taken(bytes: u64) {
+        FILES[0].fetch_sub(1, Relaxed);
+        FILES[1].fetch_sub(bytes, Relaxed);
+    }
+    /// `step` run on the part writer's thread, timed.
+    pub(super) fn files_run<T>(step: impl FnOnce() -> T) -> T {
+        let t = std::time::Instant::now();
+        let done = step();
+        FILES[3].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+        FILES[2].fetch_add(1, Relaxed);
+        done
+    }
+    /// `[waiting, waiting bytes, done, busy ns]`.
+    pub fn files() -> [u64; 4] {
+        std::array::from_fn(|i| FILES[i].load(Relaxed))
     }
 }
 
@@ -439,6 +491,7 @@ fn whole_via(path: &Path, tmp: &Path, bytes: &[u8]) -> R<()> {
     // Synced before the rename (B1-7): after a power cut the name holds the old bytes or the new, never a short file.
     self::io::sync(&f).map_err(io)?;
     drop(f);
+    self::io::naming().map_err(io)?;
     fs::rename(tmp, path).map_err(io)
 }
 
@@ -1390,7 +1443,11 @@ pub struct PublicWriter<S> {
     /// The wall time, ms, at which the newest world time the pointer last published (its newest part's end, or the
     /// quiet time it is still up to) fell, by that pointer's own anchor; `i64::MIN` before the first. How far a viewer
     /// is behind the world is the wall time now less this (`stream_behind_ms` in `health.json`).
-    shown_wall_ms: std::sync::atomic::AtomicI64,
+    /// Shared with the part writer's thread ([`PublicWriter::write_beside`]), which sets it once the pointer is named.
+    shown_wall_ms: Arc<std::sync::atomic::AtomicI64>,
+    /// Beside ([`PublicWriter::write_beside`]): the part writer's thread, which writes, syncs and names what this one
+    /// cuts, in the order cut. None: written here, in turn, as before.
+    files: Option<FilesThread>,
     /// A part was played into the published state and its files were not all written (a refused write, #2803
     /// follow-up): the writer's memory is ahead of the disk, so it writes nothing more (`stream-write`).
     broken: bool,
@@ -1628,7 +1685,7 @@ fn immutable(path: &Path, bytes: &[u8]) -> R<()> {
         self::io::wrote(bytes.len());
         self::io::sync(&f)
     });
-    if let Err(e) = written {
+    if let Err(e) = written.and_then(|()| self::io::naming()) {
         let _ = fs::remove_file(&tmp);
         return Err(io(e));
     }
@@ -1740,6 +1797,10 @@ impl<'a> Group<'a> {
     }
     fn name_one(p: Pending<'_>) -> R<()> {
         drop(p.file);
+        if let Err(e) = self::io::naming() {
+            let _ = fs::remove_file(&p.tmp);
+            return Err(io(e));
+        }
         match p.immutable {
             None => fs::rename(&p.tmp, &p.path).map_err(|e| {
                 let _ = fs::remove_file(&p.tmp);
@@ -1774,6 +1835,281 @@ impl Drop for Group<'_> {
     fn drop(&mut self) {
         for p in self.files.drain(..).chain(self.last.take()) {
             let _ = fs::remove_file(&p.tmp);
+        }
+    }
+}
+
+/// The steps the part writer's thread may have waiting at most ([`PublicWriter::write_beside`]): past it, the stream's
+/// thread waits to hand it the next, so the writer's memory is bounded (a part is a few hundred KB, a rollover's
+/// baseline and seed tens of MB) and a disk slower than the stream holds the stream back as before, never drops a part.
+/// What waits is in `health.json` (`stream_files`).
+pub const FILES_WINDOW: usize = 64;
+
+/// One step of the public stream's disk writes, in the order the stream's thread made it: done by the part writer's
+/// thread ([`PublicWriter::write_beside`]) one after another, or here, at once, when there is none. Either way the disk
+/// is written in the same order, so a stop or a crash at any moment leaves on it a prefix of these steps, as a writer
+/// killed in its own thread did before.
+enum Op {
+    /// A part's files ([`PartFiles`]).
+    Part(PartFiles),
+    /// A recovery object to the spool, written whole once ([`backup::Spool::object`]): a rollover's.
+    Object(String, Vec<u8>),
+    /// The chain's head to the spool, then the backup told ([`backup::Spool::head`]): a rollover's.
+    Head(String, Vec<u8>),
+    /// After a rollover's head: the new chain handed to the clean-up, and the old generations' records it may delete
+    /// ([`backup::Spool::live`], [`backup::Spool::prune`]). After the head, so the clean-up never deletes while the
+    /// spool's head still names the chain before.
+    Chain(
+        std::collections::BTreeSet<String>,
+        Vec<(String, std::collections::BTreeSet<Vec<u8>>)>,
+    ),
+    /// An immutable file ([`immutable`]): a new generation's baseline.
+    Immutable(PathBuf, Vec<u8>),
+    /// A text file written again from the store ([`text_again`]): a new generation's words.
+    TextAgain(PathBuf, Vec<u8>),
+    /// Old generations' folders, removed on the stream's clean-up thread ([`backup::Spool::prune_folders`]).
+    Prune(OldGenerations),
+    /// The pointer, whole, and the wall time (ms) at which the newest world time it names fell.
+    Pointer(PathBuf, Vec<u8>, Option<i64>),
+    /// The records before this are in published parts ([`PublicWriter::durable_cursor`]).
+    Durable(u64),
+    /// Answered once every step before it is done or refused ([`PublicWriter::wait_written`]).
+    Done(std::sync::mpsc::SyncSender<()>),
+}
+
+impl Op {
+    /// The bytes it holds, for the gauge.
+    fn bytes(&self) -> u64 {
+        let n = match self {
+            Op::Part(p) => {
+                p.objects.iter().map(|o| o.1.len()).sum::<usize>()
+                    + p.head.as_ref().map_or(0, |h| h.1.len())
+                    + p.files.iter().map(|f| f.1.len()).sum::<usize>()
+                    + p.pointer.as_ref().map_or(0, |p| p.1.len())
+                    + p.text.as_ref().map_or(0, |t| t.1.len())
+            }
+            Op::Object(_, b)
+            | Op::Head(_, b)
+            | Op::Immutable(_, b)
+            | Op::TextAgain(_, b)
+            | Op::Pointer(_, b, _) => b.len(),
+            Op::Chain(..) | Op::Prune(_) | Op::Durable(_) | Op::Done(_) => 0,
+        };
+        n as u64
+    }
+}
+
+/// A part's files (#2803 follow-up): its recovery objects (spool keys, each once) and the chain's head, the part and
+/// its text file, and the pointer, written, synced together in one wait and named in that order ([`Group`]); then the
+/// part's text written again without the rows a removal took out while it was cut (W7), and the pointer named last.
+#[derive(Default)]
+struct PartFiles {
+    objects: Vec<(String, Vec<u8>)>,
+    head: Option<(String, Vec<u8>)>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+    pointer: Option<(PathBuf, Vec<u8>, Option<i64>)>,
+    /// The text file, its words as cut, those words purged of the removals known at the cut (then written in place of
+    /// the cut's), and the removals known then.
+    text: Option<(PathBuf, Vec<u8>, Option<Vec<u8>>, Option<Redactions>)>,
+    /// The records before this are in published parts once it is named.
+    durable: u64,
+}
+
+/// Old generations' folders to remove (#3825): the stream's `g/`, the generations always kept (the current one and
+/// the one before it, which a live viewer may still drain), and how long another is kept after its last write.
+pub(super) struct OldGenerations {
+    g: PathBuf,
+    keep: Vec<String>,
+    grace: Duration,
+}
+
+/// Removes the generations in `old.g` other than those kept whose last write is older than the grace (#3825). Best
+/// effort: a generation that cannot be read or removed now is tried again at the next rollover or start.
+pub(super) fn remove_old_generations(old: &OldGenerations) {
+    let Ok(entries) = fs::read_dir(&old.g) else {
+        return;
+    };
+    let now = crate::answers::now();
+    let grace = i64::try_from(old.grace.as_micros()).unwrap_or(i64::MAX);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if old.keep.contains(&name) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|t| i64::try_from(t.as_micros()).ok())
+            .is_some_and(|at| now.saturating_sub(at) >= grace);
+        if stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Writes a text file again (rule 10, W7 #2826): `recovered` without the rows of references removed since it was
+/// published, written whole when the disk holds other bytes (a purge, or a hidden reference since restored). With no
+/// store the file is exact, as a part is.
+fn text_again(store: Option<&Store>, path: &Path, recovered: &[u8]) -> R<()> {
+    let Some(store) = store else {
+        return immutable(path, recovered);
+    };
+    let list = store.redactions();
+    derive(
+        path,
+        purge_text(recovered, &list)?
+            .as_deref()
+            .unwrap_or(recovered),
+    )?;
+    settle(store, path, recovered, list)
+}
+
+/// What a step is done with: the spool, the words' store, and where the pointer's lag and the durable cursor go.
+struct Disk<'a> {
+    spool: Option<&'a backup::Spool>,
+    text: Option<&'a Store>,
+    shown: &'a std::sync::atomic::AtomicI64,
+    durable: &'a std::sync::atomic::AtomicU64,
+}
+
+impl Disk<'_> {
+    fn spool(&self) -> R<&backup::Spool> {
+        self.spool
+            .ok_or_else(|| fault("stream-write", "a spool step with no spool"))
+    }
+
+    fn run(&self, op: Op) -> R<()> {
+        use std::sync::atomic::Ordering::Release;
+        match op {
+            Op::Part(p) => self.part(p),
+            Op::Object(key, bytes) => self.spool()?.object(&key, &bytes),
+            Op::Head(key, bytes) => self.spool()?.head(&key, &bytes),
+            Op::Chain(live, records) => {
+                let spool = self.spool()?;
+                spool.live(live);
+                for (record, live) in records {
+                    spool.prune(record, live);
+                }
+                Ok(())
+            }
+            Op::Immutable(path, bytes) => immutable(&path, &bytes),
+            Op::TextAgain(path, bytes) => text_again(self.text, &path, &bytes),
+            Op::Prune(old) => {
+                match self.spool {
+                    Some(spool) => spool.prune_folders(old),
+                    None => remove_old_generations(&old),
+                }
+                Ok(())
+            }
+            Op::Pointer(path, bytes, shown) => {
+                write_whole(&path, &bytes)?;
+                self.shown(shown);
+                Ok(())
+            }
+            Op::Durable(at) => {
+                self.durable.store(at, Release);
+                Ok(())
+            }
+            Op::Done(answer) => {
+                let _ = answer.send(());
+                Ok(())
+            }
+        }
+    }
+
+    /// A pointer naming `shown` is on the disk.
+    fn shown(&self, shown: Option<i64>) {
+        if let Some(at) = shown {
+            self.shown
+                .store(at, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// A part's files ([`PartFiles`]): one wait for their syncs, each named after the files it names.
+    fn part(&self, p: PartFiles) -> R<()> {
+        let begun = self::io::part_begins();
+        let mut group = Group::default();
+        if let Some(spool) = self.spool {
+            for (key, bytes) in &p.objects {
+                spool.object_into(key, bytes, &mut group)?;
+            }
+            if let Some((key, bytes)) = &p.head {
+                spool.head_into(key, bytes, &mut group)?;
+            }
+        }
+        for (path, bytes) in &p.files {
+            group.immutable(path, bytes)?;
+        }
+        if let Some((path, bytes, _)) = &p.pointer {
+            group.last(path, bytes)?;
+        }
+        group.sync()?;
+        group.name()?;
+        if let Some(spool) = self.spool {
+            spool.poke();
+        }
+        if let Some((path, words, derived, list)) = &p.text {
+            if let Some(purged) = derived {
+                derive(path, purged)?;
+            }
+            if let (Some(store), Some(list)) = (self.text, list) {
+                settle(store, path, words, list.clone())?;
+            }
+        }
+        if let Some((_, _, shown)) = &p.pointer {
+            group.name_last()?;
+            self.shown(*shown);
+        }
+        self.durable
+            .store(p.durable, std::sync::atomic::Ordering::Release);
+        self::io::part_written(begun);
+        Ok(())
+    }
+}
+
+/// The part writer's thread ([`PublicWriter::write_beside`]): its queue, the first step it refused, and the cursor of
+/// the records in published parts. Dropped, it is handed nothing more and joined once it has done what it holds.
+struct FilesThread {
+    tx: Option<std::sync::mpsc::SyncSender<(Op, u64)>>,
+    refused: Arc<std::sync::Mutex<Option<Refusal>>>,
+    durable: Arc<std::sync::atomic::AtomicU64>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl FilesThread {
+    /// The first step the thread refused: once one is, it does nothing more, and the stream stops (`stream-write`).
+    fn refused(&self) -> R<()> {
+        match &*self
+            .refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+
+    /// `op` handed to the thread, waiting while its queue is full ([`FILES_WINDOW`]).
+    fn send(&self, op: Op) -> R<()> {
+        self.refused()?;
+        let bytes = op.bytes();
+        self::io::files_queued(bytes);
+        let sent = self.tx.as_ref().is_some_and(|tx| tx.send((op, bytes)).is_ok());
+        if !sent {
+            self::io::files_taken(bytes);
+            return Err(fault("stream-write", "the part writer's thread is gone"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for FilesThread {
+    fn drop(&mut self) {
+        drop(self.tx.take());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
         }
     }
 }
@@ -1966,8 +2302,8 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn put(&self, bytes: &[u8]) -> R<Vec<u8>> {
         let hash = replica::ids::sha256(bytes).to_vec();
         let key = format!("{}objects/{}", self.prefix, replica::encode::to_hex(&hash));
-        if let Some(spool) = &self.spool {
-            spool.object(&key, bytes)?;
+        if self.spool.is_some() {
+            self.send(Op::Object(key, bytes.to_vec()))?;
             return Ok(hash);
         }
         match self.store.put(&key, bytes, When::Absent) {
@@ -1981,15 +2317,15 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         Ok(hash)
     }
-    /// [`PublicWriter::put`] of each of `objects` into a part's `group` (#2803 follow-up): to the spool, each object not
-    /// there yet is written to be synced with the part's other files; to a store, put one by one.
-    fn put_all_into(&self, objects: &[&[u8]], group: &mut Group<'_>) -> R<()> {
-        let Some(spool) = &self.spool else {
+    /// [`PublicWriter::put`] of each of `objects` into a part's files (#2803 follow-up): to the spool, each object is
+    /// written, if not there yet, to be synced with the part's other files; to a store, put one by one now.
+    fn put_all_into(&self, objects: &[&[u8]], part: &mut PartFiles) -> R<()> {
+        if self.spool.is_none() {
             for o in objects {
                 self.put(o)?;
             }
             return Ok(());
-        };
+        }
         // The same bytes twice are one object, written once (two writers would share its temporary name).
         let mut unique: Vec<&[u8]> = objects.to_vec();
         unique.sort_unstable();
@@ -2000,28 +2336,117 @@ impl<S: ObjectStore> PublicWriter<S> {
                 self.prefix,
                 replica::encode::to_hex(&replica::ids::sha256(o))
             );
-            spool.object_into(&key, o, group)?;
+            part.objects.push((key, o.to_vec()));
         }
         Ok(())
     }
-    /// [`PublicWriter::commit`] into a part's `group`: to the spool, the head is written to be synced with the part's
-    /// other files and named after its objects; to a store, put as before.
-    fn commit_into(&mut self, manifest: &[u8], group: &mut Group<'_>) -> R<()> {
+    /// [`PublicWriter::commit`] into a part's files: to the spool, the head is written to be synced with the part's
+    /// other files and named after its objects; to a store, put now, as before.
+    fn commit_into(&mut self, manifest: &[u8], part: &mut PartFiles) -> R<()> {
         if self.spool.is_none() {
             return self.commit(manifest);
         }
-        // Its object is in the group already ([`PublicWriter::put_all_into`]).
+        // Its object is in the part's already ([`PublicWriter::put_all_into`]).
         let hash = replica::ids::sha256(manifest).to_vec();
         self.name_live(&hash, &object_map(manifest)?);
         let bytes = wire(Value::Map(BTreeMap::from([(
             1,
             Value::Bytes(hash.clone()),
         )])))?;
-        if let Some(spool) = &self.spool {
-            spool.head_into(&format!("{}head", self.prefix), &bytes, group)?;
-        }
+        part.head = Some((format!("{}head", self.prefix), bytes));
         self.head = Some(hash);
         Ok(())
+    }
+    /// `op` done here at once, or handed to the part writer's thread ([`PublicWriter::write_beside`]).
+    fn send(&self, op: Op) -> R<()> {
+        match &self.files {
+            Some(f) => f.send(op),
+            None => Disk {
+                spool: self.spool.as_ref(),
+                text: self.text.as_deref(),
+                shown: &self.shown_wall_ms,
+                durable: &std::sync::atomic::AtomicU64::new(0),
+            }
+            .run(op),
+        }
+    }
+    /// From now on, every part's files, and the pointer, a rollover's writes and old generations' deletes, are
+    /// written by a thread of their own, `stream-files`, in the order this one cuts them (one at a time, so the order
+    /// on the disk is the same as before), while this one cuts the next: before, the stream's thread waited on each
+    /// part's syncs, and on a shared disk it fell minutes behind the world (2 Dec, 1,000 agents: busy 98 % of its
+    /// time, mostly waiting). What was published as durable ([`PublicWriter::durable_cursor`]) is what that thread has
+    /// named; a viewer sees a part only once its pointer is named, after the part. A writer opened with no spool
+    /// writes to its store here, as before. Call after [`PublicWriter::back_up`], whose thread it tells.
+    pub fn write_beside(&mut self) -> R<()> {
+        let Some(spool) = &self.spool else {
+            return Ok(());
+        };
+        if self.files.is_some() {
+            return Ok(());
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(Op, u64)>(FILES_WINDOW);
+        let spool = spool.clone();
+        let text = self.text.clone();
+        let shown = Arc::clone(&self.shown_wall_ms);
+        let durable = Arc::new(std::sync::atomic::AtomicU64::new(self.chunk_start));
+        // A test's slow disk or staged kill is the part writer's, not this thread's.
+        #[cfg(test)]
+        let staged = (self::io::SLOW_SYNC_MS.replace(0), self::io::KILL_AT.replace(0));
+        let refused: Arc<std::sync::Mutex<Option<Refusal>>> = Arc::default();
+        let (durable_w, refused_w) = (Arc::clone(&durable), Arc::clone(&refused));
+        let thread = std::thread::Builder::new()
+            .name("stream-files".into())
+            .spawn(move || {
+                self::io::count_here();
+                #[cfg(test)]
+                {
+                    self::io::SLOW_SYNC_MS.set(staged.0);
+                    self::io::KILL_AT.set(staged.1);
+                }
+                let disk = Disk {
+                    spool: Some(&spool),
+                    text: text.as_deref(),
+                    shown: &shown,
+                    durable: &durable_w,
+                };
+                let mut stopped = false;
+                for (op, bytes) in rx {
+                    self::io::files_taken(bytes);
+                    if stopped {
+                        // Nothing after a refused step is written; a wait is still answered.
+                        if let Op::Done(answer) = op {
+                            let _ = answer.send(());
+                        }
+                        continue;
+                    }
+                    if let Err(e) = self::io::files_run(|| disk.run(op)) {
+                        *refused_w
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
+                        stopped = true;
+                    }
+                }
+            })
+            .map_err(io)?;
+        self.files = Some(FilesThread {
+            tx: Some(tx),
+            refused,
+            durable,
+            thread: Some(thread),
+        });
+        Ok(())
+    }
+    /// Waits until the part writer's thread has written everything handed to it; refused (`stream-write`) when it
+    /// refused a step. At once with no such thread.
+    pub fn wait_written(&self) -> R<()> {
+        let Some(f) = &self.files else {
+            return Ok(());
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        f.send(Op::Done(tx))?;
+        rx.recv()
+            .map_err(|_| fault("stream-write", "the part writer's thread is gone"))?;
+        f.refused()
     }
     fn get(&self, hash: &[u8]) -> R<Vec<u8>> {
         if hash.len() != 32 {
@@ -2158,7 +2583,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             still_at: None,
             asleep: None,
             quiet_from: None,
-            shown_wall_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
+            shown_wall_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
+            files: None,
             broken: false,
             closed_kinds: closed,
             inside,
@@ -2408,8 +2834,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         if w.rollover_due() && !fresh {
             w.rollover()?;
         }
-        w.prune();
-        w.prune_store();
+        w.prune()?;
+        w.prune_store()?;
         w.pointer(None)?;
         Ok(w)
     }
@@ -2614,9 +3040,13 @@ impl<S: ObjectStore> PublicWriter<S> {
     pub fn source_cursor(&self) -> u64 {
         self.cursor
     }
-    /// Records `..durable_cursor()` are in published parts: a reopen needs the log from here on (#3837).
+    /// Records `..durable_cursor()` are in published parts: a reopen needs the log from here on (#3837). With the part
+    /// writer's thread, parts named by it, never a part still waiting for it.
     pub fn durable_cursor(&self) -> u64 {
-        self.chunk_start
+        match &self.files {
+            Some(f) => f.durable.load(std::sync::atomic::Ordering::Acquire),
+            None => self.chunk_start,
+        }
     }
     /// Whether the current generation is full and nothing is open (#3825).
     fn rollover_due(&self) -> bool {
@@ -2746,11 +3176,18 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
         self.next_generation(baseline, text, switch)?;
-        immutable(&self.generation_dir().join("baseline"), &self.baseline)?;
-        self.text_again(&self.generation_dir().join("baseline.text"), &words)?;
-        self.prune();
-        self.prune_store();
-        Ok(())
+        self.send(Op::Immutable(
+            self.generation_dir().join("baseline"),
+            self.baseline.clone(),
+        ))?;
+        self.send(Op::TextAgain(
+            self.generation_dir().join("baseline.text"),
+            words,
+        ))?;
+        self.prune()?;
+        self.prune_store()?;
+        // Its seed holds the records up to the cursor: from here a reopen needs the log only from it.
+        self.send(Op::Durable(self.cursor))
     }
     /// R15: the fresh generation of a writer recovered from the store alone, once the source has moved past the
     /// recovered cursor: its baseline holds the records taken since, at a later cursor than any the store names, so
@@ -2974,12 +3411,13 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// the grace ago (#3833), as [`PublicWriter::prune`] removes their files: each chain's objects the current chain
     /// does not name, then the record that lists them, oldest generation first. A restart reads only the current
     /// chain; the grace leaves time to look into a recent one.
-    fn prune_store(&mut self) {
+    fn prune_store(&mut self) -> R<()> {
         if !self.deleting || !self.deletes.is_empty() {
-            return;
+            return Ok(());
         }
         if self.spool.is_some() {
-            // R15: read and deleted by the backup's thread, never on the stream's.
+            // R15: read and deleted by the backup's thread, never on the stream's; handed over after the new chain's
+            // head is in the spool, in the order of the stream's writes ([`Op::Chain`]).
             let gone = {
                 let now = crate::answers::now();
                 let grace = i64::try_from(self.prune_grace.as_micros()).unwrap_or(i64::MAX);
@@ -2992,16 +3430,13 @@ impl<S: ObjectStore> PublicWriter<S> {
                 self.closed.split_off(keep)
             };
             // The current chain, which the backup's clean-up never deletes (#4954).
-            if let Some(spool) = &self.spool {
-                spool.live(self.live.iter().map(|h| self.object_key(h)).collect());
-            }
-            for (record, _) in gone.iter().rev() {
-                let key = self.object_key(record);
-                if let Some(spool) = &self.spool {
-                    spool.prune(key, self.live.clone());
-                }
-            }
-            return;
+            let live = self.live.iter().map(|h| self.object_key(h)).collect();
+            let records = gone
+                .iter()
+                .rev()
+                .map(|(record, _)| (self.object_key(record), self.live.clone()))
+                .collect();
+            return self.send(Op::Chain(live, records));
         }
         let now = crate::answers::now();
         let grace = i64::try_from(self.prune_grace.as_micros()).unwrap_or(i64::MAX);
@@ -3027,6 +3462,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             self.deletes.push_back(self.object_key(record));
         }
+        Ok(())
     }
     fn object_key(&self, hash: &[u8]) -> String {
         format!("{}objects/{}", self.prefix, replica::encode::to_hex(hash))
@@ -3046,35 +3482,19 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// Removes the generations before the previous one whose last write is older than the grace (#3825). The
     /// current and the previous generation are always kept, so a live viewer can drain the one it is on. Best effort:
-    /// a generation that cannot be read or removed now is tried again at the next rollover or start.
-    fn prune(&self) {
+    /// a generation that cannot be read or removed now is tried again at the next rollover or start. In the order of
+    /// the stream's writes, after the new generation's baseline, and removed on the stream's clean-up thread once its
+    /// backup runs ([`remove_old_generations`]), never on the stream's.
+    fn prune(&self) -> R<()> {
         let keep: Vec<String> = std::iter::once(replica::ids::sha256(&self.baseline).to_vec())
             .chain(self.handoff.as_ref().map(|h| h.0.clone()))
             .map(|h| replica::encode::to_hex(&h))
             .collect();
-        let Ok(entries) = fs::read_dir(self.dir.join("g")) else {
-            return;
-        };
-        let now = crate::answers::now();
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if keep.contains(&name) {
-                continue;
-            }
-            let old = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .and_then(|t| i64::try_from(t.as_micros()).ok())
-                .is_some_and(|at| {
-                    now.saturating_sub(at)
-                        >= i64::try_from(self.prune_grace.as_micros()).unwrap_or(i64::MAX)
-                });
-            if old {
-                let _ = fs::remove_dir_all(entry.path());
-            }
-        }
+        self.send(Op::Prune(OldGenerations {
+            g: self.dir.join("g"),
+            keep,
+            grace: self.prune_grace,
+        }))
     }
     /// A newest-only O3 restore may begin after the observer's last publication. Recover the intervening actual
     /// immutable pieces through the existing takeover-aware reader; never jump to a newer checkpoint's state.
@@ -3192,8 +3612,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             1,
             Value::Bytes(hash.clone()),
         )])))?;
-        if let Some(spool) = &self.spool {
-            spool.head(&format!("{}head", self.prefix), &bytes)?;
+        if self.spool.is_some() {
+            self.send(Op::Head(format!("{}head", self.prefix), bytes))?;
             self.head = Some(hash);
             return Ok(());
         }
@@ -3420,17 +3840,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// published, written whole when the disk holds other bytes (a purge, or a hidden reference since restored). With
     /// no store the file is exact, as a part is.
     fn text_again(&self, path: &Path, recovered: &[u8]) -> R<()> {
-        let Some(store) = &self.text else {
-            return immutable(path, recovered);
-        };
-        let list = store.redactions();
-        derive(
-            path,
-            purge_text(recovered, &list)?
-                .as_deref()
-                .unwrap_or(recovered),
-        )?;
-        settle(store, path, recovered, list)
+        text_again(self.text.as_deref(), path, recovered)
     }
     /// A node is a row of the public projection when it is live in `t` and public (#3667).
     fn visible(&self, t: &replica::tree::Tree, id: Id) -> bool {
@@ -3952,6 +4362,9 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// Refused (`stream-write`) once a part's write was refused after it was played ([`PublicWriter::flush`]): what
     /// it would write next would name a part, or a chain, that is not on the disk. A restart recovers from the disk.
     fn whole_on_disk(&self) -> R<()> {
+        if let Some(f) = &self.files {
+            f.refused()?;
+        }
         if self.broken {
             return Err(fault(
                 "stream-write",
@@ -4370,16 +4783,16 @@ impl<S: ObjectStore> PublicWriter<S> {
         // names: the objects before the head, the head before the part's files (a killed publication replays the
         // same committed bytes, never a new cut at an orphan file's address), the files before the pointer. Before,
         // each of those four steps waited on its own syncs, and on a disk shared with other writers the stream fell
-        // minutes behind the world.
-        let begun = self::io::part_begins();
-        let mut group = Group::default();
-        self.put_all_into(&[&chunk, &bytes, &text, &manifest], &mut group)?;
+        // minutes behind the world. With the part writer's thread ([`PublicWriter::write_beside`]) all of that is its
+        // work, in this order, while this thread cuts the next part.
+        let mut files = PartFiles::default();
+        self.put_all_into(&[&chunk, &bytes, &text, &manifest], &mut files)?;
         lap.mark(4);
         self.player.play(&bytes)?;
         // From here a refused write leaves the published state ahead of the disk: final for this writer.
         self.broken = true;
         lap.mark(6);
-        self.commit_into(&manifest, &mut group)?;
+        self.commit_into(&manifest, &mut files)?;
         lap.mark(7);
         let (part_file, text_file) = (
             self.generation_dir().join(number.to_string()),
@@ -4392,37 +4805,24 @@ impl<S: ObjectStore> PublicWriter<S> {
             Some(list) => purge_text(&text, list)?,
             None => None,
         };
-        group.immutable(&part_file, &bytes)?;
-        if derived.is_none() {
-            group.immutable(&text_file, &text)?;
+        files.files.push((part_file, bytes));
+        let with_text = derived.is_none();
+        if with_text {
+            files.files.push((text_file.clone(), text.clone()));
         }
         self.last_to = Some(sp.to);
         // The pointer goes with them unless the part starts a generation (its pointer names the new baseline, written
         // after it) or a removal's text is derived (written on its own below, before the pointer).
         let generation_full =
             self.generation_parts > 0 && self.player.next() >= self.generation_parts;
-        let with_pointer = !generation_full && derived.is_none();
-        let mut shown = None;
+        let with_pointer = !generation_full && with_text;
         if with_pointer {
             let (pointer, at) = self.pointer_bytes(None)?;
-            group.last(&self.dir.join(POINTER), &pointer)?;
-            shown = at;
+            files.pointer = Some((self.dir.join(POINTER), pointer, at));
         }
-        group.sync()?;
-        group.name()?;
-        if let Some(spool) = &self.spool {
-            spool.poke();
-        }
-        if let Some(purged) = &derived {
-            derive(&text_file, purged)?;
-        }
-        if let (Some(store), Some(list)) = (&self.text, list) {
-            settle(store, &text_file, &text, list)?;
-        }
-        if with_pointer {
-            group.name_last()?;
-            self.note_shown(shown);
-        }
+        files.text = Some((text_file, text, derived, list));
+        files.durable = self.cursor;
+        self.send(Op::Part(files))?;
         lap.mark(8);
         if let Some(began) = began {
             let wall = trace::now_ms();
@@ -4454,7 +4854,6 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.pointer(None)?;
         }
         self.quiet_from = self.last_to;
-        self::io::part_written(begun);
         self.broken = false;
         lap.mark(10);
         // Old generations' deletes once the part is out: they never hold it back from the page.
@@ -4465,9 +4864,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     fn pointer(&self, quiet: Option<i64>) -> R<()> {
         let (bytes, shown) = self.pointer_bytes(quiet)?;
-        write_whole(&self.dir.join(POINTER), &bytes)?;
-        self.note_shown(shown);
-        Ok(())
+        self.send(Op::Pointer(self.dir.join(POINTER), bytes, shown))
     }
     /// The pointer's bytes now, and the wall time (ms) at which the newest world time it names fell, by its anchor.
     fn pointer_bytes(&self, quiet: Option<i64>) -> R<(Vec<u8>, Option<i64>)> {
@@ -4529,13 +4926,6 @@ impl<S: ObjectStore> PublicWriter<S> {
         });
         Ok((wire(Value::Map(value))?, shown))
     }
-    /// A pointer naming `shown` (its [`PublicWriter::pointer_bytes`]) is on the disk.
-    fn note_shown(&self, shown: Option<i64>) {
-        if let Some(at) = shown {
-            self.shown_wall_ms
-                .store(at, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
     /// The wall time, ms, at which the newest world time this stream's pointer names fell; none before its first.
     pub fn shown_wall_ms(&self) -> Option<i64> {
         Some(
@@ -4546,14 +4936,15 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// Before the world exits to sleep (#2731, rule 13): what is open is written, and the pointer says the world is
     /// still up to now and until `next_due`, the world time of its next due change (none: nothing is due). Refused
-    /// (`stream-sleep`) when the published state is not the world's, as then it is not still.
+    /// (`stream-sleep`) when the published state is not the world's, as then it is not still. Answered once that
+    /// pointer is on the disk, the part writer's thread having written all before it.
     pub fn sleep(&mut self, real: i64, next_due: Option<Micros>) -> R<()> {
         self.flush()?;
         self.asleep = Some(next_due);
         let wrote = self.quiet_now(real);
         self.asleep = None;
         if wrote? {
-            Ok(())
+            self.wait_written()
         } else {
             Err(fault("stream-sleep", "the public stream is not still"))
         }
