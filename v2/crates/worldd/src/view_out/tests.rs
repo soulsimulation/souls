@@ -3844,6 +3844,7 @@ fn t3_a_baseline_format_change_has_no_hand_off() {
     let mut old = object_map(&out.baseline).unwrap();
     old.insert(1, Value::Uint(PLAIN_FORMAT));
     out.baseline = wire(Value::Map(old)).unwrap();
+    let first = out.baseline.clone();
     out.generation_parts = 1;
     let gen0 = out.generation_dir();
     let p = w3e_packet(&h, vec![i3948_set(1, thing, 1)]);
@@ -3864,6 +3865,9 @@ fn t3_a_baseline_format_change_has_no_hand_off() {
     let mut again = PublicWriter::open(start(initial), &store).unwrap();
     assert!(again.handoff.is_none(), "a restart recovers no hand-off");
     assert_eq!(again.player.state(), &state);
+    // A baseline whose state is not the last one is refused whatever its format: only the hand-off is skipped.
+    let refused = again.next_generation(first, Vec::new(), false).unwrap_err();
+    assert_eq!(refused.name, "stream-rollover");
     // Format 2 to format 2: a viewer crosses as before.
     again.generation_parts = 1;
     let p = w3e_packet(&h, vec![i3948_set(2, thing, 2)]);

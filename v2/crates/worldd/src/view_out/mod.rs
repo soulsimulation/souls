@@ -3113,11 +3113,12 @@ impl<S: ObjectStore> PublicWriter<S> {
         // viewer starts again from its baseline, as a new viewer does.
         // A baseline in another format has no hand-off either: a viewer re-installs, and a page that cannot read the
         // new format reloads there instead of crossing into parts it cannot read (stream-bytes-t3).
-        let same = same_format(&self.baseline, &baseline);
-        let handoff = (same && player.hash()? == handoff.3).then_some(handoff);
-        if handoff.is_none() && !switch && same {
+        let digest_same = player.hash()? == handoff.3;
+        if !digest_same && !switch {
             return Err(fault("stream-rollover", "baseline digest differs"));
         }
+        let same = same_format(&self.baseline, &baseline);
+        let handoff = (same && digest_same).then_some(handoff);
         self.baseline = baseline;
         self.player = player;
         self.baseline_text = text;

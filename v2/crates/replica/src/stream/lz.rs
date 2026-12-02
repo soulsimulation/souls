@@ -66,10 +66,11 @@ struct Chains {
 }
 
 impl Chains {
-    fn new() -> Chains {
+    /// For an input of `len` bytes: positions are below `len`, so `prev` needs no more slots than that.
+    fn new(len: usize) -> Chains {
         Chains {
             head: vec![usize::MAX; 1 << TABLE_BITS],
-            prev: vec![usize::MAX; WINDOW],
+            prev: vec![usize::MAX; len.min(WINDOW)],
         }
     }
 
@@ -120,7 +121,7 @@ const DEPTH: usize = 48;
 pub fn pack(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() / 2 + 16);
     put(&mut out, raw.len());
-    let mut chains = Chains::new();
+    let mut chains = Chains::new(raw.len());
     let (mut i, mut lit) = (0, 0);
     while i + MIN_MATCH <= raw.len() {
         let here = chains.best(raw, i);
