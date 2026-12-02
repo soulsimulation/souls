@@ -65,6 +65,8 @@ use sim::timers::DueList;
 mod raise;
 /// The exact pair of hand contacts used to admit and publish a raise.
 pub use raise::contact_pair as raise_contacts;
+/// The existing carry-compatible lay for an authored raise approach.
+pub use raise::approach as raise_approach;
 mod turning;
 
 type R<T> = Result<T, Refusal>;
