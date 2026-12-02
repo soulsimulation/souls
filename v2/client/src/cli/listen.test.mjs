@@ -196,6 +196,22 @@ test('R5: an act of my own ending, a quiet spell, and a Soul arriving each wake 
   f.stop();
 });
 
+test('#5670: the check a waited act makes for new messages takes none: listen --follow, wait and pending still have it', async () => {
+  await ask({ op: 'wait', seconds: 0 }); // what came before, taken
+  const acted = souls('act', `r2:switch_on:${LAMP}`);
+  assert.equal(acted.ok, true, JSON.stringify(acted));
+  const { id } = await mailbox('put', { soul: GRANT, text: 'run instead' });
+  // actEnd's read, each round: the act's receipt, quiet, with the open messages listed.
+  const listed = await waitFor(async () => (await ask({ op: 'receipt', sequence: acted.sequence, quiet: true })).mail?.find((m) => m.id === id));
+  assert.equal(listed.text, 'run instead');
+  for (let i = 0; i < 3; i++) await ask({ op: 'receipt', sequence: acted.sequence, quiet: true });
+  const f = follow();
+  await waitFor(() => f.lines.some((l) => l.kind === 'mail' && l.id === id));
+  f.stop();
+  assert.ok((await ask({ op: 'wait', seconds: 0 })).events.some((e) => e.kind === 'mail' && e.id === id), 'wait still has it');
+  assert.ok((await ask({ op: 'pending', list: true })).open.some((m) => m.id === id), 'pending still lists it');
+});
+
 test('a reader that went away takes nothing: a message that comes after its wait stopped reaches the next wait', async () => {
   await ask({ op: 'wait', seconds: 0 }); // what came before, taken
   // A `wait` whose command was stopped: its socket closes while the daemon holds the wait.

@@ -168,6 +168,7 @@ import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames,
 import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
+import { servedClose } from './served.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
 import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
 import { moveForm, moveVerdict, seatedAfter } from './moves.mjs';
@@ -975,7 +976,9 @@ function connect() {
         if (receipts.has(s) && (Number(c) === 1 || Number(c) === 4) && b !== '-') { owe(sequenceOf(b)); ownOwed = Math.max(ownOwed, sequenceOf(b)); }
         if (movesOf.has(s) && Number(c) !== 3) { state.seated = seatedAfter(movesOf.get(s), Number(c), state.seated ?? null); movesOf.delete(s); }
         if (serving.has(s) && Number(c) !== 3) {
-          closeMail(serving.get(s), achievedOf(Number(c), d) ? 'done' : 'failed', d !== '-' ? d : ['', 'receipt', 'refused', '', 'resolved', 'unread'][Number(c)] || 'answered');
+          // #5670: replaced by this Soul's own newer act, the request goes on there: closed done, saying so (served.mjs)
+          const { state: closed, outcome } = servedClose(Number(c), d, s, state.sequence);
+          closeMail(serving.get(s), closed, outcome);
         }
       }
       save();
@@ -2508,7 +2511,12 @@ async function answer(req, conn = null) {
       if (!r) return { ok: false, code: 'receipt-not-found', detail: which === undefined ? 'no intent sent since the daemon started' : `no intent ${which} among the last ${RECEIPTS_KEPT} this daemon sent`, ...ageNow() };
       // D1: `act --wait` asks `quiet` while it waits, so what changed is kept for its last answer, not spent on a poll.
       const got = { ok: true, receipt: { ...r, going: going.includes(r.sequence) } };
-      if (req.quiet) return { ...got, ...ageNow() };
+      // #5670: and the owner's open messages, as `pending` lists them, so a wait ends when a new one comes. Listed only:
+      // nothing is taken from `wait`, `listen` or `pending`, and the listing marks none read.
+      if (req.quiet) {
+        const served = new Set(serving.values());
+        return { ...got, mail: [...mail.values()].map((m) => ({ id: m.id, text: String(m.text), at: m.at, ...(served.has(m.id) ? { serving: true } : {}) })), ...ageNow() };
+      }
       // D7: an act that ended with its receipt names which of its ranked targets now holds this Soul's body (a seat a
       // fallback took), read from the copy brought current.
       const done = r.answers.at(-1)?.answer === 'receipt';

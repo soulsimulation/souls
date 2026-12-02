@@ -160,6 +160,47 @@ test('D1: act --wait returns the final phase, the refusal, or after its window a
   assert.equal(await actEnd(async () => assert.fail('nothing asked'), notSent), notSent, 'a local refusal is returned as it is');
 });
 
+test('#5670: a new owner message ends a waited act within one round, the act still running; the message it serves does not', async () => {
+  const sent = { ok: true, sequence: 7, sent: true };
+  // A daemon whose quiet receipt read lists the open messages (`mail`), as `pending` lists them, and keeps them.
+  const daemon = (open) => {
+    const asked = [];
+    let polls = 0;
+    const ask = async (r) => {
+      asked.push(r.quiet ? 'receipt-quiet' : r.op);
+      if (r.quiet) polls++;
+      return { ok: true, receipt: { sequence: 7, answers: [{ answer: 'accepted' }] }, ...(r.quiet ? { mail: open(polls) } : { at: 'v9' }) };
+    };
+    return { ask, asked, polls: () => polls };
+  };
+  const old = { id: 'm1', text: 'walk to the far gate', at: 1 };
+  const served = { id: 'm0', text: 'go to the well', at: 0, serving: true };
+  const fresh = { id: 'm2', text: 'run!', at: 2 };
+  // Open before the act (m1) and the message it serves (m0): no end. m2 arrives at the third read: the wait ends there.
+  const d = daemon((n) => (n < 3 ? [served, old] : [served, old, fresh]));
+  let t = 0;
+  const early = await actEnd(d.ask, sent, { ms: 60_000, now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.equal(d.polls(), 3, 'returned at the read that first listed it');
+  assert.deepEqual([early.ok, early.phase, early.stillRunning, early.sequence, early.at], [true, 'running', true, 7, 'v9']);
+  assert.deepEqual(early.message, { id: 'm2', text: 'run!', at: 2 });
+  assert.match(early.detail, /goes on .*`stop 7`/);
+  assert.ok(d.asked.every((op) => op === 'receipt-quiet' || op === 'receipt'), `only the act's receipt is read, nothing is taken: ${d.asked}`);
+  // The message the act serves, even one first listed after the act was sent, never ends its own wait.
+  const own = daemon((n) => (n < 2 ? [old] : [old, { ...served, id: 'm3' }]));
+  t = 0;
+  const still = await actEnd(own.ask, sent, { ms: 60_000, now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.deepEqual([still.stillRunning, still.message], [true, undefined]);
+  assert.match(still.detail, /still running after 60 s/, 'with no new message the wait is as before');
+  // A step of a command of several steps waits to its end as before (`mail: false`).
+  const step = daemon((n) => (n < 2 ? [] : [fresh]));
+  t = 0;
+  const waited = await actEnd(step.ask, sent, { ms: 60_000, mail: false, now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.deepEqual([waited.message, step.polls() > 3], [undefined, true]);
+  // An act that ends is answered as before, whatever is open.
+  const both = await actEnd(async (r) => ({ ok: true, receipt: { sequence: 7, answers: [{ answer: 'receipt' }] }, ...(r.quiet ? { mail: [] } : {}) }), sent, { sleep: async () => {} });
+  assert.equal(both.phase, 'done');
+});
+
 test('first day: seated, an act --wait rises first by itself, once, and says rose; any other refusal is as it was', async () => {
   // A daemon: each act gets the next sequence; its receipt is what `ends` says for its verbs.
   const world = (ends) => {

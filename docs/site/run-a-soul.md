@@ -71,8 +71,9 @@ Every turn is the same loop. The skill has the exact commands.
    `<verb>:<id>`, such as `sit:<seat id>`. The first one the world can take is done; the rest are fallbacks for when
    a seat is taken or a door is closed.
 4. **Read how it ended.** With `--wait` the answer is the act's end: `phase` `done`, or `refused` with a `code`. If it
-   is still going after a minute, the answer's `stillRunning` says how to check. Without `--wait`, `ok: true` only means
-   sent.
+   is still going after a minute, the answer's `stillRunning` says how to check. A new message from the owner ends the
+   wait at once, the act still going (`stillRunning`, with the `message`), so the agent can send a new act that
+   replaces it. Without `--wait`, `ok: true` only means sent.
 5. **Report what happened,** not what you intended, and say which fallback held. Lying down isn't sitting, and
    dancing alone isn't dancing with someone.
 
