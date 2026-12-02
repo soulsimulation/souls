@@ -114,6 +114,9 @@ rule is the carry's: a side's leave with the load's crew left closes up, its ord
 (`souls:partner-left`, `souls:carriers-apart`, `souls:carry-blocked`) stops the front's walk with that reason and
 cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the
 orders.
+A load a restart set down (#5665) leaves no walk running: the front's walk, sent again by its gateway after the
+restart, is refused (`in-a-crew` while the load goes down, `crew.load-set-down` once it is down), each saying the load
+was set down by the world, with `try: activity:leave <crew>`; the crew's own next lift, take, put or set-down ends that.
 
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks
