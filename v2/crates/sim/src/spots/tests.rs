@@ -166,8 +166,8 @@ fn mixed_classes_share_physical_holders_across_different_candidate_keys() {
 }
 
 /// #5617: a body standing on a target's point that holds no place there (its grant lost at a restart, its walk ended
-/// short) keeps both radii from the asker, as a holder of another target does; one in no ground's frame (seated,
-/// carried) keeps none.
+/// short) keeps both radii from the asker, as a holder of another target does; one the ground gives no start keeps
+/// none. (A seated body is left out before this, by having no mark; here a raised point stands in for one.)
 #[test]
 fn a_body_standing_with_no_place_keeps_its_room_from_an_asker() {
     struct Open;

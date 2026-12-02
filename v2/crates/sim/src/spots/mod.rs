@@ -29,11 +29,13 @@
 //!   the crowd allows (0.133 A2-4: no mark, `order-ended`; the body is not settled).
 //! - **Bodies holding no place** (#5617). A body standing on walkable ground that asks for no place (its grant lost at
 //!   a restart, which builds the bodies from the log's rows, not their asks; its walk ended short; it rose, was born
-//!   or arrived some other way), that no skill moves and that is in no crew counts as holding the place it stands on,
-//!   by the same room as a holder of another target (#5605: both radii for two standard bodies), so nobody is granted
-//!   a place on it. It stands off the ring's grid, so it can block up to three places, more than a holder's one; in a
-//!   full room with no overflow that can leave none free. One in a seat, carried or on its way keeps none. Read from
-//!   the marks the tables already take, at the first ask a pass answers.
+//!   or arrived some other way), that no skill runs on, not held and in no crew counts as holding the place it stands
+//!   on, by the same room as a holder of another target (#5605: both radii for two standard bodies), so nobody is
+//!   granted a place on it. A holder is compared on its target's node; a body at rest, which has no target, on any
+//!   node within `LEVEL` of the place's height. It stands off the ring's grid, so it can block up to three places,
+//!   more than a holder's one; in a full room with no overflow that can leave none free. One seated or lying (the
+//!   controller's rested bodies, which have no mark), carried or on its way keeps none. Read from the marks the tables
+//!   already take, at the first ask a pass answers.
 //!
 //! - **A place to act from** (C15, #3447, [`within`]). A form's walk to a point a body cannot stand on goes to the
 //!   nearest place within the body's reach of it, by the same rule on finer rings ([`REACH_PITCH`]), held by no one:
@@ -1187,8 +1189,9 @@ impl Spots {
         others: &[(Id, Id, Vec3, Size)],
         at: Micros,
     ) -> Result<(), Refusal> {
-        // Where each body that asks for no place stands, in the ground's frame, and its class; one on no walkable
-        // ground (in a seat, carried) keeps no place from anyone here. Read once, at the first ask to be answered.
+        // Where each body that asks for no place stands, in the ground's frame, and its class; one the ground gives no
+        // start keeps no place from anyone here (seated and lying bodies are not among `others`: they have no mark).
+        // Read once, at the first ask to be answered.
         let mut still: Option<Vec<(Vec3, Size)>> = None;
         if self.invalid_geometry {
             let holders: Vec<_> = self.held.iter().map(|(&id, &h)| (id, h)).collect();
