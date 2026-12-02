@@ -387,6 +387,13 @@ impl Measures {
             o,
             ",\"stream_io\":{{\"parts\":{parts},\"part_syncs\":{part_syncs},\"part_waits\":{part_waits},\"syncs\":{syncs},\"waits\":{waits},\"bytes\":{bytes}}}"
         );
+        // The part writer's thread beside the stream's: what waits for it, what it has done and its busy time.
+        let [queued, queued_bytes, done, busy_ns] = crate::view_out::io::files();
+        let _ = write!(
+            o,
+            ",\"stream_files\":{{\"queued\":{queued},\"queued_bytes\":{queued_bytes},\"done\":{done},\"busy_ms\":{}}}",
+            busy_ns / 1_000_000
+        );
         BACKUP.json("stream_backup", &mut o);
         CLEANUP.json(&mut o);
         SHIPPING.json("shipping", &mut o);

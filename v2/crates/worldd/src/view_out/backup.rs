@@ -83,7 +83,9 @@ pub enum State {
     Fenced { fault: String },
 }
 
-/// The writer's side of the backup: where the spool is, and how it tells the thread there is more.
+/// The writer's side of the backup: where the spool is, and how it tells the thread there is more. A copy is the part
+/// writer's (`PublicWriter::write_beside`): the same spool, the same threads told.
+#[derive(Clone)]
 pub struct Spool {
     pub(super) dir: PathBuf,
     store: String,
@@ -100,6 +102,8 @@ pub struct Spool {
 #[derive(Default)]
 struct Held {
     records: Vec<(String, BTreeSet<Vec<u8>>)>,
+    /// Old generations' folders on this disk to remove (a rollover's, [`Spool::prune_folders`]).
+    folders: Vec<super::OldGenerations>,
 }
 
 type Prunes = Arc<Mutex<Held>>;
@@ -329,6 +333,19 @@ impl Spool {
         if let Some(t) = &self.tidy {
             let _ = t.try_send(());
         }
+    }
+
+    /// Old generations' folders removed on the clean-up's thread, never the stream's; here, at once, before it runs.
+    pub(super) fn prune_folders(&self, old: super::OldGenerations) {
+        let Some(t) = &self.tidy else {
+            return super::remove_old_generations(&old);
+        };
+        if let Ok(mut held) = self.prunes.lock() {
+            // The newest rollover's alone: its list keeps the current generation, an older one's may not.
+            held.folders.clear();
+            held.folders.push(old);
+        }
+        let _ = t.try_send(());
     }
 
     /// The current chain's objects (store keys), as the writer holds them after a rollover or a start: what the
@@ -893,6 +910,15 @@ impl<S: ObjectStore> Cleanup<S> {
         // Passes in a row that were refused and deleted nothing: the back-off's step.
         let mut stuck = 0usize;
         loop {
+            // Old generations' folders on this disk first in each pass (the newest rollover's list only).
+            let folders = self
+                .prunes
+                .lock()
+                .map(|mut held| std::mem::take(&mut held.folders))
+                .unwrap_or_default();
+            for old in &folders {
+                super::remove_old_generations(old);
+            }
             let (done, fault) = if self.open() {
                 self.pass(Instant::now())
             } else {

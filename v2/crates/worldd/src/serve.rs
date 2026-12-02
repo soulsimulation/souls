@@ -4647,10 +4647,14 @@ fn serve(args: &[String]) -> R<()> {
                     cleanup_store,
                     Box::new(|state| measures::BACKUP.backup(&state)),
                 )?;
+                // From here each part's files are written, synced and named on a thread beside this one, in the order
+                // cut, while this one cuts the next (2 Dec: at 1,000 agents this thread was busy 98 % of its time, most
+                // of it waiting on those syncs, and viewers fell minutes behind). Its queue: `stream_files`.
+                writer.write_beside()?;
                 // ... and a stop (SIGTERM, SIGINT) gives it up to 8 s to hold the spool's head first, inside the
                 // unit's 10 s stop timeout; best effort.
-                // A stopping world writes nothing new to `views/`: the stream thread is asked to stop cutting first, and
-                // the drain backs up only what is already spooled.
+                // A stopping world cuts nothing new: the stream thread is asked to stop cutting first, the part writer
+                // finishes what was cut, and the drain backs up what is spooled.
                 let stopping = Arc::new((
                     std::sync::atomic::AtomicBool::new(false),
                     std::sync::atomic::AtomicBool::new(false),
@@ -4685,6 +4689,8 @@ fn serve(args: &[String]) -> R<()> {
                 loop {
                     // Stopping (SIGTERM, SIGINT): nothing more is cut or published; the process ends from the stop.
                     if stopping.0.load(std::sync::atomic::Ordering::Acquire) {
+                        // What was cut is written first, so the drain backs it up (best effort: the stop waits 1 s).
+                        let _ = writer.wait_written();
                         stopping.1.store(true, std::sync::atomic::Ordering::Release);
                         loop {
                             std::thread::park();
@@ -4717,6 +4723,7 @@ fn serve(args: &[String]) -> R<()> {
                                 Ok(())
                             })();
                             writer.flush()?;
+                            writer.wait_written()?;
                             return left;
                         }
                         // The channel is empty: what was sent before records were left in the log is taken, so
