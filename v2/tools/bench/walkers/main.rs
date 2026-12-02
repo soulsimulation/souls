@@ -1425,3 +1425,30 @@ fn main() {
         bar(faults == 0)
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #5629: a frame whose rotation has `w` 0 (a half turn) is turned back, not refused, and a point turned into the
+    /// ground's frame and back comes out where it started, within the rounding.
+    #[test]
+    fn inverse_turns_back_a_half_turn() {
+        let half = 1i64 << 30;
+        for rot in [
+            Quat::new(0, 0, half, 0).expect("a half turn about y"),
+            Quat::new(0, 644_245_094, 0, 858_993_459).expect("a half turn about a tilted axis"),
+        ] {
+            let x = Xform {
+                pos: Vec3::new(94_300_000, 1_250_000, 111_500_000),
+                rot,
+            };
+            let p = Vec3::new(3_400_000, 0, -1_700_000);
+            let g = rot.rotate(p).expect("in range").plus(x.pos).expect("in range");
+            let back = inverse(&x, g);
+            for (a, b) in [(back.x, p.x), (back.y, p.y), (back.z, p.z)] {
+                assert!((a - b).abs() <= 2, "{back:?} is not {p:?}");
+            }
+        }
+    }
+}
