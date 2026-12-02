@@ -358,6 +358,7 @@ fn walk_all(hands: &mut [Hand], g: Id, to: &[(usize, Vec3)], what: &str) {
     }
     for (k, _) in to {
         let got = socket_end(&mut hands[*k].s);
+        println!("DIAG walk {what}: Soul {}: {} {}", k + 1, got.reason, got.detail);
         assert_eq!(got.kind, 1, "{what}: Soul {}: {got:?}", k + 1);
     }
 }
@@ -998,6 +999,11 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             ],
             "Souls 3 and 4 to a 2x4's ends",
         );
+        for s in [2usize, 3] {
+            let p = diag_last_row(&k.w, body_of(&k.w, k.w.souls[s]));
+            let o = Bay::at(0, 0);
+            println!("DIAG {slot} take: Soul {} at x={} z={} (dz {dz})", s + 1, (p.x - o.x) / 1000, (p.z - o.z) / 1000);
+        }
         let c = k.crew(2, &[3]);
         let got = k.act(2, "part:take", c, j);
         k.ok(got, "a 2x4 taken");
@@ -1019,6 +1025,12 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
         );
         let (fx, fz) = named_place(&got.detail, "it would be fed with the crew's node at");
         let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+        for s in [2usize, 3] {
+            let p = diag_last_row(&k.w, body_of(&k.w, k.w.souls[s]));
+            let o = Bay::at(0, 0);
+            println!("DIAG {slot} carried: Soul {} at x={} z={}", s + 1, (p.x - o.x) / 1000, (p.z - o.z) / 1000);
+        }
+        println!("DIAG {slot} feed: hx={hx} hz={hz} dz={dz} off={}", hz - dz);
         assert!(
             (2_000..=2_400).contains(&hx) && (hz - dz).abs() <= 50,
             "{slot}: fed from beside the bay, in line with its slot: {}",
@@ -1120,6 +1132,27 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
         k.leave(2, c);
         k.leave(3, c);
     }
+}
+
+fn diag_last_row(w: &Seeded, body: Id) -> Vec3 {
+    let mut at = None;
+    for r in sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let p = replica::effects::Part::read(&r).unwrap();
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == body {
+                    at = Some(pose.position);
+                }
+            }
+        }
+    }
+    at.expect("a body row")
 }
 
 /// Where crew node `node`'s motion samples put it, in order (its set-in track and way back write one a tick).
