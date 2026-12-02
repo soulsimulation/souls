@@ -267,6 +267,10 @@ fn cost_per_lookup() {
             }
         }
         let ns = start.elapsed().as_nanos() / (10 * pts.len() as u128);
-        println!("{name}: {} points, {ns} ns a lookup, {} found", pts.len(), found / 10);
+        println!(
+            "{name}: {} points, {ns} ns a lookup, {} found",
+            pts.len(),
+            found / 10
+        );
     }
 }
