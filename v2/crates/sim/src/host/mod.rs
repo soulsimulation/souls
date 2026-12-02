@@ -1201,6 +1201,7 @@ impl Runner {
         let (controller, fields, staying, asks) =
             (&self.controller, &self.fields, &self.staying, &self.asks);
         let bodies: Vec<&Moved> = controller.bodies().collect();
+        let running = self.running_bodies();
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
             who: b.id,
             node: node_of(b),
@@ -1214,6 +1215,9 @@ impl Runner {
                 .get(&b.id)
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
                 .copied(),
+            // Held off the ground or moved by a skill, it is not at rest.
+            rests: !running.contains(&b.id)
+                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
         })
     }
 

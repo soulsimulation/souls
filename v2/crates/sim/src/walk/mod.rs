@@ -50,6 +50,9 @@ pub struct Mark {
     pub carried: bool,
     pub staying: bool,
     pub spot: Option<(Target, Id)>,
+    /// It stands on a floor's ground with no skill running on it: at rest, neither seated nor on its way somewhere.
+    /// Such a body keeps its room from the spot tables though it asks for no place (#5617).
+    pub rests: bool,
 }
 
 /// One leg of a walk: walk to `to` (µm, in the frame of the node the body stands on), then cross `link`, or arrive.
