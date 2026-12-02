@@ -16,6 +16,7 @@ use std::{
 };
 mod ground;
 mod motion;
+mod observe;
 
 fn obj(p: Vec<(&str, J)>) -> J {
     J::Obj(p.into_iter().map(|(k, v)| (k.into(), v)).collect())

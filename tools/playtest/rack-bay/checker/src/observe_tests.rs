@@ -1,0 +1,97 @@
+//! Public-state fixtures, projected and verified by the actual public player.
+//! These tests intentionally await the observer implementation and compile slot.
+use super::*;
+use replica::effects::{LinkState, NodeState, State, schema_hash};
+use replica::ids::{Hash, Purpose, Scope};
+use replica::stream::public::{PublicPlayer, baseline};
+use replica::world_model::End;
+
+const PLACE: &str = "souls:place@12200000000000000000000000000000000000000000000000000000000000000001";
+const GROUND: &str = "eden:ground@12200000000000000000000000000000000000000000000000000000000000000002";
+const BODY: &str = "souls:body@12200000000000000000000000000000000000000000000000000000000000000003";
+const HOLD: &str = "test:hold@12200000000000000000000000000000000000000000000000000000000000000004";
+const WALL: &str = "eden:thing@12200000000000000000000000000000000000000000000000000000000000000005";
+fn id(n: u64) -> Id { Id::new(Scope([0x73; 16]), n).unwrap() }
+fn named(s: &str) -> Name { Name::new(s).unwrap() }
+fn pinned() -> (J, Kinds) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../content/kinds/construction");
+    let mut entries = Vec::new();
+    for file in std::fs::read_dir(root).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|e| e != "json") { continue; }
+        let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        entries.push((entry.get("kind").unwrap().str().unwrap().into(), entry));
+    }
+    let entries = J::Obj(entries);
+    let kinds = load_entries(&entries).unwrap();
+    (entries, kinds)
+}
+fn node(kind: &str, parent: Id, slot: Option<u64>, at: Vec3, fields: BTreeMap<u64, Value>) -> NodeState {
+    let pose = Pose { frame: Frame {node: parent, slot}, position: at, orientation: Quat::IDENTITY,
+        support: if slot.is_some() { Support::Slot } else { Support::Surface {surface: parent, height: 0} } };
+    let Value::Map(mut place) = pose.to_value() else { panic!() };
+    place.remove(&1);
+    NodeState {kind: named(kind), parent: Some(parent), slot, audience: Audience::Everyone,
+        fields, place: Some(Value::Map(place)), motion: None}
+}
+fn capture(state: &State, kinds: &Kinds) -> (Header, Value) {
+    let mut pins: Vec<_> = kinds.admits().into_keys().map(|s| Value::Text(named(&s))).collect();
+    pins.extend([PLACE, GROUND, BODY, HOLD, WALL].into_iter().map(|s| Value::Text(named(s))));
+    let header = Header::read(&encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(Hash::of(Purpose::Fixture, b"public-physical-observer/1").to_bytes())),
+        (2, Value::Bytes(schema_hash().to_bytes())), (3, Value::Bytes(id(1).scope().0.to_vec())),
+        (4, id(1).to_value()), (5, Value::Uint(0)), (6, Value::Array(pins)), (7, Value::Array(vec![])),
+    ]))).unwrap()).unwrap();
+    let bytes = baseline(&header, state, 0).unwrap();
+    let player = PublicPlayer::start(header.stored(), &bytes).unwrap();
+    (header, player.state().clone())
+}
+fn base() -> State {
+    let mut state = State::start(id(1), named(PLACE));
+    state.nodes.insert(id(2), node(GROUND, id(1), None, Vec3::ZERO, BTreeMap::new()));
+    state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::ZERO, BTreeMap::new()));
+    state
+}
+fn observe(state: &State, entries: &J, kinds: &Kinds) -> J {
+    let (header, projection) = capture(state, kinds);
+    inspect(&header, &projection, entries, (id(2), Vec3::new(-4_000_000, 0, -4_000_000)))
+}
+#[test]
+fn public_supported_hold_and_pending_leave_remain_supported() {
+    let (entries, kinds) = pinned();
+    let full = |plain: &str| kinds.admits().into_keys().find(|s| s.starts_with(&format!("{plain}@"))).unwrap();
+    let mut state = base();
+    state.nodes.insert(id(4), node(&full("mars:deck_row_2"), id(2), None, Vec3::new(4_000_000, 0, 8_000_000), BTreeMap::from([(27, Value::Text(named("mars:deck_row_2")))])));
+    state.nodes.insert(id(5), node(&full("mars:rack_upright_12ft"), id(4), Some(1), Vec3::ZERO, BTreeMap::new()));
+    state.nodes.insert(id(6), node(HOLD, id(5), None, Vec3::ZERO, BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))])));
+    for (body, link) in [(3, 7), (8, 9)] {
+        if body == 8 { state.nodes.insert(id(body), node(BODY, id(2), None, Vec3::new(1_000_000, 0, 0), BTreeMap::new())); }
+        state.links.insert(id(link), LinkState {ty: named(replica::activity::MEMBER), ends: [id(body), id(6)], owner: End::Second, audience: Audience::Everyone});
+    }
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(result.get("proved"), Some(&J::Bool(true)), "{}", result.to_json());
+    assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
+    // A pending request is not physical state: until lowering/leave changes the
+    // public hold, the same exact projection must retain the same legal verdict.
+    assert_eq!(observe(&state, &entries, &kinds), result);
+    state.links.clear();
+    let unsupported = observe(&state, &entries, &kinds);
+    assert!(unsupported.to_json().contains("unsupported-part"), "{}", unsupported.to_json());
+}
+#[test]
+fn public_enclosed_or_illegal_body_is_a_physical_fault() {
+    let (entries, kinds) = pinned();
+    let mut state = base();
+    for (n, x, z, hx, hz) in [(10, -1000, 0, 100, 1100), (11, 1000, 0, 100, 1100), (12, 0, -1000, 1100, 100), (13, 0, 1000, 1100, 100)] {
+        let row = [x, z, hx, hz, 0, 0, 2500, 0, 0].into_iter().map(|n| if n >= 0 { Value::Uint(n as u64) } else { Value::Nint((-1 - n) as u64) }).collect();
+        state.nodes.insert(id(n), node(WALL, id(2), None, Vec3::ZERO, BTreeMap::from([(12, Value::Array(vec![Value::Array(row)]))])));
+    }
+    let enclosed = observe(&state, &entries, &kinds);
+    assert!(enclosed.to_json().contains("soul-stuck"), "{}", enclosed.to_json());
+    state.nodes.remove(&id(13));
+    let open = observe(&state, &entries, &kinds);
+    assert!(open.get("faults").unwrap().arr().unwrap().is_empty(), "{}", open.to_json());
+    state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::new(-1_000_000, 0, 0), BTreeMap::new()));
+    let illegal = observe(&state, &entries, &kinds);
+    assert!(illegal.to_json().contains("soul-stuck"), "{}", illegal.to_json());
+}
