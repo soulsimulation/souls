@@ -1,6 +1,6 @@
 // #5239 bench (WIP, removed before the PR is ready): 100 worlds joined at once at each of 1 or 6 origin processes; each
 // joined object that is a miss is read file by file. The same bench as #5666's "100 worlds" table, with its paths given.
-//   node worlds.mjs <main|branch> <processes> <bytes a part> <new output folder> <folder with main's origin-main.mjs>
+//   node worlds.mjs <main|5666|branch> <processes> <bytes a part> <new output folder> <folder with main's origin-main.mjs>
 // Writes only in the new output folder (stream files, a peak hook, stats, result.json). Starts that many origin processes
 // and as many client processes (this file); the clients end by themselves and each origin is ended through its own
 // handle (SIGTERM). This script deletes nothing; each origin renames its stats file over its older one, and the branch's
@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { Agent, get } from 'node:http';
 import { loadavg } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
 
@@ -62,7 +62,7 @@ if (process.argv[2] === 'client') {
   agent.destroy();
   console.log(JSON.stringify(c));
 } else {
-  const [arm, procsArg, sizeArg, out, mainDir] = process.argv.slice(2), PROCS = Number(procsArg), PART = Number(sizeArg);
+  const [arm, procsArg, sizeArg, outArg, mainDir] = process.argv.slice(2), PROCS = Number(procsArg), PART = Number(sizeArg), out = resolve(outArg);
   const root = fileURLToPath(new URL('../../../', import.meta.url)), one = join(out, 'one');
   const loadBefore = loadavg(), gen = createHash('sha256').update(`${arm}-${PROCS}-${PART}`).digest('hex');
   mkdirSync(out); // refuses a folder that is there
@@ -84,11 +84,16 @@ if (process.argv[2] === 'client') {
   }
   // At its end each origin writes the most memory the system saw it use.
   const hook = join(out, 'peak.mjs');
-  writeFileSync(hook, "import { writeFileSync } from 'node:fs';\nprocess.on('exit', () => writeFileSync(process.env.PEAK_FILE, String(process.resourceUsage().maxRSS)));\n", { flag: 'wx' });
+  // It also samples what the memory was, so the peak can be told apart (heap, buffers, the rest).
+  writeFileSync(hook, `import { writeFileSync } from 'node:fs';
+const most = {};
+setInterval(() => { for (const [k, v] of Object.entries(process.memoryUsage())) most[k] = Math.max(most[k] ?? 0, v); }, 10).unref();
+process.on('exit', () => { writeFileSync(process.env.PEAK_FILE, String(process.resourceUsage().maxRSS)); writeFileSync(process.env.PEAK_FILE + '.json', JSON.stringify(most)); });
+`, { flag: 'wx' });
   const origins = await Promise.all(Array.from({ length: PROCS }, async (_, k) => {
     const statsFile = join(out, `stats-${k}.json`), peakFile = join(out, `peak-${k}.txt`);
-    const child = spawn(process.execPath, ['--import', pathToFileURL(hook).href, arm === 'main' ? join(mainDir, 'origin-main.mjs') : join(root, 'v2/tools/origin/origin.mjs'), join(out, 'www'), '0'], {
-      env: { PATH: process.env.PATH, ORIGIN_CACHE_MB: '32', ORIGIN_STATS: statsFile, ORIGIN_STATS_MS: '20', ORIGIN_JOINED_DIR: join(out, 'temps'), PEAK_FILE: peakFile }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, ['--import', pathToFileURL(hook).href, arm === 'main' ? join(mainDir, 'origin-main.mjs') : arm === '5666' ? join(mainDir, 'origin-5666.mjs') : join(root, 'v2/tools/origin/origin.mjs'), join(out, 'www'), '0'], {
+      env: { PATH: process.env.PATH, ...(process.env.ORIGIN_NODE_OPTIONS ? { NODE_OPTIONS: process.env.ORIGIN_NODE_OPTIONS } : {}), ORIGIN_CACHE_MB: '32', ORIGIN_STATS: statsFile, ORIGIN_STATS_MS: '20', ORIGIN_JOINED_DIR: join(out, 'temps'), PEAK_FILE: peakFile }, stdio: ['ignore', 'pipe', 'inherit'] });
     let text = '';
     child.stdout.on('data', (d) => { text += d; });
     const ended = new Promise((ok) => child.on('exit', ok));
@@ -116,7 +121,8 @@ if (process.argv[2] === 'client') {
   const peaks = origins.map((o) => Math.round(Number(readFileSync(o.peakFile, 'utf8')) / 1024)), sum = (xs) => xs.reduce((a, b) => a + b, 0);
   const total = (k) => sum(clients.map((c) => c[k]));
   const result = { arm, processes: PROCS, worldsEach: WORLDS, partBytes: PART,
-    peakMiB: peaks, peakMiBSum: sum(peaks), sampledTogetherMiB: Math.round(sampledMost / 2 ** 20),
+    peakMiB: peaks, peakMiBSum: sum(peaks),
+    sampledMostMiB: origins.map((o) => Object.fromEntries(Object.entries(JSON.parse(readFileSync(`${o.peakFile}.json`, 'utf8'))).map(([k, v]) => [k, Math.round(v / 2 ** 20)]))), sampledTogetherMiB: Math.round(sampledMost / 2 ** 20),
     reads: total('reads'), joined: total('joined'), missed: total('missed'), singles: total('singles'), bytes: total('bytes'), wrong: total('wrong'), errors: total('errors'),
     ms: Math.max(...clients.map((c) => c.ms)), cpuSeconds: Math.round(sum(origins.map((o) => o.last.cpu_s)) * 100) / 100,
     joinedStats: origins.map((o) => o.last.joined ?? null).slice(0, 1), namesSeenMost: namedMost, namesLeft: readdirSync(join(out, 'temps')).length,

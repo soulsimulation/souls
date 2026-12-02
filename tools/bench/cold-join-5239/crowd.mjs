@@ -1,6 +1,6 @@
 // #5239 bench (WIP, removed before the PR is ready): one local crowd of cold joins through one shared cache in front of
 // a real origin process, while parts are written. The same bench as #5666's "one world, with a shared cache" table.
-//   node crowd.mjs <main|branch> <even|uneven> <bytes a part> <new output folder> <folder with main's copies> [viewers] [spread ms]
+//   node crowd.mjs <main|5666|branch> <even|uneven> <bytes a part> <new output folder> <folder with main's copies> [viewers] [spread ms]
 // Writes only in the new output folder (stream files, a stand-in replica, a peak hook, origin stats, result.json).
 // Starts one origin process and ends it through its own handle (SIGTERM). Deletes nothing itself; the origin renames its
 // stats file over its older one, and the branch's origin unlinks each joined object's temporary file as soon as it is
@@ -93,7 +93,7 @@ point();
 
 // --- the origin: its own process
 const statsFile = join(out, 'origin-stats.json');
-const origin = spawn(process.execPath, ['--import', pathToFileURL(hook).href, arm === 'main' ? join(mainDir, 'origin-main.mjs') : join(root, 'v2/tools/origin/origin.mjs'), join(out, 'www'), '0'], {
+const origin = spawn(process.execPath, ['--import', pathToFileURL(hook).href, arm === 'main' ? join(mainDir, 'origin-main.mjs') : arm === '5666' ? join(mainDir, 'origin-5666.mjs') : join(root, 'v2/tools/origin/origin.mjs'), join(out, 'www'), '0'], {
   env: { PATH: process.env.PATH, ORIGIN_STATS: statsFile, ORIGIN_STATS_MS: '50', ORIGIN_JOINED_DIR: join(out, 'temps'), PEAK_FILE: peakFile }, stdio: ['ignore', 'pipe', 'inherit'] });
 let text = '';
 origin.stdout.on('data', (d) => { text += d; });

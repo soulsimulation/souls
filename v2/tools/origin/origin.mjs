@@ -220,6 +220,8 @@ export function sharedFiles(cacheBytes, stats = {}) {
 export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4;
 /** Each answer of a joined object is sent through one buffer of at most SEND bytes. */
 const SEND = 16 * 1024;
+/** How many of a joined object's files are looked up at once. */
+const LOOK_AT_ONCE = 8;
 const JOINED = /(?:^|\/)g\/[0-9a-f]{64}\/(0|[1-9]\d{0,9})-(0|[1-9]\d{0,9})\.(parts|words)$/;
 
 /** The joined object `path` names (`{ from, to, kind }`), or null. Only a block's start and a cut-off name one, so a
@@ -235,20 +237,31 @@ export function joinedOf(path) {
 const files = { open: promisify(openFile), stat: promisify(fstat), read: promisify(readFrom), close: promisify(closeFile) };
 
 /**
- * What a joined object holds: `{ size, etag, files }`. It throws (a miss) unless every part in the range is there, and
- * for words every words file too: the writer names a part, then its words (each part has them), then the pointer
- * (worldd's PublicWriter::flush), so a part alone does not say its words are there, and nor does one in a generation
- * being pruned. Its tag is of which files it holds (inode, size, modification time), not of their bytes.
+ * What a joined object holds: `{ size, etag, path(k), inos, sizes }`, its k-th file and each one's inode and size. It
+ * throws (a miss) unless every part in the range is there, and for words every words file too: the writer names a
+ * part, then its words (each part has them), then the pointer (worldd's PublicWriter::flush), so a part alone does not
+ * say its words are there, and nor does one in a generation being pruned. Its tag is of which files it holds (inode,
+ * size, modification time), not of their bytes. Files are looked up a few at a time, and only two numbers are kept for
+ * each: a hundred worlds joining at once look up 72,000, and keeping what each lookup gives took 150 MB of heap.
  */
 async function lookJoined(dir, { from, to, kind }) {
-  const names = Array.from({ length: to - from + 1 }, (_, k) => join(dir, String(from + k)));
-  const [found, parts] = await Promise.all([Promise.all(names.map((f) => stat(kind === 'words' ? `${f}.text` : f))),
-    kind === 'words' ? Promise.all(names.map((f) => stat(f))) : []]);
-  for (const s of [...found, ...parts]) if (!s.isFile()) throw new Error('not a file');
-  const tag = createHash('sha256');
+  const count = to - from + 1, inos = new Float64Array(count), sizes = new Float64Array(count), tag = createHash('sha256');
+  const path = (k) => join(dir, kind === 'words' ? `${from + k}.text` : String(from + k));
   let size = 0;
-  for (const s of found) { tag.update(`${s.ino}:${s.size}:${s.mtimeMs} `); size += 4 + s.size; }
-  return { size, etag: `"${tag.digest('hex')}"`, files: found.map((s, k) => ({ path: kind === 'words' ? `${names[k]}.text` : names[k], ino: s.ino, size: s.size })) };
+  for (let at = 0; at < count; at += LOOK_AT_ONCE) {
+    const found = await Promise.all(Array.from({ length: Math.min(LOOK_AT_ONCE, count - at) }, async (_, k) => {
+      if (kind === 'words' && !(await stat(join(dir, String(from + at + k)))).isFile()) throw new Error('not a file');
+      return stat(path(at + k));
+    }));
+    found.forEach((s, k) => {
+      if (!s.isFile()) throw new Error('not a file');
+      tag.update(`${s.ino}:${s.size}:${s.mtimeMs} `);
+      inos[at + k] = s.ino;
+      sizes[at + k] = s.size;
+      size += 4 + s.size;
+    });
+  }
+  return { size, etag: `"${tag.digest('hex')}"`, path, inos, sizes };
 }
 
 /**
@@ -259,31 +272,35 @@ async function lookJoined(dir, { from, to, kind }) {
  * made most joins under load a miss). A file that is gone, or is not the one looked up, cuts the answer short of its
  * content-length, which the page and a cache take as not whole. `stats`: `sent`, `cut`, and `sending` now and at most.
  */
-async function sendJoined(res, { files: list, size }, stats) {
+async function sendJoined(res, { size, path, inos, sizes }, stats) {
   stats.sending++;
   stats.sendingMost = Math.max(stats.sendingMost, stats.sending);
-  const closed = new Promise((_, no) => res.once('close', () => no(new Error('closed'))));
-  closed.catch(() => {});
+  let closed = false, onClose = null;
+  res.once('close', () => { closed = true; onClose?.(); });
   const buffer = Buffer.allocUnsafeSlow(Math.min(SEND, size));
   let held = 0;
   const flush = async () => {
     if (!held) return;
-    if (res.destroyed) throw new Error('closed');
-    await Promise.race([closed, new Promise((ok, no) => res.write(buffer.subarray(0, held), (e) => (e ? no(e) : ok())))]);
+    if (closed || res.destroyed) throw new Error('closed');
+    await new Promise((ok, no) => {
+      onClose = () => no(new Error('closed'));
+      res.write(buffer.subarray(0, held), (e) => (e ? no(e) : ok()));
+    });
+    onClose = null;
     held = 0;
   };
   try {
-    for (const f of list) {
-      const fd = await files.open(f.path, 'r');
+    for (let k = 0; k < sizes.length; k++) {
+      const fd = await files.open(path(k), 'r');
       try {
-        const s = await files.stat(fd);
-        if (s.ino !== f.ino || s.size !== f.size) throw new Error('not the file looked up');
+        const s = await files.stat(fd), length = sizes[k];
+        if (s.ino !== inos[k] || s.size !== length) throw new Error('not the file looked up');
         if (held + 4 > buffer.length) await flush();
-        buffer.writeUInt32BE(f.size, held);
+        buffer.writeUInt32BE(length, held);
         held += 4;
-        for (let at = 0; at < f.size;) {
+        for (let at = 0; at < length;) {
           if (held === buffer.length) await flush();
-          const { bytesRead } = await files.read(fd, buffer, held, Math.min(buffer.length - held, f.size - at), at);
+          const { bytesRead } = await files.read(fd, buffer, held, Math.min(buffer.length - held, length - at), at);
           if (!bytesRead) throw new Error('cut short');
           at += bytesRead;
           held += bytesRead;
