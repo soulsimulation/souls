@@ -1,6 +1,7 @@
 // Owner-wide away state. This contains no credentials and lives only inside the Souls home.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { childAlive } from './process.mjs';
 import { randomUUID } from 'node:crypto';
 export const area = (home) => join(home, 'away');
 export function readState(home) {
@@ -19,6 +20,7 @@ export function alive(pid) {
 /** Atomic directory creation excludes all other owners. No stale timeout may steal a live turn. */
 export function lock(home, name = 'turn') {
   mkdirSync(area(home), { recursive: true, mode: 0o700 });
+  if (name === 'turn' && childAlive(home)) return null;
   const dir = join(area(home), `${name}.lock`), token = randomUUID();
   try { mkdirSync(dir, { mode: 0o700 }); }
   catch (e) {
@@ -31,6 +33,7 @@ export function lock(home, name = 'turn') {
       try { owner = JSON.parse(readFileSync(join(dir, 'owner.json'), 'utf8')); }
       catch { if (Date.now() - statSync(dir).mtimeMs < 60_000) return null; }
       if (owner && alive(owner.pid)) return null;
+      if (name === 'turn' && childAlive(home)) return null;
       rmSync(dir, { recursive: true, force: true });
     } finally { rmSync(reap, { recursive: true, force: true }); }
     return lock(home, name);
@@ -41,10 +44,10 @@ export function lock(home, name = 'turn') {
     try { if (JSON.parse(readFileSync(join(dir, 'owner.json'), 'utf8')).token === token) rmSync(dir, { recursive: true, force: true }); } catch { /* already removed */ }
   };
 }
-export async function withControl(home, fn) {
+export async function withControl(home, fn, name = 'control') {
   const until = Date.now() + 10_000;
   for (;;) {
-    const release = lock(home, 'control');
+    const release = lock(home, name);
     if (release) { try { return await fn(); } finally { release(); } }
     if (Date.now() >= until) throw Object.assign(new Error('Another away setup command is still running; try again.'), { code: 'away-setup-busy' });
     await new Promise((r) => setTimeout(r, 10));

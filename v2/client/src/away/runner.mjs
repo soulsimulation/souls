@@ -1,6 +1,7 @@
-import { spawn, execFile } from 'node:child_process';
-import { accessSync, constants, writeFileSync, unlinkSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { accessSync, constants, writeFileSync } from 'node:fs';
 import { join, resolve, delimiter, dirname } from 'node:path';
+import { stopOwnedChild } from './process.mjs';
 import { area, readState } from './state.mjs';
 export function harnessCommand(harness, env = process.env) {
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', ''] : [''];
@@ -40,14 +41,19 @@ export function runAgent({ home, script, command, harness, turn, env = process.e
     const file = typeof command === 'string' ? command : command?.file;
     const child = spawnAgent(file, [...(typeof command === 'object' ? command.prefix ?? [] : []), ...args], { cwd: home, detached: process.platform !== 'win32', stdio: 'ignore',
       env: { ...clean, SOULS_HOME: home, SOULS_AWAY_TURN_ID: turn.turnId, SOULS_AWAY_GENERATION: turn.generation } });
-    let started = false, killTimer;
+    let started = false, ending = false;
     const activeFile = join(area(home), 'child.json');
-    const stop = () => {
-      try { if (process.platform !== 'win32') process.kill(-child.pid, 'SIGTERM'); else execFile('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], () => {}); } catch { /* already gone */ }
-      killTimer = setTimeout(() => { try { if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* gone */ } }, 2000); killTimer.unref();
+    // Record synchronously, before yielding to spawn callbacks or another setup command.
+    if (child.pid) writeFileSync(activeFile, JSON.stringify({ pid: child.pid, turnId: turn.turnId, generation: turn.generation }), { mode: 0o600 });
+    const stop = () => { void stopOwnedChild(home).catch(() => {}); };
+    const finish = async (v) => {
+      if (ending) return; ending = true; turn.signal.removeEventListener('abort', stop);
+      try {
+        const stopped = await stopOwnedChild(home);
+        ok(stopped ? v : { ok: false, started, code: 'away-child-still-running' });
+      } catch { ok({ ok: false, started, code: 'away-child-still-running' }); }
     };
-    const finish = (v) => { if (turn.signal.aborted && process.platform !== 'win32') { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* no remaining group */ } } clearTimeout(killTimer); turn.signal.removeEventListener('abort', stop); try { unlinkSync(activeFile); } catch { /* not spawned */ } ok(v); };
-    child.once('spawn', () => { started = true; turn.onStarted?.(); writeFileSync(activeFile, JSON.stringify({ pid: child.pid, turnId: turn.turnId, generation: turn.generation }), { mode: 0o600 }); if (turn.signal.aborted) stop(); });
+    child.once('spawn', () => { started = true; turn.onStarted?.(); if (turn.signal.aborted) stop(); });
     turn.signal.addEventListener('abort', stop, { once: true });
     child.once('error', () => finish({ ok: false, started: false, code: 'agent-start-failed' }));
     child.once('exit', (code) => finish({ ok: code === 0 && !turn.signal.aborted, started, code: turn.signal.aborted ? 'away-cancelled' : code === 0 ? null : 'agent-turn-failed' }));

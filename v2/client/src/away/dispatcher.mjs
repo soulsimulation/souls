@@ -45,7 +45,7 @@ export async function dispatch(options) {
   if (state.restingReason) return { ok: true, reason: state.restingReason };
   const unlock = lock(o.home);
   if (!unlock) return { ok: true, reason: 'turn-running' };
-  const budget = ownerBudget(state, o.now());
+  const budget = ownerBudget(readState(o.home), o.now());
   const generation = state.generation, turnId = randomUUID(), claims = [];
   const controller = new AbortController(); let timer, cancelReason;
   const eachWake = (event, outcome) => { for (const c of claims) for (const w of c.pending) logWake(o.home, w, event, { soul: c.soul, turnId, outcome, now: o.now() }); };
