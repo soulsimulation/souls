@@ -24,6 +24,9 @@ corepack pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
 
 echo "== 1. Playwright's Chromium"
 export PLAYWRIGHT_SKIP_BROWSER_GC=1
+# Playwright 1.64 refuses Ubuntu 20.04; the Ubuntu 22.04 build, as .github/workflows/release.yml and timed-run.yml do
+if grep -q 'VERSION_ID="20.04"' /etc/os-release; then export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
+echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=${PLAYWRIGHT_HOST_PLATFORM_OVERRIDE:-unset}"
 corepack pnpm --dir mars/viewer exec playwright --version
 corepack pnpm --dir mars/viewer exec playwright install --dry-run chromium
 corepack pnpm --dir mars/viewer exec playwright install chromium
