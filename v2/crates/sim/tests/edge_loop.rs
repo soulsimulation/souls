@@ -257,7 +257,10 @@ fn planned(town: fn() -> Town, start: Vec3, goal: Vec3) -> (Vec<Vec3>, Option<i6
 /// A walk that must end at its goal within 30 s, turning back along `axis` at most three times: printed, and how it
 /// failed when it does not.
 fn reaches(what: &str, t: &mut Town, start: Vec3, goal: Vec3, axis: [i64; 2]) -> Walked {
-    assert!(held(t, start) && held(t, goal), "{what}: a body stands at both ends");
+    assert!(
+        held(t, start) && held(t, goal),
+        "{what}: a body stands at both ends"
+    );
     let w = walked(t, start, goal).unwrap_or_else(|e| panic!("{what}: no plan: {e}"));
     println!("{what}: {}; {} turns back", w.text(), w.turns(axis));
     assert!(
@@ -296,13 +299,25 @@ fn reaches_planned(what: &str, town: fn() -> Town, start: Vec3, goal: Vec3) -> V
 #[test]
 fn a_walk_out_of_a_slanted_passage_across_an_edge_reaches_its_goal() {
     let (start, goal) = across_x();
-    reaches("the passage across x = 0", &mut passage_across_x(), start, goal, ALONG_X);
+    reaches(
+        "the passage across x = 0",
+        &mut passage_across_x(),
+        start,
+        goal,
+        ALONG_X,
+    );
 }
 
 #[test]
 fn a_walk_out_of_another_passage_across_another_edge_reaches_its_goal() {
     let (start, goal) = across_z();
-    reaches("the passage across z = 0", &mut passage_across_z(), start, goal, ALONG_Z);
+    reaches(
+        "the passage across z = 0",
+        &mut passage_across_z(),
+        start,
+        goal,
+        ALONG_Z,
+    );
 }
 
 #[test]
@@ -340,14 +355,47 @@ fn the_walks_out_of_the_passages_repeat_themselves() {
 fn walks_with_a_clear_way_past_an_edge_still_arrive() {
     let none = [1000, 0];
     let t = &mut passage_across_x();
-    reaches("straight across x = 0", t, v(3_000, 12_000), v(-3_000, 12_000), none);
-    reaches("round the passage", t, v(3_000, 5_000), v(-3_000, 7_000), none);
+    reaches(
+        "straight across x = 0",
+        t,
+        v(3_000, 12_000),
+        v(-3_000, 12_000),
+        none,
+    );
+    reaches(
+        "round the passage",
+        t,
+        v(3_000, 5_000),
+        v(-3_000, 7_000),
+        none,
+    );
     let t = &mut wall_past_the_edge();
-    reaches("a wall past the edge", t, v(2_000, 9_000), v(-4_000, 9_000), none);
-    reaches("a wall past the edge, from further", t, v(6_000, 3_000), v(-4_000, 9_500), none);
-    reaches("round a wall inside one square", t, v(-600, 9_000), v(-4_000, 9_000), none);
+    reaches(
+        "a wall past the edge",
+        t,
+        v(2_000, 9_000),
+        v(-4_000, 9_000),
+        none,
+    );
+    reaches(
+        "a wall past the edge, from further",
+        t,
+        v(6_000, 3_000),
+        v(-4_000, 9_500),
+        none,
+    );
+    reaches(
+        "round a wall inside one square",
+        t,
+        v(-600, 9_000),
+        v(-4_000, 9_000),
+        none,
+    );
     let (rows, _) = planned(wall_past_the_edge, v(2_000, 9_000), v(-4_000, 9_000));
-    println!("a wall past the edge, with the planner: rows {}", digest(&rows));
+    println!(
+        "a wall past the edge, with the planner: rows {}",
+        digest(&rows)
+    );
 }
 
 /// A goal no route reaches is refused when it is asked, by name, as before.
@@ -378,7 +426,11 @@ fn scene(n: u64, passage: bool) -> (Town, Vec<(Vec3, Vec3)>) {
     if !passage {
         let things: Vec<String> = (0..draw(s, 3, 5) as usize)
             .map(|k| {
-                let pose = [draw(s, -6_000, 6_000), draw(s, -6_000, 6_000), draw(s, 0, 179_999)];
+                let pose = [
+                    draw(s, -6_000, 6_000),
+                    draw(s, -6_000, 6_000),
+                    draw(s, 0, 179_999),
+                ];
                 thing(k, pose, &[[0, 0, draw(s, 300, 2_500), draw(s, 20, 400)]])
             })
             .collect();
@@ -393,7 +445,10 @@ fn scene(n: u64, passage: bool) -> (Town, Vec<(Vec3, Vec3)>) {
         return (t, walks);
     }
     // The passage's middle: `off` from an edge, `along` it, on either side of the other edge; its turn, any slant.
-    let (off, along) = (draw(s, -600, 600), draw(s, 3_000, 12_000) * (draw(s, 0, 1) * 2 - 1));
+    let (off, along) = (
+        draw(s, -600, 600),
+        draw(s, 3_000, 12_000) * (draw(s, 0, 1) * 2 - 1),
+    );
     let (x, z) = if draw(s, 0, 1) == 0 {
         (off, along)
     } else {
@@ -401,7 +456,11 @@ fn scene(n: u64, passage: bool) -> (Town, Vec<(Vec3, Vec3)>) {
     };
     let yaw = draw(s, 10_000, 80_000) + 90_000 * draw(s, 0, 3);
     let (gap, half) = (draw(s, 430, 700), draw(s, 800, 2_000));
-    let t = world(&[thing(1, [x, z, yaw], &[[0, -gap, half, 20], [0, gap, half, 20]])]);
+    let t = world(&[thing(
+        1,
+        [x, z, yaw],
+        &[[0, -gap, half, 20], [0, gap, half, 20]],
+    )]);
     let (sin, cos) = (yaw as f64 / 1000.0).to_radians().sin_cos();
     for _ in 0..200 {
         // Between the walls, `l` along them from the middle; a goal within 6 m of the middle.
@@ -452,7 +511,12 @@ fn timing() {
     let (start, goal) = across_x();
     for (what, mut t, from, to) in [
         ("out of the passage", passage_across_x(), start, goal),
-        ("a wall past the edge", wall_past_the_edge(), v(2_000, 9_000), v(-4_000, 9_000)),
+        (
+            "a wall past the edge",
+            wall_past_the_edge(),
+            v(2_000, 9_000),
+            v(-4_000, 9_000),
+        ),
     ] {
         let body = stand(&t, id(1), t.ground, from);
         let n = 20_000u32;

@@ -3806,11 +3806,13 @@ impl<'a> View<'a> {
             };
             // That stretch is straight, whatever stands on the next piece: the piece's own line is kept beside it,
             // for a walker refused on it (#5650).
-            past = self.by_route(body, &r, &points, edge, on).map(|by_route| Past {
-                at: points.len(),
-                stretch: [edge, on],
-                by_route,
-            });
+            past = self
+                .by_route(body, &r, &points, edge, on)
+                .map(|by_route| Past {
+                    at: points.len(),
+                    stretch: [edge, on],
+                    by_route,
+                });
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
