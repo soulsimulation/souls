@@ -3345,23 +3345,25 @@ impl Engine {
         }
         // #5665: a crew the world set its load down for says so until it holds anything again (a lift or a take), or
         // its node is gone.
-        let mut again = Vec::new();
-        self.set_down.retain(|a| {
-            if set_down_of(live, *a).is_none() {
-                return false;
-            }
-            let holds = self.carries.get(a).is_some_and(|c| !c.lowering())
-                || self.taking.contains_key(a);
-            if holds {
-                again.push(*a);
-            }
-            !holds
-        });
+        // Read on this tick's own tree, where a set-down said in this tick already is.
+        let said = tree.as_ref().unwrap_or(live);
+        self.set_down.retain(|a| set_down_of(said, *a).is_some());
+        let again: Vec<Id> = self
+            .set_down
+            .iter()
+            .copied()
+            .filter(|a| {
+                self.carries.get(a).is_some_and(|c| !c.lowering()) || self.taking.contains_key(a)
+            })
+            .collect();
         for a in again {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let sets = vec![(sim::activity::carry::F_SET_DOWN, Value::Array(Vec::new()))];
-            if let Err(r) = self.set_goal(tr, now, a, sets) {
-                eprintln!("worldd: the set-down of {} was not cleared: {r}", show(a));
+            match self.set_goal(tr, now, a, sets) {
+                Ok(()) => {
+                    self.set_down.remove(&a);
+                }
+                Err(r) => eprintln!("worldd: the set-down of {} was not cleared: {r}", show(a)),
             }
         }
         self.ready_tick(live, &mut tree, c, slots, now);
@@ -5642,7 +5644,9 @@ impl Engine {
         if self.carries.get(&a).is_none_or(Carry::lowering) {
             // #5665: a load the world is setting down is said so.
             if let Some(said) = set_down(a) {
-                return Some(bound(format!("{said} and is on its way down, so this walk is not taken")));
+                return Some(bound(format!(
+                    "{said} and is on its way down, so this walk is not taken"
+                )));
             }
             return Some(bound(
                 "its part is on its way into or out of its carriers' hands: wait until it is held or down".into(),

@@ -178,7 +178,9 @@ fn seed(d: &Path, souls: u64) -> (String, PathBuf, Vec<Id>) {
         .unwrap()
         .try_into()
         .unwrap();
-    let souls = (1..=souls).map(|c| Id::new(Scope(scope), c).unwrap()).collect();
+    let souls = (1..=souls)
+        .map(|c| Id::new(Scope(scope), c).unwrap())
+        .collect();
     (facts, dir, souls)
 }
 
@@ -449,9 +451,7 @@ fn in_log(dir: &Path, find: impl Fn(&Change) -> Option<Id>) -> Id {
 
 fn body_of(dir: &Path, soul: Id) -> Id {
     in_log(dir, |c| match c {
-        Change::Link { ty, ends, .. }
-            if ty.as_str() == "souls:body-of" && ends.contains(&soul) =>
-        {
+        Change::Link { ty, ends, .. } if ty.as_str() == "souls:body-of" && ends.contains(&soul) => {
             ends.iter().copied().find(|e| *e != soul)
         }
         _ => None,
@@ -655,7 +655,12 @@ impl Checks {
 
     fn end(self) {
         let n = self.failed.len();
-        assert!(n == 0, "[{}] {n} failed:\n{}", self.tag, self.failed.join("\n"));
+        assert!(
+            n == 0,
+            "[{}] {n} failed:\n{}",
+            self.tag,
+            self.failed.join("\n")
+        );
     }
 }
 
@@ -947,7 +952,9 @@ async fn crew(tag: &str, every: Option<&'static str>, after: bool) {
     let released = ticks_of(&dir, from, "souls:carry-track", |ev| {
         text(ev.fields.get(&3)) == "souls:released"
     });
-    let taken = r.taken(from, 0, old).expect("NO RESULT: the walk was taken");
+    let taken = r
+        .taken(from, 0, old)
+        .expect("NO RESULT: the walk was taken");
     println!(
         "[{tag}] ticks: set-down begun {set_down:?}, load at rest {released:?}, the old walk taken {taken}"
     );
