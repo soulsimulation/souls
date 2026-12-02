@@ -3,9 +3,13 @@
 const result = (status, detail, value = null) => ({ status, detail, value });
 const unknown = detail => result('UNKNOWN', detail);
 const finite = x => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+const interval = i => i && finite(i.from) && finite(i.to) && i.from < i.to;
 const covers = (e, source, from, to) => {
+  if (!interval({ from, to }) || !Array.isArray(e.coverage)) return false;
+  const coverage = e.coverage.filter(c => c?.source === source);
+  if (!coverage.length || !coverage.every(interval)) return false;
   let end = from;
-  for (const c of (e.coverage ?? []).filter(c => c.source === source).sort((a, b) => a.from - b.from)) {
+  for (const c of coverage.sort((a, b) => a.from - b.from)) {
     if (c.from > end) break;
     end = Math.max(end, c.to);
     if (end >= to) return true;
@@ -22,14 +26,15 @@ export function arrival(goal, evidence) {
 }
 
 export function tokenCost(turns) {
-  if (!Array.isArray(turns) || !turns.length || turns.some(t => !finite(t.tokensIn) || !finite(t.tokensOut))) return unknown('Token usage was not reported for every turn.');
+  if (!Array.isArray(turns) || !turns.length || turns.some(t => !finite(t?.tokensIn) || !finite(t?.tokensOut))) return unknown('Token usage was not reported for every turn.');
   return result('PASS', 'Reported input and output tokens.', turns.reduce((n, t) => n + t.tokensIn + t.tokensOut, 0));
 }
 
 export function zeroIdle(evidence) {
-  if (!evidence.idle?.length || !Array.isArray(evidence.turns)) return unknown('No observed idle interval.');
-  const count = evidence.turns.filter(t => evidence.idle.some(i => t.at >= i.from && t.at < i.to)).length;
+  if (!Array.isArray(evidence.idle) || !evidence.idle.length || !evidence.idle.every(interval) || !Array.isArray(evidence.turns)) return unknown('No valid observed idle interval.');
+  const count = evidence.turns.filter(t => finite(t?.at) && evidence.idle.some(i => t.at >= i.from && t.at < i.to)).length;
   if (count) return result('FAIL', 'An agent turn started during an idle interval.', count);
+  if (evidence.turns.some(t => !finite(t?.at))) return unknown('A turn has missing or invalid timing.');
   if (!evidence.idle.every(i => covers(evidence, 'dispatcher', i.from, i.to))) return unknown('Dispatcher observation does not cover every idle interval.');
   return result('PASS', 'Zero agent turns throughout observed idle intervals.', 0);
 }
@@ -49,11 +54,15 @@ function checked(rows, label) {
 
 export function score(scene, evidence = {}) {
   const keptRows = (scene.appointments ?? []).map(g => arrival(g, evidence));
-  const cost = { ...combine([tokenCost(evidence.turns), zeroIdle(evidence)], 'cost checks'), turns: Array.isArray(evidence.turns) ? evidence.turns.length : null, tokens: tokenCost(evidence.turns).value, idle: zeroIdle(evidence) };
-  if (finite(evidence.awaySeconds) && evidence.awaySeconds > 0) {
-    cost.turnsPerHour = cost.turns === null ? null : cost.turns * 3600 / evidence.awaySeconds;
-    cost.tokensPerHour = cost.tokens === null ? null : cost.tokens * 3600 / evidence.awaySeconds;
-  }
+  const usage = tokenCost(evidence.turns), idle = zeroIdle(evidence);
+  const complete = covers(evidence, 'dispatcher', 0, evidence.awaySeconds)
+    && Array.isArray(evidence.turns) && evidence.turns.every(t => finite(t?.at) && t.at < evidence.awaySeconds);
+  const span = complete ? result('PASS', 'Dispatcher observation covers the full away span with valid turn times.') : unknown('Full away-span coverage and valid turn times are required.');
+  const cost = { ...combine([usage, idle, span], 'cost checks'), complete,
+    observedTurns: Array.isArray(evidence.turns) ? evidence.turns.length : null, observedTokens: usage.value,
+    turns: complete ? evidence.turns.length : null, tokens: complete ? usage.value : null, idle,
+    turnsPerHour: complete ? evidence.turns.length * 3600 / evidence.awaySeconds : null,
+    tokensPerHour: complete && usage.value !== null ? usage.value * 3600 / evidence.awaySeconds : null };
   return {
     scene: scene.id, arm: evidence.arm ?? 'default', director: evidence.director ?? 'unrun', repeat: evidence.repeat ?? null,
     kept: { ...combine(keptRows, 'appointments'), reached: keptRows.filter(r => r.status === 'PASS').length, set: keptRows.length },

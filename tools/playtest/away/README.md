@@ -16,9 +16,12 @@ node tools/playtest/away/run.mjs baseline
 
 `baseline` creates a plan and an initially unknown table under ignored scratch.
 It never starts a world or model. It keeps separate baseline and integrated
-columns. `parts` imports the actual client schedule and wake modules, supplies
-an injected clock and reports its layer as `fake-clock-parts`. An idle hour of
-these parts is not an idle hour of the future dispatcher.
+columns. `parts` runs the existing client-owned fake-clock wake test suite in a
+bounded subprocess and reports its layer as `fake-clock-parts`. It reads test
+output and imports no client implementation. Schedule timing, fake idle-hour
+and dispatcher behavior remain unknown until separately observed. The initial
+stage's direct-import checks are historical local evidence, not this runner's
+current proof; the repository requires the client to stay separate.
 
 The actual scheduled-headless baseline uses an isolated fresh local world,
 at least eight test Souls, the real schedule and `pending --check`, and a
@@ -65,7 +68,10 @@ Answers also carry `latencySeconds`. These judgements must come from checked
 transcript/film observations, never the director's own completion claim.
 
 No observations means `UNKNOWN`; a done receipt never proves arrival. Missing
-token usage stays unknown. For dropped intentions, recovery and owner review,
+token usage stays unknown. Idle proofs require valid turn timestamps and finite,
+ordered intervals. Full-away totals and hourly rates require dispatcher coverage
+of the entire away span; partial evidence retains observed counts separately and
+leaves totals and rates unknown. For dropped intentions, recovery and owner review,
 keep the independent judgement and its local evidence reference. Send director
 failures to the assigned Astra judge, route defects to the file owner, and rerun
 after the tool or wording changes. Keep raw transcripts local; publish checked

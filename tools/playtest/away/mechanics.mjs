@@ -1,39 +1,29 @@
-// Fast fake-clock checks of the existing production parts, never a dispatcher substitute.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { addEntry, due, readSchedule, removeEntry } from '../../../v2/client/src/schedule/schedule.mjs';
-import { Wakes } from '../../../v2/client/src/wake/wake.mjs';
+// Ask the client-owned fake-clock test process for evidence. K14 keeps its
+// implementation imports inside v2; this outer harness reads only test output.
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 export function mechanics(scratch) {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, 'parts-'));
-  const rows = [], base = Date.parse('2026-12-02T12:00:00Z');
-  const check = (name, pass, detail) => rows.push({ name, status: pass ? 'PASS' : 'FAIL', detail });
+  const rows = [];
   try {
-    const file = join(dir, 'schedule.md');
-    addEntry(file, { when: 'in 1m', does: 'wake first appointment' }, base);
-    addEntry(file, { when: 'in 5m', does: 'wake second appointment' }, base);
-    const entries = readSchedule(file).entries, marks = {};
-    check('not early', due(entries, marks, base + 59_999).fire.length === 0, 'Production schedule at 59.999 seconds.');
-    for (const minute of [1, 5]) {
-      const got = due(entries, marks, base + minute * 60_000);
-      check(`wake at ${minute} minute`, got.fire.length === 1 && !!got.fire[0].e.wake, 'Production schedule at its exact due time.');
-      for (const { e } of got.fire) marks[e.key] = { at: base + minute * 60_000 };
-    }
-    check('once each', due(entries, marks, base + 300_001).fire.length === 0, 'Persisted occurrence marks suppress a repeat.');
-    const late = due(entries, {}, base + 720_000, [base + 120_000, base + 720_000]);
-    check('missed appointment told', late.missed.length === 2 && late.missed.every(m => m.told), 'Production missed rules identify both old appointments.');
-    const idle = new Wakes('a');
-    let starts = 0;
-    for (let s = 0; s <= 3600; s++) if (idle.due(base + s * 1000)) { starts++; idle.deliver(base + s * 1000); }
-    check('idle hour parts', starts === 0, '3601 fake-clock polls of Wakes: zero deliveries; no agent was run.');
-    const a = new Wakes('a'), b = new Wakes('b');
-    a.op({ do: 'budget', hour: 2, day: 2 }, base);
-    for (let i = 0; i < 4; i++) { a.merge([{ rule: `w${i}`, why: 'owner asked', count: 1, at: base + i }]); if (a.due(base + i)) { a.deliver(base + i); a.confirm(); } }
-    check('wake budget', a.delivered.length === 2 && !a.due(base + 10), 'Two deliveries; later wakes stay queued.');
-    check('right Soul queue', b.queue.length === 0 && b.delivered.length === 0, 'An independently owned Wakes instance receives no other Soul wake.');
-    removeEntry(file, entries[0].id);
-    check('schedule remove', !readSchedule(file).entries.some(e => e.id === entries[0].id), 'Production schedule removal.');
+    const r = spawnSync(process.execPath, ['--test', '--test-reporter=tap', join(ROOT, 'v2/client/src/wake/wake.test.mjs')], {
+      cwd: dir, env: { PATH: process.env.PATH, SOULS_HOME: join(dir, 'home'), TMPDIR: dir, BRAIN_MODE: 'fake' },
+      encoding: 'utf8', timeout: 10_000, maxBuffer: 2 << 20,
+    });
+    writeFileSync(join(scratch, 'wake-parts.tap'), `${r.stdout ?? ''}${r.stderr ?? ''}`);
+    const tests = Number(/^# tests (\d+)$/m.exec(r.stdout ?? '')?.[1]);
+    const passed = Number(/^# pass (\d+)$/m.exec(r.stdout ?? '')?.[1]);
+    const skipped = Number(/^# skipped (\d+)$/m.exec(r.stdout ?? '')?.[1]);
+    const complete = r.status === 0 && tests > 0 && passed === tests && skipped === 0;
+    rows.push({ name: 'client fake-clock wake tests', status: r.error || !tests ? 'UNKNOWN' : complete ? 'PASS' : 'FAIL',
+      detail: r.error ? 'Client test process failed to start or exceeded its time limit.' : `${passed || 0}/${tests || 0} client-owned wake tests passed; no world, dispatcher or agent ran.` });
+    for (const name of ['wake at 1 minute', 'wake at 5 minute', 'once each', 'missed appointment told', 'idle hour parts', 'right Soul queue', 'schedule remove']) rows.push({ name, status: 'UNKNOWN', detail: 'Not proved by the black-box wake suite; schedule/daemon proof needs the public client runner.' });
     // These require an actual installed dispatcher, an isolated scheduler and daemon.
     for (const name of ['dispatcher idle hour', 'right Soul world act', 'off and platform uninstall', 'three start failures stop quietly']) rows.push({ name, status: 'UNKNOWN', detail: 'Requires the real dispatcher and scheduler integration; parts checks do not prove it.' });
     return { layer: 'fake-clock-parts', rows };

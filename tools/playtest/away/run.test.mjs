@@ -19,13 +19,15 @@ test('outputs cannot fall outside ignored scratch', () => {
   assert.throws(() => outputFolder(join(ROOT, 'tools/playtest/away/output')));
   assert.throws(() => outputFolder(join(ROOT, '.local')));
 });
-test('production parts work at one/five minutes, missed notices, budget and fake idle hour', () => {
+test('client-owned wake tests run through a subprocess and unobserved parts stay unknown', () => {
   const scratch = join(ROOT, '.local/away-tests'); mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, 'parts-'));
   try {
     const report = mechanics(dir);
     assert.equal(report.layer, 'fake-clock-parts');
+    assert.equal(report.rows.find(r => r.name === 'client fake-clock wake tests').status, 'PASS');
     assert.ok(report.rows.filter(r => r.status !== 'UNKNOWN').every(r => r.status === 'PASS'));
+    for (const name of ['wake at 1 minute', 'wake at 5 minute', 'missed appointment told', 'idle hour parts', 'schedule remove']) assert.equal(report.rows.find(r => r.name === name).status, 'UNKNOWN');
     for (const name of ['dispatcher idle hour', 'right Soul world act', 'off and platform uninstall', 'three start failures stop quietly']) assert.equal(report.rows.find(r => r.name === name).status, 'UNKNOWN');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
