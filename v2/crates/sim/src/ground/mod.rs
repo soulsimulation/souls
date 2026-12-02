@@ -10,7 +10,9 @@
 //! - **Under seats and tables.** A thing's boxes are its parts at least 0.3 m tall (kit/2's colliders): a bench
 //!   seat's are its two end legs, a table's its four legs, so the plank and the top blocked nothing. A thing with a
 //!   slot above [`STEP`] and within [`BODY_HIGH`] (a seat, a surface, a bunk) also has the box its legs span, up to
-//!   that slot (`scene::under_slots`): no body stands inside a bench or a table, and a walk to one ends beside it. Not
+//!   that slot (`scene::under_slots`): no body stands inside a bench or a table, and a walk to one ends beside it. A
+//!   thing with no such slot whose boxes all end above [`STEP`] and within [`BODY_HIGH`] and stand off one line (a
+//!   table with no surface slot, not a gate's two posts) has the box they span, up to where they end (#5726). Not
 //!   a thing more than [`scene::UNDER_MOST`] across (a campfire's ring of logs, a swing set), a building, or one with a
 //!   slot at floor height inside that box (a kiosk its vendor stands in), nor one whose kind says its ground stays open
 //!   (`geometry.under: "open"`, [`scene::F_UNDER_OPEN`]: a rack's part).

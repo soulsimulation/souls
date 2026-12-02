@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+// three is the viewer's (tools/ has no package of its own), as the facing observer test below imports it
+import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
+import {GLTFLoader} from '../../../mars/viewer/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import {HumanViews,setHumanGround} from '../../../mars/viewer/app/engine-view/humans.ts';
 import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
 import {CHARACTER_WIRE,CHARACTER_CLIPS} from '../../../mars/viewer/app/engine-view/character-wire.ts';
@@ -20,21 +21,34 @@ const entry=JSON.parse(await readFile(new URL('../../../content/kinds/hall/lectu
 const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../mars/viewer/public/modular/environment/',import.meta.url));
 const metre=(v)=>v.map(n=>n/1000);
 const old=structuredClone(entry);
-old.points.behind_the_lectern.at_mm=[0,100,-350];old.slots.lectern.at_mm=[0,100,-350];
-old.geometry.bounds_mm=[1600,1300,1200];old.looks.shape.shapes[0].size=[1600,100,1200];
+// The counterfactual: the same lectern with its speaker at the standing place used before #4934 (350 mm behind).
+old.points.behind_the_lectern.at_mm=[0,0,-350];old.slots.lectern.at_mm=[0,0,-350];old.geometry.bounds_mm=[1600,1200,1200];
 
 test('the current entry advances its content reference without editing an immutable library revision',()=>{
+  // The counterfactual moves only where the speaker stands, so its reference differs; its looks (`beside`) do not.
   assert.notEqual(hashKinds([entry]).get(entry.kind).ref,hashKinds([old]).get(old.kind).ref);
-  assert.notEqual(hashKinds([entry]).get(entry.kind).beside,hashKinds([old]).get(old.kind).beside);
   assert.deepEqual(entry.slots.lectern.at_mm,entry.points.behind_the_lectern.at_mm);
-  assert.deepEqual(entry.geometry.bounds_mm,entry.looks.shape.shapes[0].size.map((n,i)=>i===1?1300:n));
   const cases=provenCases([entry]);assert.equal(cases.ok,true,JSON.stringify(cases.findings));
-  const shapes=entry.looks.shape.shapes,top=shapes[3],column=shapes[2],q=new THREE.Quaternion().setFromEuler(new THREE.Euler(top.pitch*Math.PI/180000,0,0));
+  const shapes=entry.looks.shape.shapes,top=shapes[2],column=shapes[1],q=new THREE.Quaternion().setFromEuler(new THREE.Euler(top.pitch*Math.PI/180000,0,0));
   const corners=[];for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])corners.push(new THREE.Vector3(x*top.size[0]/2000,y*top.size[1]/2000,z*top.size[2]/2000).applyQuaternion(q).add(new THREE.Vector3(...metre(top.at))));
   for(const p of corners)assert(Math.abs(p.x)<=entry.geometry.bounds_mm[0]/2000&&p.y>=0&&p.y<=entry.geometry.bounds_mm[1]/1000&&Math.abs(p.z)<=entry.geometry.bounds_mm[2]/2000,'the complete tilted top stays inside declared bounds');
   const rear=Math.min(...corners.map(p=>p.z)),front=Math.max(...corners.map(p=>p.z));
   assert(rear<=column.at[2]/1000-column.size[2]/2000-.01&&front>=column.at[2]/1000+column.size[2]/2000+.01,'the top overhangs both sides of its supporting column by at least10mm');
   for(const x of [-1,1])assert(inside([x*column.size[0]/2000,(column.at[1]+column.size[1]/2)/1000,column.at[2]/1000],top),'both sides of the upper column centerline meet the tilted wooden top instead of floating below it');
+  // Stage 3 (#5269): the speaker stands on the floor, no platform under it, and the lectern stands on the floor too.
+  assert.equal(entry.slots.lectern.at_mm[1],0,'the standing place is at floor height');
+  for(const s of shapes)assert(s.at[1]-s.size[1]/2>=0,'no drawn part is below the floor');
+  assert.equal(Math.min(...shapes.slice(0,2).map(s=>s.at[1]-s.size[1]/2)),0,'the lectern base stands on the floor');
+  // Its own walk box holds every drawn part, so the speaker's standing place behind it is clear floor.
+  const [[cx,cz,hx,hz,yaw,y0,y1]]=entry.geometry.solids_mm;assert.equal(yaw,0);
+  for(const p of [...corners,...shapes.slice(0,2).flatMap(s=>[-1,1].flatMap(a=>[-1,1].flatMap(b=>[-1,1].map(c=>new THREE.Vector3(...[a,b,c].map((k,i)=>(s.at[i]+k*s.size[i]/2)/1000)))))) ])
+    assert(Math.abs(p.x*1000-cx)<=hx+.5&&Math.abs(p.z*1000-cz)<=hz+.5&&p.y*1000>=y0-.5&&p.y*1000<=y1+.5,'every drawn part lies in the lectern\'s own walk box');
+  const stand=entry.slots.lectern.at_mm;assert(cz-hz-stand[2]>=250,'the standing place is a body\'s width clear of the walk box');
+  // step_down walks off on the floor to a stand point facing the way it walked there, so its arrival asks no turn.
+  const off=entry.points[entry.forms.step_down.steps[0].point];assert.equal(entry.forms.step_down.steps[0].step,'walk_to');
+  assert.equal(off.at_mm[1],0);assert(Math.abs(off.at_mm[0]-stand[0])>=900&&off.at_mm[2]===stand[2],'a walk of at least 900 mm along x');
+  assert.equal(off.yaw_mdeg,Math.sign(off.at_mm[0]-stand[0])*90000,'it faces +x turned by its yaw: the way it walked');
+  assert.equal(entry.points.behind_the_lectern.yaw_mdeg,0,'arriving at the lectern, the speaker is turned the way the slot holds it (the thing\'s +z)');
 });
 
 async function template(name){
@@ -64,17 +78,16 @@ test('representative production shoes clear the lectern base and stay over the a
       assert(feet.length>100,'both production shoes must contribute actual skin');footCount=feet.length;
       const anchors=views.bones()['lectern-clearance-'+name].feet,clusters=anchors.map(()=>[]);
       for(const point of feet){const distances=anchors.map(a=>Math.hypot(...a.map((n,i)=>n-point.p[i])));clusters[distances.indexOf(Math.min(...distances))].push(point);}
-      for(const cluster of clusters){assert(cluster.length>100,'each inferred shoe cluster has actual skin');const sole=Math.min(...cluster.map(p=>p.p[1]));assert(sole>=.099&&sole<=.104,'both shoe soles reach the100mm support within4mm');}
+      for(const cluster of clusters){assert(cluster.length>100,'each inferred shoe cluster has actual skin');const sole=Math.min(...cluster.map(p=>p.p[1]));assert(sole>=-.001&&sole<=.004,'both shoe soles reach the floor within4mm');}
 
-      const dais=entry.looks.shape.shapes[0],half=metre(dais.size).map(n=>n/2);
+      const base=entry.looks.shape.shapes[0];
       for(const p of feet){
-        minRear=Math.min(minRear,p.p[2]+half[2]);minSide=Math.min(minSide,half[0]-Math.abs(p.p[0]));
-        assert(p.p[2]>-half[2]+.01&&p.p[2]<half[2]-.01&&Math.abs(p.p[0])<half[0]-.01,'every shoe vertex stays above the platform footprint with10mm edge margin');
-        assert(p.p[1]>=.1-.001,'shoes do not penetrate the100mm support top');
-        newInside+=+inside(p.p,entry.looks.shape.shapes[1]);
-        oldInside+=+inside([p.p[0],p.p[1],p.p[2]+(old.slots.lectern.at_mm[2]-entry.slots.lectern.at_mm[2])/1000],old.looks.shape.shapes[1]);
+        minRear=Math.min(minRear,(base.at[2]-base.size[2]/2)/1000-p.p[2]);minSide=Math.min(minSide,Math.abs(p.p[0]));
+        assert(p.p[1]>=-.001,'shoes do not sink into the floor');
+        newInside+=+inside(p.p,base);
+        oldInside+=+inside([p.p[0],p.p[1],p.p[2]+(old.slots.lectern.at_mm[2]-entry.slots.lectern.at_mm[2])/1000],old.looks.shape.shapes[0]);
       }
-      const hits=skin.filter(p=>entry.looks.shape.shapes.slice(1).some((s)=>inside(p.p,s)));maxBodyInside=Math.max(maxBodyInside,hits.length);
+      const hits=skin.filter(p=>entry.looks.shape.shapes.some((s)=>inside(p.p,s)));maxBodyInside=Math.max(maxBodyInside,hits.length);
 
     }
     assert.equal(newInside,0,'no actual shoe vertex is inside the wooden base');
@@ -130,7 +143,7 @@ test('immutable story return keeps all submitted body skin outside the unchanged
       people.show(STORY_END+age,clockEnd+age);
       assert.equal(sampled.activity,'idle');assert.equal(sampled.prevActivity,'tell-story');
       assert(Math.abs(sampled.activityAge-age)<1e-5,'native return age is preserved');
-      assert.deepEqual(sampled.p,[0,.1,4.52],'the authored native root is unchanged');
+      assert.deepEqual(sampled.p,[0,0,4.52],'the authored native root is unchanged');
       const root=people.humans.bodyObject(id);assert.deepEqual(root.position.toArray(),sampled.p,'palm IK does not move the native holder');
       const segments=['L','R'].flatMap(side=>{
         const points=['UpperArm','LowerArm','Wrist'].map(name=>root.getObjectByName(name+side).getWorldPosition(new THREE.Vector3()));
@@ -138,7 +151,7 @@ test('immutable story return keeps all submitted body skin outside the unchanged
       });
       // Translation tracks are Float32;1micrometre covers accumulated roundoff, not anatomical stretching.
       if(!lengths)lengths=segments;else segments.forEach((length,i)=>assert(Math.abs(length-lengths[i])<1e-6,'fixed anatomical upper/forearm lengths are preserved '+JSON.stringify({age,i,length,before:lengths[i],delta:length-lengths[i]} )));
-      const skin=submittedSkin(people.humans,id),hits=skin.filter(v=>inside([-v.p[0],v.p[1],4-v.p[2]],entry.looks.shape.shapes[3]));
+      const skin=submittedSkin(people.humans,id),hits=skin.filter(v=>inside([-v.p[0],v.p[1],4-v.p[2]],entry.looks.shape.shapes[2]));
       if(hits.length>maxInside){maxInside=hits.length;worst={age,point:hits[0]};}
     }
     for(const age of [.12,.18,.2,.34]){
@@ -157,9 +170,9 @@ test('immutable story return keeps all submitted body skin outside the unchanged
       idle.apply([{id:'synthetic-story-presenter',root,p:sampled.p,yaw:sampled.yaw,activity:sampled.activity,speaking:false,attention:[]},...peers],30+age,.02,false);
       try{if(age>=0){
         assert.deepEqual(root.position.toArray(),sampled.p,'the final page overlay preserves the native root');
-        const skin=submittedSkin(people.humans,id),hits=skin.filter(v=>inside([-v.p[0],v.p[1],4-v.p[2]],entry.looks.shape.shapes[3]));
+        const skin=submittedSkin(people.humans,id),hits=skin.filter(v=>inside([-v.p[0],v.p[1],4-v.p[2]],entry.looks.shape.shapes[2]));
         if(hits.length>overlayMaxInside){overlayMaxInside=hits.length;overlayWorst={age,point:hits[0]};}
-        for(const p of skin.filter(v=>/^(Foot|Toe)/.test(v.bone)))assert(p.p[1]>=.099,'the complete final shoe skin stays above its100mm support');
+        for(const p of skin.filter(v=>/^(Foot|Toe)/.test(v.bone)))assert(p.p[1]>=-.001,'the complete final shoe skin stays on the floor');
       }}finally{idle.restore();}
       assert(separation(before,submittedSkin(people.humans,id))<1e-8,'the actual overlay restore preserves all submitted skin');
     }
@@ -189,14 +202,14 @@ test('named point and immutable clap return clear wood on complete production sk
     people.setTemplates([source]);const views=people.humans,root=metre(entry.slots.lectern.at_mm),worldRoot=[root[0]===0?0:-root[0],root[1],4-root[2]];
     let sampled;const set=views.setFrame.bind(views);views.setFrame=(samples,...args)=>{sampled=samples[0];return set(samples,...args);};
     const draw=(time,player=people)=>{player.show(time,EPOCH+time);return player.humans.meshPoints(id,1);};
-    const priorTop=structuredClone(entry.looks.shape.shapes[3]);priorTop.at[2]=60;
+    const priorTop=structuredClone(entry.looks.shape.shapes[2]);priorTop.at[2]=60;
     let oldTopInside=0,maxInside=0,minRear=Infinity,minSide=Infinity,minSole=Infinity,maxSole=-Infinity,worst=null;
     try{
       draw(1.1);assert.equal(sampled.pointAim.target,'question');assert.equal(sampled.pointAim.hand,'left');
       const arm=views.bones(id)[id].arms.find(a=>a.side==='left');
       const expected=new THREE.Vector2(3-arm.shoulder[0],3-arm.shoulder[2]).normalize(),actual=new THREE.Vector2(arm.palm[0]-arm.shoulder[0],arm.palm[2]-arm.shoulder[2]).normalize();
       assert(expected.dot(actual)>.999,'the real named point reaches toward the question');
-      const top=entry.looks.shape.shapes[3],nearEdge=new THREE.Vector3(0,top.size[1]/2000,-top.size[2]/2000).applyAxisAngle(new THREE.Vector3(1,0,0),top.pitch*Math.PI/180000).add(new THREE.Vector3(...metre(top.at)));
+      const top=entry.looks.shape.shapes[2],nearEdge=new THREE.Vector3(0,top.size[1]/2000,-top.size[2]/2000).applyAxisAngle(new THREE.Vector3(1,0,0),top.pitch*Math.PI/180000).add(new THREE.Vector3(...metre(top.at)));
       const worldEdge=new THREE.Vector3(-nearEdge.x,nearEdge.y,4-nearEdge.z);
       for(const a of views.bones(id)[id].arms)assert(new THREE.Vector3(...a.shoulder).distanceTo(worldEdge)<a.len*.98,'the near tabletop remains within unextended anatomical reach; this does not invent a contact');
       const times=[...Array.from({length:205},(_,i)=>i*.02),CLAP_START-1e-5,CLAP_START+1e-5,CLAP_END-1e-5,CLAP_END+1e-5,CLAP_END+.11427115,CLAP_END+.2908577,CLAP_END+.35].sort((a,b)=>a-b);
@@ -204,18 +217,17 @@ test('named point and immutable clap return clear wood on complete production sk
         const skin=draw(time),local=skin.map(p=>({...p,p:[-p.p[0],p.p[1],4-p.p[2]]}));
         assert.deepEqual(views.bodyObject(id).position.toArray(),worldRoot,'the sampled native root stays exact');
         assert.equal(sampled.yaw,-1.571,'the take preserves its canonical milliradian standing heading');
-        const hits=local.filter(p=>entry.looks.shape.shapes.slice(1).some(s=>inside(p.p,s)));
+        const hits=local.filter(p=>entry.looks.shape.shapes.some(s=>inside(p.p,s)));
         if(hits.length>maxInside){maxInside=hits.length;worst={time,part:hits[0].part,p:hits[0].p};}
         if(time>=CLAP_END&&time<=CLAP_END+.35)oldTopInside+=local.filter(p=>inside(p.p,priorTop)).length;
         const feet=local.filter(p=>p.part==='foot'),anchors=views.bones(id)[id].feet,clusters=anchors.map(()=>[]);
         assert(feet.length>100,'actual visible shoe skin is present');
         for(const p of feet){
           const world=[-p.p[0],p.p[1],4-p.p[2]],distance=anchors.map(a=>Math.hypot(...a.map((n,i)=>n-world[i])));clusters[distance.indexOf(Math.min(...distance))].push(p);
-          const half=metre(entry.looks.shape.shapes[0].size).map(n=>n/2);minRear=Math.min(minRear,p.p[2]+half[2]);minSide=Math.min(minSide,half[0]-Math.abs(p.p[0]));
-          assert(p.p[2]>-half[2]+.01&&p.p[2]<half[2]-.01&&Math.abs(p.p[0])<half[0]-.01,'every shoe vertex retains10mm platform edge clearance');
-          assert(p.p[1]>=.099,'shoe skin does not enter the support');
+          const base=entry.looks.shape.shapes[0];minRear=Math.min(minRear,(base.at[2]-base.size[2]/2)/1000-p.p[2]);minSide=Math.min(minSide,Math.abs(p.p[0]));
+          assert(p.p[1]>=-.001,'shoe skin does not enter the floor');
         }
-        for(const cluster of clusters){assert(cluster.length>100);const sole=Math.min(...cluster.map(p=>p.p[1]));minSole=Math.min(minSole,sole);maxSole=Math.max(maxSole,sole);assert(sole>=.099&&sole<=.104,'both soles stay on their100mm platform');}
+        for(const cluster of clusters){assert(cluster.length>100);const sole=Math.min(...cluster.map(p=>p.p[1]));minSole=Math.min(minSole,sole);maxSole=Math.max(maxSole,sole);assert(sole>=-.001&&sole<=.004,'both soles stay on the floor');}
       }
       for(const time of [CLAP_START,CLAP_END])assert(separation(draw(time-1e-5),draw(time+1e-5))<.001,'the real entry/return stays continuous');
       for(const time of [CLAP_END+.11427115,CLAP_END+.2908577,1.1]){

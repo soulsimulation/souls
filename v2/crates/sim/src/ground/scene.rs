@@ -602,8 +602,8 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots
-/// ([`under_slots`]) when it has one.
+/// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
+/// top ([`under_slots`]) when it has one.
 fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
     let Some(v) = tree
         .node(h)
@@ -611,8 +611,8 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
     else {
         return Ok(());
     };
-    // Each box's corners and foot in the thing's own frame, for the box under its slots.
-    let mut legs: Vec<([Xz; 4], i64)> = Vec::new();
+    // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
+    let mut legs: Vec<([Xz; 4], i64, i64)> = Vec::new();
     for r in row(&v) {
         let n: Vec<i64> = row(r)
             .iter()
@@ -635,7 +635,7 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
             y1: y1 + w.pos.y,
         });
         let l = |u: i64, v: i64| on_plane(&b, [u, v], 0).map(|p| [p.x, p.z]);
-        legs.push(([l(-hx, -hz)?, l(hx, -hz)?, l(hx, hz)?, l(-hx, hz)?], y0));
+        legs.push(([l(-hx, -hz)?, l(hx, -hz)?, l(hx, hz)?, l(-hx, hz)?], y0, y1));
     }
     if let Some(([x0, z0, x1, z1], y0, y1)) = under_slots(tree, h, &legs) {
         let c = |u: i64, v: i64| on_plane(x, [u, v], 0).map(|p| [p.x, p.z]);
@@ -654,6 +654,10 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
 /// its four legs: its seat plank or its top blocks nothing, and a body walked to it would stand inside it. So a thing
 /// with a slot above a step and within the body's height ([`STEP`] to [`BODY_HIGH`]: a seat, a surface, a bunk) also
 /// blocks the box its legs (its boxes that start below that slot) span, from their foot up to its highest such slot.
+/// A thing with no such slot whose boxes all end above a step and within the body's height, and do not stand in one
+/// line (a table laid for a meal, a sink: #5726), blocks the box they span up to where they end, which holds up its
+/// top: a body never stands under a top whose own part is too thin to be a box. Two posts in a line (a gate whose leaf
+/// is a door, not a box) are no such thing: the way between them stays open.
 /// The box is the legs' whole span, never taken in: a leg's own cut then never reaches past the box's, so two such
 /// things close together (a bench 950 mm from its table) block the strip between them as one, never leaving a pocket
 /// of ground sealed off by their legs (measured: a 140 mm inset sealed 13 pockets on Eden and Mars camp, none
@@ -663,7 +667,11 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
 /// inside that box no higher than a step (a place to stand in it: a kiosk's vendor, a bookshelf's bottom shelf). A
 /// walk to it ends beside it, as at any box (N9's spots, C15's reach), and its seats' stand points, measured against
 /// this ground when they are registered, are moved clear of it, never into a sealed pocket.
-fn under_slots(tree: &Tree, h: Handle, legs: &[([Xz; 4], i64)]) -> Option<([i64; 4], i64, i64)> {
+fn under_slots(
+    tree: &Tree,
+    h: Handle,
+    legs: &[([Xz; 4], i64, i64)],
+) -> Option<([i64; 4], i64, i64)> {
     // A thing whose kind says its ground stays open (a rack's parts hold joined parts in their slots, never a seat or a
     // top, and Souls build and take them down from inside): never a box under it, whatever its slots' heights.
     let fields = tree.node(h)?.fields();
@@ -672,7 +680,8 @@ fn under_slots(tree: &Tree, h: Handle, legs: &[([Xz; 4], i64)]) -> Option<([i64;
     }
     let slots: Vec<Vec3> = fields
         .get(&F_SLOTS)
-        .map(row)?
+        .map(row)
+        .unwrap_or_default()
         .iter()
         .filter_map(|r| {
             let r = row(r);
@@ -680,17 +689,23 @@ fn under_slots(tree: &Tree, h: Handle, legs: &[([Xz; 4], i64)]) -> Option<([i64;
             Some(Vec3::new(at(1)?, at(2)?, at(3)?))
         })
         .collect();
-    let top = slots
-        .iter()
-        .map(|p| p.y)
-        .filter(|y| *y > STEP * 1000 && *y <= BODY_HIGH * 1000)
-        .max()?;
-    let under: Vec<&([Xz; 4], i64)> = legs.iter().filter(|(_, y0)| *y0 < top).collect();
+    let within = |y: &i64| *y > STEP * 1000 && *y <= BODY_HIGH * 1000;
+    // A thing with no seat or surface slot whose boxes all end within the body's height holds up what lies on them
+    // there (#5726: a table's top, under 0.3 m and so no box of its own): the top is where its boxes end.
+    let tops = || legs.iter().map(|(_, _, y1)| *y1);
+    // Only boxes standing off one line hold a top: two posts in a line (a gate's) leave the way between them open.
+    let top = match slots.iter().map(|p| p.y).filter(within).max() {
+        Some(top) => top,
+        None => tops()
+            .max()
+            .filter(|_| tops().all(|y| within(&y)) && off_one_line(legs))?,
+    };
+    let under: Vec<&([Xz; 4], i64, i64)> = legs.iter().filter(|(_, y0, _)| *y0 < top).collect();
     if under.len() < 2 {
         return None;
     }
     let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
-    for p in under.iter().flat_map(|(r, _)| r) {
+    for p in under.iter().flat_map(|(r, _, _)| r) {
         bb = [
             bb[0].min(p[0]),
             bb[1].min(p[1]),
@@ -712,9 +727,39 @@ fn under_slots(tree: &Tree, h: Handle, legs: &[([Xz; 4], i64)]) -> Option<([i64;
     if stand_in || building {
         return None;
     }
-    let y0 = under.iter().map(|(_, y0)| *y0).min()?;
+    let y0 = under.iter().map(|(_, y0, _)| *y0).min()?;
     Some((bb, y0, top))
 }
+
+/// Whether the middles of boxes `legs` stand off one line: some middle lies more than [`OFF_LINE`] from the line
+/// through the two farthest apart.
+fn off_one_line(legs: &[([Xz; 4], i64, i64)]) -> bool {
+    let mids: Vec<[i128; 2]> = legs
+        .iter()
+        .map(|(r, _, _)| {
+            let s = |k: usize| r.iter().map(|p| i128::from(p[k])).sum::<i128>() / 4;
+            [s(0), s(1)]
+        })
+        .collect();
+    let gap = |a: [i128; 2], b: [i128; 2]| (a[0] - b[0]).pow(2) + (a[1] - b[1]).pow(2);
+    let Some((a, b)) = mids
+        .iter()
+        .flat_map(|a| mids.iter().map(move |b| (*a, *b)))
+        .max_by_key(|(a, b)| gap(*a, *b))
+    else {
+        return false;
+    };
+    let len = gap(a, b).isqrt();
+    len > 0
+        && mids.iter().any(|p| {
+            let cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+            cross.abs() > i128::from(OFF_LINE) * len
+        })
+}
+
+/// How far a box's middle must lie off the line through the others, µm, for [`under_slots`] to read them as holding a
+/// top rather than standing in a row.
+const OFF_LINE: i64 = 100_000;
 
 /// Whether floor `floor` is ground now: every floor is, but one marked [`F_WHILE_JOINED`] only while a part linked
 /// to its thing, beside it in the same parent (a beam beside a frame in its bay, joined to it), sits at the floor's

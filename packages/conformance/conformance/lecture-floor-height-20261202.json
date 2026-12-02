@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-02 conference stage 3 (#5269, #5669): a new revision of the Engine v2 entry eden:hall_lecture (content/kinds/hall/lecture.json; its reference is the hash of its bytes, so the old revision keeps its bytes, e.g. in v2/crates/replica/cases/form-rules-snapshot). The speaker's standing place and its stand point move from 100 mm up to the floor (0 mm), facing the slot's own way (yaw 0); the 100 mm dais is no longer drawn and the lectern's base, column and top stand 100 mm lower, on the floor; the entry gives its own walk box (solids_mm: the lectern alone, 700 by 534 mm, 1170 mm high) so the place behind it is clear floor; bounds 1600 by 1200 by 1600 mm. step_down now walks the speaker off to a new stand point, off_the_lectern, 1.2 m to the side on the floor, facing the way it walked. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}
