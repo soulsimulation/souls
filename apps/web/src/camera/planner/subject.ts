@@ -24,6 +24,9 @@ export type MemberIn = {
   height?: number;
   /** How much a partner counts in the centre and the size, 0 to 1 (1 without): the page fades a far partner out. */
   weight?: number;
+  /** C19: how much it is doing (0 to 1; the page: 1 while its drawn activity is not plain standing or walking). Its
+   *  face counts `1 + active` times. Unset: 0. */
+  active?: number;
 };
 /** A thing in use (a bench, a load, a ride): framed with the subject, never a wall. */
 export type ThingIn = { id: string; p: Vec3; radius: number; height: number };
@@ -48,7 +51,20 @@ export type SubjectIn = {
    *  activity. They are never the subject: not in its centre, its size or its forecast. A shot that keeps them in
    *  frame is preferred where it costs the followed Soul nothing. `weight` fades a far one out. */
   company?: readonly MemberIn[];
+  /** C19: the scene this subject belongs to (planner/subject-group.ts `Group.scene`): its id (the group's), its line
+   *  of action (radians, undirected; null for a circle) and centre (x, z), and whether to open on a high wide. A group,
+   *  or one of its members filmed closer, carries it; the planner keeps to one side of the line across the scene's
+   *  shots. Unset everywhere but there: Follow of one Soul never has it. */
+  scene?: SceneIn;
+  /** C21: set down by Broadcast, which cuts from one subject to the next: no opening high wide (it would be most of
+   *  every shot), unless the scene asks for one (`scene.wide`). Unset in Follow. */
+  direct?: true;
+  /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): a
+   *  new lead is then cut to only when its shot changes the framing clearly (the executor's MOTION.cutAngle or
+   *  cutSize); otherwise the camera eases to it from the view in hand. No jump cuts between near-identical framings. */
+  same?: true;
 };
+export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
 export const STEP = 0.25, HORIZON = 4, SAMPLES = HORIZON / STEP + 1;
@@ -305,7 +321,8 @@ export class SubjectModel {
     input.members.forEach((m, k) => {
       const w = k ? Math.max(0, Math.min(1, m.weight ?? 1)) : 2, f = k === 0 ? this.front : typeof m.facing === 'number' && Number.isFinite(m.facing) ? m.facing : null;
       if (k && w > 0) { lx += (m.p[0] - lead.p[0]) * w; lz += (m.p[2] - lead.p[2]) * w; lw += w; }
-      if (f !== null && w > 0 && !ride) faces.push(m.p[0], m.p[2], f, w);
+      // (C19: the face of a member that is doing something counts more)
+      if (f !== null && w > 0 && !ride) faces.push(m.p[0], m.p[2], f, m.active ? w * (1 + m.active) : w);
     });
     const company: number[] = [];
     for (const m of input.company ?? []) {
@@ -315,7 +332,7 @@ export class SubjectModel {
       lx += (m.p[0] - lead.p[0]) * w; lz += (m.p[2] - lead.p[2]) * w; lw += w;
     }
     for (const th of input.things ?? []) if (!ride && Math.hypot(th.p[0] - lead.p[0], th.p[2] - lead.p[2]) > 0.3) props.push(th.p[0], th.p[2], th.radius);
-    const line = ride ? null : this.moving ? this.front : lw > 0.5 && Math.hypot(lx, lz) > 0.3 * lw ? Math.atan2(lz, lx) : null;
+    const line = ride ? null : this.moving ? this.front : input.scene ? input.scene.line : lw > 0.5 && Math.hypot(lx, lz) > 0.3 * lw ? Math.atan2(lz, lx) : null;
     const goal = input.goal && !ride ? input.goal : null, goalDist = goal ? Math.hypot(goal[0] - cx, goal[2] - cz) : Infinity;
     return {
       faces, props, company, line, goal, goalDist, roam, beat: this.beat, beatKind: this.beatKind, moment: this.moment, walked: this.moving ? t - this.since : 0, stood: this.moving ? 0 : t - this.since,

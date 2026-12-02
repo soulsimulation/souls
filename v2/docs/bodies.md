@@ -93,8 +93,12 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    off a point it may stand on and reach clear of every doorway and stair while another body stands within 1.4 m of
    the point (#5279 follow-up). Such an end carries field 7 (how far short, mm) and field 11, the other body nearest
    the point then (within 1.4 m). A walk to its own granted spot ends so only when a
-   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. A
-   place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. Places
+   granted for two points a step apart keep both bodies' radii from each other (#5605), except from a place a crew's
+   member holds (or one of two Souls walking hand in hand): the world moves it with its load or keeps it at its grip.
+   Two places of one thing keep no room from each other either, as its def spaced them: a walk to a point within a
+   loose load's stand places (its ends and sides widened by 150 mm) is to that load's place, and a member's walk to its
+   place in an activity (a handshake, holding hands) is to that activity's. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at
@@ -127,7 +131,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    link its row keeps where it last stood. **Every body a restart starts stands at a point it may stand on, and its
    next move is answered from there.** A logged body where it may not stand (an older log, a kill mid-climb out of a
    seat, an edit since) is resumed by one rule, in order: carried on along a clean way, never through a cut, to a
-   landing or the floor's nearest legal point (`climb-out`, `resume-nearest`); else seated again in the seat it was
+   landing or the floor's nearest legal point (`climb-out`, `resume-nearest`), its height kept and no faster up or
+   down than a walk climbs (`slots::step_down_track`), so a body logged over its floor but more than 35 mm above it
+   (killed during a step down from a raised standing slot, #5695) is carried on down to the floor under it
+   (`climb-out`), never set down at once; else seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
    `resume-seated-other`); else placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
@@ -142,6 +149,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    reads as it reads the ladder's; the next row heals the log. Left out, by name, while the others start: only a body
    with no recorded build, or one whose ground holds no legal point for its build at all (a world with no ground).
    One bad row never leaves a world refusing every move.
+   A load a restart finds riding its carry is set down where it was (`souls:carry-set-down`, why
+   `souls:world-restarted`), and its crew's node says so (`sim::activity::carry::F_SET_DOWN`, #5665) until the crew
+   holds anything again or its own lift, take, put or set-down runs. A walk that still names that crew, sent before the restart or after, is refused, never walked
+   as its Soul's own: `in-a-crew` while the load goes down, `crew.load-set-down` once it is down, each saying the load
+   was set down, with `activity:leave <crew>` as the next step.
 
 ## The controller (B1)
 
@@ -214,7 +226,16 @@ seat (`Controller::glide`: a short straight move of the root by a time, eased `u
 contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
 long as a sit's lowering), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
 support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
-pushed under a table) the body is handed over at contact as before. A sit (not a lie) turns the body the way the seat
+pushed under a table) the body is handed over at contact as before. A body that stood in a standing slot (its point
+is where the feet are, perhaps raised: a lectern 100 mm, a phone box 120 mm, a stage 940 mm) is neither glided nor
+handed over at once (#5669): at the rise's contact it is on the floor's frame at the slot's point, its height kept,
+and the world carries it to the stand point at walking speed and no faster up or down than a walk climbs the
+steepest ground (`slots::step_down_track`, `slots::CLIMB_RATE`): at most 70 mm sideways and 35 mm up or down a tick.
+While its line is over the floor's cut (its thing's own boxes, the solids a thing is registered with) it keeps the
+slot's height, and it comes down only where the line first stands on the floor, so it never sinks into a collider.
+With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`. A
+stage whose entry gives no solids (only `geometry.bounds_mm`) has no cut under it, so its step down is one straight
+line through its drawn deck: steps or a ramp are content. A sit (not a lie) turns the body the way the seat
 faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
 seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
 body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the

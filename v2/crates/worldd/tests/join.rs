@@ -1247,8 +1247,13 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// Re-pinned by #5068 (#5385): the world writes what its default body is made of on its root at its first tick, one
 /// more record of its own (905 records, the same 2,331 motion samples; two farm runs write this pin). Main without that
 /// write writes the previous pin (58835756...), so the one record is the whole difference.
+/// Re-pinned by #5605 (#5691): a place granted for a point a step from another's keeps a body's room from it. The first
+/// walks are unchanged; in the second, ten Souls sent to points inside a neighbour's room end
+/// `done.as-near-as-the-crowd-allows` 0.70 to 0.74 m short, beside it, where main granted the place inside, walked
+/// them in and then made way and stepped them aside (25 make-way, 10 step-aside, 10 reroute events, none now): 873
+/// records, 1,682 motion samples. Main with only that spot rule writes this pin too, so the rule is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "9eb9798f8d8e50ad359a8c9afb738631353aefbc305c8fec8ebbdf6aecae72e4";
+    "3008656cca72e3487c7bd29223999e32f0cd7b8d5446c86046592efe1beec6de";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

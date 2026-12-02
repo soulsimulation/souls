@@ -2119,3 +2119,292 @@ fn p4e_boarding_a_cabin_at_its_stop_is_not_judged_for_the_way() {
     between(&mut w);
     sit_at(&mut w, 0, 0).expect("boarded at its stop");
 }
+
+/// Puts the first body into the chair's slot standing (a standing slot, #5669: its point is where the feet are),
+/// then starts its rise and runs to the rise's contact: the body, and the contact's time. Reach is not what these
+/// tests are about: every point is within it ([`Near`]).
+fn stood_then_rise(w: &mut World) -> (Id, i64) {
+    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let b = w.bodies[0];
+    let req = Request {
+        body: b,
+        thing: w.chair,
+        slot: None,
+        mv: &sit,
+        stance: Stance::Stand,
+    };
+    let r = w
+        .slots
+        .commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &[req],
+            0,
+        )
+        .remove(0)
+        .1;
+    r.expect("into the standing slot");
+    run_near_until(w, i64::MAX);
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+    let n = w
+        .slots
+        .rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            b,
+            &rise,
+            2_000_000,
+        )
+        .expect("rising");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    run_near_until(w, contact + 1);
+    (b, contact)
+}
+
+/// Fires every timer due before `until`, every point within reach ([`Near`]).
+fn run_near_until(w: &mut World, until: i64) {
+    while let Some(t) = w.due.fire(until) {
+        w.slots
+            .fire(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &t,
+            )
+            .expect("a move's timer");
+    }
+}
+
+/// #5669: a body that stood in a raised standing slot (a lectern's 100 mm, a phone box's 120 mm, a stage's 940 mm) is
+/// never set down at the floor's height at once: at the rise's contact it is on the floor's frame at the slot's point,
+/// its height kept, and the world carries it to the stand point, no tick moving it more than a walk's 70 mm sideways
+/// or a walk's 35 mm climb ([`super::CLIMB_RATE`]) up or down. A seat's rise is unchanged (the tests above).
+#[test]
+fn a_body_that_stood_in_a_raised_slot_steps_down_at_a_walk() {
+    let walk = crate::gaits::WALK.speed * 50_000 / 1_000_000;
+    // A walk up the steepest ground a body stands on (30°) climbs half its speed.
+    let climb = crate::gaits::WALK.speed / 2 * 50_000 / 1_000_000;
+    assert_eq!((walk, climb), (70_000, 35_000));
+    for height in [100_000, 120_000, 940_000] {
+        let mut w = world(Place { height, ..chair() });
+        let (b, contact) = stood_then_rise(&mut w);
+        let at = w.slots.place(w.chair).expect("the chair").clone();
+        let stand = at.stand().expect("a stand point");
+        let p = w.c.body(b).expect("a body").pose;
+        assert_eq!(p.frame.node, at.floor, "on the floor's frame");
+        assert_eq!(p.position, at.point, "at the slot's point, its height kept");
+        assert!(w.c.carried(b), "carried by the world");
+        let (mut t, mut last, mut ticks) = (contact, p.position, 0);
+        while w.c.carried(b) {
+            assert!(ticks < 200, "landed within 10 s");
+            t += 50_000;
+            ticks += 1;
+            assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+            let q = w.c.body(b).expect("a body").pose.position;
+            let side = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt();
+            assert!(
+                side <= i128::from(walk),
+                "{height} µm: {side} µm sideways in a tick"
+            );
+            assert!(
+                (q.y - last.y).abs() <= climb,
+                "{height} µm: {} µm up or down in a tick",
+                q.y - last.y
+            );
+            last = q;
+        }
+        let p = w.c.body(b).expect("a body").pose;
+        assert_eq!(
+            (p.position.x, p.position.y, p.position.z),
+            (stand.x, 0, stand.z)
+        );
+        assert!(matches!(p.support, Support::Surface { .. }));
+        assert!(ticks >= height / climb, "{ticks} ticks down {height} µm");
+        assert_eq!(w.c.input(b).expect("a body").stance, Stance::Stand);
+        assert_eq!(w.slots.holder(w.chair), None, "the slot is free");
+    }
+}
+
+/// #5669: a body that stood in a raised slot over its thing's own box (the floor cut back under it: the chair's
+/// footprint, as worldd registers a thing's solids) keeps the slot's height while it is over that cut, and comes down
+/// only where it stands on the floor: it never sinks into its thing's own box. Each tick is within a walk's limits.
+#[test]
+fn a_body_that_stood_over_its_things_box_comes_down_only_off_it() {
+    let height = 470_000;
+    let place = Place {
+        height,
+        stand: [0, 489_000],
+        ..chair()
+    };
+    let mut w = world_with(place, Vec3::new(0, height, 20_000), 528, 700_000);
+    w.slots.footprint(
+        w.chair,
+        vec![[
+            [-250_000, -250_000],
+            [250_000, -250_000],
+            [250_000, 228_000],
+            [-250_000, 228_000],
+        ]],
+    );
+    let (b, contact) = stood_then_rise(&mut w);
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(
+        p.position,
+        Vec3::new(0, height, 20_000),
+        "at the slot's point"
+    );
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let (mut t, mut last, mut over) = (contact, p.position, 0);
+    while w.c.carried(b) {
+        assert!(t < contact + 10_000_000, "landed within 10 s");
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+        let q = w.c.body(b).expect("a body").pose.position;
+        let side = (i128::from(q.x - last.x).pow(2) + i128::from(q.z - last.z).pow(2)).isqrt();
+        assert!(side <= 70_000, "{side} µm sideways in a tick");
+        assert!(
+            (q.y - last.y).abs() <= 35_000,
+            "{} µm up or down",
+            q.y - last.y
+        );
+        let flat = Vec3::new(q.x, 0, q.z);
+        if w.floors[&fixture(1)]
+            .place(b, frame, flat, Quat::IDENTITY)
+            .is_err()
+        {
+            over += 1;
+            assert_eq!(q.y, height, "over the cut at its slot's height: {q:?}");
+        }
+        last = q;
+    }
+    assert!(over > 0, "it crossed the cut");
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!((p.position.x, p.position.y, p.position.z), (0, 0, 529_000));
+    assert!(matches!(p.support, Support::Surface { .. }));
+}
+
+/// #5669: a body that stood in a raised slot whose step to its stand point is no way out (no footprint for the
+/// thing, the floor cut back under its slot) is never put at the stand point at once, as a seat's sitter is: with no
+/// climb out either, its rise is refused `off-surface` and it stays in its slot, the slot held.
+#[test]
+fn a_body_that_stood_with_no_way_down_is_refused_never_put_down() {
+    let place = Place {
+        height: 470_000,
+        stand: [0, 489_000],
+        ..chair()
+    };
+    let mut w = world_with(place, Vec3::new(0, 470_000, 20_000), 528, 700_000);
+    let (b, _) = stood_then_rise(&mut w);
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(p.support, Support::Slot, "still in its slot: {p:?}");
+    assert!(!w.c.carried(b));
+    assert_eq!(w.slots.holder(w.chair), Some(b), "its slot still held");
+}
+
+/// Fires every timer due before `until`, every point within reach ([`Near`]): the names of the refusals the places
+/// answered with.
+fn refused_until(w: &mut World, until: i64) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    while let Some(t) = w.due.fire(until) {
+        let fired = w
+            .slots
+            .fire(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &t,
+            )
+            .expect("a move's timer");
+        if let (_, Some(Err(r))) = fired {
+            out.push(r.name);
+        }
+    }
+    out
+}
+
+/// #5695: a body boxed in a raised standing slot (no way to its stand point, no climb out) whose rise a walk cuts
+/// short by taking its legs (`give_way`) is never left waiting: it is answered by name (`off-surface`), nothing is left
+/// running, and it stays in its slot, the slot held. While the walk holds its legs a new rise is refused at once, by
+/// name; once the walk ends a new rise is taken and answered by name again.
+#[test]
+fn a_boxed_in_body_that_stood_answers_by_name_and_takes_a_new_order() {
+    let place = Place {
+        height: 470_000,
+        stand: [0, 489_000],
+        ..chair()
+    };
+    let mut w = world_with(place, Vec3::new(0, 470_000, 20_000), 528, 700_000);
+    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let b = w.bodies[0];
+    let req = Request {
+        body: b,
+        thing: w.chair,
+        slot: None,
+        mv: &sit,
+        stance: Stance::Stand,
+    };
+    let r = w
+        .slots
+        .commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &[req],
+            0,
+        )
+        .remove(0)
+        .1;
+    r.expect("into the standing slot");
+    assert!(refused_until(&mut w, i64::MAX).is_empty());
+    let rise_now = |w: &mut World, now: i64| {
+        w.slots.rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            b,
+            &rise,
+            now,
+        )
+    };
+    let in_slot = |w: &World| {
+        assert!(
+            w.due.is_empty() && w.moves.is_empty(),
+            "nothing left running"
+        );
+        assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+        assert!(!w.c.carried(b), "never moved");
+        assert_eq!(w.slots.held_by(b), Some(w.chair), "its slot still held");
+    };
+    rise_now(&mut w, 2_000_000).expect("rising");
+    let d = w.c.claim(b, &walk_shape()).expect("a walk takes the legs");
+    assert_eq!(refused_until(&mut w, i64::MAX), vec!["off-surface"]);
+    in_slot(&w);
+    let r = rise_now(&mut w, 10_000_000).expect_err("its legs are the walk's");
+    assert!(!r.name.is_empty(), "refused by name");
+    in_slot(&w);
+    w.c.release(b, d).expect("the walk ends");
+    rise_now(&mut w, 20_000_000).expect("a new order is taken");
+    assert_eq!(refused_until(&mut w, i64::MAX), vec!["off-surface"]);
+    in_slot(&w);
+}

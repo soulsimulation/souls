@@ -747,6 +747,86 @@ fn a_thing_borrowing_an_entry_sits_at_its_own_slots() {
     );
 }
 
+/// A court far from the world's origin, as Eden 2026 places its tennis courts (an area with no pose: its outline in the
+/// world's frame, 12 m across x and 18 m along z): `kind` its kind's name, `entry` the entry it names, if any.
+fn with_court(kind: &str, entry: Option<&str>) -> String {
+    let entry = entry.map_or(String::new(), |e| format!(r#""entry": "{e}", "#));
+    let text = SMALL
+        .replace(
+            r#"{"ref": "core-lake@1", "hash": "dd", "name": "core:lake", "form": "area"}"#,
+            &format!(
+                r#"{{"ref": "core-lake@1", "hash": "dd", "name": "core:lake", "form": "area"}},
+    {{"ref": "core-tennis-court@2", "hash": "ee", "name": "{kind}", "form": "area"}}"#
+            ),
+        )
+        .replace(
+            r#"    {"id": "e_lake""#,
+            &format!(
+                r#"    {{"id": "e_court", "def": "core-tennis-court@2", "ref": "core-tennis-court@2", "parent": null,
+     "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-court", {entry}"worldShape": true,
+     "shape": {{"area": [[93500, 94500], [105500, 94500], [105500, 112500], [93500, 112500]]}}}},
+    {{"id": "e_lake""#
+            ),
+        );
+    assert_ne!(text, SMALL);
+    text
+}
+
+/// A tennis court's play spots lie inside its lines: a thing drawn by its outline with no slots of its own (an area
+/// placed with no pose, at the world's origin) has its entry's places laid on that outline, the entry's long side
+/// along the court's, not about the origin, about 100 m away. Its kind's own entry (`eden:tennis_court`) and the one
+/// Eden's map names (field 27, on a thing of kind `core:tennis_court`) give the same places. Read from the tree, so a
+/// world already saved gets them at its next start.
+#[test]
+fn a_courts_play_spots_lie_inside_its_outline() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let court = replica::rules::json::parse(
+        &std::fs::read_to_string(format!("{root}/content/kinds/play/tennis_court.json"))
+            .expect("the tennis court's entry"),
+    )
+    .unwrap();
+    let entries = [("eden:tennis_court".to_owned(), court)];
+    let mut seen = Vec::new();
+    for (kind, entry) in [
+        ("eden:tennis_court", None),
+        ("core:tennis_court", Some("eden:tennis_court")),
+    ] {
+        let im = load(&with_court(kind, entry)).expect("loads");
+        let (seats, all) = import_eden::body_slots(&im.tree, &entries);
+        let id = im.nodes["e_court"];
+        let got: Vec<_> = seats.iter().filter(|s| s.thing == id).collect();
+        assert_eq!((got.len(), all), (4, 4), "{kind}: the court's four places");
+        let inside = |p: replica::pose::Vec3| {
+            (94_000_000..=105_000_000).contains(&p.x) && (95_000_000..=112_000_000).contains(&p.z)
+        };
+        for s in &got {
+            assert!(
+                inside(s.at) && inside(s.stand),
+                "{kind}: slot {} at {:?}, stand {:?}, inside the court and half a metre from its edge",
+                s.slot,
+                s.at,
+                s.stand
+            );
+        }
+        // Sides a (slots 1 and 2) and b (3 and 4) face each other across the net, the court's middle along z.
+        assert!(
+            got.iter()
+                .all(|s| (s.slot <= 2) == (s.at.z > 103_500_000) && s.at.z != 103_500_000),
+            "{kind}: the two sides across the net: {got:?}"
+        );
+        // One thing alone (a god edit's placed court) is read the same way, from its own fields.
+        let n = im.tree.node(im.tree.handle(id).unwrap()).unwrap();
+        let one = import_eden::body_slots_of(id, n.kind().as_str(), n.fields(), &entries);
+        assert_eq!(one, seats);
+        seen.push(
+            got.iter()
+                .map(|s| (s.slot, s.at, s.stand))
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(seen[0], seen[1], "the kind's own entry and a named one");
+}
+
 /// 0.135 E16: a slot whose `most` is above one has that many places: its point and the others, a standard body's
 /// clearance diameter (560 mm) apart, nearest first, each body's clearance circle inside the thing's footprint. A
 /// tent's `sleep` (`most: 2`, at z -300 mm in a 1981 x 2500 mm tent) gets one more place 560 mm to its side; a slot

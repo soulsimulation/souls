@@ -41,7 +41,7 @@ image = (
 ASSETS = os.path.join(SRC, "assets") if SRC else None
 if ASSETS and os.path.exists(os.path.join(ASSETS, "manifest.json")):
     image = image.add_local_dir(ASSETS, "/assets-in", copy=True).run_commands(
-        "node /assets-in/pull.mjs --manifest /assets-in/manifest.json --dest /tmp/assets-tree --cache /asset-cache --quiet"
+        "node /assets-in/tools/assets/pull.mjs --manifest /assets-in/manifest.json --dest /tmp/assets-tree --cache /asset-cache --quiet"
         " && rm -rf /tmp/assets-tree && echo \"cached assets $(sha256sum /assets-in/manifest.json | cut -d' ' -f1)\"")
 # Prebuilt dependency layer (lane gate-cost, 2026-10-26, MODAL-POLICY rule 3): remote-suite.sh stages the source ref's
 # pnpm-lock.yaml (+ pnpm-workspace.yaml, whose overrides the lockfile records) in <stage>/deps. Copied into the image,

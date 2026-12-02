@@ -197,6 +197,8 @@ async fn main() {
         }));
     }
     tokio::spawn(world_link::run(gw.clone(), PathBuf::from(world)));
+    // A grant with no socket past the resume window is let go; the hub's gauge is logged every 5 min.
+    tokio::spawn(gatewayd::tidy(gw.clone()));
     // The tokens file is looked at every 2 s, so a pairing or a revoke (W9, #2827) holds within seconds. It is read
     // through the source, which reads it only when it changed and keeps the tokens minted in memory (a helper's,
     // #3727, and a browser's): replacing the store whole dropped them within 2 s.

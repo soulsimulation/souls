@@ -958,14 +958,19 @@ impl Bodies {
                             )?;
                             self.free_near(s, m, build)
                         } else {
-                            sim::slots::placed_off(
+                            let mut m = sim::slots::placed_off(
                                 s,
                                 body.id,
                                 p.frame,
                                 p.position,
                                 p.orientation,
                                 build,
-                            )?
+                            )?;
+                            // Carried on from where the log had it, its height included (#5695).
+                            if clean.is_some() {
+                                m.pose.position.y = p.position.y;
+                            }
+                            m
                         }
                     }
                     None => {
@@ -989,11 +994,13 @@ impl Bodies {
         self.add_body_built(family.clone(), body, build)?;
         let from = logged.position;
         match resume {
+            // Carried no faster up or down than a walk climbs (#5695): a body killed high on a step down from a raised
+            // standing slot comes down at the step's own pace, never dropped.
             Some((floor, Some(to), r)) => {
                 match self
                     .runner
                     .controller
-                    .carry(id, sim::slots::climb_track(floor, to))
+                    .carry(id, sim::slots::step_down_track(floor, from, from, to))
                 {
                     Ok(()) => self.restarted_as(id, r.name(), floor, from, to),
                     // Not carried after all: never left where it may not stand. Placed at its floor's nearest free
@@ -2484,7 +2491,13 @@ impl Bodies {
                 .map(|b| b.pose.position)
                 .chain(moved.iter().map(|&(_, _, to)| to))
                 .collect();
-            let Some(to) = sim::unstick::aside(&self.town, node, from, line, &taken) else {
+            let walks = |to| {
+                self.runner
+                    .controller
+                    .body(s)
+                    .is_some_and(|b| self.town.may_walk_to(b, to))
+            };
+            let Some(to) = sim::unstick::aside(&self.town, node, from, line, &taken, walks) else {
                 continue;
             };
             let track = sim::controller::Track {
@@ -2785,8 +2798,10 @@ impl Bodies {
 
     /// A walk the world starts for `body` to `to` on `node`, in its axes, under `id` (0.135 G3): N7's walk as an
     /// intent's, but nothing else is committed with it, so no other body's waiting sit, lie or rise result is taken or
-    /// lost (that is [`Bodies::start`]'s, with its answers).
-    fn walk_own(&mut self, body: Id, node: Id, to: Vec3, id: Id) -> R<()> {
+    /// lost (that is [`Bodies::start`]'s, with its answers). Its place is one of `activity`'s: the spot tables keep no
+    /// room between two places of one activity, as its def spaced them (#5605: holding hands, 0.5 m apart).
+    fn walk_own(&mut self, body: Id, node: Id, to: Vec3, id: Id, activity: Id) -> R<()> {
+        self.runner.places_of([(id, activity)]);
         let goal = self.goal(body, node, Some(Vec3::new(to.x, 0, to.z)));
         self.replace(body);
         let walk = Box::new(Route::sent(WALK, self.runner.tick));
@@ -2841,7 +2856,7 @@ impl Bodies {
                 self.place_moves.remove(&(activity, body));
             } else if !near
                 && let Ok(id) = self.mint.mint()
-                && self.walk_own(body, node, to, id).is_ok()
+                && self.walk_own(body, node, to, id, activity).is_ok()
             {
                 self.place_moves.insert((activity, body), id);
                 continue;

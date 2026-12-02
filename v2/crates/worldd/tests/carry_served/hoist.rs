@@ -549,7 +549,7 @@ fn serve_again(dir: &Path, socket: &Path) -> Served {
         .env_remove("SOULS_BACKUP_KEY_FILE")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .expect("worldd serve starts again");
     let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");
