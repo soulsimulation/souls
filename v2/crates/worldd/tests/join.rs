@@ -1222,6 +1222,18 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
     for (n, p) in &last {
         println!("DIAG last {n:?} {p:?}");
     }
+    let mut names: BTreeMap<String, usize> = BTreeMap::new();
+    for r in records.iter().filter(|r| !sim::recorder::is_input(r)) {
+        for e in Part::read(r).unwrap().effects {
+            for ev in e.events.iter().flatten() {
+                *names.entry(ev.name.as_str().to_owned()).or_default() += 1;
+                if ev.name.as_str() == "souls:move-ended" {
+                    println!("DIAG ended {:?}", ev.fields);
+                }
+            }
+        }
+    }
+    println!("DIAG names {names:?}");
     let v: Vec<(&Id, &Vec3)> = last.iter().collect();
     for i in 0..v.len() {
         for j in i + 1..v.len() {
