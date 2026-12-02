@@ -148,8 +148,10 @@ export async function runCase(c, { dir, filmIt = false, log = () => {} }) {
     assert.equal(createHash('sha256').update(served).digest('hex'), config.soulClient.sha256, 'the served client is the one the world names');
     const client = join(dir, 'served-client.mjs'); writeFileSync(client, served);
     for (const [i, s] of c.people.entries()) seats.push(await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i, record }));
-    const found = (await seats[0].cli('find', c.thing.name)).found?.filter((n) => n.name === c.thing.name) ?? [];
-    assert.equal(found.length, 1, `one ${c.thing.name} in the world`);
+    // by name and kind, as the conference rehearsal finds its lectern: a name alone can match a place of the thing too
+    const kind = JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8')).kind;
+    const named = (await seats[0].cli('find', c.thing.name)).found ?? [], found = named.filter((n) => n.name === c.thing.name && n.kind === kind);
+    assert.equal(found.length, 1, `one ${c.thing.name} of kind ${kind} in the world; find gave ${JSON.stringify(named.map((n) => [n.name, n.kind]))}`);
     const id = found[0].id;
     report.thing = id; save();
     if (filmIt) {
