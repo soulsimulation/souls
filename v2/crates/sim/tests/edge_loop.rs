@@ -177,7 +177,7 @@ impl Walked {
     fn text(&self) -> String {
         format!(
             "arrived {:?} ms, {} ticks, at ({}, {}) mm, ended {:?}; lines: {} new, {} off, {} at a piece's end, \
-             {} refused; rows {}",
+             {} refused, {} by the next piece's line; rows {}",
             self.arrived.map(|t| t / 1000),
             self.rows.len() - 1,
             self.end().x / 1000,
@@ -187,6 +187,7 @@ impl Walked {
             self.spent.lines_off,
             self.spent.lines_end,
             self.spent.lines_blocked,
+            self.spent.lines_by_route,
             self.digest()
         )
     }
@@ -425,7 +426,7 @@ fn sweep() {
                 let name = format!("{}{n}.{k}", if passage { "p" } else { "w" });
                 match walked(&mut t, a, b) {
                     Ok(w) => println!(
-                        "sweep {name} rows={} arrived={} off={} refused={} ended={}",
+                        "sweep {name} rows={} arrived={} off={} refused={} ended={} by_route={}",
                         w.digest(),
                         w.arrived.map_or(-1, |t| t / 1000),
                         dist(w.end(), b) / 1000,
@@ -433,6 +434,7 @@ fn sweep() {
                         w.ended
                             .first()
                             .map_or("-", |e| e.split(':').next().unwrap_or("-")),
+                        w.spent.lines_by_route,
                     ),
                     Err(e) => println!("sweep {name} no-plan={e}"),
                 }
