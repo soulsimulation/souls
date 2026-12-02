@@ -974,6 +974,11 @@ mod leave_tests {
         leave_child(true, false, false, true);
     }
 
+    #[test]
+    fn standing_holder_leave_is_immediate_when_another_real_holder_remains() {
+        leave_child(true, false, true, false);
+    }
+
     fn leave_child(carrying: bool, check_recovery: bool, standing: bool, lower: bool) {
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
@@ -1294,7 +1299,7 @@ mod leave_tests {
             )
             .unwrap();
         }
-        if carrying {
+        if carrying && !standing {
             let mut carry = Carry::new(
                 child,
                 load,
@@ -1442,7 +1447,16 @@ mod leave_tests {
         }
         e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 2_000);
         assert_eq!(e.member_waits.contains_key(&parent), carrying);
-        if carrying {
+        if standing && carrying {
+            assert_eq!(e.activities.members(child).unwrap().len(), 1);
+            assert_eq!(e.activities.members(child).unwrap()[0].body, partner);
+            assert!(e.activities.holder(partner).is_some());
+            let current = e.member_tree(&tree).unwrap();
+            let node = current.node(current.handle(load).unwrap()).unwrap();
+            assert_eq!(node.parent(), Some(plan));
+            assert_eq!(node.slot(), Some(1));
+        }
+        if carrying && !standing {
             let mut current = e.member_tree(&tree).unwrap();
             assert_eq!(
                 current
