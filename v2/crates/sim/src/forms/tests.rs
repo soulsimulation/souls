@@ -1737,45 +1737,59 @@ fn a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_sta
         Some(crate::controller::Stance::Stand),
         "held standing"
     );
-    let was = b.c.body(body).expect("body").pose.position;
+    // What holds the body before: the slot's driver, holding its legs. A move made there leaves it as it is.
+    let hold = b.c.claims(body).expect("claims").running().clone();
     let press = b
         .library
         .iter()
         .find(|m| m.name.as_str() == "souls:press")
         .expect("press")
         .clone();
-    let mut mv = press.clone();
-    mv.name = Name::new("test:jump").expect("a name");
-    mv.claims.push(Want::All(Class::Locomotion));
-    mv.blocks.push(Class::Locomotion);
-    mv.reach = 20_000_000;
-    b.library.push(mv);
+    // A move that claims only the legs (as a jump does), and one that claims the legs and a hand.
+    for (n, legs_only) in [("test:hop", true), ("test:twirl", false)] {
+        let mut mv = press.clone();
+        mv.name = Name::new(n).expect("a name");
+        if legs_only {
+            mv.claims = vec![Want::All(Class::Locomotion)];
+            mv.blocks = vec![Class::Locomotion];
+        } else {
+            mv.claims.push(Want::All(Class::Locomotion));
+            mv.blocks.push(Class::Locomotion);
+        }
+        mv.reach = 20_000_000;
+        b.library.push(mv);
+    }
     b.snap.far = true;
-    let jump = Step::Move {
-        name: Name::new("test:jump").expect("a name"),
-        at: None,
-        on: None,
-        repeat: None,
-    };
-    b.steps(body, body, vec![jump], intent(body, 1), Limits::default())
-        .expect("started");
-    b.run(30_000_000);
-    let e = b.forms.ended.pop().expect("ended");
-    let held = b.slots.as_ref().and_then(|s| s.held_by(body));
-    let now = b.c.body(body).expect("body").pose.position;
-    println!(
-        "#5430: standing in a slot, test:jump ended {}, body in {held:?}, moved {:?}",
-        e.how.as_str(),
-        (now.x - was.x, now.y - was.y, now.z - was.z)
-    );
-    assert_eq!(e.how.as_str(), "done", "not resource-held");
-    assert_eq!(held, Some(chair), "still held in its slot");
-    assert_eq!(now, was, "at the same point");
-    assert_eq!(
-        b.slots.as_ref().and_then(|s| s.stance(body)),
-        Some(crate::controller::Stance::Stand),
-        "still standing"
-    );
+    for (k, n) in ["test:hop", "test:twirl"].into_iter().enumerate() {
+        let mv = Step::Move {
+            name: Name::new(n).expect("a name"),
+            at: None,
+            on: None,
+            repeat: None,
+        };
+        let i = intent(body, 1 + k as u64);
+        b.steps(body, body, vec![mv], i, Limits::default())
+            .expect("started");
+        b.run(30_000_000);
+        let e = b.forms.ended.pop().expect("ended");
+        let held = b.slots.as_ref().and_then(|s| s.held_by(body));
+        println!(
+            "#5430: standing in a slot, {n} ended {}, body in {held:?}",
+            e.how.as_str()
+        );
+        assert_eq!(e.how.as_str(), "done", "{n}: not resource-held");
+        assert_eq!(held, Some(chair), "{n}: still held in its slot");
+        assert_eq!(
+            b.slots.as_ref().and_then(|s| s.stance(body)),
+            Some(crate::controller::Stance::Stand),
+            "{n}: still standing"
+        );
+        assert_eq!(
+            b.c.claims(body).expect("claims").running(),
+            &hold,
+            "{n}: the slot's driver still holds the legs, and nothing else is left running"
+        );
+    }
 }
 
 /// 0.135 E17: a form's own `walk_to` while the body is in a slot of the thing. A form that leaves the body there (a
