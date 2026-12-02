@@ -2913,8 +2913,9 @@ impl Bodies {
                 fallbacks: Vec::new(),
             },
         )]);
+        // A rise under way is answered when it is committed, not here: only one refused now is left out.
         if let Some(back) = back
-            && started.iter().any(|(i, r)| *i == id && r.is_ok())
+            && !started.iter().any(|(i, r)| *i == id && r.is_err())
         {
             self.step_back.insert(body, back);
         }

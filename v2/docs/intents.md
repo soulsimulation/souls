@@ -159,9 +159,12 @@ rise to the seat's stand point), and the form's links end as the seat is left, a
 seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, which links nothing, are left to the
 wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
 (#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
-steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold:
-a gone speaker no longer keeps the lectern, and the lecture can pass to another speaker or lapse. The hold is read back
-from the world after a restart too.
+steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
+A standing slot's stand point is the slot's own point, where the next Soul to take it goes, so once off it the world
+walks the body 1 m back from what it faced there (else to its left or right, else it stays), by the walk every walk
+intent takes. A gone speaker no longer keeps the lectern, and the lecture can pass to another speaker or lapse. The hold
+is read back from the world after a restart too; a restart between the step off and the walk back leaves the body
+standing where it stepped off.
 
 ## Versions and the checker
 
