@@ -8,21 +8,21 @@
   },
   "points": {
     "by_the_deck": { "role": "stand", "at_mm": [0, 0, -2200], "yaw_mdeg": 0 },
-    "by_spot_1": { "role": "stand", "at_mm": [-1100, 0, 0], "yaw_mdeg": 180000 },
+    "by_spot_1": { "role": "stand", "at_mm": [-1100, 0, 0], "yaw_mdeg": 145491 },
     "by_spot_2": { "role": "stand", "at_mm": [0, 0, 0], "yaw_mdeg": 180000 },
-    "by_spot_3": { "role": "stand", "at_mm": [1100, 0, 0], "yaw_mdeg": 180000 },
-    "by_spot_4": { "role": "stand", "at_mm": [-1100, 0, 1300], "yaw_mdeg": 180000 },
+    "by_spot_3": { "role": "stand", "at_mm": [1100, 0, 0], "yaw_mdeg": 214509 },
+    "by_spot_4": { "role": "stand", "at_mm": [-1100, 0, 1300], "yaw_mdeg": 159228 },
     "by_spot_5": { "role": "stand", "at_mm": [0, 0, 1300], "yaw_mdeg": 180000 },
-    "by_spot_6": { "role": "stand", "at_mm": [1100, 0, 1300], "yaw_mdeg": 180000 }
+    "by_spot_6": { "role": "stand", "at_mm": [1100, 0, 1300], "yaw_mdeg": 200772 }
   },
   "slots": {
     "at_the_deck": { "admits": "body", "most": 1, "at_mm": [0, 0, -2200], "stand": "by_the_deck" },
-    "spot_1": { "admits": "body", "most": 1, "at_mm": [-1100, 0, 0], "stand": "by_spot_1" },
-    "spot_2": { "admits": "body", "most": 1, "at_mm": [0, 0, 0], "stand": "by_spot_2" },
-    "spot_3": { "admits": "body", "most": 1, "at_mm": [1100, 0, 0], "stand": "by_spot_3" },
-    "spot_4": { "admits": "body", "most": 1, "at_mm": [-1100, 0, 1300], "stand": "by_spot_4" },
-    "spot_5": { "admits": "body", "most": 1, "at_mm": [0, 0, 1300], "stand": "by_spot_5" },
-    "spot_6": { "admits": "body", "most": 1, "at_mm": [1100, 0, 1300], "stand": "by_spot_6" }
+    "spot_1": { "admits": "body", "most": 1, "at_mm": [-1100, 0, 0], "yaw_mdeg": 145491, "stand": "by_spot_1" },
+    "spot_2": { "admits": "body", "most": 1, "at_mm": [0, 0, 0], "yaw_mdeg": 180000, "stand": "by_spot_2" },
+    "spot_3": { "admits": "body", "most": 1, "at_mm": [1100, 0, 0], "yaw_mdeg": 214509, "stand": "by_spot_3" },
+    "spot_4": { "admits": "body", "most": 1, "at_mm": [-1100, 0, 1300], "yaw_mdeg": 159228, "stand": "by_spot_4" },
+    "spot_5": { "admits": "body", "most": 1, "at_mm": [0, 0, 1300], "yaw_mdeg": 180000, "stand": "by_spot_5" },
+    "spot_6": { "admits": "body", "most": 1, "at_mm": [1100, 0, 1300], "yaw_mdeg": 200772, "stand": "by_spot_6" }
   },
   "geometry": { "bounds_mm": [3600, 200, 4800] },
   "roles": {

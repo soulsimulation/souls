@@ -87,6 +87,14 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
     assert.equal(e.points[e.slots[s].stand].role, 'stand', `${s} is a standing place`);
   }
   assert.ok(e.geometry.bounds_mm[1] < 220, 'the floor is walked over (below the lowest height a box blocks a body at)');
+  // Each dancer faces the deck (the maintainer's review of the first clip): a slot's yaw turns the thing's +z, so the
+  // way it faces, (sin, cos) of its yaw, points from the spot at the deck to within a degree.
+  const deck = e.slots.at_the_deck.at_mm, [dx, dz] = [0, deck[2] + 600];
+  for (const s of e.roles.dancer.places.slots) {
+    const { at_mm: [x, , z], yaw_mdeg: yaw } = e.slots[s], want = Math.atan2(dx - x, dz - z), got = (yaw / 1000) * Math.PI / 180;
+    assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < Math.PI / 180, `${s} faces the deck`);
+    assert.equal(e.points[e.slots[s].stand].yaw_mdeg, yaw, `${s}: its stand point faces the same way`);
+  }
   const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
   for (const [role, enter, exit] of [['dj', 'play_the_deck', 'stop_playing'], ['dancer', 'join_the_dance', 'leave_the_dance']]) {
     assert.equal(e.forms[enter].who, 'anyone');
