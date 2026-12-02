@@ -2,7 +2,7 @@
 // take turns. Beside the director's other tests (apps/web/test/world-director.test.ts), which run unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldDirector, CAST_HOLD, MIN_CUT, type DirectorInput, type Landmark } from '../WorldDirector.ts';
+import { WorldDirector, CAST_HOLD, HOLD_LIMIT, MIN_CUT, RIDE_SHARE, type DirectorInput, type Landmark } from '../WorldDirector.ts';
 
 const L: Landmark[] = [
   { id: 'commons', label: 'Commons', p: [35, 20, 35], target: [8, 1, 0] },
@@ -70,4 +70,36 @@ test('one cut clock: a cut made on another path (the planner\'s, a ride\'s) hold
   assert.ok(first(null) <= 40.5, 'with no other cut, the gesture is framed at its start');
   const held = first(39.75);
   assert.ok(held >= 39.75 + MIN_CUT && held <= 39.75 + MIN_CUT + 0.5, `framed at ${held}, the other cut at 39.75`);
+});
+
+test('no choice stays on screen 30 s without a cut: another subject or a town view (#5708)', () => {
+  // two Souls talking the whole time and nothing else happening: before, the talk was held for as long as it lasted
+  const talk = (t: number): DirectorInput => ({ bodies: [body('a', 0, 0, 'idle'), body('b', 1, 0, 'idle'), body('w', 40, 0.9 * t, 'walk')],
+    speaking: new Map([['a', { thread: 't', at: t - 1 }], ['b', { thread: 't', at: t - 2 }]]), now: t, landmarks: L });
+  const keys = run(new WorldDirector(2, { cast: true }), talk, 0, 200);
+  for (let i = 0; i + 1 < keys.length; i++) assert.ok(keys[i + 1].t - keys[i].t <= HOLD_LIMIT + 0.25, `${keys[i].key} held ${keys[i + 1].t - keys[i].t} s`);
+  assert.ok(keys.filter((k) => k.key.startsWith('conversation:')).length >= 2, 'the talk is come back to: ' + keys.map((k) => k.key).join());
+  // a cut on another path (the planner's fresh angle) restarts the count: the talk is kept
+  const d = new WorldDirector(2, { cast: true }), kept: string[] = [];
+  for (let t = 0; t < 120; t += 0.25) { if (t % 20 === 0) d.noteCut(t); kept.push(d.choose(talk(t))?.key ?? 'none'); }
+  assert.ok(kept.slice(80).every((k) => k.startsWith('conversation:')), [...new Set(kept)].join());
+  // without the option, as before: the talk held throughout
+  const plain = run(new WorldDirector(2), talk, 0, 200);
+  assert.ok(plain.some((k, i) => (plain[i + 1]?.t ?? 200) - k.t > 60), plain.map((k) => `${k.key}@${k.t}`).join());
+});
+
+test('a ride gets at most a quarter of any minute of air time, so of any 10 minutes (#5708)', () => {
+  // busy Eden: the balloon is the best thing on most of the time; two Souls busy are the rest
+  const ride = (t: number): DirectorInput => ({ bodies: [{ ...body('r', 10 * Math.cos(t / 30), 10 * Math.sin(t / 30), 'ride'), riding: true }, body('p', 40, 0, 'read'), body('q', -40, 0, 'paint')],
+    speaking: new Map(), now: t, landmarks: L });
+  const d = new WorldDirector(4, { cast: true }), on: boolean[] = [];
+  for (let t = 0; t < 600; t += 0.25) on.push(d.choose(ride(t))?.key === 'ride:r');
+  const sum = (a: number, b: number) => on.slice(a * 4, b * 4).filter(Boolean).length / 4;
+  for (let s = 0; s + 60 <= 600; s += 5) assert.ok(sum(s, s + 60) <= RIDE_SHARE * 60 + 0.5, `${sum(s, s + 60)} s of ${s}..${s + 60}`);
+  assert.ok(sum(0, 180) <= RIDE_SHARE * 180 + 0.5 && sum(0, 600) <= RIDE_SHARE * 600, `${sum(0, 180)} s of 3 minutes, ${sum(0, 600)} of 10`);
+  assert.ok(sum(0, 600) >= 0.15 * 600, `the ride is still shown: ${sum(0, 600)} s`);
+  // without the option, as before: the ride most of the time
+  const plain = new WorldDirector(4), was: boolean[] = [];
+  for (let t = 0; t < 600; t += 0.25) was.push(plain.choose(ride(t))?.key === 'ride:r');
+  assert.ok(was.filter(Boolean).length / 4 > 0.25 * 600, `${was.filter(Boolean).length / 4} s`);
 });

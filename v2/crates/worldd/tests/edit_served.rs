@@ -2397,6 +2397,8 @@ mod carry_round;
 mod edge_walk;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
+#[path = "edit_served/restart_overlap.rs"]
+mod restart_overlap;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
 #[path = "edit_served/two_bays.rs"]

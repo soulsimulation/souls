@@ -59,7 +59,9 @@ export class BroadcastStage {
     const pose = this.follow.pose;
     this.stuckSince = pose?.reason === 'stuck' ? this.stuckSince ?? now : null;
     const drawn = (id: string) => !!f.entities[id] || this.groups.some((x) => x.id === id);
-    const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn);
+    // #5708: the groups of three or more Souls, filmed whole now and then whatever the choice
+    const big = this.groups.filter((x) => x.members.length >= 3).map((x) => ({ id: x.id, age: this.t - x.since, cast: x.cast, members: x.members.map((m) => m.id) }));
+    const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big);
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;
@@ -74,8 +76,11 @@ export class BroadcastStage {
     if (!input) { this.leave(); return null; }
     // no jump cuts: when every Soul of the subject is in the picture already, a new lead is cut to only for a clear
     // change of framing (planner.ts `same`)
+    // (#5708: a fresh beat, made because the framing was held too long, is a cut to a clearly different one: on its
+    // first frame only)
     const souls = input.members.filter((m) => !!f.entities[m.id]);
-    if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
+    if (b.fresh && b !== this.beat) input.fresh = true;
+    else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     this.beat = b;
     return { pose: out, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead };

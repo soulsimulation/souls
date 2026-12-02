@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { REPO_ROOT } from '../../lib/paths.mjs';
+import { CASES } from './cases.mjs';
+import { commandFrom, lineFor, metresTo, sceneOf } from './join-once.mjs';
+
+const entryOf = (c) => JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8'));
+
+test('#5381: the meal has a talk\'s shape: a required cook at a place in the thing, diners who sit near, one form in and one out each', () => {
+  const e = entryOf(CASES.meal);
+  assert.deepEqual(e.roles.cook, { need: 'required', places: { in: 'this', slots: ['at_the_pot'] } });
+  assert.equal(e.slots.at_the_pot.at_mm[1], 0, 'the cook stands at floor height');
+  assert.deepEqual(e.roles.diner, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 6000 } });
+  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
+  for (const [role, enter, exit] of [['cook', 'take_the_pot', 'step_away_from_the_pot'], ['diner', 'sit_down_to_eat', 'leave_the_table']]) {
+    assert.equal(e.forms[enter].who, 'anyone');
+    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
+    assert.deepEqual(e.forms[exit].who, { link: role });
+    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
+  }
+});
+
+// The cook's line from the first walk's own look (id replaced): the lead role by name, a plain join last.
+const LINE = 'the shared meal (m1-2, 3.2 m) has free places: cook, diner (4). Joining walks you to your place and you stay until you send `leave m1-2`: `join m1-2 cook` or `join m1-2`';
+
+test('#5381: each seat takes its one command from the line its look gives; a plain join never takes the cook', () => {
+  assert.equal(lineFor({ to_join: ['a dance (n9, 8 m)', LINE] }, 'm1-2'), LINE);
+  assert.equal(lineFor({ to_join: [LINE] }, 'm1'), null, 'an id is matched whole');
+  assert.equal(commandFrom(LINE, 'cook'), 'join m1-2 cook');
+  assert.equal(commandFrom(LINE), 'join m1-2');
+  const taken = 'the shared meal (m1-2, 3.2 m, cook Cook) has free places: diner (3). Joining walks you to your place and you stay until you send `leave m1-2`: `join m1-2`';
+  assert.equal(commandFrom(taken, 'cook'), null, 'a taken cook has no command');
+  assert.equal(commandFrom(taken), 'join m1-2');
+});
+
+test('#5381: the meal world is the core kit\'s benches and the meal drawn from its own entry, and nothing else', () => {
+  const { template, map, entry } = sceneOf(CASES.meal);
+  const ops = template.batches[0].ops;
+  assert.deepEqual(ops.filter((o) => o.op === 'define').map((o) => o.def.name), ['core-shared_meal']);
+  assert.deepEqual(ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/shared_meal@1', 'core/bench@1', 'core/bench@1']);
+  assert.deepEqual(map.rows.map((r) => r.def).sort(), ['core/bench@1', 'core/shared_meal@1']);
+  assert.equal(map.rows.find((r) => r.def === 'core/shared_meal@1').entry, entry.kind);
+});
+
+test('#5381: how far a thing is, read from look\'s here list', () => {
+  assert.equal(metresTo({ here: ['bench-west (n2, 1.3 m)', 'meal-table (n1, 5.4 m)'] }, 'n1'), 5.4);
+  assert.equal(metresTo({ here: ['meal-table (n10, 5.4 m)'] }, 'n1'), null);
+});
