@@ -26,6 +26,10 @@ test('a drop of 160 mm in one tick fails on the floor and on the step; a listene
 test('no rows in a window, or no seated listener, is no result, never a pass', () => {
   assert.equal(judge({ rows: seated(toward), cast, floorY: 0, speakerAt: [0, 0, 4.52] }).verdict, 'no-result');
   assert.equal(judge({ rows: walk(), cast, floorY: 0, speakerAt: [0, 0, 4.52] }).verdict, 'no-result');
+  // a window that meets a span of history the replica refused is no result, even with rows around it
+  const refused = [{ fromUs: 2.5e6, toUs: 2.5e6, why: 'refused' }];
+  assert.equal(judge({ rows: [...walk(), ...seated(toward)], cast, floorY: 0, speakerAt: [0, 0, 4.52], refused }).verdict, 'no-result');
+  assert.equal(judge({ rows: [...walk(), ...seated(toward)], cast, floorY: 0, speakerAt: [0, 0, 4.52], refused: [{ fromUs: 9e6, toUs: 9e6, why: 'refused' }] }).verdict, 'pass');
 });
 
 test('a sample is placed in the world through its parents, turned as the facts turn a placement', () => {

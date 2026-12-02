@@ -11,6 +11,33 @@ stop() { echo "STOP: $*"; exit 3; }
 
 echo "== $(date -u) job start at $(git rev-parse HEAD)"
 [ "$FARM_LANE" = conf-s3-looks ] || stop "lane is $FARM_LANE"
+
+# "again": no build and no new world. The node tests one file at a time (packages, media and the replica are already in
+# the lane checkout), each failure printed whole, then the pose reader once more on the first job's run folder.
+if [ "${1:-}" = again ]; then
+  D=$FARM_DATA/s3t
+  [ ! -e "$D" ] || stop "the tests folder is already there"
+  mkdir -p "$D/tmp"
+  export TMPDIR=$D/tmp BRAIN_MODE=fake
+  [ -d node_modules ] || stop "no packages in the checkout"
+  for f in tools/playtest/conference/lectern-geometry.test.mjs tools/playtest/conference/rehearse.test.mjs tools/playtest/conference/poses.test.mjs tools/playtest/conference/owned-seats.test.mjs tools/proof/drivers/conference-native-page.test.mjs apps/web/vite.test.ts apps/web/src/v2-engine/bridge.test.ts; do
+    o=$D/$(basename "$f").out
+    rc=0; node --test --test-reporter=tap "$f" > "$o" 2>&1 || rc=$?
+    echo "== $f exit $rc: $(grep -E '^# (pass|fail) ' "$o" | tr '\n' ' ')"
+    [ "$rc" = 0 ] || grep -n -A 40 "not ok" "$o" | cut -c1-300 | head -150
+  done
+  R=$FARM_DATA/r
+  [ -f "$R/cast.json" ] && [ -d "$R/page/world/world/history" ] || stop "no first run to read"
+  [ ! -e "$R/poses.json" ] || stop "poses.json is already there"
+  echo "== $(date -u) bodies read back from the first run's history"
+  prc=0
+  node tools/playtest/conference/poses.mjs --dir "$R" > "$D/poses.out" 2>&1 || prc=$?
+  echo "poses exit $prc"
+  tail -c 8000 "$D/poses.out"
+  echo
+  echo "== $(date -u) again done (poses $prc)"
+  exit 0
+fi
 [ ! -e "$D" ] || stop "the job folder is already there"
 # The run folder is the shorter of the job's own folder and the checkout's .local/: a world folder over 48 characters
 # would get a /tmp link from the world starter, and this job makes none.
