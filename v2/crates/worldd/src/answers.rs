@@ -6604,6 +6604,7 @@ impl Clock {
                     .still_seated(self.replica.tree(), Some(&*b), body)
                 && self.forms.stands_when_away(body)
             {
+                self.forms.stood_away(body);
                 started.extend(b.stand_away(body));
             }
         }

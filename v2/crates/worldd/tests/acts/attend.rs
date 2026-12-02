@@ -15,8 +15,36 @@ const LECTURE: &str = "eden:lecture";
 const BENCH: &str = "eden:bench";
 const TENT: &str = "eden:tent";
 const CARD_GAME: &str = "eden:card_game";
+const POOL: &str = "eden:pool_table";
+const PETANQUE: &str = "eden:petanque_piste";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 5] = [HALL_LECTURE, LECTURE, BENCH, TENT, CARD_GAME];
+const KINDS: [&str; 7] = [
+    HALL_LECTURE,
+    LECTURE,
+    BENCH,
+    TENT,
+    CARD_GAME,
+    POOL,
+    PETANQUE,
+];
+
+/// #5774 review: a pool table 4 m south of the second walker, its `side` nearest it, and a pétanque piste whose
+/// circle (one slot of six places) is 4.5 m north-west of the first walker.
+fn pool() -> Id {
+    id(48)
+}
+fn pool_at() -> Vec3 {
+    Vec3::new(at2().x, 0, at2().z - 4_000_000)
+}
+fn piste() -> Id {
+    id(49)
+}
+fn circle_at() -> Vec3 {
+    Vec3::new(at1().x - 4_000_000, 0, at1().z + 4_500_000)
+}
+fn piste_at() -> Vec3 {
+    Vec3::new(circle_at().x, 0, circle_at().z + 5_400_000)
+}
 /// A standing slot's place as the entries have them (the hall lecture's `lectern`, the card game's `at_the_deck`):
 /// slot 1, on the floor, stood on its own point (each slot's `stand` point is where the slot is).
 const STANDING: &str = "{1: 1, 2: 0, 3: [0, 0]}";
@@ -94,6 +122,8 @@ fn pinned(kind: &str) -> String {
         LECTURE => 0x41,
         TENT => 0x43,
         CARD_GAME => 0x44,
+        POOL => 0x45,
+        PETANQUE => 0x46,
         _ => 0x42,
     };
     full(kind, n)
@@ -105,6 +135,8 @@ fn entry(kind: &str) -> Json {
         LECTURE => include_str!("../../../../../content/kinds/gathering/lecture.json"),
         TENT => include_str!("../../../../../content/kinds/containers/tent.json"),
         CARD_GAME => include_str!("../../../../../content/kinds/games/card_game.json"),
+        POOL => include_str!("../../../../../content/kinds/play/pool_table.json"),
+        PETANQUE => include_str!("../../../../../content/kinds/play/petanque_piste.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -147,6 +179,8 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             BTreeMap::from([(OPEN, Value::Uint(1))]),
         ),
         (card_game(), CARD_GAME, card_game_at(), BTreeMap::new()),
+        (pool(), POOL, pool_at(), BTreeMap::new()),
+        (piste(), PETANQUE, piste_at(), BTreeMap::new()),
     ]
 }
 
@@ -298,6 +332,49 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 more: Vec::new(),
             })?;
         }
+        // The pool table's `break_end` (slot 1) and `side` (slot 2), each stood off its slot as the entry has it, and
+        // the piste's `circle`, six places a body's clearance apart along its width.
+        let (p, c) = (pool_at(), circle_at());
+        let circle = [
+            Vec3::new(700_000, 0, 0),
+            Vec3::new(-700_000, 0, 0),
+            Vec3::new(1_400_000, 0, 0),
+            Vec3::new(-1_400_000, 0, 0),
+            Vec3::new(0, 0, 700_000),
+        ];
+        for (thing, slot, stand, point, more) in [
+            (
+                pool(),
+                1,
+                "[-250, 0]",
+                Vec3::new(p.x - 1_350_000, 0, p.z),
+                Vec::new(),
+            ),
+            (
+                pool(),
+                2,
+                "[0, 350]",
+                Vec3::new(p.x, 0, p.z + 750_000),
+                Vec::new(),
+            ),
+            (piste(), 1, "[0, 400]", c, circle.to_vec()),
+        ] {
+            let place = replica::moves::Place::from_value(
+                &decode(&replica::effects::fixture_bytes(&format!(
+                    "{{1: {slot}, 2: 0, 3: {stand}}}"
+                ))?)
+                .unwrap()
+                .value,
+            )?;
+            b.add_place(sim::slots::PlaceAt {
+                thing,
+                place,
+                point,
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more,
+            })?;
+        }
     }
     Ok(b)
 }
@@ -345,7 +422,7 @@ fn hall_world(
         .unwrap();
     let mut rules = tree_rules();
     for kind in KINDS {
-        let slots = if kind == BENCH {
+        let slots = if kind == BENCH || kind == POOL {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
                 (2, BTreeSet::from(["body".to_owned()])),
@@ -1265,6 +1342,159 @@ fn a5774_a_dealer_held_across_a_restart_and_away_too_long_frees_the_deck() {
     );
     assert_eq!(seated, vec![(w2(), card_game())]);
     assert_eq!(linked(&r, card_game(), "dealer"), 1);
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
+    world.stop();
+}
+
+/// #5774 review: a pool player held in the table's `side` by `play`, present throughout, walks off it to rack (the
+/// form's own walk to the break end) and then shoots: leaving a standing slot by its own form's walk drops the hold
+/// alone, so its `player` link stays and `shoot` (which needs it) is answered Ok.
+#[test]
+fn a5774_a_present_pool_player_racks_off_its_place_and_still_shoots() {
+    let (world, store, initial, _) = hall_world(
+        "pool",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(w2(), 1, "eden:play", Some(pool()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, 400, Some((1, play)));
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 pool play {done:?} by tick {t}, seated {seated:?}, players {}",
+        linked(&r, pool(), "player")
+    );
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    assert_eq!(seated, vec![(w2(), pool())]);
+    assert_eq!(linked(&r, pool(), "player"), 1);
+
+    let rack = intent_bytes(w2(), 2, "eden:rack", Some(pool()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 800, Some((t + 1, rack)));
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 pool rack {done:?} by tick {t}, seated {seated:?}, players {}, w2 at {:?}",
+        linked(&r, pool(), "player"),
+        at(&r, w2())
+    );
+    assert!(matches!(done, Some(Ok(_))), "racked: {done:?}");
+    assert!(seated.is_empty(), "off its place: {seated:?}");
+    assert_eq!(linked(&r, pool(), "player"), 1, "still the table's player");
+
+    let shoot = intent_bytes(w2(), 3, "eden:shoot", Some(pool()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, shoot)));
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 pool shoot {done:?} by tick {t}, players {}",
+        linked(&r, pool(), "player")
+    );
+    assert!(matches!(done, Some(Ok(_))), "shot: {done:?}");
+    assert_eq!(linked(&r, pool(), "player"), 1, "still linked");
+    world.stop();
+}
+
+/// #5774 review: two pétanque players in the piste's one `circle` slot (it holds six), still held and linked when the
+/// world starts again from its log; the second's client goes away past the delay and it alone steps off, its link
+/// ending, while the first keeps its place and its link.
+#[test]
+fn a5774_two_players_in_one_circle_across_a_restart_the_away_one_steps_off() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    let (world, store, initial, _) = hall_world("circle", true, Mem::default(), GONE, None, true);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = |w| intent_bytes(w, 1, "eden:play", Some(piste()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, 500, Some((1, play(w1()))));
+    assert!(matches!(done, Some(Ok(_))), "the first plays: {done:?}");
+    let (done, t, seated) = run_to(&world, t + 600, Some((t + 1, play(w2()))));
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 circle: second play {done:?} by tick {t}, seated {seated:?}, players {}",
+        linked(&r, piste(), "player")
+    );
+    assert!(matches!(done, Some(Ok(_))), "the second plays: {done:?}");
+    assert_eq!(seated, vec![(w1(), piste()), (w2(), piste())]);
+    assert_eq!(linked(&r, piste(), "player"), 2);
+    world.stop();
+
+    let (world, store, _, _) = hall_world("circle", true, store, GONE, None, true);
+    let (_, now, seated) = run_to(&world, 0, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 circle after a restart: tick {now}, seated {seated:?}, players {}",
+        linked(&r, piste(), "player")
+    );
+    assert_eq!(seated, vec![(w1(), piste()), (w2(), piste())], "both held");
+    assert_eq!(linked(&r, piste(), "player"), 2, "both linked");
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    tell(&world, vec![(w2(), false)], false);
+    let (_, t, seated) = run_to(&world, now + TICKS + 200, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 circle, the second away: tick {t}, seated {seated:?}, w2 in {:?} at {:?}, players {}",
+        parent(&r, w2()),
+        at(&r, w2()),
+        linked(&r, piste(), "player")
+    );
+    assert_eq!(
+        seated,
+        vec![(w1(), piste())],
+        "the first still holds its place"
+    );
+    assert_eq!(parent(&r, w2()), (Some(ground()), None), "w2 standing");
+    assert_eq!(
+        linked(&r, piste(), "player"),
+        1,
+        "w2's link ended, w1's not"
+    );
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
+    world.stop();
+}
+
+/// #5774 review: a pool player away past the delay whose Soul acts again while the world is still carrying it off its
+/// place keeps control: its own walk is answered and ends where it asked, and the world never walks it back after.
+#[test]
+fn a5774_a_player_back_during_its_step_off_keeps_control() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    let (world, store, initial, _) = hall_world("back", true, Mem::default(), GONE, None, true);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(w2(), 1, "eden:play", Some(pool()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, 400, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    assert_eq!(seated, vec![(w2(), pool())]);
+    tell(&world, vec![(w2(), false)], false);
+    // Tick by tick to the first tick it is off its place: the world is still carrying it to the stand point.
+    let mut off = t + TICKS - 2;
+    loop {
+        let (_, _, seated) = run_to(&world, off, None);
+        if seated.is_empty() {
+            break;
+        }
+        assert!(off < t + TICKS + 100, "never stepped off");
+        off += 1;
+    }
+    tell(&world, vec![(w2(), true)], false);
+    let target = at2();
+    let walk = intent_bytes(w2(), 2, "eden:walk", Some(ground()), point(target));
+    let (done, t, _) = run_to(&world, off + 300, Some((off + 1, walk)));
+    let r = replay(&initial, &store);
+    let ended = at(&r, w2());
+    println!(
+        "#5774 back during the step off (off at tick {off}): walk {done:?} by tick {t}, w2 at {ended:?}, {} µm from \
+         its target, players {}",
+        level(ended, target),
+        linked(&r, pool(), "player")
+    );
+    assert!(matches!(done, Some(Ok(_))), "its own walk: {done:?}");
+    assert!(
+        level(ended, target) <= 300_000,
+        "where it asked, never walked back: {} µm",
+        level(ended, target)
+    );
     let still = ran(&world, t + 20).still;
     assert!(still, "the world reads still");
     world.stop();

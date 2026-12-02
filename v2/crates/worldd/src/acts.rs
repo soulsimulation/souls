@@ -1676,6 +1676,9 @@ pub struct Acts {
     /// Each body seated by a form on a seat of another thing, with the links that form made from it (E14b): held
     /// with the seat, so a body that leaves the seat by any way but a form ([`Acts::untie`]) leaves them too.
     ties: BTreeMap<Id, Tie>,
+    /// #5774: the bodies the world is lifting out of a standing slot because their Soul is away
+    /// ([`Acts::stood_away`]): only such a body's standing hold ends its links when it leaves the slot.
+    away_stood: BTreeSet<Id>,
     /// Whether [`Acts::ties`] was read from the world as it stands (a restart's seated bodies), once.
     tied: bool,
     /// Whether the forms' timers the tree holds were put back on the due list (#3991), once, at the first tick.
@@ -2375,6 +2378,7 @@ impl Acts {
             held: None,
             here: None,
             ties: BTreeMap::new(),
+            away_stood: BTreeSet::new(),
             tied: false,
             timed: false,
             stocks: Arc::default(),
@@ -2452,15 +2456,20 @@ impl Acts {
         }
         let mut out = Vec::new();
         let forms = &self.forms;
+        let away = &mut self.away_stood;
         self.ties.retain(|body, t| {
-            if b.slots.holder_in(t.on, t.slot) == Some(*body) {
+            // One of the slot's places (#5774: a pétanque circle holds six).
+            if b.slots.holders_in(t.on, t.slot).contains(body) {
                 t.seated = true;
                 return true;
             }
             if forms.at(*body).is_some() {
                 return true;
             }
-            if t.seated {
+            // #5774: a standing hold's links end only when the world lifted the body out because its Soul was away; a
+            // present player walking off its place in a form of the thing's (a pool table's `rack`) keeps its link.
+            let stood_away = away.remove(body);
+            if t.seated && (!t.stand || stood_away) {
                 for l in tree.links_at(*body) {
                     if l.other == t.node
                         && let Some((ty, ..)) = tree.link(l.link)
@@ -2489,13 +2498,19 @@ impl Acts {
         let (Some(t), Some(b)) = (self.ties.get(&body), bodies) else {
             return false;
         };
-        b.slots.holder_in(t.on, t.slot) == Some(body)
+        b.slots.holders_in(t.on, t.slot).contains(&body)
             && tree.links_at(body).iter().any(|l| {
                 l.other == t.node
                     && tree
                         .link(l.link)
                         .is_some_and(|(ty, ..)| t.links.iter().any(|n| n == ty.as_str()))
             })
+    }
+
+    /// #5774: the world is lifting `body` out of its hold because its Soul is away ([`crate::bodies::Bodies::stand_away`]):
+    /// when it leaves, a standing hold's links end too ([`Acts::untie`]). A form the body starts next clears it.
+    pub fn stood_away(&mut self, body: Id) {
+        self.away_stood.insert(body);
     }
 
     /// #5759, #5774: whether `body`'s form holds it where it stands up when its Soul is away: a seat of another thing (a
@@ -3123,6 +3138,7 @@ impl Acts {
                         && let Some(t) = tie_of(&entry, form, &all, *node)
                     {
                         self.ties.insert(body, t);
+                        self.away_stood.remove(&body);
                     }
                     return Ok(a);
                 }
