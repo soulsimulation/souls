@@ -830,6 +830,7 @@ impl Gateway {
             None => false,
         };
         if full && let Some(live) = held.sessions.remove(&session) {
+            held.last = times::stamp();
             live.behind.notify_one();
             (self.log)(
                 "a socket's outbound queue was full for a sync answer; it was let go as agent.behind and may resume",
@@ -1446,12 +1447,14 @@ mod tests {
         assert_eq!(gw.let_go_idle(times::stamp() + RESUME_WINDOW), 1);
         assert_eq!(gw.grants_held(), 0);
         assert!(gw.gauge().contains("1 let go"), "{}", gw.gauge());
-        // A frame for it now (an answer handed on from before) starts after a gap: a cursor from before it cannot
-        // resume, since frames between were let go unseen; the newest sequence sent for it is still told.
-        gw.deliver(soul.key(), ends(9), at(5), b"nine".to_vec());
+        // A client back now cannot resume, and is told the newest sequence sent for the Soul (#4978).
         let late = resume_from(&gw, soul, 2);
         assert_eq!(late.outcome, resume::CANNOT_RESUME);
-        assert_eq!(late.newest, 9);
+        assert_eq!(late.newest, 8);
+        // A frame for it now starts after a gap: a cursor from before it cannot resume, since frames between were
+        // let go unseen.
+        gw.deliver(soul.key(), ends(9), at(5), b"nine".to_vec());
+        assert_eq!(resume_from(&gw, soul, 2).outcome, resume::CANNOT_RESUME);
         drop(late);
         let fresh = resume_from(&gw, soul, 5);
         assert_eq!(

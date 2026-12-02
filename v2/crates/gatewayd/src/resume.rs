@@ -268,7 +268,8 @@ mod tests {
             k.push(at(1, s), vec![0; big]);
         }
         assert_eq!(k.size(), (4, 4 * big), "the oldest four let go");
-        assert_eq!(k.resume(&at(1, 4), 1), Resume::CannotResume, "let go");
+        assert_eq!(k.resume(&at(1, 3), 1), Resume::CannotResume, "4 let go");
+        assert!(matches!(k.resume(&at(1, 4), 1), Resume::Resumed(f) if f.len() == 4));
         assert!(matches!(k.resume(&at(1, 5), 1), Resume::Resumed(f) if f.len() == 3));
         k.push(at(1, 9), vec![0; KEPT_BYTES * 2]);
         assert_eq!(k.size(), (1, KEPT_BYTES * 2), "one frame over the bound");
