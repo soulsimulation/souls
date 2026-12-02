@@ -5,6 +5,7 @@
 // only (observer/new-engine/stream.mjs): never a seat's copy, token or transcript.
 //
 //   node tools/playtest/arena/new-engine/strangers.mjs [--case rack-bay] [--seats 4] [--minutes 20] [--late 120] [--seed 1] [--dir <folder>] [--record <seconds>]
+//   node tools/playtest/arena/new-engine/strangers.mjs --case full-hall --minutes 7 [--disconnect <s>] [--record <seconds>] [--dir <folder>]
 //
 // --record (#5377): the same world under the old page (old-page.mjs) and one uncut clip of the yard from rack-bay's
 // fixed camera, `<dir>/strangers.mp4`, from the seats' start to the run's end or <seconds>. The verdict is still the
@@ -23,6 +24,11 @@
 // refused before anything starts. Its verdict is in no file until everything it started has been stopped: the last
 // save (`final`) holds it, and what is printed is what that save holds. Any error, signal or failed save, at any point,
 // makes it no pass, with a fixed reason, and the exit code is not 0.
+//
+// The full hall (#5709, strangers-hall.mjs): the conference case's world with six benches, judged the same, and a cast
+// of sixteen seats, each with its own part, message and times (strangers-hall-seat.mjs): two talks one after the
+// other, late arrivals, and everyone leaving on their own. `--disconnect <s>` stops one seated listener's seat then.
+// `--record <s>` films it from the hall's fixed camera, as the rack bay's. `--late` does not apply.
 //
 // Uneven think times: each seat draws each pause from its own range inside 2 to 90 s (THINK), from its own seed. The
 // last seat starts `--late` seconds (default 120) after the others: its process is started then, and it joins then.
@@ -43,6 +49,7 @@ import { mailboxSoul } from './director.mjs';
 import { streamViewer, closeViewers } from '../../observer/new-engine/stream.mjs';
 import { TEMPLATE, MAP, CAMERA, templateFacts } from '../../rack-bay/rack-bay.mjs';
 import { conferenceFacts, conferenceSeat, conferenceWatch, judgeConference } from './strangers-conference.mjs';
+import { CAST, DISCONNECTS, HALL_CAMERA, HALL_NAMES, HALL_SEAT, castArgs, hallFacts, hallSeat, hallTemplateFile } from './strangers-hall.mjs';
 
 export const POLICY = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-policy.mjs');
 /** Each seat's think range (s), uneven, all within the plan's 2 to 90 s: quick, steady, slow, anything. */
@@ -64,6 +71,11 @@ export const CASES = {
     line: (j) => `furthest: ${j.furthest}`, says: (j) => `furthest: ${j.furthest}; ${Object.entries(j.rules).map(([k, r]) => `${k} ${r.result}`).join(', ')}`,
   },
 };
+// #5709: the full hall, the conference case with six benches and a cast of sixteen (strangers-hall.mjs), judged the same
+CASES['full-hall'] = {
+  ...CASES.conference, facts: hallFacts, seat: hallSeat, atLeast: CAST.length, most: CAST.length, names: HALL_NAMES,
+  cast: CAST, castArgs, policy: HALL_SEAT, disconnects: DISCONNECTS, camera: HALL_CAMERA, template: hallTemplateFile,
+};
 
 /** The case of that name, with its own judge; throws when there is none (never another case's, nor a name every object
  *  has), so nothing starts. */
@@ -78,8 +90,10 @@ export function caseOf(name, cases = CASES) {
  *  it takes, or a clip of a case that has none. */
 export function chosen(opt, cases = CASES) {
   const c = caseOf(opt('case', 'rack-bay'), cases);
-  if (c.quiet && opt('record', undefined) !== undefined) throw new Error('this case has no --record');
-  if (c.atLeast && !(Number(opt('seats', 4)) >= c.atLeast)) throw new Error(`this case takes ${c.atLeast} seats or more`);
+  if (c.quiet && !c.camera && opt('record', undefined) !== undefined) throw new Error('this case has no --record');
+  if (c.atLeast && !(Number(opt('seats', c.most ?? 4)) >= c.atLeast)) throw new Error(`this case takes ${c.atLeast} seats or more`);
+  if (c.most && !(Number(opt('seats', c.most)) <= c.most)) throw new Error(`this case takes ${c.most} seats at most`);
+  if (!c.disconnects && opt('disconnect', undefined) !== undefined) throw new Error('this case has no --disconnect');
   return c;
 }
 
@@ -168,11 +182,13 @@ async function main(args, use, running) {
   let c;
   try { c = chosen(opt, use.cases); } catch (e) { use.printError(e.message); return 2; }
   running.c = c;
-  const n = Number(opt('seats', 4)), minutes = Number(opt('minutes', 20)), late = Number(opt('late', 120)), seed = Number(opt('seed', 1));
+  const n = Number(opt('seats', c.most ?? 4)), minutes = Number(opt('minutes', 20)), late = Number(opt('late', c.cast ? 0 : 120)), seed = Number(opt('seed', 1));
+  const names = c.names ?? NAMES, disconnect = opt('disconnect', undefined) === undefined ? null : Number(opt('disconnect'));
   const dir = resolve(opt('dir', join(REPO_ROOT, '.local/strangers', new Date().toISOString().replace(/[:.]/g, '-'))));
   mkdirSync(dir, { recursive: true });
   const t0 = use.now(), log = (s) => use.print(`${((use.now() - t0) / 1000).toFixed(1)}s ${s}`);
-  const out = { case: opt('case', 'rack-bay'), seats: n, minutes, late_s: late, seed, think: THINK.slice(0, n), message: c.message, timeline: [] };
+  const out = { case: opt('case', 'rack-bay'), seats: n, minutes, late_s: late, seed, think: THINK.slice(0, n), message: c.message, timeline: [],
+    ...(c.cast ? { cast: c.cast.slice(0, n).map(({ part, start_s, join_s, leave_s }) => ({ part, start_s, join_s, leave_s })), disconnect_s: disconnect } : {}) };
   const file = join(dir, 'strangers.json'), save = () => use.write(file, JSON.stringify(out, null, 2));
   const procs = [], seats = [], abort = new AbortController();
   let stage = 'making the world', watching = null;
@@ -221,7 +237,8 @@ async function main(args, use, running) {
     for (const p of procs) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
     if (procs.length) await step(() => use.nap(3000));
     for (const p of procs) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
-    for (const s of seats) await step(async () => sure((await s.stop())?.ok === true));
+    // a seat `--disconnect` stopped has no client left to stop
+    for (const s of seats) await step(async () => { if (!s.gone) sure((await s.stop())?.ok === true); });
     await step(() => { out.perSeat = Object.fromEntries(seats.map((s) => [s.label, (c.seat ?? seatSummary)(s.folder)])); });
     await step(save);
     await step(closeViewers);
@@ -270,7 +287,7 @@ async function main(args, use, running) {
   try {
     const facts = c.facts ? await c.facts(dir) : templateFacts({ template: c.template, out: dir });
     if (record) {
-      page = await (await import('./old-page.mjs')).startOldPage({ template: c.template, dir: join(dir, 'world'), facts, history: false, log });
+      page = await (await import('./old-page.mjs')).startOldPage({ template: typeof c.template === 'function' ? c.template(dir) : c.template, dir: join(dir, 'world'), facts, history: false, log });
       world = page.world;
     } else world = await startWorld({ facts, dir: join(dir, 'world'), signal: abort.signal });
     log(c.quiet ? 'world ready' : `world ${world.page}`);
@@ -280,10 +297,10 @@ async function main(args, use, running) {
     stage = 'pairing the seats';
     // each owner pairs its own Soul and sends it one message; the seats never meet but in the world
     for (let k = 0; k < n; k++) {
-      const label = NAMES[k].toLowerCase();
-      const s = await pairSeat({ world, dir: join(dir, 'seats'), label, name: NAMES[k] });
+      const label = names[k].toLowerCase();
+      const s = await pairSeat({ world, dir: join(dir, 'seats'), label, name: names[k] });
       const r = await fetch(new URL('/v1/mailbox/put', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ soul: mailboxSoul(s.soul), text: c.message, test_person: label }) });
+        body: JSON.stringify({ soul: mailboxSoul(s.soul), text: c.cast?.[k]?.message ?? c.message, test_person: label }) });
       if (!r.ok) throw new Error(`${label}: the owner's message answered ${r.status}`);
       seats.push(s);
       log(c.quiet ? `${label}: paired, owner's message sent` : `${label}: paired ${s.soul}, owner's message sent`);
@@ -292,24 +309,39 @@ async function main(args, use, running) {
     stage = 'running the seats';
     const startSeat = (k, delay) => {
       const s = seats[k], th = THINK[k % THINK.length];
-      const p = spawn(process.execPath, [POLICY, '--folder', s.folder, '--soul', s.soul, '--think', th.join('-'), '--seed', String(seed * 100 + k), '--minutes', String(minutes)],
+      // a cast's seat runs its case's program with its part and times; any other, the one policy
+      const args = c.cast ? [c.policy, '--folder', s.folder, '--soul', s.soul, '--seed', String(seed * 100 + k), ...c.castArgs(k)]
+        : [POLICY, '--folder', s.folder, '--soul', s.soul, '--think', th.join('-'), '--seed', String(seed * 100 + k), '--minutes', String(minutes)];
+      const p = spawn(process.execPath, args,
         { cwd: s.folder, env: seatEnv(s.home), stdio: ['ignore', 'ignore', 'pipe'] });
       p.stderr.on('data', (d) => log(c.quiet ? `${s.label}: wrote ${d.length} bytes of errors` : `${s.label}: ${String(d).trim().slice(0, 300)}`));
-      procs.push(p);
-      log(`${s.label}: started${delay ? ` ${delay} s late` : ''}, thinks ${th.join('-')} s`);
+      procs.push(p); s.proc = p;
+      log(`${s.label}: started${delay ? ` ${delay} s late` : ''}${c.cast ? `, ${c.cast[k].part}` : `, thinks ${th.join('-')} s`}`);
     };
     if (record) {
       const { capture } = await import('../../../launch-video/capture.mjs'), { cameraShot } = await import('../../../launch-video/scene.mjs');
       const until = new Promise((r) => { endClip = r; });
-      await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size: '1280x720', hour: '12:00', shot: cameraShot({ fixed: CAMERA }, record, 16 / 9), fps: 30, mbps: 8, preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
+      await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size: '1280x720', hour: '12:00', shot: cameraShot({ fixed: c.camera ?? CAMERA }, record, 16 / 9), fps: 30, mbps: 8, preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
     }
     const start = use.now();
-    for (let k = 0; k < n - 1; k++) startSeat(k, 0);
-    let lateStarted = false;
+    // a cast's seats start at their own times (`before`); any other's all at once, but the last
+    const started = new Set(), at = () => (use.now() - start) / 1000;
+    if (!c.cast) for (let k = 0; k < n - 1; k++) startSeat(k, 0);
+    let lateStarted = !!c.cast;
+    /** A cast's seats due now, and `--disconnect`: its seat's program is stopped, which stops its served client. */
+    const due = () => {
+      for (let k = 0; c.cast && k < n; k++) if (!started.has(k) && at() >= c.cast[k].start_s) { started.add(k); startSeat(k, c.cast[k].start_s); }
+      const gone = seats[c.disconnects];
+      if (disconnect !== null && !out.disconnected && gone?.proc && at() >= disconnect) {
+        gone.proc.kill('SIGTERM'); gone.gone = true;
+        out.disconnected = { seat: gone.label, s: Math.round(at()) };
+        log(`${gone.label}: disconnected`);
+      }
+    };
     const bound = start + (late + minutes * 60) * 1000;
     const j = await watchCase({
       c, bound, now: use.now, nap: use.nap, stopping: () => stopping, look: (fresh) => (watching ? watching.look(fresh) : { nodes: viewer.nodes }),
-      before: () => { if (!lateStarted && use.now() - start >= late * 1000) { startSeat(n - 1, late); lateStarted = true; } },
+      before: () => { due(); if (!lateStarted && use.now() - start >= late * 1000) { startSeat(n - 1, late); lateStarted = true; } },
       changed: (j) => { const { pass, ...seen } = j; out.timeline.push({ s: Math.round((use.now() - start) / 1000), ...(c.quiet ? seen : j) }); log(`stream: ${c.line(j)}`); save(); },
       after: () => { if (viewer.errors.length) { out.viewerErrors = c.quiet ? viewer.errors.length : viewer.errors.slice(0, 5); } },
     });
