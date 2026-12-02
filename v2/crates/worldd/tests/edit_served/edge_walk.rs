@@ -3,23 +3,24 @@
 //! edge into the passage's side; refused there and searched for again, it was given the same line, and its walk ended
 //! `goal-unreachable` though a way led round the side. It now goes by the next square's own line.
 //!
-//! The world is the passage across z = 0 of sim's `tests/edge_loop.rs`, moved so the Soul is born between its walls,
-//! half a metre from the edge. `cargo test -p worldd --locked --test edit_served edge_walk -- --nocapture`. The Soul's place is
-//! read at rest ([`rest`]).
+//! The world is the second passage of sim's `tests/edge_loop.rs`, turned a quarter turn to lie across x = 16 m and
+//! moved so the Soul is born between its walls, 134 mm from the edge.
+//! `cargo test -p worldd --locked --test edit_served edge_walk -- --nocapture`. The Soul's place is read at rest
+//! ([`rest`]).
 use super::step_out::rest;
 use super::*;
 
 /// Where the Soul is seeded, m. A birth takes a spot 1 m from there (`sim::life`'s ring; this Soul's is the one at
 /// 30 degrees): [`BORN`].
-const SEEDED: (i64, i64) = (6, 0);
-/// Where the Soul is born, µm: between the walls, half a metre from the edge z = 0.
-const BORN: (i64, i64) = (6_866_000, 500_000);
-/// Its goal on the z < 0 square, µm.
-const GOAL: (i64, i64) = (3_817_000, -2_250_000);
+const SEEDED: (i64, i64) = (15, 8);
+/// Where the Soul is born, µm: between the walls, 134 mm from the edge x = 16 m.
+const BORN: (i64, i64) = (15_866_000, 8_500_000);
+/// Its goal on the x > 16 m square, µm.
+const GOAL: (i64, i64) = (18_250_000, 4_816_000);
 
-/// Flat open ground from -32 m to 32 m both ways (squares of 16 m: z = 0 is a square's edge) with one thing on it:
+/// Flat open ground from -32 m to 32 m both ways (squares of 16 m: x = 16 m is a square's edge) with one thing on it:
 /// two walls 3 m long and 40 mm thick, 940 mm apart, slanted 30 degrees off the edge, which the strip between them
-/// crosses about x = 7.7 m.
+/// crosses about z = 8.7 m. One wall ends just short of the edge; the other runs 1.4 m on into the next square.
 fn passage_world() -> String {
     let tile = |tx: i64, tz: i64| {
         format!(
@@ -30,7 +31,7 @@ fn passage_world() -> String {
         r#"{{"format": "souls/import-eden/1",
           "kinds": [{{"ref": "core-block@1", "hash": "ab", "name": "core:block", "form": "point"}}],
           "things": [{{"id": "e_1", "def": "core-block@1", "ref": "core-block@1", "parent": null,
-            "pose": [6953, 0, 450, 30000], "world": [6953, 0, 450, 30000], "scale_ppm": 1000000,
+            "pose": [15550, 0, 7952, 300000], "world": [15550, 0, 7952, 300000], "scale_ppm": 1000000,
             "solids": [[0, -470, 1500, 20, 0, 0, 1980, 1, 0], [0, 470, 1500, 20, 0, 0, 1980, 1, 0]]}}],
           "doors": [], "places": [], "bake": {{}}, "byRef": {{}},
           "ground": {{"tileM": 32, "tiles": [{}]}}}}"#,
@@ -99,16 +100,16 @@ fn a_soul_in_a_slanted_passage_across_a_square_edge_walks_out_to_its_goal() {
     let born = way[0];
     let off = apart_mm(at, goal);
     let made_way = events_named(&w, "souls:made-way");
-    // Its turns back along z: a walk out goes one way across the edge.
+    // Its turns back along x: a walk out goes one way across the edge.
     let steps: Vec<i64> = way
         .windows(2)
-        .map(|p| (p[1].z - p[0].z).signum())
+        .map(|p| (p[1].x - p[0].x).signum())
         .filter(|s| *s != 0)
         .collect();
     let turns = steps.windows(2).filter(|s| s[0] != s[1]).count();
     println!(
         "edge walk: born at {born:?}; answered {got:?} after {took:?}; at rest at {at:?}, {off} mm from its goal; \
-         {} rows, {turns} turns along z; the world's end word {:?}; {made_way} made-way events",
+         {} rows, {turns} turns along x; the world's end word {:?}; {made_way} made-way events",
         way.len(),
         walk_end(&w, body)
     );

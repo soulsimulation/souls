@@ -2251,7 +2251,9 @@ impl Lines<'_> {
             Lines::All(v) => {
                 if let Ok(i) = v.binary_search_by_key(&id, |e| e.0) {
                     if v[i].1.refused.is_some() {
+                        // Kept for what it was refused alone: no corner of it is given ([`Town::next_corner`]).
                         v[i].1.to = nowhere;
+                        v[i].1.points.clear();
                     } else {
                         v.remove(i);
                     }
@@ -3805,14 +3807,16 @@ impl<'a> View<'a> {
                 }
             };
             // That stretch is straight, whatever stands on the next piece: the piece's own line is kept beside it,
-            // for a walker refused on it (#5650).
-            past = self
-                .by_route(body, &r, &points, edge, on)
-                .map(|by_route| Past {
-                    at: points.len(),
-                    stretch: [edge, on],
-                    by_route,
-                });
+            // for a walker refused on it (#5650). Its time is the search's.
+            let t0 = self.now();
+            let by_route = self.by_route(body, &r, &points, edge, on);
+            let t1 = self.now();
+            self.spend(|s| s.search_ns += t1.saturating_sub(t0));
+            past = by_route.map(|by_route| Past {
+                at: points.len(),
+                stretch: [edge, on],
+                by_route,
+            });
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
