@@ -117,7 +117,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    in their words (field 8) what keeps the walker from a place (no ground under it, no place there it can reach on
    foot, no place there free to it; not yet which body or way keeps it off) and what to do next; so do a birth's
    refusals, `birth-off-surface` and `birth-no-free-place` (#5582).
-   The open ground reaches as far as its terrain's tiles, whether or not anything stands there (#5582). A done walk's
+   The open ground reaches as far as its terrain's tiles, whether or not anything stands there (#5582). It is cut in
+   16 m squares; a point on a line between two (or within half a millimetre of it, rounded to the millimetre) is
+   found on the ground of either square that reaches it, so a body on the ground's far edge, or beside ground taken
+   away just past a square's line, stands and walks as anywhere else (#5594). Whatever put it there (a birth, a walk,
+   a step aside), the lookup reads only the point. A point with no ground on either side is still refused. A done walk's
    `souls:move-ended` carries field 7: how far from its target the body ended, mm (0 on or inside its area; to a body,
    from that body), which the client gives as `away_m` on the walk's receipt. A walk that ends any other way
    (refused, stopped, replaced, timed out) carries none. **A goal in a doorway or on a stair (#5254).** A point within
