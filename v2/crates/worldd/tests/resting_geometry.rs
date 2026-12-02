@@ -38,7 +38,7 @@ fn changes(tree: &mut Tree, header: &Header, cs: Vec<Change>) {
         .map(|change| {
             let node = match &change {
                 Change::Create { pose, .. } => pose.frame.node,
-                Change::Set { node, .. } => *node,
+                Change::Set { node, .. } | Change::Remove { node } => *node,
                 _ => panic!("fixture change"),
             };
             Effect {
@@ -235,5 +235,79 @@ fn restored_creator_definition_needs_no_boot_catalogue_rule() {
         engine.resting_solids(&tree, 0).unwrap().len(),
         1,
         "the exact stored definition admits a restored creator kind"
+    );
+}
+
+#[test]
+fn prepared_geometry_installs_when_canonical_node_is_new_to_town() {
+    let (canonical, header, rules, ground, object, engine) = fixture(true, None);
+    // A newly offered activity or load exists in canonical facts before its first
+    // geometry-bearing part. Town has not consumed those non-map facts.
+    let mut older = canonical.frozen();
+    changes(&mut older, &header, vec![Change::Remove { node: object }]);
+    let next = older.next();
+    let mut town = Town::new(older, ground, Doors::new(header.clone(), rules, next)).unwrap();
+    let mut effects = engine.resting_solids(&canonical, 0).unwrap();
+    for (k, effect) in effects.iter_mut().enumerate() {
+        effect.envelope.sequence = canonical.next() + k as u64;
+    }
+    let part = Part::of_effects(header.hash().to_bytes(), effects).unwrap();
+    let prepare = || {
+        Town::rebuild(
+            canonical.frozen(),
+            &header,
+            ground,
+            &town.versions,
+            &town.basis(),
+            &part,
+        )
+        .expect("canonical map preparation succeeds")
+    };
+    let refused_map = prepare();
+    let accepted_map = prepare();
+    let before = town.tree.to_state();
+    let versions = town.versions.clone();
+    let next = town.doors.next;
+    sim::commit::mark_clock_thread();
+    let refusal = town
+        .install_then(refused_map, &part, || {
+            Err::<(), _>(replica::effects::Refusal {
+                name: "edit.stale",
+                detail: "injected canonical refusal".into(),
+            })
+        })
+        .unwrap_err();
+    assert_eq!(
+        refusal.name, "edit.stale",
+        "the prepared canonical node must reach the paired write"
+    );
+    assert_eq!(town.tree.to_state(), before);
+    assert_eq!(town.versions, versions);
+    assert_eq!(town.doors.next, next);
+    let called = std::cell::Cell::new(false);
+    town.install_then(accepted_map, &part, || {
+        called.set(true);
+        Ok(())
+    })
+    .expect("prepared map and canonical node install together");
+    assert!(called.get());
+    let node = town.tree.node(town.tree.handle(object).unwrap()).unwrap();
+    assert_eq!(
+        node.fields()[&F_SOLIDS],
+        solids_for_entry(&entry(300)).unwrap().unwrap()
+    );
+    assert!(
+        town.surfaces[&ground]
+            .place(
+                Id::new(Scope([99; 16]), 1).unwrap(),
+                Frame {
+                    node: ground,
+                    slot: None
+                },
+                Vec3::new(-36_000_000, 0, 30_000_000),
+                Quat::IDENTITY,
+            )
+            .is_err(),
+        "the installed geometry still blocks the load's footprint"
     );
 }
