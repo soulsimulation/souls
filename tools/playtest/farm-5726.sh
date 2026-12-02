@@ -32,4 +32,16 @@ export SIT_TRACE_5726=1
 JOIN_ONCE_OUT="$OUT/run" BRAIN_MODE=fake node tools/playtest/join-once/join-once.mjs run --case meal --dir "$OUT/run" --film 2>&1 | tee "$OUT/run.log" | tail -30
 echo "frames: $(ls "$OUT/run/frames" | wc -l)"
 grep -rh "sit-trace" "$OUT/run" | cut -c1-400 || echo "no sit-trace lines"
+# Every traced position of a body standing on the floor within the table top's footprint (x -450..450 mm, z 1800..4200
+# mm in the world: the table at z 3000 mm, its top 900 x 2400 mm), then each body's track at the half second.
+grep -rh "pos-trace" "$OUT/run" > "$OUT/pos-trace.txt" || true
+echo "pos-trace lines: $(wc -l < "$OUT/pos-trace.txt")"
+node -e '
+const lines = require("fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean);
+const rows = lines.map((l) => Object.fromEntries(l.split(" ").slice(1).map((kv) => kv.split("="))));
+const on = rows.filter((r) => r.slot === "None" && Math.abs(+r.x) <= 450000 && +r.z >= 1800000 && +r.z <= 4200000);
+console.log("on or over the table top:", on.length);
+for (const r of on.slice(0, 40)) console.log("  over", r.at, r.body, r.x, r.y, r.z);
+for (const r of rows.filter((r) => +r.at % 500000 === 0 || +r.at % 500000 < 50000)) console.log("track", r.at, r.body, r.slot, Math.round(r.x / 1000), Math.round(r.y / 1000), Math.round(r.z / 1000));
+' "$OUT/pos-trace.txt" | head -400
 node -e 'const r=require(process.argv[1]); for (const [k,v] of Object.entries(r.seats)) console.log("seat:", k, v.seat, JSON.stringify(v.walk))' "$OUT/run/report-private.json"
