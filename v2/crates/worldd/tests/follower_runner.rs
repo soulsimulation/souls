@@ -11,7 +11,7 @@ fn world() -> (Town, Runner, [replica::ids::Id; 3]) {
     let ground = nodes["ground"];
     let ids = [common::id(81_001), common::id(81_002), common::id(81_003)];
     let mut runner = Runner::new(50_000);
-    for (id, x) in ids.into_iter().zip([0, 4_000_000, 400_000]) {
+    for (id, x) in ids.into_iter().zip([0, 1_400_000, 400_000]) {
         let body = common::stand(&town, id, ground, Vec3::new(-36_000_000 + x, 0, 30_000_000));
         runner.add_body(common::humanoid(), body).unwrap();
     }
@@ -54,7 +54,9 @@ fn a_real_follow_keeps_walker_distance_from_a_stranger() {
     }
     assert!(
         passed,
-        "the follower must pass the stranger, not merely stop safely"
+        "the follower must pass the stranger, not merely stop safely: position={:?}, ended={:?}",
+        runner.controller.body(follower).unwrap().pose.position,
+        runner.ended.get(&follower),
     );
 }
 
