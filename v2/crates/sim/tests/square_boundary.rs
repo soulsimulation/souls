@@ -153,19 +153,23 @@ fn towns() -> (Town, Town) {
 /// rounding has none, as on the near edges, where the squares always held their line.
 #[test]
 fn a_point_on_a_squares_line_where_the_ground_ends_has_a_spot() {
-    let (outer, inner) = towns();
+    let (mut outer, mut inner) = towns();
     let mut wrong = Vec::new();
     for d in OFFS {
         for (side, p, back, mirror) in points(d) {
-            let t = if side == "inner" { &inner } else { &outer };
+            let t = if side == "inner" {
+                &mut inner
+            } else {
+                &mut outer
+            };
             let g = t.ground;
-            let v = t.view();
-            let got = (
+            let (spot, near, mirrored) = (
                 t.map.spot(g, p).is_some(),
                 t.map.spot_near(g, p, 0).is_some(),
-                v.stand_reached(g, p, (g, back)).is_some(),
                 mirror.map(|q| t.map.spot(g, q).is_some()),
             );
+            let stands = t.view().stand_reached(g, p, (g, back)).is_some();
+            let got = (spot, near, stands, mirrored);
             let want = on_ground(d);
             println!("{side} {d:+} µm: {got:?}");
             if got != (want, want, want, mirror.map(|_| want)) {
