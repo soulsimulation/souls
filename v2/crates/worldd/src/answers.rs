@@ -6461,10 +6461,17 @@ impl Clock {
             })
             .collect();
         if written > 0 || !replies.is_empty() || !progress.is_empty() || !parts.is_empty() {
-            // A waiting tick holds its bytes exactly, not an encoder's room to grow (#5707).
+            // While the log is behind (a tick still waits for the disk), this one will wait too: it holds its bytes
+            // exactly, not an encoder's room to grow (#5707). A tick the log keeps up with skips the realloc.
             let (mut inputs, mut record) = (inputs, record);
-            for b in [&mut inputs, &mut record].into_iter().flatten() {
-                b.shrink_to_fit();
+            let behind = self
+                .measures
+                .as_ref()
+                .is_some_and(|m| m.log_waiting.ticks() > 0);
+            if behind {
+                for b in [&mut inputs, &mut record].into_iter().flatten() {
+                    b.shrink_to_fit();
+                }
             }
             let parts: Vec<Vec<u8>> = parts.iter().map(|p| p.stored().to_vec()).collect();
             let size = bytes

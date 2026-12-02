@@ -840,10 +840,12 @@ impl Audit {
 
 /// The sync thread's copy (`crate::syncs`, #1960): its seals, the records requests refused `sync-unknown-hash` (a
 /// record replaced longer ago than its window), and how far back each window of replaced records reached at the last
-/// seal, in seals and ms (`replica::sync::Records::windows`). One per process, written by the sync thread.
+/// seal, in seals and ms (`replica::sync::Records::windows`), and the parts it could not read back (#5707: the copy
+/// falls behind by each one, so it is counted, not only printed). One per process, written by the sync thread.
 pub struct Syncs {
     seals: AtomicU64,
     unknown_hash: AtomicU64,
+    unread_parts: AtomicU64,
     small_seals: AtomicU64,
     small_ms: AtomicU64,
     big_seals: AtomicU64,
@@ -854,6 +856,7 @@ pub struct Syncs {
 pub static SYNCS: Syncs = Syncs {
     seals: AtomicU64::new(0),
     unknown_hash: AtomicU64::new(0),
+    unread_parts: AtomicU64::new(0),
     small_seals: AtomicU64::new(0),
     small_ms: AtomicU64::new(0),
     big_seals: AtomicU64::new(0),
@@ -876,14 +879,20 @@ impl Syncs {
         self.unknown_hash.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `{"seals":n,"unknown_hash":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
+    /// A part the sync thread could not read back from its stored bytes, left out of the copy.
+    pub fn unread_part(&self) {
+        self.unread_parts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
     pub fn json(&self, o: &mut String) {
         let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = write!(
             o,
-            "{{\"seals\":{},\"unknown_hash\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
+            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
             l(&self.seals),
             l(&self.unknown_hash),
+            l(&self.unread_parts),
             l(&self.small_seals),
             l(&self.small_ms),
             l(&self.big_seals),

@@ -103,7 +103,11 @@ pub(crate) fn start(
                 for b in parts {
                     match Part::read(b) {
                         Ok(p) => held.push(Arc::new(p)),
-                        Err(e) => eprintln!("worldd: the sync copy could not read a part back: {e}"),
+                        Err(e) => {
+                            // Counted in health.json: the copy is behind by this part from here on (#5707).
+                            measures::SYNCS.unread_part();
+                            eprintln!("worldd: the sync copy could not read a part back: {e}");
+                        }
                     }
                 }
             }
