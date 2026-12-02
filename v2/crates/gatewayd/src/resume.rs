@@ -343,7 +343,9 @@ mod tests {
             k.push(c, vec![3]);
         }
         assert_eq!(k.size().0, KEPT);
-        assert!(matches!(k.resume(&there, 1), Resume::Resumed(f) if f.len() == KEPT && f[0] == [2]));
+        assert!(
+            matches!(k.resume(&there, 1), Resume::Resumed(f) if f.len() == KEPT && f[0] == [2])
+        );
         assert_eq!(
             k.resume(&there, 0),
             Resume::CannotResume,
