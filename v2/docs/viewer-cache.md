@@ -35,6 +35,8 @@ price are the owner's (C4 on #2636).
    |---|---|---|
    | A part (`<stream>/<n>`) or a bundle's header (`…/headers/<hash>`) | 200 | `public, max-age=31536000, immutable, no-transform` |
    | A part's words (`<stream>/<n>.text`, a generation's `baseline.text`): written again whole when a person's words are removed (W7, `worldd remove-words`) | 200 | `public, max-age=60, no-transform` |
+   | Joined parts (`…/g/<generation>/<from>-<to>.parts`, item 6) | 200 | `public, max-age=31536000, immutable, no-transform` |
+   | Joined words (`…/g/<generation>/<from>-<to>.words`, item 6) | 200 | `public, max-age=60, no-transform` |
    | The pointer (`<stream>/pointer`) | 200 | `public, max-age=1, no-transform` |
    | A world's history object rewritten in place: `history/everyone/events/…`, `history/everyone/counts/…`, `bundles/<day>/index`, an open bundle `bundles/<day>/<start>` | 200, or 304 when `If-None-Match` names its ETag | `public, no-cache, no-transform` |
    | A sealed bundle (`bundles/<day>/<start>-<sha256>`) or a world's history `header` | 200 | `public, max-age=31536000, immutable, no-transform` |
@@ -42,7 +44,7 @@ price are the owner's (C4 on #2636).
    | A `Range` that starts past the end of an immutable file | 416, `Content-Range: bytes */<size>` | `no-store` |
    | Anything not there, a temporary file (`*.tmp`), a URL with a query string, a path outside the directory | 404 | `no-store` |
 
-   Every 200 and 206 is `application/octet-stream` with an `ETag`: the SHA-256 of its decoded bytes, in hex, strong
+   Every 200 and 206 is `application/octet-stream` with an `ETag`: but for joined objects (item 6), the SHA-256 of its decoded bytes, in hex, strong
    on the bytes as they are. An immutable file of 16 KiB or more that packs well (a generation's `baseline`, 8.97 MB
    on Eden: 1.11 MB as brotli, 1.83 MB as gzip) goes `Content-Encoding: br`, else `gzip`, to a reader whose
    `Accept-Encoding` takes it, with `Vary: Accept-Encoding` and the same hash as a weak tag (`W/"<hash>"`: a strong
@@ -56,6 +58,42 @@ price are the owner's (C4 on #2636).
 4. **A part is never asked for before it exists, except by the check.** Readers ask for the pointer, then only parts
    it names, so a 404 is rare; it is never kept, so part N+1 asked a moment early is still served once written.
 5. **No query strings.** A query string would multiply a cache's keys; the origin answers it with a 404.
+6. **Joined parts and words, for a page that joins (#5239).** A page that has just put a generation's baseline in place
+   reads that generation's parts and words in a few joined objects, which the origin makes of the generation's own
+   files (the writer writes nothing more). One is each file in number order, as its length (4 bytes, big-endian) and
+   its bytes. The page's side, and what it asks for, is `apps/web/src/v2-engine/source/joined.ts`.
+   - **Every page asks for the same few.** Parts come in blocks of 128 from 0, words in blocks of 1,024. The last block
+     ends at a **cut-off**: the newest part, rounded down to a whole group of 4 (2 s of a busy world). The 0 to 3 parts
+     after it are read on their own, at the names live pages read, so a join is no less fresh. With fewer than 8 parts
+     nothing is joined. Any other range is a 404, so no one can make up endless names.
+   - **A name always means the same files.** A later cut-off has another name. An object is never sent, nor kept by a
+     cache, until all its files are there (a `no-store` 404 before that): its parts, and for joined words every words
+     file too. Each part has one, but the writer names a part **before** its words, and both before the pointer, and
+     files being pruned go in any order. So a part that is there does not say that its words are. A page asks only for
+     what the pointer names. As now, only removing or restoring words changes what joined words say, and each cache
+     keeps them for at most a minute.
+   - **Reads a cold join makes:** the pointer twice, the header, the baseline and its words, one for each block of 128
+     parts, one for each block of 1,024 parts' words, and the 0 to 3 parts after the cut-off. That is at most 10 for 128
+     parts, 11 for 256 and 13 for 512, **and more after that**. At 2 parts a second 512 parts take 4 min 16 s. A new
+     baseline is due after 240 parts (2 minutes), and a generation grows past that only while the writer still has
+     something open. Reads for words of the parts after the cut-off (only when one names words the page lacks), and for
+     parts written meanwhile, are extra.
+   - **Sent straight from the files.** Nothing is built, packed, kept or written for a joined object. Each answer reads
+     its files in order through one buffer of at most 16 KB, filled again only once the connection has taken what it
+     holds. So an answer holds that one buffer however large its object is, many worlds joining at once hold one each,
+     and none is turned away for being busy. A joined object is never compressed: it is its files' bytes, plus 4 bytes
+     a file (a part under 16 KiB is sent as it is on its own too). A cache in front keeps each as its header says, so
+     the origin sends it about once for each cache location.
+   - **A file that goes, or is not the one looked up, while an answer is sent** cuts the answer short of its
+     `Content-Length`. A cache doesn't keep it, and the page reads the parts still missing on their own.
+   - **Joined words** are read from their files for every request, so removed words leave a joined object as soon as
+     they leave their own file. An ETag says which files an object holds (inode, size, modification time), not their
+     bytes. `ORIGIN_STATS` has `joined` for each process: how many were `sent` whole or `cut` short, and how many are
+     `sending` now and at most.
+   - **What goes wrong costs reads, never parts.** Each part is played as it comes and checked as any part is. After 5 s
+     with nothing more, or if an object is missing, refused or not what it says, only the parts still missing are read
+     on their own. Wrong bytes the player refuses stop the page using joined objects until it is loaded again. An older
+     origin's 404 does the same, and an older page asks for none of this.
 
 `v2/tools/origin/origin.test.mjs` asserts the table (CI's `v2` job, step `origin-headers`).
 

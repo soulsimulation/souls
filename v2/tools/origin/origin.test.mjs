@@ -1,15 +1,16 @@
 // A1 of Engine v2 V2 (#2711): the origin's headers on a part, on the pointer and on a 404, as
 // v2/docs/viewer-cache.md states them. Run: node --test v2/tools/origin/
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, get, request } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, createOrigin, sharedFiles } from './origin.mjs';
+import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, TEXT, createOrigin, sharedFiles } from './origin.mjs';
+import { joinedFor, readJoined } from '../../../apps/web/src/v2-engine/source/joined.ts';
 import { readWorldRoutes } from './world-routes.mjs';
 import { localAddresses, worldAddress } from '../../web/src/source/address.ts';
 import { updateWorldRoute } from '../ops/proxy/route-config.mjs';
@@ -471,6 +472,209 @@ const raw = (url, headers = {}) => new Promise((ok, no) => get(url, { headers },
   res.on('data', (c) => chunks.push(c)).on('end', () => ok({ res, body: Buffer.concat(chunks) }));
 }).on('error', no));
 const packable = Buffer.from(Array.from({ length: 4000 }, (_, i) => `node ${i % 97} at ${i % 13}\n`).join(''));
+
+/** A part's words file: as the writer does, each part has one, and most hold no words. */
+const wordsOf = (n) => (n % 3 ? '-' : `words ${n}`);
+/** A generation of `count` parts in the stream `name`: its folder. */
+function generation(name, count, part = (n) => Buffer.from(`part ${n}`)) {
+  const gen = join(dir, name, 'g', createHash('sha256').update(name).digest('hex'));
+  mkdirSync(gen, { recursive: true });
+  for (let n = 0; n < count; n++) {
+    writeFileSync(join(gen, String(n)), part(n));
+    writeFileSync(join(gen, `${n}.text`), wordsOf(n));
+  }
+  return gen;
+}
+async function origin(options) {
+  const { server: s, stats } = createOrigin(dir, {}, options);
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+  return { s, stats, url: (gen, file) => `http://127.0.0.1:${s.address().port}${gen.slice(dir.length)}/${file}` };
+}
+
+test('#5239 joined parts and words: what the page reads of them is each file, with its own lifetime, and nothing else is joined', async () => {
+  const gen = generation('joined-1', 243), o = await origin();
+  try {
+    assert.deepEqual(joinedFor(242), [{ from: 0, to: 127, kind: 'parts' }, { from: 128, to: 239, kind: 'parts' }, { from: 0, to: 239, kind: 'words' }]);
+    for (const j of joinedFor(242)) {
+      const url = o.url(gen, `${j.from}-${j.to}.${j.kind}`), got = [];
+      await readJoined(url, j, (n, b) => got.push([n, b && Buffer.from(b).toString()]));
+      const want = Array.from({ length: j.to - j.from + 1 }, (_, k) => j.from + k)
+        .map((n) => [n, j.kind === 'parts' ? `part ${n}` : wordsOf(n)]);
+      assert.deepEqual(got, want, url);
+      const r = await raw(url, { 'accept-encoding': 'identity' });
+      assert.equal(r.res.headers['cache-control'], j.kind === 'parts' ? IMMUTABLE : TEXT);
+      assert.match(r.res.headers.etag, /^"[0-9a-f]{64}"$/);
+      assert.equal(Number(r.res.headers['content-length']), r.body.length);
+    }
+    // Not a block's start, not a cut-off, too many, backwards, past the newest part, not in a generation's folder.
+    for (const bad of ['1-4.parts', '64-127.parts', '0-125.parts', '0-131.parts', '128-131.words', '0-1027.words', '4-3.parts', '00-127.parts',
+      '128-243.parts', '0-243.words', '0-127.parts.tmp', '0-127.other', '0-127']) {
+      const r = await raw(o.url(gen, bad));
+      assert.deepEqual([r.res.statusCode, r.res.headers['cache-control'], r.body.length], [404, 'no-store', 0], bad);
+    }
+    const outside = join(dir, 'joined-1', 'plain');
+    mkdirSync(outside, { recursive: true });
+    for (let n = 0; n < 8; n++) writeFileSync(join(outside, String(n)), 'x');
+    assert.equal((await raw(o.url(outside, '0-7.parts'))).res.statusCode, 404);
+  } finally { o.s.close(); }
+});
+
+test('#5239 a joined object is never sent, or kept by a cache, before all its files are there: the writer names a part before its words', async () => {
+  const gen = generation('joined-2', 7), o = await origin();
+  const missing = async (url, kind, why) => {
+    const r = await raw(url(gen, `0-7.${kind}`));
+    assert.deepEqual([r.res.statusCode, r.res.headers['cache-control']], [404, 'no-store'], `${kind}: ${why}`);
+  };
+  try {
+    for (const kind of ['parts', 'words']) await missing(o.url, kind, 'not written');
+    // worldd's PublicWriter::flush names the part, then its words, then the pointer.
+    writeFileSync(join(gen, '7'), 'part 7');
+    await missing(o.url, 'words', 'its part alone is not enough');
+    writeFileSync(join(gen, '7.text'), 'words 7');
+    const got = [];
+    await readJoined(o.url(gen, '0-7.words'), { from: 0, to: 7, kind: 'words' }, (n, b) => got.push(b && Buffer.from(b).toString()));
+    assert.deepEqual(got, [0, 1, 2, 3, 4, 5, 6].map(wordsOf).concat('words 7'));
+    // A generation being pruned loses its files one by one, in any order: words whose part is still there too.
+    renameSync(join(gen, '3.text'), join(gen, 'three.tmp'));
+    const pruned = await origin();
+    try { await missing(pruned.url, 'words', 'one gone'); } finally { pruned.s.close(); }
+    const parts = (await raw(o.url(gen, '0-7.parts'))).body;
+    writeFileSync(join(gen, '8'), 'part 8');
+    assert.ok(parts.equals((await raw(o.url(gen, '0-7.parts'))).body), 'later parts never change it');
+    // A part missing in the middle (a generation being pruned) is a miss, not an object without it.
+    renameSync(join(gen, '4'), join(gen, 'four.tmp'));
+    const { s, url } = await origin();
+    try {
+      for (const kind of ['parts', 'words']) assert.equal((await raw(url(gen, `0-7.${kind}`))).res.statusCode, 404, kind);
+    } finally { s.close(); }
+  } finally { o.s.close(); }
+});
+
+test('#5239 a removed sentence leaves the joined words within a second, and each cache within its minute (W7)', async () => {
+  const gen = generation('joined-3', 8), o = await origin();
+  try {
+    const words = async () => {
+      const got = [];
+      await readJoined(o.url(gen, '0-7.words'), { from: 0, to: 7, kind: 'words' }, (n, b) => got.push(b && Buffer.from(b).toString()));
+      return got[3];
+    };
+    assert.equal(await words(), 'words 3');
+    writeFileSync(join(gen, '3.text.tmp'), 'gone');
+    renameSync(join(gen, '3.text.tmp'), join(gen, '3.text'));
+    const until = Date.now() + 5000;
+    let at = await words();
+    const t0 = Date.now();
+    while (at !== 'gone' && Date.now() < until) { await new Promise((r) => setTimeout(r, 50)); at = await words(); }
+    assert.equal(at, 'gone');
+    assert.ok(Date.now() - t0 < 2000, `within about a second (${Date.now() - t0} ms)`);
+  } finally { o.s.close(); }
+});
+
+const noise = (size) => () => randomBytes(size);
+const wantOf = (gen, last) => Buffer.concat(Array.from({ length: last + 1 }, (_, n) => {
+  const b = readFileSync(join(gen, String(n))), h = Buffer.alloc(4);
+  h.writeUInt32BE(b.length);
+  return Buffer.concat([h, b]);
+}));
+const isMiss = (r) => r.res.statusCode === 404 && r.res.headers['cache-control'] === 'no-store' && r.body.length === 0;
+
+test('#5239 joined objects are sent straight from their files to many worlds at once: each whole, none a miss, nothing packed or kept', async () => {
+  const gens = Array.from({ length: 12 }, (_, w) => generation(`joined-world-${w}`, 128, noise(1000)));
+  const o = await origin(), agent = new Agent({ keepAlive: true, maxSockets: 96 });
+  const read = (url) => new Promise((ok, no) => get(url, { agent, headers: { 'accept-encoding': 'br' } }, (res) => {
+    const chunks = [];
+    res.on('data', (c) => chunks.push(c)).on('end', () => ok({ res, body: Buffer.concat(chunks) }));
+  }).on('error', no));
+  try {
+    const rs = await Promise.all(gens.flatMap((gen) => Array.from({ length: 40 }, () => read(o.url(gen, '0-127.parts')))));
+    rs.forEach((r, k) => {
+      assert.equal(r.res.statusCode, 200);
+      assert.equal(r.res.headers['content-encoding'], undefined);
+      assert.ok(r.body.equals(wantOf(gens[Math.floor(k / 40)], 127)));
+    });
+    assert.deepEqual(o.stats.joined, { sent: 480, cut: 0, sending: 0, sendingMost: o.stats.joined.sendingMost });
+    assert.ok(o.stats.joined.sendingMost > 1, 'they are sent together');
+  } finally { agent.destroy(); o.s.close(); }
+});
+
+test('#5239 viewers that take nothing hold one small buffer each, and are let go; a slow one gets every byte; others are sent as ever', async () => {
+  const gen = generation('joined-slow', 256, noise(40_000)), path = `${gen.slice(dir.length)}/0-127.parts`, want = wantOf(gen, 127);
+  const o = await origin({ cacheBytes: 0, stallMs: 1500 });
+  const port = o.s.address().port, sockets = [];
+  try {
+    assert.ok((await raw(o.url(gen, '0-127.parts'))).body.equals(want));
+    const before = process.memoryUsage().arrayBuffers;
+    for (let k = 0; k < 2; k++) {
+      const c = connect(port, '127.0.0.1', () => { c.pause(); c.write(`GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`); });
+      c.on('error', () => {});
+      sockets.push(c);
+    }
+    const slow = new Promise((ok, no) => get({ port, host: '127.0.0.1', path, agent: false }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => { chunks.push(c); res.pause(); setTimeout(() => res.resume(), 4); });
+      res.on('end', () => ok(Buffer.concat(chunks)));
+      res.on('error', no);
+    }).on('error', no));
+    while (o.stats.joined.sending < 3) await new Promise((ok) => setTimeout(ok, 5));
+    assert.ok(process.memoryUsage().arrayBuffers - before < 4 << 20, 'two stalled answers of 5 MB, and a slow one, hold less than one of them');
+    assert.ok((await raw(o.url(gen, '128-255.parts'))).body.equals(wantOf(gen, 255).subarray(want.length)), 'another is sent as ever');
+    assert.equal((await raw(o.url(gen, '5'))).res.statusCode, 200, 'a single file is sent as ever');
+    assert.ok((await slow).equals(want), 'the slow one gets every byte');
+    while (o.stats.joined.sending) await new Promise((ok) => setTimeout(ok, 20)); // the two stalled are let go
+    assert.ok(o.stats.stalled >= 2 && o.stats.joined.sendingMost >= 3);
+  } finally { for (const c of sockets) c.destroy(); o.s.close(); }
+});
+
+test('#5239 a large object is whole and never packed; one whose file goes while it is sent is cut short of its length, never whole', async () => {
+  const gen = generation('joined-large', 128, (n) => Buffer.alloc(40_000, n)), want = wantOf(gen, 127);
+  const o = await origin();
+  try {
+    for (const encoding of ['br', 'gzip', 'identity']) {
+      const r = await raw(o.url(gen, '0-127.parts'), { 'accept-encoding': encoding, range: 'bytes=0-9' });
+      assert.deepEqual([r.res.statusCode, r.res.headers['content-encoding'], r.res.headers['content-length']], [200, undefined, String(want.length)], encoding);
+      assert.match(r.res.headers.etag, /^"[0-9a-f]{64}"$/);
+      assert.ok(r.body.equals(want), encoding);
+      const head = await fetch(o.url(gen, '0-127.parts'), { method: 'HEAD', headers: { 'accept-encoding': encoding } });
+      assert.equal(head.headers.get('content-length'), String(want.length));
+    }
+    const got = await new Promise((ok) => get(o.url(gen, '0-127.parts'), (res) => {
+      const chunks = [];
+      let moved = false;
+      res.on('data', (c) => {
+        chunks.push(c);
+        if (moved) return;
+        moved = true;
+        res.pause();
+        renameSync(join(gen, '100'), join(gen, 'hundred.tmp'));
+        setTimeout(() => res.resume(), 20);
+      });
+      res.on('end', () => ok({ length: Number(res.headers['content-length']), body: Buffer.concat(chunks) }));
+      res.on('error', () => ok({ length: Number(res.headers['content-length']), body: Buffer.concat(chunks) }));
+      res.on('aborted', () => {});
+    }));
+    assert.ok(got.body.length < got.length, `cut short: ${got.body.length} of ${got.length}`);
+    while (o.stats.joined.sending) await new Promise((ok) => setTimeout(ok, 5));
+    assert.deepEqual([o.stats.joined.cut, o.stats.joined.sending], [1, 0]);
+    assert.ok(isMiss(await raw(o.url(gen, '0-127.parts'))), 'then it is a miss');
+  } finally { o.s.close(); }
+});
+
+test('#5239 every file a page reads today is answered as before, joined objects asked for or not', async () => {
+  const gen = generation('joined-old', 12), o = await origin();
+  try {
+    const all = async () => Promise.all(readdirSync(gen).toSorted().map(async (f) => {
+      const r = await raw(o.url(gen, f));
+      return [f, r.res.statusCode, r.res.headers['cache-control'], r.res.headers.etag, r.body.toString()];
+    }));
+    const before = await all();
+    assert.equal((await raw(o.url(gen, '0-11.parts'))).res.statusCode, 200);
+    assert.deepEqual(await all(), before);
+    for (const [f, status, cache, etag, body] of before) {
+      assert.deepEqual([status, cache], [200, f.endsWith('.text') ? TEXT : IMMUTABLE], f);
+      assert.equal(etag, `"${createHash('sha256').update(body).digest('hex')}"`, f);
+    }
+  } finally { o.s.close(); }
+});
 
 test('a large immutable file goes br, else gzip, to a reader that takes it; as it is to one that does not; its ETag is the decoded bytes\' hash', async () => {
   writeFileSync(join(dir, stream, 'big'), packable);
