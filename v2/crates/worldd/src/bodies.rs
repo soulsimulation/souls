@@ -958,14 +958,19 @@ impl Bodies {
                             )?;
                             self.free_near(s, m, build)
                         } else {
-                            sim::slots::placed_off(
+                            let mut m = sim::slots::placed_off(
                                 s,
                                 body.id,
                                 p.frame,
                                 p.position,
                                 p.orientation,
                                 build,
-                            )?
+                            )?;
+                            // Carried on from where the log had it, its height included (#5695).
+                            if clean.is_some() {
+                                m.pose.position.y = p.position.y;
+                            }
+                            m
                         }
                     }
                     None => {
@@ -989,11 +994,13 @@ impl Bodies {
         self.add_body_built(family.clone(), body, build)?;
         let from = logged.position;
         match resume {
+            // Carried no faster up or down than a walk climbs (#5695): a body killed high on a step down from a raised
+            // standing slot comes down at the step's own pace, never dropped.
             Some((floor, Some(to), r)) => {
                 match self
                     .runner
                     .controller
-                    .carry(id, sim::slots::climb_track(floor, to))
+                    .carry(id, sim::slots::step_down_track(floor, from, from, to))
                 {
                     Ok(()) => self.restarted_as(id, r.name(), floor, from, to),
                     // Not carried after all: never left where it may not stand. Placed at its floor's nearest free

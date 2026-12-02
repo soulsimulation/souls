@@ -2313,3 +2313,98 @@ fn a_body_that_stood_with_no_way_down_is_refused_never_put_down() {
     assert!(!w.c.carried(b));
     assert_eq!(w.slots.holder(w.chair), Some(b), "its slot still held");
 }
+
+/// Fires every timer due before `until`, every point within reach ([`Near`]): the names of the refusals the places
+/// answered with.
+fn refused_until(w: &mut World, until: i64) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    while let Some(t) = w.due.fire(until) {
+        let fired = w
+            .slots
+            .fire(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &t,
+            )
+            .expect("a move's timer");
+        if let (_, Some(Err(r))) = fired {
+            out.push(r.name);
+        }
+    }
+    out
+}
+
+/// #5695: a body boxed in a raised standing slot (no way to its stand point, no climb out) whose rise a walk cuts
+/// short by taking its legs (`give_way`) is never left waiting: it is answered by name (`off-surface`), nothing is left
+/// running, and it stays in its slot, the slot held. While the walk holds its legs a new rise is refused at once, by
+/// name; once the walk ends a new rise is taken and answered by name again.
+#[test]
+fn a_boxed_in_body_that_stood_answers_by_name_and_takes_a_new_order() {
+    let place = Place {
+        height: 470_000,
+        stand: [0, 489_000],
+        ..chair()
+    };
+    let mut w = world_with(place, Vec3::new(0, 470_000, 20_000), 528, 700_000);
+    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let b = w.bodies[0];
+    let req = Request {
+        body: b,
+        thing: w.chair,
+        slot: None,
+        mv: &sit,
+        stance: Stance::Stand,
+    };
+    let r = w
+        .slots
+        .commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &[req],
+            0,
+        )
+        .remove(0)
+        .1;
+    r.expect("into the standing slot");
+    assert!(refused_until(&mut w, i64::MAX).is_empty());
+    let rise_now = |w: &mut World, now: i64| {
+        w.slots.rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            b,
+            &rise,
+            now,
+        )
+    };
+    let in_slot = |w: &World| {
+        assert!(
+            w.due.is_empty() && w.moves.is_empty(),
+            "nothing left running"
+        );
+        assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+        assert!(!w.c.carried(b), "never moved");
+        assert_eq!(w.slots.held_by(b), Some(w.chair), "its slot still held");
+    };
+    rise_now(&mut w, 2_000_000).expect("rising");
+    let d = w.c.claim(b, &walk_shape()).expect("a walk takes the legs");
+    assert_eq!(refused_until(&mut w, i64::MAX), vec!["off-surface"]);
+    in_slot(&w);
+    let r = rise_now(&mut w, 10_000_000).expect_err("its legs are the walk's");
+    assert!(!r.name.is_empty(), "refused by name");
+    in_slot(&w);
+    w.c.release(b, d).expect("the walk ends");
+    rise_now(&mut w, 20_000_000).expect("a new order is taken");
+    assert_eq!(refused_until(&mut w, i64::MAX), vec!["off-surface"]);
+    in_slot(&w);
+}

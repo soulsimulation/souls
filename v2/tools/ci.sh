@@ -107,6 +107,11 @@ tests_worldd_nightly() {
   # shellcheck disable=SC2086 # one filter per name
   step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
 }
+# The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
+# Daily full run only, on the worldd leg (about 23 minutes on 2 Dec), not the nightly leg, which nears its 45 minutes.
+tests_worldd_slots() {
+  step tests-worldd-slots cargo test -p worldd --locked --test slot_exits -- --ignored --test-threads=1
+}
 
 small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
@@ -412,7 +417,10 @@ if on rust; then
   [[ -z $full ]] || rules_drift
 fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
-if on worldd; then tests_worldd; fi
+if on worldd; then
+  tests_worldd
+  [[ -z $full ]] || tests_worldd_slots
+fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
