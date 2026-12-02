@@ -316,6 +316,10 @@ test('#5673: join plans the form of the role asked, any takes a role nobody depe
   assert.deepEqual(joinPlan(full, { activity: talk }, roleCtx(full)), fullAny);
   assert.deepEqual(joinPlan(full, { activity: talk, place: 'any' }, roleCtx(full)), fullAny);
   assert.equal(toJoinLines(openNear(full, roleCtx(full)), [], { nameOf: (k) => k })[0].match(/`join [^`]*`/g).join(), `\`join ${talk} speaker\``, 'no plain join on the line');
+  // #5709: nothing free at all (a speaker and every seat): still the next step, by name
+  const packed = hall({ 'eden:speaker': [frame] },[[ada, benchL, 1], [bo, benchL, 2], [cy, benchR, 1], [frame2, benchR, 2]]);
+  assert.deepEqual(joinPlan(packed, { activity: talk }, roleCtx(packed)),
+    { code: 'seats-full', detail: `the listener places at the hall lecture (${talk}) are full; a plain join never takes the speaker place; free: none; a place frees when its holder leaves: \`wait\`, then \`join ${talk}\`` });
   // In a role already: no second join; leave sends the form only that role may send.
   const mineL = hall({ 'eden:listener': [me] }, [[me, benchR, 2]]);
   assert.equal(joinPlan(mineL, { activity: talk }, roleCtx(mineL)).code, 'already-joined');

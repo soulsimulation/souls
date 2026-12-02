@@ -323,7 +323,9 @@ export function rolePlan(rows, req, { mine, me, at, entryOf, slotOf, nameOf = (k
   // The free places left besides `r`, and the command that joins one: the plain `join` only where it takes one
   const other = (but) => {
     const left = roles.filter((x) => x !== but), free = roleFree(left), plain = left.find((x) => x.free > 0 && x.need !== 'required'), one = left.find((x) => x.free > 0);
-    return `free: ${free || 'none'}${plain ? `: \`join ${id}\`` : one ? `: \`join ${id} ${one.role}\`` : ''}`;
+    // #5709: none free still names the next step: a place frees when its holder leaves
+    const again = `; a place frees when its holder leaves: \`wait\`, then \`join ${id}${but ? ` ${but.role}` : ''}\``;
+    return `free: ${free || 'none'}${plain ? `: \`join ${id}\`` : one ? `: \`join ${id} ${one.role}\`` : again}`;
   };
   if (!r) return no('seats-full', `the ${open.map((x) => x.role).join(' and ') || 'open'} places at the ${word} (${id}) are full; a plain join never takes the ${roles.filter((x) => x.need === 'required').map((x) => x.role).join(' or ')} place; ${other(null)}`);
   if (r.free === 0) {
