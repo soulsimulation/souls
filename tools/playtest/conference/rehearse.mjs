@@ -356,7 +356,7 @@ async function pairServedSeat({ world, page, directory, folder, index, record })
   throw new Error('the paired Soul did not arrive');
 }
 
-export async function rehearse({ directory, startFile = null, onReady = () => {} }) {
+export async function rehearse({ directory, startFile = null, onReady = () => {}, holdMs = 1500 }) {
   directory = resolve(directory);
   assert(!existsSync(directory), 'use a fresh isolated output directory');
   // A farm job's own folder (FARM_DATA) is also allowed: a checkout's path can be too long for the world's sockets.
@@ -404,14 +404,20 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
       seat.cli = async (...words) => {
         const form = words[0] === 'act' && /^(take_the_lectern|step_down):/.test(words[1] ?? '') ? words[1].split(':')[0] : null, startMs = Date.now();
         const answer = await cli(...words);
-        if (form) { cast.windows.push({ label: seat.label, form, startMs, endMs: Date.now() }); saveCast(); }
+        if (form) {
+          // the world's own answer to where the body is once the form is answered: in the lectern or not
+          const endMs = Date.now(), parent = (await cli('inspect', seat.body))?.parent ?? null;
+          cast.windows.push({ label: seat.label, form, startMs, endMs, phase: answer?.phase ?? null, inLecternAfter: parent === lecture });
+          saveCast();
+        }
         return answer;
       };
     }
     report.demonstrationStart = cast.startMs; save(); saveCast();
     report.result = await performConference({ seats, lecture, question, benches, record });
     report.complete = true; report.demonstrationEnd = cast.endMs = Date.now(); save(); saveCast();
-    await sleep(1500);
+    // the world keeps running `holdMs` after the run, so the history window holding its end can close and be written
+    await sleep(holdMs);
     return report;
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
   finally {
@@ -423,8 +429,9 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2), value = (flag) => args[args.indexOf(flag) + 1];
-  if (!args.includes('--dir')) throw new Error('usage: rehearse.mjs --dir .local/<fresh folder> [--start-file <recorder marker>]');
+  if (!args.includes('--dir')) throw new Error('usage: rehearse.mjs --dir .local/<fresh folder> [--start-file <recorder marker>] [--hold-seconds <n>]');
   const result = await rehearse({ directory: value('--dir'), startFile: args.includes('--start-file') ? resolve(value('--start-file')) : null,
+    holdMs: args.includes('--hold-seconds') ? Number(value('--hold-seconds')) * 1000 : 1500,
     onReady: ({ page }) => console.log(JSON.stringify({ ready: true, page })),
   });
   console.log(JSON.stringify({ complete: result.complete, result: result.result }));

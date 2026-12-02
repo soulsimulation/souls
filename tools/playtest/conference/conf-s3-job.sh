@@ -12,6 +12,43 @@ stop() { echo "STOP: $*"; exit 3; }
 echo "== $(date -u) job start at $(git rev-parse HEAD)"
 [ "$FARM_LANE" = conf-s3-looks ] || stop "lane is $FARM_LANE"
 
+# "second": no build. One more rehearsal with fake minds on the first job's builds (still in the lane checkout), the
+# world asked where each speaker is once its form is answered, and the world kept 65 s after the run so the history
+# window holding its end is written; then the pose reader on it. Everything in the job's new folders s3r2 and r2.
+if [ "${1:-}" = second ]; then
+  D=$FARM_DATA/s3r2
+  R=$FARM_DATA/r2
+  [ ! -e "$D" ] || stop "the second job folder is already there"
+  [ ! -e "$R" ] || stop "the second run folder is already there"
+  w=$R/page/world/world
+  echo "world folder: ${#w} characters"
+  [ ${#w} -le 48 ] || stop "the world folder is longer than 48 characters, so a /tmp link would be made"
+  mkdir -p "$D/tmp"
+  export TMPDIR=$D/tmp XDG_CACHE_HOME=$D/cache XDG_DATA_HOME=$D/share XDG_STATE_HOME=$D/state XDG_CONFIG_HOME=$D/config BRAIN_MODE=fake
+  export V2_BIN=$CARGO_TARGET_DIR/release SOULS_REPLICA_PKG=$S/v2/target/wasm-load/pkg V2_WEB=$S/v2/web/dist
+  for b in worldd gatewayd directoryd testworld assets-check register-world; do [ -x "$V2_BIN/$b" ] || stop "no $b"; done
+  for f in "$SOULS_REPLICA_PKG/replica.js" "$V2_WEB/index.html" apps/web/dist/index.html mars/viewer/dist/client/modular/humanoid/kit.json; do [ -f "$f" ] || stop "no $f"; done
+  command -v caddy > /dev/null || stop "no caddy"
+  trc=0; node --test tools/playtest/conference/rehearse.test.mjs tools/playtest/conference/poses.test.mjs > "$D/tests.out" 2>&1 || trc=$?
+  echo "== rehearse and poses tests exit $trc: $(grep -E '^# (pass|fail) ' "$D/tests.out" | tr '\n' ' ')"
+  uptime
+  echo "== $(date -u) the second rehearsal (fake minds, world kept 65 s after)"
+  rc=0
+  node tools/playtest/conference/rehearse.mjs --dir "$R" --hold-seconds 65 > "$D/rehearse.out" 2>&1 || rc=$?
+  echo "== $(date -u) the second rehearsal ended with exit $rc; its last lines:"
+  tail -3 "$D/rehearse.out" | cut -c1-800
+  echo "== processes still naming this run's folder (listed only, nothing is stopped)"
+  ps -eo pid,ppid,user,args | grep -F "$R/" | cut -c1-160 || true
+  echo "== $(date -u) bodies read back from the second run's history"
+  prc=0
+  node tools/playtest/conference/poses.mjs --dir "$R" > "$D/poses.out" 2>&1 || prc=$?
+  echo "poses exit $prc"
+  tail -c 9000 "$D/poses.out"
+  echo
+  echo "== $(date -u) second done (rehearsal $rc, poses $prc)"
+  exit "$rc"
+fi
+
 # "again <n>": no build and no new world. The listed node tests one file at a time (packages, media and the replica are
 # already in the lane checkout), the head of a failing one's output printed, then the pose reader once more on the
 # first job's run folder, writing into this job's own new folder s3t<n>.

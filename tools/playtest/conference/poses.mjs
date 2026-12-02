@@ -212,7 +212,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const result = { rowsRead: rows.length, seeks: times.size, lecturePresent: nodes.has(cast.lecture),
     castFound: { bodies: cast.seats.filter((s) => nodes.has(s.body)).length, benches: cast.benches.filter((b) => nodes.has(b)).length },
     floorY: lecture.pos[1] / 1e6, speakerAt: speakerAt.map((n) => Math.round(n * 1000) / 1000),
-    runSeconds: since(toUs), windowsSeconds: cast.windows.map((w) => ({ label: w.label, form: w.form, from: since(w.startMs * 1000), to: since(w.endMs * 1000) })),
+    runSeconds: since(toUs), windowsSeconds: cast.windows.map((w) => ({ label: w.label, form: w.form, from: since(w.startMs * 1000), to: since(w.endMs * 1000), phase: w.phase, inLecternAfter: w.inLecternAfter })),
     bundlesSeconds: bundles.map((b) => ({ from: since(b.start), length: b.length / 1e6, seeks: b.seeks, timelineChanges: b.timelineChanges,
       timelineLast: b.timelineLast == null ? null : since(b.timelineLast), timelineRefused: b.timelineRefused })),
     refusedSeconds: refused.map((x) => ({ from: since(x.fromUs), to: since(x.toUs), why: x.why })), afterStepDown: after, lastChangeSeconds: since(lastChange), changesAfterLastStepDown,
