@@ -1820,7 +1820,11 @@ impl Bodies {
             .filter(|(b, _)| {
                 **b != body
                     && !self.runner.overflow.contains(*b)
-                    && self.runner.asks.get(*b).is_some_and(|(t, _)| t.node == node)
+                    && self
+                        .runner
+                        .asks
+                        .get(*b)
+                        .is_some_and(|(t, _)| t.node == node)
             })
             .map(|(b, g)| (*b, *g));
         let still = self
@@ -3704,7 +3708,7 @@ mod taken_tests {
     /// or by a body at rest within both bodies' radii of it (two standard bodies: 560 mm); never by a body walking
     /// past, nor by one at rest on, or holding, a place a ring out (700 mm, `sim::spots::PITCH`). The holder is named.
     #[test]
-    fn a_point_is_taken_by_its_holder_or_a_body_at_rest_on_it_never_by_one_walking_past_or_a_ring_out() {
+    fn a_point_is_taken_by_its_holder_or_a_body_at_rest_never_by_one_passing_or_a_ring_out() {
         let (walker, other) = (id(1), id(2));
         let p = Vec3::new(0, 0, 30 * M);
         let from = Vec3::new(0, 0, 34 * M);
@@ -3712,29 +3716,55 @@ mod taken_tests {
         // At rest 300 mm from the point, holding nothing: it stands there, so the point is taken.
         let near = Vec3::new(300_000, 0, 30 * M);
         let (mut b, ground) = world(&[(walker, from), (other, near)]);
-        assert_eq!(b.taken_by(walker, ground, p), Some(other), "a body at rest on the point");
+        assert_eq!(
+            b.taken_by(walker, ground, p),
+            Some(other),
+            "a body at rest on the point"
+        );
         // The same body walking (a skill runs on it), at the same place: passing by, it has not taken the point.
         let goal = b.goal(other, ground, Some(away)).expect("a goal");
         b.runner
-            .send(other, Box::new(Route::sent(WALK, b.runner.tick)), goal, id(90))
+            .send(
+                other,
+                Box::new(Route::sent(WALK, b.runner.tick)),
+                goal,
+                id(90),
+            )
             .expect("sent");
         assert!(b.runner.running(other));
         assert_eq!(b.taken_by(walker, ground, p), None, "a body walking past");
         // At rest a ring out (700 mm): the room two standard bodies keep is 560 mm, so the walker still fits.
         let ring = Vec3::new(700_000, 0, 30 * M);
         let (b, ground) = world(&[(walker, from), (other, ring)]);
-        assert_eq!(b.taken_by(walker, ground, p), None, "a body at rest a ring out");
+        assert_eq!(
+            b.taken_by(walker, ground, p),
+            None,
+            "a body at rest a ring out"
+        );
         // Still on its way, 6 m off, with the point granted for a target on the same node: it holds the point.
         let (mut b, ground) = world(&[(walker, from), (other, away)]);
         let goal = b.goal(other, ground, Some(p)).expect("a goal");
         b.runner
-            .send(other, Box::new(Route::sent(WALK, b.runner.tick)), goal, id(91))
+            .send(
+                other,
+                Box::new(Route::sent(WALK, b.runner.tick)),
+                goal,
+                id(91),
+            )
             .expect("sent");
         b.runner.granted.insert(other, p);
-        assert_eq!(b.taken_by(walker, ground, p), Some(other), "the point's holder, on its way");
+        assert_eq!(
+            b.taken_by(walker, ground, p),
+            Some(other),
+            "the point's holder, on its way"
+        );
         // Granted a ring place instead: it holds no room the walker needs at the point.
         b.runner.granted.insert(other, ring);
-        assert_eq!(b.taken_by(walker, ground, p), None, "a holder of a ring place");
+        assert_eq!(
+            b.taken_by(walker, ground, p),
+            None,
+            "a holder of a ring place"
+        );
         // The walker's own place never takes the point from it.
         b.runner.granted.remove(&other);
         b.runner.granted.insert(walker, p);
