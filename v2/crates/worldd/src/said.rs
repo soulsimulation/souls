@@ -1,9 +1,9 @@
 //! #5634: what a thread the world needs says never holds it up. The watchdog, the answers thread's disk-failed exit,
-//! the sleep watch and the stream's backup each hand their lines to one printer thread, never waiting: a line it cannot
-//! take (its queue full, as when stderr is a full pipe nothing reads) is lost, and a line it cannot write (no reader) is
-//! passed over, so the thread that said it carries on. An exit waits for its last lines at most [`EXIT_WITHIN`], then
-//! ends the process with its code whatever became of them. Nothing changes stderr's or stdout's own behaviour, or
-//! SIGPIPE's.
+//! the sleep watch and the stream's backup each hand their lines to a printer thread (one per stream), never waiting:
+//! a line it cannot take (its queue full, as when stderr is a full pipe nothing reads) is lost, and a line it cannot
+//! write (no reader) is passed over, so the thread that said it carries on. An exit waits for its last lines at most
+//! [`EXIT_WITHIN`], then ends the process with its code whatever became of them. Nothing changes stderr's or stdout's
+//! own behaviour, or SIGPIPE's.
 
 use std::io::Write;
 use std::sync::OnceLock;
@@ -30,8 +30,9 @@ struct Line {
     done: Option<Sender<()>>,
 }
 
-/// The printer's queue, started at the first line; none if its thread could not start.
-static PRINTER: OnceLock<Option<SyncSender<Line>>> = OnceLock::new();
+/// Each stream's printer's queue (stdout's, stderr's), started at its first line; none if its thread could not start.
+/// One each, so a stream nothing reads never costs the other its lines.
+static PRINTERS: [OnceLock<Option<SyncSender<Line>>>; 2] = [OnceLock::new(), OnceLock::new()];
 
 fn print(lines: Receiver<Line>) {
     for l in lines {
@@ -47,10 +48,10 @@ fn print(lines: Receiver<Line>) {
 
 /// Queues the line, never waiting; whether it was taken.
 fn say(to: To, text: String, done: Option<Sender<()>>) -> bool {
-    let printer = PRINTER.get_or_init(|| {
+    let printer = PRINTERS[to as usize].get_or_init(|| {
         let (tx, rx) = sync_channel(QUEUED);
         std::thread::Builder::new()
-            .name("said".into())
+            .name(format!("said-{to:?}").to_lowercase())
             .spawn(move || print(rx))
             .ok()
             .map(|_| tx)
@@ -70,15 +71,26 @@ pub fn out(text: String) {
     say(To::Out, text, None);
 }
 
-/// Says `lines` in order, waits for them at most [`EXIT_WITHIN`], and ends the process with `code`.
+/// Says `lines` in order on each stream, waits for them at most [`EXIT_WITHIN`] in all, and ends the process with
+/// `code`.
+// The exit's wait is real time, off the world's clock.
+#[allow(clippy::disallowed_methods)]
 pub fn exit(code: i32, lines: Vec<(To, String)>) -> ! {
+    let until = std::time::Instant::now() + EXIT_WITHIN;
     let (done, said) = channel();
-    let last = lines.len().saturating_sub(1);
-    for (k, (to, text)) in lines.into_iter().enumerate() {
-        say(to, text, (k == last).then(|| done.clone()));
+    let mut queued = 0;
+    for (to, text) in lines {
+        if say(to, text, Some(done.clone())) {
+            queued += 1;
+        }
     }
-    // A last line not taken drops its copy: the wait ends at once.
-    drop(done);
-    let _ = said.recv_timeout(EXIT_WITHIN);
+    for _ in 0..queued {
+        if said
+            .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+            .is_err()
+        {
+            break;
+        }
+    }
     std::process::exit(code)
 }

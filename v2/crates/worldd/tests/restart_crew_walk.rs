@@ -49,7 +49,7 @@ use worldd::answers;
 mod world_child;
 use world_child::SpawnWorld;
 
-type Ws =WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xc4, 0x01];
 const M: i64 = 1_000_000;

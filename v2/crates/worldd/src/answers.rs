@@ -6618,7 +6618,8 @@ impl Clock {
             )
         });
         if let Err(e) = taken {
-            eprintln!("worldd: a checkpoint was not taken: {e}");
+            // #5634: on the clock thread, and a full disk's: never held up by the print.
+            crate::said::err(format!("worldd: a checkpoint was not taken: {e}"));
         }
     }
 
