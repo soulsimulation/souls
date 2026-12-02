@@ -63,16 +63,22 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod raise;
-/// The exact pair of hand contacts used to admit and publish a raise.
-pub use raise::contact_pair as raise_contacts;
 /// The existing carry-compatible lay for an authored raise approach.
 pub use raise::approach as raise_approach;
+/// The exact pair of hand contacts used to admit and publish a raise.
+pub use raise::contact_pair as raise_contacts;
+#[path = "steps.rs"]
+pub mod steps;
 mod turning;
 
 type R<T> = Result<T, Refusal>;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PreRaiseStep { Walk, Turn, SetDown }
+pub(crate) enum PreRaiseStep {
+    Walk,
+    Turn,
+    SetDown,
+}
 
 pub(crate) fn pre_raise_next(
     front: Vec3,
@@ -82,7 +88,10 @@ pub(crate) fn pre_raise_next(
 ) -> R<PreRaiseStep> {
     let axis = Vec3::new(0, 1_000_000, 0);
     let pose = |e| refusal("member.pose", format!("{e:?}"));
-    let (actual, target) = (resting.1.rotate(axis).map_err(pose)?, wanted.1.rotate(axis).map_err(pose)?);
+    let (actual, target) = (
+        resting.1.rotate(axis).map_err(pose)?,
+        wanted.1.rotate(axis).map_err(pose)?,
+    );
     if apart(resting.0, wanted.0) <= skills::route::AT_SPOT && apart(actual, target) <= 20_000 {
         return Ok(PreRaiseStep::SetDown);
     }
@@ -102,8 +111,10 @@ mod pre_raise_tests {
         let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         let load = Load::of(&entry).unwrap();
         let spec = sim::activity::carry::raise::Spec::of(&entry).unwrap();
-        let wanted = (Vec3::new(4_000_000, spec.half_thick, -3_000_000),
-            raise_approach(spec, replica::pose::Quat::IDENTITY, 180_000).unwrap());
+        let wanted = (
+            Vec3::new(4_000_000, spec.half_thick, -3_000_000),
+            raise_approach(spec, replica::pose::Quat::IDENTITY, 180_000).unwrap(),
+        );
         let (middle, heading) = load.lying(wanted).unwrap();
         let half = 1_860_000;
         let offset = heading.rotate(Vec3::new(half, 0, 0)).unwrap();
@@ -113,15 +124,23 @@ mod pre_raise_tests {
             let (p, q) = Carry::pose_at(f, b, 0).unwrap();
             load.resting(p, q).unwrap()
         };
-        assert_eq!(pre_raise_next(front, front, rest(front, back), wanted).unwrap(), PreRaiseStep::SetDown);
+        assert_eq!(
+            pre_raise_next(front, front, rest(front, back), wanted).unwrap(),
+            PreRaiseStep::SetDown
+        );
         let wrong_back = Vec3::new(front.x + 2 * half, 0, front.z);
-        assert_eq!(pre_raise_next(front, front, rest(front, wrong_back), wanted).unwrap(), PreRaiseStep::Turn,
-            "arrival alone must not cancel the carry's required heading");
+        assert_eq!(
+            pre_raise_next(front, front, rest(front, wrong_back), wanted).unwrap(),
+            PreRaiseStep::Turn,
+            "arrival alone must not cancel the carry's required heading"
+        );
         let away = Vec3::new(front.x + 1_000_000, 0, front.z);
-        assert_eq!(pre_raise_next(away, front, rest(away, wrong_back), wanted).unwrap(), PreRaiseStep::Walk);
+        assert_eq!(
+            pre_raise_next(away, front, rest(away, wrong_back), wanted).unwrap(),
+            PreRaiseStep::Walk
+        );
     }
 }
-
 
 fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     Refusal {
@@ -458,6 +477,9 @@ pub struct Engine {
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
     entries: Arc<Json>,
+    pub(crate) member_walks: BTreeMap<Id, steps::Walk>,
+    /// Suppress unchanged wait announcements; reset on restart, never used to choose work.
+    pub(crate) member_waits: BTreeMap<Id, (String, String)>,
     /// Each lifted carry whose front has walked (`v2/docs/moving-group.md` rule 3): its front, which leads, the
     /// front's latest walk, and the turn that walk takes the crew through, if any. While the carry lasts its other
     /// carriers keep their places from the front, by follow orders `crate::answers` keeps ([`Engine::carry_follows`]).
@@ -473,6 +495,7 @@ pub struct Engine {
     /// Crews holding a standing part whose holders are to go to their stance beside its ends (#5067, E209), and each
     /// holder on its way there: where it stands then and the point it faces.
     stances: BTreeSet<Id>,
+    finishing_holds: BTreeMap<Id, raise::Finishing>,
     stance_face: BTreeMap<Id, (Id, Vec3, Vec3)>,
     /// Acts held while a carry's node is on a lift's or a set-down's track (#5067), by the carry: a set-down or a put
     /// asked during its lift, the last member's leave during its set-down (its node holds the load until it rests).
@@ -1082,7 +1105,6 @@ impl Engine {
             .collect()
     }
 
-
     /// [`break_off`], its why kept for the crew's next put ([`Engine::not_held`]).
     #[allow(clippy::too_many_arguments)]
     fn broke_off(
@@ -1253,11 +1275,14 @@ impl Engine {
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
             entries: Arc::new(Json::Null),
+            member_walks: BTreeMap::new(),
+            member_waits: BTreeMap::new(),
             led: BTreeMap::new(),
             broke: BTreeMap::new(),
             broke_said: BTreeMap::new(),
             set_down_why: BTreeMap::new(),
             stances: BTreeSet::new(),
+            finishing_holds: BTreeMap::new(),
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             rerun: Vec::new(),
@@ -1423,6 +1448,7 @@ impl Engine {
                 self.set_down.insert(a);
             }
         }
+        self.restore_finishing(live);
         Ok(())
     }
 
@@ -2854,6 +2880,7 @@ impl Engine {
             self.out.extend(trip_end(live, thing, &ends, now));
         }
         let mut tree = None;
+        self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.activities.next = tr.next();
@@ -3475,6 +3502,10 @@ impl Engine {
         if !self.raising.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.raise_tick(tr, c, town, now);
+        }
+        if !self.finishing_holds.is_empty() {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.finish_holds(tr, c, slots, now);
         }
         // #5067: while it holds a load, each carrier faces its hold: through the lift, the walk, every stop, the set-in
         // and the way back. Where the crew's node is: its last sample, or where its seating's track has it now.
@@ -6034,10 +6065,15 @@ impl Engine {
         &mut self,
         c: &Controller,
     ) -> Vec<(Id, Id, Id, Id, Vec3, replica::pose::Quat)> {
-        self.activities.pending_places(|b| {
-            c.body(b)
-                .map(|m| (sim::index::place_of(m).0, m.pose.position))
-        })
+        let owned = self.member_activities();
+        self.activities
+            .pending_places(|b| {
+                c.body(b)
+                    .map(|m| (sim::index::place_of(m).0, m.pose.position))
+            })
+            .into_iter()
+            .filter(|p| !owned.contains(&p.0))
+            .collect()
     }
 
     /// Members that have taken their places (0.135 G3), by (activity, body): an activity's moves begin once all

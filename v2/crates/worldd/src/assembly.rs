@@ -182,37 +182,24 @@ pub struct Ready {
 }
 
 impl Ready {
-    /// The seating as the walkers' ground sees it: the part's move and its joints, without the crew's node, which no
-    /// walkers' map holds (their tree takes only what changes geometry). A take is not written to their map at all, so
-    /// to them a part stays where it last rested until it is seated again.
+    /// The same geometry the replica commits, including the crew that makes a load carried. Assembly fact sets
+    /// do not change geometry; remove them individually so a mixed effect keeps its transfers and other changes.
     pub fn town_part(&self) -> Vec<Effect> {
-        use replica::effects::{Body, Change, TransferRec};
-        let crew = self.activity;
-        let kept: std::collections::BTreeSet<Id> = self
-            .effects
-            .iter()
-            .filter_map(|e| match &e.body {
-                Body::Transfer(TransferRec::Leave { transfer, node, .. }) if *node != crew => {
-                    Some(*transfer)
-                }
-                _ => None,
-            })
-            .collect();
+        use replica::effects::{Body, Change};
         self.effects
             .iter()
-            .filter(|e| e.envelope.node != crew)
-            .filter(|e| match &e.body {
-                Body::Transfer(TransferRec::Leave { node, .. }) => *node != crew,
-                Body::Transfer(TransferRec::Arrive { transfer, .. }) => kept.contains(transfer),
-                Body::Changes(cs) => cs.iter().all(|c| match &c.change {
-                    Change::Link { ends, .. } => !ends.contains(&crew),
-                    // An assembly's facts (#5374, E209) change nothing walkers go round.
-                    Change::Set { field, .. } => !is_fact(*field),
-                    _ => true,
-                }),
-                _ => true,
+            .filter_map(|effect| {
+                let mut effect = effect.clone();
+                if let Body::Changes(changes) = &mut effect.body {
+                    changes.retain(
+                        |c| !matches!(&c.change, Change::Set { field, .. } if is_fact(*field)),
+                    );
+                    if changes.is_empty() {
+                        return None;
+                    }
+                }
+                Some(effect)
             })
-            .cloned()
             .collect()
     }
 }
@@ -303,6 +290,8 @@ pub struct Assembly {
     pub slot_turns: BTreeMap<(String, u64), i64>,
     /// The part each crew holds in its slot, taken and committed (or waiting to be).
     pub held: BTreeMap<Id, Id>,
+    /// The existing admission's last suggested carry pose, for a member step as well as refusal prose.
+    pub approaches: BTreeMap<Id, (Vec3, Quat)>,
     setting: BTreeMap<Id, Setting>,
     /// Seatings written at their track's end and waiting for their commit.
     committing: BTreeMap<Id, Setting>,
@@ -1700,6 +1689,7 @@ impl Assembly {
         Assembly {
             symmetric: std::collections::BTreeSet::new(),
             slot_turns: BTreeMap::new(),
+            approaches: BTreeMap::new(),
             // The ground and audience are each crew's own, set as it acts ([`Assembly::aim`]).
             seating: Seating::new(
                 header.clone(),
@@ -2336,6 +2326,7 @@ impl Assembly {
         feed: Option<&Feed<Tree>>,
         around: &Around,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
+        self.approaches.remove(&activity);
         let part = *self
             .held
             .get(&activity)
@@ -2490,6 +2481,7 @@ impl Assembly {
                     if r.name == "part.grip-out-of-reach"
                         && let Some(p) = admitted_from(&judged, ends, from, end, walkable)
                     {
+                        self.approaches.insert(activity, (p, from.1));
                         r.detail = format!(
                             "{}; {ADMITTED_AT} x={} z={} mm",
                             r.detail,
@@ -2500,12 +2492,15 @@ impl Assembly {
                     }
                     // Where it would work comes first: a refusal's detail is cut short where it is long.
                     let whence = match fed_from(&*tree, end, from.0.y, feed) {
-                        Some((p, front)) => format!(
-                            "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
-                            p.x / 1000,
-                            p.z / 1000,
-                            if front { "front" } else { "back" }
-                        ),
+                        Some((p, front)) => {
+                            self.approaches.insert(activity, (p, end.1));
+                            format!(
+                                "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
+                                p.x / 1000,
+                                p.z / 1000,
+                                if front { "front" } else { "back" }
+                            )
+                        }
                         None => "no place beside it is clear to feed it from".to_owned(),
                     };
                     r.detail = format!(
@@ -2519,6 +2514,7 @@ impl Assembly {
             // admission (`ways`) with the whole crew there, so a client carries it there and asks again.
             (Err(mut r), None) if r.name == "part.grip-out-of-reach" => {
                 if let Some(p) = admitted_from(&judged, ends, from, end, walkable) {
+                    self.approaches.insert(activity, (p, from.1));
                     r.detail = format!(
                         "{}; {ADMITTED_AT} x={} z={} mm",
                         r.detail,
@@ -3616,34 +3612,54 @@ mod tests {
             let normal = Vec3::new(0, 0, unit);
             let expected = lie.rotate(normal).unwrap();
             let got = actual.rotate(normal).unwrap();
-            assert!((got.y - expected.y).abs() <= 2,
-                "approach {approach}: existing set-down must preserve the authored face; expected {expected:?}, got {got:?}");
+            assert!(
+                (got.y - expected.y).abs() <= 2,
+                "approach {approach}: existing set-down must preserve the authored face; expected {expected:?}, got {got:?}"
+            );
         }
     }
 
     #[test]
     fn raise_approach_composes_rotated_slots_and_refuses_asymmetric_reverse() {
         use sim::activity::carry::raise::{Raise, Spec};
-        let spec = Spec { height: 3_657_600, half_width: 609_500,
-            half_thick: 19_000, crew: 2, symmetric: true };
+        let spec = Spec {
+            height: 3_657_600,
+            half_width: 609_500,
+            half_thick: 19_000,
+            crew: 2,
+            symmetric: true,
+        };
         let slot = Quat::from_yaw_mdeg(37_000).unwrap();
         let unit = 1_000_000;
         for approach in [0, 180_000] {
             let lie = crate::engine::raise_approach(spec, slot, approach).unwrap();
-            let wanted = slot.rotate(Vec3::new(0, 0, if approach == 0 { -unit } else { unit })).unwrap();
+            let wanted = slot
+                .rotate(Vec3::new(0, 0, if approach == 0 { -unit } else { unit }))
+                .unwrap();
             let along = lie.rotate(Vec3::new(0, unit, 0)).unwrap();
             assert!((along.x - wanted.x).abs() <= 2 && (along.z - wanted.z).abs() <= 2);
-            let raised = Raise::up(spec, Vec3::new(0, spec.half_thick, 0), lie, Vec3::ZERO).unwrap();
+            let raised =
+                Raise::up(spec, Vec3::new(0, spec.half_thick, 0), lie, Vec3::ZERO).unwrap();
             let stand = slot.then(Quat::from_yaw_mdeg(approach).unwrap()).unwrap();
             let expected = stand.rotate(Vec3::new(unit, 0, 0)).unwrap();
             let actual = raised.stand.rotate(Vec3::new(unit, 0, 0)).unwrap();
             // Raise reconstructs yaw in integer millidegrees (under 25 micrometres at one metre).
-            assert!((actual.x - expected.x).abs() <= 25 && (actual.z - expected.z).abs() <= 25, "approach {approach}: expected {expected:?}, actual {actual:?}");
+            assert!(
+                (actual.x - expected.x).abs() <= 25 && (actual.z - expected.z).abs() <= 25,
+                "approach {approach}: expected {expected:?}, actual {actual:?}"
+            );
         }
-        let asymmetric = Spec { symmetric: false, ..spec };
+        let asymmetric = Spec {
+            symmetric: false,
+            ..spec
+        };
         assert!(crate::engine::raise_approach(asymmetric, slot, 0).is_ok());
-        assert_eq!(crate::engine::raise_approach(asymmetric, slot, 180_000).unwrap_err().name,
-            "raise.not-at-slot");
+        assert_eq!(
+            crate::engine::raise_approach(asymmetric, slot, 180_000)
+                .unwrap_err()
+                .name,
+            "raise.not-at-slot"
+        );
     }
 
     /// E202 (#5424): a 12 ft frame lying along x is taken with its front at its place and its back 1 m beyond its own:

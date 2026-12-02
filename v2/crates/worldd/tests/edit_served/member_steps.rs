@@ -229,12 +229,32 @@ impl Case {
         let setup_soul = *w.souls.last().expect("separate setup actor");
         let mut setup = Hand::new(&socket, &w, setup_soul);
         // Before loose parts exist, walk the setup actor clear of every frame's lay corridor.
-        let setup_at = v3((testworld::SITE_X - 4_000 + (souls + support_souls) as i64 * 2_000) * 1000,
-            0, (testworld::YARD_Z - 12_000) * 1000);
-        let moved = setup.act("eden:walk", w.ground, BTreeMap::from([(1,
-            Value::Array(vec![int(setup_at.x), int(0), int(setup_at.z)]))]));
-        walked(&w, setup_soul, &moved, setup_at, "setup actor clear of the worksite");
-        settled(&w, setup_soul, setup_at, "setup actor clear of the worksite");
+        let setup_at = v3(
+            (testworld::SITE_X - 4_000 + (souls + support_souls) as i64 * 2_000) * 1000,
+            0,
+            (testworld::YARD_Z - 12_000) * 1000,
+        );
+        let moved = setup.act(
+            "eden:walk",
+            w.ground,
+            BTreeMap::from([(
+                1,
+                Value::Array(vec![int(setup_at.x), int(0), int(setup_at.z)]),
+            )]),
+        );
+        walked(
+            &w,
+            setup_soul,
+            &moved,
+            setup_at,
+            "setup actor clear of the worksite",
+        );
+        settled(
+            &w,
+            setup_soul,
+            setup_at,
+            "setup actor clear of the worksite",
+        );
         let (_, rules) = served_copy(&w);
         let pinned = |plain: &str| {
             Name::new(
@@ -333,8 +353,12 @@ impl Case {
             .iter()
             .map(|p| (p.name.clone(), made[&p.number]))
             .collect();
-        let hands = w.souls.iter().take((souls + support_souls) as usize)
-            .map(|s| Hand::new(&socket, &w, *s)).collect();
+        let hands = w
+            .souls
+            .iter()
+            .take((souls + support_souls) as usize)
+            .map(|s| Hand::new(&socket, &w, *s))
+            .collect();
         let mut case = Case {
             w,
             server,
@@ -426,14 +450,22 @@ impl Case {
         self.holders.push(self.hands.remove(0)); // the setup footer who already left
     }
 
-    pub fn setup_soul(&self) -> Id { self.setup.soul }
+    pub fn setup_soul(&self) -> Id {
+        self.setup.soul
+    }
 
     pub fn setup_souls(&self) -> Vec<Id> {
-        std::iter::once(self.setup_soul()).chain(self.holders.iter().map(|h| h.soul)).collect()
+        std::iter::once(self.setup_soul())
+            .chain(self.holders.iter().map(|h| h.soul))
+            .collect()
     }
 
     pub fn join(&mut self) {
-        assert!(self.hands.iter().all(|hand| !self.setup_souls().contains(&hand.soul)));
+        assert!(
+            self.hands
+                .iter()
+                .all(|hand| !self.setup_souls().contains(&hand.soul))
+        );
         let got = self.setup.act(
             "activity:propose",
             self.site,
@@ -442,7 +474,10 @@ impl Case {
         assert_eq!(got.kind, 1, "propose: {got:?}");
         let activity = created_by(&self.w, &got.entries, "mars:carry_activity@");
         for hand in &mut self.hands {
-            assert_eq!(hand.sequence, 0, "measured participant sent no setup commands");
+            assert_eq!(
+                hand.sequence, 0,
+                "measured participant sent no setup commands"
+            );
             let got = hand.act("activity:join", activity, BTreeMap::new());
             assert_eq!(hand.sequence, 1, "the participant sends exactly one join");
             assert_eq!(got.kind, 1, "join: {got:?}");
@@ -501,12 +536,7 @@ impl Case {
 }
 
 pub(super) fn one(tag: &str, place: &str) {
-    let mut c = Case::build(
-        tag,
-        "deck_bay",
-        Some(place),
-        2,
-    );
+    let mut c = Case::build(tag, "deck_bay", Some(place), 2);
     c.join();
-    c.filled(8);
+    c.filled(60);
 }

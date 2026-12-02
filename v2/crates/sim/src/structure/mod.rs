@@ -443,8 +443,8 @@ impl Structure {
                 );
             }
         }
-        // An assembly: a plan, a kind whose places admit a standing kind and a bearing one (a stand that holds frames
-        // is not one; a resting kind alone does not make one). Its places' joins from its entry, by place name.
+        // An assembly has places admitting standing or bearing roles, including plans with only one role.
+        // A resting kind alone does not make one. Read its places' joins from its entry, by place name.
         let of = |bearing: bool| -> BTreeSet<&str> {
             s.roles
                 .iter()
@@ -463,7 +463,7 @@ impl Structure {
         };
         let mut plans = BTreeMap::new();
         for k in &defs {
-            if !admits(k, &standing) || !admits(k, &bearing) {
+            if !admits(k, &standing) && !admits(k, &bearing) {
                 continue;
             }
             let name = plain(k.name.as_str());

@@ -1,0 +1,890 @@
+//! Steps authorized by a current activity membership. The next step is read from the world and its entry;
+//! a member's join remains the cause of each world-authored move until that member leaves.
+use super::*;
+
+/// A current member's admitted destination, always bearing that member's original join.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Walk {
+    pub activity: Id,
+    pub body: Id,
+    pub soul: Id,
+    pub join: Id,
+    pub node: Id,
+    pub point: Vec3,
+    pub facing: replica::pose::Quat,
+    pub crew: bool,
+    pub heading: Option<[i64; 2]>,
+}
+
+impl Engine {
+    /// Read this tick's already written effects as well as the committed world, without a second world state.
+    pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
+        let mut tree = live.frozen();
+        for original in &self.out {
+            let mut e = original.clone();
+            e.envelope.sequence = tree.next();
+            let part = replica::effects::Part::of_effects(self.header.hash().to_bytes(), vec![e])?;
+            tree.apply(&self.header, &part)?;
+        }
+        Ok(tree)
+    }
+
+    pub(crate) fn member_walk_said(&mut self, live: &Tree, w: &Walk, now: Micros) -> R<()> {
+        let mut tree = self.member_tree(live)?;
+        self.activities.next = tree.next();
+        self.activities.member_step(
+            &mut tree,
+            Ask {
+                soul: w.soul,
+                intent: w.join,
+                at: now,
+            },
+            w.activity,
+            w.body,
+            "souls:walk",
+            w.node,
+            Some(w.point),
+        )?;
+        self.collect(None);
+        Ok(())
+    }
+
+    pub(crate) fn member_activities(&self) -> BTreeSet<Id> {
+        self.activities
+            .memberships()
+            .filter(|(_, kind, _)| self.member_mode(kind) == Some("moves"))
+            .map(|(id, _, _)| id)
+            .collect()
+    }
+
+    pub(crate) fn member_places(&mut self, c: &Controller) -> Vec<Walk> {
+        let owned = self.member_activities();
+        self.activities
+            .pending_places(|b| {
+                c.body(b)
+                    .map(|m| (sim::index::place_of(m).0, m.pose.position))
+            })
+            .into_iter()
+            .filter(|p| owned.contains(&p.0))
+            .filter_map(|(activity, body, soul, node, point, facing)| {
+                let join = self
+                    .activities
+                    .members(activity)?
+                    .iter()
+                    .find(|m| m.body == body)?
+                    .intent;
+                Some(Walk {
+                    activity,
+                    body,
+                    soul,
+                    join,
+                    node,
+                    point,
+                    facing,
+                    crew: false,
+                    heading: None,
+                })
+            })
+            .collect()
+    }
+
+    /// The opt-in belongs to the hashed entry's state, never to an engine kind or role name.
+    pub(crate) fn member_mode(&self, kind: &Name) -> Option<&str> {
+        let name = plain(kind.as_str()).strip_suffix("_activity")?;
+        self.entries
+            .obj()?
+            .iter()
+            .find(|(k, _)| k == name)?
+            .1
+            .get("state")?
+            .get("member_steps")?
+            .get("default")?
+            .str()
+    }
+
+    pub(super) fn start_member_moves(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        now: Micros,
+        tree: &mut Option<Tree>,
+    ) {
+        let ready: Vec<_> = self
+            .activities
+            .memberships()
+            .filter(|(id, kind, _)| {
+                !self.activities.started(*id) && self.member_mode(kind) == Some("moves")
+            })
+            .filter_map(|(id, _, members)| members.first().map(|m| (id, m.soul, m.intent)))
+            .collect();
+        for (activity, soul, intent) in ready {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.activities.next = tr.next();
+            // Existing admission decides whether the listed roles and their resources are ready.
+            let _ = self.activities.start(
+                tr,
+                c,
+                Ask {
+                    soul,
+                    intent,
+                    at: now,
+                },
+                activity,
+            );
+        }
+    }
+}
+
+/// The parent activity whose live memberships authorize an ordinary working crew. This is provenance, not progress.
+pub const F_MEMBER_ACTIVITY: u64 = 152;
+
+fn parent_activity(tree: &Tree, activity: Id) -> Option<Id> {
+    read_id(
+        tree.node(tree.handle(activity)?)?
+            .fields()
+            .get(&F_MEMBER_ACTIVITY)?,
+    )
+    .ok()
+}
+
+impl Engine {
+    fn step_entry(&self, kind: &str) -> Option<&Json> {
+        self.entries
+            .obj()?
+            .iter()
+            .find(|(k, _)| k == plain(kind))
+            .map(|(_, e)| e)
+    }
+
+    fn step_number(&self, kind: &str, field: &str) -> Option<i64> {
+        match self
+            .step_entry(kind)?
+            .get("state")?
+            .get(field)?
+            .get("default")?
+        {
+            Json::Int(n) => i64::try_from(*n).ok(),
+            _ => None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_act(
+        &mut self,
+        tree: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        now: Micros,
+        member: &replica::activity::Member,
+        crew: Id,
+        verb: Verb,
+        params: BTreeMap<u64, Value>,
+    ) -> R<()> {
+        self.act(
+            tree,
+            c,
+            slots,
+            town,
+            &Act {
+                id: member.intent,
+                soul: member.soul,
+                body: member.body,
+                verb,
+                target: Some(crew),
+                params,
+            },
+            now,
+        )
+    }
+
+    /// One rereading per tick: finish held crews, continue the one working crew, or choose the first support-ready
+    /// place in the plan's numbering. No command sequence or next-place cursor is persisted.
+    pub(crate) fn member_builds(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        now: Micros,
+    ) -> Vec<Walk> {
+        let roots: Vec<_> = self
+            .activities
+            .memberships()
+            .filter(|(_, kind, members)| {
+                !members.is_empty() && self.member_mode(kind) == Some("assembly")
+            })
+            .filter_map(|(activity, kind, members)| {
+                let node = live.node(live.handle(activity)?)?;
+                let plan = node.parent()?;
+                let pk = live.node(live.handle(plan)?)?.kind().clone();
+                self.asm
+                    .as_ref()?
+                    .is_bay(pk.as_str())
+                    .then(|| (activity, kind.clone(), plan, members.to_vec()))
+            })
+            .collect();
+        let mut walks = Vec::new();
+        for (activity, kind, plan, members) in roots {
+            if !self.activities.started(activity) {
+                let Ok(mut tree) = self.member_tree(live) else {
+                    continue;
+                };
+                self.activities.next = tree.next();
+                let first = &members[0];
+                if self
+                    .activities
+                    .start_members(
+                        &mut tree,
+                        c,
+                        Ask {
+                            soul: first.soul,
+                            intent: first.intent,
+                            at: now,
+                        },
+                        activity,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
+                self.collect(None);
+            }
+            let result =
+                self.member_build(live, c, slots, town, now, activity, &kind, plan, &members);
+            match result {
+                Ok(w) => {
+                    self.member_waits.remove(&activity);
+                    walks.extend(w);
+                }
+                Err(r) => {
+                    let reason = (r.name.to_owned(), r.detail.clone());
+                    if self.member_waits.get(&activity) != Some(&reason)
+                        && let Ok(mut tree) = self.member_tree(live)
+                    {
+                        self.activities.next = tree.next();
+                        match self.activities.member_wait(&mut tree, activity, now, &r) {
+                            Ok(()) => {
+                                self.member_waits.insert(activity, reason);
+                                self.collect(None);
+                            }
+                            Err(error) => {
+                                eprintln!("worldd: member wait was not written: {error}")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        walks
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn member_build(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        now: Micros,
+        activity: Id,
+        kind: &Name,
+        plan: Id,
+        members: &[replica::activity::Member],
+    ) -> R<Vec<Walk>> {
+        let mut tree = self.member_tree(live)?;
+        let crews: Vec<_> = self
+            .activities
+            .memberships()
+            .filter(|(id, _, _)| parent_activity(&tree, *id) == Some(activity))
+            .map(|(id, _, m)| (id, m.to_vec()))
+            .collect();
+        for (crew, hands) in &crews {
+            if let Some(left) = hands.iter().find(|m| {
+                !members
+                    .iter()
+                    .any(|p| p.body == m.body && p.intent == m.intent)
+            }) {
+                self.step_act(
+                    &tree,
+                    c,
+                    slots,
+                    town,
+                    now,
+                    left,
+                    *crew,
+                    Verb::Leave,
+                    BTreeMap::new(),
+                )?;
+                return Ok(Vec::new());
+            }
+            if self.taking.contains_key(crew)
+                || self.raising.contains_key(crew)
+                || self.finishing_holds.contains_key(crew)
+                || self.asm.as_ref().is_some_and(|a| a.busy(*crew))
+            {
+                return Ok(Vec::new());
+            }
+            if let Some(goal) = goal_of(&tree, *crew) {
+                return self.member_part(&tree, c, slots, town, now, *crew, hands, goal);
+            }
+            let keep = holds_on(&tree, *crew)
+                .and_then(|h| {
+                    let part = tree.node(tree.handle(h.load)?)?;
+                    let slot = part.slot()?;
+                    let stands = self.asm.as_ref()?.structure().stands(part.kind().as_str());
+                    let braced = self
+                        .asm
+                        .as_ref()?
+                        .structure()
+                        .braced(&tree, plan)?
+                        .contains(&slot);
+                    Some(if stands && !braced {
+                        self.step_number(part.kind().as_str(), "hold_crew")
+                            .unwrap_or(2) as usize
+                    } else {
+                        0
+                    })
+                })
+                .unwrap_or(0);
+            if hands.len() > keep {
+                self.step_act(
+                    &tree,
+                    c,
+                    slots,
+                    town,
+                    now,
+                    hands.last().expect("nonempty crew"),
+                    *crew,
+                    Verb::Leave,
+                    BTreeMap::new(),
+                )?;
+                return Ok(Vec::new());
+            }
+        }
+        let asm = self
+            .asm
+            .as_ref()
+            .ok_or_else(|| refusal("seating-off", "no part rule"))?;
+        let ready = asm.structure().waits(&tree, plan).unwrap_or_default();
+        if ready.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ph = tree
+            .handle(plan)
+            .ok_or_else(|| refusal("part-nowhere", show(plan)))?;
+        let plan_kind = tree.node(ph).expect("plan").kind().clone();
+        let free: Vec<_> = members
+            .iter()
+            .filter(|m| self.activities.holder(m.body).is_none() && c.body(m.body).is_some())
+            .cloned()
+            .collect();
+        let Some(first) = free.first() else {
+            return Err(refusal("member.crew-missing", "no free members"));
+        };
+        let (ground, origin) = stands(c, first.body)?;
+        let gh = tree
+            .handle(ground)
+            .ok_or_else(|| refusal("part-nowhere", show(ground)))?;
+        let chosen = select_candidate(&ready, |place| {
+            let allowed = self
+                .rules
+                .kinds
+                .get(plan_kind.as_str())
+                .and_then(|k| k.slots.get(&place))
+                .ok_or_else(|| refusal("slot.unknown", place.to_string()))?;
+            let mut loose: Vec<_> = tree
+                .children(gh)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|h| {
+                    let n = tree.node(*h)?;
+                    if n.slot().is_some() || !allowed.contains(plain(n.kind().as_str())) {
+                        return None;
+                    }
+                    let load = self.loads.get(plain(n.kind().as_str()))?;
+                    Some((apart(n.place()?.position, origin), n.id(), *load))
+                })
+                .collect();
+            loose.sort_by_key(|(distance, id, _)| (*distance, *id));
+            let (_, part, load) = loose
+                .first()
+                .copied()
+                .ok_or_else(|| refusal("member.part-missing", format!("place {place}")))?;
+            if free.len() < load.crew as usize {
+                return Err(refusal(
+                    "member.crew-missing",
+                    format!(
+                        "place {place} needs {} free members; {} available",
+                        load.crew,
+                        free.len()
+                    ),
+                ));
+            }
+            asm.goal_admits(&tree, &self.rules, plan, place, Some(part))?;
+            Ok((part, load))
+        })?;
+        let Some((place, (part, load))) = chosen else {
+            return Ok(Vec::new());
+        };
+        let hands = &free[..load.crew as usize];
+        let ask = |m: &replica::activity::Member| Ask {
+            soul: m.soul,
+            intent: m.intent,
+            at: now,
+        };
+        self.activities.next = tree.next();
+        let crew = self
+            .activities
+            .propose(&mut tree, &mut self.mint, ask(first), kind, ground)?;
+        for m in hands {
+            self.activities.join(
+                &mut tree,
+                &mut self.mint,
+                c,
+                ask(m),
+                m.body,
+                crew,
+                &Name::new(replica::activity::ANY).expect("literal name"),
+                1,
+            )?;
+        }
+        self.activities.start(&mut tree, c, ask(first), crew)?;
+        let start = self.activities.stream.len();
+        self.set_goal(
+            &mut tree,
+            now,
+            crew,
+            vec![
+                (F_MEMBER_ACTIVITY, activity.to_value()),
+                (
+                    sim::activity::carry::F_GOAL,
+                    Value::Array(vec![plan.to_value(), Value::Uint(place)]),
+                ),
+                (
+                    sim::activity::carry::F_LOAD,
+                    Value::Array(vec![part.to_value()]),
+                ),
+            ],
+        )?;
+        for e in &mut self.activities.stream[start..] {
+            e.envelope.cause = Cause::Intent(first.intent);
+            e.envelope.actor = Actor::Soul(first.soul);
+        }
+        self.goals.insert(crew, false);
+        self.collect(None);
+        Ok(Vec::new())
+    }
+
+    fn member_raise_lay(
+        &self,
+        tree: &Tree,
+        ground: Id,
+        plan: Id,
+        place: u64,
+        kind: &str,
+        spec: sim::activity::carry::raise::Spec,
+    ) -> R<(Vec3, replica::pose::Quat)> {
+        let (ph, gh) = tree
+            .handle(plan)
+            .zip(tree.handle(ground))
+            .ok_or_else(|| refusal("part-nowhere", show(plan)))?;
+        let plan_kind = tree.node(ph).expect("plan").kind().clone();
+        let entry = self
+            .step_entry(plan_kind.as_str())
+            .and_then(|e| e.get("slots"))
+            .and_then(Json::obj)
+            .and_then(|s| {
+                usize::try_from(place.checked_sub(1)?)
+                    .ok()
+                    .and_then(|n| s.get(n))
+            })
+            .map(|(_, s)| s)
+            .ok_or_else(|| refusal("slot.unknown", place.to_string()))?;
+        let approach = match entry.get("approach_mdeg") {
+            None => 0,
+            Some(Json::Int(n)) => i64::try_from(*n)
+                .map_err(|_| refusal("raise.approach", "approach is out of range"))?,
+            _ => return Err(refusal("raise.approach", "approach must be an integer")),
+        };
+        let asm = self
+            .asm
+            .as_ref()
+            .ok_or_else(|| refusal("seating-off", "no assembly"))?;
+        let local = crate::assembly::slot_turn(&asm.slot_turns, plan_kind.as_str(), place)?;
+        let world =
+            sim::ground::scene::xform_to(tree, ph, gh).map_err(|e| refusal("member.pose", e))?;
+        let turn = world
+            .rot
+            .then(local)
+            .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
+        let at = sim::ground::scene::slot_points(tree, ph, gh)
+            .map_err(|e| refusal("member.pose", e))?
+            .into_iter()
+            .find(|(n, _)| *n == place)
+            .map(|(_, p)| p)
+            .ok_or_else(|| refusal("slot.unknown", place.to_string()))?;
+        let lie = super::raise_approach(spec, turn, approach)?;
+        let offset = self.step_number(kind, "member_raise_foot_mm").unwrap_or(0) * 1000;
+        let off = lie
+            .rotate(Vec3::new(0, offset, 0))
+            .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
+        Ok((
+            Vec3::new(at.x + off.x, at.y + spec.half_thick, at.z + off.z),
+            lie,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn member_part(
+        &mut self,
+        tree: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        now: Micros,
+        crew: Id,
+        hands: &[replica::activity::Member],
+        (plan, place): (Id, u64),
+    ) -> R<Vec<Walk>> {
+        let Some(first) = hands.first() else {
+            return Ok(Vec::new());
+        };
+        let part = crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT)
+            .or_else(|| named_load(tree, crew))
+            .ok_or_else(|| refusal("member.part-missing", show(crew)))?;
+        let node = tree
+            .node(
+                tree.handle(part)
+                    .ok_or_else(|| refusal("part-missing", show(part)))?,
+            )
+            .expect("part");
+        let kind = node.kind();
+        let load = *self
+            .loads
+            .get(plain(kind.as_str()))
+            .ok_or_else(|| refusal("lift-not-a-load", kind.as_str()))?;
+        let (ground, _) = stands(c, first.body)?;
+        let gh = tree
+            .handle(ground)
+            .ok_or_else(|| refusal("part-nowhere", show(ground)))?;
+        if self
+            .carries
+            .get(&crew)
+            .is_some_and(|c| c.lifting() || c.lowering())
+        {
+            return Ok(Vec::new());
+        }
+        if self.carries.contains_key(&crew) {
+            if let Some(w) = self
+                .member_walks
+                .get(&first.body)
+                .filter(|w| w.crew && w.activity == crew)
+            {
+                return Ok(vec![w.clone()]);
+            }
+            if let Some(spec) = self.raise_specs.get(plain(kind.as_str())).copied() {
+                let lay = self.member_raise_lay(tree, ground, plan, place, kind.as_str(), spec)?;
+                let carry = &self.carries[&crew];
+                let (center, facing) = carry.load.lying(lay)?;
+                let off = facing
+                    .rotate(Vec3::new(carry.span / 2, 0, 0))
+                    .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
+                let point = Vec3::new(center.x + off.x, 0, center.z + off.z);
+                let (_, front) = stands(c, first.body)?;
+                let (_, back) = hands
+                    .get(1)
+                    .ok_or_else(|| refusal("crew.size", "two carriers"))
+                    .and_then(|m| stands(c, m.body))?;
+                let (actual_center, actual_yaw) = Carry::pose_at(front, back, 0)?;
+                let actual = carry.load.resting(actual_center, actual_yaw)?;
+                // A carry turn and the follower's last steps own their tracks until both bodies stop.
+                if hands.iter().any(|m| {
+                    c.carried(m.body) || c.body(m.body).is_some_and(|b| b.linear != Vec3::ZERO)
+                }) {
+                    return Ok(Vec::new());
+                }
+                let next = pre_raise_next(front, point, actual, lay)?;
+                if next == PreRaiseStep::SetDown {
+                    self.step_act(
+                        tree,
+                        c,
+                        slots,
+                        town,
+                        now,
+                        first,
+                        crew,
+                        Verb::SetDown,
+                        BTreeMap::new(),
+                    )?;
+                    return Ok(Vec::new());
+                }
+                let axis = facing
+                    .rotate(Vec3::new(1_000_000, 0, 0))
+                    .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
+                if next == PreRaiseStep::Turn {
+                    // A zero-length route cannot supply a heading. Use the ordinary swept carry turn;
+                    // its actual new feet determine the following walk, without a synthetic body facing.
+                    self.step_act(
+                        tree,
+                        c,
+                        slots,
+                        town,
+                        now,
+                        first,
+                        crew,
+                        Verb::Turn,
+                        BTreeMap::from([(
+                            3,
+                            Value::Array(
+                                [axis.x, 0, axis.z]
+                                    .into_iter()
+                                    .map(|n| {
+                                        if n >= 0 {
+                                            Value::Uint(n as u64)
+                                        } else {
+                                            Value::Nint(n.unsigned_abs() - 1)
+                                        }
+                                    })
+                                    .collect(),
+                            ),
+                        )]),
+                    )?;
+                    return Ok(Vec::new());
+                }
+                return Ok(vec![Walk {
+                    activity: crew,
+                    body: first.body,
+                    soul: first.soul,
+                    join: first.intent,
+                    node: ground,
+                    point,
+                    facing,
+                    crew: true,
+                    heading: Some([axis.x, axis.z]),
+                }]);
+            }
+            let result = self.step_act(
+                tree,
+                c,
+                slots,
+                town,
+                now,
+                first,
+                crew,
+                Verb::Put,
+                BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(place))]),
+            );
+            if let Err(r) = result {
+                let Some((p, q)) = self
+                    .asm
+                    .as_ref()
+                    .and_then(|a| a.approaches.get(&crew))
+                    .copied()
+                else {
+                    return Err(r);
+                };
+                let carry = &self.carries[&crew];
+                let off = q
+                    .rotate(Vec3::new(carry.span / 2, 0, 0))
+                    .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
+                let axis = q
+                    .rotate(Vec3::new(1_000_000, 0, 0))
+                    .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
+                return Ok(vec![Walk {
+                    activity: crew,
+                    body: first.body,
+                    soul: first.soul,
+                    join: first.intent,
+                    node: ground,
+                    point: Vec3::new(p.x + off.x, 0, p.z + off.z),
+                    facing: q,
+                    crew: true,
+                    heading: Some([axis.x, axis.z]),
+                }]);
+            }
+            return Ok(Vec::new());
+        }
+        let x = sim::ground::scene::xform_to(tree, tree.handle(part).expect("part"), gh)
+            .map_err(|e| refusal("member.pose", e))?;
+        if let Some(spec) = self.raise_specs.get(plain(kind.as_str())).copied() {
+            let slot = sim::ground::scene::slot_points(tree, tree.handle(plan).expect("plan"), gh)
+                .map_err(|e| refusal("member.pose", e))?
+                .into_iter()
+                .find(|(n, _)| *n == place)
+                .map(|(_, p)| p)
+                .ok_or_else(|| refusal("slot.unknown", format!("place {place}")))?;
+            if apart(x.pos, slot) <= 150_000 {
+                let (_, lf) = stands(c, first.body)?;
+                let geo = sim::activity::carry::raise::Raise::up(spec, x.pos, x.rot, lf)?;
+                let points = [geo.lifter_at(spec.height), geo.footer_at()];
+                let mut walks = Vec::new();
+                for (m, at) in hands.iter().zip(points) {
+                    let (_, feet) = stands(c, m.body)?;
+                    if apart(feet, at) > skills::route::AT_SPOT {
+                        walks.push(Walk {
+                            activity: crew,
+                            body: m.body,
+                            soul: m.soul,
+                            join: m.intent,
+                            node: ground,
+                            point: at,
+                            facing: sim::controller::facing_toward(at, x.pos)
+                                .unwrap_or(replica::pose::Quat::IDENTITY),
+                            crew: false,
+                            heading: None,
+                        });
+                    }
+                }
+                if walks.is_empty() {
+                    self.step_act(
+                        tree,
+                        c,
+                        slots,
+                        town,
+                        now,
+                        first,
+                        crew,
+                        Verb::Raise,
+                        BTreeMap::from([
+                            (1, part.to_value()),
+                            (4, plan.to_value()),
+                            (5, Value::Uint(place)),
+                        ]),
+                    )?;
+                }
+                return Ok(walks);
+            }
+        }
+        let middle = x
+            .point(load.middle)
+            .map_err(|e| refusal("member.pose", e))?;
+        let axis = load
+            .lies_along(x.rot)?
+            .ok_or_else(|| refusal("member.needs-raise", show(part)))?;
+        let span = self
+            .step_number(kind.as_str(), "member_stand_mm")
+            .map(|n| n * 1000);
+        let [back, front] = span.map_or_else(|| load.places(), |s| [-s, s]);
+        let places = [front, back];
+        let mut walks = Vec::new();
+        for (m, along) in hands.iter().zip(places) {
+            let p = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
+            let at = Vec3::new(p[0], 0, p[1]);
+            let (_, feet) = stands(c, m.body)?;
+            if apart(feet, at) > skills::route::AT_SPOT {
+                walks.push(Walk {
+                    activity: crew,
+                    body: m.body,
+                    soul: m.soul,
+                    join: m.intent,
+                    node: ground,
+                    point: at,
+                    facing: sim::controller::facing_toward(at, middle)
+                        .unwrap_or(replica::pose::Quat::IDENTITY),
+                    crew: false,
+                    heading: None,
+                });
+            }
+        }
+        if walks.is_empty() {
+            self.step_act(
+                tree,
+                c,
+                slots,
+                town,
+                now,
+                first,
+                crew,
+                Verb::Take,
+                BTreeMap::from([(1, part.to_value())]),
+            )?;
+        }
+        Ok(walks)
+    }
+}
+
+/// Choose from freshly read support facts. A refusal belongs to one candidate, never to every later place.
+fn select_candidate<T>(
+    ready: &BTreeMap<u64, Vec<u64>>,
+    mut consider: impl FnMut(u64) -> R<T>,
+) -> R<Option<(u64, T)>> {
+    let mut waiting = None;
+    for (&place, supports) in ready {
+        if !supports.is_empty() {
+            continue;
+        }
+        match consider(place) {
+            Ok(value) => return Ok(Some((place, value))),
+            Err(reason) => {
+                waiting.get_or_insert(reason);
+            }
+        }
+    }
+    if let Some(reason) = waiting {
+        return Err(reason);
+    }
+    if let Some((place, supports)) = ready.first_key_value() {
+        return Err(refusal(
+            "member.support-missing",
+            format!("place {place} waits for {supports:?}"),
+        ));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    #[test]
+    fn later_fillable_place_is_not_starved_and_retry_reads_changed_candidates() {
+        let ready = BTreeMap::from([
+            (1, vec![9]),
+            (2, vec![]),
+            (3, vec![]),
+            (4, vec![]),
+            (5, vec![]),
+            (6, vec![]),
+        ]);
+        let mut visited = Vec::new();
+        let chosen = select_candidate(&ready, |place| {
+            visited.push(place);
+            match place {
+                2 => Err(refusal("member.part-missing", "no loose part")),
+                3 => Err(refusal("member.crew-missing", "one more member")),
+                4 => Err(refusal("edit.would-cut-off", "another body")),
+                5 => Ok("loose part"),
+                _ => panic!("a blocked or later candidate must not be evaluated"),
+            }
+        })
+        .unwrap();
+        assert_eq!(chosen, Some((5, "loose part")));
+        assert_eq!(visited, vec![2, 3, 4, 5]);
+        // A newly available part is chosen from the start; success retained no cursor at place 5.
+        let retried = select_candidate(&ready, Ok).unwrap();
+        assert_eq!(retried, Some((2, 2)));
+    }
+
+    #[test]
+    fn all_refused_places_keep_the_first_actionable_reason_and_empty_is_complete() {
+        let ready = BTreeMap::from([(1, vec![9]), (2, vec![]), (3, vec![])]);
+        let reason = select_candidate::<()>(&ready, |place| {
+            Err(refusal(
+                if place == 2 {
+                    "member.part-missing"
+                } else {
+                    "member.crew-missing"
+                },
+                place.to_string(),
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(reason.name, "member.part-missing");
+        assert_eq!(reason.detail, "2");
+        assert_eq!(
+            select_candidate::<()>(&BTreeMap::new(), |_| panic!("no work")).unwrap(),
+            None
+        );
+    }
+}
