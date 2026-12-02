@@ -214,7 +214,8 @@ export function crewLoad(rows, crew, { at, entryOf }) {
 // (the walk, the sit) and admits it; nothing here is a second rule.
 
 /** Each role of a thing that one form joins and another leaves, in the entry's order: `{role, most, need, enter, exit,
- *  seat}` (`seat`: the slot argument of the enter form whose place is not in the thing, which `join` names). */
+ *  seat, own}` (`seat`: the enter form's slot argument whose place is on another thing, `own`: one in the thing itself;
+ *  `join` names both). */
 export function rolesOf(entry) {
   const forms = Object.entries(entry?.forms ?? {}), out = [];
   for (const [role, l] of Object.entries(entry?.links ?? {})) {
@@ -224,8 +225,8 @@ export function rolesOf(entry) {
     const enter = forms.find(([, f]) => f?.who !== 'world' && f?.starts !== 'timer' && !holder(f) && does(f, 'link'));
     const exit = forms.find(([, f]) => holder(f) === role && does(f, 'unlink'));
     if (!enter || !exit) continue;
-    const seat = Object.entries(enter[1].takes ?? {}).find(([, t]) => t?.type === 'slot' && t.select?.in !== 'this')?.[0] ?? null;
-    out.push({ role, most: Number.isInteger(l?.most) && l.most > 0 ? l.most : 1, need: entry.roles?.[role]?.need ?? null, enter: enter[0], exit: exit[0], seat });
+    const slotArg = (own) => Object.entries(enter[1].takes ?? {}).find(([, t]) => t?.type === 'slot' && (t.select?.in === 'this') === own)?.[0] ?? null;
+    out.push({ role, most: Number.isInteger(l?.most) && l.most > 0 ? l.most : 1, need: entry.roles?.[role]?.need ?? null, enter: enter[0], exit: exit[0], seat: slotArg(false), own: slotArg(true) });
   }
   return out;
 }
@@ -315,7 +316,10 @@ export function rolePlan(rows, req, { mine, me, at, entryOf, slotOf, nameOf = (k
   }
   const seat = r.seats?.find((s) => !skip.includes(`${s.node}/${s.slot}`));
   if (r.seat && !seat) return no('role-taken', `${r.role} has no free seat near the ${word}; free: ${roleFree(roles.filter((x) => x !== r)) || 'none'}`);
-  return { thing: id, word, role: r.role, place: r.role, form: r.enter, act: [`${r.enter}:${id}`, ...(seat ? [`${r.seat}=${seat.node}/${seat.slot}`] : [])], ...(seat ? { seat: `${seat.node}/${seat.slot}` } : {}) };
+  // its own place by name, the first free slot of the thing that admits a body (the lectern)
+  const ownSlots = Object.entries(entryOf(row)?.slots ?? {}), taken = new Set([...rows.values()].filter((x) => x.parent === id).map((x) => (slotOf ?? ((k) => rows.get(k)?.slot ?? null))(x.id)));
+  const own = r.own ? ownSlots.find(([, s], k) => s?.admits === 'body' && !taken.has(k + 1))?.[0] : null;
+  return { thing: id, word, role: r.role, place: r.role, form: r.enter, act: [`${r.enter}:${id}`, ...(own ? [`${r.own}=${own}`] : []), ...(seat ? [`${r.seat}=${seat.node}/${seat.slot}`] : [])], ...(seat ? { seat: `${seat.node}/${seat.slot}` } : {}) };
 }
 
 /** What a holder of each role does next, plainly: the leave is always its own command. */

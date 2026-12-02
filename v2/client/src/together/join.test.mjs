@@ -297,7 +297,7 @@ test('#5673: look offers the lecture\'s roles with their free places and the exa
 test('#5673: join plans the form of the role asked, any takes a role nobody depends on, a refused join names the next step', () => {
   const rows = hall(), ctx = roleCtx(rows);
   assert.deepEqual(joinPlan(rows, { activity: talk, place: 'speaker' }, ctx),
-    { thing: talk, word: 'hall lecture', role: 'speaker', place: 'speaker', form: 'take_the_lectern', act: [`take_the_lectern:${talk}`] });
+    { thing: talk, word: 'hall lecture', role: 'speaker', place: 'speaker', form: 'take_the_lectern', act: [`take_the_lectern:${talk}`, 'place=lectern'] });
   // No role, or any: a listener, on the nearest free seat to this Soul (Me stands east: the right bench, its right end).
   const listen = { thing: talk, word: 'hall lecture', role: 'listener', place: 'listener', form: 'attend', act: [`attend:${talk}`, `seat=${benchR}/right`], seat: `${benchR}/right` };
   assert.deepEqual(joinPlan(rows, { activity: talk }, ctx), listen);
