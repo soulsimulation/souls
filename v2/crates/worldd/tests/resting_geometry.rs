@@ -1,0 +1,239 @@
+//! Startup geometry is a pure projection of admitted entries, then the same facts are recorded.
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest,
+};
+use replica::encode::{Name, Value};
+use replica::ids::{Id, Scope};
+use replica::kinds::defined;
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::rules::json::{self, Value as Json};
+use replica::tree::Tree;
+use replica::world_model::Audience;
+use sim::ground::scene::{F_SOLIDS, solids_for_entry};
+use sim::links::Doors;
+use sim::walk::town::Town;
+use worldd::engine::Engine;
+
+fn entry(width: u64) -> Json {
+    json::parse(&format!(r#"{{"format":"souls-entry/1","kind":"test:crate","owner":"thing","geometry":{{"solids_mm":[[0,0,{width},400,0,0,600]]}},"motion":{{"how":"fixed"}}}}"#)).unwrap()
+}
+
+fn apply(tree: &mut Tree, header: &Header, mut effects: Vec<Effect>) {
+    for (i, e) in effects.iter_mut().enumerate() {
+        e.envelope.sequence = tree.next() + i as u64;
+    }
+    tree.apply(
+        header,
+        &Part::of_effects(header.hash().to_bytes(), effects).unwrap(),
+    )
+    .unwrap();
+}
+
+fn changes(tree: &mut Tree, header: &Header, cs: Vec<Change>) {
+    let effects = cs
+        .into_iter()
+        .map(|change| {
+            let node = match &change {
+                Change::Create { pose, .. } => pose.frame.node,
+                Change::Set { node, .. } => *node,
+                _ => panic!("fixture change"),
+            };
+            Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }
+        })
+        .collect();
+    apply(tree, header, effects);
+}
+
+fn fixture(
+    creator: bool,
+    existing: Option<Value>,
+) -> (Tree, Header, replica::tree::Rules, Id, Id, Engine) {
+    let mut im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let header = Header::read(&im.log.0).unwrap();
+    let root = im.nodes["world"];
+    let ground = im.nodes["ground"];
+    let object = Id::new(Scope([97; 16]), 1).unwrap();
+    let definition = Id::new(Scope([97; 16]), 2).unwrap();
+    let exact = defined::read(entry(300).to_json().as_bytes(), &|_| false).unwrap();
+    im.rules
+        .kinds
+        .insert(exact.full.clone(), exact.kind.clone());
+    let pose = |parent| Pose {
+        frame: Frame {
+            node: parent,
+            slot: None,
+        },
+        position: Vec3::new(-36_000_000, 0, 30_000_000),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: parent,
+            height: 0,
+        },
+    };
+    // The stored definition admits the custom kind even when its catalogue entry supplies geometry.
+    changes(
+        &mut im.tree,
+        &header,
+        vec![
+            Change::Create {
+                node: definition,
+                kind: Name::new(&defined::kind().0).unwrap(),
+                pose: pose(root),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([
+                    (defined::NAME, Value::Text(Name::new(&exact.full).unwrap())),
+                    (defined::ENTRY, Value::Bytes(exact.bytes.clone())),
+                ]),
+            },
+            Change::Create {
+                node: object,
+                kind: Name::new(&exact.full).unwrap(),
+                pose: pose(ground),
+                audience: Audience::Everyone,
+                fields: existing
+                    .map(|v| BTreeMap::from([(F_SOLIDS, v)]))
+                    .unwrap_or_default(),
+            },
+        ],
+    );
+    if !creator {
+        // Keep admission but remove the stored source to exercise the admitted catalogue fallback.
+        changes(
+            &mut im.tree,
+            &header,
+            vec![Change::Set {
+                node: definition,
+                field: defined::ENTRY,
+                to: Value::Bytes(Vec::new()),
+                by: None,
+            }],
+        );
+    }
+    let engine = Engine::new(header.clone(), im.rules.clone(), vec![], Scope([98; 16]))
+        .with_loads(&Arc::new(Json::Obj(vec![("crate".into(), entry(700))])));
+    (im.tree, header, im.rules, ground, object, engine)
+}
+
+#[test]
+fn exact_creator_entry_precedes_active_catalogue() {
+    let (tree, _, _, _, object, engine) = fixture(true, None);
+    let before = tree.to_state();
+    let effects = engine.resting_solids(&tree, 0).unwrap();
+    assert_eq!(
+        tree.to_state(),
+        before,
+        "projection does not change canonical facts"
+    );
+    assert_eq!(effects.len(), 1);
+    let Body::Changes(cs) = &effects[0].body else {
+        panic!("geometry change")
+    };
+    assert_eq!(
+        cs[0].change,
+        Change::Set {
+            node: object,
+            field: F_SOLIDS,
+            to: solids_for_entry(&entry(300)).unwrap().unwrap(),
+            by: None
+        }
+    );
+}
+
+#[test]
+fn admitted_catalogue_supplies_missing_geometry_but_recorded_empty_wins() {
+    let (tree, header, _, _, object, engine) = fixture(false, None);
+    let mut projected = tree.frozen();
+    apply(
+        &mut projected,
+        &header,
+        engine.resting_solids(&tree, 0).unwrap(),
+    );
+    assert_eq!(
+        projected.node_state_of(object).unwrap().fields[&F_SOLIDS],
+        solids_for_entry(&entry(700)).unwrap().unwrap()
+    );
+    for existing in [
+        Value::Array(vec![]),
+        solids_for_entry(&entry(900)).unwrap().unwrap(),
+    ] {
+        let (tree, _, _, _, _, engine) = fixture(true, Some(existing));
+        assert!(engine.resting_solids(&tree, 0).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn projected_startup_map_equals_recorded_geometry_on_every_restart() {
+    let (tree, header, rules, ground, _, engine) = fixture(true, None);
+    let before = tree.to_state();
+    let mut projected = tree.frozen();
+    apply(
+        &mut projected,
+        &header,
+        engine.resting_solids(&tree, 0).unwrap(),
+    );
+    let mut recorded = tree.frozen();
+    apply(
+        &mut recorded,
+        &header,
+        engine.resting_solids(&tree, 0).unwrap(),
+    );
+    let at = Vec3::new(-36_000_000, 0, 30_000_000);
+    for _ in 0..20 {
+        let make = |t: Tree| {
+            let next = t.next();
+            Town::new(t, ground, Doors::new(header.clone(), rules.clone(), next)).unwrap()
+        };
+        let startup = make(projected.frozen());
+        let restarted = make(recorded.frozen());
+        assert_eq!(startup.tree.to_state(), restarted.tree.to_state());
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let body = Id::new(Scope([99; 16]), 1).unwrap();
+        assert!(
+            startup.surfaces[&ground]
+                .place(body, frame, at, Quat::IDENTITY)
+                .is_err()
+        );
+        assert!(
+            restarted.surfaces[&ground]
+                .place(body, frame, at, Quat::IDENTITY)
+                .is_err()
+        );
+        assert!(engine.resting_solids(&recorded, 0).unwrap().is_empty());
+    }
+    assert_eq!(tree.to_state(), before);
+}
+
+#[test]
+fn restored_creator_definition_needs_no_boot_catalogue_rule() {
+    let (tree, header, mut rules, _, object, _) = fixture(true, None);
+    rules
+        .kinds
+        .remove(tree.node_state_of(object).unwrap().kind.as_str());
+    let engine = Engine::new(header, rules, vec![], Scope([98; 16]));
+    assert_eq!(
+        engine.resting_solids(&tree, 0).unwrap().len(),
+        1,
+        "the exact stored definition admits a restored creator kind"
+    );
+}
