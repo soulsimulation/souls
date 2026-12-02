@@ -484,6 +484,8 @@ pub struct Ran {
     pub searched: u64,
     /// What the engine keeps for lifts' ways (0.135 R2): lifts waiting for one, and ways back not yet read.
     pub ways_kept: (usize, usize),
+    /// Nothing in hand, so the world may sleep (`Clock::still`, O2).
+    pub still: bool,
 }
 
 /// How a start found the world (K18c, #3176): from the newest checkpoint and the log after it, or the whole log.
@@ -6058,6 +6060,12 @@ impl Clock {
         for (id, how) in replaced {
             self.settle(id, how, now);
         }
+        self.answer_started(started, now);
+    }
+
+    /// The moves [`Bodies::start`] started or refused, each for its intent: a refused one ends with its refusal; a sit,
+    /// lie or rise under way is answered accepted.
+    fn answer_started(&mut self, started: Vec<(Id, R<()>)>, now: Micros) {
         for (id, r) in started {
             match r {
                 Ok(()) => {
@@ -6580,6 +6588,25 @@ impl Clock {
         for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
             self.away.again(soul, now);
         }
+        // #5759: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent) stands
+        // up; the form's links end with the seat ([`crate::acts::Acts::untie`]). Other moves its start committed are
+        // answered as any start's.
+        let mut started = Vec::new();
+        for &(soul, _) in &gone {
+            let body = self
+                .life
+                .as_ref()
+                .map_or(Some(soul), |l| l.life.body_of(soul));
+            if let Some(body) = body
+                && self
+                    .forms
+                    .still_seated(self.replica.tree(), Some(&*b), body)
+                && self.forms.on_other_seat(body)
+            {
+                started.extend(b.stand_away(body));
+            }
+        }
+        self.answer_started(started, now);
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the
@@ -6675,6 +6702,7 @@ impl Clock {
             seated,
             searched: self.bodies.as_ref().map_or(0, Bodies::searched),
             ways_kept: self.engine.as_ref().map_or((0, 0), Engine::ways_kept),
+            still: self.still(),
         }
     }
 }

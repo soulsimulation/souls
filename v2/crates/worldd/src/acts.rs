@@ -2482,6 +2482,12 @@ impl Acts {
             })
     }
 
+    /// #5759: whether `body`'s form seated it on another thing's seat (a lecture's listener on the hall's bench), not on
+    /// a seat of the form's own thing (a sleeper in its tent): only those stand up when their Soul is away.
+    pub fn on_other_seat(&self, body: Id) -> bool {
+        self.ties.get(&body).is_some_and(|t| t.on != t.node)
+    }
+
     /// N2 (0.133): the forms read back from the log at a restart at `now` (`Forms::recover`): every run the log shows
     /// started and not ended is ended `restart` now, its ending entry (which frees what it reserved) written with the
     /// first tick. Its intent is not answered here: the gateway sends it again and it starts afresh from where the
