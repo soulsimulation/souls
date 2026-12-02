@@ -44,6 +44,38 @@ test('#5381: the meal world is the core kit\'s benches and the meal drawn from i
   assert.equal(map.rows.find((r) => r.def === 'core/shared_meal@1').entry, entry.kind);
 });
 
+test('#5382: the party has the same shape: a required host at the cake in the thing, guests who sit near, one form in and one out each', () => {
+  const e = entryOf(CASES.party);
+  assert.deepEqual(e.roles.host, { need: 'required', places: { in: 'this', slots: ['at_the_cake'] } });
+  assert.equal(e.slots.at_the_cake.at_mm[1], 0, 'the host stands at floor height');
+  assert.deepEqual(e.roles.guest, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 6000 } });
+  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
+  for (const [role, enter, exit] of [['host', 'host_the_party', 'stop_hosting'], ['guest', 'join_the_party', 'leave_the_party']]) {
+    assert.equal(e.forms[enter].who, 'anyone');
+    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
+    assert.deepEqual(e.forms[exit].who, { link: role });
+    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
+  }
+  const { template } = sceneOf(CASES.party);
+  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/party@1', 'core/bench@1', 'core/bench@1']);
+});
+
+test('#5383: the card game has the same shape: a required dealer at the deck in the thing, players who sit near, one form in and one out each', () => {
+  const e = entryOf(CASES.game);
+  assert.deepEqual(e.roles.dealer, { need: 'required', places: { in: 'this', slots: ['at_the_deck'] } });
+  assert.equal(e.slots.at_the_deck.at_mm[1], 0, 'the dealer stands at floor height');
+  assert.deepEqual(e.roles.player, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 6000 } });
+  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
+  for (const [role, enter, exit] of [['dealer', 'take_the_deck', 'stop_dealing'], ['player', 'sit_in_to_play', 'leave_the_game']]) {
+    assert.equal(e.forms[enter].who, 'anyone');
+    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
+    assert.deepEqual(e.forms[exit].who, { link: role });
+    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
+  }
+  const { template } = sceneOf(CASES.game);
+  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_game@1', 'core/bench@1', 'core/bench@1']);
+});
+
 test('#5381: how far a thing is, read from look\'s here list', () => {
   assert.equal(metresTo({ here: ['bench-west (n2, 1.3 m)', 'meal-table (n1, 5.4 m)'] }, 'n1'), 5.4);
   assert.equal(metresTo({ here: ['meal-table (n10, 5.4 m)'] }, 'n1'), null);
