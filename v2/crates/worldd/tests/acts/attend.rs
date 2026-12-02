@@ -14,6 +14,21 @@ const HALL_LECTURE: &str = "eden:hall_lecture";
 const LECTURE: &str = "eden:lecture";
 const BENCH: &str = "eden:bench";
 const TENT: &str = "eden:tent";
+const CARD_GAME: &str = "eden:card_game";
+/// Every kind of the hall world's furniture.
+const KINDS: [&str; 5] = [HALL_LECTURE, LECTURE, BENCH, TENT, CARD_GAME];
+/// A standing slot's place (the hall lecture's `lectern`, the card game's `at_the_deck`): slot 1, 100 mm up, stood
+/// 520 mm in front of it, as `tests/join/in_slot.rs` has the lectern's.
+const STANDING: &str = "{1: 1, 2: 100, 3: [0, 520]}";
+
+/// #5774: a card game 3 m east of the first walker, away from the lectures and the benches: its `take_the_deck` form
+/// hands a Soul into its standing slot and links it `dealer`.
+fn card_game() -> Id {
+    id(47)
+}
+fn card_game_at() -> Vec3 {
+    Vec3::new(at1().x + 3_000_000, 0, at1().z)
+}
 /// The gathering lecture's `running` field (its entry's state).
 const RUNNING: u64 = 28;
 /// The tent's `open` field.
@@ -71,6 +86,7 @@ fn pinned(kind: &str) -> String {
         HALL_LECTURE => 0x40,
         LECTURE => 0x41,
         TENT => 0x43,
+        CARD_GAME => 0x44,
         _ => 0x42,
     };
     full(kind, n)
@@ -81,6 +97,7 @@ fn entry(kind: &str) -> Json {
         HALL_LECTURE => include_str!("../../../../../content/kinds/hall/lecture.json"),
         LECTURE => include_str!("../../../../../content/kinds/gathering/lecture.json"),
         TENT => include_str!("../../../../../content/kinds/containers/tent.json"),
+        CARD_GAME => include_str!("../../../../../content/kinds/games/card_game.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -122,6 +139,7 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             tent_at(),
             BTreeMap::from([(OPEN, Value::Uint(1))]),
         ),
+        (card_game(), CARD_GAME, card_game_at(), BTreeMap::new()),
     ]
 }
 
@@ -134,7 +152,7 @@ fn hall_header(old: &Replica) -> Header {
     let Some(Value::Array(kinds)) = hv.get_mut(&6) else {
         unreachable!()
     };
-    for kind in [HALL_LECTURE, LECTURE, BENCH, TENT] {
+    for kind in KINDS {
         kinds.push(Value::Text(name(&pinned(kind))));
     }
     Header::read(&encode(&Value::Map(hv)).unwrap()).unwrap()
@@ -194,7 +212,7 @@ fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
 
 /// The two walkers on the town with the furniture in it, and each bench's seats as places: `left` (slot 1) and
 /// `right` (slot 2) 465 mm up and 400 mm either side of its middle, each stood at 554 mm in front of it.
-fn hall_bodies() -> Result<Bodies, replica::effects::Refusal> {
+fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
     let (mut base, ground) = town();
     let header = hall_header(&world());
     let part = furniture_part(&header, base.tree.next(), ground);
@@ -254,6 +272,31 @@ fn hall_bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
     })?;
+    // #5774: the standing slots, only where a test takes them (the gathering lecture's pick of the nearest free seat
+    // in its parent is left as the other tests have it): the hall lecture's `lectern`, stood on the walkers' side of
+    // the lectures, and the card game's `at_the_deck`, each stood 520 mm north of its point.
+    if standing {
+        let l = lectures_at();
+        let d = card_game_at();
+        for (thing, point) in [
+            (hall_lecture(), Vec3::new(l.x, 100_000, l.z - 1_040_000)),
+            (card_game(), Vec3::new(d.x, 100_000, d.z - 1_040_000)),
+        ] {
+            let place = replica::moves::Place::from_value(
+                &decode(&replica::effects::fixture_bytes(STANDING)?)
+                    .unwrap()
+                    .value,
+            )?;
+            b.add_place(sim::slots::PlaceAt {
+                thing,
+                place,
+                point,
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+            })?;
+        }
+    }
     Ok(b)
 }
 
@@ -280,6 +323,18 @@ fn hall_gone(
     gone_after: replica::time::Micros,
     checkpoints: Option<std::path::PathBuf>,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    hall_world(tag, lockstep, store, gone_after, checkpoints, false)
+}
+
+/// [`hall_gone`], with the standing slots' places when `standing` (#5774, [`hall_bodies`]).
+fn hall_world(
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
+    standing: bool,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
     let old = world();
     let header = hall_header(&old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
@@ -287,7 +342,7 @@ fn hall_gone(
         .apply(&furniture_part(&header, initial.version(), ground()))
         .unwrap();
     let mut rules = tree_rules();
-    for kind in [HALL_LECTURE, LECTURE, BENCH, TENT] {
+    for kind in KINDS {
         let slots = if kind == BENCH {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
@@ -311,13 +366,13 @@ fn hall_gone(
     cfg.lockstep = lockstep;
     cfg.gone_after = gone_after;
     cfg.checkpoints = checkpoints.map(|d| (d, 4_096));
-    cfg.bodies = Some(Box::new(|_| hall_bodies()));
+    cfg.bodies = Some(Box::new(move |_| hall_bodies(standing)));
     cfg.engine = Some((rules, Vec::new()));
     let mut kinds = entries();
     let Json::Obj(loaded) = &mut kinds else {
         unreachable!()
     };
-    for kind in [HALL_LECTURE, LECTURE, BENCH, TENT] {
+    for kind in KINDS {
         loaded.push((kind.into(), entry(kind)));
     }
     let world = answers::start(
@@ -915,5 +970,295 @@ fn a5759_a_tent_sleeper_away_too_long_stays_asleep() {
         "still asleep after the restart"
     );
     assert_eq!(sleepers(&r), 1);
+    world.stop();
+}
+
+/// The links of type `ty` (its plain name) at `of`.
+fn linked(r: &Replica, of: Id, ty: &str) -> usize {
+    r.tree()
+        .links_at(of)
+        .iter()
+        .filter(|e| r.tree().ty(e).as_str().ends_with(ty))
+        .count()
+}
+
+/// A presence report (#5378) to lockstep `world`: each Soul's client here or away; `whole` when it names them all.
+fn tell(world: &answers::World, rows: Vec<(Id, bool)>, whole: bool) {
+    world
+        .events
+        .send(answers::Event::Presence(1, rows, whole))
+        .unwrap();
+}
+
+/// How far apart `a` and `b` are on the level, µm.
+fn level(a: Vec3, b: Vec3) -> i64 {
+    let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
+    (dx * dx + dz * dz).isqrt() as i64
+}
+
+/// #5774: a speaker at the hall lecture's lectern, handed into its standing slot by `take_the_lectern`, whose Soul's
+/// client goes away (#5378's away rule, here 1 s) steps off the lectern by the world's rise, as #5759's listener stands
+/// up (the slot's own step down, #5669: no teleport), so its `speaker` link ends with the hold (E14b) and another Soul
+/// takes the lectern. A client back within the time keeps it. A listener present on a bench meanwhile keeps its seat
+/// and its link. Started again from its log, or from its newest checkpoint, the world reads the same.
+#[test]
+fn a5774_a_speaker_away_too_long_steps_down_and_frees_the_lectern() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    // This run's own checkpoint folder (K5), new.
+    let dir = std::env::temp_dir().join(format!("a5774-ckpt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (world, store, initial, _) = hall_world(
+        "speaker",
+        true,
+        Mem::default(),
+        GONE,
+        Some(dir.clone()),
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    // The second Soul listens from the east bench, here throughout.
+    let attend = intent_bytes(
+        w2(),
+        1,
+        "eden:attend",
+        Some(hall_lecture()),
+        seat(east_bench(), 1),
+    );
+    let (done, _, seated) = run_to(&world, 300, Some((1, attend)));
+    assert!(matches!(done, Some(Ok(_))), "listening: {done:?}");
+    assert_eq!(seated, vec![(w2(), east_bench())]);
+    let take = intent_bytes(
+        w1(),
+        1,
+        "eden:take_the_lectern",
+        Some(hall_lecture()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, 700, Some((301, take)));
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 take the lectern {done:?} by tick {t}, seated {seated:?}, speakers {}",
+        linked(&r, hall_lecture(), "speaker")
+    );
+    assert!(matches!(done, Some(Ok(_))), "at the lectern: {done:?}");
+    assert!(seated.contains(&(w1(), hall_lecture())), "{seated:?}");
+    assert_eq!(linked(&r, hall_lecture(), "speaker"), 1);
+    // The lectern's stand point ([`hall_bodies`]).
+    let l = lectures_at();
+    let stand_at = Vec3::new(l.x, 0, l.z - 520_000);
+
+    // Away half the time, then back: still at the lectern long after.
+    tell(&world, vec![(w1(), false)], false);
+    run_to(&world, 700 + TICKS / 2, None);
+    tell(&world, vec![(w1(), true)], false);
+    let (_, t, seated) = run_to(&world, 700 + 4 * TICKS, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 back within the time: tick {t}, seated {seated:?}, speakers {}",
+        linked(&r, hall_lecture(), "speaker")
+    );
+    assert!(
+        seated.contains(&(w1(), hall_lecture())),
+        "came back: kept the lectern"
+    );
+    assert_eq!(
+        linked(&r, hall_lecture(), "speaker"),
+        1,
+        "came back: kept its link"
+    );
+
+    // Away for good: at the lectern until the time is up, then stepped down by the world.
+    let away = 700 + 4 * TICKS;
+    tell(&world, vec![(w1(), false)], false);
+    let (_, _, seated) = run_to(&world, away + TICKS - 2, None);
+    assert!(
+        seated.contains(&(w1(), hall_lecture())),
+        "at the lectern within the time"
+    );
+    let (_, t, seated) = run_to(&world, away + TICKS + 200, None);
+    let r = replay(&initial, &store);
+    let stood = at(&r, w1());
+    let off = level(stood, stand_at);
+    println!(
+        "#5774 away: tick {t}, seated {seated:?}, w1 in {:?} at {stood:?}, {off} µm from the stand point \
+         {stand_at:?}, speakers {}, listeners {}",
+        parent(&r, w1()),
+        linked(&r, hall_lecture(), "speaker"),
+        listeners(&r, hall_lecture())
+    );
+    assert_eq!(
+        seated,
+        vec![(w2(), east_bench())],
+        "the lectern is free; the listener's seat is not changed"
+    );
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(ground()), None),
+        "standing on the ground"
+    );
+    assert!(stood.y.abs() <= 10_000, "on the ground: y {}", stood.y);
+    assert!(off <= 1_000_000, "beside the lectern: {off} µm");
+    assert_eq!(
+        linked(&r, hall_lecture(), "speaker"),
+        0,
+        "its speaker link ended"
+    );
+    assert_eq!(
+        listeners(&r, hall_lecture()),
+        1,
+        "the listener still listens"
+    );
+
+    // Another Soul takes the lectern: the listener leaves the audience, then takes it.
+    let leave = intent_bytes(w2(), 2, "eden:leave", Some(hall_lecture()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, leave)));
+    assert!(matches!(done, Some(Ok(_))), "left the audience: {done:?}");
+    assert!(seated.is_empty(), "{seated:?}");
+    let next = intent_bytes(
+        w2(),
+        3,
+        "eden:take_the_lectern",
+        Some(hall_lecture()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, t + 400, Some((t + 1, next)));
+    let r = replay(&initial, &store);
+    println!("#5774 the next Soul takes the lectern {done:?} by tick {t}, seated {seated:?}");
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "the next Soul took the lectern: {done:?}"
+    );
+    assert_eq!(seated, vec![(w2(), hall_lecture())]);
+    assert_eq!(linked(&r, hall_lecture(), "speaker"), 1);
+    // Nothing is left in hand by the step down: the world may sleep.
+    let still = ran(&world, t + 20).still;
+    println!("#5774 still after the step down and the next speaker: {still}");
+    assert!(still, "the world reads still");
+    world.stop();
+    let ckpts = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("ckpt-"))
+        .count();
+    assert!(ckpts > 0, "a checkpoint was taken");
+
+    // Started again from its log alone, then from its newest checkpoint: the same holds, links and places.
+    for (how, from) in [("log", None), ("checkpoint", Some(dir.clone()))] {
+        let (world, store, _, _) = hall_world(
+            "speaker",
+            true,
+            store.clone(),
+            worldd::away::GONE_AFTER,
+            from,
+            true,
+        );
+        let (_, now, again) = run_to(&world, 0, None);
+        let r = replay(&initial, &store);
+        println!(
+            "#5774 after a restart from its {how}: tick {now}, seated {again:?}, w1 in {:?} at {:?}, speakers {}",
+            parent(&r, w1()),
+            at(&r, w1()),
+            linked(&r, hall_lecture(), "speaker")
+        );
+        assert_eq!(again, seated, "{how}: the same holds");
+        assert_eq!(parent(&r, w1()), (Some(ground()), None), "{how}");
+        assert_eq!(at(&r, w1()), stood, "{how}: w1 where it stood");
+        assert_eq!(
+            linked(&r, hall_lecture(), "speaker"),
+            1,
+            "{how}: w2 alone speaking"
+        );
+        world.stop();
+    }
+}
+
+/// #5774: a dealer at the card game's deck, handed into its standing slot by `take_the_deck`, still there when the
+/// world starts again from its log, steps away from the deck when its Soul's client is away past the delay: the hold is
+/// read back from the world as it stands, its `dealer` link ends with it, and another Soul takes the deck.
+#[test]
+fn a5774_a_dealer_held_across_a_restart_and_away_too_long_frees_the_deck() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    let (world, store, initial, _) = hall_world("deck", true, Mem::default(), GONE, None, true);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let take = intent_bytes(
+        w1(),
+        1,
+        "eden:take_the_deck",
+        Some(card_game()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, 400, Some((1, take)));
+    let r = replay(&initial, &store);
+    println!(
+        "#5774 take the deck {done:?} by tick {t}, seated {seated:?}, dealers {}",
+        linked(&r, card_game(), "dealer")
+    );
+    assert!(matches!(done, Some(Ok(_))), "at the deck: {done:?}");
+    assert_eq!(seated, vec![(w1(), card_game())]);
+    assert_eq!(linked(&r, card_game(), "dealer"), 1);
+    world.stop();
+
+    // Started again from its log, the dealer still at the deck, then away past the delay.
+    let (world, store, _, _) = hall_world("deck", true, store, GONE, None, true);
+    let (_, now, seated) = run_to(&world, 0, None);
+    assert_eq!(
+        seated,
+        vec![(w1(), card_game())],
+        "at the deck after the restart"
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    tell(&world, vec![(w1(), false)], false);
+    let (_, _, seated) = run_to(&world, now + TICKS - 2, None);
+    assert_eq!(
+        seated,
+        vec![(w1(), card_game())],
+        "at the deck within the time"
+    );
+    let (_, t, seated) = run_to(&world, now + TICKS + 200, None);
+    let r = replay(&initial, &store);
+    let d = card_game_at();
+    let stand_at = Vec3::new(d.x, 0, d.z - 520_000);
+    let stood = at(&r, w1());
+    let off = level(stood, stand_at);
+    println!(
+        "#5774 dealer away after a restart: tick {t}, seated {seated:?}, w1 in {:?} at {stood:?}, {off} µm from the \
+         stand point {stand_at:?}, dealers {}",
+        parent(&r, w1()),
+        linked(&r, card_game(), "dealer")
+    );
+    assert!(seated.is_empty(), "the deck is free: {seated:?}");
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(ground()), None),
+        "standing on the ground"
+    );
+    assert!(stood.y.abs() <= 10_000, "on the ground: y {}", stood.y);
+    assert!(off <= 1_000_000, "beside the deck: {off} µm");
+    assert_eq!(
+        linked(&r, card_game(), "dealer"),
+        0,
+        "its dealer link ended"
+    );
+
+    let next = intent_bytes(
+        w2(),
+        1,
+        "eden:take_the_deck",
+        Some(card_game()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, t + 500, Some((t + 1, next)));
+    let r = replay(&initial, &store);
+    println!("#5774 the next Soul takes the deck {done:?} by tick {t}, seated {seated:?}");
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "the next Soul took the deck: {done:?}"
+    );
+    assert_eq!(seated, vec![(w2(), card_game())]);
+    assert_eq!(linked(&r, card_game(), "dealer"), 1);
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
     world.stop();
 }
