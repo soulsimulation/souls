@@ -1,0 +1,487 @@
+//! Join-once build fixtures for #5734. Setup is a creator's one batch; after joining, no Soul sends a build command.
+use super::*;
+use replica::effects::Cause;
+
+fn obj(v: &mut json::Value) -> &mut Vec<(String, json::Value)> {
+    match v {
+        json::Value::Obj(o) => o,
+        _ => panic!("an object"),
+    }
+}
+fn set(v: &mut json::Value, key: &str, value: json::Value) {
+    let o = obj(v);
+    if let Some((_, old)) = o.iter_mut().find(|(k, _)| k == key) {
+        *old = value;
+    } else {
+        o.push((key.into(), value));
+    }
+}
+fn number(v: i64) -> json::Value {
+    json::Value::Int(i128::from(v))
+}
+fn array(v: &[i64]) -> json::Value {
+    json::Value::Arr(v.iter().copied().map(number).collect())
+}
+
+/// The entry opt-in is hashed state, like crew sizes. Test copies opt in before the shipped entry changes.
+pub(super) fn work(e: &mut json::Value, mode: &str) {
+    let field = json::parse(&format!(r#"{{"n":61,"type":"enum","values":["none","assembly","moves"],"default":"{mode}","audience":{{"rule":"everyone"}}}}"#)).unwrap();
+    if e.get("state").is_none() {
+        set(e, "state", json::Value::Obj(Vec::new()));
+    }
+    let state = &mut obj(e).iter_mut().find(|(k, _)| k == "state").unwrap().1;
+    set(state, "member_steps", field);
+}
+
+#[derive(Clone)]
+pub(super) struct Place {
+    pub number: u64,
+    pub name: String,
+    pub kind: String,
+    pub at: [i64; 3],
+}
+pub(super) struct Case {
+    pub w: Seeded,
+    pub server: Served,
+    pub hands: Vec<Hand>,
+    pub site: Id,
+    pub places: Vec<Place>,
+    pub parts: BTreeMap<String, Id>,
+    pub joins: BTreeMap<Id, Id>,
+    holders: Vec<Hand>,
+}
+
+impl Case {
+    /// One empty place, or every place empty. The supports are real parts with the plan's real joints.
+    pub fn build(tag: &str, plan: &str, only: Option<&str>, souls: u64) -> Self {
+        let d = scratch(tag);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let entries = d.join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        for family in ["construction", "carpentry"] {
+            for file in std::fs::read_dir(root.join(family)).unwrap() {
+                let p = file.unwrap().path();
+                if p.extension().is_some_and(|x| x == "json") {
+                    std::fs::copy(&p, entries.join(p.file_name().unwrap())).unwrap();
+                }
+            }
+        }
+        std::fs::copy(
+            root.join("body/humanoid.json"),
+            entries.join("humanoid.json"),
+        )
+        .unwrap();
+        // This fixture exercises the approved one-holder revision before the shipped entry is revised.
+        let frame_file = entries.join("rack_upright_12ft.json");
+        let mut frame = json::parse(&std::fs::read_to_string(&frame_file).unwrap()).unwrap();
+        let state = &mut obj(&mut frame)
+            .iter_mut()
+            .find(|(k, _)| k == "state")
+            .unwrap()
+            .1;
+        let hold = &mut obj(state)
+            .iter_mut()
+            .find(|(k, _)| k == "hold_crew")
+            .unwrap()
+            .1;
+        set(hold, "default", number(1));
+        std::fs::write(frame_file, frame.to_json()).unwrap();
+        let mut carry =
+            json::parse(&std::fs::read_to_string(entries.join("carry.json")).unwrap()).unwrap();
+        work(&mut carry, "assembly");
+        std::fs::write(entries.join("carry.json"), carry.to_json()).unwrap();
+        let plan_file = entries.join(format!("{plan}.json"));
+        let mut entry = json::parse(&std::fs::read_to_string(&plan_file).unwrap()).unwrap();
+        set(
+            &mut entry,
+            "children",
+            json::parse(r#"{"work":{"kind":"mars:carry_activity","most":1}}"#).unwrap(),
+        );
+        if let Some(target) = only {
+            let slots = &mut obj(&mut entry)
+                .iter_mut()
+                .find(|(k, _)| k == "slots")
+                .unwrap()
+                .1;
+            obj(slots).retain(|(n, _)| match target {
+                "upright_a" => n == target,
+                "beam_low_l" => n == target || n.starts_with("upright"),
+                "j1" => n != "s1" && n != "s2" && n != "stair",
+                "s1" => n != "s2" && n != "stair",
+                _ => true,
+            });
+        }
+        std::fs::write(&plan_file, entry.to_json()).unwrap();
+        let slots = entry.get("slots").unwrap().obj().unwrap();
+        let places: Vec<Place> = slots
+            .iter()
+            .enumerate()
+            .map(|(k, (name, s))| Place {
+                number: k as u64 + 1,
+                name: name.clone(),
+                kind: s.get("kinds").unwrap().arr().unwrap()[0]
+                    .str()
+                    .unwrap()
+                    .into(),
+                at: s
+                    .get("at_mm")
+                    .unwrap()
+                    .arr()
+                    .unwrap()
+                    .iter()
+                    .map(|v| match v {
+                        json::Value::Int(n) => *n as i64,
+                        _ => panic!("a coordinate"),
+                    })
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap(),
+            })
+            .collect();
+        let plan_kind = entry.get("kind").unwrap().str().unwrap();
+        let mut facts = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let kinds = &mut obj(&mut facts)
+            .iter_mut()
+            .find(|(k, _)| k == "kinds")
+            .unwrap()
+            .1;
+        let json::Value::Arr(kinds) = kinds else {
+            panic!("kinds")
+        };
+        kinds.push(json::Value::Obj(vec![
+            ("ref".into(), json::Value::s("member-plan@1")),
+            (
+                "hash".into(),
+                json::Value::s(&replica::encode::to_hex(&replica::ids::sha256(
+                    b"member-plan",
+                ))),
+            ),
+            ("name".into(), json::Value::s(plan_kind)),
+            ("form".into(), json::Value::s("point")),
+        ]));
+        let things = &mut obj(&mut facts)
+            .iter_mut()
+            .find(|(k, _)| k == "things")
+            .unwrap()
+            .1;
+        let json::Value::Arr(things) = things else {
+            panic!("things")
+        };
+        things.push(json::Value::Obj(vec![
+            ("id".into(), json::Value::s("member-plan")),
+            ("def".into(), json::Value::s("member-plan@1")),
+            ("ref".into(), json::Value::s("member-plan@1")),
+            ("parent".into(), json::Value::Null),
+            (
+                "pose".into(),
+                array(&[testworld::SITE_X, 0, testworld::YARD_Z, 0]),
+            ),
+            ("scale_ppm".into(), number(1_000_000)),
+            ("name".into(), json::Value::s("member-plan")),
+            (
+                "slots".into(),
+                json::Value::Arr(
+                    places
+                        .iter()
+                        .map(|p| {
+                            json::Value::Obj(vec![
+                                ("n".into(), number(p.number as i64)),
+                                ("at".into(), array(&p.at)),
+                                ("yaw".into(), number(0)),
+                                ("capacity".into(), number(1)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]));
+        let facts = facts.to_json();
+        let texts: Vec<(String, String)> = std::fs::read_dir(&entries)
+            .unwrap()
+            .map(|f| {
+                let p = f.unwrap().path();
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    std::fs::read_to_string(p).unwrap(),
+                )
+            })
+            .collect();
+        let site = import_eden::load_with(&facts, &texts).unwrap().nodes["member-plan"];
+        let w = seed_entries(
+            &d,
+            &facts,
+            souls,
+            (
+                (testworld::SITE_X - 4_000) / 1000,
+                (testworld::YARD_Z - 5_000) / 1000,
+            ),
+            Some(&entries),
+        );
+        let (creator, actor) = creator(0xe4);
+        static_creator(&w, creator);
+        let socket = d.join("s");
+        let server = serve_with(&w, &socket, None);
+        server.line("listening ", 120);
+        let (_, rules) = served_copy(&w);
+        let pinned = |plain: &str| {
+            Name::new(
+                rules
+                    .kinds
+                    .keys()
+                    .find(|k| replica::world_model::plain(k) == plain)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let mut ops = Vec::new();
+        for p in &places {
+            let seated = only.is_some_and(|target| target != "beam_low_l" && target != p.name);
+            let (parent, position, orientation, slot, support) = if seated {
+                (
+                    site,
+                    Vec3::ZERO,
+                    Quat::IDENTITY,
+                    Some(p.number),
+                    Support::Slot,
+                )
+            } else {
+                let raise = p.kind == "mars:rack_upright_12ft";
+                let dir = if only == Some("beam_low_l") && p.name == "upright_b" {
+                    1
+                } else {
+                    -1
+                };
+                let position = if raise {
+                    v3(
+                        testworld::SITE_X * 1000,
+                        38_000,
+                        (testworld::YARD_Z + p.at[2] + dir * 60) * 1000,
+                    )
+                } else {
+                    v3(
+                        (testworld::SITE_X + 4_700) * 1000,
+                        0,
+                        (testworld::YARD_Z + p.at[2]) * 1000,
+                    )
+                };
+                let orientation = if raise {
+                    Quat::new(759_250_125, dir * 759_250_125, 0, 0).unwrap()
+                } else {
+                    Quat::IDENTITY
+                };
+                (
+                    w.ground,
+                    position,
+                    orientation,
+                    None,
+                    Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                )
+            };
+            ops.push(Op::Place {
+                name: p.number,
+                kind: pinned(&p.kind),
+                parent: Ref::Node(parent),
+                at: Spot {
+                    slot,
+                    position,
+                    orientation,
+                    support,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            });
+        }
+        let mut maker = connect_socket(&socket);
+        maker
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut basis = 0;
+        let mut made = None;
+        for seq in 1..=20 {
+            let bytes = edit_batch_intent(&w, actor, seq, basis, ops.clone());
+            maker
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            maker.write_all(&bytes).unwrap();
+            let got = socket_answer(&mut maker);
+            basis = got.version;
+            if got.reason == "edit.stale" {
+                continue;
+            }
+            assert_eq!(got.kind, 1, "fixture supports and loose parts: {got:?}");
+            made = Some(got.names);
+            break;
+        }
+        let made = made.expect("fixture edit");
+        let parts = places
+            .iter()
+            .map(|p| (p.name.clone(), made[&p.number]))
+            .collect();
+        let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+        let mut case = Case {
+            w,
+            server,
+            hands,
+            site,
+            places,
+            parts,
+            joins: BTreeMap::new(),
+            holders: Vec::new(),
+        };
+        if only == Some("beam_low_l") {
+            case.standing_supports();
+        }
+        case
+    }
+
+    /// The beam starts with two frames held by real Souls, through the same raise commands tested on main.
+    fn standing_supports(&mut self) {
+        let g = self.w.ground;
+        for (name, a, b) in [("upright_a", 0, 1), ("upright_b", 1, 2)] {
+            let p = self.places.iter().find(|p| p.name == name).unwrap().clone();
+            let dir = if name == "upright_b" { 1 } else { -1 };
+            let z = (testworld::YARD_Z + p.at[2] + dir * 60) * 1000;
+            let x = testworld::SITE_X * 1000;
+            for extra in [800_000, 0] {
+                let beside = 609_500 + sim::activity::carry::raise::SIDE + extra;
+                for (k, at) in [
+                    (a, v3(x + beside, 0, z + dir * 3_658_000)),
+                    (b, v3(x - beside, 0, z)),
+                ] {
+                    self.hands[k].walk_to(g, at);
+                }
+                for k in [a, b] {
+                    let got = socket_end(&mut self.hands[k].s);
+                    assert_eq!(got.kind, 1, "holder approaches: {got:?}");
+                }
+            }
+            let other = body_of(&self.w, self.hands[b].soul);
+            let got = self.hands[a].act(
+                "activity:offer",
+                g,
+                BTreeMap::from([
+                    (1, pinned_activity(&self.w, "mars:carry_activity")),
+                    (2, Value::Text(Name::new("mars:front").unwrap())),
+                    (3, Value::Array(vec![other.to_value()])),
+                ]),
+            );
+            assert_eq!(got.kind, 1, "holder crew offered: {got:?}");
+            let crew = created_by(&self.w, &got.entries, "mars:carry_activity@");
+            let got = self.hands[b].act("activity:accept", crew, BTreeMap::new());
+            assert_eq!(got.kind, 1, "holder accepts: {got:?}");
+            let got = self.hands[a].act(
+                "part:raise",
+                crew,
+                BTreeMap::from([
+                    (1, self.parts[name].to_value()),
+                    (4, self.site.to_value()),
+                    (5, Value::Uint(p.number)),
+                ]),
+            );
+            assert_eq!(got.kind, 1, "support raised: {got:?}");
+            let until = Instant::now() + Duration::from_secs(60);
+            loop {
+                let held = logged(&self.w)
+                    .iter()
+                    .flat_map(|p| &p.effects)
+                    .flat_map(|e| e.events.iter().flatten())
+                    .filter(|e| {
+                        e.name.as_str() == sim::activity::carry::grips::GRIPS
+                            && e.fields.get(&1) == Some(&crew.to_value())
+                    })
+                    .filter_map(|e| {
+                        sim::activity::carry::grips::Holds::read(&Value::Map(e.fields.clone()))
+                    })
+                    .next_back()
+                    .is_some_and(|h| h.phase == sim::activity::carry::grips::HELD);
+                if held {
+                    break;
+                }
+                assert!(Instant::now() < until, "support never held");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let got = self.hands[b].act("activity:leave", crew, BTreeMap::new());
+            assert_eq!(got.kind, 1, "one holder stays: {got:?}");
+        }
+        self.holders.push(self.hands.remove(0));
+        self.holders.push(self.hands.remove(0));
+    }
+
+    pub fn join(&mut self) {
+        let got = self.hands[0].act(
+            "activity:propose",
+            self.site,
+            BTreeMap::from([(1, pinned_activity(&self.w, "mars:carry_activity"))]),
+        );
+        assert_eq!(got.kind, 1, "propose: {got:?}");
+        let activity = created_by(&self.w, &got.entries, "mars:carry_activity@");
+        for hand in &mut self.hands {
+            let got = hand.act("activity:join", activity, BTreeMap::new());
+            assert_eq!(got.kind, 1, "join: {got:?}");
+            let join = logged(&self.w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .find_map(|e| {
+                    if got.entries.contains(&e.envelope.sequence) {
+                        if let Cause::Intent(i) = e.envelope.cause {
+                            return Some(i);
+                        }
+                    }
+                    None
+                })
+                .expect("join cause");
+            self.joins.insert(body_of(&self.w, hand.soul), join);
+        }
+    }
+
+    pub fn filled(&self, seconds: u64) {
+        let until = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            let (copy, _) = served_copy(&self.w);
+            let tree = copy.tree();
+            let missing: Vec<&str> = self
+                .places
+                .iter()
+                .filter(|p| {
+                    worldd::assembly::in_slot(tree, self.site, p.number)
+                        != Some(self.parts[&p.name])
+                })
+                .map(|p| p.name.as_str())
+                .collect();
+            if missing.is_empty() {
+                return;
+            }
+            if Instant::now() >= until {
+                let why: Vec<String> = self
+                    .server
+                    .lines
+                    .try_iter()
+                    .filter(|l| l.starts_with("worldd:"))
+                    .collect();
+                panic!("joined members did not fill {missing:?}; {why:?}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    pub fn replay(&self) {
+        let seal = || {
+            let (mut r, _) = served_copy(&self.w);
+            r.seal().unwrap().nodes
+        };
+        assert_eq!(seal(), seal(), "the same bytes on both replays");
+    }
+}
+
+pub(super) fn one(tag: &str, place: &str) {
+    let mut c = Case::build(
+        tag,
+        "deck_bay",
+        Some(place),
+        if place == "beam_low_l" { 4 } else { 2 },
+    );
+    c.join();
+    c.filled(8);
+}
