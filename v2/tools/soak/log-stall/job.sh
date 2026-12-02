@@ -24,7 +24,7 @@ sha256sum "$J/facts.json" "$J/bin/"*
 if [ -n "${BEFORE:-}" ]; then
   K=$J-before
   mkdir -p "$K/src" "$K/bin"
-  git archive "$BEFORE" | tar -x -C "$K/src" || exit 1
+  git -C "$(git rev-parse --show-toplevel)" archive "$BEFORE" | tar -x -C "$K/src" || exit 1
   (cd "$K/src/v2" && cargo build --locked --release -p worldd -p gatewayd -p driver --features worldd/log-stall) || exit 1
   cp "$CARGO_TARGET_DIR/release/worldd" "$CARGO_TARGET_DIR/release/gatewayd" "$CARGO_TARGET_DIR/release/driver" "$K/bin/"
   cp "$J/facts.json" "$K/facts.json" || exit 3
