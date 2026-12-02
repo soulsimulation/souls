@@ -10,12 +10,14 @@ use sim::ground::scene::without_under_boxes;
 use sim::ground::{HUMAN_RADIUS, Patch, Scene, Turn, cut_floor};
 
 /// A hall 12 m square, its floor at 0, holding the meal's table at its middle (its length along z) and a bench on each
-/// long side, 1.25 m from the table's middle, each turned to face it (the meal case of `tools/playtest/join-once`).
+/// long side, 1.25 m from the table's middle, each turned to face it (the meal case of `tools/playtest/join-once`),
+/// the cook's standing slot just past the table's end; and, 4.5 m along, a gate's two posts.
 const MEAL: &str = r#"{
   "format": "souls/import-eden/1",
   "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"},
             {"ref": "core-shared_meal@1", "hash": "ab", "name": "eden:shared_meal", "form": "point"},
-            {"ref": "core-bench@1", "hash": "ac", "name": "core:bench", "form": "point"}],
+            {"ref": "core-bench@1", "hash": "ac", "name": "core:bench", "form": "point"},
+            {"ref": "core-gate@1", "hash": "ad", "name": "core:gate", "form": "point"}],
   "things": [
     {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
      "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-hall",
@@ -27,7 +29,12 @@ const MEAL: &str = r#"{
      "slot": {"room": "hall"}, "name": "meal-table",
      "solids": [[-390, -1140, 30, 30, 0, -1, 714, 0, 0], [390, -1140, 30, 30, 0, -1, 714, 0, 0],
                 [-390, 1140, 30, 30, 0, -1, 714, 0, 0], [390, 1140, 30, 30, 0, -1, 714, 0, 0],
-                [0, 0, 60, 1080, 0, -1, 714, 0, 0]]},
+                [0, 0, 60, 1080, 0, -1, 714, 0, 0]],
+     "slots": [{"n": 1, "id": "at_the_pot", "kind": "stand", "at": [0, 0, -1550], "yaw": 0, "capacity": 1}]},
+    {"id": "e_gate", "def": "core-gate@1", "ref": "core-gate@1", "parent": "e_hall",
+     "pose": [0, 0, 4500, 0], "world": [0, 0, 4500, 0], "scale_ppm": 1000000,
+     "slot": {"room": "hall"}, "name": "gate",
+     "solids": [[-730, 0, 60, 60, 0, 0, 1320, 0, 0], [730, 0, 60, 60, 0, 0, 1320, 0, 0]]},
     {"id": "e_west", "def": "core-bench@1", "ref": "core-bench@1", "parent": "e_hall",
      "pose": [-1250, 0, 0, 90000], "world": [-1250, 0, 0, 90000], "scale_ppm": 1000000,
      "slot": {"room": "hall"}, "name": "bench-west",
@@ -47,7 +54,7 @@ const MEAL: &str = r#"{
   ],
   "doors": [],
   "places": [],
-  "bake": {"things": 4},
+  "bake": {"things": 5},
   "byRef": {"core-hall@1": 1}
 }"#;
 
@@ -118,6 +125,16 @@ fn the_far_bench_is_reached_round_the_table() {
             Some(near),
             "beside the far bench at ({x}, {z}) mm, from the near side"
         );
+    }
+}
+
+#[test]
+fn the_way_between_a_gates_two_posts_stays_open() {
+    // Two posts 1.46 m apart in one line, 1.32 m tall, no slot, the leaf no box (a door): boxes that end within a
+    // body's height, but in a row, so no top lies on them. A body walks through between them.
+    let p = cut();
+    for z in [4300, 4500, 4700] {
+        assert!(piece_at(&p, 0, z).is_some(), "between the gate's posts at z {z} mm");
     }
 }
 
