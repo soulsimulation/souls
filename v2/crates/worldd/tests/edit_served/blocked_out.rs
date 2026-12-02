@@ -103,7 +103,7 @@ fn blocked_0_landing() {
 /// `souls:carry-blocked` by the world on its first walk. Nothing is sent after that. At rest, the landing must be
 /// #5657's by [`other_blocked`], and everyone must hold what they did there; else it isn't reached. A world that moved
 /// anyone since it began is a stop.
-fn landing(tag: &str, what: &str) -> Result<Loop, Failed> {
+fn landing(tag: &str, what: &str, any: bool) -> Result<Loop, Failed> {
     let mut y = Yard::new(tag, 6, what)?;
     let ops: Vec<Op> = (1..)
         .zip(PILE)
@@ -151,7 +151,8 @@ fn landing(tag: &str, what: &str) -> Result<Loop, Failed> {
     let req = l.request("beam_high_l", None);
     let (n, got) = l.carry(&req)?;
     say!("{what}: the first beam's carry: walk {n}: {got:?}");
-    if (n, got.kind, got.reason.as_str()) != (1, 2, "souls:carry-blocked") {
+    let blocked = (n, got.kind, got.reason.as_str()) == (1, 2, "souls:carry-blocked");
+    if !blocked && !any {
         return Err(Failed::NotReached(format!(
             "its first walk wasn't stopped souls:carry-blocked: walk {n}: {got:?}"
         )));
@@ -195,7 +196,9 @@ fn landing(tag: &str, what: &str) -> Result<Loop, Failed> {
         l.under,
         l.overlaps
     );
-    if !not.is_empty() {
+    // #5644 on v0.152.0, set before any run: world 2 (`any`) tries the leave whatever the first carry's end and landing.
+    say!("{what}: CASE: carry blocked {blocked}; landing as the original {}; beam from Soul 3's middle {:?} µm", not.is_empty(), off_boxes(pose, BEAM_BOX, two[3]));
+    if !not.is_empty() && !any {
         return Err(Failed::NotReached(format!("not #5657's landing: {not:?}")));
     }
     l.kept_up(&l.base, "at the landing")?;
@@ -311,7 +314,7 @@ fn blocked_1_worlds() {
     let mut results: Vec<String> = Vec::new();
     for n in 1..=4 {
         let what = format!("WORLD {n}, K2");
-        let result = match landing(&format!("bo{n}"), &what) {
+        let result = match landing(&format!("bo{n}"), &what, n == 2) {
             Ok(mut l) => match tries(&mut l, n) {
                 Ok(said) => format!("{what}: {said}"),
                 Err(Failed::World(why)) => {
