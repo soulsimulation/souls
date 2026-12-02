@@ -345,7 +345,10 @@ pub fn seat_runs(
         // in the floor's frame, where a form walks the rider and where it is set down at its own stop.
         let registered_stand = base.stand().ok();
         let [w, x, y, z] = base.facing.parts();
-        let back = replica::pose::Quat::new(w, -x, -y, -z).ok();
+        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+        let back = replica::pose::Quat::new(w, -x, -y, -z)
+            .or_else(|_| replica::pose::Quat::new(-w, x, y, z))
+            .ok();
         let at_stops = stations
             .iter()
             .enumerate()
