@@ -26,6 +26,8 @@ if ! { [ -x "$tools/bin/wasm-bindgen" ] && [ "$("$tools/bin/wasm-bindgen" --vers
 (cd v2 && step cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors) || exit 1
 step "$tools/bin/wasm-bindgen" --target web --out-dir "$CARGO_TARGET_DIR/wasm-load/pkg" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/replica.wasm" || exit 1
 export V2_BIN="$CARGO_TARGET_DIR/release" V2_REPLICA_PKG="$CARGO_TARGET_DIR/wasm-load/pkg" SOULS_REPLICA_PKG="$CARGO_TARGET_DIR/wasm-load/pkg"
+# v2/web's own packages (three), as run.sh installs them before it builds the page; the body catalogue imports from it
+[ -d v2/web/node_modules ] || step npm ci --prefix v2/web --no-audit --no-fund || exit 1
 step node v2/tools/import-body/presets.ts --out "$out/bodies" || exit 1
 node -e 'console.log("== presets: " + JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).bodies.map((b) => b.preset).join(" "))' "$out/bodies/bodies.json"
 # not on a loaded machine: the load and the GPUs as filming starts
