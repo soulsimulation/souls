@@ -198,6 +198,30 @@ impl Engine {
         )
     }
 
+    /// Children left by the explicit parent leave, while the parent membership still authorizes cleanup.
+    pub(super) fn member_children(&self, tree: &Tree, act: &Act) -> Vec<Id> {
+        let Some(parent) = act.target.filter(|_| act.verb == Verb::Leave) else {
+            return Vec::new();
+        };
+        if !self.activities.members(parent).is_some_and(|members| {
+            members
+                .iter()
+                .any(|m| m.body == act.body && m.soul == act.soul)
+        }) {
+            return Vec::new();
+        }
+        self.activities
+            .memberships()
+            .filter(|(child, _, members)| {
+                parent_activity(tree, *child) == Some(parent)
+                    && members
+                        .iter()
+                        .any(|m| m.body == act.body && m.soul == act.soul)
+            })
+            .map(|(child, _, _)| child)
+            .collect()
+    }
+
     /// One rereading per tick: finish held crews, continue the one working crew, or choose the first support-ready
     /// place in the plan's numbering. No command sequence or next-place cursor is persisted.
     pub(crate) fn member_builds(
@@ -208,6 +232,9 @@ impl Engine {
         town: &sim::walk::town::Town,
         now: Micros,
     ) -> Vec<Walk> {
+        self.member_waits.retain(|activity, _| {
+            live.handle(*activity).is_some() && self.activities.members(*activity).is_some()
+        });
         let roots: Vec<_> = self
             .activities
             .memberships()
@@ -300,23 +327,15 @@ impl Engine {
             .map(|(id, _, m)| (id, m.to_vec()))
             .collect();
         for (crew, hands) in &crews {
-            if let Some(left) = hands.iter().find(|m| {
+            if hands.iter().any(|m| {
                 !members
                     .iter()
                     .any(|p| p.body == m.body && p.intent == m.intent)
             }) {
-                self.step_act(
-                    &tree,
-                    c,
-                    slots,
-                    town,
-                    now,
-                    left,
-                    *crew,
-                    Verb::Leave,
-                    BTreeMap::new(),
-                )?;
-                return Ok(Vec::new());
+                return Err(refusal(
+                    "member.authorization-ended",
+                    "a child member has left its parent activity",
+                ));
             }
             if self.taking.contains_key(crew)
                 || self.raising.contains_key(crew)
@@ -904,6 +923,15 @@ mod leave_tests {
 
     #[test]
     fn last_parent_member_leave_releases_its_walking_child_with_leave_provenance() {
+        leave_child(false);
+    }
+
+    #[test]
+    fn parent_leave_releases_a_carrier_immediately_and_keeps_the_load_until_it_rests() {
+        leave_child(true);
+    }
+
+    fn leave_child(carrying: bool) {
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
         let mut tree = imported.tree;
@@ -917,6 +945,9 @@ mod leave_tests {
         let body_name = n(
             "test:member_body@12200000000000000000000000000000000000000000000000000000000000000002",
         );
+        let load_name = n(
+            "test:member_load@12200000000000000000000000000000000000000000000000000000000000000004",
+        );
         let Value::Map(mut header_fields) = header.to_value() else {
             panic!("header map")
         };
@@ -926,6 +957,7 @@ mod leave_tests {
         pins.extend([
             Value::Text(kind_name.clone()),
             Value::Text(body_name.clone()),
+            Value::Text(load_name.clone()),
         ]);
         let header =
             Header::read(&replica::encode::encode(&Value::Map(header_fields)).unwrap()).unwrap();
@@ -942,6 +974,13 @@ mod leave_tests {
         rules
             .kinds
             .insert(body_name.as_str().into(), kind("family"));
+        rules.kinds.insert(load_name.as_str().into(), kind("thing"));
+        rules
+            .kinds
+            .get_mut(kind_name.as_str())
+            .unwrap()
+            .slots
+            .insert(sim::activity::carry::SLOT, BTreeSet::from(["thing".into()]));
         let ground_kind = tree
             .node(tree.handle(ground).unwrap())
             .unwrap()
@@ -963,7 +1002,10 @@ mod leave_tests {
         let mut mint = Minter::new(Scope([0x57; 16]));
         let body = mint.mint().unwrap();
         let soul = mint.mint().unwrap();
-        rules.souls.insert(soul);
+        let partner = mint.mint().unwrap();
+        let partner_soul = mint.mint().unwrap();
+        let load = mint.mint().unwrap();
+        rules.souls.extend([soul, partner_soul]);
         let at = Vec3::new(-40_000_000, 0, 30_000_000);
         let pose = Pose {
             frame: Frame {
@@ -977,16 +1019,27 @@ mod leave_tests {
                 height: 0,
             },
         };
+        let partner_at = Vec3::new(at.x - 2_000_000, at.y, at.z);
+        let mut bodies = vec![(body, at)];
+        if carrying {
+            bodies.push((partner, partner_at));
+        }
         let mut put = crate::carrier::entry(
             &tree,
             ground,
-            vec![Change::Create {
-                node: body,
-                kind: body_name,
-                pose,
-                audience: Audience::Everyone,
-                fields: BTreeMap::new(),
-            }],
+            bodies
+                .iter()
+                .map(|(id, at)| Change::Create {
+                    node: *id,
+                    kind: body_name.clone(),
+                    pose: Pose {
+                        position: *at,
+                        ..pose
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                })
+                .collect(),
             0,
             Cause::World,
             Actor::World,
@@ -1002,22 +1055,25 @@ mod leave_tests {
         )
         .unwrap();
         let mut c = Controller::new();
-        c.add(
-            Family {
-                name: n("test:walker"),
-                resources: vec![Resource {
-                    name: n("test:legs"),
-                    class: Class::Locomotion,
-                    slot: None,
-                }],
-            },
-            town.surfaces[&ground]
-                .place(body, pose.frame, at, Quat::IDENTITY)
-                .unwrap(),
-        )
-        .unwrap();
+        for (id, at) in &bodies {
+            c.add(
+                Family {
+                    name: n("test:walker"),
+                    resources: vec![Resource {
+                        name: n("test:legs"),
+                        class: Class::Locomotion,
+                        slot: None,
+                    }],
+                },
+                town.surfaces[&ground]
+                    .place(*id, pose.frame, *at, Quat::IDENTITY)
+                    .unwrap(),
+            )
+            .unwrap();
+        }
         let role = n("test:worker");
-        let ak = ActivityKind {
+        let partner_role = n("test:partner");
+        let mut ak = ActivityKind {
             name: kind_name.clone(),
             revision: 1,
             roles: vec![Role {
@@ -1035,6 +1091,12 @@ mod leave_tests {
             beat: false,
             follows: None,
         };
+        if carrying {
+            let mut other = ak.roles[0].clone();
+            other.name = partner_role.clone();
+            ak.roles.push(other);
+            ak.most = 2;
+        }
         let mut e = Engine::new(header.clone(), rules, vec![ak], Scope([0x58; 16]));
         e.activities.next = tree.next();
         let join = Ask {
@@ -1049,6 +1111,25 @@ mod leave_tests {
         e.activities
             .join(&mut tree, &mut mint, &mut c, join, body, parent, &role, 1)
             .unwrap();
+        let partner_join = Ask {
+            soul: partner_soul,
+            intent: mint.mint().unwrap(),
+            at: 1_000,
+        };
+        if carrying {
+            e.activities
+                .join(
+                    &mut tree,
+                    &mut mint,
+                    &mut c,
+                    partner_join,
+                    partner,
+                    parent,
+                    &partner_role,
+                    1,
+                )
+                .unwrap();
+        }
         e.activities
             .start_members(&mut tree, &mut c, join, parent)
             .unwrap();
@@ -1059,6 +1140,20 @@ mod leave_tests {
         e.activities
             .join(&mut tree, &mut mint, &mut c, join, body, child, &role, 1)
             .unwrap();
+        if carrying {
+            e.activities
+                .join(
+                    &mut tree,
+                    &mut mint,
+                    &mut c,
+                    partner_join,
+                    partner,
+                    child,
+                    &partner_role,
+                    1,
+                )
+                .unwrap();
+        }
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
         let mut mark = crate::carrier::entry(
             &tree,
@@ -1081,6 +1176,52 @@ mod leave_tests {
             &e.rules,
         )
         .unwrap();
+        if carrying {
+            let mut carry = Carry::new(
+                child,
+                load,
+                ground,
+                Audience::Everyone,
+                header.clone(),
+                e.rules.clone(),
+            );
+            let (position, orientation) = carry.load.held().unwrap();
+            let mut create = crate::carrier::entry(
+                &tree,
+                child,
+                vec![Change::Create {
+                    node: load,
+                    kind: load_name,
+                    pose: Pose {
+                        frame: Frame {
+                            node: child,
+                            slot: Some(sim::activity::carry::SLOT),
+                        },
+                        position,
+                        orientation,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+                1_000,
+                Cause::World,
+                Actor::World,
+            )
+            .unwrap();
+            create.envelope.sequence = tree.next();
+            tree.commit(
+                &header,
+                &Part::of_effects(header.hash().to_bytes(), vec![create]).unwrap(),
+                &e.rules,
+            )
+            .unwrap();
+            let (point, turn) = Carry::pose_at(at, partner_at, carry.load.carried).unwrap();
+            carry.turn_to(&mut tree, 1_000, point, turn).unwrap();
+            carry.span = 2_000_000;
+            carry.log.parts.clear();
+            e.carries.insert(child, carry);
+        }
         e.activities.stream.clear();
         let driver = *c.claims(body).unwrap().running().keys().next().unwrap();
         c.set(
@@ -1090,6 +1231,8 @@ mod leave_tests {
         )
         .unwrap();
         assert_ne!(c.input(body).unwrap().velocity, Vec3::ZERO);
+        e.member_waits
+            .insert(parent, ("member.part-missing".into(), "waiting".into()));
         let leave = Act {
             id: mint.mint().unwrap(),
             soul,
@@ -1107,6 +1250,29 @@ mod leave_tests {
         assert!(c.claims(body).unwrap().running().is_empty());
         assert_eq!(c.input(body).unwrap().velocity, Vec3::ZERO);
         assert_eq!(c.body(body).unwrap().pose.position, at);
+        e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 2_000);
+        assert_eq!(e.member_waits.contains_key(&parent), carrying);
+        if carrying {
+            let mut current = e.member_tree(&tree).unwrap();
+            assert_eq!(
+                current
+                    .node(current.handle(load).unwrap())
+                    .unwrap()
+                    .parent(),
+                Some(child)
+            );
+            let mut carry = e
+                .carries
+                .remove(&child)
+                .expect("load stays on its lowering track");
+            assert!(carry.lowering());
+            carry
+                .lower(&mut current, 20_000_000, || Ok(mint.mint().unwrap()))
+                .unwrap();
+            let load_node = current.node(current.handle(load).unwrap()).unwrap();
+            assert_eq!(load_node.parent(), Some(ground));
+            assert_eq!(load_node.slot(), None);
+        }
         assert!(
             e.out
                 .iter()

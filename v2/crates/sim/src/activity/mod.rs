@@ -1520,6 +1520,7 @@ impl Activities {
     /// Forgets `activity`, whose node is gone (0.135 A2: a kept hold removed with its part's set-down).
     pub fn forgotten(&mut self, activity: Id) {
         self.live.remove(&activity);
+        self.member_scopes.remove(&activity);
         self.offers.open.remove(&activity);
         if self.offers.pairs.remove(&activity).is_some() {
             for q in self.offers.queues.values_mut() {
@@ -2199,6 +2200,7 @@ impl Activities {
         let instance = l.moves.remove(&body);
         if l.node.members.is_empty() {
             self.live.remove(&activity);
+            self.member_scopes.remove(&activity);
             self.beats.remove(&activity);
         }
         self.stalled.remove(&(activity, body));

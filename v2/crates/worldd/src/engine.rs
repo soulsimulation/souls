@@ -1465,7 +1465,31 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> R<()> {
-        let r = self.act_on(live, c, slots, town, a, now);
+        let children = self.member_children(live, a);
+        let mut current = live.frozen();
+        for child in children {
+            let mut leave = a.clone();
+            leave.target = Some(child);
+            self.act_on(&current, c, slots, town, &leave, now)?;
+            current = self.member_tree(live)?;
+            // Existing deferred leave semantics keep the parent until its child really releases this body.
+            if self
+                .activities
+                .members(child)
+                .is_some_and(|members| members.iter().any(|m| m.body == a.body))
+            {
+                for pending in self
+                    .held
+                    .values_mut()
+                    .flatten()
+                    .filter(|pending| pending.id == a.id)
+                {
+                    *pending = a.clone();
+                }
+                return Ok(());
+            }
+        }
+        let r = self.act_on(&current, c, slots, town, a, now);
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
         {
