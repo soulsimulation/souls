@@ -2390,14 +2390,14 @@ mod put_holders;
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
+#[path = "edit_served/edge_walk.rs"]
+mod edge_walk;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
-#[path = "edit_served/edge_walk.rs"]
-mod edge_walk;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
