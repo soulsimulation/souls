@@ -2664,7 +2664,17 @@ impl Engine {
                 let [a, b] = hold.hands;
                 let mid = Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
                 let g = at.orientation.rotate(mid).ok()?;
+                let contact = |p| {
+                    at.orientation.rotate(p).ok().map(|p| {
+                        Vec3::new(
+                            at.position.x + p.x,
+                            at.position.y + p.y,
+                            at.position.z + p.z,
+                        )
+                    })
+                };
                 Some(crate::assembly::Carrier {
+                    hands: Some([contact(a)?, contact(b)?]),
                     body: hold.body,
                     feet,
                     reach: slots.reach_of(hold.body),

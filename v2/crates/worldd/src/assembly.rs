@@ -357,6 +357,8 @@ pub struct Carrier {
     pub feet: Vec3,
     pub reach: i64,
     pub grip: Vec3,
+    /// Both contact points in the same frame, when published. Admission checks each, not just their middle.
+    pub hands: Option<[Vec3; 2]>,
 }
 
 /// `part.grip-out-of-reach`, naming the first of `carriers` that would not reach where it holds the part with the crew's
@@ -364,26 +366,28 @@ pub struct Carrier {
 /// carrier's standing reach above its feet.
 pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
     for c in carriers {
-        let g = node
-            .1
-            .rotate(c.grip)
-            .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
-        let at = Vec3::new(node.0.x + g.x, node.0.y + g.y, node.0.z + g.z);
-        let (dx, dz) = (i128::from(at.x - c.feet.x), i128::from(at.z - c.feet.z));
-        let off = (dx * dx + dz * dz).isqrt();
-        let up = at.y - c.feet.y;
-        if off > i128::from(GRIP_REACH) || up > c.reach {
-            return Err(refusal(
-                "part.grip-out-of-reach",
-                format!(
-                    "{} would stand {} mm from its grip, {} mm below it; at most {} mm and {} mm",
-                    show(c.body),
-                    off / 1000,
-                    up / 1000,
-                    GRIP_REACH / 1000,
-                    c.reach / 1000
-                ),
-            ));
+        for grip in c.hands.unwrap_or([c.grip; 2]) {
+            let g = node
+                .1
+                .rotate(grip)
+                .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
+            let at = Vec3::new(node.0.x + g.x, node.0.y + g.y, node.0.z + g.z);
+            let (dx, dz) = (i128::from(at.x - c.feet.x), i128::from(at.z - c.feet.z));
+            let off = (dx * dx + dz * dz).isqrt();
+            let up = at.y - c.feet.y;
+            if off > i128::from(GRIP_REACH) || up > c.reach {
+                return Err(refusal(
+                    "part.grip-out-of-reach",
+                    format!(
+                        "{} would stand {} mm from its grip, {} mm below it; at most {} mm and {} mm",
+                        show(c.body),
+                        off / 1000,
+                        up / 1000,
+                        GRIP_REACH / 1000,
+                        c.reach / 1000
+                    ),
+                ));
+            }
         }
     }
     Ok(())
@@ -952,7 +956,14 @@ impl Crew<'_> {
                 continue;
             };
             let g = held.1.rotate(h.middle()).map_err(pose)?;
+            let contact = |p| {
+                held.1
+                    .rotate(p)
+                    .map(|p| Vec3::new(held.0.x + p.x, held.0.y + p.y, held.0.z + p.z))
+                    .map_err(pose)
+            };
             out.push(Carrier {
+                hands: Some([contact(h.hands[0])?, contact(h.hands[1])?]),
                 body: s.body,
                 feet: s.feet,
                 reach: s.reach,
@@ -3187,6 +3198,7 @@ mod tests {
     fn a_fed_part_is_let_go_only_where_it_is_borne_and_another_holds_it() {
         let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
         let c = |n, x: i64, gx: i64| Carrier {
+            hands: None,
             body: id(n),
             feet: Vec3::new(x, 0, 0),
             reach: 2_060_000,
@@ -3381,6 +3393,7 @@ mod tests {
         );
         // The side: walkers on the line and 0.6 m to one side of it: it steps to the other.
         let c = |n, x: i64| Carrier {
+            hands: None,
             body: id(n),
             feet: Vec3::new(x, 0, 0),
             reach: 2_060_000,
@@ -3458,6 +3471,7 @@ mod tests {
     fn an_end_a_little_out_of_reach_at_the_tracks_end_steps_toward_its_hold() {
         let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
         let c = Carrier {
+            hands: None,
             body: id(5),
             feet: Vec3::ZERO,
             reach: 2_060_000,
@@ -3484,9 +3498,40 @@ mod tests {
     }
 
     #[test]
+    fn both_contact_points_must_be_in_reach_even_when_the_middle_is() {
+        let body = Id::new(replica::ids::Scope([1; 16]), 5).unwrap();
+        let mut c = Carrier {
+            body,
+            feet: Vec3::ZERO,
+            reach: 2_060_000,
+            grip: Vec3::new(650_000, 1_900_000, 0),
+            hands: None,
+        };
+        let node = (Vec3::ZERO, Quat::IDENTITY);
+        assert!(out_of_reach(&[c], node).is_ok());
+        c.hands = Some([
+            Vec3::new(550_000, 1_900_000, 0),
+            Vec3::new(750_000, 1_900_000, 0),
+        ]);
+        assert_eq!(
+            out_of_reach(&[c], node).unwrap_err().name,
+            "part.grip-out-of-reach"
+        );
+        c.hands = Some([
+            Vec3::new(650_000, 1_800_000, 0),
+            Vec3::new(650_000, 2_060_001, 0),
+        ]);
+        assert_eq!(
+            out_of_reach(&[c], node).unwrap_err().name,
+            "part.grip-out-of-reach"
+        );
+    }
+
+    #[test]
     fn a_carrier_out_of_reach_of_its_grip_is_named() {
         let body = Id::new(replica::ids::Scope([1; 16]), 5).expect("an id");
         let c = Carrier {
+            hands: None,
             body,
             feet: Vec3::ZERO,
             reach: 2_060_000,
@@ -3608,6 +3653,7 @@ mod tests {
     fn on_a_set_in_track_each_carrier_stands_within_reach_or_walks_beside_the_part() {
         let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
         let c = |n, x: i64, z: i64, gx: i64, gz: i64| Carrier {
+            hands: None,
             body: id(n),
             feet: Vec3::new(x, 0, z),
             reach: 2_060_000,
@@ -3662,6 +3708,7 @@ mod tests {
         assert!(
             ways(
                 &crew.map(|c| Carrier {
+                    hands: None,
                     feet: Vec3::new(c.feet.x + at.x, 0, c.feet.z + at.z),
                     ..c
                 }),
@@ -4143,6 +4190,7 @@ mod tests {
             let back = conj(self.turn).expect("a turn");
             let carriers: Vec<Carrier> = (0..2)
                 .map(|k| Carrier {
+                    hands: None,
                     body: self.bodies[k],
                     feet: Vec3 {
                         y: self.rise[k],
