@@ -997,9 +997,10 @@ fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorway
     assert!(!g.passage(node(), granted), "{granted:?}");
 }
 
-/// world-memory-growth: Souls walking to new points for ten minutes of world time keep only the tables of the last
-/// minute and the ones held, not one for every target ever asked; and every answer is the one a world that rebuilds
-/// every table at every pass gives.
+/// world-memory-growth: Souls walking about for ten minutes of world time keep only the tables of the last minute and
+/// the ones held, not one for every target ever asked; and every answer is the one a world that rebuilds every table at
+/// every pass gives: a target asked again after its table was dropped, and a table held across every sweep that a
+/// newcomer joins later.
 #[test]
 fn the_tables_no_one_holds_are_dropped_and_answers_stay_the_same() {
     let mut g = Block { half: 1_000_000 };
@@ -1009,19 +1010,29 @@ fn the_tables_no_one_holds_are_dropped_and_answers_stay_the_same() {
     rebuilt.forget_record();
     let mut most = 0;
     let mut targets = BTreeSet::new();
+    let ask = |who: u64, order: u64, x: i64| Ask {
+        who: id(who),
+        order: id(order),
+        node: node(),
+        from: Vec3::new(-5_000_000, 0, 0),
+        target: target(x),
+        carried: false,
+    };
     for tick in 0..600i64 {
         let phase = tick / 10;
-        // Five walkers, a new target each ten ticks: two pairs share one, so places are held beside each other.
-        let asks: Vec<Ask> = (0..5u64)
-            .map(|w| Ask {
-                who: id(w + 1),
-                order: id(1_000 + phase as u64 * 10 + w),
-                node: node(),
-                from: Vec3::new(-5_000_000, 0, 0),
-                target: target(3_000_000 * (phase * 3 + w as i64 / 2)),
-                carried: false,
+        // Five walkers, a new target each ten ticks, the same twenty targets again every 200 ticks: two pairs share
+        // one, so places are held beside each other.
+        let mut asks: Vec<Ask> = (0..5u64)
+            .map(|w| {
+                let x = 3_000_000 * ((phase % 20) * 3 + w as i64 / 2);
+                ask(w + 1, 1_000 + phase as u64 * 10 + w, x)
             })
             .collect();
+        // One stays the whole time at a target of its own; another joins it from the fourth minute on.
+        asks.push(ask(6, 6, -30_000_000));
+        if tick >= 230 {
+            asks.push(ask(7, 7, -30_000_000));
+        }
         targets.extend(asks.iter().map(|a| a.target.at));
         let at = tick * 1_000_000;
         spots.write(&mut g, &asks, at).unwrap();
@@ -1034,7 +1045,8 @@ fn the_tables_no_one_holds_are_dropped_and_answers_stay_the_same() {
         }
         most = most.max(spots.tables());
     }
-    // A minute holds six phases of three targets; without the sweep every one of the 180 would be kept.
-    assert_eq!(targets.len(), 180);
-    assert!(most <= 6 * 3 + 3, "at most {most} tables");
+    // A minute holds six phases of three targets, the three held at its start and the one held throughout; without the
+    // sweep every one of the 61 would be kept.
+    assert_eq!(targets.len(), 61);
+    assert!(most <= 6 * 3 + 3 + 1, "at most {most} tables");
 }
