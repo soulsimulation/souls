@@ -354,6 +354,23 @@ export async function performSlotPointComponent({ seats, lecture, benches, quest
     interruptedStories: Number(explanation.interrupted), fullMeetingComplete: false };
 }
 
+/** #5766 (also fixed): each Soul in turn, in whatever body it wears, takes the lectern, shows a slide and steps down;
+ *  the world's own answers say it was in the lectern and then out of it, with the screen cleared. */
+export async function lecternTurns({ seats, lecture, slide = SLIDES[0], record = () => {} }) {
+  const { command, act, parent } = conferenceCommands(record);
+  const turns = [];
+  for (const seat of seats) {
+    await act(seat, 'take_the_lectern', lecture, 'place=lectern');
+    assert.equal(await parent(seat), lecture, `${seat.label} is at the lectern`);
+    await act(seat, 'show_slide', lecture, `slide=${slide}`);
+    await act(seat, 'step_down', lecture);
+    assert.notEqual(await parent(seat), lecture, `${seat.label} stepped down`);
+    assert.equal((await command(seat, 'inspect', lecture)).state?.slide, null, 'stepping down clears the screen');
+    turns.push(seat.label);
+  }
+  return { turns };
+}
+
 /** Fresh homes run the exact client downloaded from the served world, including its normal pairing flow. */
 async function pairServedSeat({ world, page, directory, folder, index, record }) {
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
@@ -433,7 +450,7 @@ export async function filmPage({ page, soul, file, width = 1280, height = 720 })
   } };
 }
 
-export async function rehearse({ directory, startFile = null, onReady = () => {}, holdMs = 1500, slides = [], dressing = [], bodies = null, film = null }) {
+export async function rehearse({ directory, startFile = null, onReady = () => {}, holdMs = 1500, slides = [], dressing = [], bodies = null, film = null, turns = false }) {
   directory = resolve(directory);
   assert(!existsSync(directory), 'use a fresh isolated output directory');
   // A farm job's own folder (FARM_DATA) is also allowed: a checkout's path can be too long for the world's sockets.
@@ -506,7 +523,9 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
       };
     }
     report.demonstrationStart = cast.startMs; save(); saveCast();
-    report.result = await performConference({ seats, lecture, question, benches, record, slides, observe });
+    // --turns: only the dressed Souls, each taking the lectern and stepping down (a body-size check), not the meeting
+    report.result = turns ? await lecternTurns({ seats: seats.filter((_, i) => dressing[i]), lecture, record })
+      : await performConference({ seats, lecture, question, benches, record, slides, observe });
     report.complete = true; report.demonstrationEnd = cast.endMs = Date.now(); save(); saveCast();
     // the world keeps running `holdMs` after the run, so the history window holding its end can close and be written
     await sleep(holdMs);
@@ -523,11 +542,11 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2), value = (flag) => args[args.indexOf(flag) + 1];
-  if (!args.includes('--dir')) throw new Error('usage: rehearse.mjs --dir .local/<fresh folder> [--start-file <recorder marker>] [--hold-seconds <n>] [--slides] [--dress look:woman,look:punk,kalama,...] [--bodies <catalogue>] [--film <file.webm>]');
+  if (!args.includes('--dir')) throw new Error('usage: rehearse.mjs --dir .local/<fresh folder> [--start-file <recorder marker>] [--hold-seconds <n>] [--slides] [--dress look:woman,look:punk,kalama,...] [--bodies <catalogue>] [--film <file.webm>] [--turns]');
   const result = await rehearse({ directory: value('--dir'), startFile: args.includes('--start-file') ? resolve(value('--start-file')) : null,
     holdMs: args.includes('--hold-seconds') ? Number(value('--hold-seconds')) * 1000 : 1500,
     slides: args.includes('--slides') ? SLIDES : [], dressing: args.includes('--dress') ? value('--dress').split(',') : [],
-    bodies: args.includes('--bodies') ? resolve(value('--bodies')) : null, film: args.includes('--film') ? resolve(value('--film')) : null,
+    bodies: args.includes('--bodies') ? resolve(value('--bodies')) : null, film: args.includes('--film') ? resolve(value('--film')) : null, turns: args.includes('--turns'),
     onReady: ({ page }) => console.log(JSON.stringify({ ready: true, page })),
   });
   console.log(JSON.stringify({ complete: result.complete, result: result.result }));

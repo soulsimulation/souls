@@ -36,7 +36,7 @@ test('help lecture: the lecture\'s card, its how-to with the acts of its steps, 
     assert.deepEqual(l.places, ['speaker: one', 'listener: up to 120', 'lectern: where one stands']);
     assert.deepEqual(l.acts, ['act begin:<id> topic=<text>   anyone', 'act attend:<id>   anyone', 'act finish:<id>   the speaker']);
     assert.equal(l.find, 'find lecture');
-    assert.deepEqual(hall.how, ['Take the lectern, speak, then step down: that ends it. (act take_the_lectern:<id>, then act step_down:<id>)']);
+    assert.deepEqual(hall.how, ['Take the lectern, show your slides on the screen one after another as you speak (a title, then a few short lines, each after a |), then step down: that ends it and clears the screen. (act take_the_lectern:<id>, then act show_slide:<id> slide=<text>, then act step_down:<id>)']);
     assert.ok(!hall.acts.some((a) => a.startsWith('act lapse')), 'a form only the world sends is no act of a Soul\'s');
     assert.deepEqual(help(home, null, 'hall lecture').howto.map((x) => x.kind), ['eden:hall_lecture']);
     assert.deepEqual(help(home, null, 'talk').howto.map((x) => x.kind), ['eden:hall_lecture', 'eden:lecture'], 'by a synonym on its card');

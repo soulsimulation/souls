@@ -12,13 +12,13 @@
     "listener": { "n": 2, "from": "body", "most": 120, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "behind_the_lectern": { "role": "stand", "at_mm": [0, 0, -520], "yaw_mdeg": 0 },
-    "off_the_lectern": { "role": "stand", "at_mm": [1200, 0, -520], "yaw_mdeg": 90000 }
+    "behind_the_lectern": { "role": "stand", "at_mm": [0, 0, -1600], "yaw_mdeg": 0 },
+    "off_the_lectern": { "role": "stand", "at_mm": [2000, 0, -520], "yaw_mdeg": 90000 }
   },
   "slots": {
     "lectern": { "admits": "body", "most": 1, "at_mm": [0, 0, -520], "stand": "behind_the_lectern" }
   },
-  "geometry": { "bounds_mm": [2600, 3000, 3300], "solids_mm": [[0, 157, 350, 267, 0, 0, 1170], [-1200, -1350, 40, 300, 0, 0, 3000], [1200, -1350, 40, 300, 0, 0, 3000]] },
+  "geometry": { "bounds_mm": [4200, 3400, 7000], "solids_mm": [[0, 157, 350, 267, 0, 0, 1170], [-1600, -3200, 40, 300, 0, 0, 3300], [1600, -3200, 40, 300, 0, 0, 3300]] },
   "roles": {
     "speaker": { "need": "required", "places": { "in": "this", "slots": ["lectern"] } },
     "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
@@ -118,14 +118,14 @@
         { "kind": "box", "at": [0, 30, 100], "size": [560, 60, 420], "round": 10, "tint": "wood" },
         { "kind": "box", "at": [0, 540, 100], "size": [380, 980, 300], "round": 12, "tint": "wood" },
         { "kind": "box", "at": [0, 1060, 180], "size": [700, 50, 500], "round": 8, "pitch": -20000, "tint": "top" },
-        { "kind": "box", "at": [-1200, 20, -1350], "size": [80, 40, 600], "round": 8, "tint": "stand" },
-        { "kind": "box", "at": [1200, 20, -1350], "size": [80, 40, 600], "round": 8, "tint": "stand" },
-        { "kind": "box", "at": [-1200, 1500, -1350], "size": [50, 3000, 50], "round": 10, "tint": "stand" },
-        { "kind": "box", "at": [1200, 1500, -1350], "size": [50, 3000, 50], "round": 10, "tint": "stand" },
-        { "kind": "box", "at": [0, 2320, -1365], "size": [2350, 1370, 40], "round": 10, "tint": "screen" }
+        { "kind": "box", "at": [-1600, 20, -3200], "size": [80, 40, 600], "round": 8, "tint": "stand" },
+        { "kind": "box", "at": [1600, 20, -3200], "size": [80, 40, 600], "round": 8, "tint": "stand" },
+        { "kind": "box", "at": [-1600, 1650, -3200], "size": [50, 3300, 50], "round": 10, "tint": "stand" },
+        { "kind": "box", "at": [1600, 1650, -3200], "size": [50, 3300, 50], "round": 10, "tint": "stand" },
+        { "kind": "box", "at": [0, 2400, -3200], "size": [3250, 1830, 40], "round": 10, "tint": "screen" }
       ],
       "faces": [
-        { "shows": "slide", "at": [0, 2320, -1340], "width": 2240, "height": 1260, "lit": true, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#101418" }
+        { "shows": "slide", "at": [0, 2400, -3175], "width": 3120, "height": 1755, "lit": true, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#101418" }
       ],
       "palette": { "wood": "#9a6b3f", "top": "#b98a57", "stand": "#2e3034", "screen": "#16181b" },
       "tags": ["hall", "lectern", "lecture"]

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { SLIDES, completed, discoverConference, performConference, rehearsalTemplate, conferenceMemberships, performSlotPointComponent } from './rehearse.mjs';
+import { SLIDES, lecternTurns, completed, discoverConference, performConference, rehearsalTemplate, conferenceMemberships, performSlotPointComponent } from './rehearse.mjs';
 
 const exportedReplies = JSON.parse(readFileSync(new URL('./exported-replies.fixture.json', import.meta.url)));
 
@@ -181,6 +181,15 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
   return { seats, calls, events, observe, question, lecture };
 }
 
+test('#5766: each dressed Soul takes the lectern, shows a slide and steps down, the screen cleared each time', async () => {
+  const cast = meetingCast();
+  assert.deepEqual(await lecternTurns({ seats: cast.seats.slice(0, 2), lecture: 'lectern' }), { turns: ['Person0', 'Person1'] });
+  assert.deepEqual(cast.calls.filter(c => c.words[0] === 'act').map(c => `${c.index}:${c.words[1]}`),
+    ['0:take_the_lectern:lectern', '0:show_slide:lectern', '0:step_down:lectern', '1:take_the_lectern:lectern', '1:show_slide:lectern', '1:step_down:lectern']);
+  const stuck = meetingCast(); stuck.seats[0].cli = async (...words) => words[0] === 'inspect' ? { ok: true, parent: 'ground' } : { ok: true, phase: 'done', receipt: { answers: [{ answer: 'receipt' }] } };
+  await assert.rejects(lecternTurns({ seats: stuck.seats.slice(0, 1), lecture: 'lectern' }), /is at the lectern/);
+});
+
 test('#5766: the first presenter shows three slides from the lectern and stepping down clears the screen', async () => {
   const cast = meetingCast();
   const result = await performConference({ ...cast, lecture: 'lectern', question: 'question', benches: ['left', 'right'], slides: SLIDES });
@@ -292,7 +301,8 @@ test('authored speaker faces the actual audience and listeners face the stage in
     const placed=template.batches.flatMap(b=>b.ops).filter(o=>o.op==='place');
     const lectern=placed.find(o=>o.name==='presentation-lectern');
     const slot=canonical.slots.lectern, stand=canonical.points[slot.stand];
-    assert.deepEqual(slot.at_mm,stand.at_mm,'speaker arrives at the canonical standing slot');
+    // #5766: the stand point is straight behind the slot, clear for any body class; the speaker steps up from it.
+    assert(stand.at_mm[0]===slot.at_mm[0]&&stand.at_mm[2]<slot.at_mm[2],'speaker steps up to the canonical standing slot from behind it');
     // The stand point names the slot's own way (the thing's +z, toward its origin from behind it), so the walk's
     // arrival turns the speaker the way the slot then holds it.
     assert.equal(stand.yaw_mdeg,0);
