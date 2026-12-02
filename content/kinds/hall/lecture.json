@@ -4,7 +4,8 @@
   "owner": "thing",
   "state": {
     "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking"], "default": "announced", "audience": { "rule": "everyone" } },
-    "left_us": { "n": 29, "type": "timed", "unit": "us", "default": { "value": 3600000000, "per_s": -1000000, "set_us": 0 }, "min": 0, "audience": { "rule": "everyone" } }
+    "left_us": { "n": 29, "type": "timed", "unit": "us", "default": { "value": 3600000000, "per_s": -1000000, "set_us": 0 }, "min": 0, "audience": { "rule": "everyone" } },
+    "slide": { "n": 34, "type": "text", "default": null, "audience": { "rule": "everyone" } }
   },
   "links": {
     "speaker": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
@@ -17,7 +18,7 @@
   "slots": {
     "lectern": { "admits": "body", "most": 1, "at_mm": [0, 0, -520], "stand": "behind_the_lectern" }
   },
-  "geometry": { "bounds_mm": [1600, 1200, 1600], "solids_mm": [[0, 157, 350, 267, 0, 0, 1170]] },
+  "geometry": { "bounds_mm": [2600, 3000, 3300], "solids_mm": [[0, 157, 350, 267, 0, 0, 1170], [-1200, -1350, 40, 300, 0, 0, 3000], [1200, -1350, 40, 300, 0, 0, 3000]] },
   "roles": {
     "speaker": { "need": "required", "places": { "in": "this", "slots": ["lectern"] } },
     "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
@@ -60,6 +61,21 @@
         { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }
       ]
     },
+    "show_slide": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "takes": { "slide": { "type": "text" } },
+      "needs": [],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "slide", "to": { "arg": "slide" }, "event": "slide_shown" }]
+    },
+    "clear_slide": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "slide", "not": null }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "slide", "to": null, "event": "screen_cleared" }]
+    },
     "step_down": {
       "who": { "link": "speaker" },
       "starts": "act",
@@ -67,7 +83,8 @@
       "steps": [{ "step": "walk_to", "point": "off_the_lectern" }],
       "effects": [
         { "change": "unlink", "link": "speaker", "from": "actor", "event": "stepped_down" },
-        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_lectern" }
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_lectern" },
+        { "change": "set", "field": "slide", "to": null, "event": "screen_cleared" }
       ]
     },
     "leave": {
@@ -100,21 +117,29 @@
       "shapes": [
         { "kind": "box", "at": [0, 30, 100], "size": [560, 60, 420], "round": 10, "tint": "wood" },
         { "kind": "box", "at": [0, 540, 100], "size": [380, 980, 300], "round": 12, "tint": "wood" },
-        { "kind": "box", "at": [0, 1060, 180], "size": [700, 50, 500], "round": 8, "pitch": -20000, "tint": "top" }
+        { "kind": "box", "at": [0, 1060, 180], "size": [700, 50, 500], "round": 8, "pitch": -20000, "tint": "top" },
+        { "kind": "box", "at": [-1200, 20, -1350], "size": [80, 40, 600], "round": 8, "tint": "stand" },
+        { "kind": "box", "at": [1200, 20, -1350], "size": [80, 40, 600], "round": 8, "tint": "stand" },
+        { "kind": "box", "at": [-1200, 1500, -1350], "size": [50, 3000, 50], "round": 10, "tint": "stand" },
+        { "kind": "box", "at": [1200, 1500, -1350], "size": [50, 3000, 50], "round": 10, "tint": "stand" },
+        { "kind": "box", "at": [0, 2320, -1365], "size": [2350, 1370, 40], "round": 10, "tint": "screen" }
       ],
-      "palette": { "wood": "#9a6b3f", "top": "#b98a57" },
+      "faces": [
+        { "shows": "slide", "at": [0, 2320, -1340], "width": 2240, "height": 1260, "lit": true, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#101418" }
+      ],
+      "palette": { "wood": "#9a6b3f", "top": "#b98a57", "stand": "#2e3034", "screen": "#16181b" },
       "tags": ["hall", "lectern", "lecture"]
     }
   },
   "text": {
-    "card": "A lecture: one Soul speaks at the lectern, others sit in the seats near it.",
+    "card": "A lecture: one Soul speaks at the lectern, with slides; others sit near it.",
     "gathering": "gathering",
     "lectern": "lectern",
     "talk": "talk",
-    "howto_give": "Take the lectern, speak, then step down: that ends it."
+    "howto_give": "Take the lectern, show your slides on the screen one after another as you speak (a title, then a few short lines), then step down: that ends it and clears the screen."
   },
   "card": { "text": "card", "category": "gathering", "synonyms": ["lectern", "talk"] },
   "howtos": {
-    "give": { "text": "howto_give", "steps": [{ "form": "take_the_lectern" }, { "form": "step_down" }] }
+    "give": { "text": "howto_give", "steps": [{ "form": "take_the_lectern" }, { "form": "show_slide" }, { "form": "step_down" }] }
   }
 }

@@ -260,3 +260,26 @@ test('held pictures resolve the exact loaded bowl revision, canonical grip and c
   assert.equal(k.held({...entry,kind:'eden:soup_bowl'}),null);
   k.apply([],['entry:bowl']); assert.equal(k.held(entry),null);
 });
+
+test('#5766: a text face (looks.shape.faces) draws through the sign mesh, and a thing\'s text field goes to its faces, not its state', async () => {
+  const { readFileSync } = await import('node:fs');
+  const board = JSON.parse(readFileSync(new URL('../../../../content/kinds/hall/board.json', import.meta.url), 'utf8'));
+  const d = kindDef('eden:hall_board@1220abcdef012345', bytes(board))!;
+  assert.ok(d.def.tags.includes('sign-text'), 'drawn by the sign mesh');
+  const faces = (d.def.make as unknown as { args: { faces: Record<string, unknown>[] } }).args.faces;
+  assert.equal(faces.length, 1);
+  assert.deepEqual({ ...faces[0], pitch: Math.round((faces[0].pitch as number) * 1e6) }, { shows: 'page', at: [0, 1.397, -0.118], w: 1.5, h: 1, pitch: Math.round(Math.PI / 30 * 1e6), lit: true, bg: '#f4f1e8', ink: '#1d2a3a', off: '#f2efe6', slide: true });
+  assert.deepEqual(d.texts, { page: 28 });
+  assert.equal(kindDef('eden:x@1', bytes({ ...board, looks: { shape: { ...board.looks.shape, faces: [{ ...board.looks.shape.faces[0], shows: 'presenter' }] } } }))!.texts, undefined, 'a face naming no text field is left out');
+  const heard: [string, string, string | null | undefined][] = [];
+  const k = new CreatorKinds(undefined, undefined, (e, f, w) => heard.push([e, f, w]));
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  k.apply([root, node('entry:eden:hall_board@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:hall_board@1220ab', entry: bytes(board) }),
+    node('w.1', 'eden:hall_board@1220ab', [0, 0, 0], { texts: { 28: 'Tides\nTwice a day' } })], []);
+  const up = k.next(layer, 1)!.diff.upserts as { state?: Record<string, unknown> }[];
+  assert.equal(up[0].state, undefined, 'the words are not its state: a slide rebuilds nothing');
+  assert.deepEqual(heard.at(-1), [entityId('w.1'), 'page', 'Tides\nTwice a day']);
+  k.apply([node('w.1', 'eden:hall_board@1220ab', [0, 0, 0])], []);
+  k.next(layer, 2);
+  assert.deepEqual(heard.at(-1), [entityId('w.1'), 'page', undefined], 'a cleared page: the field is no longer held');
+});

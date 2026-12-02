@@ -23,12 +23,13 @@ import { layerDraws } from './layer-draws.ts';
 import { placedDef, shapeOf } from './source/stream-scene.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
+import { showText } from '../gen-mesh/kits/slide.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown> };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null> };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -94,6 +95,24 @@ const pictured = (state: unknown) => Object.entries(obj(state) ?? {}).filter((e)
 const defaultOf = (f: EntryField) => (f.type === 'timed' ? obj(f.default)?.value : f.default);
 /** A whole-number state value as the picture draws it (permille is a fraction). */
 export const drawnValue = (f: EntryField, v: unknown) => (f.type === 'int' && f.unit === 'permille' && typeof v === 'number' ? v / 1000 : v);
+/** #5766: a face of `looks.shape.faces` that shows one of the entry's text fields (a board's `page`), drawn by the sign
+ *  mesh as a slide: `at` (its centre), `width`, `height` in mm, `pitch`/`yaw` in millidegrees, `lit` (it glows while it
+ *  shows words), `bg`/`ink` while it does, `off` while the field is empty. Metres and radians here. */
+export type TextFace = { shows: string; at: [number, number, number]; w: number; h: number; pitch?: number; yaw?: number; lit: boolean; bg?: string; ink?: string; off?: string; slide: true };
+const HEX = /^#[0-9a-fA-F]{6}$/;
+/** The entry's text faces, each naming a text field of its state; a face that names none, or is malformed, is left out. */
+export function textFaces(entry: Json): TextFace[] {
+  const faces = obj(obj(entry.looks)?.shape)?.faces, state = obj(entry.state) ?? {};
+  if (!Array.isArray(faces)) return [];
+  return faces.flatMap((v) => {
+    const f = obj(v), field = f && typeof f.shows === 'string' ? obj(state[f.shows]) : null;
+    if (!f || field?.type !== 'text' || !point(f.at) || typeof f.width !== 'number' || typeof f.height !== 'number' || f.width <= 0 || f.height <= 0) return [];
+    const angle = (x: unknown) => (typeof x === 'number' ? (x * Math.PI) / 180_000 : undefined), colour = (x: unknown) => (typeof x === 'string' && HEX.test(x) ? x : undefined);
+    const out: TextFace = { shows: f.shows as string, at: f.at.map(mm) as [number, number, number], w: mm(f.width), h: mm(f.height), lit: f.lit === true, slide: true };
+    for (const [k, x] of [['pitch', angle(f.pitch)], ['yaw', angle(f.yaw)], ['bg', colour(f.bg)], ['ink', colour(f.ink)], ['off', colour(f.off)]] as const) if (x !== undefined) (out as Record<string, unknown>)[k] = x;
+    return [out];
+  });
+}
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
 function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
   const looks = obj(entry.looks), shape = obj(looks?.shape);
@@ -107,7 +126,11 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   const state = Object.fromEntries(fields.map(([k, f]) => [k, f.type === 'bool' ? { type: 'bool', default: f.default }
     : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)) }]));
   const palette = Object.fromEntries(Object.entries(obj(shape.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) as Record<string, string>;
-  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags: Array.isArray(shape.tags) ? shape.tags.filter((t): t is string => typeof t === 'string') : [] };
+  const tags = Array.isArray(shape.tags) ? shape.tags.filter((t): t is string => typeof t === 'string') : [];
+  // #5766: text faces draw through the sign mesh (`tag:sign-text`), which reads them from the args' `faces`
+  const faces = textFaces(entry);
+  if (faces.length) { args = { ...args, faces }; if (!tags.includes('sign-text')) tags.push('sign-text'); }
+  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags };
 }
 
 /** A creator's kind's record (its bytes) as the old page's def, with the model's hash when it names one; null when it is
@@ -115,7 +138,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
  *  new def and the things placed from the old one keep theirs. Its look, in order: an uploaded model, its kit parts
  *  (`geometry.parts`), its own shape (`looks.shape`, with the state its `when`s and looks table read: `fields`), else its
  *  bounds as one box, named `…-box`, so a look that arrives later for the same kind is a new def. */
-export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; fields?: Record<string, EntryField>; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
+export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; fields?: Record<string, EntryField>; texts?: Record<string, number>; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
   let entry: Json | null;
   try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
   if (!entry || entry.format !== 'souls-entry/1') return null;
@@ -140,8 +163,10 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   } catch { return null; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
+  // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
+  const texts = own ? Object.fromEntries(textFaces(entry).map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null,
-    ...(fields && Object.keys(fields).length ? { fields } : {}),
+    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
 
@@ -183,9 +208,12 @@ export class CreatorKinds {
   /** Where a model's bytes are, by its upload hash (gatewayd's `/v2/uploads/<hash>`, same origin). */
   private readonly uploadUrl: (hash: string) => string;
   private readonly onModel: (sha: string, url: string) => void;
-  constructor(uploadUrl: (hash: string) => string = (h) => `/v2/uploads/${h}`, onModel: (sha: string, url: string) => void = () => {}) {
+  /** #5766: where a thing's text field goes (its faces: slide.ts `showText`), as its node holds it. */
+  private readonly onWords: (entity: string, field: string, held: string | null | undefined) => void;
+  constructor(uploadUrl: (hash: string) => string = (h) => `/v2/uploads/${h}`, onModel: (sha: string, url: string) => void = () => {}, onWords: (entity: string, field: string, held: string | null | undefined) => void = showText) {
     this.uploadUrl = uploadUrl;
     this.onModel = onModel;
+    this.onWords = onWords;
   }
 
   /** Every node the stream has shown, by id (read only: the panel's Build picks and places from it). */
@@ -317,6 +345,8 @@ export class CreatorKinds {
       // a kind drawn from its own shape shows its state: the parts its `when`s and looks table pick; one drawn by a library
       // def or the world's own things' def, by that def's state keys (a campfire's `lit` is its def's `on`), as theirs are
       const libDef = lib ?? (!d && old ? m.resolvedDef?.(old) : undefined), kept = libDef ? thingState(n) : null, drawn = kept ? drawnState(kept, libDef) : null;
+      // #5766: a thing's text fields its faces show (a slide is not its state: no def or rebuild follows it)
+      if (d?.texts) for (const [name, k] of Object.entries(d.texts)) this.onWords(eid, name, n.texts?.[k]);
       const shown = d?.fields ? { ...lookState(n.fields as Fields | undefined, d.fields), ...(tint !== undefined ? { tint } : {}) }
         : drawn && Object.keys(drawn).length ? drawn : tint !== undefined ? { tint } : undefined;
       const ref = d ? d.def.ref : old!, key = JSON.stringify([ref, to.p.map((v) => Math.round(v * 1000)), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null]);

@@ -65,17 +65,42 @@
           }
         },
         {
+          "act": { "this": "h1", "form": "show_slide", "args": { "slide": "p_slide_1" } },
+          "receipt": "hl6",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{ "change": "set", "node": "h1", "field": "slide", "n": 34, "to": { "text": "p_slide_1" } }],
+            "events": [{ "event": "eden:slide_shown", "node": "h1", "changes": [0] }]
+          }
+        },
+        {
+          "act": { "this": "h1", "form": "clear_slide" },
+          "receipt": "hl7",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{ "change": "set", "node": "h1", "field": "slide", "n": 34 }],
+            "events": [{ "event": "eden:screen_cleared", "node": "h1", "changes": [0] }]
+          }
+        },
+        {
+          "act": { "this": "h1", "form": "show_slide", "args": { "slide": "p_slide_2" } },
+          "receipt": "hl8",
+          "expect": { "verdict": "yes" }
+        },
+        {
           "act": { "this": "h1", "form": "step_down" },
           "receipt": "hl4",
           "expect": {
             "verdict": "yes",
             "changes": [
               { "change": "unlink", "node": "h1", "link": "speaker", "n": 1, "end": "b1" },
-              { "change": "reparent", "node": "b1", "to": { "node": "room" } }
+              { "change": "reparent", "node": "b1", "to": { "node": "room" } },
+              { "change": "set", "node": "h1", "field": "slide", "n": 34 }
             ],
             "events": [
               { "event": "eden:stepped_down", "node": "h1", "changes": [0] },
-              { "event": "eden:left_the_lectern", "node": "h1", "changes": [1] }
+              { "event": "eden:left_the_lectern", "node": "h1", "changes": [1] },
+              { "event": "eden:screen_cleared", "node": "h1", "changes": [2] }
             ]
           }
         }

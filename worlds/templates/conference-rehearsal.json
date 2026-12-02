@@ -267,11 +267,12 @@
             "schema": "def/1",
             "name": "core-hall_lecture",
             "version": 2,
-            "description": "A lecture: one Soul speaks at the lectern, others sit in the seats near it.",
+            "description": "A lecture: one Soul speaks at the lectern, with slides; others sit near it.",
             "tags": [
               "hall",
               "lectern",
-              "lecture"
+              "lecture",
+              "sign-text"
             ],
             "form": "point",
             "make": {
@@ -325,6 +326,98 @@
                     "round": 0.008,
                     "pitch": -0.3490658503988659,
                     "tint": "top"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      -1.2,
+                      0.02,
+                      -1.35
+                    ],
+                    "size": [
+                      0.08,
+                      0.04,
+                      0.6
+                    ],
+                    "round": 0.008,
+                    "tint": "stand"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      1.2,
+                      0.02,
+                      -1.35
+                    ],
+                    "size": [
+                      0.08,
+                      0.04,
+                      0.6
+                    ],
+                    "round": 0.008,
+                    "tint": "stand"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      -1.2,
+                      1.5,
+                      -1.35
+                    ],
+                    "size": [
+                      0.05,
+                      3,
+                      0.05
+                    ],
+                    "round": 0.01,
+                    "tint": "stand"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      1.2,
+                      1.5,
+                      -1.35
+                    ],
+                    "size": [
+                      0.05,
+                      3,
+                      0.05
+                    ],
+                    "round": 0.01,
+                    "tint": "stand"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      0,
+                      2.32,
+                      -1.365
+                    ],
+                    "size": [
+                      2.35,
+                      1.37,
+                      0.04
+                    ],
+                    "round": 0.01,
+                    "tint": "screen"
+                  }
+                ],
+                "faces": [
+                  {
+                    "shows": "slide",
+                    "at": [
+                      0,
+                      2.32,
+                      -1.34
+                    ],
+                    "w": 2.24,
+                    "h": 1.26,
+                    "lit": true,
+                    "bg": "#f4f1e8",
+                    "ink": "#1d2a3a",
+                    "off": "#101418",
+                    "slide": true
                   }
                 ]
               }
@@ -332,7 +425,9 @@
             "params": {},
             "palette": {
               "wood": "#9a6b3f",
-              "top": "#b98a57"
+              "top": "#b98a57",
+              "stand": "#2e3034",
+              "screen": "#16181b"
             },
             "state": {
               "phase": {
@@ -350,9 +445,9 @@
             },
             "size": {
               "box": [
-                1.6,
-                1.2,
-                1.6
+                2.6,
+                3,
+                3.3
               ]
             }
           }

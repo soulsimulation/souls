@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-02 slides on the hall's screen (#5766): new revisions of the Engine v2 entries eden:hall_lecture and eden:hall_board (content/kinds/hall/lecture.json, board.json; each reference is the hash of its bytes, so the old revisions keep their bytes). The lecture gains a text field `slide` (n 34, everyone), forms show_slide (the speaker sets it from a text argument, at the lectern, no step) and clear_slide (needs a slide), and step_down also clears it; a screen on a two-post stand 1.35 m behind the lectern faces the seats (2.24 by 1.26 m, its foot 1.69 m up), with walk boxes for its two posts; bounds 2600 by 3000 by 3300 mm. Both entries' looks gain a text face (`looks.shape.faces`: the field it shows, where, its size, lit) that the page draws as a slide: dark (the lecture) or blank (the board) while the field is empty. The rehearsal template (worlds/templates/conference-rehearsal.json) is regenerated from the new lecture entry. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}
