@@ -6,7 +6,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 // the page modules it loads read `location` when loaded
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/eden/', search: '', hash: '', href: 'http://localhost:5960/w/eden/' } });
-const { MailBox: OwnerBox, V2OwnerMailbox, inboxOf, mailboxPlace, viewToken, NothingOwned } = await import('./owner-mailbox.ts');
+const { MailBox: OwnerBox, V2OwnerMailbox, inboxOf, mailboxPlace, viewToken, NothingOwned, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
 
 const GRANT = `soul-${'2b'.repeat(16)}-2`;
 
@@ -84,7 +84,8 @@ test('a failed close reads as "Could not do it"', () => {
 test('the card is told whether the Soul\'s agent is connected (the gateway\'s {"agent"} frame), and nothing before', async () => {
   const sock = fakeSocket(() => null);
   const box = new OwnerBox();
-  const mb = new V2OwnerMailbox(async (self) => self.attach(box, sock, GRANT));
+  let t = 1000;
+  const mb = new V2OwnerMailbox(async (self) => self.attach(box, sock, GRANT), () => t);
   const before = await mb.read();
   assert.equal(before.link, undefined, 'not told yet: no claim, the card says Checking…');
   assert.equal(before.connected, false);
@@ -94,7 +95,40 @@ test('the card is told whether the Soul\'s agent is connected (the gateway\'s {"
   sock.onText!(JSON.stringify({ agent: { grant: `soul-${'9'.repeat(32)}-0`, connected: false } }));
   assert.equal((await mb.read()).connected, true, 'another grant\'s word is not this Soul\'s');
   sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false } }));
+  t += AGENT_GONE_MS;
   assert.equal(((await mb.read()).link as { state?: string } | undefined)?.state, 'disconnected');
+});
+
+test('29 Nov: a client that drops and signs in again within AGENT_GONE_MS stays Connected; one that stays gone is Disconnected then', async () => {
+  const sock = fakeSocket(() => null);
+  let t = 1000;
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT), () => t);
+  const state = async () => { const l = (await mb.read()).link as { state?: string; reason?: string } | undefined; return l ? `${l.state}/${l.reason}` : 'none'; };
+  // never said connected: gone is said at once (a Soul whose agent is not there when the page opens)
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false } }));
+  assert.equal(await state(), 'disconnected/stopped-listening');
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: true } }));
+  assert.equal(await state(), 'connected/listening');
+  // a world restarting, as on soul.game on 28 Nov: signed in, its sync refused, dropped, again 3 to 5 s later, 13 times
+  const seen = new Set<string>();
+  for (let k = 0; k < 13; k++) {
+    sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false, listening: false } }));
+    seen.add(await state());
+    t += 4500;
+    seen.add(await state());
+    sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: false } }));
+    t += 300;
+  }
+  assert.deepEqual([...seen], ['connected/listening', 'connected/asleep'], 'never Disconnected; its reader as its newest sign-in last said');
+  assert.equal(await state(), 'connected/asleep', 'back: what its new sign-in says');
+  // gone for good: Disconnected once AGENT_GONE_MS has passed, not before
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false } }));
+  t += AGENT_GONE_MS - 1;
+  assert.equal(await state(), 'connected/asleep');
+  t += 1;
+  assert.equal(await state(), 'disconnected/stopped-listening');
+  t += 60_000;
+  assert.equal(await state(), 'disconnected/stopped-listening', 'and stays so');
 });
 
 test('first day (28 Nov): the card hears the agent connect when the gateway says so, not at its next poll', async () => {
@@ -201,7 +235,8 @@ test('signed in, owning nothing: the directory\'s empty answer (and an older dir
 
 test('first-day 27 Nov: a client connected with nobody reading is asleep, never listening; Thinking… only once the agent read it', async () => {
   const sock = fakeSocket((f) => (f.startsWith('put ') ? { sent: { id: 'm7' } } : null));
-  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT));
+  let t = 1000;
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT), () => t);
   await mb.read();
   sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: false } }));
   assert.deepEqual((await mb.read()).link, { state: 'connected', reason: 'asleep', since: null, holder: null });
@@ -217,6 +252,7 @@ test('first-day 27 Nov: a client connected with nobody reading is asleep, never 
   sock.onText!(JSON.stringify({ mail: { id: 'm7', state: 'read' } }));
   assert.deepEqual((await mb.read()).doing, { phase: 'thinking' });
   sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false, listening: true } }));
+  t += AGENT_GONE_MS;
   assert.equal(((await mb.read()).link as { state?: string }).state, 'disconnected');
   sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true } }));
   assert.equal(((await mb.read()).link as { reason?: string }).reason, 'asleep', 'a new sign-in has no reader until it says so');
