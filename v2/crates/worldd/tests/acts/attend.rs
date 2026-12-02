@@ -231,6 +231,16 @@ fn hall_on(
     lockstep: bool,
     store: Mem,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    hall_gone(tag, lockstep, store, worldd::away::GONE_AFTER)
+}
+
+/// [`hall_on`] where a Soul's client away `gone_after` is gone (#5378's away rule).
+fn hall_gone(
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
     let old = world();
     let header = hall_header(&old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
@@ -260,6 +270,7 @@ fn hall_on(
     }
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = lockstep;
+    cfg.gone_after = gone_after;
     cfg.bodies = Some(Box::new(|_| hall_bodies()));
     cfg.engine = Some((rules, Vec::new()));
     let mut kinds = entries();
@@ -657,5 +668,111 @@ fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
         0,
         "no listener: the lecture's lapse needs none"
     );
+    world.stop();
+}
+
+/// #5759: a listener seated on the hall's bench through the lecture's `attend` form whose Soul's client goes away
+/// (#5378's away rule, here 1 s) stands up beside its seat by the world's rise, the wind-down's own (no teleport: B3's
+/// rise to the seat's stand point), so the form's listener link ends with the seat (E14b) and the seat is free for the
+/// next Soul. A client that comes back within the time keeps its seat and its link. Started again from its log, the
+/// world reads the same.
+#[test]
+fn a5759_a_listener_away_too_long_stands_up_and_frees_its_seat() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    let (world, store, initial, _) = hall_gone("away", true, Mem::default(), GONE);
+    let tell = |world: &answers::World, rows: Vec<(Id, bool)>, whole: bool| {
+        world
+            .events
+            .send(answers::Event::Presence(1, rows, whole))
+            .unwrap();
+    };
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let attend = intent_bytes(
+        w1(),
+        1,
+        "eden:attend",
+        Some(hall_lecture()),
+        seat(east_bench(), 1),
+    );
+    let (done, t, seated) = run_to(&world, 300, Some((1, attend)));
+    println!("#5759 attend {done:?} by tick {t}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "attended: {done:?}");
+    assert_eq!(seated, vec![(w1(), east_bench())]);
+    // The seat, `left` of the east bench, on the ground ([`hall_bodies`]).
+    let bench = bench_at(true);
+    let seat_at = Vec3::new(bench.x - 400_000, 0, bench.z + 20_000);
+
+    // Away half the time, then back: still seated and listening long after.
+    tell(&world, vec![(w1(), false)], false);
+    run_to(&world, 300 + TICKS / 2, None);
+    tell(&world, vec![(w1(), true)], false);
+    let (_, t, seated) = run_to(&world, 300 + 4 * TICKS, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#5759 back within the time: tick {t}, seated {seated:?}, listeners {}",
+        listeners(&r, hall_lecture())
+    );
+    assert_eq!(
+        seated,
+        vec![(w1(), east_bench())],
+        "came back: kept its seat"
+    );
+    assert_eq!(listeners(&r, hall_lecture()), 1, "came back: kept its link");
+
+    // Away for good: seated until the time is up, then stood up beside the seat by the world.
+    let away = 300 + 4 * TICKS;
+    tell(&world, vec![(w1(), false)], false);
+    let (_, _, seated) = run_to(&world, away + TICKS - 2, None);
+    assert_eq!(seated, vec![(w1(), east_bench())], "seated within the time");
+    let (_, t, seated) = run_to(&world, away + TICKS + 200, None);
+    let r = replay(&initial, &store);
+    let stood = at(&r, w1());
+    let (dx, dz) = (stood.x - seat_at.x, stood.z - seat_at.z);
+    let off = ((dx * dx + dz * dz) as f64).sqrt() as i64;
+    println!(
+        "#5759 away: tick {t}, seated {seated:?}, w1 in {:?} at {stood:?}, {off} µm from its seat at {seat_at:?}, \
+         listeners {}",
+        parent(&r, w1()),
+        listeners(&r, hall_lecture())
+    );
+    assert!(seated.is_empty(), "the seat is free");
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(ground()), None),
+        "standing on the ground"
+    );
+    assert!(stood.y.abs() <= 10_000, "on the ground: y {}", stood.y);
+    assert!(off <= 1_000_000, "beside its seat: {off} µm");
+    assert_eq!(listeners(&r, hall_lecture()), 0, "its listener link ended");
+
+    // The next Soul takes the seat.
+    let next = intent_bytes(
+        w2(),
+        1,
+        "eden:attend",
+        Some(hall_lecture()),
+        seat(east_bench(), 1),
+    );
+    let (done, t, seated) = run_to(&world, t + 400, Some((t + 1, next)));
+    println!("#5759 the next Soul's attend {done:?} by tick {t}, seated {seated:?}");
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "the next Soul attended: {done:?}"
+    );
+    assert_eq!(seated, vec![(w2(), east_bench())]);
+    world.stop();
+
+    // Started again from its log: the same seats and links.
+    let (world, store, _, _) = hall_on("away", true, store);
+    let (_, now, again) = run_to(&world, 0, None);
+    let r = replay(&initial, &store);
+    println!(
+        "#5759 after a restart: tick {now}, seated {again:?}, listeners {}",
+        listeners(&r, hall_lecture())
+    );
+    assert_eq!(again, seated, "the same seats after a restart");
+    assert_eq!(parent(&r, w1()), (Some(ground()), None));
+    assert_eq!(listeners(&r, hall_lecture()), 1, "w2 alone listening");
     world.stop();
 }
