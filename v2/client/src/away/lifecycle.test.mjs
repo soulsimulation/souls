@@ -1,0 +1,88 @@
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { once } from 'node:events';
+import { dispatch, setMode, awayStatus } from './dispatcher.mjs';
+import { awayCommand } from './away.mjs';
+import { runAgent, taggedRequest } from './runner.mjs';
+import { holdPresence } from './presence.mjs';
+import { logWake, readLog, droppedLogRows } from './log.mjs';
+const root = fileURLToPath(new URL('../../../../.local/5749/', import.meta.url)); mkdirSync(root, { recursive: true });
+function home(t) { const h = mkdtempSync(join(root, 'lifecycle-')); t.after(() => rmSync(h, { recursive: true, force: true })); return h; }
+function fixture(t) {
+  const h = home(t), souls = ['s_a'], pending = [{ wakeId: 'w_a', kind: 'wake', reason: 'appointment', happenedAt: 0 }];
+  let owner = false;
+  const ask = async (_, req) => req.do === 'snapshot' ? { ok: true, ownerPresent: owner, pending } : req.do === 'claim' ? { ok: true, pending: pending.filter((w) => req.wakeIds.includes(w.wakeId)) } : { ok: true };
+  return { home: h, souls, ask, monitor: false, present: () => { owner = true; } };
+}
+test('owner budget is shared across staggered Souls, persists across on/off; messages bypass it', async (t) => {
+  const f = fixture(t); let time = 1000; const o = { ...f, now: () => time, run: async () => ({ ok: true }) }; await setMode(o, true);
+  for (let i = 0; i < 4; i++) { time += 1000; assert.equal((await dispatch(o)).reason, 'completed'); }
+  const blocked = await dispatch({ ...o, run: () => assert.fail('fifth wake turn') });
+  assert.equal(blocked.reason, 'wake-budget-exhausted'); assert.equal((await awayStatus(o)).budget.deliveredLastHour, 4);
+  await setMode(o, false); await setMode(o, true);
+  assert.equal((await dispatch({ ...o, run: () => assert.fail('budget reset') })).reason, 'wake-budget-exhausted');
+  const ask = async (s, r) => { const a = await f.ask(s, r); if (r.do === 'snapshot' || r.do === 'claim') a.pending = r.do === 'snapshot' ? [...a.pending, { wakeId: 'm_owner', kind: 'message', reason: 'owner asks' }] : [{ wakeId: 'm_owner', kind: 'message', reason: 'owner asks' }]; return a; };
+  await dispatch({ ...o, ask, run: async (turn) => { assert.equal(turn.souls[0].pending[0].kind, 'message'); return { ok: true }; } });
+});
+test('returning owner aborts a running child; off removes job despite unavailable daemon', async (t) => {
+  const f = fixture(t); await setMode(f, true);
+  const script = join(f.home, 'standin.mjs'); writeFileSync(script, 'setInterval(() => {}, 1000);');
+  const { spawn } = await import('node:child_process');
+  const running = dispatch({ ...f, monitor: true, pollMs: 10, run: async (turn) => runAgent({ home: f.home, script: 'unused', command: process.execPath,
+    harness: 'claude', turn, spawnAgent: (command, _args, opts) => spawn(command, [script], opts) }) });
+  const until = Date.now() + 2000; while (!existsSync(join(f.home, 'away', 'child.json'))) { assert.ok(Date.now() < until); await new Promise((r) => setTimeout(r, 5)); }
+  f.present(); assert.equal((await running).reason, 'owner returned');
+  assert.equal(existsSync(join(f.home, 'away', 'child.json')), false);
+  let removed = false;
+  const result = await awayCommand(['off'], { ...f, ask: async () => { throw Object.assign(new Error('offline'), { code: 'offline' }); }, remove: async () => { removed = true; return { removed: true }; } });
+  assert.equal(removed, true); assert.equal(result.ok, false); assert.equal(result.enabled, false);
+});
+test('presence hold renews while live and releases at EOF', async () => {
+  const input = new PassThrough(), calls = []; let held;
+  const ready = new Promise((r) => { held = r; });
+  const promise = holdPresence({ input, renewMs: 5, leaseMs: 30, ask: async (r) => { calls.push(r); return { ok: true }; }, output: held });
+  await ready; await new Promise((r) => setTimeout(r, 18)); input.end(); await promise;
+  assert.equal(calls[0].do, 'claim'); assert.ok(calls.some((r) => r.do === 'renew')); assert.equal(calls.at(-1).do, 'release');
+});
+test('ownership tags cover all request kinds and fail closed on incomplete ownership', () => {
+  for (const op of ['act', 'look', 'pending', 'ack', 'carry', 'receipt', 'now']) assert.deepEqual(taggedRequest({ op }, { SOULS_AWAY_TURN_ID: 't', SOULS_AWAY_GENERATION: 'g' }).away, { turnId: 't', generation: 'g' });
+  assert.throws(() => taggedRequest({ op: 'act' }, { SOULS_AWAY_TURN_ID: 't' }), /ownership/);
+});
+test('review log bounds history and reports rotation without losing intention and turn identifiers', (t) => {
+  const h = home(t);
+  for (let i = 0; i < 1003; i++) logWake(h, { wakeId: `w_${i}`, intentionId: 'i', reason: 'owner appointment', happenedAt: 0 }, 'queued', { soul: 's_a', turnId: 't', now: i });
+  const rows = readLog(h); assert.equal(rows.length, 1000); assert.equal(droppedLogRows(h), 3); assert.equal(rows[0].wakeId, 'w_3'); assert.equal(rows[0].intentionId, 'i'); assert.equal(rows[0].turnId, 't');
+});
+test('off kills a launched stand-in and waits for dispatcher ownership to end', async (t) => {
+  const f = fixture(t); await setMode(f, true);
+  const script = join(f.home, 'standin.mjs'); writeFileSync(script, 'setInterval(() => {}, 1000);');
+  const { spawn } = await import('node:child_process');
+  const running = dispatch({ ...f, monitor: true, pollMs: 10, run: async (turn) => runAgent({ home: f.home, script: 'unused', command: process.execPath,
+    harness: 'claude', turn, spawnAgent: (command, _args, opts) => spawn(command, [script], opts) }) });
+  const until = Date.now() + 2000;
+  while (!existsSync(join(f.home, 'away', 'child.json'))) { assert.ok(Date.now() < until); await new Promise((r) => setTimeout(r, 5)); }
+  const result = await awayCommand(['off'], { ...f, remove: async () => ({ removed: true }) });
+  assert.equal(result.ok, true); assert.equal(result.removed, true); assert.equal(existsSync(join(f.home, 'away', 'turn.lock')), false);
+  assert.match((await running).reason, /off/);
+});
+test('independent dispatcher processes share an atomic owner lock', async (t) => {
+  const h = home(t); await setMode({ home: h, souls: [], ask: async () => ({ ok: true }) }, true);
+  const { pathToFileURL } = await import('node:url'), { spawn } = await import('node:child_process');
+  const module = new URL('./dispatcher.mjs', import.meta.url).href;
+  const code = `import { dispatch } from ${JSON.stringify(module)};
+const result = await dispatch({ home: process.env.SOULS_HOME, souls: ['s_a'], monitor:false,
+ask: async (_,r) => r.do==='snapshot' ? {ok:true,pending:[{wakeId:'w',kind:'wake',reason:'due'}]} : r.do==='claim' ? {ok:true,pending:[{wakeId:'w',kind:'wake',reason:'due'}]} : {ok:true},
+run: async () => { console.log('started'); await new Promise(r=>process.stdin.once('data',r)); return {ok:true}; } });
+console.log(JSON.stringify(result));`;
+  const script = join(h, 'dispatch.mjs'); writeFileSync(script, code);
+  const start = () => spawn(process.execPath, [script], { env: { PATH: process.env.PATH, SOULS_HOME: h }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const first = start(); t.after(() => first.kill());
+  await new Promise((ok) => first.stdout.once('data', ok));
+  const second = start(); let out = ''; second.stdout.on('data', (s) => { out += s; });
+  await once(second, 'exit'); assert.equal(JSON.parse(out).reason, 'turn-running');
+  first.stdin.end('release\n'); await once(first, 'exit');
+});
