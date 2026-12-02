@@ -97,6 +97,8 @@ export V2_BIN=$CARGO_TARGET_DIR/release SOULS_REPLICA_PKG=$PKG V2_WEB=$S/v2/web/
 for b in worldd gatewayd directoryd testworld assets-check register-world; do [ -x "$V2_BIN/$b" ] || stop "no $b"; done
 for f in "$PKG/replica.js" "$V2_WEB/index.html" apps/web/dist/index.html mars/viewer/dist/client/modular/humanoid/kit.json; do [ -f "$f" ] || stop "no $f"; done
 
+echo "== $(date -u) GPUs (the reel films in its default GPU mode)"
+nvidia-smi -L || echo "nvidia-smi exit $?"
 echo "== $(date -u) load before the run"
 uptime
 echo "== $(date -u) the reel: two Broadcast sessions, main vs new (fake minds)"
@@ -115,6 +117,14 @@ done
 echo "== the takes' frame rates (scene.json)"
 for s in broadcast-busy-eden broadcast-quiet-hamlet; do
   node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(process.argv[2],JSON.stringify((r.takes??[]).map(t=>({v:t.variant,fps:t.fps,gl:t.gl}))),"lowFps",JSON.stringify(r.lowFps??null),"residual",JSON.stringify(r.align?.residual??null))' "$D/run/$s/scene.json" "$s" || true
+done
+echo "== the reel's renderer and LOW / SOFTWARE GL lines"
+grep -E "SOFTWARE GL|LOW|gl[:=]|renderer" "$D/run.out" | head -20 | cut -c1-300 || true
+echo "== frame rates of the clips (ffprobe)"
+for f in $(find "$D/run" -maxdepth 2 -name '*.mp4' | sort); do
+  echo "$f" | sed "s|$D/run/||"
+  ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=r_frame_rate,avg_frame_rate,nb_read_frames,width,height,duration -of compact "$f" || echo "ffprobe exit $?"
+  echo "distinct frames (mpdecimate): $(ffmpeg -v info -nostats -i "$f" -vf mpdecimate,showinfo -f null - 2>&1 | grep -c "showinfo.*pts_time" || true)"
 done
 echo "== the run's files (sizes)"
 find "$D/run" -maxdepth 3 -type f \( -name '*.mp4' -o -name '*.png' -o -name '*.json' -o -name '*.txt' \) -printf '%s %P\n' | sort -k2 | cut -c1-200
