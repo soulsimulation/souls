@@ -47,6 +47,16 @@ test('a scene shown again within two minutes does not open wide; another scene d
   assert.equal(film(p, choice('group:a', 'a', ['a', 'b']), g, 200, 5)[0].wide, true, 'after two minutes it opens wide again');
 });
 
+test('the same Souls standing together again under a new group id are the scene already shown', () => {
+  // the reel (busy Eden): the dancers' group broke up and formed again a few seconds later under a new id, and
+  // Broadcast opened on the high wide of the same Souls again
+  const p = new Programme(3), c = choice('group:a', 'a', ['a', 'b', 'c']);
+  assert.equal(film(p, c, group('group:1', 5, ['a', 'b', 'c']), 0, 20)[0].wide, true);
+  film(p, c, null, 20, 4);
+  assert.equal(film(p, c, group('group:7', 3, ['a', 'b', 'e']), 24, 5)[0].wide, false, 'two of the same Souls');
+  assert.equal(film(p, choice('group:d', 'd', ['d', 'a']), group('group:8', 3, ['d', 'a', 'f']), 40, 5)[0].wide, true, 'one shared Soul is another scene');
+});
+
 test('one Soul, or a group under 3 s old, is a plain Soul beat', () => {
   const one = new Programme(3).next(0, choice('soul:a', 'a'), group('group:1', 10, ['a', 'b']), -Infinity, 0);
   assert.ok(isBeat(one) && one.kind === 'soul' && one.lead === 'a' && !one.wide);

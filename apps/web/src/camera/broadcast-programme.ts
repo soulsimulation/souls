@@ -44,8 +44,10 @@ type Held = Beat & { key: string; until: number; n: number; order: readonly stri
 
 export class Programme {
   private cur: Held | null = null;
-  /** When each scene was last on screen (seconds), kept across choices and town views. */
+  /** When each scene was last on screen (seconds), kept across choices and town views, and its members: a group that
+   *  breaks up and forms again gets a new id, and two of the same Souls make it the scene already shown. */
   private readonly shownAt = new Map<string, number>();
+  private readonly sceneMembers = new Map<string, readonly string[]>();
   private readonly seed: number;
   constructor(seed = 0) { this.seed = seed | 0; }
 
@@ -66,6 +68,18 @@ export class Programme {
 
   private shown(b: Held, t: number): Held { if (b.scene) this.shownAt.set(b.scene, t); return b; }
 
+  /** When this group, or one with at least two of its members, was last on screen (-Infinity: never, or longer ago
+   *  than `rewide`; those are let go, so the record stays small over a long session). */
+  private lastShown(group: ProgrammeGroup, t: number): number {
+    let last = -Infinity;
+    for (const [id, at] of this.shownAt) {
+      if (t - at > PROGRAMME.rewide) { this.shownAt.delete(id); this.sceneMembers.delete(id); continue; }
+      const was = this.sceneMembers.get(id) ?? [];
+      if (at > last && (id === group.id || was.filter((m) => group.members.includes(m)).length >= 2)) last = at;
+    }
+    return last;
+  }
+
   private length(kind: 'scene' | 'member', scene: string, n: number): number {
     const [lo, hi] = PROGRAMME[kind];
     return lo + (hi - lo) * unit(this.seed, `${scene}#${n}`);
@@ -85,7 +99,8 @@ export class Programme {
       const first = group.members.includes(choice.focus) ? choice.focus : group.cast[0] ?? group.members[0];
       const rest = group.cast.filter((id) => id !== first), k = rest.length ? Math.floor(unit(this.seed, group.id + '@order') * rest.length) : 0;
       const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
-      const last = this.shownAt.get(group.id), wide = last === undefined || t - last > PROGRAMME.rewide;
+      const wide = this.lastShown(group, t) === -Infinity;
+      this.sceneMembers.set(group.id, group.members);
       return { kind: 'scene', lead: group.id, wide, scene: group.id, why: wide ? 'scene' : 'scene-again', key: choice.key, until: pair ? Infinity : t + this.length('scene', group.id, 0), n: 0, order };
     }
     if (t < cur.until) return cur;
