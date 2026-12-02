@@ -1196,5 +1196,8 @@ fn an_answers_words_are_read() {
     assert_eq!(named_step("no step here"), None);
     assert!(!says("in-a-crew", bound));
     assert!(!says("", ""));
-    assert!(says("x", "crew aa:3's load was set down (souls:world-restarted)"));
+    assert!(says(
+        "x",
+        "crew aa:3's load was set down (souls:world-restarted)"
+    ));
 }
