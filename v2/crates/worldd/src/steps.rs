@@ -951,20 +951,25 @@ mod leave_tests {
 
     #[test]
     fn last_parent_member_leave_releases_its_walking_child_with_leave_provenance() {
-        leave_child(false, false);
+        leave_child(false, false, false);
     }
 
     #[test]
     fn parent_leave_releases_a_carrier_immediately_and_keeps_the_load_until_it_rests() {
-        leave_child(true, false);
+        leave_child(true, false, false);
     }
 
     #[test]
     fn member_recovery_uses_current_join_and_revocation_returns_to_world_recovery() {
-        leave_child(false, true);
+        leave_child(false, true, false);
     }
 
-    fn leave_child(carrying: bool, check_recovery: bool) {
+    #[test]
+    fn standing_holder_parent_leave_frees_locomotion_immediately_without_losing_support() {
+        leave_child(false, false, true);
+    }
+
+    fn leave_child(carrying: bool, check_recovery: bool, standing: bool) {
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
         let mut tree = imported.tree;
@@ -978,8 +983,13 @@ mod leave_tests {
         let body_name = n(
             "test:member_body@12200000000000000000000000000000000000000000000000000000000000000002",
         );
-        let load_name = n(
-            "test:member_load@12200000000000000000000000000000000000000000000000000000000000000004",
+        let load_name = n(if standing {
+            "mars:test_post@12200000000000000000000000000000000000000000000000000000000000000004"
+        } else {
+            "test:member_load@12200000000000000000000000000000000000000000000000000000000000000004"
+        });
+        let plan_name = n(
+            "mars:test_stage@12200000000000000000000000000000000000000000000000000000000000000005",
         );
         let Value::Map(mut header_fields) = header.to_value() else {
             panic!("header map")
@@ -991,6 +1001,7 @@ mod leave_tests {
             Value::Text(kind_name.clone()),
             Value::Text(body_name.clone()),
             Value::Text(load_name.clone()),
+            Value::Text(plan_name.clone()),
         ]);
         let header =
             Header::read(&replica::encode::encode(&Value::Map(header_fields)).unwrap()).unwrap();
@@ -1014,6 +1025,19 @@ mod leave_tests {
             .unwrap()
             .slots
             .insert(sim::activity::carry::SLOT, BTreeSet::from(["thing".into()]));
+        if standing {
+            let mut plan = kind("thing");
+            plan.children.insert("test:member_activity".into());
+            plan.slots
+                .insert(1, BTreeSet::from(["mars:test_post".into()]));
+            rules.kinds.insert(plan_name.as_str().into(), plan);
+            rules
+                .kinds
+                .get_mut(load_name.as_str())
+                .unwrap()
+                .children
+                .insert("test:member_activity".into());
+        }
         let ground_kind = tree
             .node(tree.handle(ground).unwrap())
             .unwrap()
@@ -1038,6 +1062,7 @@ mod leave_tests {
         let partner = mint.mint().unwrap();
         let partner_soul = mint.mint().unwrap();
         let load = mint.mint().unwrap();
+        let plan = mint.mint().unwrap();
         rules.souls.extend([soul, partner_soul]);
         let at = Vec3::new(-40_000_000, 0, 30_000_000);
         let pose = Pose {
@@ -1131,6 +1156,47 @@ mod leave_tests {
             ak.most = 2;
         }
         let mut e = Engine::new(header.clone(), rules, vec![ak], Scope([0x58; 16]));
+        if standing {
+            let mut create = crate::carrier::entry(
+                &tree,
+                ground,
+                vec![
+                    Change::Create {
+                        node: plan,
+                        kind: plan_name,
+                        pose,
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                    Change::Create {
+                        node: load,
+                        kind: load_name.clone(),
+                        pose: Pose {
+                            frame: Frame {
+                                node: plan,
+                                slot: Some(1),
+                            },
+                            position: Vec3::ZERO,
+                            orientation: Quat::IDENTITY,
+                            support: Support::Slot,
+                        },
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                ],
+                0,
+                Cause::World,
+                Actor::World,
+            )
+            .unwrap();
+            create.envelope.sequence = tree.next();
+            tree.commit(
+                &header,
+                &Part::of_effects(header.hash().to_bytes(), vec![create]).unwrap(),
+                &e.rules,
+            )
+            .unwrap();
+        }
         e.activities.next = tree.next();
         let join = Ask {
             soul,
@@ -1139,7 +1205,13 @@ mod leave_tests {
         };
         let parent = e
             .activities
-            .propose(&mut tree, &mut mint, join, &kind_name, ground)
+            .propose(
+                &mut tree,
+                &mut mint,
+                join,
+                &kind_name,
+                if standing { plan } else { ground },
+            )
             .unwrap();
         e.activities
             .join(&mut tree, &mut mint, &mut c, join, body, parent, &role, 1)
@@ -1168,7 +1240,13 @@ mod leave_tests {
             .unwrap();
         let child = e
             .activities
-            .propose(&mut tree, &mut mint, join, &kind_name, ground)
+            .propose(
+                &mut tree,
+                &mut mint,
+                join,
+                &kind_name,
+                if standing { load } else { ground },
+            )
             .unwrap();
         e.activities
             .join(&mut tree, &mut mint, &mut c, join, body, child, &role, 1)
@@ -1255,6 +1333,35 @@ mod leave_tests {
             carry.log.parts.clear();
             e.carries.insert(child, carry);
         }
+        if standing {
+            let entries = Json::Obj(
+                [
+                    (
+                        "mars:test_stage",
+                        include_str!("../../sim/src/structure/fixtures/test_stage.json"),
+                    ),
+                    (
+                        "mars:test_post",
+                        include_str!("../../sim/src/structure/fixtures/test_post.json"),
+                    ),
+                    (
+                        "mars:test_rail",
+                        include_str!("../../sim/src/structure/fixtures/test_rail.json"),
+                    ),
+                ]
+                .into_iter()
+                .map(|(name, text)| (name.into(), replica::rules::json::parse(text).unwrap()))
+                .collect(),
+            );
+            e = e.with_structure(&Arc::new(entries));
+            assert!(
+                e.asm
+                    .as_ref()
+                    .unwrap()
+                    .structure()
+                    .is_assembly("mars:test_stage")
+            );
+        }
         e.activities.stream.clear();
         if check_recovery {
             assert_eq!(
@@ -1292,6 +1399,14 @@ mod leave_tests {
             "last parent leave must release child locomotion"
         );
         assert!(c.claims(body).unwrap().running().is_empty());
+        if standing {
+            e.asm
+                .as_ref()
+                .unwrap()
+                .structure()
+                .check(&tree, &e.out)
+                .unwrap();
+        }
         assert_eq!(c.input(body).unwrap().velocity, Vec3::ZERO);
         assert_eq!(c.body(body).unwrap().pose.position, at);
         if check_recovery {
