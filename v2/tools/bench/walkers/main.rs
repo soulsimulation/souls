@@ -1448,7 +1448,11 @@ mod tests {
                 rot,
             };
             let p = Vec3::new(3_400_000, 0, -1_700_000);
-            let g = rot.rotate(p).expect("in range").plus(x.pos).expect("in range");
+            let g = rot
+                .rotate(p)
+                .expect("in range")
+                .plus(x.pos)
+                .expect("in range");
             let back = inverse(&x, g);
             for (a, b) in [(back.x, p.x), (back.y, p.y), (back.z, p.z)] {
                 assert!((a - b).abs() <= 2, "{back:?} is not {p:?}");
