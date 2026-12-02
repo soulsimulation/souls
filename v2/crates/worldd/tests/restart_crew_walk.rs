@@ -758,10 +758,20 @@ impl Run {
     async fn kill(&mut self) -> u64 {
         let begun = checkpoints(&self.dir);
         let newer = || checkpoints(&self.dir).difference(&begun).count() > 0;
+        let t0 = Instant::now();
+        let parts0 = parts(&self.dir).len();
         let end = Instant::now() + Duration::from_secs(5);
         while self.every.is_some() && !newer() && Instant::now() < end {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        println!(
+            "DIAG kill: checkpoints at the start {:?}, now {:?}, after {:?}; log parts {} then {}",
+            begun,
+            checkpoints(&self.dir),
+            t0.elapsed(),
+            parts0,
+            parts(&self.dir).len()
+        );
         for s in &mut self.souls {
             s.listen(0.1).await;
         }
@@ -926,6 +936,28 @@ async fn lead(r: &mut Run, tag: &str) -> (Id, Id, u64, Vec3, Vec3) {
 async fn crew(tag: &str, every: Option<&'static str>, after: bool) {
     let mut r = Run::new(tag, every, 2).await;
     let (dir, sock, ground) = (r.dir.clone(), r.sock.clone(), r.ground);
+    {
+        let dir = dir.clone();
+        let t0 = Instant::now();
+        std::thread::spawn(move || {
+            let mut seen = BTreeSet::new();
+            loop {
+                let now = checkpoints(&dir);
+                if now != seen {
+                    let size = std::fs::metadata(dir.join("log"))
+                        .map(|m| m.len())
+                        .unwrap_or(0);
+                    println!(
+                        "DIAG {:?}: checkpoints {:?}, log {size} B",
+                        t0.elapsed(),
+                        now
+                    );
+                    seen = now;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+    }
     let (front, other) = (r.bodies[0], r.bodies[1]);
     let (beam, carry, old, start, goal) = lead(&mut r, tag).await;
     let none = BTreeMap::new;
