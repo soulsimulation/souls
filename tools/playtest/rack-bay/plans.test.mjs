@@ -101,7 +101,9 @@ test('stack rows meet at a continuous plywood seam at the approved deck height',
     const b = plan.slots[`row_2_sheet_${bay}_${sheet}`];
     assert.equal(a.at_mm[0] + width / 2, b.at_mm[0] - width / 2);
     assert.equal(a.at_mm[1], b.at_mm[1]);
-    assert.equal(a.at_mm[2], b.at_mm[2]);
+    assert.equal(b.at_mm[2] - a.at_mm[2], 400);
+    const depth = kinds.get('mars:plywood_sheet').geometry.bounds_mm[2];
+    assert.ok(a.at_mm[2] + depth / 2 > b.at_mm[2] - depth / 2);
     for (const slot of [a, b]) assert.ok(slot.joins.length >= 2);
   }
   assert.equal(plan.slots.row_1_beam_1_high_l.at_mm[1], 1800);
