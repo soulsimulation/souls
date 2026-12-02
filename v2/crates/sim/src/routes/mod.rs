@@ -346,6 +346,26 @@ fn mm(um: i64) -> i64 {
     (um + 500 * um.signum()) / 1000
 }
 
+/// The open ground's squares that hold the point `p` (mm), its own first. A point on a square's edge line belongs to
+/// the square beyond it, but the square before it reaches that line too (its pieces include their edges): so on the
+/// line, the square before it, and at a corner the other two round it, follow (#5594). Elsewhere only its own.
+fn squares_at(p: [i64; 2]) -> impl Iterator<Item = (i32, i32)> {
+    let sq = (
+        p[0].div_euclid(SQUARE) as i32,
+        p[1].div_euclid(SQUARE) as i32,
+    );
+    let (on_x, on_z) = (p[0].rem_euclid(SQUARE) == 0, p[1].rem_euclid(SQUARE) == 0);
+    [
+        (0, 0, true),
+        (-1, 0, on_x),
+        (0, -1, on_z),
+        (-1, -1, on_x && on_z),
+    ]
+    .into_iter()
+    .filter(|&(.., on)| on)
+    .map(move |(di, dj, _)| (sq.0 + di, sq.1 + dj))
+}
+
 fn cross(o: [i64; 2], a: [i64; 2], b: [i64; 2]) -> i64 {
     (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 }
@@ -1389,14 +1409,16 @@ impl Map {
     /// As [`Map::spot`], on ground a body with `has` may stand on: wading ground with wading, water with swimming.
     pub fn spot_for(&self, node: Id, at: Vec3, has: Mask) -> Option<Spot> {
         let p = [mm(at.x), mm(at.z)];
-        let square = (
-            p[0].div_euclid(SQUARE) as i32,
-            p[1].div_euclid(SQUARE) as i32,
-        );
-        let list = self
-            .by_patch
-            .get(&(node, None))
-            .or_else(|| self.by_patch.get(&(node, Some(square))))?;
+        if let Some(list) = self.by_patch.get(&(node, None)) {
+            return self.spot_in(list, p, at.y, has);
+        }
+        // The open ground: the point's own square, then, on a square's edge line, the squares that share it (#5594).
+        squares_at(p)
+            .find_map(|sq| self.spot_in(self.by_patch.get(&(node, Some(sq)))?, p, at.y, has))
+    }
+
+    /// The spot at `p` (mm) on a piece of `list` a body with `has` may stand on, the nearest `at_y` (µm) in height.
+    fn spot_in(&self, list: &[u32], p: [i64; 2], at_y: i64, has: Mask) -> Option<Spot> {
         list.iter()
             .filter(|&&q| may_stand(self.pieces[q as usize].piece.ground, has))
             .filter_map(|&q| {
@@ -1406,7 +1428,7 @@ impl Map {
                     .first()
                     .map(|v| i64::from(v[1]))?;
                 self.locate(q, p, y)?;
-                Some(((y - mm(at.y)).abs(), q, y))
+                Some(((y - mm(at_y)).abs(), q, y))
             })
             .min()
             .map(|(_, q, y)| Spot {
@@ -1422,17 +1444,27 @@ impl Map {
             return Some(s);
         }
         let p = [mm(at.x), mm(at.z)];
-        let square = (
-            p[0].div_euclid(SQUARE) as i32,
-            p[1].div_euclid(SQUARE) as i32,
-        );
-        let (list, open) = match self.by_patch.get(&(node, None)) {
-            Some(l) => (l, false),
-            None => (self.by_patch.get(&(node, Some(square)))?, true),
+        // A floor's patch, or the open ground's squares that hold the point: its own, and on a square's edge line the
+        // squares that share it (#5594).
+        let mut lists: [Option<&Vec<u32>>; 4] = [None; 4];
+        let open = match self.by_patch.get(&(node, None)) {
+            Some(l) => {
+                lists[0] = Some(l);
+                false
+            }
+            None => {
+                for (k, sq) in squares_at(p).enumerate() {
+                    lists[k] = self.by_patch.get(&(node, Some(sq)));
+                }
+                true
+            }
         };
         let y = mm(at.y);
         // The open ground is one level, its plan at 0; a body on it stands at the terrain's height (N11a, #2735).
-        list.iter()
+        lists
+            .into_iter()
+            .flatten()
+            .flatten()
             .filter(|&&q| self.dry(q))
             .filter(|&&q| {
                 open || self.pieces[q as usize]

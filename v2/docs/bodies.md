@@ -117,7 +117,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    in their words (field 8) what keeps the walker from a place (no ground under it, no place there it can reach on
    foot, no place there free to it; not yet which body or way keeps it off) and what to do next; so do a birth's
    refusals, `birth-off-surface` and `birth-no-free-place` (#5582).
-   The open ground reaches as far as its terrain's tiles, whether or not anything stands there (#5582). A done walk's
+   The open ground reaches as far as its terrain's tiles, whether or not anything stands there (#5582). It is cut in
+   16 m squares; a point on a line between two (or within half a millimetre of it, rounded to the millimetre) is
+   found on the ground of either square that reaches it, so a body on the ground's far edge, or beside ground taken
+   away just past a square's line, stands and walks as anywhere else (#5594). Whatever put it there (a birth, a walk,
+   a step aside), the lookup reads only the point. A point with no ground on either side is still refused. A done walk's
    `souls:move-ended` carries field 7: how far from its target the body ended, mm (0 on or inside its area; to a body,
    from that body), which the client gives as `away_m` on the walk's receipt. A walk that ends any other way
    (refused, stopped, replaced, timed out) carries none. **A goal in a doorway or on a stair (#5254).** A point within
@@ -278,9 +282,13 @@ within it behind or beside the seat's place is in the way too. No timeout is add
 - **A seated body has no timer and no mover.** A driver with no timer holds its legs and its stance, and the
   controller keeps it apart from the bodies it steps, so a tick never visits it. A form's move made from a seat
   (`seated` in `content/moves`: a stretch, a slump) by a body in a slot leaves the legs to the slot: it neither claims
-  nor blocks them, so the seat's hold never refuses it `resource-held` (#4143). Every other move that claims the legs
-  (a jump, a dance, a bow) is still refused `resource-held` there: a gateway sit writes no `posture`, so a form's
-  posture need alone would not stop it. A rise during a seated stretch does not cancel the stretch, which holds no
+  nor blocks them, so the seat's hold never refuses it `resource-held` (#4143). A body the slot holds standing
+  (handed in on its feet, `Stance::Stand`, once it is in the slot) makes any move so (a move changes no place and no support): its legs stay the slot's, so it
+  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). This is
+  wider on purpose: a ground move (push-ups, yoga) is made there too, and the page drawing it lying down at the slot's
+  point is a known stand-in until moves say in their data which ones lie on the ground. Every
+  other move that claims the legs (a jump, a bow) by a body held sitting or lying is still refused `resource-held`
+  there: a gateway sit writes no `posture`, so a form's posture need alone would not stop it. A rise during a seated stretch does not cancel the stretch, which holds no
   leg; it plays out its hand phases. A form at another thing that walks (the lamp across the room, asked from the
   sofa) rises from the seat first (`Forms::open`), once settled in it, unless the seat's thing moves (a ride, a boat):
   its rides are left by their own forms. A take of a thing within reach of the seat is done from the seat. A gateway
