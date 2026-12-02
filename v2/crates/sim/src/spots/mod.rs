@@ -82,6 +82,10 @@ pub const OVERFLOW: i64 = 15_000_000;
 /// The most overflow points one pass of the tables chooses (A2-5): a burst beyond it is answered over the next passes,
 /// so the other answers of a planner's batch never wait behind a crowd moment.
 pub const OVERFLOW_EACH: usize = 4;
+/// How often, in world time, the tables no one holds a place in are dropped (world-memory-growth): each target ever
+/// asked kept its table, about 30 kB, so a world whose Souls walk to new points grew without end (8.5 MB a minute at
+/// 100 walkers). A table is made again, the same, when its target is next asked.
+pub const SWEEP_EVERY: Micros = 60_000_000;
 /// Bodies this far apart in height stand on different levels: neither keeps the other from a place, µm.
 const LEVEL: i64 = 1_000_000;
 /// The weight of a place's straight gap to the target against the walk to it.
@@ -334,6 +338,8 @@ pub struct Spots {
     /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
     /// keep no room from each other, as the thing's def spaced them.
     pub places_of: BTreeMap<Id, Id>,
+    /// The world time the tables no one holds a place in were last dropped ([`SWEEP_EVERY`]).
+    swept: Micros,
 }
 
 /// Where a crowded target's overflow points lie on one ground (A2-5): its centre there (the target's point in that
@@ -1466,7 +1472,33 @@ impl Spots {
                 }
             }
         }
+        if at >= self.swept.saturating_add(SWEEP_EVERY) {
+            self.swept = at;
+            self.sweep();
+        }
         refused.map_or(Ok(()), Err)
+    }
+
+    /// Drops every table in which no place is held (world-memory-growth): a table is its target's geometry and its
+    /// holders, and one with no holder is made again, the same, by [`Table::new`] when its target is next asked, as
+    /// [`Spots::invalidate_geometry`] makes them all again. The tables held are kept whole, so no grant moves. Public
+    /// so a test may drop them at every pass (`tests/spot_drops.rs`).
+    pub fn sweep(&mut self) {
+        let held = |tb: &Table| tb.places.iter().any(|p| p.holder.is_some());
+        self.owners.retain(|_, m| {
+            m.retain(|_, tb| held(tb));
+            !m.is_empty()
+        });
+        self.sized.retain(|_, tb| held(tb));
+        self.overflow
+            .retain(|_, rounds| rounds.iter().any(|(_, tb)| held(tb)));
+    }
+
+    /// How many tables are kept: the targets' own, the other body classes', and the overflow rounds'.
+    pub fn tables(&self) -> usize {
+        self.owners.values().map(BTreeMap::len).sum::<usize>()
+            + self.sized.len()
+            + self.overflow.values().map(Vec::len).sum::<usize>()
     }
 }
 

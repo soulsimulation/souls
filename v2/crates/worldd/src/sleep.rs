@@ -81,12 +81,13 @@ pub fn watch(
                 match sleep(&socket, &name, next, made_durable)
                     .and_then(|()| stream_asleep(&stream, next))
                 {
-                    Ok(()) => {
-                        println!("asleep: next due {next:?}");
-                        std::process::exit(EXIT_ASLEEP);
-                    }
+                    // #5634: neither line holds up the watch or its exit (`worldd::said`).
+                    Ok(()) => worldd::said::exit(
+                        EXIT_ASLEEP,
+                        vec![(worldd::said::To::Out, format!("asleep: next due {next:?}"))],
+                    ),
                     Err(e) => {
-                        eprintln!("worldd: staying awake: {e}");
+                        worldd::said::err(format!("worldd: staying awake: {e}"));
                         since = None;
                     }
                 }

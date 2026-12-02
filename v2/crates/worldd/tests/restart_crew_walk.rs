@@ -46,6 +46,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
 
+mod world_child;
+use world_child::SpawnWorld;
+
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xc4, 0x01];
@@ -125,7 +128,7 @@ fn serve(dir: &Path, socket: &Path, every: Option<&str>) -> Served {
         .env_remove("SOULS_BACKUP_KEY_FILE")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .expect("worldd serve starts");
     let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");

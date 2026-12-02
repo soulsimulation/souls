@@ -595,9 +595,9 @@ impl<S: ObjectStore> Worker<S> {
             match pass {
                 Ok(_) => {
                     if tries > 0 {
-                        eprintln!(
+                        crate::said::err(format!(
                             "worldd: the public stream's backup caught up after {tries} refused passes"
-                        );
+                        ));
                         report(State::Current);
                     }
                     tries = 0;
@@ -611,9 +611,10 @@ impl<S: ObjectStore> Worker<S> {
                     }
                 }
                 Err(Short::Fenced(fault)) => {
-                    eprintln!(
+                    // #5634: the line never keeps the backup from marking itself fenced.
+                    crate::said::err(format!(
                         "worldd: the public stream's backup is fenced, viewers unaffected: {fault}; it stops for good"
-                    );
+                    ));
                     self.progress.over.store(true, Ordering::Release);
                     report(State::Fenced { fault });
                     return;
@@ -630,9 +631,9 @@ impl<S: ObjectStore> Worker<S> {
                         .filter_map(|k| std::fs::metadata(self.dir.join(k)).ok())
                         .map(|m| m.len())
                         .sum();
-                    eprintln!(
+                    crate::said::err(format!(
                         "worldd: the public stream's backup is behind, viewers unaffected: {fault}; pass {tries} refused, {behind} objects ({behind_bytes} bytes) wait, the next in {wait} ms"
-                    );
+                    ));
                     report(State::Degraded {
                         fault,
                         tries,
@@ -756,8 +757,9 @@ impl<S: ObjectStore> Worker<S> {
             // No head there (a store emptied or moved): learned again, and created next pass.
             None => {
                 if self.confirmed.is_some() {
-                    eprintln!(
+                    crate::said::err(
                         "worldd: the public stream's backup finds no head in the store; it writes its own"
+                            .to_owned(),
                     );
                     self.confirm_absent()?;
                 }
@@ -777,7 +779,9 @@ impl<S: ObjectStore> Worker<S> {
             Some(o) => self.confirm(o.bytes, o.etag)?,
             None => self.confirm_absent()?,
         }
-        eprintln!("worldd: the public stream's backup learned the store's head again");
+        crate::said::err(
+            "worldd: the public stream's backup learned the store's head again".to_owned(),
+        );
         self.known = true;
         Ok(())
     }
@@ -1908,5 +1912,162 @@ mod tests {
         assert_eq!(spool.read(&words).as_deref(), Some(WORDS));
         drop(spool);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const FENCED: &str = "SOULS_5634_FENCED";
+
+    /// Writes to `pipe` until nothing more goes in for 200 ms, and leaves the writer waiting on it until its reader goes.
+    // A real pipe on the real clock.
+    #[allow(clippy::disallowed_methods)]
+    fn fill(mut pipe: std::io::PipeWriter) {
+        use std::io::Write;
+        let written = Arc::new(AtomicU64::new(0));
+        let counted = Arc::clone(&written);
+        std::thread::spawn(move || {
+            while pipe.write_all(&[b'.'; 512]).is_ok() {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        let (mut last, mut still) = (0, 0);
+        while still < 40 {
+            assert!(Instant::now() < until, "the pipe fills");
+            std::thread::sleep(Duration::from_millis(5));
+            let n = written.load(Ordering::Relaxed);
+            (last, still) = if n == last && n > 0 {
+                (n, still + 1)
+            } else {
+                (n, 0)
+            };
+        }
+    }
+
+    /// #5634: a backup that finds another writer's head in the store marks itself fenced (its progress `over`, its
+    /// state reported) on its own thread, whether its stderr is read (the control), has no reader, or is a full pipe
+    /// nothing reads. Before, its line came first: with no reader it panicked the thread, and a full pipe never
+    /// returned, so the backup was never marked fenced and a stop's drain waited its whole 8 s.
+    // Real processes on the real clock.
+    #[allow(clippy::disallowed_methods)]
+    #[test]
+    fn w5634_a_fenced_backup_marks_itself_whatever_stderr_is() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::process::{Command, Stdio};
+        use std::sync::mpsc::channel;
+        if std::env::var_os(FENCED).is_some() {
+            let dir = std::env::temp_dir().join(format!("backup-5634-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let spool = Spool::new(dir.clone(), "test-store".into());
+            let prefix = "s/w/".to_owned();
+            let head_key = format!("{prefix}head");
+            spool.write(&head_key, b"this writer's").unwrap();
+            let store = Memory::default();
+            store
+                .put(&head_key, b"another writer's", When::Absent)
+                .unwrap();
+            let progress: Arc<Progress> = Arc::default();
+            let worker = Worker {
+                store,
+                dir: dir.clone(),
+                prefix,
+                head_key,
+                identity: "test-store".into(),
+                progress: Arc::clone(&progress),
+                live: Arc::default(),
+                confirmed: Some((b"the last head".to_vec(), "its etag".into())),
+                known: true,
+                tried: Vec::new(),
+                moved: 0,
+            };
+            println!("\nready");
+            let mut go = String::new();
+            let _ = std::io::stdin().read_line(&mut go);
+            let (tx, reported) = channel();
+            let (_wake, woken) = std::sync::mpsc::sync_channel(1);
+            std::thread::spawn(move || {
+                worker.run(&woken, &move |s: State| {
+                    if matches!(s, State::Fenced { .. }) {
+                        let _ = tx.send(());
+                    }
+                })
+            });
+            let fenced = reported.recv_timeout(Duration::from_secs(5)).is_ok()
+                && progress.over.load(Ordering::Acquire);
+            println!("fenced: {fenced}");
+            let _ = std::fs::remove_dir_all(&dir);
+            // Time for the printer to say the fenced line, when it can.
+            std::thread::sleep(Duration::from_millis(500));
+            return;
+        }
+        let mut wrong = Vec::new();
+        for case in ["open", "closed", "full"] {
+            let (said, pipe) = std::io::pipe().expect("a pipe");
+            let mut child = Command::new(std::env::current_exe().expect("this test"))
+                .args([
+                    "--exact",
+                    "view_out::backup::tests::w5634_a_fenced_backup_marks_itself_whatever_stderr_is",
+                    "--nocapture",
+                ])
+                .env(FENCED, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(pipe.try_clone().expect("its stderr"))
+                .spawn()
+                .expect("the backup's process starts");
+            let out = child.stdout.take().expect("its stdout");
+            let (tx, lines) = channel();
+            std::thread::spawn(move || {
+                for l in BufReader::new(out).lines().map_while(Result::ok) {
+                    let _ = tx.send(l);
+                }
+            });
+            let next = |what: &str| {
+                let until = Instant::now() + Duration::from_secs(20);
+                loop {
+                    match lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                        Ok(l) if l.starts_with(what) => return Some(l),
+                        Ok(_) => {}
+                        Err(_) => return None,
+                    }
+                }
+            };
+            assert!(next("ready").is_some(), "{case}: the backup is ready");
+            let said = match case {
+                "open" => {
+                    drop(pipe);
+                    Some(said)
+                }
+                "closed" => {
+                    drop(pipe);
+                    drop(said);
+                    None
+                }
+                _ => {
+                    fill(pipe);
+                    // Kept open and unread until it has ended.
+                    Some(said)
+                }
+            };
+            let mut stdin = child.stdin.take().expect("its stdin");
+            let _ = stdin.write_all(b"go\n");
+            let fenced = next("fenced: ");
+            println!("{case}: {fenced:?}");
+            if fenced.as_deref() != Some("fenced: true") {
+                wrong.push(format!("{case}: {fenced:?}"));
+            }
+            let until = Instant::now() + Duration::from_secs(10);
+            while child.try_wait().expect("its state").is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            if let (Some(mut said), "open") = (said, case) {
+                let mut err = String::new();
+                let _ = said.read_to_string(&mut err);
+                if !err.contains("worldd: the public stream's backup is fenced") {
+                    wrong.push(format!("{case}: the fenced line is not said: {err:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
