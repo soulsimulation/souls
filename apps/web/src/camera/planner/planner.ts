@@ -161,6 +161,8 @@ export class FollowPlanner {
   private direct = false;
   /** C21 fix round: this frame's subject has all its Souls in the picture (`SubjectIn.same`, with `direct` only). */
   private same = false;
+  /** #5708: this frame asks for a fresh shot, clearly unlike the view in hand, cut to (`SubjectIn.fresh`, with `direct`). */
+  private fresh = false;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -225,7 +227,7 @@ export class FollowPlanner {
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
   update(t: number, dt: number, input: SubjectIn, view: View): Pose {
     // C19: the scene this subject belongs to; a new one (or none) forgets the side of the last one's line
-    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same;
+    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh;
     if ((this.sceneIn?.id ?? null) !== this.sceneId) { this.sceneId = this.sceneIn?.id ?? null; this.sceneSide = 0; }
     // (the line turns as its members move: the side is read against the way along it the camera took its side)
     if (this.sceneSide && this.sceneIn?.line != null) this.sceneRef = sideAlong(this.sceneIn.line, this.sceneRef, 0).ref;
@@ -235,13 +237,13 @@ export class FollowPlanner {
     this.kind = s.kind;
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) return indoors;
-    if (!this.shot || s.jumped || changed) this.pending = null;
+    if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
     this.rig.line = s.line;
     // (C15: no cut of the executor's own with the Soul about to go into a room, or walking up to its destination: the
     // cut inside, or the beat, is coming, and two cuts fell 1.2 s apart at a church door)
     this.rig.calm = this.entering(s, true) || this.arrivingSince !== null;
     if (changed) { const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye)); if (best) this.take(t, best.shot, 'start'); }
-    else if (!this.shot || s.jumped) this.begin(t, s, view, s.jumped && !!this.shot);
+    else if (!this.shot || s.jumped || this.fresh) this.begin(t, s, view, (s.jumped && !!this.shot) || this.fresh);
     else if (this.next && t >= this.failAt - TUNING.ahead && this.following && this.following.lasts > TUNING.ahead) this.take(t, this.next, 'ahead');
     // a decision is spread over a few frames: SLICE candidates a frame, then the choice (on the subject as it was
     // when the decision began, a tenth of a second before)
@@ -324,14 +326,16 @@ export class FollowPlanner {
     this.shot = null; this.types = [];
     const list = this.scored(t, s, view, view.eye, opening), establish = !!this.sceneIn && opening && (!!this.sceneIn.wide || s.radius > SCENE.big);
     // (it is cut to, so it is chosen by the shot itself, not by how near it is to the view in hand)
-    const best = (establish ? this.confirmed(t, s, [...list].sort((a, b) => b.v.quality - a.v.quality), (c) => !!c.shot.high) : null) ?? this.confirmed(t, s, list);
+    const pick = (l: typeof list) => (establish ? this.confirmed(t, s, [...l].sort((a, b) => b.v.quality - a.v.quality), (c) => !!c.shot.high) : null) ?? this.confirmed(t, s, l);
+    // (#5708: a fresh shot is the best of those that frame the subject clearly unlike the view in hand, where one stands)
+    const best = (this.fresh ? pick(list.filter((c) => this.clearly(s, c.shot, view.eye))) : null) ?? pick(list);
     const fallback: Shot = { kind: 'hold', az: 0, frame: s.front, dist: Math.hypot(view.eye[0] - s.centre[0], view.eye[2] - s.centre[2]), height: view.eye[1] - s.centre[1], fov: view.fov, anchor: [view.eye[0], view.eye[1], view.eye[2]] };
     this.shot = best?.shot ?? fallback; this.next = null; this.reason = best ? 'start' : 'stuck'; this.since = t; this.failAt = Infinity;
     this.threatened = null; this.waiting = false; this.betterSince = null;
     this.types = [typeOf(s, this.shot)];
     // (C21 fix round: Broadcast's new lead with all its Souls in the picture is cut to only for a clear change of
     // framing; else the camera eases to it from the view in hand, as at a start)
-    const jump = jumped && !(this.same && best && !this.clearly(s, best.shot, view.eye));
+    const jump = jumped && !(this.same && !this.fresh && best && !this.clearly(s, best.shot, view.eye));
     if (best && (jump || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && best.shot.high))) this.pendingCut = true;
     this.count(this.reason);
   }

@@ -63,6 +63,9 @@ export type SubjectIn = {
    *  new lead is then cut to only when its shot changes the framing clearly (the executor's MOTION.cutAngle or
    *  cutSize); otherwise the camera eases to it from the view in hand. No jump cuts between near-identical framings. */
   same?: true;
+  /** #5708: with `direct`, on one frame: the framing on screen has been held long enough (Broadcast's 30 s limit). The
+   *  shot is chosen afresh among those that frame the subject clearly differently from the view in hand, and cut to. */
+  fresh?: true;
 };
 export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
 
