@@ -1190,7 +1190,12 @@ const NEAR: i64 = 1_230_000;
 fn refused_before_anyone_moves(c: &mut StandCrew, span: i64, what: &str) {
     let goes = Goes::point(c.g);
     let (feet, places) = carried_to(c, span, &goes);
-    let got = put_up_to_three_times(c, 0, &goes, &feet, &places);
+    refused_from(c, &goes, &feet, &places, what);
+}
+
+/// [`refused_before_anyone_moves`] for a crew already carried to `goes`, its carriers' `feet` and `places`.
+fn refused_from(c: &mut StandCrew, goes: &Goes, feet: &[Vec3; 2], places: &[Vec3; 2], what: &str) {
+    let got = put_up_to_three_times(c, 0, goes, feet, places);
     let said = (got.kind, got.reason.as_str());
     assert_eq!(said, (2, "site.occupied"), "{what}: {got:?}");
     // The front, as it alone cannot step here: who is named depends on who cannot, not on who is first.
@@ -1250,7 +1255,7 @@ fn step_out_under_a_rail_high_enough_to_walk_under() {
 /// refused before anyone moves. A beam has no boxes of its own either, and the put is at a point, not into that bay.
 #[test]
 fn step_out_never_through_a_beam_of_the_next_bay() {
-    let (mut c, span) = short_crew("p5612n", 2, 935_000, &|_| {}, &mut |edit, y| {
+    let (mut c, span) = short_crew("p5612k", 2, 935_000, &|_| {}, &mut |edit, y| {
         // The near beams' line is 572 mm west of the bay's middle, and a beam is 51 mm wide.
         let at = (GOAL.0 + NEAR + 25_500 + 572_000, GOAL.1);
         let bay = edit(vec![on_ground(y.w, y.rules, "mars:rack_bay", at)])[&1];
@@ -1278,26 +1283,36 @@ fn step_out_never_through_a_beam_of_the_next_bay() {
 /// A crew (span 1.87 m) and a third Soul, not of the crew, sent to `out` µm beyond the front's first clear point.
 fn with_a_third(tag: &str, out: i64) -> (StandCrew, i64) {
     let (mut c, span) = short_crew(tag, 3, 935_000, &|_| {}, &mut |_, _| None);
+    third_at(&mut c, out);
+    (c, span)
+}
+
+/// The third Soul walks to `out` beyond the front's first clear point, from 3 m further out.
+fn third_at(c: &mut StandCrew, out: i64) {
     let g = c.g;
     for x in [out + 3 * M, out] {
         c.hands[2].walk_to(g, v3(GOAL.0 + 955_000 + x, 0, GOAL.1));
         let got = socket_end(&mut c.hands[2].s);
         assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
     }
-    (c, span)
 }
 
 /// A Soul not of the crew stands where the front would step: refused before anyone moves. It walks away, and the same
 /// put goes in.
 #[test]
 fn step_out_never_onto_another_soul() {
-    let (mut c, span) = with_a_third("p5612o", 450_000);
+    let (mut c, span) = short_crew("p5612o", 3, 935_000, &|_| {}, &mut |_, _| None);
+    // The crew is carried to the point first: a Soul at rest there before it would keep its body's room from the
+    // front's place (#5605), and the front would not stand inside the cut.
+    let goes = Goes::point(c.g);
+    let (feet, places) = carried_to(&mut c, span, &goes);
+    third_at(&mut c, 450_000);
     let third = body_of(&c.w, c.w.souls[2]);
     let at = rest(&c.w, &[third])[0];
     let off = plan(at, v3(GOAL.0 + 955_000, 0, GOAL.1));
     say!("the third Soul is {off} µm from the front's first clear point");
     assert!(off < WIDTH, "SETUP: in the front's way");
-    refused_before_anyone_moves(&mut c, span, "a Soul in the way");
+    refused_from(&mut c, &goes, &feet, &places, "a Soul in the way");
     assert_eq!(rest(&c.w, &[third])[0], at, "nor does the third Soul move");
     let g = c.g;
     c.hands[2].walk_to(g, v3(at.x + 3 * M, 0, at.z));
@@ -1470,8 +1485,13 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
             got.kind == 1 && off <= 2,
             "{what}: STOP: the third Soul cannot stand where carrier {k} ended, with nobody near"
         );
-        let (got, off) = sent(c, v3(far.x + side * M, 0, far.z));
-        assert!(got.kind == 1 && off <= 60_000, "away again: {got:?}");
+        // 2 m out: each carrier stands about 1 m off its own end, so a point 1 m out lies within a body of it, and the
+        // walk ends beside it (#5605).
+        let (got, off) = sent(c, v3(far.x + side * 2 * M, 0, far.z));
+        assert!(
+            got.kind == 1 && off <= 60_000,
+            "away again: {off} µm off, {got:?}"
+        );
     }
     close_window(
         c,

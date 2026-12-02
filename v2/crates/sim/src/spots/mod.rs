@@ -29,10 +29,11 @@
 //!   the crowd allows (0.133 A2-4: no mark, `order-ended`; the body is not settled).
 //! - **Bodies holding no place** (#5617). A body standing on walkable ground that asks for no place (its grant lost at
 //!   a restart, which builds the bodies from the log's rows, not their asks; its walk ended short; it rose, was born
-//!   or arrived some other way), that no skill moves and that is in no crew blocks every place within both bodies'
-//!   radii of it (up to three on a ring), so nobody is granted a place on it. A body that holds no place stands off the ring's grid, so it can
-//!   block more places than a holder's one; in a full room with no overflow that can leave none free. One in a seat,
-//!   carried or on its way keeps none. Read from the marks the tables already take, at the first ask a pass answers.
+//!   or arrived some other way), that no skill moves and that is in no crew counts as holding the place it stands on,
+//!   by the same room as a holder of another target (#5605: both radii for two standard bodies), so nobody is granted
+//!   a place on it. It stands off the ring's grid, so it can block up to three places, more than a holder's one; in a
+//!   full room with no overflow that can leave none free. One in a seat, carried or on its way keeps none. Read from
+//!   the marks the tables already take, at the first ask a pass answers.
 //!
 //! - **A place to act from** (C15, #3447, [`within`]). A form's walk to a point a body cannot stand on goes to the
 //!   nearest place within the body's reach of it, by the same rule on finer rings ([`REACH_PITCH`]), held by no one:
@@ -88,6 +89,10 @@ pub const OVERFLOW: i64 = 15_000_000;
 /// The most overflow points one pass of the tables chooses (A2-5): a burst beyond it is answered over the next passes,
 /// so the other answers of a planner's batch never wait behind a crowd moment.
 pub const OVERFLOW_EACH: usize = 4;
+/// How often, in world time, the tables no one holds a place in are dropped (world-memory-growth): each target ever
+/// asked kept its table, about 30 kB, so a world whose Souls walk to new points grew without end (8.5 MB a minute at
+/// 100 walkers). A table is made again, the same, when its target is next asked.
+pub const SWEEP_EVERY: Micros = 60_000_000;
 /// Bodies this far apart in height stand on different levels: neither keeps the other from a place, µm.
 const LEVEL: i64 = 1_000_000;
 /// The weight of a place's straight gap to the target against the walk to it.
@@ -337,6 +342,11 @@ pub struct Spots {
     /// The bodies in a crew, as the marks of this pass say (#5605): a place one holds keeps no room from another
     /// target's places, as the world moves it with its crew's load or keeps it at its grip.
     pub crews: BTreeSet<Id>,
+    /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
+    /// keep no room from each other, as the thing's def spaced them.
+    pub places_of: BTreeMap<Id, Id>,
+    /// The world time the tables no one holds a place in were last dropped ([`SWEEP_EVERY`]).
+    swept: Micros,
 }
 
 /// Where a crowded target's overflow points lie on one ground (A2-5): its centre there (the target's point in that
@@ -1340,6 +1350,16 @@ impl Spots {
             };
             // Standard/standard keeps the existing exact table policy. Every pair involving another class
             // must retain the existing standard clearance beyond the sum of its admitted radii.
+            // The room a place keeps from a body holding or standing at another (#5605, #5617), µm: two standard
+            // bodies keep both radii, any other pair or a fine place both radii and 140 mm more; `None` when `free`
+            // (one target, one crew, two places of one thing) for a standard pair.
+            let room = |other: Size, fine: bool, free: bool| {
+                match *size == Size::Standard && other == Size::Standard && !fine {
+                    true if free => None,
+                    true => Some((size.radius_mm() + other.radius_mm()) * 1000),
+                    false => Some((size.radius_mm() + other.radius_mm() + 140) * 1000),
+                }
+            };
             let blocked = tb
                 .places
                 .iter()
@@ -1361,31 +1381,36 @@ impl Spots {
                             if h.target.node != t.node {
                                 return false;
                             }
-                            let standard = *size == Size::Standard
-                                && h.size == Size::Standard
-                                && !fine((p.ring, p.k))
-                                && !fine(h.place);
                             // A holder of another target on the same node keeps the two bodies from overlapping
                             // (both radii): two points sent to a step apart are never granted places inside each
                             // other (#5605). A crew's member is not kept so: the world moves it with its load or
-                            // keeps it at its grip, and a crew works within reach of its own and other crews.
-                            let clearance = match standard {
-                                true if h.target == t || self.crews.contains(who) => return false,
-                                true => (size.radius_mm() + h.size.radius_mm()) * 1000,
-                                false => (size.radius_mm() + h.size.radius_mm() + 140) * 1000,
+                            // keeps it at its grip, and a crew works within reach of its own and other crews. Nor are
+                            // two places of one thing (a loose load's stand places): its def spaced them.
+                            let one_thing = self
+                                .places_of
+                                .get(who)
+                                .is_some_and(|w| self.places_of.get(&a.who) == Some(w));
+                            let free = h.target == t || self.crews.contains(who) || one_thing;
+                            let Some(clearance) =
+                                room(h.size, fine((p.ring, p.k)) || fine(h.place), free)
+                            else {
+                                return false;
                             };
                             let dx = i128::from(p.world.x - h.world.x);
                             let dz = i128::from(p.world.z - h.world.z);
                             dx * dx + dz * dz < i128::from(clearance) * i128::from(clearance)
                         })
                         .then_some(i)
-                        // A body at rest there that asks for no place blocks it too, within both radii (#5617).
+                        // A body at rest there that asks for no place holds the place it stands on, by the same
+                        // room as a holder of another target (#5617); a crew's member is not among them.
                         .or_else(|| {
+                            let fine = p.ring == 0 && p.k > 0;
                             still
                                 .iter()
-                                .any(|(w, s)| {
-                                    let c = (size.radius_mm() + s.radius_mm()) * 1000;
-                                    (w.y - p.world.y).abs() < LEVEL && flat(*w, p.world) < c
+                                .any(|&(w, s)| {
+                                    room(s, fine, false).is_some_and(|c| {
+                                        (w.y - p.world.y).abs() < LEVEL && flat(w, p.world) < c
+                                    })
                                 })
                                 .then_some(i)
                         })
@@ -1492,7 +1517,33 @@ impl Spots {
                 }
             }
         }
+        if at >= self.swept.saturating_add(SWEEP_EVERY) {
+            self.swept = at;
+            self.sweep();
+        }
         refused.map_or(Ok(()), Err)
+    }
+
+    /// Drops every table in which no place is held (world-memory-growth): a table is its target's geometry and its
+    /// holders, and one with no holder is made again, the same, by [`Table::new`] when its target is next asked, as
+    /// [`Spots::invalidate_geometry`] makes them all again. The tables held are kept whole, so no grant moves. Public
+    /// so a test may drop them at every pass (`tests/spot_drops.rs`).
+    pub fn sweep(&mut self) {
+        let held = |tb: &Table| tb.places.iter().any(|p| p.holder.is_some());
+        self.owners.retain(|_, m| {
+            m.retain(|_, tb| held(tb));
+            !m.is_empty()
+        });
+        self.sized.retain(|_, tb| held(tb));
+        self.overflow
+            .retain(|_, rounds| rounds.iter().any(|(_, tb)| held(tb)));
+    }
+
+    /// How many tables are kept: the targets' own, the other body classes', and the overflow rounds'.
+    pub fn tables(&self) -> usize {
+        self.owners.values().map(BTreeMap::len).sum::<usize>()
+            + self.sized.len()
+            + self.overflow.values().map(Vec::len).sum::<usize>()
     }
 }
 

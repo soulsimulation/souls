@@ -15,7 +15,8 @@
 //!   [`EXIT_TICK_STALLED`], and a supervisor restarts it (`v2/tools/stall-test` in the test; systemd in production).
 //!   Through a stall it still tells systemd it is alive, so systemd's own 5 s watchdog ends only a process whose
 //!   watchdog thread is frozen too. It ends the process with `exit`, not `abort`: a memory dump could eat the two
-//!   seconds a restart has.
+//!   seconds a restart has. What it says never holds it up (#5634, `worldd::said`): a stderr or stdout nothing reads
+//!   loses its lines, and the exit comes all the same.
 //!
 //! The world here holds only its time line: loading a world's state is K5's.
 
@@ -118,25 +119,43 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
             std::thread::sleep(Duration::from_millis(10));
             let (tick, at) = beat.read();
             let quiet = (real.now() - at) / 1000;
+            // #5634: its lines never hold it up (`worldd::said`), so no print keeps it from the exit.
             match w.look(quiet) {
                 Verdict::Wedged => {
-                    println!("watchdog: tick-stalled: no tick for {quiet} ms after tick {tick}");
-                    eprintln!("worldd: tick-stalled: no tick for {quiet} ms after tick {tick}");
-                    std::process::exit(EXIT_TICK_STALLED);
+                    use worldd::said::To;
+                    worldd::said::exit(
+                        EXIT_TICK_STALLED,
+                        vec![
+                            (
+                                To::Out,
+                                format!(
+                                    "watchdog: tick-stalled: no tick for {quiet} ms after tick {tick}"
+                                ),
+                            ),
+                            (
+                                To::Err,
+                                format!(
+                                    "worldd: tick-stalled: no tick for {quiet} ms after tick {tick}"
+                                ),
+                            ),
+                        ],
+                    );
                 }
                 Verdict::Stalled => {
-                    println!(
+                    worldd::said::out(format!(
                         "watchdog: stalled: no tick for {quiet} ms after tick {tick}; running on (ends at {} ms)",
                         w.hard
-                    );
-                    eprintln!(
+                    ));
+                    worldd::said::err(format!(
                         "worldd: stalled: no tick for {quiet} ms after tick {tick}; running on"
-                    );
+                    ));
                     stalls.began(quiet);
                 }
                 Verdict::Again(ms) => {
-                    println!("watchdog: ticking again after a stall of {ms} ms, at tick {tick}");
-                    eprintln!("worldd: ticking again after a stall of {ms} ms");
+                    worldd::said::out(format!(
+                        "watchdog: ticking again after a stall of {ms} ms, at tick {tick}"
+                    ));
+                    worldd::said::err(format!("worldd: ticking again after a stall of {ms} ms"));
                     stalls.ended(ms);
                 }
                 Verdict::Quiet if w.stalled => stalls.now(quiet),
@@ -150,11 +169,11 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
                 let ahead = (real.now() - worldd::answers::now()) / 1000;
                 ahead_ms.store(ahead, std::sync::atomic::Ordering::Relaxed);
                 if (ahead - said).abs() >= 1000 {
-                    eprintln!(
+                    worldd::said::err(format!(
                         "worldd: clock.stepped: the machine's clock moved {} ms while the world ran; world time goes \
                          on by the steady clock, {ahead} ms ahead of the machine's",
                         said - ahead
-                    );
+                    ));
                     said = ahead;
                 }
             }

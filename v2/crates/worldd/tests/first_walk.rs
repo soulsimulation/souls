@@ -20,6 +20,9 @@ use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
 use worldd::answers::{self, JOIN};
 
+mod world_child;
+use world_child::SpawnWorld;
+
 /// The world's end of the gateway's socket, as one Soul.
 struct Client(UnixStream, Id, u64, Scope);
 
@@ -135,7 +138,7 @@ fn serve(facts: &str, at: &str, tag: &str) -> Served {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child, dir);
