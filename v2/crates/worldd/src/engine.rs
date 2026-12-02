@@ -71,6 +71,56 @@ mod turning;
 
 type R<T> = Result<T, Refusal>;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PreRaiseStep { Walk, Turn, SetDown }
+
+pub(crate) fn pre_raise_next(
+    front: Vec3,
+    destination: Vec3,
+    resting: (Vec3, replica::pose::Quat),
+    wanted: (Vec3, replica::pose::Quat),
+) -> R<PreRaiseStep> {
+    let axis = Vec3::new(0, 1_000_000, 0);
+    let pose = |e| refusal("member.pose", format!("{e:?}"));
+    let (actual, target) = (resting.1.rotate(axis).map_err(pose)?, wanted.1.rotate(axis).map_err(pose)?);
+    if apart(resting.0, wanted.0) <= skills::route::AT_SPOT && apart(actual, target) <= 20_000 {
+        return Ok(PreRaiseStep::SetDown);
+    }
+    let _ = (front, destination);
+    Ok(PreRaiseStep::Walk)
+}
+
+#[cfg(test)]
+mod pre_raise_tests {
+    use super::*;
+    #[test]
+    fn a_leader_at_its_destination_still_needs_the_admitted_carry_turn() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_upright_12ft.json");
+        let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let load = Load::of(&entry).unwrap();
+        let spec = sim::activity::carry::raise::Spec::of(&entry).unwrap();
+        let wanted = (Vec3::new(4_000_000, spec.half_thick, -3_000_000),
+            raise_approach(spec, replica::pose::Quat::IDENTITY, 180_000).unwrap());
+        let (middle, heading) = load.lying(wanted).unwrap();
+        let half = 1_860_000;
+        let offset = heading.rotate(Vec3::new(half, 0, 0)).unwrap();
+        let front = Vec3::new(middle.x + offset.x, 0, middle.z + offset.z);
+        let back = Vec3::new(middle.x - offset.x, 0, middle.z - offset.z);
+        let rest = |f, b| {
+            let (p, q) = Carry::pose_at(f, b, 0).unwrap();
+            load.resting(p, q).unwrap()
+        };
+        assert_eq!(pre_raise_next(front, front, rest(front, back), wanted).unwrap(), PreRaiseStep::SetDown);
+        let wrong_back = Vec3::new(front.x + 2 * half, 0, front.z);
+        assert_eq!(pre_raise_next(front, front, rest(front, wrong_back), wanted).unwrap(), PreRaiseStep::Turn,
+            "arrival alone must not cancel the carry's required heading");
+        let away = Vec3::new(front.x + 1_000_000, 0, front.z);
+        assert_eq!(pre_raise_next(away, front, rest(away, wrong_back), wanted).unwrap(), PreRaiseStep::Walk);
+    }
+}
+
+
 fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     Refusal {
         name,
