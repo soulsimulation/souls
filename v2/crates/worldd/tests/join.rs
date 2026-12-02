@@ -1206,6 +1206,32 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         records.len()
     );
     assert!(motions > 500, "the run wrote motion: {motions}");
+    // DIAG (#5605, not for merge): each body's last motion, and the pairs nearer than 600 mm at the end.
+    let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+    for r in records.iter().filter(|r| !sim::recorder::is_input(r)) {
+        for e in Part::read(r).unwrap().effects {
+            if let Body::Changes(cs) = e.body {
+                for c in cs {
+                    if let Change::Motion(h) = c.change {
+                        last.insert(h.node, h.pose.position);
+                    }
+                }
+            }
+        }
+    }
+    for (n, p) in &last {
+        println!("DIAG last {n:?} {p:?}");
+    }
+    let v: Vec<(&Id, &Vec3)> = last.iter().collect();
+    for i in 0..v.len() {
+        for j in i + 1..v.len() {
+            let (a, b) = (v[i].1, v[j].1);
+            let d = (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
+            if d < 600_000 {
+                println!("DIAG near {:?} {:?} {} mm", v[i].0, v[j].0, d / 1000);
+            }
+        }
+    }
     assert_eq!(hash, PINNED_MOTION_HISTORY, "the history is bit-identical");
 }
 
