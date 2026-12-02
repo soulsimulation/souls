@@ -27,6 +27,7 @@ fn crate_entry() -> json::Value {
       "format":"souls-entry/1", "kind":"test:crate", "owner":"thing",
       "points": {
         "left":{"role":"grip","at_mm":[0,300,-1000]},
+        "middle":{"role":"grip","at_mm":[0,300,0]},
         "right":{"role":"grip","at_mm":[0,300,1000]}
       },
       "geometry":{"bounds_mm":[600,600,2000],"solids_mm":[[0,0,300,1000,0,0,600]]},
@@ -37,7 +38,7 @@ fn crate_entry() -> json::Value {
 }
 
 /// A supported low beam, a free-standing frame, and a crate, away from the test world's buildings.
-fn facts(d: &Path) -> String {
+fn facts(d: &Path, recorded_solids: bool) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -110,7 +111,7 @@ fn facts(d: &Path) -> String {
                     ("scale_ppm".into(), num(1_000_000)),
                     ("name".into(), json::Value::s(name)),
                 ];
-                if name == "crate" {
+                if name == "crate" && recorded_solids {
                     fields.push((
                         "solids".into(),
                         json::parse("[[0,0,300,1000,0,0,600,5,0]]").unwrap(),
@@ -156,8 +157,12 @@ struct Case {
 
 impl Case {
     fn new(tag: &str) -> Self {
+        Self::with_solids(tag, true)
+    }
+
+    fn with_solids(tag: &str, recorded_solids: bool) -> Self {
         let d = scratch(tag);
-        let text = facts(&d);
+        let text = facts(&d, recorded_solids);
         let nodes = import_eden::load(&text)
             .unwrap()
             .nodes
@@ -197,6 +202,10 @@ impl Case {
     }
 
     fn crew(&mut self, name: &str, at: Vec3, load: &json::Value) -> Id {
+        self.crew_members(name, at, load, false)
+    }
+
+    fn crew_members(&mut self, name: &str, at: Vec3, load: &json::Value, side: bool) -> Id {
         let [back, front] = sim::activity::carry::Load::of(load).unwrap().places();
         for (i, z) in [(0, front), (1, back)] {
             self.walk(i, Vec3::new(at.x - 2 * M, 0, at.z + z));
@@ -216,6 +225,15 @@ impl Case {
         let crew = created_by(&self.w, &got.entries, "mars:carry_activity@");
         let got = self.hands[1].act("activity:accept", crew, BTreeMap::new());
         assert_eq!(got.kind, 1, "accept: {got:?}");
+        if side {
+            self.walk(2, Vec3::new(at.x - 750_000, 0, at.z));
+            let joined = self.hands[2].act(
+                "activity:join",
+                crew,
+                BTreeMap::from([(1, Value::Text(Name::new("mars:side").unwrap()))]),
+            );
+            assert_eq!(joined.kind, 1, "third member joins before lift: {joined:?}");
+        }
         let got = self.hands[0].act(
             "carry:lift",
             crew,
@@ -339,6 +357,22 @@ fn landing(leave: bool, occupied: bool) {
     }
     let before = logged(&c.w).len();
     let got = c.down(crew, leave);
+    if leave {
+        assert_eq!(got.kind, 1, "leaving is accepted: {got:?}");
+        let body = body_of(&c.w, c.w.souls[1]);
+        let (copy, _) = served_copy(&c.w);
+        assert!(
+            !copy
+                .tree()
+                .links_at(body)
+                .iter()
+                .any(|link| link.other == crew
+                    && copy.tree().ty(link).as_str() == replica::activity::MEMBER),
+            "the leaver is no longer a member"
+        );
+        let at = c.at(1);
+        c.walk(1, Vec3::new(at.x - 2 * M, 0, at.z));
+    }
     let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
     if parent == Some(c.w.ground) {
         for hand in 0..3 {
@@ -376,8 +410,52 @@ fn landing(leave: bool, occupied: bool) {
 
 #[test]
 fn b3_set_down_blocks_walkers_and_never_buries_a_stranger() {
-    landing(false, false);
-    landing(false, true);
+    let cases: [fn(); 2] = [|| landing(false, false), || landing(false, true)];
+    let failures = cases
+        .into_iter()
+        .filter(|case| std::panic::catch_unwind(*case).is_err())
+        .count();
+    assert_eq!(failures, 0, "both set-down cases must hold");
+}
+
+#[test]
+fn b3_own_member_landing() {
+    // Geometry is in the admitted entry, with no redundant field12 seed fact.
+    let mut c = Case::with_solids("own-member", false);
+    let crew = c.crew_members("crate", p(0, 8 * M), &crate_entry(), true);
+    let (front, back) = (c.at(0), c.at(1));
+    let center = Vec3::new((front.x + back.x) / 2, 0, (front.z + back.z) / 2);
+    c.walk(2, center);
+    let before = c.at(2);
+    let ring = [
+        [center.x - 300_000, center.z - M],
+        [center.x + 300_000, center.z - M],
+        [center.x + 300_000, center.z + M],
+        [center.x - 300_000, center.z + M],
+    ];
+    assert!(
+        sim::ground::cut_round(&ring, [before.x, before.z], sim::ground::HUMAN_RADIUS),
+        "the own member starts in the landing's way"
+    );
+    c.down(crew, false);
+    let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(
+        parent,
+        Some(c.w.ground),
+        "the own member steps clear so the load can rest"
+    );
+    let after = c.at(2);
+    let ring = [
+        [at.x - 300_000, at.z - M],
+        [at.x + 300_000, at.z - M],
+        [at.x + 300_000, at.z + M],
+        [at.x - 300_000, at.z + M],
+    ];
+    assert!(
+        !sim::ground::cut_round(&ring, [after.x, after.z], sim::ground::HUMAN_RADIUS),
+        "the member is clear of the resting load"
+    );
+    assert_ne!(before, after, "the member actually stepped clear");
 }
 
 #[test]
@@ -409,12 +487,21 @@ fn b6_a_carry_follower_keeps_a_walkers_distance_from_strangers() {
     let follower = c.at(1);
     let stranger = Vec3::new(follower.x + 2 * M, 0, follower.z);
     c.walk(2, stranger);
+    let mut stranger_at = c.at(2);
     let before = logged(&c.w).len();
     c.carry(Vec3::new(4 * M, 0, 0));
     let follower = body_of(&c.w, c.w.souls[1]);
+    let stranger_body = body_of(&c.w, c.w.souls[2]);
     let mut seen = 0;
     for part in &logged(&c.w)[before..] {
         if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            if let Some((_, pose, _)) = rows
+                .iter()
+                .filter_map(worldd::bodies::read_row)
+                .find(|(body, _, _)| *body == stranger_body)
+            {
+                stranger_at = pose.position;
+            }
             for (_, pose, _) in rows
                 .iter()
                 .filter_map(worldd::bodies::read_row)
@@ -422,7 +509,7 @@ fn b6_a_carry_follower_keeps_a_walkers_distance_from_strangers() {
             {
                 seen += 1;
                 assert!(
-                    distance(pose.position, stranger)
+                    distance(pose.position, stranger_at)
                         >= 2 * skills::route::ROOM + skills::route::SLACK,
                     "B6: follower overlaps stranger: {:?}",
                     pose.position
@@ -431,6 +518,10 @@ fn b6_a_carry_follower_keeps_a_walkers_distance_from_strangers() {
         }
     }
     assert!(seen > 5, "the follower was observed");
+    assert!(
+        c.at(1).x > stranger.x + 2 * skills::route::ROOM + skills::route::SLACK,
+        "the follower passed the stranger instead of stopping before it"
+    );
 }
 
 #[test]
