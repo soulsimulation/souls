@@ -33,4 +33,26 @@ export const meal = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal };
+/** #5382: a party. One host at the cake end of a party table, three guests on two benches along it. */
+export const party = {
+  name: 'party',
+  title: 'Party',
+  description: 'A party table with a cake at one end, presents and balloons, and a bench along each side.',
+  entry: 'content/kinds/celebration/party.json',
+  thing: { name: 'party-table', p: [0, 0, 3] },
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west', p: [-1.25, 0, 3], r: Math.PI / 2 },
+    { def: 'core/bench@1', name: 'bench-east', p: [1.25, 0, 3], r: -Math.PI / 2 },
+  ],
+  people: [
+    { name: 'Host', role: 'host', away: [0, -3] },
+    { name: 'Ash', away: [-5, 1] },
+    { name: 'Bay', away: [5, 1] },
+    { name: 'Elm', away: [-5, 5] },
+  ],
+  holdMs: 30_000,
+  camera: { eye: [6, 4.5, 9], at: [0, 0.8, 3] },
+  restToleranceM: 0.6,
+};
+
+export const CASES = { meal, party };

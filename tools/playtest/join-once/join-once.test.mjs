@@ -38,6 +38,17 @@ test('#5381: the meal world is the core kit\'s benches and the meal drawn from i
   assert.equal(map.rows.find((r) => r.def === 'core/shared_meal@1').entry, entry.kind);
 });
 
+test('#5382: the party is joined the same way: the host by name at the cake, a guest by a plain join, each left by its own form', () => {
+  const entry = entryOf(CASES.party);
+  assert.equal(talkShaped(entry), true, 'the client offers it unchanged');
+  assert.deepEqual(rolesOf(entry), [
+    { role: 'host', most: 1, need: 'required', enter: 'host_the_party', exit: 'stop_hosting', seat: null, own: 'place' },
+    { role: 'guest', most: 12, need: 'optional', enter: 'join_the_party', exit: 'leave_the_party', seat: 'seat', own: null },
+  ]);
+  const { template } = sceneOf(CASES.party);
+  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/party@1', 'core/bench@1', 'core/bench@1']);
+});
+
 test('#5381: how far a thing is, read from look\'s here list', () => {
   assert.equal(metresTo({ here: ['bench-west (n2, 1.3 m)', 'meal-table (n1, 5.4 m)'] }, 'n1'), 5.4);
   assert.equal(metresTo({ here: ['meal-table (n10, 5.4 m)'] }, 'n1'), null);
