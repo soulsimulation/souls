@@ -25,7 +25,10 @@
 //!   over the sit's start-up the world glides the body from where it stands onto its place in the seat
 //!   ([`Controller::glide`], eased), so contact finds it there; from the rise's contact it glides it to the stand point
 //!   over [`STEP_OFF`]. Each glide's line is a way out, as a climb out's is; where it is not (a chair under a table) the
-//!   body is handed over at contact as before. A sit (not a lie) turns the body the way the seat faces when it starts,
+//!   body is handed over at contact as before. A body that stood in a standing slot (its point is where the feet
+//!   are, perhaps raised: a lectern, a stage) is never glided or handed over at once: from the slot's point, its height
+//!   kept, the world carries it to the stand point at walking speed and no faster up or down than a walk climbs
+//!   ([`step_down_track`], #5669); with no way out there it climbs out the same way, or stays. A sit (not a lie) turns the body the way the seat faces when it starts,
 //!   and a body stood up from a sit faces that way too. A sit cut before contact glides the body back to where it
 //!   began. Postures are the controller's stance input: stand, sit, lie.
 //! - **A seated body has no timer and no mover.** When the move is done, a driver with no timer ([`seated_shape`])
@@ -430,6 +433,28 @@ pub fn climb_track(floor: Id, to: Vec3) -> crate::controller::Track {
         arrive: None,
         hold: true,
     }
+}
+
+/// How fast the world carries a body up or down at most, µm a second: a walk ([`crate::gaits::WALK`]) up the steepest
+/// ground a body stands on ([`crate::ground::STEEP`], 30°), whose rise is half its length along the slope: 35 mm a tick.
+pub const CLIMB_RATE: i64 = crate::gaits::WALK.speed / 2;
+
+/// [`climb_track`] for a body stepping off a raised standing slot (#5669): from `from`, the slot's point with its
+/// height, to `to` on `floor`, at walking speed along the line, slower where the line is steeper than
+/// [`CLIMB_RATE`] allows, so no tick moves it more than a walk's step sideways or a walk's climb up or down.
+pub fn step_down_track(floor: Id, from: Vec3, to: Vec3) -> crate::controller::Track {
+    let mut track = climb_track(floor, to);
+    let d = |a: i64, b: i64| i128::from(a - b) * i128::from(a - b);
+    let len = (d(from.x, to.x) + d(from.y, to.y) + d(from.z, to.z)).isqrt();
+    let rise = i128::from((from.y - to.y).abs());
+    if rise > 0 {
+        let most = i128::from(CLIMB_RATE) * len / rise;
+        track.speed = track
+            .speed
+            .min(i64::try_from(most).unwrap_or(i64::MAX))
+            .max(1);
+    }
+    track
 }
 
 /// Today's standing reach of the standard 1.75 m body (`BODY_MODEL.overheadMax`, 2.06 m), µm: the highest seat top it
@@ -1753,7 +1778,11 @@ impl Slots {
     /// With `step_off` (a rise's contact), a body rising at the stand point is put on its feet where it sat and glided
     /// there in a straight line over [`STEP_OFF`], eased ([`Controller::glide`]): standing up is a step off the seat,
     /// never a jump to the stand point. Without it (a claim that took the legs), it stands there at once. A body that
-    /// sat (not lay) stands facing the way the seat faces (P4d D5), under `driver`.
+    /// sat (not lay) stands facing the way the seat faces (P4d D5), under `driver`. A body that stood in its slot (a
+    /// lectern, a stage, a phone box: #5669) is carried from the slot's point, its height kept, along a way out at
+    /// walking speed ([`step_down_track`]), with or without `step_off`; with no way out along its step it climbs out by
+    /// the same carry, else stays, refused `off-surface`. It is never set down at the floor's height or at the stand
+    /// point at once.
     #[allow(clippy::too_many_arguments)]
     fn stand(
         &mut self,
@@ -1799,6 +1828,15 @@ impl Slots {
                 .iter()
                 .any(|(o, _)| *o != body)
         };
+        // A body that stood in its slot (a standing slot: its point is where the feet are, #5669) steps off it as a
+        // walk would: handed onto the floor's frame at the slot's point, its height kept, and carried by the world to
+        // where it stands ([`step_down_track`]), never set down at the floor's height at once, never put at the stand
+        // point at once. With no way out it climbs out by the same carry, or stays, refused by name.
+        let stood = self
+            .by_body
+            .get(&body)
+            .and_then(|k| self.held.get(k))
+            .is_some_and(|h| h.stance == Stance::Stand);
         if let Some(p) = rise_point(floor, at, body, build, &taken)? {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
@@ -1823,29 +1861,41 @@ impl Slots {
                 i128::from(placed.pose.position.x - here.point.x),
                 i128::from(placed.pose.position.z - here.point.z),
             );
-            if !step_off
-                || (dx * dx + dz * dz).isqrt() < i128::from(STEP_OFF_MIN)
-                || !clear.way_out(placed.pose.position)
-            {
-                let h = c.stand(body, driver, placed, now)?;
-                self.face_seat(c, at, body, driver)?;
+            let way = clear.way_out(placed.pose.position);
+            if stood && way {
+                let mut from = placed;
+                from.pose.position = here.point;
+                let h = c.stand(body, driver, from, now)?;
+                c.carry(
+                    body,
+                    step_down_track(at.floor, here.point, placed.pose.position),
+                )?;
                 return Ok(h);
             }
-            let mut from = placed;
-            from.pose.position.x = here.point.x;
-            from.pose.position.z = here.point.z;
-            let h = c.stand(body, driver, from, now)?;
-            self.face_seat(c, at, body, driver)?;
-            c.glide(
-                body,
-                crate::controller::Glide {
-                    to: placed.pose.position,
-                    from_at: now,
-                    by: now.saturating_add(STEP_OFF),
-                    land: Some(at.floor),
-                },
-            )?;
-            return Ok(h);
+            // A body that stood, with no way out along its step, is never put at the stand point at once: it climbs
+            // out below, or stays.
+            if !stood {
+                if !step_off || (dx * dx + dz * dz).isqrt() < i128::from(STEP_OFF_MIN) || !way {
+                    let h = c.stand(body, driver, placed, now)?;
+                    self.face_seat(c, at, body, driver)?;
+                    return Ok(h);
+                }
+                let mut from = placed;
+                from.pose.position.x = here.point.x;
+                from.pose.position.z = here.point.z;
+                let h = c.stand(body, driver, from, now)?;
+                self.face_seat(c, at, body, driver)?;
+                c.glide(
+                    body,
+                    crate::controller::Glide {
+                        to: placed.pose.position,
+                        from_at: now,
+                        by: now.saturating_add(STEP_OFF),
+                        land: Some(at.floor),
+                    },
+                )?;
+                return Ok(h);
+            }
         }
         let own = self
             .footprints
@@ -1885,10 +1935,18 @@ impl Slots {
         let mut placed = landed;
         placed.pose.position.x = here.point.x;
         placed.pose.position.z = here.point.z;
+        if stood {
+            placed.pose.position.y = here.point.y;
+        }
         let from = placed.pose.position;
         let h = c.stand(body, driver, placed, now)?;
         self.face_seat(c, at, body, driver)?;
-        c.carry(body, climb_track(at.floor, landed.pose.position))?;
+        let track = if stood {
+            step_down_track(at.floor, from, landed.pose.position)
+        } else {
+            climb_track(at.floor, landed.pose.position)
+        };
+        c.carry(body, track)?;
         self.climbs.push(ClimbOut {
             body,
             thing: at.thing,
