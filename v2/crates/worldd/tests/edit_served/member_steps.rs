@@ -49,6 +49,8 @@ pub(super) struct Case {
     pub parts: BTreeMap<String, Id>,
     pub joins: BTreeMap<Id, Id>,
     holders: Vec<Hand>,
+    /// A fake setup actor, recorded separately from the measured join-only participants.
+    setup: Hand,
 }
 
 impl Case {
@@ -207,10 +209,12 @@ impl Case {
             })
             .collect();
         let site = import_eden::load_with(&facts, &texts).unwrap().nodes["member-plan"];
+        // Existing partial beam setup needs three distinct support actors: two stay, one helps and leaves.
+        let support_souls = if only == Some("beam_low_l") { 3 } else { 0 };
         let w = seed_entries(
             &d,
             &facts,
-            souls,
+            souls + support_souls + 1,
             (
                 (testworld::SITE_X - 4_000) / 1000,
                 (testworld::YARD_Z - 5_000) / 1000,
@@ -222,6 +226,15 @@ impl Case {
         let socket = d.join("s");
         let server = serve_with(&w, &socket, None);
         server.line("listening ", 120);
+        let setup_soul = *w.souls.last().expect("separate setup actor");
+        let mut setup = Hand::new(&socket, &w, setup_soul);
+        // Before loose parts exist, walk the setup actor clear of every frame's lay corridor.
+        let setup_at = v3((testworld::SITE_X - 4_000 + (souls + support_souls) as i64 * 2_000) * 1000,
+            0, (testworld::YARD_Z - 12_000) * 1000);
+        let moved = setup.act("eden:walk", w.ground, BTreeMap::from([(1,
+            Value::Array(vec![int(setup_at.x), int(0), int(setup_at.z)]))]));
+        walked(&w, setup_soul, &moved, setup_at, "setup actor clear of the worksite");
+        settled(&w, setup_soul, setup_at, "setup actor clear of the worksite");
         let (_, rules) = served_copy(&w);
         let pinned = |plain: &str| {
             Name::new(
@@ -320,7 +333,8 @@ impl Case {
             .iter()
             .map(|p| (p.name.clone(), made[&p.number]))
             .collect();
-        let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+        let hands = w.souls.iter().take((souls + support_souls) as usize)
+            .map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut case = Case {
             w,
             server,
@@ -330,6 +344,7 @@ impl Case {
             parts,
             joins: BTreeMap::new(),
             holders: Vec::new(),
+            setup,
         };
         if only == Some("beam_low_l") {
             case.standing_supports();
@@ -408,10 +423,18 @@ impl Case {
         }
         self.holders.push(self.hands.remove(0));
         self.holders.push(self.hands.remove(0));
+        self.holders.push(self.hands.remove(0)); // the setup footer who already left
+    }
+
+    pub fn setup_soul(&self) -> Id { self.setup.soul }
+
+    pub fn setup_souls(&self) -> Vec<Id> {
+        std::iter::once(self.setup_soul()).chain(self.holders.iter().map(|h| h.soul)).collect()
     }
 
     pub fn join(&mut self) {
-        let got = self.hands[0].act(
+        assert!(self.hands.iter().all(|hand| !self.setup_souls().contains(&hand.soul)));
+        let got = self.setup.act(
             "activity:propose",
             self.site,
             BTreeMap::from([(1, pinned_activity(&self.w, "mars:carry_activity"))]),
@@ -419,7 +442,9 @@ impl Case {
         assert_eq!(got.kind, 1, "propose: {got:?}");
         let activity = created_by(&self.w, &got.entries, "mars:carry_activity@");
         for hand in &mut self.hands {
+            assert_eq!(hand.sequence, 0, "measured participant sent no setup commands");
             let got = hand.act("activity:join", activity, BTreeMap::new());
+            assert_eq!(hand.sequence, 1, "the participant sends exactly one join");
             assert_eq!(got.kind, 1, "join: {got:?}");
             let join = logged(&self.w)
                 .iter()
@@ -480,7 +505,7 @@ pub(super) fn one(tag: &str, place: &str) {
         tag,
         "deck_bay",
         Some(place),
-        if place == "beam_low_l" { 4 } else { 2 },
+        2,
     );
     c.join();
     c.filled(8);
