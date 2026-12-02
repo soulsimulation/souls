@@ -188,8 +188,9 @@ by the driver holding its gaze and logged when it changes. Its voice carries one
 replaces the one under way or waits behind it, by the intent's `replace`, and lasts its length from its words, one
 timer. The world writes each as `souls:said {1: {21: words}, 2: reach mm, 3: [hearer, ...], 4: length µs}` in an
 entry whose audience says who may read it ([audience.md](audience.md) rule 4, `replica::speech`). Its hearers are
-resolved when it is written and recorded (`sim::speech`): for ordinary talk, the Souls whose interest set (R4) holds
-the speaker, found from the bodies within the set's leave distance, never a scan. So a body walks, carries and talks
+resolved when it is written and recorded (`sim::speech`): for ordinary talk, every body within its reach (the interest
+set's leave distance, 5 m) on the speaker's node, whatever it did before (#5788: listeners seated 4.2 m from a lectern
+hear the talk), found from the index, never a scan. So a body walks, carries and talks
 at once, each under its own driver. Each tick the world brings the interest sets up to date after the controller's step and
 writes the utterances it started (`sim::speech::heard`, #3231); the view tier addresses each utterance's entry to the
 subscriptions that follow one of its recorded hearers, and to no other.
