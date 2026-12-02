@@ -91,10 +91,7 @@ async fn try_walk(
     let mut moved = None;
     while sent.elapsed() < Duration::from_secs(5) {
         pull(s, got, Duration::from_millis(100)).await;
-        if got
-            .iter()
-            .any(|g| g.1 == seq && g.2.starts_with("refused"))
-        {
+        if got.iter().any(|g| g.1 == seq && g.2.starts_with("refused")) {
             break;
         }
         if moved.is_none() && (start_of(store, s.id).z - from.z) * by.signum() >= 300_000 {
@@ -186,10 +183,11 @@ async fn run(tag: &str, starts: bool) {
                 println!(
                     "[{tag}] {}: sequence {seq} {} (old {}): {what}; connections to the new world by now {}",
                     ["front", "back"][k],
-                    t.checked_duration_since(t0).map_or("before it started".into(), |d| format!(
-                        "at {:.2} s",
-                        d.as_secs_f64()
-                    )),
+                    t.checked_duration_since(t0)
+                        .map_or("before it started".into(), |d| format!(
+                            "at {:.2} s",
+                            d.as_secs_f64()
+                        )),
                     old[k],
                     count.load(Ordering::SeqCst)
                 );
