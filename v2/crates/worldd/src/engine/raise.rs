@@ -1461,12 +1461,90 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod contact_tests {
+pub(super) mod contact_tests {
     use super::*;
     use replica::ids::Scope;
 
     fn id(n: u64) -> Id {
         Id::new(Scope([1; 16]), n).unwrap()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::engine) fn explicit_lower(
+        e: &mut Engine,
+        tree: &mut Tree,
+        c: &mut Controller,
+        town: &sim::walk::town::Town,
+        activity: Id,
+        part: Id,
+        ground: Id,
+        lifter: Id,
+        footer: Id,
+        soul: Id,
+        previous: Id,
+        lower: Id,
+    ) {
+        let spec = Spec {
+            height: 3_657_600,
+            half_width: 609_500,
+            half_thick: 38_000,
+            crew: 2,
+            symmetric: true,
+        };
+        let at = stands(c, lifter).unwrap().1;
+        let geo = Raise::down(spec, at, Quat::IDENTITY, None, at).unwrap();
+        e.raising.insert(
+            activity,
+            Raising {
+                geo,
+                part,
+                ground,
+                lifter,
+                footer,
+                up: true,
+                r: 0,
+                by: (previous, soul),
+                reach: 1_950_000,
+                carry: None,
+                walking: false,
+                settling: false,
+                still: 0,
+                driven: true,
+                waited: 0,
+                failed: 0,
+                since: 1_000,
+                grip: ("top".into(), Vec3::new(0, spec.height, 0)),
+                into: None,
+                slide: None,
+                parked: true,
+            },
+        );
+        let act = Act {
+            id: lower,
+            soul,
+            body: lifter,
+            verb: Verb::Lower,
+            target: Some(activity),
+            params: Default::default(),
+        };
+        e.raise_again(tree, c, &act, activity, false, 2_000)
+            .unwrap();
+        e.activities.stream.clear();
+        let mut ra = e.raising.remove(&activity).unwrap();
+        // Exercise the subsequent production tick, not merely the retained request field.
+        assert!(
+            !e.raise_step(tree, c, town, activity, &mut ra, 52_000)
+                .unwrap()
+        );
+        assert!(ra.r > 0, "lowering advanced");
+        assert!(
+            !e.activities.stream.is_empty(),
+            "contact samples were emitted"
+        );
+        for effect in &e.activities.stream {
+            assert_eq!(effect.envelope.actor, Actor::Soul(soul));
+            assert_eq!(effect.envelope.cause, Cause::Intent(lower));
+        }
     }
 
     #[test]

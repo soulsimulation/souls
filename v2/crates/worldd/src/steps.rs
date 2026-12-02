@@ -951,25 +951,30 @@ mod leave_tests {
 
     #[test]
     fn last_parent_member_leave_releases_its_walking_child_with_leave_provenance() {
-        leave_child(false, false, false);
+        leave_child(false, false, false, false);
     }
 
     #[test]
     fn parent_leave_releases_a_carrier_immediately_and_keeps_the_load_until_it_rests() {
-        leave_child(true, false, false);
+        leave_child(true, false, false, false);
     }
 
     #[test]
     fn member_recovery_uses_current_join_and_revocation_returns_to_world_recovery() {
-        leave_child(false, true, false);
+        leave_child(false, true, false, false);
     }
 
     #[test]
     fn standing_holder_parent_leave_frees_locomotion_immediately_without_losing_support() {
-        leave_child(false, false, true);
+        leave_child(false, false, true, false);
     }
 
-    fn leave_child(carrying: bool, check_recovery: bool, standing: bool) {
+    #[test]
+    fn explicit_lower_keeps_its_cause_on_later_contact_samples() {
+        leave_child(true, false, false, true);
+    }
+
+    fn leave_child(carrying: bool, check_recovery: bool, standing: bool, lower: bool) {
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
         let mut tree = imported.tree;
@@ -1266,27 +1271,29 @@ mod leave_tests {
                 .unwrap();
         }
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
-        let mut mark = crate::carrier::entry(
-            &tree,
-            child,
-            vec![Change::Set {
-                node: child,
-                field: F_MEMBER_ACTIVITY,
-                to: parent.to_value(),
-                by: None,
-            }],
-            1_000,
-            Cause::Intent(join.intent),
-            Actor::Soul(soul),
-        )
-        .unwrap();
-        mark.envelope.sequence = tree.next();
-        tree.commit(
-            &header,
-            &Part::of_effects(header.hash().to_bytes(), vec![mark]).unwrap(),
-            &e.rules,
-        )
-        .unwrap();
+        if !lower {
+            let mut mark = crate::carrier::entry(
+                &tree,
+                child,
+                vec![Change::Set {
+                    node: child,
+                    field: F_MEMBER_ACTIVITY,
+                    to: parent.to_value(),
+                    by: None,
+                }],
+                1_000,
+                Cause::Intent(join.intent),
+                Actor::Soul(soul),
+            )
+            .unwrap();
+            mark.envelope.sequence = tree.next();
+            tree.commit(
+                &header,
+                &Part::of_effects(header.hash().to_bytes(), vec![mark]).unwrap(),
+                &e.rules,
+            )
+            .unwrap();
+        }
         if carrying {
             let mut carry = Carry::new(
                 child,
@@ -1363,6 +1370,23 @@ mod leave_tests {
             );
         }
         e.activities.stream.clear();
+        if lower {
+            super::raise::contact_tests::explicit_lower(
+                &mut e,
+                &mut tree,
+                &mut c,
+                &town,
+                child,
+                load,
+                ground,
+                body,
+                partner,
+                soul,
+                join.intent,
+                mint.mint().unwrap(),
+            );
+            return;
+        }
         if check_recovery {
             assert_eq!(
                 e.member_recovery_word(&tree, child, body, 1_500),
