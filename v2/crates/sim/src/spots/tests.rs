@@ -996,3 +996,45 @@ fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorway
     let granted = spots.of(node(), &t).expect("answered").expect("granted");
     assert!(!g.passage(node(), granted), "{granted:?}");
 }
+
+/// world-memory-growth: Souls walking to new points for ten minutes of world time keep only the tables of the last
+/// minute and the ones held, not one for every target ever asked; and every answer is the one a world that rebuilds
+/// every table at every pass gives.
+#[test]
+fn the_tables_no_one_holds_are_dropped_and_answers_stay_the_same() {
+    let mut g = Block { half: 1_000_000 };
+    let id = |n| Id::new(replica::ids::Scope([0x77; 16]), n).unwrap();
+    let (mut spots, mut rebuilt) = (Spots::new(), Spots::new());
+    spots.forget_record();
+    rebuilt.forget_record();
+    let mut most = 0;
+    let mut targets = BTreeSet::new();
+    for tick in 0..600i64 {
+        let phase = tick / 10;
+        // Five walkers, a new target each ten ticks: two pairs share one, so places are held beside each other.
+        let asks: Vec<Ask> = (0..5u64)
+            .map(|w| Ask {
+                who: id(w + 1),
+                order: id(1_000 + phase as u64 * 10 + w),
+                node: node(),
+                from: Vec3::new(-5_000_000, 0, 0),
+                target: target(3_000_000 * (phase * 3 + w as i64 / 2)),
+                carried: false,
+            })
+            .collect();
+        targets.extend(asks.iter().map(|a| a.target.at));
+        let at = tick * 1_000_000;
+        spots.write(&mut g, &asks, at).unwrap();
+        rebuilt.invalidate_geometry();
+        rebuilt.write(&mut g, &asks, at).unwrap();
+        for a in &asks {
+            let got = spots.granted(a.who, &a.target);
+            assert!(got.is_some_and(|r| r.is_ok()), "tick {tick}: {got:?}");
+            assert_eq!(got, rebuilt.granted(a.who, &a.target), "tick {tick}");
+        }
+        most = most.max(spots.tables());
+    }
+    // A minute holds six phases of three targets; without the sweep every one of the 180 would be kept.
+    assert_eq!(targets.len(), 180);
+    assert!(most <= 6 * 3 + 3, "at most {most} tables");
+}
