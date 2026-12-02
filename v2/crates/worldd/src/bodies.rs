@@ -2798,8 +2798,10 @@ impl Bodies {
 
     /// A walk the world starts for `body` to `to` on `node`, in its axes, under `id` (0.135 G3): N7's walk as an
     /// intent's, but nothing else is committed with it, so no other body's waiting sit, lie or rise result is taken or
-    /// lost (that is [`Bodies::start`]'s, with its answers).
-    fn walk_own(&mut self, body: Id, node: Id, to: Vec3, id: Id) -> R<()> {
+    /// lost (that is [`Bodies::start`]'s, with its answers). Its place is one of `activity`'s: the spot tables keep no
+    /// room between two places of one activity, as its def spaced them (#5605: holding hands, 0.5 m apart).
+    fn walk_own(&mut self, body: Id, node: Id, to: Vec3, id: Id, activity: Id) -> R<()> {
+        self.runner.places_of([(id, activity)]);
         let goal = self.goal(body, node, Some(Vec3::new(to.x, 0, to.z)));
         self.replace(body);
         let walk = Box::new(Route::sent(WALK, self.runner.tick));
@@ -2854,7 +2856,7 @@ impl Bodies {
                 self.place_moves.remove(&(activity, body));
             } else if !near
                 && let Ok(id) = self.mint.mint()
-                && self.walk_own(body, node, to, id).is_ok()
+                && self.walk_own(body, node, to, id, activity).is_ok()
             {
                 self.place_moves.insert((activity, body), id);
                 continue;

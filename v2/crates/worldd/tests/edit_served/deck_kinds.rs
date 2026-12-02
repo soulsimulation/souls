@@ -601,6 +601,17 @@ fn deck_a_crew_seats_a_plywood_sheet_on_two_joists_and_a_joist_under_it_stays() 
 fn deck_five_joists_seated_across_the_high_beams_from_where_their_put_is_admitted() {
     let mut y = Yard::serve("deckjoists", 6);
     y.frame();
+    // The frames' holders step 1 m back out of the bay once they let go: the end joists' ends are 0.28 m from where
+    // they stood, and a Soul sent there would stand inside one (#5605).
+    y.walk(
+        &[
+            (1, (1_060, -2_448)),
+            (2, (-1_060, -2_448)),
+            (3, (1_060, 2_448)),
+            (4, (-1_060, 2_448)),
+        ],
+        "the holders step back from the bay",
+    );
     let high = [y.id("deck-beam-high-l"), y.id("deck-beam-high-r")];
     for (name, slot, dz) in [
         ("two-by-four-1", "j1", J1_Z),

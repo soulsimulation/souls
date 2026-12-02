@@ -332,6 +332,12 @@ pub struct Spots {
     /// The askers whose place a change of the ground took away (`ground-changed`), until the runner reads them: it
     /// lets go of their old grant and plans each again ([`Spots::revoked`]).
     revoked: Vec<Id>,
+    /// The bodies in a crew, as the marks of this pass say (#5605): a place one holds keeps no room from another
+    /// target's places, as the world moves it with its crew's load or keeps it at its grip.
+    pub crews: BTreeSet<Id>,
+    /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
+    /// keep no room from each other, as the thing's def spaced them.
+    pub places_of: BTreeMap<Id, Id>,
     /// The world time the tables no one holds a place in were last dropped ([`SWEEP_EVERY`]).
     swept: Micros,
 }
@@ -1326,8 +1332,8 @@ impl Spots {
                 .enumerate()
                 .filter_map(|(i, p)| {
                     self.held
-                        .values()
-                        .any(|h| {
+                        .iter()
+                        .any(|(who, h)| {
                             // A body on an overflow point keeps its space from every table's places (A2-5).
                             if h.overflow.is_some() {
                                 let c = (size.radius_mm() + h.size.radius_mm() + 140) * 1000;
@@ -1338,15 +1344,28 @@ impl Spots {
                             // #5254) lies nearer its neighbours than a pitch: it keeps a body's room from every holder,
                             // and every place keeps it from a holder of one.
                             let fine = |(ring, k): (u16, u16)| ring == 0 && k > 0;
-                            if h.target.node != t.node
-                                || (*size == Size::Standard
-                                    && h.size == Size::Standard
-                                    && !fine((p.ring, p.k))
-                                    && !fine(h.place))
-                            {
+                            if h.target.node != t.node {
                                 return false;
                             }
-                            let clearance = (size.radius_mm() + h.size.radius_mm() + 140) * 1000;
+                            let standard = *size == Size::Standard
+                                && h.size == Size::Standard
+                                && !fine((p.ring, p.k))
+                                && !fine(h.place);
+                            // A holder of another target on the same node keeps the two bodies from overlapping
+                            // (both radii): two points sent to a step apart are never granted places inside each
+                            // other (#5605). A crew's member is not kept so: the world moves it with its load or
+                            // keeps it at its grip, and a crew works within reach of its own and other crews. Nor are
+                            // two places of one thing (a loose load's stand places): its def spaced them.
+                            let one_thing = self
+                                .places_of
+                                .get(who)
+                                .is_some_and(|w| self.places_of.get(&a.who) == Some(w));
+                            let free = h.target == t || self.crews.contains(who) || one_thing;
+                            let clearance = match standard {
+                                true if free => return false,
+                                true => (size.radius_mm() + h.size.radius_mm()) * 1000,
+                                false => (size.radius_mm() + h.size.radius_mm() + 140) * 1000,
+                            };
                             let dx = i128::from(p.world.x - h.world.x);
                             let dz = i128::from(p.world.z - h.world.z);
                             dx * dx + dz * dz < i128::from(clearance) * i128::from(clearance)
