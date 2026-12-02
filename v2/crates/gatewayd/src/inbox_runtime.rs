@@ -13,6 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
 
+enum Profile {
+    Available(String),
+    Retired,
+    Unavailable,
+}
+
 pub struct Runtime {
     store: Mutex<Store>,
     profiles: PathBuf,
@@ -39,19 +45,21 @@ impl Runtime {
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
     }
-    fn valid(&self, gw: &Gateway, grant: Grant) -> bool {
+    fn authorized(&self, gw: &Gateway, grant: Grant) -> bool {
         let state = self.store();
         let Some(e) = state.entries.get(&grant.to_text()) else {
             return false;
         };
         e.until > now()
-            && self.profile(grant).is_some()
             && gw
                 .tokens
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .stored()
-                .any(|(g, h)| g == grant && *h == e.hash)
+                .any(|(g, _)| g == grant)
+    }
+    fn valid(&self, gw: &Gateway, grant: Grant) -> bool {
+        self.authorized(gw, grant) && matches!(self.profile(grant), Profile::Available(_))
     }
     /// Called only after the socket's token was checked. No caller-selected recipient is accepted.
     pub fn register(
@@ -141,20 +149,21 @@ impl Runtime {
         }
         true
     }
-    fn profile(&self, grant: Grant) -> Option<String> {
-        // The directory already atomically exports owner-controlled names and retirements beside the tokens file.
-        // A missing profile permits private addressed speech, but never guesses a name from a client Follow.
+    fn profile(&self, grant: Grant) -> Profile {
+        // Only an explicit retirement revokes retention. Missing or unreadable exports
+        // cannot authorize capture/delivery, and cannot prove that the Soul retired.
         use std::io::Read;
-        let f = match std::fs::File::open(&self.profiles) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(String::new()),
-            Err(_) => return None,
+        let Ok(f) = std::fs::File::open(&self.profiles) else {
+            return Profile::Unavailable;
         };
-        if f.metadata().ok()?.len() > 4 * 1024 * 1024 {
-            return None;
+        const LIMIT: u64 = 4 * 1024 * 1024;
+        if f.metadata().map_or(true, |m| m.len() > LIMIT) {
+            return Profile::Unavailable;
         }
         let mut raw = String::new();
-        f.take(4 * 1024 * 1024).read_to_string(&mut raw).ok()?;
+        if f.take(LIMIT + 1).read_to_string(&mut raw).is_err() || raw.len() as u64 > LIMIT {
+            return Profile::Unavailable;
+        }
         let mut name = String::new();
         for line in raw.lines() {
             let words: Vec<_> = line.split_whitespace().collect();
@@ -162,19 +171,25 @@ impl Runtime {
                 continue;
             }
             if words.first() == Some(&"retired") {
-                return None;
+                return Profile::Retired;
             }
-            if words.first() == Some(&"words")
-                && let Some(hex) = words.get(2)
-                && *hex != "-"
-            {
-                name = String::from_utf8(from_hex(hex).ok()?).ok()?;
-                if name.len() > 256 {
-                    return None;
+            if words.first() == Some(&"words") {
+                let Some(hex) = words.get(2) else {
+                    return Profile::Unavailable;
+                };
+                if *hex != "-" {
+                    let Some(decoded) = from_hex(hex).ok().and_then(|b| String::from_utf8(b).ok())
+                    else {
+                        return Profile::Unavailable;
+                    };
+                    if decoded.len() > 256 {
+                        return Profile::Unavailable;
+                    }
+                    name = decoded;
                 }
             }
         }
-        Some(name)
+        Profile::Available(name)
     }
     fn gap(&self, grant: Grant) {
         let changed = self.store().gap(&grant.to_text()).unwrap_or(false);
@@ -186,6 +201,7 @@ impl Runtime {
         let mut subscription: Option<(u64, tokio::sync::mpsc::Receiver<Vec<u8>>)> = None;
         let mut recipient: Option<Recipient> = None;
         let mut subscribed_stream = None;
+        let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
         loop {
@@ -200,18 +216,31 @@ impl Runtime {
                     let _ = self.store().register(&grant.to_text(), hash, now());
                 }
             }
-            if !self.valid(gw, grant) {
+            let profile = self.profile(grant);
+            if !self.authorized(gw, grant) || matches!(profile, Profile::Retired) {
                 if let Some((n, _)) = subscription.take() {
                     gw.views.end(n);
                 }
                 let _ = self.store().remove(&grant.to_text());
                 break;
             }
+            let available = matches!(profile, Profile::Available(_));
+            if available && !metadata_available {
+                self.notify(); // Retry delivery after an unavailable export recovers.
+            }
+            metadata_available = available;
+            if !available {
+                if let Some((n, _)) = subscription.take() {
+                    gw.views.end(n);
+                }
+                recipient = None;
+                self.gap(grant);
+            }
             tokio::select! {
                 _ = closing.changed() => break,
                 _ = retry.tick() => {
                     let name = self.profile(grant);
-                    let fresh = match name { Some(name) => self.resolve(gw,grant,&name,0).await, None => None };
+                    let fresh = match name { Profile::Available(name) => self.resolve(gw,grant,&name,0).await, _ => None };
                     match fresh {
                         Some((r,stream)) => {
                             if recipient.as_ref().is_none_or(|old| old.body != r.body || old.name != r.name) || subscription.is_none() || subscribed_stream != Some(stream) {
@@ -394,5 +423,151 @@ fn source_sequence(item: &[u8]) -> Option<u64> {
     match m.get(&1)? {
         Value::Uint(n) => Some(*n),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+    use crate::inbox::{Item, Kind};
+    use crate::token::{Token, Tokens};
+    use replica::ids::{Id, Scope};
+
+    fn fixture(label: &str) -> (PathBuf, Arc<Runtime>, Arc<Gateway>, Grant, Token) {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../.local/inbox-5751")
+            .join(label);
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        let grant = Grant::Actor(Actor::Soul(Id::new(Scope([5; 16]), 1).unwrap()));
+        let token = Token::issue(grant).unwrap();
+        let mut tokens = Tokens::default();
+        tokens.add(grant, token.hash());
+        let gw = Gateway::new(tokens, vec![], Arc::new(|_| {}));
+        let runtime = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+        std::fs::write(
+            &runtime.profiles,
+            format!("words {} 416461\n", grant.to_text()),
+        )
+        .unwrap();
+        runtime
+            .store()
+            .register(&grant.to_text(), token.hash(), now())
+            .unwrap();
+        for (id, words) in [
+            ("retained", "kept words".into()),
+            ("overflow", "x".repeat(4097)),
+        ] {
+            runtime
+                .store()
+                .put(
+                    &grant.to_text(),
+                    Item {
+                        id: id.into(),
+                        kind: Kind::Whisper,
+                        speaker: Id::new(Scope([6; 16]), 1).unwrap(),
+                        words: Some(words),
+                        said_at: now(),
+                        invitation: None,
+                    },
+                    now(),
+                )
+                .unwrap();
+        }
+        (path, runtime, gw, grant, token)
+    }
+    fn contents(frame: &str) -> (Json, Json, Json) {
+        let value = json::parse(frame).unwrap();
+        let inbox = value.get("inbox").unwrap();
+        (
+            inbox.get("items").unwrap().clone(),
+            inbox.get("losses").unwrap().clone(),
+            inbox.get("lossId").unwrap().clone(),
+        )
+    }
+    #[tokio::test]
+    async fn second_valid_token_preserves_recipient_replay_and_losses() {
+        let (path, runtime, gw, grant, first) = fixture("rotation-regression");
+        let before = runtime.frame(&gw, grant).unwrap();
+        let second = Token::issue(grant).unwrap();
+        gw.tokens.write().unwrap().add(grant, second.hash());
+        runtime.register(&gw, grant, second.hash()).unwrap();
+        let after = runtime.frame(&gw, grant).unwrap();
+        let (items, losses, loss_id) = contents(&before);
+        let (later_items, later_losses, later_id) = contents(&after);
+        assert_eq!(
+            later_items.arr().unwrap().len(),
+            1,
+            "second device must not discard retained words"
+        );
+        assert_eq!(
+            later_items.arr().unwrap()[0].get("id"),
+            items.arr().unwrap()[0].get("id")
+        );
+        assert_eq!((later_losses, later_id), (losses, loss_id));
+        gw.tokens.write().unwrap().revoke(&second.hash());
+        assert!(
+            runtime.frame(&gw, grant).is_some(),
+            "another valid token still authorizes the recipient"
+        );
+        let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+        assert_eq!(
+            contents(&reopened.frame(&gw, grant).unwrap())
+                .0
+                .arr()
+                .unwrap()
+                .len(),
+            1
+        );
+        gw.tokens.write().unwrap().revoke(&first.hash());
+        assert!(runtime.frame(&gw, grant).is_none());
+        runtime.capture(&gw, grant).await;
+        assert!(!runtime.store().entries.contains_key(&grant.to_text()));
+        gw.closing.send_replace(true);
+        tokio::task::yield_now().await;
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[tokio::test]
+    async fn unavailable_profiles_pause_without_deleting_and_retirement_revokes() {
+        let (path, runtime, gw, grant, _) = fixture("profile-regression");
+        let before = contents(&runtime.frame(&gw, grant).unwrap());
+        for invalid in [
+            vec![b'x'; 4 * 1024 * 1024 + 1],
+            format!("words {} invalid-hex\n", grant.to_text()).into_bytes(),
+            vec![0xff],
+        ] {
+            std::fs::write(&runtime.profiles, invalid).unwrap();
+            assert!(runtime.frame(&gw, grant).is_none());
+            runtime.ack(&gw, grant, r#"{"inboxAck":{"ids":["retained"]}}"#);
+            let capture = runtime.capture(&gw, grant);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), capture)
+                    .await
+                    .is_err(),
+                "unavailable metadata must pause the worker, not revoke registration"
+            );
+            assert!(runtime.store().entries.contains_key(&grant.to_text()));
+            std::fs::write(
+                &runtime.profiles,
+                format!("words {} 416461\n", grant.to_text()),
+            )
+            .unwrap();
+            let restored = contents(&runtime.frame(&gw, grant).unwrap());
+            assert_eq!(restored.0.arr().unwrap().len(), 1);
+            assert_eq!(
+                (restored.1, restored.2),
+                (before.1.clone(), before.2.clone())
+            );
+        }
+        std::fs::remove_file(&runtime.profiles).unwrap();
+        assert!(
+            runtime.frame(&gw, grant).is_none(),
+            "missing export is unavailable, not proof of non-retirement"
+        );
+        std::fs::write(&runtime.profiles, format!("retired {}\n", grant.to_text())).unwrap();
+        assert!(runtime.frame(&gw, grant).is_none());
+        runtime.capture(&gw, grant).await;
+        assert!(!runtime.store().entries.contains_key(&grant.to_text()));
+        std::fs::remove_dir_all(path).unwrap();
     }
 }

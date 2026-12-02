@@ -253,11 +253,7 @@ impl Store {
         Ok(())
     }
     pub fn register(&mut self, grant: &str, hash: [u8; 32], now: i64) -> io::Result<()> {
-        let old = self
-            .entries
-            .get(grant)
-            .filter(|e| e.hash == hash && e.until > now)
-            .cloned();
+        let old = self.entries.get(grant).filter(|e| e.until > now).cloned();
         if old.is_none() && !self.entries.contains_key(grant) && self.entries.len() >= REGISTRATIONS
         {
             return Err(io::Error::other("inbox-registration-full"));
@@ -277,6 +273,8 @@ impl Store {
             complete: false,
             since: now,
         });
+        // Retention belongs to the authenticated recipient, not one device token.
+        e.hash = hash;
         e.until = now.saturating_add(TTL);
         e.expire(now);
         self.commit(grant, e)
@@ -569,6 +567,7 @@ mod tests {
             .unwrap()
             .str()
             .unwrap();
+        s.remove("a").unwrap(); // An explicit revocation starts a new retention generation.
         s.register("a", [2; 32], 1000).unwrap();
         s.put("a", large, 1000).unwrap();
         s.ack("a", &[], Some(old)).unwrap();
