@@ -1,0 +1,118 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:shared_meal",
+  "owner": "thing",
+  "links": {
+    "cook": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "diner": { "n": 2, "from": "body", "most": 12, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "by_the_pot": { "role": "stand", "at_mm": [0, 0, -1600] }
+  },
+  "slots": {
+    "at_the_pot": { "admits": "body", "most": 1, "at_mm": [0, 0, -1600], "stand": "by_the_pot" }
+  },
+  "geometry": { "bounds_mm": [900, 1000, 3400] },
+  "roles": {
+    "cook": { "need": "required", "places": { "in": "this", "slots": ["at_the_pot"] } },
+    "diner": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 6000 } }
+  },
+  "forms": {
+    "take_the_pot": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "effects": [
+        { "change": "link", "link": "cook", "from": "actor", "event": "took_the_pot" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_pot" }
+      ]
+    },
+    "sit_down_to_eat": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "parent", "anchor": "this", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+      "steps": [
+        { "step": "walk_to", "point": { "arg": "seat" } },
+        { "step": "sit", "slot": { "arg": "seat" } }
+      ],
+      "effects": [
+        { "change": "link", "link": "diner", "from": "actor", "event": "sat_down_to_eat" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }
+      ]
+    },
+    "step_away_from_the_pot": {
+      "who": { "link": "cook" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "cook", "from": "actor", "event": "stepped_away_from_the_pot" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_pot" }
+      ]
+    },
+    "leave_the_table": {
+      "who": { "link": "diner" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "rise" }],
+      "effects": [
+        { "change": "unlink", "link": "diner", "from": "actor", "event": "left_the_table" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [0, 735, 0], "size": [900, 40, 2400], "round": 8, "tint": "wood" },
+        { "kind": "box", "at": [-390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [-390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [0, 357, 0], "size": [120, 715, 2160], "tint": "wood" },
+        { "kind": "lathe", "at": [0, 755, -950], "profile": [[0, 0], [150, 0], [175, 200], [155, 200], [135, 25], [0, 25]], "segments": 12, "tint": "iron" },
+        { "kind": "cyl", "at": [0, 930, -950], "r": 150, "h": 16, "segments": 12, "tint": "soup" },
+        { "kind": "lathe", "at": [-270, 755, -400], "profile": [[0, 0], [50, 0], [95, 80], [85, 80], [45, 12], [0, 12]], "segments": 10, "tint": "shell" },
+        { "kind": "cyl", "at": [-270, 805, -400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        { "kind": "lathe", "at": [270, 755, -400], "profile": [[0, 0], [50, 0], [95, 80], [85, 80], [45, 12], [0, 12]], "segments": 10, "tint": "shell" },
+        { "kind": "cyl", "at": [270, 805, -400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        { "kind": "lathe", "at": [-270, 755, 400], "profile": [[0, 0], [50, 0], [95, 80], [85, 80], [45, 12], [0, 12]], "segments": 10, "tint": "shell" },
+        { "kind": "cyl", "at": [-270, 805, 400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        { "kind": "lathe", "at": [270, 755, 400], "profile": [[0, 0], [50, 0], [95, 80], [85, 80], [45, 12], [0, 12]], "segments": 10, "tint": "shell" },
+        { "kind": "cyl", "at": [270, 805, 400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        { "kind": "box", "at": [0, 800, 0], "size": [140, 90, 260], "round": 40, "tint": "bread" }
+      ],
+      "palette": { "wood": "#8a6440", "iron": "#454b50", "soup": "#d88b3b", "shell": "#e7ddbd", "bread": "#c8934f" },
+      "tags": ["food", "table", "meal"]
+    }
+  },
+  "text": {
+    "card": "A shared meal: one Soul cooks at the pot, others sit on seats near the table.",
+    "gathering": "gathering",
+    "meal": "meal",
+    "dinner": "dinner",
+    "howto_cook": "Take the pot and stay as long as you cook; step away from the pot to go.",
+    "howto_eat": "Sit down to eat on a seat near the table; leave the table to go."
+  },
+  "card": { "text": "card", "category": "gathering", "synonyms": ["meal", "dinner"] },
+  "howtos": {
+    "cook": { "text": "howto_cook", "steps": [{ "form": "take_the_pot" }, { "form": "step_away_from_the_pot" }] },
+    "eat": { "text": "howto_eat", "steps": [{ "form": "sit_down_to_eat" }, { "form": "leave_the_table" }] }
+  }
+}
