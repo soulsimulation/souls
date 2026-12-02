@@ -464,3 +464,35 @@ fn missing_part_geometry_or_definition_is_unproved_not_clear() {
     );
     assert!(unknown.to_json().contains("kind entry"));
 }
+
+#[test]
+fn incremental_public_part_changes_the_observed_body_verdict() {
+    use replica::stream::public::{context, digest, project};
+    use replica::stream::StreamPart;
+    use replica::pose::{HandOff, Owner};
+    let (entries,kinds)=pinned();
+    let mut state=base();
+    let row=[0,0,100,100,0,0,2500,0,0].into_iter().map(Value::Uint).collect();
+    state.nodes.insert(id(10),node(WALL,id(2),None,Vec3::ZERO,BTreeMap::from([(12,Value::Array(vec![Value::Array(row)]))])));
+    state.nodes.get_mut(&id(3)).unwrap().place=node(BODY,id(2),None,Vec3::new(2_000_000,0,0),body_fields()).place;
+    let (header,before)=capture(&state,&kinds);
+    let base=baseline(&header,&state,0).unwrap();
+    let mut session=Session::new(entries,Some(CATALOGUE.to_owned()),(id(2),Vec3::new(-4_000_000,0,-4_000_000)),false);
+    let hex=|b:&[u8]|b.iter().map(|x|format!("{x:02x}")).collect::<String>();
+    session.command(&obj(vec![("op",text("baseline")),("header",text(hex(header.stored()))),("baseline",text(hex(&base)))])).unwrap();
+    let first=session.command(&obj(vec![("op",text("inspect"))])).unwrap();
+    assert_eq!(first.get("proved"),Some(&J::Bool(true)),"{}",first.to_json());
+    assert!(first.get("faults").unwrap().arr().unwrap().is_empty());
+    let p=node_pose(&node(BODY,id(2),None,Vec3::ZERO,body_fields())).unwrap();
+    let part=replica::effects::Part::of_effects(header.hash().to_bytes(),vec![effect(0,id(3),vec![Change::Motion(HandOff {node:id(3),at:500_000,from:Owner::Mover,to:Owner::Mover,pose:p,linear:Vec3::ZERO,angular:Vec3::ZERO})])]).unwrap();
+    state.apply(&header,&part).unwrap();
+    let after=project(&header,&state).unwrap();
+    let ctx=context(&base,&before,&after,state.next,&[],&[(id(3),state.next)]).unwrap();
+    let wire=StreamPart {number:0,from:0,to:500_000,first:0,entries:1,part:part.stored().to_vec(),hash:Some(digest(&after).unwrap()),gaps:vec![],carried:vec![]};
+    let Value::Map(mut encoded)=replica::encode::decode(&wire.to_bytes().unwrap()).unwrap().value else {panic!()};
+    encoded.insert(10,Value::Bytes(ctx));
+    session.command(&obj(vec![("op",text("part")),("bytes",text(hex(&encode(&Value::Map(encoded)).unwrap()))),("deferred",J::Bool(true))])).unwrap();
+    session.command(&obj(vec![("op",text("verify"))])).unwrap();
+    let changed=session.command(&obj(vec![("op",text("inspect"))])).unwrap();
+    assert!(changed.to_json().contains("soul-stuck"),"{}",changed.to_json());
+}
