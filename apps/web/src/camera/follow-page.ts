@@ -189,6 +189,7 @@ export class NewFollow {
   private readonly sceneMode: '1' | 'cycle' | null;
   private readonly groups: GroupFinder | null;
   private sceneT = 0; private sceneOf: string | null = null; private sceneFrom = 0; private group: Group | null = null;
+  private member = ''; private memberTurn = -1;
 
   constructor() {
     this.space = new OwnSpace(this.world.space.map, new ViewRoses(this.world.space.map));
@@ -289,11 +290,17 @@ export class NewFollow {
     this.groups.update(this.sceneT, f.step, { bodies, activities: [...acts.values()] });
     const g = this.group = this.groups.of(f.id);
     if (!g || this.sceneT - g.since < SCENE_AGE) { this.sceneOf = null; return own; }
-    if (g.id !== this.sceneOf) { this.sceneOf = g.id; this.sceneFrom = this.sceneT; }
+    if (g.id !== this.sceneOf) { this.sceneOf = g.id; this.sceneFrom = this.sceneT; this.memberTurn = -1; }
     const turn = this.sceneMode === 'cycle' ? Math.floor((this.sceneT - this.sceneFrom) / CYCLE) : 0;
     if (turn % 2 === 1) {
-      // the member's closer view is Follow's own subject for it, with the scene: the most active, else the followed Soul
-      const lead = g.cast[0], keen = bodies.find((b) => b.id === lead)?.active ? lead : f.id;
+      // the member's closer view is Follow's own subject for it, with the scene: the most active, else the followed
+      // Soul, chosen once per turn (chosen each frame, it flapped as gestures began and ended: cut pairs half a second
+      // apart on the first reel)
+      if (this.memberTurn !== turn || !f.entities[this.member]) {
+        const lead = g.cast[0];
+        this.member = bodies.find((b) => b.id === lead)?.active ? lead : f.id; this.memberTurn = turn;
+      }
+      const keen = this.member;
       const member = keen === f.id ? own : this.subject({ ...f, id: keen }) ?? own;
       return { ...member, scene: g.scene };
     }
