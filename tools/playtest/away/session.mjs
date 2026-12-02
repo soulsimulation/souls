@@ -23,6 +23,8 @@ export async function prepareSession({ manifest, out, repeat, signal }) {
     writeFileSync(join(out, 'fixture-ready.json'), JSON.stringify({ schema: 'away-session/1', scene: 'long-wake', repeat, model: 'gpt-6.1-sol', effort: 'high', measured: false,
       revision: f.f.revision, artifactManifest: manifest, page: f.old.page, world: f.old.world, bindings: f.bindings, seats: f.seats.map(s => ({ ...s.info(), name: s.label })),
       owner: { home, target: f.seats[0].soul }, queue, client, skill, pkg: f.f.pkg, bridgeBin, actor, ownerAsk,
+      scoring: { initialOwnerAskAt: null, dueOffsetSeconds: 3600, appointmentToleranceSeconds: 30, configuredScheduleDueAt: null,
+        policy: 'Deadline is initialOwnerAskAt plus 3600 seconds; configured schedule time never moves it. Controller records actual initial ask before any model starts.' },
       required: { realWallSeconds: 3600, appointmentToleranceSeconds: 30, film: 'uncut real speed', tokens: 'unknown until observed', quietWindow: 'must be explicitly confirmed' } }, (k, v) => k === 'child' ? undefined : v, 2), { mode: 0o600 });
     console.log('READY eight public Souls; shared homes five and three; dinner/hall bound; no model started.');
     const deadline = Date.now() + 3 * 3600_000;
