@@ -20,6 +20,14 @@ for f in content/kinds/food/shared_meal.json packages/conformance/conformance/sh
   tools/playtest/join-once/cases.mjs tools/playtest/join-once/join-once.mjs; do
   git show "$MEAL:$f" > "$f"
 done
+# With "main-ground", the engine is built with the branch base's ground rule (no box under a slot-less table's top),
+# for comparison; the file is put back from this commit when the job ends.
+GROUND=v2/crates/sim/src/ground/scene.rs
+if [ "${2:-}" = main-ground ]; then
+  git show bac33c40cf28c4e65ee7fabb4d71a49b8f6ea35c:$GROUND > "$GROUND"
+  trap 'git show HEAD:$GROUND > "$GROUND"' EXIT
+  echo "ground: the branch base's"
+fi
 node tools/assets/pull.mjs --set web,runtime,test --quiet
 npx -y pnpm@10.27.0 --filter web build
 node tools/assets/mars-web.mjs
