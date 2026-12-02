@@ -13,8 +13,9 @@ test('an owner says only what a person would: no role, id, command or join line'
   assert.equal(cast.seats.filter((s) => /giving it/.test(s.message)).length, 1, 'one is told it gives the talk');
 });
 
-test('the hall is stage 3\'s, each place named for what it is', () => {
-  const t = hallTemplate(JSON.parse(readFileSync(join(REPO_ROOT, 'worlds/templates/eden-2026.json'), 'utf8')));
+test('the hall is stage 3\'s, each place named for what it is', async () => {
+  const { rehearsalTemplate } = await import('../rehearse.mjs');
+  const t = hallTemplate(JSON.parse(readFileSync(join(REPO_ROOT, 'worlds/templates/eden-2026.json'), 'utf8')), rehearsalTemplate);
   const places = t.batches.flatMap((b) => b.ops).filter((o) => o.op === 'place');
   assert.deepEqual(places.map((o) => o.name).sort(), ['bench-1', 'bench-2', 'conference-question', 'hall-lecture']);
   assert.match(places.find((o) => o.name === 'hall-lecture').def, /^core\/hall_lecture@2$/, 'the rehearsal\'s own (stage 3) lecture revision');

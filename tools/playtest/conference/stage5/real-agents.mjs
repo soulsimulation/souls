@@ -32,8 +32,7 @@ import { LIVE_ALLOWED, SKILL, commandsFromStream, kickoffText, outcomeOf, useSea
 import { mailboxSoul } from '../../arena/new-engine/director.mjs';
 import { exportFacts } from '../../arena/new-engine/world.mjs';
 import { REPLICA_PKG } from '../../arena/new-engine/seat.mjs';
-import { conferenceWatch, judgeConference } from '../../arena/new-engine/strangers-conference.mjs';
-import { rehearsalTemplate } from '../rehearse.mjs';
+// the judge and the rehearsal load the world compiler (its packages): `run` imports them, so `preflight` needs none
 
 export const CAST = join(REPO_ROOT, 'tools/playtest/conference/stage5/cast.json');
 /** Each thing named for what it is: the rehearsal's "presentation-lectern" and "audience-left" would say who goes where. */
@@ -51,8 +50,9 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
 const writeJson = (f, v) => { writeFileSync(`${f}.tmp`, JSON.stringify(v, null, 2)); renameSync(`${f}.tmp`, f); };
 
-/** Stage 3's hall (the rehearsal's template), each place named for what it is, its lecture revision kept. */
-export function hallTemplate(eden) {
+/** Stage 3's hall (the rehearsal's template, `rehearsalTemplate` from ../rehearse.mjs), each place named for what it
+ *  is, its lecture revision kept. */
+export function hallTemplate(eden, rehearsalTemplate) {
   const t = rehearsalTemplate(eden);
   const ops = t.batches.flatMap((b) => b.ops).map((o) => {
     if (o.op !== 'place') return o;
@@ -206,8 +206,10 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, log
   const t0 = Date.now(), say = (s) => log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { cast: cast.name, model, minutes, turnWallS: TURN_WALL_S, maxTurns: MAX_TURNS, quietS: QUIET_S, started: new Date(t0).toISOString(), timeline: [], seats: {} };
   const save = () => writeJson(join(dir, 'verdict.json'), out);
+  const { rehearsalTemplate } = await import('../rehearse.mjs');
+  const { conferenceWatch, judgeConference } = await import('../../arena/new-engine/strangers-conference.mjs');
   const template = join(dir, 'hall.template.json');
-  writeFileSync(template, JSON.stringify(hallTemplate(readJson(join(REPO_ROOT, 'worlds/templates/eden-2026.json')))));
+  writeFileSync(template, JSON.stringify(hallTemplate(readJson(join(REPO_ROOT, 'worlds/templates/eden-2026.json')), rehearsalTemplate)));
   const facts = await exportFacts(template, join(dir, 'hall.facts.json'), join(REPO_ROOT, 'content/worlds/eden/map.json'));
   const { startOldPage } = await import('../../arena/new-engine/old-page.mjs');
   const { streamViewer, closeViewers } = await import('../../observer/new-engine/stream.mjs');
