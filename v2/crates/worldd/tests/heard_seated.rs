@@ -174,7 +174,7 @@ fn heard(b: &mut Bodies) -> Result<Vec<(Id, BTreeSet<Id>)>, Refusal> {
         .collect())
 }
 
-/// The lectern's standing place (`content/kinds/hall/lecture.json`): slot 1 at the floor, its stand point 300 mm away.
+/// A standing place like the lectern's (`content/kinds/hall/lecture.json`): slot 1 at the floor, stand point 300 mm off.
 const LECTERN: &str = "{1: 1, 2: 0, 3: [0, 300]}";
 
 fn lectern() -> Id {

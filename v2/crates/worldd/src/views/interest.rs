@@ -21,7 +21,7 @@ use replica::pose::{Frame, Pose, Support};
 use replica::tree::Tree;
 use sim::index::Index;
 
-/// A body enters the set closer than [`ENTER`] and leaves it at [`LEAVE`] or farther: the rule speech shares (B11).
+/// A body enters the set closer than [`ENTER`] and leaves it at [`LEAVE`] or farther. Talk reaches [`LEAVE`] (#5788).
 pub use sim::speech::{ENTER, LEAVE};
 
 /// The node a pose stands on, and where on it (x, z µm): the surface it stands on, else its frame.

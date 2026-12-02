@@ -14,10 +14,10 @@
 //!   answered from the bodies within [`LEAVE`] of it, never a scan of the hall ([`Hearing::holders`]).
 //! - **Resolved at write.** [`said`] gives the record for an utterance the controller started this tick: the words'
 //!   reference, the reach, the public audience and the hearers as they are at that instant.
-//! - **Each tick** (#3231): after the controller's step the world's tick calls [`heard`], which brings the sets up to
-//!   date from the bodies that moved and gives each started utterance's record, and writes each as [`entry`] says. The
-//!   view tier reads the entry from the log and addresses it to each hearer's subscription
-//!   (`worldd::views::subscription`, R4's addressed queue).
+//! - **Each tick** (#3231): after the controller's step the world's tick calls [`heard`], which gives each started
+//!   utterance's record (since #5788 it no longer brings the interest sets up to date: no reach reads them), and
+//!   writes each as [`entry`] says. The view tier reads the entry from the log and addresses it to each hearer's
+//!   subscription (`worldd::views::subscription`, R4's addressed queue).
 //!
 //! - **A reach from a closed list** (E13, #2784; `replica::speech::Reach`), resolved by [`said_by`] against what
 //!   carries a voice ([`Carriers`]): a whisper is heard by the one named body within the world's whisper radius and
@@ -239,10 +239,9 @@ pub fn said_by(
     }
 }
 
-/// One tick of speech, run by the world's tick after the controller's step: brings every body's interest set up to
-/// date (`bodies` are every body the world holds; only those that moved, came or went are worked out again), then
-/// gives the record of each utterance the step started (`Stepped::said`), its hearers as they are now, in order.
-/// [`heard_by`] with the default radii, no activity and no device.
+/// One tick of speech, run by the world's tick after the controller's step: the record of each utterance the step
+/// started (`Stepped::said`), its hearers as they are now, in order. [`heard_by`] with the default radii, no activity
+/// and no device.
 pub fn heard(
     hearing: &mut Hearing,
     index: &Index,
@@ -258,15 +257,15 @@ pub fn heard(
     heard_by(hearing, index, &carriers, bodies, started)
 }
 
-/// [`heard`], each utterance resolved by its reach against `carriers` ([`said_by`]).
+/// [`heard`], each utterance resolved by its reach against `carriers` ([`said_by`]). Since #5788 no reach reads the
+/// interest sets, so a tick no longer works them out: `_bodies` keeps the callers' shape.
 pub fn heard_by(
     hearing: &mut Hearing,
     index: &Index,
     carriers: &Carriers,
-    bodies: impl IntoIterator<Item = Id>,
+    _bodies: impl IntoIterator<Item = Id>,
     started: &[(Id, Line, Micros)],
 ) -> Vec<(Id, Said)> {
-    hearing.update(index, bodies);
     started
         .iter()
         .filter(|(speaker, line, _)| refused(carriers, *speaker, line).is_none())

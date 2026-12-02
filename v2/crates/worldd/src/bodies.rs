@@ -41,8 +41,8 @@
 //!   moves; a change of frame is a leave and an arrive inside the zone first. So the tree, interest and the public
 //!   stream follow the bodies ([`Bodies::motion`]).
 //!
-//! - **Who hears** (#3369). After each step of the controller the bodies call `sim::speech::heard`, which brings every
-//!   body's interest set up to date and gives each utterance the step started its hearers as they are then; the world
+//! - **Who hears** (#3369). After each step of the controller the bodies call `sim::speech::heard`, which gives each
+//!   utterance the step started its hearers as they are then (talk: every body within its reach, #5788); the world
 //!   writes each as `sim::speech::entry` says ([`Bodies::heard`]).
 //!
 //! Not here: I7's accept-then-resolve (one answer, at the move's end), plans (I9).
