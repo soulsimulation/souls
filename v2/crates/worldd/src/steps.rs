@@ -17,6 +17,13 @@ pub(crate) struct Walk {
 }
 
 impl Engine {
+    /// A taken/failed preparation is not the terminal answer to an accepted safe-release request.
+    pub fn member_leave_pending(&self, tree: &Tree, intent: Id) -> bool {
+        self.activities.ids().into_iter().any(|activity| {
+            pending_member_leave(tree, activity).is_some_and(|leave| leave.id == intent)
+        })
+    }
+
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
         let mut tree = live.frozen();
@@ -137,6 +144,31 @@ impl Engine {
 
 /// The parent activity whose live memberships authorize an ordinary working crew. This is provenance, not progress.
 pub const F_MEMBER_ACTIVITY: u64 = 152;
+
+/// An explicit leave waiting for safe support: intent, Soul, body, original parent target.
+/// No motion phase is stored: recovery reads the real part and crew.
+pub const F_MEMBER_LEAVE: u64 = 154;
+
+pub(super) fn pending_member_leave(tree: &Tree, activity: Id) -> Option<Act> {
+    let Value::Array(ids) = tree
+        .node(tree.handle(activity)?)?
+        .fields()
+        .get(&F_MEMBER_LEAVE)?
+    else {
+        return None;
+    };
+    let [intent, soul, body, target] = ids.as_slice() else {
+        return None;
+    };
+    Some(Act {
+        id: read_id(intent).ok()?,
+        soul: read_id(soul).ok()?,
+        body: read_id(body).ok()?,
+        target: Some(read_id(target).ok()?),
+        verb: Verb::Leave,
+        params: BTreeMap::new(),
+    })
+}
 
 fn parent_activity(tree: &Tree, activity: Id) -> Option<Id> {
     read_id(
@@ -951,35 +983,83 @@ mod leave_tests {
 
     #[test]
     fn last_parent_member_leave_releases_its_walking_child_with_leave_provenance() {
-        leave_child(false, false, false, false);
+        leave_child(LeaveCase::Walking);
     }
 
     #[test]
     fn parent_leave_releases_a_carrier_immediately_and_keeps_the_load_until_it_rests() {
-        leave_child(true, false, false, false);
+        leave_child(LeaveCase::Carrying);
     }
 
     #[test]
     fn member_recovery_uses_current_join_and_revocation_returns_to_world_recovery() {
-        leave_child(false, true, false, false);
+        leave_child(LeaveCase::Recovery);
     }
 
     #[test]
-    fn last_standing_holder_leave_accepts_safe_lowering_before_release() {
-        leave_child(false, false, true, false);
+    fn last_standing_holder_leave_waits_durably_without_a_lowering_capability() {
+        leave_child(LeaveCase::Waiting);
     }
 
     #[test]
     fn explicit_lower_keeps_its_cause_on_later_contact_samples() {
-        leave_child(true, false, false, true);
+        leave_child(LeaveCase::LowerCause);
     }
 
     #[test]
     fn standing_holder_leave_is_immediate_when_another_real_holder_remains() {
-        leave_child(true, false, true, false);
+        leave_child(LeaveCase::RemainingHolder);
     }
 
-    fn leave_child(carrying: bool, check_recovery: bool, standing: bool, lower: bool) {
+    #[test]
+    fn direct_child_pending_leave_preserves_its_target_across_restart() {
+        leave_child(LeaveCase::DirectChild);
+    }
+
+    #[test]
+    fn pending_frame_leave_waits_for_helper_then_lowers_and_finishes_once() {
+        leave_child(LeaveCase::LowerCompletion);
+    }
+
+    fn flush(e: &mut Engine, tree: &mut Tree) {
+        for mut effect in std::mem::take(&mut e.out) {
+            effect.envelope.sequence = tree.next();
+            tree.apply(
+                &e.header,
+                &Part::of_effects(e.header.hash().to_bytes(), vec![effect]).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum LeaveCase {
+        Walking,
+        Carrying,
+        Recovery,
+        Waiting,
+        LowerCause,
+        RemainingHolder,
+        DirectChild,
+        LowerCompletion,
+    }
+
+    fn leave_child(case: LeaveCase) {
+        let carrying = matches!(
+            case,
+            LeaveCase::Carrying | LeaveCase::LowerCause | LeaveCase::RemainingHolder
+        );
+        let completion = matches!(case, LeaveCase::LowerCompletion);
+        let check_recovery = matches!(case, LeaveCase::Recovery);
+        let standing = matches!(
+            case,
+            LeaveCase::Waiting
+                | LeaveCase::RemainingHolder
+                | LeaveCase::DirectChild
+                | LeaveCase::LowerCompletion
+        );
+        let lower = matches!(case, LeaveCase::LowerCause);
+        let direct = matches!(case, LeaveCase::DirectChild);
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
         let mut tree = imported.tree;
@@ -993,7 +1073,9 @@ mod leave_tests {
         let body_name = n(
             "test:member_body@12200000000000000000000000000000000000000000000000000000000000000002",
         );
-        let load_name = n(if standing {
+        let load_name = n(if completion {
+            "mars:rack_upright_12ft@12200000000000000000000000000000000000000000000000000000000000000004"
+        } else if standing {
             "mars:test_post@12200000000000000000000000000000000000000000000000000000000000000004"
         } else {
             "test:member_load@12200000000000000000000000000000000000000000000000000000000000000004"
@@ -1039,7 +1121,7 @@ mod leave_tests {
             let mut plan = kind("thing");
             plan.children.insert("test:member_activity".into());
             plan.slots
-                .insert(1, BTreeSet::from(["mars:test_post".into()]));
+                .insert(1, BTreeSet::from([plain(load_name.as_str()).to_owned()]));
             rules.kinds.insert(plan_name.as_str().into(), plan);
             rules
                 .kinds
@@ -1087,9 +1169,24 @@ mod leave_tests {
                 height: 0,
             },
         };
-        let partner_at = Vec3::new(at.x - 2_000_000, at.y, at.z);
+        let frame_entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/rack_upright_12ft.json"
+        ))
+        .unwrap();
+        let frame_spec = sim::activity::carry::raise::Spec::of(&frame_entry).unwrap();
+        let side = frame_spec.half_width + sim::activity::carry::raise::SIDE;
+        let part_at = if completion {
+            Vec3::new(at.x - side, at.y, at.z)
+        } else {
+            at
+        };
+        let partner_at = Vec3::new(
+            at.x - if completion { 2 * side } else { 2_000_000 },
+            at.y,
+            at.z,
+        );
         let mut bodies = vec![(body, at)];
-        if carrying {
+        if carrying || completion {
             bodies.push((partner, partner_at));
         }
         let mut put = crate::carrier::entry(
@@ -1159,7 +1256,7 @@ mod leave_tests {
             beat: false,
             follows: None,
         };
-        if carrying {
+        if carrying || completion {
             let mut other = ak.roles[0].clone();
             other.name = partner_role.clone();
             ak.roles.push(other);
@@ -1174,7 +1271,10 @@ mod leave_tests {
                     Change::Create {
                         node: plan,
                         kind: plan_name,
-                        pose,
+                        pose: Pose {
+                            position: part_at,
+                            ..pose
+                        },
                         audience: Audience::Everyone,
                         fields: BTreeMap::new(),
                     },
@@ -1231,7 +1331,7 @@ mod leave_tests {
             intent: mint.mint().unwrap(),
             at: 1_000,
         };
-        if carrying {
+        if carrying || completion {
             e.activities
                 .join(
                     &mut tree,
@@ -1261,7 +1361,7 @@ mod leave_tests {
         e.activities
             .join(&mut tree, &mut mint, &mut c, join, body, child, &role, 1)
             .unwrap();
-        if carrying {
+        if carrying || completion {
             e.activities
                 .join(
                     &mut tree,
@@ -1276,6 +1376,23 @@ mod leave_tests {
                 .unwrap();
         }
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
+        if completion {
+            // Setup begins a valid two-person crew, then one actual holder leaves before the measured request.
+            for activity in [child, parent] {
+                e.activities
+                    .leave(
+                        &mut tree,
+                        &mut c,
+                        &mut e.moves,
+                        &mut e.due,
+                        &mut mint,
+                        partner_join,
+                        partner,
+                        activity,
+                    )
+                    .unwrap();
+            }
+        }
         if !lower {
             let mut mark = crate::carrier::entry(
                 &tree,
@@ -1346,26 +1463,56 @@ mod leave_tests {
             e.carries.insert(child, carry);
         }
         if standing {
-            let entries = Json::Obj(
-                [
-                    (
-                        "mars:test_stage",
-                        include_str!("../../sim/src/structure/fixtures/test_stage.json"),
-                    ),
-                    (
-                        "mars:test_post",
-                        include_str!("../../sim/src/structure/fixtures/test_post.json"),
-                    ),
-                    (
-                        "mars:test_rail",
-                        include_str!("../../sim/src/structure/fixtures/test_rail.json"),
-                    ),
-                ]
-                .into_iter()
-                .map(|(name, text)| (name.into(), replica::rules::json::parse(text).unwrap()))
-                .collect(),
-            );
-            e = e.with_structure(&Arc::new(entries));
+            let stage = include_str!("../../sim/src/structure/fixtures/test_stage.json");
+            let stage = if completion {
+                stage.replace("mars:test_post", "mars:rack_upright_12ft")
+            } else {
+                stage.to_owned()
+            };
+            let entries = Arc::new(Json::Obj(vec![
+                (
+                    "mars:test_stage".into(),
+                    replica::rules::json::parse(&stage).unwrap(),
+                ),
+                (
+                    if completion {
+                        "mars:rack_upright_12ft"
+                    } else {
+                        "mars:test_post"
+                    }
+                    .into(),
+                    if completion {
+                        frame_entry
+                    } else {
+                        replica::rules::json::parse(include_str!(
+                            "../../sim/src/structure/fixtures/test_post.json"
+                        ))
+                        .unwrap()
+                    },
+                ),
+                (
+                    "mars:test_rail".into(),
+                    replica::rules::json::parse(include_str!(
+                        "../../sim/src/structure/fixtures/test_rail.json"
+                    ))
+                    .unwrap(),
+                ),
+                (
+                    "mars:deck_beam".into(),
+                    replica::rules::json::parse(include_str!(
+                        "../../../../content/kinds/construction/deck_beam.json"
+                    ))
+                    .unwrap(),
+                ),
+                (
+                    "test:member".into(),
+                    replica::rules::json::parse(
+                        r#"{"state":{"member_steps":{"default":"assembly"}}}"#,
+                    )
+                    .unwrap(),
+                ),
+            ]));
+            e = e.with_loads(&entries).with_structure(&entries);
             assert!(
                 e.asm
                     .as_ref()
@@ -1413,17 +1560,175 @@ mod leave_tests {
         assert_ne!(c.input(body).unwrap().velocity, Vec3::ZERO);
         e.member_waits
             .insert(parent, ("member.part-missing".into(), "waiting".into()));
+        let original_target = if direct { child } else { parent };
         let leave = Act {
             id: mint.mint().unwrap(),
             soul,
             body,
             verb: Verb::Leave,
-            target: Some(parent),
+            target: Some(original_target),
             params: BTreeMap::new(),
         };
         e.act(&tree, &mut c, &mut Slots::new(), &town, &leave, 2_000)
             .unwrap();
+        if completion {
+            assert_eq!(
+                c.input(body).unwrap().velocity,
+                Vec3::ZERO,
+                "pending holder stops its stale walk"
+            );
+            flush(&mut e, &mut tree);
+            assert!(e.member_leave_pending(&tree, leave.id));
+            e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 2_050);
+            flush(&mut e, &mut tree);
+            assert_eq!(e.member_waits[&parent].0, "raise.crew-too-small");
+            assert!(e.activities.holder(body).is_some());
+            assert!(e.asm.as_ref().unwrap().ready.is_empty());
+            assert!(!e.answered.iter().any(|answer| *answer == leave.id));
+
+            // A new current member joins the parent once; the runner must supply the working-crew join.
+            let helper_join = Ask {
+                soul: partner_soul,
+                intent: mint.mint().unwrap(),
+                at: 3_000,
+            };
+            e.activities.next = tree.next();
+            e.activities
+                .join(
+                    &mut tree,
+                    &mut mint,
+                    &mut c,
+                    helper_join,
+                    partner,
+                    parent,
+                    &partner_role,
+                    1,
+                )
+                .unwrap();
+            e.activities.stream.clear();
+            e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 3_000);
+            flush(&mut e, &mut tree);
+            assert!(
+                e.activities
+                    .members(child)
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.body == partner && m.intent == helper_join.intent)
+            );
+            e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 3_050);
+            flush(&mut e, &mut tree);
+            let (ready, refused) = e.assembled();
+            assert!(refused.is_empty());
+            assert_eq!(ready.len(), 1);
+            let ready = &ready[0];
+            assert_eq!(ready.step, crate::assembly::Step::Taken);
+            assert_eq!(ready.intent, leave.id);
+            e.asm
+                .as_ref()
+                .unwrap()
+                .structure()
+                .check(&tree, &ready.effects)
+                .unwrap();
+            e.out.extend(ready.effects.clone());
+            flush(&mut e, &mut tree);
+            e.part_written(ready, true, 3_050, &tree);
+            flush(&mut e, &mut tree);
+            assert!(e.waits(leave.id));
+            assert!(e.member_leave_pending(&tree, leave.id));
+            assert!(!e.answered.iter().any(|answer| *answer == leave.id));
+            let mut samples = 0;
+            for now in (53_050..=30_003_050).step_by(50_000) {
+                c.step(&town.surfaces, 50_000, now);
+                let mut sampled = tree.frozen();
+                e.raise_tick(&mut sampled, &mut c, &town, now);
+                e.collect(None);
+                e.asm
+                    .as_ref()
+                    .unwrap()
+                    .structure()
+                    .check(&tree, &e.out)
+                    .unwrap();
+                assert!(
+                    e.out
+                        .iter()
+                        .all(|effect| effect.envelope.cause == Cause::Intent(leave.id))
+                );
+                flush(&mut e, &mut tree);
+                if e.raising.contains_key(&child) {
+                    samples += 1;
+                    let contacts = holds_on(&tree, child).unwrap();
+                    assert_eq!(contacts.phase, super::raise::LOWER);
+                    assert_eq!(contacts.holds.len(), 2);
+                    assert!(contacts.holds.iter().all(|h| c.body(h.body).is_some()));
+                    let pose = sim::ground::scene::xform_to(
+                        &tree,
+                        tree.handle(load).unwrap(),
+                        tree.handle(ground).unwrap(),
+                    )
+                    .unwrap();
+                    let carriers: Vec<_> = contacts
+                        .holds
+                        .iter()
+                        .map(|h| crate::assembly::Carrier {
+                            body: h.body,
+                            feet: c.body(h.body).unwrap().pose.position,
+                            reach: Slots::new().reach_of(h.body),
+                            grip: h.at,
+                            hands: Some(h.hands),
+                        })
+                        .collect();
+                    crate::assembly::out_of_reach(&carriers, (pose.pos, pose.rot)).unwrap();
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                        Some(child)
+                    );
+                    assert!(e.activities.holder(body).is_some());
+                    assert!(!e.answered.iter().any(|answer| *answer == leave.id));
+                } else {
+                    break;
+                }
+            }
+            assert!(
+                samples > 20,
+                "continuous lowering, not one final-pose batch"
+            );
+            assert!(!e.raising.contains_key(&child));
+            assert_eq!(
+                holds_on(&tree, child).unwrap().phase,
+                sim::activity::carry::grips::RELEASED
+            );
+            let placed = tree.node(tree.handle(load).unwrap()).unwrap();
+            assert_eq!(placed.parent(), Some(ground));
+            assert_eq!(placed.slot(), None);
+            e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 30_053_050);
+            flush(&mut e, &mut tree);
+            assert!(e.activities.holder(body).is_none());
+            assert!(c.claims(body).unwrap().running().is_empty());
+            assert_eq!(
+                e.answered
+                    .iter()
+                    .filter(|answer| **answer == leave.id)
+                    .count(),
+                1
+            );
+            assert!(!e.rerun.iter().any(|act| act.id == leave.id));
+            assert!(!e.member_leave_pending(&tree, leave.id));
+            e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 30_103_050);
+            assert_eq!(
+                e.answered
+                    .iter()
+                    .filter(|answer| **answer == leave.id)
+                    .count(),
+                1
+            );
+            return;
+        }
         if standing && !carrying {
+            assert_eq!(
+                c.input(body).unwrap().velocity,
+                Vec3::ZERO,
+                "pending holder stops its stale walk"
+            );
             // The last holder remains physically present until a continuous, admitted lowering completes.
             // An instantaneous Step::Laid batch is not a lowering interval.
             assert!(e.activities.holder(body).is_some());
@@ -1432,11 +1737,50 @@ mod leave_tests {
                     .get(&child)
                     .is_some_and(|acts| acts.iter().any(|a| a.id == leave.id))
             );
-            assert!(
-                e.raising.contains_key(&child)
-                    || e.carries.get(&child).is_some_and(Carry::lowering)
-            );
             assert!(e.asm.as_ref().unwrap().ready.is_empty());
+            let current = e.member_tree(&tree).unwrap();
+            assert_eq!(pending_member_leave(&current, child).unwrap().id, leave.id);
+            assert_eq!(
+                pending_member_leave(&current, child).unwrap().target,
+                Some(original_target)
+            );
+            e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 2_050);
+            assert_eq!(e.member_waits.get(&parent).unwrap().0, "raise.no-foot");
+            assert!(!e.raising.contains_key(&child));
+            assert_eq!(c.body(body).unwrap().pose.position, at);
+            e.asm
+                .as_ref()
+                .unwrap()
+                .structure()
+                .check(&tree, &e.out)
+                .unwrap();
+            // Restart from committed effects, discard transient held acts, and restore ordinary activity claims.
+            let current = e.member_tree(&tree).unwrap();
+            for (b, _) in &bodies {
+                let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
+                for driver in drivers {
+                    c.release(*b, driver).unwrap();
+                }
+            }
+            e.out.clear();
+            e.held.clear();
+            e.restore(&current, &mut c, &mut Slots::new()).unwrap();
+            let pending = &e.held[&child];
+            assert_eq!(pending.len(), 1);
+            assert_eq!(
+                (
+                    pending[0].id,
+                    pending[0].soul,
+                    pending[0].body,
+                    pending[0].target
+                ),
+                (leave.id, soul, body, Some(original_target))
+            );
+            assert!(e.activities.holder(body).is_some());
+            assert_eq!(
+                e.member_recovery_word(&current, child, body, 2_100),
+                (2_100, Actor::Soul(soul), Cause::Intent(leave.id))
+            );
             return;
         }
         assert!(
