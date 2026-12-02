@@ -112,8 +112,12 @@ function agentOf({ seat, model, log, limited }) {
         .then((r) => {
           sessionId = r.sessionId ?? sessionId;
           writeFileSync(join(seat.folder, '..', `${seat.name}.turn-${n}.jsonl`), r.stream.map((e) => JSON.stringify(e)).join('\n') + '\n');
+          // what the agent's session was given beyond the client and its skill: its tools, skills and agents (a seat in
+          // a folder below a checkout must see none of the checkout's own)
+          const init = r.stream.find((e) => e.type === 'system' && e.subtype === 'init');
           Object.assign(rec, { wallMs: r.wallMs, exit: r.exit, timedOut: r.timedOut, toolCalls: r.toolCalls, finalText: r.finalText,
-            tokensOut: r.usage?.outputTokens ?? null });
+            tokensOut: r.usage?.outputTokens ?? null,
+            session: init ? { tools: init.tools ?? null, skills: init.skills ?? null, agents: init.agents ?? null, mcp: (init.mcp_servers ?? []).length, model: init.model ?? null } : null });
           log(`${seat.name}: turn ${n} ended in ${Math.round((r.wallMs ?? 0) / 1000)} s, ${r.toolCalls.length} tools${r.timedOut ? ', timed out' : ''}`);
           if (usageLimited(r)) limited(seat.name);
         }, (e) => { rec.error = String(e.message ?? e).slice(0, 300); log(`${seat.name}: turn ${n} failed`); })
@@ -308,7 +312,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
     for (const [i, s] of seats.entries()) {
       const a = agents[i], turns = a?.turns ?? [];
       writeJson(join(s.folder, '..', `${s.name}.summary.json`), { name: s.name, message: cast.seats[i].message, turns: summaryOf(turns) });
-      out.seats[s.name] = { ...out.seats[s.name], turns: turns.length, timedOut: turns.filter((t) => t.timedOut).length, commands: turns.reduce((n, t) => n + commandsFromStream(t.toolCalls ?? []).length, 0) };
+      out.seats[s.name] = { ...out.seats[s.name], session: turns[0]?.session ?? null, turns: turns.length, timedOut: turns.filter((t) => t.timedOut).length, commands: turns.reduce((n, t) => n + commandsFromStream(t.toolCalls ?? []).length, 0) };
       s.cli('quit');
     }
     closeViewers();
