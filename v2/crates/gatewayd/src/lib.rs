@@ -8,7 +8,9 @@
 //!   first frame each way is T10's (`v2/docs/intents.md` rule 12); sign-in follows it, by header or first message.
 //! - [`token`]: what a token grants, its SHA-256 alone stored, compared in constant time, revocable.
 //! - [`world_link`]: one local socket to the world; intents not yet answered are kept and sent again on reconnect.
-//! - [`resume`]: a client resumes its stream from a cursor, or is told by name that it must start again.
+//! - [`resume`]: a client resumes its stream from a cursor, or is told by name that it must start again. A grant
+//!   with no socket for [`RESUME_WINDOW`], and no intent still out, is let go whole ([`Gateway::let_go_idle`]), so
+//!   memory follows the Souls connected lately, not every Soul seen since the gateway started.
 //! - [`gate`]: the gate a world's intents pass through while it moves to another machine (O9, #2828).
 //! - [`receipts`]: one line per answered intent in the world's receipts file, for the operator's usage roll-up.
 //! - [`creator`]: a page signed in with W1's session exchanges it for a short token for the world's one creator (W5,
@@ -186,11 +188,46 @@ pub const REPLACED: u16 = 4001;
 /// The query a sign-in that must not take the Soul from a live socket carries on its URL (`?free=1`).
 pub const FREE: &str = "free=1";
 
+/// How long a grant with no socket signed in is kept for a resume, µs: 10 min, twice the longest a client waits
+/// before it signs in again by itself (a dropped socket within 5 s; a replaced one asks every 5 min whether the Soul
+/// is free, `REPLACED_RETRY_MS` in `v2/client/src/daemon`). Counted from its last socket or frame, and only once the
+/// link holds none of its intents: an act still going keeps its grant. A client back later is told
+/// `stream.cannot-resume` and compares by hash, as after a gateway restart.
+pub const RESUME_WINDOW: u64 = 600_000_000;
+
+/// How often grants past [`RESUME_WINDOW`] are let go; every [`GAUGE_EVERY`]th time the hub's gauge is logged.
+pub const TIDY: std::time::Duration = std::time::Duration::from_secs(30);
+/// Every how many [`TIDY`]s the hub's gauge is logged (5 min).
+pub const GAUGE_EVERY: u64 = 10;
+
 #[derive(Default)]
 struct Hub {
     next_session: u64,
     /// Per grant (by its actor's bytes): its kept frames and the sockets signed in for it.
     grants: BTreeMap<Vec<u8>, Held>,
+    /// The grants let go ([`Gateway::let_go_idle`]): the newest sequence sent for each, told at its next sign-in
+    /// (#4978). A few dozen bytes a grant, against a held grant's frames.
+    gone: BTreeMap<Vec<u8>, u64>,
+    /// How many grants were let go since the gateway started (the gauge).
+    let_go: u64,
+}
+
+impl Hub {
+    /// The grant `key`'s place, made if it has none; one let go before keeps its newest sequence, and its frames start
+    /// after a gap ([`Kept::after_gap`]).
+    fn held(&mut self, key: Vec<u8>) -> &mut Held {
+        let gone = &mut self.gone;
+        self.grants
+            .entry(key)
+            .or_insert_with_key(|k| match gone.remove(k) {
+                Some(newest) => Held {
+                    kept: Kept::after_gap(),
+                    newest,
+                    ..Held::default()
+                },
+                None => Held::default(),
+            })
+    }
 }
 
 #[derive(Default)]
@@ -217,6 +254,8 @@ struct Held {
     /// A Soul's grant: the newest sequence the gateway sent to the world for it, from any of its clients. Each sign-in
     /// is told it, so a client that takes the Soul from another numbers its next intent after the other's (#4978).
     newest: u64,
+    /// When a socket last signed in or left, or a frame was last kept or told for it (the steady clock, µs).
+    last: u64,
 }
 
 /// An intent out on a shared grant: the session that sent it, and the newest session signed in then. A socket signed
@@ -401,7 +440,8 @@ impl Gateway {
         let behind = Arc::new(tokio::sync::Notify::new());
         hub.next_session += 1;
         let session = hub.next_session;
-        let held = hub.grants.entry(grant.key()).or_default();
+        let held = hub.held(grant.key());
+        held.last = times::stamp();
         if !shared(grant) {
             held.sessions.clear();
             held.mailed.clear();
@@ -481,6 +521,7 @@ impl Gateway {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(&grant.key()) {
             held.sessions.remove(&session);
+            held.last = times::stamp();
             if held.sessions.is_empty() {
                 held.said_listening = false;
                 self.tell_watchers(&grant.key(), mailbox::agent(grant, false, false));
@@ -508,7 +549,7 @@ impl Gateway {
         }
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let newest = hub.next_session;
-        let held = hub.grants.entry(grant.key()).or_default();
+        let held = hub.held(grant.key());
         let other = |s: u64| s != session && held.sessions.contains_key(&s);
         if held
             .senders
@@ -547,7 +588,7 @@ impl Gateway {
     ) -> Result<(), &'static str> {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let newest = hub.next_session;
-        let held = hub.grants.entry(grant.key()).or_default();
+        let held = hub.held(grant.key());
         if held.sessions.keys().any(|s| *s > session) {
             return Err(AGENT_REPLACED);
         }
@@ -763,6 +804,7 @@ impl Gateway {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(key) {
             held.newest = held.newest.max(sequence);
+            held.last = times::stamp();
             let to = held.route(Answering {
                 sequence,
                 ends: true,
@@ -810,7 +852,8 @@ impl Gateway {
     /// sockets [`Held::route`] names. A socket whose queue is full is let go; it resumes from its cursor.
     pub fn deliver(&self, key: Vec<u8>, a: Answering, at: Cursor, frame: Vec<u8>) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        let held = hub.grants.entry(key.clone()).or_default();
+        let held = hub.held(key.clone());
+        held.last = times::stamp();
         // #4978: an answer names a sequence sent for the grant, also one sent before the gateway restarted.
         held.newest = held.newest.max(a.sequence);
         self.answered(held, &key, &frame);
@@ -818,6 +861,54 @@ impl Gateway {
         let trace = world_link::delivery_trace(&frame);
         let to = held.route(a);
         self.queue(held, &to, frame, trace.as_ref());
+    }
+
+    /// Lets go of every grant with no socket signed in for [`RESUME_WINDOW`] before `now` (the steady clock, µs)
+    /// whose intents the link no longer holds, so none of them can still be answered: its kept frames, its intents
+    /// noted out and all else it held. Its newest sequence is remembered ([`Hub::held`]). How many were let go.
+    pub fn let_go_idle(&self, now: u64) -> usize {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let idle: Vec<Vec<u8>> = hub
+            .grants
+            .iter()
+            .filter(|(key, h)| {
+                h.sessions.values().all(|l| l.frames.is_closed())
+                    && now.saturating_sub(h.last) >= RESUME_WINDOW
+                    && !self.link.holds(key)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &idle {
+            if let Some(h) = hub.grants.remove(key) {
+                hub.gone.insert(key.clone(), h.newest);
+            }
+        }
+        hub.let_go += idle.len() as u64;
+        idle.len()
+    }
+
+    /// The hub's gauge, one log line: grants held and those with a socket, frames kept and their bytes, intents noted
+    /// out, answered intents remembered, intents the link holds, grants let go so far and those remembered.
+    pub fn gauge(&self) -> String {
+        let unanswered = self.link.unanswered();
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut live, mut frames, mut bytes, mut out, mut ended) = (0, 0, 0, 0, 0);
+        for h in hub.grants.values() {
+            live += usize::from(h.sessions.values().any(|l| !l.frames.is_closed()));
+            let (f, b) = h.kept.size();
+            frames += f;
+            bytes += b;
+            out += h.senders.len();
+            ended += h.ended.len();
+        }
+        format!(
+            "hub: {} grants, {live} with a socket, {frames} frames kept ({} KiB), {out} intents noted out, {ended} \
+             answered remembered, {unanswered} unanswered at the link, {} let go, {} remembered let go",
+            hub.grants.len(),
+            bytes >> 10,
+            hub.let_go,
+            hub.gone.len(),
+        )
     }
 
     /// Queues `frame` to the sockets `to` of `held`; one whose queue is full (or closed) is let go.
@@ -870,6 +961,18 @@ impl Gateway {
                     );
                 }
             }
+        }
+    }
+}
+
+/// Lets go of idle grants every [`TIDY`] ([`Gateway::let_go_idle`]) and logs the hub's gauge every [`GAUGE_EVERY`]th
+/// time, for as long as the gateway runs.
+pub async fn tidy(gw: Arc<Gateway>) {
+    for n in 1u64.. {
+        tokio::time::sleep(TIDY).await;
+        gw.let_go_idle(times::stamp());
+        if n % GAUGE_EVERY == 0 {
+            (gw.log)(&gw.gauge());
         }
     }
 }
@@ -1294,5 +1397,114 @@ mod tests {
             mailbox::agent(creator, false, false)
         );
         drop((page, agent));
+    }
+
+    impl Gateway {
+        /// How many grants the hub holds.
+        fn grants_held(&self) -> usize {
+            self.hub.lock().unwrap().grants.len()
+        }
+    }
+
+    /// A version value, as a client gives its cursor.
+    fn version(sequence: u64) -> Value {
+        let c = at(sequence);
+        Value::Array(vec![
+            c.place.0,
+            c.place.1,
+            Value::Uint(c.epoch),
+            Value::Uint(c.sequence),
+        ])
+    }
+
+    fn resume_from(gw: &Gateway, g: Grant, sequence: u64) -> Attached {
+        gw.attach(g, Some(&version(sequence)), 1, Arc::new(Who::default()))
+    }
+
+    #[test]
+    fn a_grant_with_no_socket_is_kept_for_the_resume_window_and_let_go_after() {
+        let gw = gateway();
+        let soul = grant("soul");
+        let a = sign_in(&gw, soul);
+        assert_eq!(gw.holding(soul, 7, a.session, 1), Ok(()));
+        gw.deliver(soul.key(), ends(7), at(1), b"seven".to_vec());
+        gw.deliver(soul.key(), ends(8), at(2), b"eight".to_vec());
+        let left = times::stamp();
+        gw.detach(soul, a.session);
+        drop(a);
+        // Inside the window: kept, and a client back resumes from its cursor.
+        assert_eq!(gw.let_go_idle(left + RESUME_WINDOW - 1), 0);
+        let mut back = resume_from(&gw, soul, 1);
+        assert_eq!(back.outcome, resume::RESUMED);
+        assert_eq!(back.replay, [b"eight".to_vec()]);
+        assert!(got(&mut back).is_empty());
+        // A socket signed in is never let go, however long.
+        assert_eq!(gw.let_go_idle(u64::MAX), 0);
+        gw.detach(soul, back.session);
+        drop(back);
+        // Past the window: let go whole.
+        assert_eq!(gw.let_go_idle(times::stamp() + RESUME_WINDOW), 1);
+        assert_eq!(gw.grants_held(), 0);
+        assert!(gw.gauge().contains("1 let go"), "{}", gw.gauge());
+        // A frame for it now (an answer handed on from before) starts after a gap: a cursor from before it cannot
+        // resume, since frames between were let go unseen; the newest sequence sent for it is still told.
+        gw.deliver(soul.key(), ends(9), at(5), b"nine".to_vec());
+        let late = resume_from(&gw, soul, 2);
+        assert_eq!(late.outcome, resume::CANNOT_RESUME);
+        assert_eq!(late.newest, 9);
+        drop(late);
+        let fresh = resume_from(&gw, soul, 5);
+        assert_eq!(
+            fresh.outcome,
+            resume::CANNOT_RESUME,
+            "at the first frame after the gap"
+        );
+    }
+
+    #[test]
+    fn a_grant_with_an_intent_still_out_is_kept() {
+        let gw = gateway();
+        gw.link.set_wake(Arc::new(|| {}));
+        let soul = grant("soul");
+        let Grant::Actor(actor) = soul else {
+            unreachable!("a Soul's grant")
+        };
+        let a = sign_in(&gw, soul);
+        assert_eq!(gw.holding(soul, 3, a.session, 1), Ok(()));
+        let sent = gw
+            .link
+            .submit(soul.key(), actor, 3, vec![3], times::stamp(), 600_000_000);
+        assert_eq!(sent, world_link::Sent::Sent);
+        gw.detach(soul, a.session);
+        drop(a);
+        let past = times::stamp() + RESUME_WINDOW;
+        assert_eq!(gw.let_go_idle(past), 0, "its answer may still come");
+        // The link gives it up (C8): answered by the gateway, and the grant goes after a window from then.
+        let told = times::stamp();
+        for (key, actor, sequence, reason) in gw.link.overdue(u64::MAX) {
+            gw.tell(
+                &key,
+                sequence,
+                socket::refused(actor, sequence, reason, gw.link.now()),
+            );
+        }
+        assert_eq!(gw.let_go_idle(told + RESUME_WINDOW - 1), 0, "told just now");
+        assert_eq!(gw.let_go_idle(times::stamp() + RESUME_WINDOW), 1);
+    }
+
+    #[test]
+    fn a_thousand_grants_that_leave_are_all_let_go_after_the_window() {
+        let gw = gateway();
+        for n in 0..1000u64 {
+            let g = Grant::parse(&format!("soul-{n:032x}-1")).unwrap();
+            let a = sign_in(&gw, g);
+            for s in 1..=300 {
+                gw.deliver(g.key(), ends(s), at(s), vec![0; 64]);
+            }
+            gw.detach(g, a.session);
+        }
+        assert_eq!(gw.grants_held(), 1000);
+        assert_eq!(gw.let_go_idle(times::stamp() + RESUME_WINDOW), 1000);
+        assert_eq!(gw.grants_held(), 0);
     }
 }
