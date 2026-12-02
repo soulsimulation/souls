@@ -1378,6 +1378,21 @@ impl Controller {
         at: Micros,
         threads: usize,
     ) -> Stepped {
+        // TEMPORARY trace (#5726): where each stepped body is, every tick. Removed before any PR.
+        #[allow(clippy::disallowed_methods)]
+        if std::env::var("SIT_TRACE_5726").is_ok() {
+            for (id, s) in &self.bodies {
+                let p = s.moved.pose;
+                eprintln!(
+                    "pos-trace at={at} dt={dt} body={} slot={:?} x={} y={} z={}",
+                    replica::world_model::show(*id),
+                    p.frame.slot,
+                    p.position.x,
+                    p.position.y,
+                    p.position.z
+                );
+            }
+        }
         let mut out = Stepped::default();
         for id in std::mem::take(&mut self.woken) {
             if let Some(s) = self.rested.get_mut(&id) {

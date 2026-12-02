@@ -114,10 +114,28 @@ async function film({ url, dir, size = { width: 1280, height: 720 } }) {
   const page = await context.newPage();
   mkdirSync(join(dir, 'frames'), { recursive: true });
   await page.goto(url, { waitUntil: 'load', timeout: 120_000 });
+  // TEMPORARY (#5726): every drawn frame, where the page depicts each Soul (its entity's p) and where it draws its
+  // ankles (the people layer's bones), with the tick it depicts. Removed before any PR.
+  await page.evaluate(() => {
+    const w = window; w.__feet = [];
+    const loop = () => {
+      const e = w.__soulsEntity;
+      if (e) {
+        try {
+          const r = e.residents(); const tf = e.transportFrame(); const b = tf.bones || {};
+          w.__feet.push({ t: Math.round(performance.now()), tick: tf.tick, dt: tf.dt, r: r.map((x) => ({ id: x.id, body: x.body, p: x.p, feet: b[x.body]?.feet ?? null, act: x.activity })) });
+        } catch (err) { w.__feetErr = String(err); }
+      }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
   let n = 0, shooting = true;
   const shots = (async () => { while (shooting) { await page.screenshot({ path: join(dir, 'frames', `f${String(n++).padStart(4, '0')}.png`) }).catch(() => {}); await sleep(1000); } })();
   return { page, stop: async () => {
     shooting = false; await shots;
+    const feet = await page.evaluate(() => ({ err: window.__feetErr ?? null, souls: window.__soulsEntity?.gameFrame?.().souls ?? null, frames: window.__feet ?? [] })).catch((e) => ({ err: String(e), frames: [] }));
+    writeFileSync(join(dir, 'page-feet.json'), JSON.stringify(feet));
     const video = page.video();
     await context.close();
     if (video) await video.saveAs(join(dir, 'page.webm'));
