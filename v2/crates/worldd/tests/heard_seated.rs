@@ -283,7 +283,8 @@ fn a3_listeners_seated_four_metres_from_the_lectern_hear_both_lines() {
     let audience: BTreeSet<Id> = (1..=4).map(listener).collect();
     for (_, words, hearers) in &said {
         println!(
-            "A3: {words:?} heard by {} of 4 seated listeners; the passer-by 6 m off {}",
+            "A3: line {} heard by {} of 4 seated listeners; the passer-by 6 m off {}",
+            words.counter() - 8_999,
             hearers.intersection(&audience).count(),
             if hearers.contains(&listener(99)) {
                 "hears it"
