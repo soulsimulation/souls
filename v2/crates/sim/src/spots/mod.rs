@@ -1462,8 +1462,9 @@ impl Spots {
 
     /// Drops every table in which no place is held (world-memory-growth): a table is its target's geometry and its
     /// holders, and one with no holder is made again, the same, by [`Table::new`] when its target is next asked, as
-    /// [`Spots::invalidate_geometry`] makes them all again. The tables held are kept whole, so no grant moves.
-    fn sweep(&mut self) {
+    /// [`Spots::invalidate_geometry`] makes them all again. The tables held are kept whole, so no grant moves. Public
+    /// so a test may drop them at every pass (`tests/spot_drops.rs`).
+    pub fn sweep(&mut self) {
         let held = |tb: &Table| tb.places.iter().any(|p| p.holder.is_some());
         self.owners.retain(|_, m| {
             m.retain(|_, tb| held(tb));
