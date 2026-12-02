@@ -29,7 +29,7 @@ test('each holder\'s distance is from its own body to its own hands, through the
   assert.deepEqual(t.members.map((m) => m.mm), [350, 350]);
 });
 
-test('a counted holder who walked off is still counted, and its distance says where it is (#5644, 7288468161)', () => {
+test('a counted holder who walked off is still counted, and its distance says where it is (#5644)', () => {
   const h = only(held({ bodies: [[4.9595 + 0.98, 5.604], [3.0405, 5.604]] }));
   assert.deepEqual([h.counted, h.members.map((m) => m.mm)], [2, [1330, 350]]);
   // two holders who changed ends are not at their own hands, though somebody is at each end

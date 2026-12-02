@@ -16,11 +16,12 @@
 // Everything the driver knows that the Souls' own `look` and each answer's `next` do not tell it is listed in
 // `OUTSIDE` (E305.2) and written into the run's record, `<dir>/first-build.json`.
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { pairSeat } from '../arena/new-engine/seat.mjs';
 import { pairCreator } from './rack-bay.mjs';
+import {localRuntime} from './input-path.mjs';
 
 export const TEMPLATE = 'worlds/templates/empty/genesis.json';
 export const FACTS = 'worlds/templates/empty/facts.json';
@@ -268,7 +269,8 @@ async function idOf(seat, title) {
 async function main() {
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
-  const dir = resolve(opt('dir', join(REPO_ROOT, '.local/first-build', stamp)));
+  const {dir, env} = localRuntime(REPO_ROOT, opt('dir', join(REPO_ROOT, '.local/first-build', stamp)));
+  Object.assign(process.env, env);
   mkdirSync(dir, { recursive: true });
   const log = (s) => console.error(`first-build: ${s}`);
   const out = { outside: OUTSIDE, steps: [], again: [], marks: [], feeds: [] };

@@ -14,10 +14,11 @@
 // fields), and of each command's answer only what `keep` allows. A Soul's answer is parsed in memory and never written
 // or printed. It opens no seat's files. Fake minds; loopback; nothing is deleted.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
+import {localOutputPath, localRuntime} from './input-path.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { startWorld, stopWorld } from '../arena/new-engine/world.mjs';
 import { CLI, REPLICA_PKG, lastJson, pairSeat, seatEnv } from '../arena/new-engine/seat.mjs';
@@ -213,11 +214,12 @@ class Setup extends Error {}
 
 async function main() {
   const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : null; };
-  const which = Number(opt('world')), dir = resolve(opt('dir') ?? ''), worldDir = join(dir, 'w');
+  const which = Number(opt('world'));
+  const dir = localOutputPath(REPO_ROOT, opt('dir') ?? ''), worldDir = join(dir, 'w');
   if (![1, 2, 3].includes(which) || !opt('dir')) { console.error('--world 1|2|3 --dir <new folder>'); return 4; }
-  if (worldDir.length > 48) { console.error(`the world's path is ${worldDir.length} characters, more than 48`); return 4; }
   if (existsSync(dir)) { console.error('the folder is already there'); return 4; }
-  mkdirSync(dir);
+  const {env} = localRuntime(REPO_ROOT, dir);
+  Object.assign(process.env, env);
   const t0 = Date.now(), codes = namesInSource(), events = [], samples = [], numbers = [], seats = {}, bodies = {};
   const out = { world: which, script: 'the script chooses every command: this checks the steps, not independent Souls', steps: [], reads: {}, outs: {} };
   const save = () => writeFileSync(join(dir, 'check.json'), JSON.stringify(out, null, 1));
@@ -226,7 +228,7 @@ async function main() {
   const known = (id) => !!viewer?.nodes.has(pageKey(id));
   // one client command by a seat; its answer stays in memory, and only `keep`'s part of it is written
   const run = (who, words) => new Promise((ok) => {
-    const s = seats[who], p = spawn(process.execPath, [CLI, ...words, '--soul', s.soul], { cwd: s.folder, env: seatEnv(s.home), stdio: ['ignore', 'pipe', 'ignore'] });
+    const s = seats[who], p = spawn(process.execPath, [CLI, ...words, '--soul', s.soul], { cwd: s.folder, env: {...seatEnv(s.home), TMPDIR: env.TMPDIR, DATA_DIR: env.DATA_DIR}, stdio: ['ignore', 'pipe', 'ignore'] });
     let text = '';
     const t = setTimeout(() => p.kill('SIGKILL'), 120_000);
     p.stdout.on('data', (d) => { text += d; });
