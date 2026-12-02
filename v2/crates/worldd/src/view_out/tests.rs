@@ -5646,7 +5646,9 @@ fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
     let behind = out.durable_cursor();
     out.wait_written().unwrap();
     let written = began.elapsed();
-    println!("8 parts cut in {cut:?}, written in {written:?}; acknowledged at the last cut: {behind}");
+    println!(
+        "8 parts cut in {cut:?}, written in {written:?}; acknowledged at the last cut: {behind}"
+    );
     assert_eq!(out.public_player().next(), 8, "a part a record");
     assert!(
         written >= Duration::from_millis(8 * 300),

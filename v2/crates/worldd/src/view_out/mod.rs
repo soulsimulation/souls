@@ -2022,8 +2022,7 @@ impl Disk<'_> {
     /// A pointer naming `shown` is on the disk.
     fn shown(&self, shown: Option<i64>) {
         if let Some(at) = shown {
-            self.shown
-                .store(at, std::sync::atomic::Ordering::Relaxed);
+            self.shown.store(at, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -2096,7 +2095,10 @@ impl FilesThread {
         self.refused()?;
         let bytes = op.bytes();
         self::io::files_queued(bytes);
-        let sent = self.tx.as_ref().is_some_and(|tx| tx.send((op, bytes)).is_ok());
+        let sent = self
+            .tx
+            .as_ref()
+            .is_some_and(|tx| tx.send((op, bytes)).is_ok());
         if !sent {
             self::io::files_taken(bytes);
             return Err(fault("stream-write", "the part writer's thread is gone"));
@@ -2391,7 +2393,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         let durable = Arc::new(std::sync::atomic::AtomicU64::new(self.chunk_start));
         // A test's slow disk or staged kill is the part writer's, not this thread's.
         #[cfg(test)]
-        let staged = (self::io::SLOW_SYNC_MS.replace(0), self::io::KILL_AT.replace(0));
+        let staged = (
+            self::io::SLOW_SYNC_MS.replace(0),
+            self::io::KILL_AT.replace(0),
+        );
         let refused: Arc<std::sync::Mutex<Option<Refusal>>> = Arc::default();
         let (durable_w, refused_w) = (Arc::clone(&durable), Arc::clone(&refused));
         let thread = std::thread::Builder::new()
