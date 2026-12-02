@@ -144,7 +144,7 @@ fn wants(body: Body, target: Target, to: Vec3, map: &Arc<Versions>) -> Wants {
             crossing: None,
             carried: false,
             staying: false,
-            rests: false,
+            lost_place: false,
             spot: Some((target, order)),
         }]),
         places: vec![(body, target, order)],

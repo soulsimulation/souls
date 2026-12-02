@@ -2977,11 +2977,11 @@ impl World for Town {
         {
             return Err(refusal("body-class-unprepared", "standing spot geometry"));
         }
-        // The bodies at rest that ask for no place (#5617): no place near one is granted. A body on its way somewhere
-        // (a walk to a thing, walked out by the world) is not at rest. Their ground is read only when an ask is answered.
+        // The bodies at rest that lost a place and ask for none (#5617): no place within a holder's room of one is
+        // granted. Their ground is read only when an ask is answered.
         let others = marks
             .iter()
-            .filter(|m| m.rests && m.spot.is_none() && !m.carried && m.crossing.is_none())
+            .filter(|m| m.lost_place && m.spot.is_none() && !m.carried && m.crossing.is_none())
             .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
             .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
             .collect::<Vec<_>>();

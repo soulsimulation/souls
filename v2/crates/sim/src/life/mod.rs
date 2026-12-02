@@ -471,6 +471,7 @@ impl Life {
         runner.runs.retain(|r| r.body != body);
         runner.fields.remove(&body);
         runner.staying.remove(&body);
+        runner.unheld.remove(&body);
         runner.ended.remove(&body);
         runner.asks.remove(&body);
         runner.granted.remove(&body);

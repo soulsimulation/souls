@@ -603,6 +603,10 @@ pub struct Runner {
     pub runs: Vec<Run>,
     /// The bodies staying where they are by their own order (E3's order; a scripted marker here): no run moves them.
     pub staying: BTreeSet<Id>,
+    /// The bodies standing where they held a place this runner never had: put back where the log had them standing at
+    /// a restart, which builds a new runner with no asks (#5617). Each keeps a body's room from the spot tables until a
+    /// skill next runs on it ([`Runner::start`]).
+    pub unheld: BTreeSet<Id>,
     pub tick: Micros,
     /// World time, µs: the end of the last tick.
     pub now: Micros,
@@ -1055,6 +1059,7 @@ impl Runner {
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
+            unheld: BTreeSet::new(),
             tick,
             now: 0,
             ended: BTreeMap::new(),
@@ -1120,6 +1125,7 @@ impl Runner {
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
+        self.unheld.remove(&body);
         self.runs.push(Run {
             body,
             driver,
@@ -1198,8 +1204,13 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks) =
-            (&self.controller, &self.fields, &self.staying, &self.asks);
+        let (controller, fields, staying, asks, unheld) = (
+            &self.controller,
+            &self.fields,
+            &self.staying,
+            &self.asks,
+            &self.unheld,
+        );
         let bodies: Vec<&Moved> = controller.bodies().collect();
         let running = self.running_bodies();
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
@@ -1215,9 +1226,13 @@ impl Runner {
                 .get(&b.id)
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
                 .copied(),
-            // Held off the ground or moved by a skill, it is not at rest.
-            rests: !running.contains(&b.id)
-                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
+            // It lost a place without moving off it (#5617): put back by a restart, or its last walk ended short (no
+            // ask is left then; an overflow arrival keeps its own). Held off the ground or moved by a skill, it is not
+            // at rest. A body that never held a place (one put down, or a crew's carrier) keeps none.
+            lost_place: !running.contains(&b.id)
+                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD))
+                && (unheld.contains(&b.id)
+                    || fields.get(&b.id).is_some_and(|f| f.contains_key(&F_SHORT))),
         })
     }
 

@@ -987,6 +987,14 @@ impl Bodies {
         };
         self.logged.insert(id, logged);
         self.add_body_built(family.clone(), body, build)?;
+        // Put back where the log had it standing, it may have held a place the new runner does not know: it keeps a
+        // holder's room until it next moves (#5617). One the log had seated keeps its seat instead.
+        if placed
+            .get(&id)
+            .is_some_and(|(p, _)| matches!(p.support, Support::Surface { .. }))
+        {
+            self.runner.unheld.insert(id);
+        }
         let from = logged.position;
         match resume {
             Some((floor, Some(to), r)) => {

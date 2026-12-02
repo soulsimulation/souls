@@ -308,11 +308,12 @@ fn a_soul_sent_after_a_restart_to_a_point_where_another_stands_keeps_a_bodys_roo
     );
 }
 
-/// With no restart: a body standing on the point that holds no place there (it was put there and never walked), then
-/// X sent to the point, then Y. Before #5617's fix X was given the point itself, ended short of it beside Z (`done`, its
-/// place let go), and Y was then given X's place: each overlapped the one before. Same rule as above.
+/// With no restart: a body standing on the point that never held a place there (it was put there and never walked),
+/// then X sent to the point, then Y. X is given the point and ends short of it beside Z (`done`, its place let go): Z
+/// never held a place, so it keeps none (left open on #5617: a crew's carrier is such a body too). Before #5617's fix Y
+/// was then given X's lost place and overlapped X; now X keeps a holder's room, and Y keeps its room from both.
 #[test]
-fn a_body_holding_no_place_and_a_walk_that_ended_short_are_never_stood_on() {
+fn a_walk_that_ended_short_is_never_stood_on() {
     let (t, ground) = town();
     let p = open_point(&t, ground);
     let frame = Frame {
@@ -338,11 +339,13 @@ fn a_body_holding_no_place_and_a_walk_that_ended_short_are_never_stood_on() {
     let rx = walk_all(&mut b, ground, &[(x, p)], &mut order, &mut now);
     let ry = walk_all(&mut b, ground, &[(y, p)], &mut order, &mut now);
     let pair = closest(&b, &souls);
+    let by_y = gap(at(&b, y), at(&b, x)).min(gap(at(&b, y), at(&b, souls[0].0)));
     println!(
-        "no restart: X to the point {rx:?}, Y {ry:?}; granted {}; closest pair {} mm ({})",
+        "no restart: X to the point {rx:?}, Y {ry:?}; granted {}; closest pair {} mm ({}); Y {} mm from the nearest",
         granted(&b, &souls, p),
         pair.0 / 1000,
-        pair.1
+        pair.1,
+        by_y / 1000
     );
     let away: Vec<(Id, Vec3)> = souls
         .iter()
@@ -362,7 +365,7 @@ fn a_body_holding_no_place_and_a_walk_that_ended_short_are_never_stood_on() {
         assert!(r[k].is_ok() && moved >= 900_000, "{n} walks away");
     }
     assert!(
-        pair.0 >= WIDTH,
-        "no two bodies closer than two radii: {pair:?}"
+        by_y >= WIDTH,
+        "Y no closer than two radii to X or Z: {by_y} µm"
     );
 }

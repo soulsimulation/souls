@@ -263,7 +263,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
             crossing: None,
             carried: false,
             staying: false,
-            rests: false,
+            lost_place: false,
             spot: Some((target, order)),
         }]),
         places: vec![(body, target, order)],

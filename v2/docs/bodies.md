@@ -94,9 +94,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    the point (#5279 follow-up). Such an end carries field 7 (how far short, mm) and field 11, the other body nearest
    the point then (within 1.4 m). A walk to its own granted spot ends so only when a
    body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. A body
-   standing on the ground that holds no spot (after a restart, which rebuilds bodies from the log's rows and not their
-   grants; after a walk that ended short; born or risen there), at rest, blocks every spot within a body's room of it,
-   so no walker is granted a spot on it (#5617). A seated body does not, yet. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   at rest that lost its spot without moving off it (put back by a restart, which rebuilds bodies from the log's rows
+   and not their grants; or after a walk that ended short) blocks every spot within a holder's room of it, so no
+   walker is granted a spot on it (#5617). A body that never held a spot (put down, born there, a crew's carrier) or
+   a seated one does not, yet. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at
