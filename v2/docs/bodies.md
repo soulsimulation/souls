@@ -90,9 +90,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it; the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
-   off a point it may stand on and reach clear of every doorway and stair while another body stands within 1.4 m of
-   the point (#5279 follow-up). Such an end carries field 7 (how far short, mm) and field 11, the other body nearest
-   the point then (within 1.4 m). A walk to its own granted spot ends so only when a
+   off a point it may stand on and reach clear of every doorway and stair while another body has taken the point
+   (#5279 follow-up, #5619): that body's granted place is within both bodies' radii of the point (140 mm more unless
+   both are standard), even while it is still walking there, or it stands at rest that near it. A body walking past,
+   or holding or standing on a place a ring out, has not taken it, and a walk that ends more than 0.4 m short of a
+   point nobody has taken ends `walk.stopped-short`. Such an end carries field 7 (how far short, mm) and field 11,
+   the body that has taken the point (for a walk held off by a body at rest nearer it with nobody on the point, the
+   other body nearest the point, within 1.4 m). A walk to its own granted spot ends so only when a
    body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. Places
    granted for two points a step apart keep both bodies' radii from each other (#5605), except from a place a crew's
    member holds (or one of two Souls walking hand in hand): the world moves it with its load or keeps it at its grip.
