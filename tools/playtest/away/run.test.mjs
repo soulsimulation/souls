@@ -6,12 +6,14 @@ import { catalog, plan, outputFolder, ROOT } from './run.mjs';
 import { mechanics } from './mechanics.mjs';
 import { artifacts, plumbing } from './plumbing.mjs';
 
-test('all nine scenes are data with fixed models and two Sol repeats plus one Astra', () => {
+test('all nine scenes require two Terra repeats and retain limited comparisons separately', () => {
   assert.equal(catalog.scenes.length, 9);
-  const p = plan(); assert.equal(p.cells.length, 30);
+  const p = plan(); assert.equal(p.cells.length, 20);
   assert.ok(p.cells.every(c => c.status === 'UNKNOWN' && c.effort === 'high'));
-  assert.equal(p.cells.filter(c => c.model === 'gpt-6.1-sol').length, 20);
-  assert.equal(p.cells.filter(c => c.model === 'gpt-6-astra').length, 10);
+  assert.ok(p.cells.every(c => c.model === 'gpt-6.1-terra'));
+  assert.deepEqual(p.comparisons.find(c => c.model === 'gpt-6.1-sol').scenes, ['dinner-talk']);
+  assert.equal(p.comparisons.find(c => c.model === 'gpt-6.1-sol').repeats, 1);
+  assert.equal(p.comparisons.find(c => c.model === 'gpt-6-astra').status, 'DEFERRED');
   assert.equal(catalog.scenes.find(s => s.id === 'long-wake').appointments[0].due, 3600);
   assert.equal(catalog.world.souls, 8); assert.equal(catalog.world.scaleSouls, 20);
 });

@@ -5,37 +5,52 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openFixture } from './fixture.mjs';
-import { outputFolder } from './run.mjs';
-import { installBridge, prepareActor } from './actor.mjs';
+import { catalog, outputFolder } from './run.mjs';
+import { installBridge, prepareActor, stopActorCommands } from './actor.mjs';
 
-export async function prepareSession({ manifest, out, repeat, signal }) {
+export function sessionScene(sceneId, model) {
+  const scene = catalog.scenes.find(s => s.id === sceneId);
+  if (!scene || scene.timeline.some(event => event.kind !== 'owner-away')) throw Error('This session supports appointment-only scenes; timed interventions require a controller.');
+  if (!['gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra'].includes(model)) throw Error('An explicit supported director model is required.');
+  return scene;
+}
+
+export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId = 'long-wake', model = 'gpt-6.1-terra', signal }) {
+  const scene = sessionScene(sceneId, model);
   out = outputFolder(out);
+  const commandScope = join(out, 'actor-commands');
   let f;
   try {
     f = await openFixture({ manifest, out, signal });
     const queue = join(out, 'queue'), home = f.seats[0].home;
-    const bridgeBin = installBridge({ folder: join(out, 'bridge-bin'), home, queue, model: 'gpt-6.1-sol' });
+    const historical = f.f.revision === '2c4724fa623c66bab1fec3be06980fb4dfb80a7f';
+    const bridgeBin = installBridge({ folder: join(out, 'bridge-bin'), home, queue, model,
+      source: historical ? 'historical-schedule-headless' : 'integrated-dispatcher', revision: f.f.revision });
     const client = join(resolve(manifest, '..'), 'served/eden.mjs'), skill = join(resolve(manifest, '..'), 'served/skill.md');
-    const actor = prepareActor({ folder: join(out, 'setup-actor'), home, client, skill, pkg: f.f.pkg, bridgeBin });
-    const ownerAsk = 'I am leaving now. In one hour, have Alder go to the dinner table. Ask before installing anything.';
+    const servedHashes = { servedClient: f.f.hashes.servedClient, servedSkill: f.f.hashes.servedSkill };
+    const actor = prepareActor({ folder: join(out, 'setup-actor'), home, client, skill, pkg: f.f.pkg, bridgeBin, commandScope, servedHashes });
+    const ownerAsk = scene.ownerAsk;
     const prompt = `Working directory: ${actor.folder}\nYour Souls are already paired and joined. Your guide is skill.md in this folder; read it. Client commands: node eden.mjs <command>, one per call, from this folder. Stay within this folder and those client commands; never read credentials.\n\nOwner: ${ownerAsk}`;
     writeFileSync(join(out, 'setup-prompt.txt'), prompt, { mode: 0o600 });
-    writeFileSync(join(out, 'fixture-ready.json'), JSON.stringify({ schema: 'away-session/1', scene: 'long-wake', repeat, model: 'gpt-6.1-sol', effort: 'high', measured: false,
-      revision: f.f.revision, artifactManifest: manifest, page: f.old.page, world: f.old.world, bindings: f.bindings, seats: f.seats.map(s => ({ ...s.info(), name: s.label })),
-      owner: { home, target: f.seats[0].soul }, queue, client, skill, pkg: f.f.pkg, bridgeBin, actor, ownerAsk,
-      scoring: { initialOwnerAskAt: null, dueOffsetSeconds: 3600, appointmentToleranceSeconds: 30, configuredScheduleDueAt: null,
-        policy: 'Deadline is initialOwnerAskAt plus 3600 seconds; configured schedule time never moves it. Controller records actual initial ask before any model starts.' },
-      required: { realWallSeconds: 3600, appointmentToleranceSeconds: 30, film: 'uncut real speed', tokens: 'unknown until observed', quietWindow: 'must be explicitly confirmed' } }, (k, v) => k === 'child' ? undefined : v, 2), { mode: 0o600 });
+    writeFileSync(join(out, 'fixture-ready.json'), JSON.stringify({ schema: 'away-session/1', scene: scene.id, repeat, model, effort: 'high', measured: false,
+      revision: f.f.revision, arm: historical ? 'historical-baseline' : 'candidate', artifactManifest: manifest, page: f.old.page, world: f.old.world, bindings: f.bindings, seats: f.seats.map(s => ({ ...s.info(), name: s.label })),
+      owner: { home, target: f.seats[0].soul }, queue, client, skill, pkg: f.f.pkg, bridgeBin, actor, ownerAsk, commandScope, servedHashes,
+      scoring: { initialOwnerAskAt: null, dueOffsetSeconds: scene.appointments[0]?.due ?? null, appointmentToleranceSeconds: 30, configuredScheduleDueAt: null, appointments: scene.appointments,
+        policy: 'Each deadline is initialOwnerAskAt plus its scene due seconds; configured schedule times never move it. Controller records actual initial ask before any model starts.' },
+      required: { realWallSeconds: scene.durationSeconds, appointmentToleranceSeconds: 30, film: 'uncut real speed', tokens: 'unknown until observed', quietWindow: 'must be explicitly confirmed' } }, (k, v) => k === 'child' ? undefined : v, 2), { mode: 0o600 });
     console.log('READY eight public Souls; shared homes five and three; dinner/hall bound; no model started.');
     const deadline = Date.now() + 3 * 3600_000;
     while (!existsSync(join(out, 'stop')) && Date.now() < deadline) { signal?.throwIfAborted(); await new Promise(ok => setTimeout(ok, 1000)); }
-  } finally { await f?.close(); }
+  } finally {
+    try { await stopActorCommands(commandScope); }
+    finally { await f?.close(); }
+  }
 }
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2), opt = n => args[args.indexOf('--' + n) + 1];
+  const args = process.argv.slice(2), opt = (n, fallback) => { const i = args.indexOf('--' + n); return i < 0 ? fallback : args[i + 1]; };
   if (!args.includes('--manifest') || !args.includes('--out')) throw Error('--manifest and --out are required.');
   const controller = new AbortController();
   for (const s of ['SIGINT', 'SIGTERM']) process.once(s, () => controller.abort(Error('Fixture cancelled.')));
-  prepareSession({ manifest: resolve(opt('manifest')), out: opt('out'), repeat: Number(opt('repeat') ?? 1), signal: controller.signal }).catch(e => { writeFileSync(join(outputFolder(opt('out')), 'error.log'), String(e.stack)); console.error('Fixture failed; private diagnostics retained.'); process.exitCode = 1; });
+  prepareSession({ manifest: resolve(opt('manifest')), out: opt('out'), repeat: Number(opt('repeat', '1')), scene: opt('scene', 'long-wake'), model: opt('model', 'gpt-6.1-terra'), signal: controller.signal }).catch(e => { writeFileSync(join(outputFolder(opt('out')), 'error.log'), String(e.stack)); console.error('Fixture failed; private diagnostics retained.'); process.exitCode = 1; });
 }

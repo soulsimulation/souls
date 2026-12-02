@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const MODELS = new Set(['gpt-6.1-sol', 'gpt-6-astra']);
+const MODELS = new Set(['gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra']);
 const count = n => Number.isSafeInteger(n) && n >= 0;
 export function requestOf(argv, env, config, now = Date.now()) {
   if (!MODELS.has(config.model) || config.effort !== 'high' || env.SOULS_HOME !== config.home) throw Error('Bridge owner or requested model differs.');

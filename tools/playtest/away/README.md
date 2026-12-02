@@ -43,12 +43,19 @@ and five-minute wakes. `--souls 20` scales
 the fixture. All homes and world data stay under the output folder. The runner
 accepts prebuilt artifacts only and refuses without the coordinator-confirmed
 quiet window. A build or high load detected while running invalidates measured
-status. Run detached and keep the foreground chat available. These real-world
+status. The root coordinator must own the fixture and observer exec sessions
+through explicit cleanup. Do not transfer tool sessions between agents or end
+their owning agent while a run is live. A short fake-mind rehearsal must first
+show that a child director completing leaves root-owned recording alive. These real-world
 paths have not yet been exercised by this first-stage change.
 
 Director work requires the exact models and repeats in `scenes.json`, and the
 harness's existing login. The shared Codex adapter is available, but its native
 instruction provenance must satisfy the same clean-context condition.
+Terra runs the required scenes twice, including both long runs. A single Sol
+dinner/talk repeat is the planned small comparison. The interrupted Sol long
+attempts remain incomplete evidence. A full Astra director matrix is deferred,
+never counted as passed.
 No model substitution is allowed. Each director receives only the served skill,
 the public client and one owner ask; a fresh scene uses a fresh director session.
 Implementation context and failure hints never enter its prompt. The fixture
@@ -96,10 +103,14 @@ were inspected. It is readiness evidence, not a scene or director pass.
 The ignored fixture manifest has schema `away-fixture/1`, a full `revision`,
 and `checkout`, `bin`, `pkg`, `web`, `productWeb`, `marsWeb`, `browsers` and
 `template` paths. Its `hashes` pin the six engine programs by name, the replica
-WASM as `replica`, and both built page entry points as `webIndex` and
-`productIndex`. Validation refuses a changed source revision, tracked source
+WASM as `replica`, both built page entry points as `webIndex` and
+`productIndex`, and the manifest folder's `served/eden.mjs` and `served/skill.md`
+as `servedClient` and `servedSkill`. Validation refuses a changed source revision, tracked source
 edits, missing artifacts or changed hashes. The source checkout can link its
 ignored `v2/web/dist` and `apps/web/dist` to those built artifacts.
+Record these hashes before a new run. Adding them after a run never establishes
+that run's pre-run provenance. Actor creation also checks the session's served
+hashes before copying its guide or preparing its command wrapper.
 
 Prepare dependencies with each pinned lockfile, then build the native page
 with its pinned replica and the product page from the same clean source.
@@ -112,7 +123,7 @@ explicit browser folder avoids the machine's personal browser cache.
 ## Director transport limit
 
 `director.mjs` implements the supported Codex stdio app-server protocol. It
-requires exact Sol/Astra model identity, high effort, no loaded instruction
+requires exact Terra/Sol/Astra model identity, high effort, no loaded instruction
 sources, no model reroute, and per-turn usage. Missing usage remains unknown.
 The installed CLI's no-model initialization probe returns the requested model
 and effort but includes a global instruction source. The supported prompt-input
@@ -137,8 +148,13 @@ fresh actor folders. Each folder contains the served skill and a client wrapper
 with immutable authority. The owner setup wrapper has no away tags. A waking
 wrapper embeds every `SOULS_AWAY_` tag received from the actual dispatcher;
 inherited tags cannot leak between actors. No home records or credentials are
-copied. The controller supplies the unchanged dispatcher prompt and only the
+copied. New bridge installations copy their transport script into the fixture,
+so later source edits cannot alter a running bridge. The controller supplies the unchanged dispatcher prompt and only the
 wrapper's equivalent client command as transport context.
+Client wrappers stream output and impose no command lifetime. Signals are
+forwarded to the client; session shutdown closes the shared `commandScope` and
+waits for active wrappers to finish. Wake actors must receive that scope and the
+session's `servedHashes`, as well as the dispatcher's complete authority tags.
 
 `bridge.mjs` writes a private request when the dispatcher starts it. The
 controller allocates exactly one fresh real actor with the requested model and
@@ -157,7 +173,11 @@ prepares eight named public Souls in two real owner homes (five and three), adds
 the dinner table from `furniture.json`, and binds dinner and hall through public
 client searches checked against the stream. Pairing clients keep their own
 records; the fixture never reads or copies credentials. It writes a minimal
-setup prompt and a private session manifest, then waits. It starts no models
+setup prompt and a private session manifest, then waits. Use `--scene dinner-talk`
+for the five- and fifteen-minute appointments, or `--scene long-wake` for one
+hour. `--model gpt-6.1-terra` is the default and configures both the bridge and
+the recorded session identity. Other scenes with timed interventions require a
+controller and are refused by this preparation entry point. It starts no models
 and infers no quiet-window permission. A `stop` file in the session ends it.
 
 `observe.mjs --session <session manifest> --quiet-window` records the existing

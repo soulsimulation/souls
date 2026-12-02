@@ -19,7 +19,7 @@ export function outputFolder(folder, root = ROOT) {
 
 export function plan() {
   return { schema: 'away-plan/1', productCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(),
-    sceneCount: catalog.scenes.length, models: catalog.models, worlds: catalog.world,
+    sceneCount: catalog.scenes.length, models: catalog.models, comparisons: catalog.comparisons, worlds: catalog.world,
     cells: catalog.scenes.flatMap(s => (s.arms ?? ['default']).flatMap(arm => catalog.models.flatMap(m => Array.from({ length: m.repeats }, (_, i) => ({ scene: s.id, arm, model: m.model, effort: m.effort, repeat: i + 1, durationSeconds: s.durationSeconds, status: 'UNKNOWN', reason: 'Not run.' }))))),
     required: ['quiet machine for the whole run', 'prebuilt matching engine, replica and pages', 'actual named model via harness login', 'isolated owner homes', 'real public stream', 'uncut page film and inspected frames'],
     productionAppointment: { status: 'UNKNOWN', reason: 'Separate explicitly authorized dedicated paired Soul and hours-later filmed appointment required.' },

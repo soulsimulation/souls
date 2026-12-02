@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { outputFolder } from './run.mjs';
 import { artifacts } from './plumbing.mjs';
@@ -19,6 +19,10 @@ export function pinnedFixture(file) {
   for (const name of ['worldd', 'gatewayd', 'directoryd', 'testworld', 'assets-check', 'register-world']) if (sha(join(f.bin, name)) !== f.hashes?.[name]) throw Error('An engine artifact differs from the fixture.');
   if (sha(join(f.pkg, 'replica_bg.wasm')) !== f.hashes?.replica) throw Error('Replica artifact differs from the fixture.');
   for (const [name, folder] of [['webIndex', f.web], ['productIndex', f.productWeb]]) if (sha(join(folder, 'index.html')) !== f.hashes?.[name]) throw Error('A built page differs from the fixture.');
+  for (const [name, leaf] of [['servedClient', 'eden.mjs'], ['servedSkill', 'skill.md']]) {
+    const served = join(dirname(resolve(file)), 'served', leaf);
+    if (!existsSync(served) || sha(served) !== f.hashes?.[name]) throw Error('A served client or skill differs from the fixture.');
+  }
   return f;
 }
 

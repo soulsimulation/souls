@@ -21,7 +21,7 @@ export async function observe({ session, quietWindow = false, unmeasured = false
   try {
     viewer = await streamViewer({ world: s.world, pkg: f.pkg });
     browser = await openBrowser({ serverRoot: f.checkout });
-    camera = await browser.openCamera({ base: s.page, name: 'long-wake', kind: 'wide', record: { dir: join(out, 'film'), start: 'arrival' }, arrivalTimeoutMs: 120_000 });
+    camera = await browser.openCamera({ base: s.page, name: s.scene, kind: 'wide', record: { dir: join(out, 'film'), start: 'arrival' }, arrivalTimeoutMs: 120_000 });
     await camera.page.screenshot({ path: join(out, 'page-start.png') });
     startedAt = Date.now();
     writeFileSync(join(out, 'film-ready.json'), JSON.stringify({ startedAt, measured: quietWindow && !unmeasured, camera: await camera.state() }), { mode: 0o600 });

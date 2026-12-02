@@ -5,6 +5,8 @@ import { requireDirectorIdentity, turnUsage } from './director.mjs';
 test('a director must use the exact requested model and high effort without ancestor instructions', () => {
   const good = { model: 'gpt-6.1-sol', reasoningEffort: 'high', instructionSources: [] };
   assert.doesNotThrow(() => requireDirectorIdentity(good, 'gpt-6.1-sol'));
+  assert.doesNotThrow(() => requireDirectorIdentity({ ...good, model: 'gpt-6.1-terra' }, 'gpt-6.1-terra'));
+  assert.throws(() => requireDirectorIdentity(good, 'gpt-6.1-terra'));
   for (const bad of [{ ...good, model: 'gpt-6-astra' }, { ...good, reasoningEffort: 'medium' }, { ...good, instructionSources: ['ancestor guidance'] }, { ...good, instructionSources: undefined }]) assert.throws(() => requireDirectorIdentity(bad, 'gpt-6.1-sol'));
   assert.throws(() => requireDirectorIdentity(good, 'an-unrequested-model'));
 });

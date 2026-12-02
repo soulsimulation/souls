@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const MODELS = new Set(['gpt-6.1-sol', 'gpt-6-astra']);
+const MODELS = new Set(['gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra']);
 const count = n => Number.isSafeInteger(n) && n >= 0;
 export function requireDirectorIdentity(reply, requested) {
   if (!MODELS.has(requested) || reply.model !== requested || reply.reasoningEffort !== 'high'
@@ -19,7 +19,7 @@ export function turnUsage(tokenUsage) {
 }
 
 export async function openDirector({ folder, model, log, executable = 'codex', timeoutMs = 30_000 } = {}) {
-  if (!MODELS.has(model)) throw Error('Only the requested Sol and Astra seats are permitted.');
+  if (!MODELS.has(model)) throw Error('Only the requested Terra, Sol and Astra seats are permitted.');
   mkdirSync(folder, { recursive: true });
   mkdirSync(join(folder, 'tmp'), { recursive: true });
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: join(folder, 'tmp'), BRAIN_MODE: 'fake' };

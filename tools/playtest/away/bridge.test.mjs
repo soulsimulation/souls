@@ -20,6 +20,14 @@ test('the bridge rejects mismatched, incomplete and unreported turn results', ()
   assert.equal(responseOf(req, { ...good, status: 'failed' }).exit, 1);
   assert.ok(!('handled' in responseOf(req, good)));
 });
+test('Terra requests and responses retain actual Terra identity', () => {
+  const config = { model: 'gpt-6.1-terra', effort: 'high', home: 'fixture-home' };
+  const req = requestOf(['exec', 'Actual dispatcher prompt'], { SOULS_HOME: config.home, SOULS_AWAY_TURN_ID: 'one', SOULS_AWAY_GENERATION: 'one' }, config);
+  assert.equal(req.model, 'gpt-6.1-terra');
+  const response = { requestId: req.requestId, model: req.model, effort: req.effort, actor: 'real-terra', status: 'completed' };
+  assert.equal(responseOf(req, response).exit, 0);
+  assert.throws(() => responseOf(req, { ...response, model: 'gpt-6.1-sol' }));
+});
 test('historical documented headless transport is explicit and never invents dispatcher authority', () => {
   const config = { model: 'gpt-6.1-sol', effort: 'high', home: 'fixture-home', source: 'historical-schedule-headless', revision: '2c4724fa623c66bab1fec3be06980fb4dfb80a7f' };
   const req = requestOf(['exec', 'Actual public help prompt'], { SOULS_HOME: 'fixture-home' }, config, 1000);
