@@ -918,11 +918,12 @@ impl Town {
             .unwrap_or(Size::Standard)
     }
 
-    /// Whether `body` could walk straight from where it stands to `to` (µm, its node's frame), #5628: both points on
-    /// one part of the map for its size, so a walk joins them, and the controller's dry run of that straight walk
-    /// reaching `to`, as a walk checks a straight line ([`View::search`]): no wall, fence or solid between, at its
-    /// radius. The world's step aside moves a still body only where this holds. Off the map (no dry ground within
-    /// the edge's rounding at either point): false.
+    /// Whether `body`, on dry ground, could walk straight from where it stands to `to` (µm, its node's frame), #5628:
+    /// both points on one part of the map for its size, so a walk joins them, and the walk on the plan a step takes
+    /// ending on `to` ([`Surface::walks_to`], the surface for its size): no wall, fence or solid between, at its
+    /// radius, on flat or sloped ground. The world's step aside moves a still body only where this holds. Off the map
+    /// (no dry ground within the edge's rounding at either point): false. A body on wet ground is the caller's to
+    /// leave out: its piece is the wet surface's.
     pub fn walks_straight_to(&self, body: &Body, to: Vec3) -> bool {
         let node = node_of(body);
         let Ok((map, surfaces, ..)) = self.geometry(self.size_of(body.id)) else {
@@ -936,9 +937,7 @@ impl Town {
         ) else {
             return false;
         };
-        map.may_reach(a.piece, b.piece)
-            && Controller::probe(s, body, walk([to.x - p.x, to.z - p.z]), 1_000_000, 0)
-                .is_ok_and(|m| [m.pose.position.x, m.pose.position.z] == [to.x, to.z])
+        map.may_reach(a.piece, b.piece) && s.walks_to(body, [to.x, to.z])
     }
 
     /// A successful class change invalidates that body's line; refused changes never call this.

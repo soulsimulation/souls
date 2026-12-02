@@ -369,6 +369,27 @@ impl Surface {
         })
     }
 
+    /// Whether `body`, standing on this surface, reaches `to` (µm, x and z) walking straight there (#5628): the walk on
+    /// the plan that a step takes ([`Surface::step`]) ends on `to` itself. Never shortened for a slope: a step's speed
+    /// is, its way is not. False for a body on another surface, or one whose triangle this surface does not have.
+    pub fn walks_to(&self, body: &Body, to: [i64; 2]) -> bool {
+        if !matches!(body.pose.support, Support::Surface { surface, .. } if surface == self.node)
+            || self
+                .cut
+                .tris
+                .get(body.piece as usize)
+                .is_none_or(|t| t.len() <= body.tri as usize)
+        {
+            return false;
+        }
+        let p = [
+            i128::from(body.pose.position.x),
+            i128::from(body.pose.position.z),
+        ];
+        let to = [i128::from(to[0]), i128::from(to[1])];
+        self.walk(body.piece, body.tri, p, to).2 == to
+    }
+
     /// The piece and triangle holding `p`, other than piece `not`.
     fn locate(&self, p: [i128; 2], not: u32) -> Option<(u32, u32)> {
         let qs = self.cut.cells.get(&(cell(p[0]), cell(p[1])))?;

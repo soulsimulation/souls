@@ -990,10 +990,11 @@ impl Ladder {
                             .filter(|&at| len(at, sp) <= reach)
                             .collect::<Vec<_>>();
                         let walks = |to| {
-                            runner
-                                .controller
-                                .body(s)
-                                .is_some_and(|b| town.walks_straight_to(b, to))
+                            runner.controller.ground(s) == crate::gaits::Ground::Dry
+                                && runner
+                                    .controller
+                                    .body(s)
+                                    .is_some_and(|b| town.walks_straight_to(b, to))
                         };
                         if let Some(to) = aside(town, sn, sp, line, &taken, walks) {
                             let track = Track {
@@ -1310,10 +1311,81 @@ mod tests {
                 .filter(|&t| len(t, at) <= bound)
                 .collect();
             let whole = aside(&Open, node, at, line, &taken, |_| true);
-            assert_eq!(aside(&Open, node, at, line, &near, |_| true), whole, "case {case}");
+            assert_eq!(
+                aside(&Open, node, at, line, &near, |_| true),
+                whole,
+                "case {case}"
+            );
             found += usize::from(whole.is_some());
         }
         assert!(found > 100, "the cases step bodies aside ({found})");
+    }
+
+    /// #5628: a step aside goes only where the body could walk. Two courts 0.64 m apart (a fence cut out at a body's
+    /// radius), the first sloped 0.5 m along z: a body near the gap reaches points on its own court, up or down the
+    /// slope and across it, and never one on the other court, however near; so `aside` steps it onto its own side,
+    /// or nowhere.
+    #[test]
+    fn a_step_aside_never_crosses_a_fence() {
+        let node = Id::new(replica::ids::Scope([7; 16]), 3).unwrap();
+        let piece = |vertices: Vec<[i32; 3]>| crate::ground::Piece {
+            outline: vec![vertices.clone()],
+            vertices,
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            ground: Ground::Dry,
+        };
+        let surface = crate::mover::Surface::new(
+            node,
+            vec![
+                piece(vec![
+                    [0, 0, 0],
+                    [10_000, 0, 0],
+                    [10_000, 500, 10_000],
+                    [0, 500, 10_000],
+                ]),
+                piece(vec![
+                    [0, 0, 10_640],
+                    [10_000, 0, 10_640],
+                    [10_000, 0, 20_000],
+                    [0, 0, 20_000],
+                ]),
+            ],
+        );
+        let frame = replica::pose::Frame { node, slot: None };
+        let at = Vec3::new(5_000_000, 0, 9_800_000);
+        let body = surface
+            .place(
+                Id::new(replica::ids::Scope([7; 16]), 4).unwrap(),
+                frame,
+                at,
+                replica::pose::Quat::IDENTITY,
+            )
+            .expect("a body on the first court");
+        let reach = |x: i64, z: i64| surface.walks_to(&body, [x, z]);
+        assert!(reach(5_000_000, 9_140_000), "down the slope");
+        assert!(reach(5_000_000, 9_990_000), "up to the court's edge");
+        assert!(reach(3_000_000, 9_800_000), "across the slope");
+        assert!(!reach(5_000_000, 10_700_000), "across the gap");
+        assert!(!reach(5_000_000, 11_120_000), "far across the gap");
+        // A walker passing along the gap's line: each spot the body is stepped to is on its own court (the nearer side
+        // first, then a step further, up to three); with those taken, none across the gap is given.
+        let line = (
+            Vec3::new(0, 0, 10_300_000),
+            Vec3::new(10_000_000, 0, 10_300_000),
+        );
+        let walks = |to: Vec3| surface.walks_to(&body, [to.x, to.z]);
+        let mut taken: Vec<Vec3> = Vec::new();
+        while let Some(to) = aside(&Open, node, at, line, &taken, walks) {
+            taken.push(to);
+        }
+        assert_eq!(taken.len(), 3, "{taken:?}");
+        assert!(taken.iter().all(|t| t.z < 10_000_000), "{taken:?}");
+        // The same steps with every spot walkable (the rule before #5628) put it across the gap.
+        let mut before: Vec<Vec3> = Vec::new();
+        while let Some(to) = aside(&Open, node, at, line, &before, |_| true) {
+            before.push(to);
+        }
+        assert!(before.iter().any(|t| t.z > 10_640_000), "{before:?}");
     }
 
     /// A surface's `holds` (its cells, then its triangles) says a point is on the ground exactly when

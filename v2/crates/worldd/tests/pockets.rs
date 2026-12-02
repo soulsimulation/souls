@@ -261,7 +261,10 @@ fn a_soul_stepped_aside_between_the_tennis_courts_can_walk_out() {
     // Soul B walks to the corridor's west end, then along it to the east end, through A.
     let mut b = join(&dir, 2, lineage);
     println!("B to the west end {west:?}: {:?}", b.walk(ground, west));
-    println!("B along the corridor to {east:?}: {:?}", b.walk(ground, east));
+    println!(
+        "B along the corridor to {east:?}: {:?}",
+        b.walk(ground, east)
+    );
     let moved = at_rest(&dir, a_id);
     let asides = read_log(&dir, a_id).1;
     println!(
@@ -273,7 +276,8 @@ fn a_soul_stepped_aside_between_the_tennis_courts_can_walk_out() {
     // A walks back to the entry. Out: its walk answered done, at rest at least 900 mm from where it stood.
     let back = a.walk(ground, entry);
     let end = at_rest(&dir, a_id);
-    let gone = (((end.x - moved.x) as f64).powi(2) + ((end.z - moved.z) as f64).powi(2)).sqrt() / 1e3;
+    let gone =
+        (((end.x - moved.x) as f64).powi(2) + ((end.z - moved.z) as f64).powi(2)).sqrt() / 1e3;
     println!(
         "A back to the entry: {back:?}; at rest at {:?}, {gone:.0} mm from where it stood",
         m(end)
