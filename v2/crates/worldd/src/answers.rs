@@ -2550,6 +2550,8 @@ impl Clock {
             && let Some(b) = self.bodies.as_mut()
         {
             b.agent_acted(body, now);
+            // #5774: and ends the away step off's hold on its links (its step back is dropped in `agent_acted`).
+            self.forms.acted(body);
         }
         // A leave retires the Soul's body (C3).
         if let (Actor::Soul(soul), true) =

@@ -2513,6 +2513,12 @@ impl Acts {
         self.away_stood.insert(body);
     }
 
+    /// #5774: `body`'s Soul acted again: the world is no longer standing it up for being away, so a hold it leaves later
+    /// (its own rise after the world's was refused) keeps its links.
+    pub fn acted(&mut self, body: Id) {
+        self.away_stood.remove(&body);
+    }
+
     /// #5759, #5774: whether `body`'s form holds it where it stands up when its Soul is away: a seat of another thing (a
     /// lecture's listener on the hall's bench), or a standing slot it was handed into (a speaker at its lectern, a
     /// dealer at the deck), never a seat or bed of the form's own thing (a sleeper in its tent).
