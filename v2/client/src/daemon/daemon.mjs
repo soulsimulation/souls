@@ -168,7 +168,7 @@ import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames,
 import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
-import { servedClose } from './served.mjs';
+import { noteReplaced, servedClose } from './served.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
 import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
 import { moveForm, moveVerdict, seatedAfter } from './moves.mjs';
@@ -306,6 +306,8 @@ if (state.wake) Object.assign(wakes, { budget: state.wake.budget, delivered: sta
 const saveWakes = () => { state.wake = { budget: wakes.budget, delivered: wakes.delivered }; save(); };
 const mail = new Map(); // R13: the owner's open messages given to this daemon, by id
 const serving = new Map(); // sequence → the message its act serves
+const replacedBy = new Map(); // #5670: a serving act → the agent's newer move that replaced it (served.mjs)
+const mailGot = new Map(); // #5670: a message → when this daemon was given it (ms, this machine's clock)
 const replyOf = new Map(); // C15: a message's reply, sent with its close
 const closedMail = new Map(); // Q1: messages this daemon closed (id → state), so a later `--for` or `ack` on one is told, not refused
 const closes = []; // closes not yet sent, for the next sign-in
@@ -647,6 +649,7 @@ function onText(text, sock) {
     return;
   }
   mail.set(m.id, m);
+  mailGot.set(m.id, Date.now());
   log(`message ${m.id}`); // never its words
   note({ kind: 'mail', id: m.id, text: String(m.text), at: m.at });
 }
@@ -720,7 +723,8 @@ function closeMail(id, state, outcome) {
   replyOf.delete(id);
   closedMail.set(id, state);
   if (closedMail.size > 200) closedMail.delete(closedMail.keys().next().value);
-  for (const [s, m] of serving) if (m === id) serving.delete(s); // closed once: a later answer closes nothing
+  for (const [s, m] of serving) if (m === id) { serving.delete(s); replacedBy.delete(s); } // closed once: a later answer closes nothing
+  mailGot.delete(id);
   log(`message ${id} closed ${state} (${outcome})`);
   if (ws && signedIn) ws.send(line); else closes.push(line);
 }
@@ -976,8 +980,8 @@ function connect() {
         if (receipts.has(s) && (Number(c) === 1 || Number(c) === 4) && b !== '-') { owe(sequenceOf(b)); ownOwed = Math.max(ownOwed, sequenceOf(b)); }
         if (movesOf.has(s) && Number(c) !== 3) { state.seated = seatedAfter(movesOf.get(s), Number(c), state.seated ?? null); movesOf.delete(s); }
         if (serving.has(s) && Number(c) !== 3) {
-          // #5670: replaced by this Soul's own newer act, the request goes on there: closed done, saying so (served.mjs)
-          const { state: closed, outcome } = servedClose(Number(c), d, s, state.sequence);
+          // #5670: replaced by the agent's own newer move, the request goes on there: closed done, saying so (served.mjs)
+          const { state: closed, outcome } = servedClose(Number(c), d, replacedBy.get(s));
           closeMail(serving.get(s), closed, outcome);
         }
       }
@@ -2268,6 +2272,7 @@ async function answer(req, conn = null) {
       if (plainJoin && state.arrival && state.sequence === state.arrival && !hasBody()) return closing({ ok: true, sequence: state.arrival, sent: true, arriving: true, basis: sequenceOf(basis) }, null, { now: true });
       const words = plainJoin ? givenName() ?? undefined : undefined;
       const { sequence, sent } = sendIntent(keep.map((c) => c.verb), { target, words, args, params, basis, expiry: req.expiry });
+      noteReplaced(serving, replacedBy, sequence, keep[0].verb); // #5670: before this act itself serves
       if (req.for !== undefined) serving.set(sequence, req.for);
       const out = { ok: true, sequence, sent, basis: sequenceOf(basis), ...(lasts !== undefined ? { lasts_s: lasts } : {}), ...(age ? { checked: isCurrent(age, CURRENT_MS) } : {}), ...(dropped.length ? { dropped } : {}), ...(unlinked ? { unlinked } : {}) };
       return closing(out, null, age ? { age } : { now: true });
@@ -2514,8 +2519,11 @@ async function answer(req, conn = null) {
       // #5670: and the owner's open messages, as `pending` lists them, so a wait ends when a new one comes. Listed only:
       // nothing is taken from `wait`, `listen` or `pending`, and the listing marks none read.
       if (req.quiet) {
-        const served = new Set(serving.values());
-        return { ...got, mail: [...mail.values()].map((m) => ({ id: m.id, text: String(m.text), at: m.at, ...(served.has(m.id) ? { serving: true } : {}) })), ...ageNow() };
+        // `since_act`: given to this daemon after the act was sent, by this machine's clock (the message's own `at` is the
+        // directory's), so one that came before the first read still counts as new.
+        const served = new Set(serving.values()), sentMs = Date.parse(r.sentAt);
+        return { ...got, mail: [...mail.values()].map((m) => ({ id: m.id, text: String(m.text), at: m.at, ...(served.has(m.id) ? { serving: true } : {}),
+          ...(mailGot.get(m.id) >= sentMs ? { since_act: true } : {}) })), ...ageNow() };
       }
       // D7: an act that ended with its receipt names which of its ranked targets now holds this Soul's body (a seat a
       // fallback took), read from the copy brought current.

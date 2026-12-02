@@ -196,6 +196,11 @@ test('#5670: a new owner message ends a waited act within one round, the act sti
   t = 0;
   const waited = await actEnd(step.ask, sent, { ms: 60_000, mail: false, now: () => t, sleep: async (ms) => { t += ms; } });
   assert.deepEqual([waited.message, step.polls() > 3], [undefined, true]);
+  // A message given to the daemon after the act was sent but before the first read (`since_act`) is new too.
+  const quick = daemon(() => [old, { ...fresh, since_act: true }]);
+  t = 0;
+  const first = await actEnd(quick.ask, sent, { ms: 60_000, now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.deepEqual([quick.polls(), first.stillRunning, first.message?.id], [1, true, 'm2'], 'returned at the first read, not after 60 s');
   // An act that ends is answered as before, whatever is open.
   const both = await actEnd(async (r) => ({ ok: true, receipt: { sequence: 7, answers: [{ answer: 'receipt' }] }, ...(r.quiet ? { mail: [] } : {}) }), sent, { sleep: async () => {} });
   assert.equal(both.phase, 'done');
@@ -233,6 +238,27 @@ test('first day: seated, an act --wait rises first by itself, once, and says ros
   const again = world((act, n) => (n === 2 ? [{ answer: 'receipt' }, {}] : [{ answer: 'refused', reason: 'resource-held' }, { try: hint }]));
   const last = await riseFirst(again.ask, req, await end(again.ask, await again.ask(req)), { end });
   assert.deepEqual([again.sent.length, last.phase, last.reason, last.rose?.sequence], [3, 'refused', 'resource-held', 2]);
+});
+
+test('#5670: a new message while a seated Soul rises first does not stop the act asked from being sent', async () => {
+  const sent = [];
+  const fresh = { id: 'm2', text: 'run!', at: 2, since_act: true };
+  const hint = { act: 'eden:rise', name: 'rise', checked: 'unknown', then: 'ab-7', from: 'the oak bench' };
+  let risePolls = 0;
+  const ask = async (r) => {
+    if (r.op === 'act') { sent.push(r.acts.join(' ')); return { ok: true, sequence: sent.length, sent: true }; }
+    const n = r.sequence;
+    // 1: the walk, refused seated. 2: the rise, done at its third read, a message given to the daemon meanwhile.
+    // 3: the walk again, still going when the message is listed: it comes back early with it.
+    if (n === 2 && r.quiet) risePolls++;
+    const answers = n === 1 ? [{ answer: 'refused', reason: 'resource-held' }] : n === 2 ? (risePolls < 3 ? [{ answer: 'accepted' }] : [{ answer: 'receipt' }]) : [{ answer: 'accepted' }];
+    return { ok: true, receipt: { sequence: n, answers, ...(!r.quiet && n === 1 ? { try: hint } : {}) }, ...(r.quiet ? { mail: n === 1 ? [] : [fresh] } : {}) };
+  };
+  const end = (a, s, o) => actEnd(a, s, { ...o, sleep: async () => {} });
+  const req = requestOf(['act', 'eden:walk', 'ab-7', '--wait']).req;
+  const out = await riseFirst(ask, req, await end(ask, await ask(req)), { end });
+  assert.deepEqual(sent, ['eden:walk ab-7', 'eden:rise', 'eden:walk ab-7'], 'the rise waits to its end; the walk is sent');
+  assert.deepEqual([out.sequence, out.stillRunning, out.message?.id, out.rose?.sequence], [3, true, 'm2', 2]);
 });
 
 test('0.135: act --wait waits out a declared for=<seconds> and a margin, so a dance for a minute comes back done', async () => {

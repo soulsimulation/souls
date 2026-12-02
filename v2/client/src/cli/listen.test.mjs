@@ -203,7 +203,7 @@ test('#5670: the check a waited act makes for new messages takes none: listen --
   const { id } = await mailbox('put', { soul: GRANT, text: 'run instead' });
   // actEnd's read, each round: the act's receipt, quiet, with the open messages listed.
   const listed = await waitFor(async () => (await ask({ op: 'receipt', sequence: acted.sequence, quiet: true })).mail?.find((m) => m.id === id));
-  assert.equal(listed.text, 'run instead');
+  assert.deepEqual([listed.text, listed.since_act], ['run instead', true], 'given after the act was sent');
   for (let i = 0; i < 3; i++) await ask({ op: 'receipt', sequence: acted.sequence, quiet: true });
   const f = follow();
   await waitFor(() => f.lines.some((l) => l.kind === 'mail' && l.id === id));

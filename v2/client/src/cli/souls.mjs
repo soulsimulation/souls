@@ -589,13 +589,14 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = 
   // latest. Any other act (a walk, a sit, whose deadline may be long) is waited for as before.
   const outlastsWait = sent.lasts_s !== undefined && sent.lasts_s * 1000 + ACT_WAIT_MARGIN_MS > ms;
   // #5670: the open messages at the first read (the daemon lists them on a quiet read and takes none: `pending` and
-  // `listen` still have them). One open then, or one this act serves (`--for`), never ends the wait.
+  // `listen` still have them). One open then, or one this act serves (`--for`), never ends the wait, unless the daemon
+  // says it was given it after the act was sent (`since_act`: it came before the first read).
   let open = null;
   for (;;) {
     const polled = await ask({ op: 'receipt', sequence: sent.sequence, quiet: true }, DAEMON_PATIENCE_MS);
     const last = polled?.ok ? polled.receipt.answers.at(-1) : undefined;
     const listed = mail && Array.isArray(polled?.mail) ? polled.mail : null;
-    const message = open && listed ? listed.find((m) => !open.has(m.id) && !m.serving) : undefined;
+    const message = listed ? listed.find((m) => !m.serving && (m.since_act === true || (open && !open.has(m.id)))) : undefined;
     if (listed && !open) open = new Set(listed.map((m) => m.id));
     const outlasts = outlastsWait && last?.answer === 'accepted';
     const over = now() >= until || outlasts;
@@ -652,7 +653,8 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = 
 export async function riseFirst(ask, req, answer, { ms = ACT_WAIT_MS, end = actEnd } = {}) {
   const hint = answer?.try;
   if (answer?.phase !== 'refused' || answer.reason !== 'resource-held' || !/^[^\s:]+:rise$/.test(String(hint?.act ?? '')) || !hint.then) return answer;
-  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS });
+  // #5670: the rise waits to its end whatever arrives, so the act asked is always sent; that act's wait may end early.
+  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS, mail: false });
   if (rose?.phase !== 'done') return rose;
   const again = await end(ask, await ask(req, DAEMON_PATIENCE_MS), { ms });
   return again && typeof again === 'object' ? { ...again, rose: { from: hint.from ?? null, sequence: rose.sequence } } : again;
