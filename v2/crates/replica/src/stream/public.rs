@@ -11,7 +11,41 @@ use crate::time::{Tempo, TickRate, TimeEffect, Timeline};
 use crate::world_model::{Audience, DEPTH_LIMIT, End};
 use std::collections::{BTreeMap, BTreeSet};
 type R<T> = Result<T, Refusal>;
-pub const FORMAT: u64 = 1;
+/// The baseline format written now: its generation's parts carry packed contexts ([`context_with`]). A page whose
+/// bundle reads only [`PLAIN_FORMAT`] reloads at the baseline (`apps/web/src/v2-engine/stream-format.ts`, #4535), so it
+/// never meets a packed context.
+pub const FORMAT: u64 = 2;
+/// The baseline format before packed contexts: a generation begun with it keeps plain contexts to its end, so a page
+/// that reads only this format plays it through (a world restarted onto this build goes on in its generation).
+pub const PLAIN_FORMAT: u64 = 1;
+/// A context record's own format, its field 1, whether it travels plain or packed.
+const CONTEXT: u64 = 1;
+/// A packed context's field 1: `{1: PACKED, 2: the plain context's bytes, lz-packed}`.
+const PACKED: u64 = 2;
+
+/// A baseline's format from its first bytes (canonical: a map whose first key is 1), or None when they name none.
+fn baseline_format(b: &[u8]) -> Option<u64> {
+    let (&head, rest) = b.split_first()?;
+    let rest = match head {
+        0xa0..=0xb7 => rest,
+        0xb8 => rest.get(1..)?,
+        _ => return None,
+    };
+    match rest {
+        [0x01, v, ..] if *v < 24 => Some(u64::from(*v)),
+        [0x01, 24, v, ..] => Some(u64::from(*v)),
+        _ => None,
+    }
+}
+
+/// A part's context (field 10), plain or packed, as its plain map.
+fn read_context(b: &[u8]) -> R<BTreeMap<u64, Value>> {
+    let m = read_map(b, "public context")?;
+    if m.len() == 2 && m.get(&1) == Some(&Value::Uint(PACKED)) {
+        return read_map(&super::lz::unpack(bytes(field(&m, 2)?)?)?, "public context");
+    }
+    Ok(m)
+}
 fn bad<T>(s: &str) -> R<T> {
     refuse("public-stream-record", s)
 }
@@ -547,7 +581,9 @@ pub fn context_delta(before: &Value, after: &Value) -> R<Value> {
 }
 
 /// [`context`] from the digests of the states before and after and the delta between them, already worked out (#3799):
-/// the same bytes.
+/// the same bytes. In a generation whose baseline is [`FORMAT`] the context travels packed, `{1: 2, 2: lz-packed plain
+/// context}` (it was some 60% of a busy world's part bytes, its node rows and ids repeating part after part); in one
+/// whose baseline is [`PLAIN_FORMAT`] it stays plain, so a page that reads only that format plays it to its end.
 pub fn context_with(
     baseline: &[u8],
     before: &[u8],
@@ -557,8 +593,28 @@ pub fn context_with(
     duplicates: &[(u64, Id)],
     changed: &[(Id, u64)],
 ) -> R<Vec<u8>> {
+    let plain = plain_context(baseline, before, after, delta, record, duplicates, changed)?;
+    if baseline_format(baseline) == Some(PLAIN_FORMAT) {
+        return Ok(plain);
+    }
     encoded(&Value::Map(BTreeMap::from([
-        (1, Value::Uint(FORMAT)),
+        (1, Value::Uint(PACKED)),
+        (2, Value::Bytes(super::lz::pack(&plain))),
+    ])))
+}
+
+/// The context's record, as a plain map's bytes.
+fn plain_context(
+    baseline: &[u8],
+    before: &[u8],
+    after: &[u8],
+    delta: Value,
+    record: u64,
+    duplicates: &[(u64, Id)],
+    changed: &[(Id, u64)],
+) -> R<Vec<u8>> {
+    encoded(&Value::Map(BTreeMap::from([
+        (1, Value::Uint(CONTEXT)),
         (2, Value::Bytes(sha256(baseline).to_vec())),
         (3, Value::Bytes(before.to_vec())),
         (4, Value::Bytes(after.to_vec())),
@@ -1297,7 +1353,7 @@ impl PublicPlayer {
         let header = Header::read(header)?;
         let m = read_map(baseline, "public baseline")?;
         if m.len() != 4
-            || uint(field(&m, 1)?)? != FORMAT
+            || ![PLAIN_FORMAT, FORMAT].contains(&uint(field(&m, 1)?)?)
             || bytes(field(&m, 2)?)? != header.hash().to_bytes()
         {
             return bad("baseline identity");
@@ -1505,9 +1561,9 @@ impl PublicPlayer {
             return refuse("stream-gap", "public part number");
         }
         let wire = read_map(bytes_, "public part")?;
-        let c = read_map(bytes(field(&wire, 10)?)?, "public context")?;
+        let c = read_context(bytes(field(&wire, 10)?)?)?;
         if c.len() != 8
-            || uint(field(&c, 1)?)? != FORMAT
+            || uint(field(&c, 1)?)? != CONTEXT
             || bytes(field(&c, 2)?)? != self.baseline
             || bytes(field(&c, 3)?)? != self.digest
         {
@@ -2673,6 +2729,15 @@ mod deferred_effect_tests {
     }
     // Construct ordinary canonical effects, apply each complete Part before making its authorized projection/context.
     fn fixture(bodies: u64, moving: u64, count: u64) -> (Header, Vec<u8>, Vec<Vec<u8>>) {
+        fixture_in(FORMAT, bodies, moving, count)
+    }
+    // The same stream from a baseline of `format`: its contexts packed (FORMAT) or plain (PLAIN_FORMAT).
+    fn fixture_in(
+        format: u64,
+        bodies: u64,
+        moving: u64,
+        count: u64,
+    ) -> (Header, Vec<u8>, Vec<Vec<u8>>) {
         let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
         let mut state = State::start(header.zone, header.kinds[0].clone());
         let creates = (1..=bodies)
@@ -2690,7 +2755,9 @@ mod deferred_effect_tests {
         )
         .unwrap();
         state.apply(&header, &initial).unwrap();
-        let base = baseline(&header, &state, state.next).unwrap();
+        let mut base = read_map(&baseline(&header, &state, state.next).unwrap(), "base").unwrap();
+        base.insert(1, Value::Uint(format));
+        let base = encoded(&Value::Map(base)).unwrap();
         let mut parts = Vec::new();
         for step in 1..=count {
             let before = project(&header, &state).unwrap();
@@ -2883,7 +2950,7 @@ mod deferred_effect_tests {
                 if whole {
                     // A whole-state-only delta with unchanged time exercises the non-in-place transaction too.
                     let mut wire = read_map(&bad, "fixture").unwrap();
-                    let mut c = read_map(bytes(&wire[&10]).unwrap(), "context").unwrap();
+                    let mut c = read_context(bytes(&wire[&10]).unwrap()).unwrap();
                     let Value::Map(delta) = c.get_mut(&5).unwrap() else {
                         unreachable!()
                     };
@@ -2919,7 +2986,7 @@ mod deferred_effect_tests {
     fn deferred_digest_claim_is_still_refused_by_verify_and_handoff() {
         let (header, base, parts) = fixture(2, 2, 1);
         let mut wire = read_map(&parts[0], "fixture").unwrap();
-        let mut c = read_map(bytes(&wire[&10]).unwrap(), "context").unwrap();
+        let mut c = read_context(bytes(&wire[&10]).unwrap()).unwrap();
         c.insert(4, Value::Bytes(vec![11; 32]));
         wire.insert(7, Value::Bytes(vec![11; 32]));
         wire.insert(10, Value::Bytes(encoded(&Value::Map(c)).unwrap()));
@@ -2971,5 +3038,64 @@ mod deferred_effect_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn packed_contexts_play_exactly_as_plain_ones_and_only_in_a_packed_generation() {
+        let (header, packed_base, packed) = fixture_in(FORMAT, 200, 120, 12);
+        let (_, plain_base, plain) = fixture_in(PLAIN_FORMAT, 200, 120, 12);
+        let ctx = |p: &[u8]| bytes(&read_map(p, "part").unwrap()[&10]).unwrap().to_vec();
+        // Each generation's form: packed under FORMAT, plain (as a page of format 1 reads it) under PLAIN_FORMAT.
+        for p in &plain {
+            let c = read_map(&ctx(p), "plain").unwrap();
+            assert_eq!((c.len(), &c[&1]), (8, &Value::Uint(CONTEXT)));
+        }
+        let (mut packed_bytes, mut plain_bytes) = (0, 0);
+        for (a, b) in packed.iter().zip(&plain) {
+            let c = read_map(&ctx(a), "packed").unwrap();
+            assert_eq!((c.len(), &c[&1]), (2, &Value::Uint(PACKED)));
+            // The same record inside, but for the baseline it names.
+            let mut inner = read_context(&ctx(a)).unwrap();
+            let mut outer = read_context(&ctx(b)).unwrap();
+            assert_ne!(inner.remove(&2), outer.remove(&2));
+            assert_eq!(inner, outer);
+            packed_bytes += a.len();
+            plain_bytes += b.len();
+        }
+        assert!(
+            packed_bytes < plain_bytes,
+            "{packed_bytes} against {plain_bytes}"
+        );
+        // A reader plays both to the same samples, events, state and digest, part by part.
+        let mut x = PublicPlayer::start(header.stored(), &packed_base).unwrap();
+        let mut y = PublicPlayer::start(header.stored(), &plain_base).unwrap();
+        for (a, b) in packed.iter().zip(&plain) {
+            x.play(a).unwrap();
+            y.play(b).unwrap();
+            assert_eq!(x.samples(), y.samples());
+            assert_eq!(x.events(), y.events());
+            assert_eq!((x.state(), x.digest()), (y.state(), y.digest()));
+        }
+        assert_eq!(baseline_format(&packed_base), Some(FORMAT));
+        assert_eq!(baseline_format(&plain_base), Some(PLAIN_FORMAT));
+        // A packed context that does not unpack is refused, as a damaged plain one is.
+        let mut wire = read_map(&packed[0], "part").unwrap();
+        wire.insert(
+            10,
+            Value::Bytes(
+                encoded(&Value::Map(BTreeMap::from([
+                    (1, Value::Uint(PACKED)),
+                    (2, Value::Bytes(vec![9, 1, 2])),
+                ])))
+                .unwrap(),
+            ),
+        );
+        let mut z = PublicPlayer::start(header.stored(), &packed_base).unwrap();
+        assert_eq!(
+            z.play(&encoded(&Value::Map(wire)).unwrap())
+                .unwrap_err()
+                .name,
+            "stream-packing"
+        );
     }
 }
