@@ -4987,6 +4987,7 @@ impl Clock {
         // 3), as the walkers' map learns a load's place only when it is set down or seated.
         if let Some(e) = self.engine.as_ref() {
             b.runner.carrying(e.carried_loads());
+            b.runner.crews(e.crew_bodies(self.replica.tree()));
         }
         let mut ended = b.step(now);
         let orders = std::mem::take(&mut b.orders.log);
@@ -6002,6 +6003,18 @@ impl Clock {
             if let Some(h) = self.headings.remove(id) {
                 headings.insert(*id, h);
             }
+        }
+        // #5605: a walk to a loose load's stand place says whose place it is, before its place is asked at the start:
+        // the spot tables keep no room between two places of one thing.
+        if let Some(e) = self.engine.as_ref() {
+            let of: Vec<(Id, Id)> = asks
+                .iter()
+                .filter_map(|(id, _)| {
+                    let (node, p) = goals.get(id)?;
+                    Some((*id, e.place_of(self.replica.tree(), *node, *p)?))
+                })
+                .collect();
+            b.runner.places_of(of);
         }
         let started = b.start_committed(asks);
         let mut walked = Vec::new();
