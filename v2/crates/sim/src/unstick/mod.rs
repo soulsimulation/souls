@@ -208,6 +208,11 @@ const BACK_TURNS: [(i64, i64); 12] = [
     (-1000, 0),
 ];
 
+/// How near a body [`back_out`]'s way passes another, µm: one radius and slack, as the shoulder turn squeezes past
+/// still bodies (`skills::route`, E16). A walker refused in the middle of a crowd (#5605's probe) is ringed by bodies
+/// nearer than both radii, so no way out keeps them.
+pub const BACK_SQUEEZE: i64 = skills::route::ROOM + skills::route::SLACK;
+
 /// How near `p` the segment from `a` to `b` comes, on the plan, µm.
 fn to_segment(a: Vec3, b: Vec3, p: Vec3) -> i64 {
     let (dx, dz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
@@ -224,8 +229,9 @@ fn to_segment(a: Vec3, b: Vec3, p: Vec3) -> i64 {
 /// with a standard body's room (both radii, as a spot place keeps from another's, #5605) from every place in `taken`,
 /// as a walk answered done does: the smallest step, up to [`BACK_MAX`] by [`BACK_STEP`]s, away from `goal` (the end
 /// it could not reach) first and then turned each side ([`BACK_TURNS`]); a point on legal ground that `walks` says it
-/// could walk to (#5628), whose straight way there never comes nearer a place in `taken` than it is now (or than both
-/// radii, if it is farther). None when it has that room already, or no such point is found: it stays where it is.
+/// could walk to (#5628), whose straight way there never comes nearer a place in `taken` than it is now, or than
+/// [`BACK_SQUEEZE`] if it is farther. None when it has that room already, or no such point is found: it stays where it
+/// is.
 pub fn back_out(
     world: &impl Unstick,
     node: Id,
@@ -252,10 +258,9 @@ pub fn back_out(
             let (c, s) = (i128::from(c), i128::from(s));
             let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
             let to = Vec3::new(at.x + (rx * d / n) as i64, at.y, at.z + (rz * d / n) as i64);
-            if taken
-                .iter()
-                .all(|&t| len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(apart))
-                && world.legal(node, to)
+            if taken.iter().all(|&t| {
+                len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
+            }) && world.legal(node, to)
                 && walks(to)
             {
                 return Some(to);
@@ -1510,8 +1515,9 @@ mod tests {
     }
 
     /// #5711: a walker refused 325 mm short of a crowd's front row, the way to its goal through it, steps straight back
-    /// by the least step that gives it both radii from every body, never nearer any on the way; with a body behind it
-    /// too, it turns aside; with that room already, or none within reach it may walk to, it stays.
+    /// by the least step that gives it both radii from every body, passing none nearer than it is or than
+    /// [`BACK_SQUEEZE`]; with a body behind it too, it turns aside; ringed, it squeezes out between two; with that room
+    /// already, or none within reach it may walk to, it stays.
     #[test]
     fn a_refused_walker_steps_back_out_of_a_crowds_room() {
         let node = Id::new(replica::ids::Scope([7; 16]), 4).unwrap();
@@ -1523,11 +1529,12 @@ mod tests {
             Vec3::new(-560_000, 0, 1_000_000),
             Vec3::new(560_000, 0, 1_000_000),
         ];
-        let ok = |to: Vec3, taken: &[Vec3]| {
-            taken
-                .iter()
-                .all(|&t| len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(apart))
+        let ok_from = |at: Vec3, to: Vec3, taken: &[Vec3]| {
+            taken.iter().all(|&t| {
+                len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
+            })
         };
+        let ok = |to: Vec3, taken: &[Vec3]| ok_from(at, to, taken);
         let to = back_out(&Open, node, at, goal, &front, |_| true).expect("a step back");
         assert_eq!(
             (to.x, to.z),
@@ -1540,6 +1547,28 @@ mod tests {
         hemmed.push(Vec3::new(0, 0, 2_000_000));
         let to = back_out(&Open, node, at, goal, &hemmed, |_| true).expect("a step aside");
         assert!(ok(to, &hemmed) && to.z > at.z - 100_000, "{to:?}");
+        // Ringed by six bodies 400 mm round it (the probe's refused walkers stood so): it squeezes out between two.
+        let ring: Vec<Vec3> = [
+            (400, 0),
+            (200, 346),
+            (-200, 346),
+            (-400, 0),
+            (-200, -346),
+            (200, -346),
+        ]
+        .map(|(x, z)| Vec3::new(x * 1000, 0, z * 1000))
+        .to_vec();
+        let centre = Vec3::new(0, 0, 0);
+        let to = back_out(
+            &Open,
+            node,
+            centre,
+            Vec3::new(1_000_000, 0, 0),
+            &ring,
+            |_| true,
+        )
+        .expect("out of the ring");
+        assert!(ok_from(centre, to, &ring), "{to:?}");
         // Room already: it stays. Nowhere it may walk to: it stays.
         let far = [Vec3::new(0, 0, 1_000_000 - apart)];
         assert_eq!(back_out(&Open, node, at, goal, &far, |_| true), None);
