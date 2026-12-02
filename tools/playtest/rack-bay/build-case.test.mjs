@@ -30,3 +30,20 @@ test('a refused join stops setup without retrying or driving the Soul', async ()
   await assert.rejects(joinBuild([{command: async () => { calls++; return {ok: false, code: 'activity.full'}; }}], 'build-fixture'), /activity.full/);
   assert.equal(calls, 1);
 });
+
+test('the measured run separates setup actors and only observes after each participant joins once', async () => {
+  const {runJoinedBuild} = await import('./build-case.mjs');
+  const calls = [], seats = ['a', 'b'].map(name => ({name, command: async (...args) => {
+    calls.push([name, ...args]); return {ok: true};
+  }}));
+  let reads = 0, clock = 0;
+  const result = await runJoinedBuild({participants: seats,
+    prepare: async () => { calls.push(['setup']); return {activity: 'build-fixture', setupActors: ['proposer'], places: ['frame']}; },
+    observe: async () => ({filled: ++reads === 1 ? [] : ['frame'], unsupported: [], stuck: [], landedOn: [], closeness: [{distanceMm: 80}]}),
+    now: () => clock, sleep: async ms => { clock += ms; }, timeoutMs: 2000, everyMs: 100,
+  });
+  assert.deepEqual(calls, [['setup'], ['a', 'join', 'build-fixture'], ['b', 'join', 'build-fixture']]);
+  assert.deepEqual(result.setupActors, ['proposer']);
+  assert.equal(result.pass, true);
+  assert.equal(reads, 2);
+});
