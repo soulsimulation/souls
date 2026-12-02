@@ -1085,6 +1085,48 @@ impl Engine {
         self
     }
 
+    /// Missing resting geometry from the same admitted entries the physical load reader uses. Creator definitions
+    /// are resolved by their exact full kind first; boot definitions follow the existing adoption policy. Existing
+    /// F_SOLIDS (including explicit empty geometry) always wins. Publish these with their prepared map, before a
+    /// body observes a new resting placement, and before the first body intent at startup.
+    pub fn resting_solids(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+        let mut effects = Vec::new();
+        for (id, node) in tree.to_state().nodes {
+            if node.fields.contains_key(&sim::ground::scene::F_SOLIDS)
+                || !self.rules.kinds.contains_key(node.kind.as_str())
+            {
+                continue;
+            }
+            let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
+            let entry = exact.as_ref().or_else(|| {
+                self.entries.obj()?.iter().find_map(|(_, e)| {
+                    (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
+                        .then_some(e)
+                })
+            });
+            let Some(entry) = entry else { continue };
+            let Some(solids) = sim::ground::scene::solids_for_entry(entry)
+                .map_err(|detail| refusal("part.geometry", detail))?
+            else {
+                continue;
+            };
+            effects.push(crate::carrier::entry(
+                tree,
+                id,
+                vec![replica::effects::Change::Set {
+                    node: id,
+                    field: sim::ground::scene::F_SOLIDS,
+                    to: solids,
+                    by: None,
+                }],
+                now,
+                Cause::World,
+                Actor::World,
+            )?);
+        }
+        Ok(effects)
+    }
+
     /// The earliest due time of the activities and the boats on their loops (O2: when a sleeping world must be up).
     pub fn next_due(&self) -> Option<Micros> {
         // B10: an unstarted activity's expiry is due too, so a sleeping world wakes to end it.
