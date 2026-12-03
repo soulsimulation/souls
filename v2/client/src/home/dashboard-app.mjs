@@ -1,4 +1,4 @@
-import { inboxSummary } from './inbox-review.mjs';
+import { inboxSummary, pendingNote } from './inbox-review.mjs';
 const token = location.hash.slice(1);
 // Keep the capability out of history/referrers; it is never read from world or log text.
 history.replaceState(null, '', '/');
@@ -38,7 +38,7 @@ async function refresh() {
         section.append(node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ?? (snapshot.connected ? 'Client connected.' : 'Client disconnected.')));
         if (snapshot.pending.length) {
           section.append(node('h3', 'Waiting for review'));
-          for (const p of snapshot.pending) section.append(node('p', `${time(p.happenedAt)} · ${p.reason ?? 'Reason not recorded'}${p.eligible ? '' : ' · resting: budget or eligibility limit'}${p.missed ? ' · missed while offline' : ''}`));
+          for (const p of snapshot.pending) section.append(node('p', `${time(p.happenedAt)} · ${p.reason ?? 'Reason not recorded'}${pendingNote(p, snapshot.restingReason)}${p.missed ? ' · missed while offline' : ''}`));
         }
       }
       section.append(node('h3', 'Kept inbox'));

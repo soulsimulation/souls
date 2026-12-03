@@ -1,4 +1,9 @@
 // Kept-inbox presentation only. Loss snapshots overlap: neither this projection nor the page adds them.
+// A pending wake is ineligible when the wake budget rests or a turn has claimed it (claims are always ineligible).
+export function pendingNote(wake, restingReason) {
+  if (wake.eligible) return '';
+  return restingReason ? ` · not eligible to start now: resting (${restingReason}) or claimed by a turn` : ' · claimed by a turn, not yet confirmed';
+}
 const text = (value, limit = 4096) => typeof value === 'string' ? value.slice(0, limit) : null;
 const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const time = (value) => (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && Number.isFinite(Date.parse(value))) ? value : null;

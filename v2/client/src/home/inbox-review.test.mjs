@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inboxSummary, projectInbox } from './inbox-review.mjs';
+import { inboxSummary, pendingNote, projectInbox } from './inbox-review.mjs';
 const stamp = 1_800_000_000_000;
 const input = {
   items: [{ id: 'old-words', kind: 'named', speaker: 'Another Soul', words: '<img src="remote"> Meet me earlier', saidAt: stamp, ageMs: 7_200_000, untrusted: true }],
@@ -39,4 +39,9 @@ test('empty inbox never proves no words were lost; invitation expiry and complet
   assert.match(empty, /No retained inbox items; this does not prove no words arrived/); assert.match(empty, /Gateway reports complete coverage/);
   const invitation = projectInbox({ ...input, items: [{ id: 'invite', kind: 'invitation', speaker: 'Host', words: null, untrusted: true, saidAt: stamp, ageMs: 5000, invitation: { activity: 'Dinner', kind: 'talk', expiresAt: stamp + 1000 } }] });
   assert.match(inboxSummary(invitation, String).map((r) => r.text).join('\n'), /Untrusted invitation[\s\S]*Dinner.*expires/);
+});
+test('an ineligible pending wake held by a running turn is not called resting', () => {
+  assert.equal(pendingNote({ eligible: true }, null), '');
+  assert.equal(pendingNote({ eligible: false }, null), ' · claimed by a turn, not yet confirmed');
+  assert.equal(pendingNote({ eligible: false }, 'wake-budget-exhausted'), ' · not eligible to start now: resting (wake-budget-exhausted) or claimed by a turn');
 });
