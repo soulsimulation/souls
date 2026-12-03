@@ -96,6 +96,18 @@ const LIE: &str = include_str!("../../replica/fixtures/moves/lie.diag");
 
 /// A walk's speed, µm a second: `sim::gaits`' walk.
 pub const WALK: i64 = sim::gaits::WALK.speed;
+
+/// How far an away body lifted out of a standing slot walks back from it, µm (#5774): clear of the next Soul's way in.
+pub const STEP_BACK: i64 = 1_000_000;
+
+/// What an away body lifted out of a standing slot steps back from (#5774): the slot's floor, its thing's place on that
+/// floor (else the slot's point), and the slot's facing as a unit vector (x, z), µm.
+#[derive(Clone, Copy, Debug)]
+struct StepBack {
+    floor: Id,
+    centre: Vec3,
+    facing: [i64; 2],
+}
 /// #5254: how far from the point it was sent to a walk may end and be an arrival, mm (walks end within 0.3 m of their
 /// goal), and how many times one that ends further off is sent again, while bodies move off its way, before it answers
 /// `walk.stopped-short`.
@@ -326,6 +338,9 @@ pub struct Bodies {
     pub unstuck: crate::unstick::Unstuck,
     /// The rule's own move going on each body, by its intent id.
     wind_moves: BTreeMap<Id, Id>,
+    /// #5774: each away body the world is lifting out of a standing slot ([`Bodies::stand_away`]), with what it then
+    /// steps back from, so it does not stand where the next Soul takes the slot.
+    step_back: BTreeMap<Id, StepBack>,
     /// Each member's walk to its place in an activity (0.135 G3), by (activity, body).
     place_moves: BTreeMap<(Id, Id), Id>,
     /// Each body the rule put to sleep on the ground: the driver holding it lying.
@@ -582,6 +597,7 @@ impl Bodies {
             held_off: Vec::new(),
             unstuck: crate::unstick::Unstuck::default(),
             wind_moves: BTreeMap::new(),
+            step_back: BTreeMap::new(),
             place_moves: BTreeMap::new(),
             sleeping: BTreeMap::new(),
             rooms: BTreeMap::new(),
@@ -1289,7 +1305,10 @@ impl Bodies {
     /// Where each body is now, a seated one with its stance: what a checkpoint carries (K18c, #3176).
     /// No body moving for an intent or for the wind-down, and no sit or rise waiting for its reach (O2).
     pub fn still(&self) -> bool {
-        self.live.is_empty() && self.wind_moves.is_empty() && self.waiting.is_empty()
+        self.live.is_empty()
+            && self.wind_moves.is_empty()
+            && self.waiting.is_empty()
+            && self.step_back.is_empty()
     }
 
     /// The earliest due time of the bodies (O2): a move's phase timers and the wind-down's next step.
@@ -2237,6 +2256,7 @@ impl Bodies {
             // A skill that panics is ended by K11's wrapper in the runner (`unit-panicked`); the tick goes on.
             let order_lines = crate::orders::step(self, at);
             self.wind_step(at);
+            self.step_back_now();
             let mut planned = std::mem::take(&mut self.planned);
             planned.batches = Some(Batches {
                 taken: self.taken,
@@ -2883,14 +2903,17 @@ impl Bodies {
     /// body ([`Do::Stand`]): the world's rise, by the path every rise takes ([`Bodies::start`]), so its seat is freed
     /// through the slots. It is no move of the wind-down's, so the rule never holds it. Returns what that start
     /// answered, for the caller to answer: other intents' sits and rises it committed among them.
+    /// #5774: a body held standing in a standing slot (a speaker at its lectern) steps off it onto the slot's own point,
+    /// where the next Soul to take the slot goes: once off, it walks back ([`Bodies::step_back_now`]).
     pub fn stand_away(&mut self, body: Id) -> Vec<(Id, R<()>)> {
         if self.slots.held_by(body).is_none() {
             return Vec::new();
         }
+        let back = self.away_from(body);
         let Ok(id) = self.mint.mint() else {
             return Vec::new();
         };
-        self.start(vec![(
+        let started = self.start(vec![(
             id,
             Asked {
                 body,
@@ -2898,7 +2921,134 @@ impl Bodies {
                 ask: Ask::Rise,
                 fallbacks: Vec::new(),
             },
-        )])
+        )]);
+        // A rise under way is answered when it is committed, not here: only one refused now is left out.
+        if let Some(back) = back
+            && !started.iter().any(|(i, r)| *i == id && r.is_err())
+        {
+            self.step_back.insert(body, back);
+        }
+        started
+    }
+
+    /// What `body`, held standing in a standing slot, steps back from once off it (#5774): the slot's floor, the
+    /// slot's thing where it stands on that floor (else the slot's point), and the way the slot faces, for a body that
+    /// steps off onto that very point. `None` for a seat or a bed.
+    fn away_from(&self, body: Id) -> Option<StepBack> {
+        let standing = self
+            .slots
+            .seated()
+            .iter()
+            .any(|&(b, _, s)| b == body && s == Stance::Stand);
+        if !standing {
+            return None;
+        }
+        let at = self.slots.held_place(body)?;
+        let tree = &self.town.tree;
+        let centre = tree
+            .handle(at.thing)
+            .and_then(|h| tree.node(h))
+            .filter(|n| n.parent() == Some(at.floor))
+            .and_then(|n| n.place())
+            .map_or(at.point, |p| p.position);
+        let f = at.facing.rotate(Vec3::new(0, 0, 1_000_000)).ok()?;
+        Some(StepBack {
+            floor: at.floor,
+            centre,
+            facing: [f.x, f.z],
+        })
+    }
+
+    /// Where `body`, off its standing slot at `here` on its floor, walks back to (#5774): [`STEP_BACK`] on, away from
+    /// the slot's thing (where it stands minus where the thing is; against the slot's facing when that is nil), else
+    /// to the left or the right of that, the first a body may stand on. `None` with none of the three.
+    fn back_to(&self, body: Id, here: Vec3, s: &StepBack) -> Option<Vec3> {
+        let floor = self.town.surfaces.get(&s.floor)?;
+        let frame = Frame {
+            node: s.floor,
+            slot: None,
+        };
+        let (dx, dz) = (
+            i128::from(here.x - s.centre.x),
+            i128::from(here.z - s.centre.z),
+        );
+        let len = (dx * dx + dz * dz).isqrt();
+        let [ux, uz] = if len == 0 {
+            [-s.facing[0], -s.facing[1]]
+        } else {
+            [
+                i64::try_from(dx * 1_000_000 / len).ok()?,
+                i64::try_from(dz * 1_000_000 / len).ok()?,
+            ]
+        };
+        [[ux, uz], [uz, -ux], [-uz, ux]]
+            .into_iter()
+            .map(|[x, z]| {
+                Vec3::new(
+                    here.x + x * STEP_BACK / 1_000_000,
+                    0,
+                    here.z + z * STEP_BACK / 1_000_000,
+                )
+            })
+            .find(|&p| floor.place(body, frame, p, Quat::IDENTITY).is_ok())
+    }
+
+    /// #5774: each body [`Bodies::stand_away`] lifted out of a standing slot, off it now and its rise ended, walks back
+    /// by the walk every walk intent takes (its planner's way, no crossing), the world's, with nothing else committed
+    /// with it. One still held (its rise refused or not yet off) waits; one whose walk cannot start stays where it is.
+    fn step_back_now(&mut self) {
+        // Moving: its rise under way or waiting, or the world carrying it down off the slot (#5669).
+        let moving = |b: &Id| {
+            self.live.contains_key(b)
+                || self.waiting.iter().any(|w| w.body == *b)
+                || self.runner.controller.carried(*b)
+        };
+        let off: Vec<(Id, StepBack)> = self
+            .step_back
+            .iter()
+            .filter(|(b, _)| self.slots.held_by(**b).is_none() && !moving(b))
+            .map(|(b, s)| (*b, *s))
+            .collect();
+        for (body, s) in off {
+            self.step_back.remove(&body);
+            let Some(here) = self
+                .runner
+                .controller
+                .body(body)
+                .filter(|m| m.pose.frame.node == s.floor && m.pose.frame.slot.is_none())
+                .map(|m| m.pose.position)
+            else {
+                continue;
+            };
+            let Some(to) = self.back_to(body, here, &s) else {
+                continue;
+            };
+            let Ok(id) = self.mint.mint() else { continue };
+            let goal = self.goal(body, s.floor, Some(to));
+            self.replace(body);
+            let walk = Box::new(Route::sent(WALK, self.runner.tick));
+            if goal
+                .and_then(|g| self.runner.send(body, walk, g, id))
+                .is_ok()
+            {
+                self.live.insert(body, (id, Live::Walk));
+            }
+        }
+        // A body whose rise ended with it still held (refused) is no longer lifted: nothing is left in hand.
+        let moving = |b: &Id| {
+            self.live.contains_key(b)
+                || self.waiting.iter().any(|w| w.body == *b)
+                || self.runner.controller.carried(*b)
+        };
+        let stuck: Vec<Id> = self
+            .step_back
+            .keys()
+            .filter(|b| self.slots.held_by(**b).is_some() && !moving(b))
+            .copied()
+            .collect();
+        for body in stuck {
+            self.step_back.remove(&body);
+        }
     }
 
     /// One move of the rule's, by the path every move intent takes ([`Bodies::start`]), under a fresh id.
@@ -2946,6 +3096,8 @@ impl Bodies {
     /// Its agent acted at `now` (B16 A2): a body the rule held is let go on this tick, its walk stopped where it is and
     /// its lie ended, so the act runs; the world writes that it woke.
     pub fn agent_acted(&mut self, body: Id, now: Micros) {
+        // #5774: a Soul back during its away step off keeps control: the world does not walk it back.
+        self.step_back.remove(&body);
         if self.wind.acted(body, now).is_none() {
             return;
         }
