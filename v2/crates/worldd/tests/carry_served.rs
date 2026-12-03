@@ -1108,17 +1108,27 @@ async fn r2_through_the_doorway(tag: &str, front_only: bool) {
         }
         // #5791: the back walks to its own point of the pose once the front's walk has turned the crew there and both
         // stand still, and the front's next walk waits until both stand still again. A crew walk sent while another
-        // member's goes is answered already done; one sent after leads the crew itself, and a back's goal is no pose's
-        // front point, so it moves the crew without turning it (`worldd::engine` `crew_walks`, `turn_of`). Sent
-        // together, which of the two the back's walk was depended on the gateway's latency against a front's walk of
-        // 0.2 m or less, not on the test. (#5791, open: the back's walk leading here throws the front off its place.)
+        // member's goes is answered already done; one sent after leads the crew itself (`worldd::engine`
+        // `crew_walks`). Sent together, which of the two the back's walk was depended on the gateway's latency against
+        // a front's walk of 0.2 m or less, not on the test. Led by the back, the walk is matched to the pose by the
+        // back's own point (`turn_of`): matched by front points, pose 15's back point is 88 mm from pose 4's front and
+        // the crew swung toward pose 4's heading, the front 2.9 m off its place, the beam into the wall.
         still(&dir, &[front, back]).await;
+        let was = stood(&dir)[&front];
         b.send("eden:walk", ground, point(Vec3::new(p[2], 0, p[3])))
             .await;
         b.answer()
             .await
             .unwrap_or_else(|r| panic!("the back's walk {k}: {r}"));
         still(&dir, &[front, back]).await;
+        // The back's walk leads the crew to the pose it is at: the front keeps its place there.
+        let now = stood(&dir)[&front];
+        let (dx, dz) = (i128::from(now.x - was.x), i128::from(now.z - was.z));
+        let moved = (dx * dx + dz * dz).isqrt();
+        assert!(
+            moved < 150_000,
+            "the back's walk {k} moved the front {moved} µm, from {was:?} to {now:?}"
+        );
     }
     let setter = if front_only { &mut a } else { &mut b };
     setter
