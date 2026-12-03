@@ -2520,13 +2520,15 @@ impl Bodies {
                         for m in self.runner.controller.bodies() {
                             let _ = writeln!(
                                 s,
-                                "DIAG5760   other={:?} node={:?} pos={:?} moving={} carried={} ask={:?}",
+                                "DIAG5760   other={:?} node={:?} pos={:?} moving={} carried={} ask={:?} granted={:?} over={}",
                                 m.id,
                                 m.pose.frame.node,
                                 m.pose.position,
                                 moving.contains(&m.id),
                                 self.runner.controller.carried(m.id),
-                                self.runner.asks.get(&m.id).map(|(a, _)| (a.node, a.at))
+                                self.runner.asks.get(&m.id).map(|(a, _)| (a.node, a.at)),
+                                self.runner.granted.get(&m.id),
+                                self.runner.overflow.contains(&m.id)
                             );
                         }
                         if let Ok(mut f) = std::fs::OpenOptions::new()
