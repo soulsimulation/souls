@@ -11020,10 +11020,10 @@ mod tests {
         let (done, ran) = channel();
         again.events.send(Event::RunTo { tick: 0, done }).unwrap();
         let restarted = ran.recv().unwrap();
+        let restart = again.restart.clone();
         println!(
             "#5739: {under_load} checkpoints seen in 3 s of load (a 30 ms sync, a 10 ms tick, one every byte); \
-             {total} log records; restart {:?}; state hash restarted at tick {} matches the last logged: {}",
-            again.restart,
+             {total} log records; restart {restart:?}; state hash restarted at tick {} matches the last logged: {}",
             restarted.tick,
             restarted.state.to_vec() == last
         );
@@ -11038,8 +11038,7 @@ mod tests {
             under_load >= 40,
             "{under_load} checkpoints under 3 s of load"
         );
-        let from = again
-            .restart
+        let from = restart
             .checkpoint
             .expect("the restart starts from a checkpoint");
         assert!(
@@ -11047,7 +11046,7 @@ mod tests {
             "the restart starts from a checkpoint taken under the load, not checkpoint {first}"
         );
         assert_eq!(
-            again.restart.read,
+            restart.read,
             total - from,
             "only the records after the checkpoint's own are read"
         );
