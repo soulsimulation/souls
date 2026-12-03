@@ -10,7 +10,7 @@ fn world() -> (Town, Runner, [replica::ids::Id; 3]) {
     world_at([0, 0])
 }
 
-fn world_at(offset: [i64; 2]) -> (Town, Runner, [replica::ids::Id; 3]) {
+fn bodies_at(offset: [i64; 2]) -> (Town, Runner, [replica::ids::Id; 3]) {
     let (town, nodes) = common::town(b"follow-runner-clearance");
     let ground = nodes["ground"];
     let ids = [common::id(81_001), common::id(81_002), common::id(81_003)];
@@ -25,6 +25,11 @@ fn world_at(offset: [i64; 2]) -> (Town, Runner, [replica::ids::Id; 3]) {
         );
         runner.add_body(common::humanoid(), body).unwrap();
     }
+    (town, runner, ids)
+}
+
+fn world_at(offset: [i64; 2]) -> (Town, Runner, [replica::ids::Id; 3]) {
+    let (town, mut runner, ids) = bodies_at(offset);
     runner
         .start(
             ids[0],
@@ -137,4 +142,92 @@ fn mover_rounding_does_not_discard_a_legal_follower_side_step() {
         runner.controller.body(stranger).unwrap().pose.position,
         stranger_at
     );
+}
+
+/// The served order path owns skills separately from Runner::runs.
+#[test]
+fn a_standing_follow_order_passes_a_stranger_with_every_input_guarded() {
+    use replica::effects::Actor;
+    use replica::encode::{Name, Value};
+    use replica::intents::{Intent, Target};
+    use sim::orders::{Orders, SlotAt, Where};
+    use sim::spots::Ground;
+    struct Floor(replica::ids::Id);
+    impl Ground for Floor {
+        fn stand(&self, node: replica::ids::Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+            (node == self.0).then_some((p, p))
+        }
+        fn passage(&self, _: replica::ids::Id, _: Vec3) -> bool {
+            false
+        }
+        fn walk(
+            &mut self,
+            _: replica::ids::Id,
+            _: Vec3,
+            _: replica::ids::Id,
+            _: Vec3,
+        ) -> Option<i64> {
+            None
+        }
+    }
+    impl Where for Floor {
+        fn toward(&self, _: replica::ids::Id, to: Vec3) -> Option<Vec3> {
+            Some(to)
+        }
+        fn slot(&self, _: replica::ids::Id) -> Option<SlotAt> {
+            None
+        }
+    }
+    let (mut town, mut runner, [follower, leader, stranger]) = bodies_at([0, 0]);
+    let floor = Floor(runner.controller.body(follower).unwrap().pose.frame.node);
+    let original = runner.controller.body(stranger).unwrap().pose.position;
+    let mut orders = Orders::new();
+    let intent = Intent {
+        actor: Actor::Soul(follower),
+        verb: Name::new(skills::orders::FOLLOW).unwrap(),
+        target: Some(Target::Node(leader)),
+        parameters: std::collections::BTreeMap::from([(
+            4,
+            Value::Array(vec![Value::Uint(0), Value::Uint(0)]),
+        )]),
+        sequence: 1,
+        basis: Value::Array(vec![]),
+        expiry: 20_000_000,
+        resources: vec![],
+        fallbacks: vec![],
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    orders
+        .accept(
+            &mut runner.controller,
+            &floor,
+            &intent,
+            common::id(81_010),
+            0,
+        )
+        .unwrap();
+    let mut passed = false;
+    for tick in 0..200 {
+        orders.step(&mut runner.controller, &floor, tick * 50_000);
+        runner.tick(&mut town).unwrap();
+        assert!(
+            orders.open(follower).is_some(),
+            "the standing follow stays active"
+        );
+        let at = runner.controller.body(follower).unwrap().pose.position;
+        let stranger_at = runner.controller.body(stranger).unwrap().pose.position;
+        assert_eq!(stranger_at, original, "the stranger stays fixed");
+        let d2 = i128::from(at.x - stranger_at.x).pow(2) + i128::from(at.z - stranger_at.z).pow(2);
+        assert!(
+            d2 >= 315_000_i128.pow(2),
+            "standing order crossed walker clearance: {at:?}"
+        );
+        if at.x > stranger_at.x + 315_000 {
+            passed = true;
+            break;
+        }
+    }
+    assert!(passed, "the standing order actually passes the stranger");
 }
