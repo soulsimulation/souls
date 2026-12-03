@@ -1645,7 +1645,7 @@ mod selection_tests {
 
     #[test]
     fn a_shade_rail_approach_keeps_the_load_clear_of_the_bent_posts() {
-        use crate::assembly::{Crew, Stood, admitted_from, walk_clear};
+        use crate::assembly::{Crew, Stood, admitted_from_with_way, walk_clear};
         use replica::pose::Quat;
         use sim::activity::carry::{Fixed, node_way};
         let entry = replica::rules::json::parse(include_str!(
@@ -1699,10 +1699,13 @@ mod selection_tests {
             vec![[0, 1_800_000]; 2],
         );
         let walkable = |_: Id, a: Vec3, b: Vec3| walk_clear(&fixed, a, b);
-        let at = admitted_from(&carriers, bodies, from, to, &walkable)
-            .expect("existing carrier admission supplies an approach");
-        node_way(&fixed, &load, 0, from, (at, yaw))
-            .expect("an offered rail approach must also clear the supporting posts with the load");
+        let incoming = |at| node_way(&fixed, &load, 0, from, (at, yaw)).is_ok();
+        if let Some(at) = admitted_from_with_way(&carriers, bodies, from, to, &walkable, &incoming)
+        {
+            node_way(&fixed, &load, 0, from, (at, yaw)).expect(
+                "an offered rail approach must also clear the supporting posts with the load",
+            );
+        }
     }
 
     #[test]

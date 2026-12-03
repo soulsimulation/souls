@@ -835,7 +835,19 @@ pub fn admitted_from(
     (to, end_turn): (Vec3, Quat),
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
 ) -> Option<Vec3> {
-    admitted_clear_from(carriers, ends, from, (to, end_turn), walkable, &|_| true)
+    admitted_from_with_way(carriers, ends, from, (to, end_turn), walkable, &|_| true)
+}
+
+/// Existing admission candidates whose incoming carried-load path is also clear.
+pub fn admitted_from_with_way(
+    carriers: &[Carrier],
+    ends: [Id; 2],
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
+    incoming: &dyn Fn(Vec3) -> bool,
+) -> Option<Vec3> {
+    admitted_clear_from(carriers, ends, from, to, walkable, &|_| true, incoming)
 }
 
 /// The same search when the final part also cuts the ground beneath its own carriers.
@@ -846,6 +858,7 @@ fn admitted_clear_from(
     (to, end_turn): (Vec3, Quat),
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
     clear: &dyn Fn(Vec3) -> bool,
+    incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     // Moving the whole crew keeps every carrier's reach where the set-in starts: one out of reach there is not helped.
     if out_of_reach(carriers, from).is_err() {
@@ -888,6 +901,9 @@ fn admitted_clear_from(
             return None;
         }
         let at = Vec3::new(x, from.0.y, z);
+        if !incoming(at) {
+            return None;
+        }
         // With a margin: every carrier who stands to the end (walks for no one) is [`ADMIT_MARGIN`] inside its reach
         // there, judged with its feet that much further off its grip, so a walk that ends a few centimetres off still
         // reaches.
@@ -2533,7 +2549,9 @@ impl Assembly {
                     // carries the crew there and asks again): the feed's is for a part with no such place.
                     if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach")
                         && let Some(p) =
-                            admitted_clear_from(&judged, ends, from, end, walkable, &clear)
+                            admitted_clear_from(&judged, ends, from, end, walkable, &clear, &|p| {
+                                (feed.clear)(&*tree, from, (p, from.1)).is_ok()
+                            })
                     {
                         self.approaches.insert(activity, (p, from.1));
                         r.detail = format!(
@@ -2569,7 +2587,11 @@ impl Assembly {
             (Err(mut r), None)
                 if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
             {
-                if let Some(p) = admitted_clear_from(&judged, ends, from, end, walkable, &clear) {
+                if let Some(p) =
+                    admitted_clear_from(&judged, ends, from, end, walkable, &clear, &|p| {
+                        feed.is_none_or(|f| (f.clear)(&*tree, from, (p, from.1)).is_ok())
+                    })
+                {
                     self.approaches.insert(activity, (p, from.1));
                     r.detail = format!(
                         "{}; {ADMITTED_AT} x={} z={} mm",
@@ -4601,8 +4623,9 @@ mod tests {
                 ),
                 "a nearer existing station is both reachable and clear of the final cut"
             );
-            let offered = admitted_clear_from(&carriers, ends, from, to, &open, &|p| !cut(p))
-                .expect("an approach");
+            let offered =
+                admitted_clear_from(&carriers, ends, from, to, &open, &|p| !cut(p), &|_| true)
+                    .expect("an approach");
             assert!(
                 clear_at(offered),
                 "the offered approach must not walk its carriers into the final beam cut: {offered:?}"
