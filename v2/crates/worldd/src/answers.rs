@@ -5522,6 +5522,17 @@ impl Clock {
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
     /// logged; or the world's refusal, nothing written.
     fn commit_forms(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        // A safe leave's answer identity is part of its acceptance, never a later transport record.
+        engine::steps::append_member_leave_answers(&mut effects, |intent| {
+            let open = self.open.get(&intent)?;
+            let request = Intent::read(&encode(&open.intent).ok()?).ok()?;
+            Some(engine::steps::PendingLeaveAnswer {
+                intent,
+                body: open.body,
+                key: open.key.clone(),
+                request,
+            })
+        })?;
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }
@@ -7328,6 +7339,41 @@ pub fn start<S: Storage + 'static>(
             }
         }
     }
+    // Only accepted safe leaves keep an open answer across a restart. The engine validates the typed
+    // context against the pending leave's original actor, body and target, including checkpoint trees.
+    let mut resumed_open = BTreeMap::new();
+    let mut resumed_in_flight = BTreeMap::new();
+    let mut resumed_deadlines = Deadlines::default();
+    for pending in engine::steps::pending_member_leave_answers(world.tree())? {
+        let request = pending.request;
+        let sequence = request.sequence;
+        if matches!(sequences.seen(&pending.key, sequence), Seen::Kept(_))
+            || resumed_open.contains_key(&pending.intent)
+            || resumed_in_flight.contains_key(&(pending.key.clone(), sequence))
+        {
+            eprintln!(
+                "worldd: member.leave-answer-conflict: a pending leave has a duplicate or already answered identity"
+            );
+            continue;
+        }
+        let mut intent = request.to_value();
+        keep_arg_names(&mut intent);
+        resumed_deadlines.open(pending.body, pending.intent, request.expiry);
+        resumed_in_flight.insert((pending.key.clone(), sequence), pending.intent);
+        resumed_open.insert(
+            pending.intent,
+            Open {
+                actor: request.actor,
+                key: pending.key,
+                sequence,
+                body: pending.body,
+                expiry: request.expiry,
+                intent,
+                waiters: Vec::new(),
+                stamps: Stamps::default(),
+            },
+        );
+    }
     // Active starts are carried by the checkpoint; later starts/ends have just replayed above.
     let order_parts = if order_records.is_empty() {
         Vec::new()
@@ -7756,9 +7802,9 @@ pub fn start<S: Storage + 'static>(
         answers,
         sequences,
         receipts,
-        deadlines: Deadlines::default(),
-        open: BTreeMap::new(),
-        in_flight: BTreeMap::new(),
+        deadlines: resumed_deadlines,
+        open: resumed_open,
+        in_flight: resumed_in_flight,
         next_intent,
         lineage: cfg.lineage,
         zone,
