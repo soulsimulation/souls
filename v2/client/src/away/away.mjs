@@ -13,8 +13,9 @@ export async function awayCommand(args, options) {
   if (sub === 'status') return awayStatus(options);
   if (sub === 'on') {
     const k = rest.indexOf('--harness'), harness = detectHarness(env, k >= 0 ? rest[k + 1] : undefined), command = (options.resolveHarness ?? harnessCommand)(harness, env);
-    // OS install starts immediately, so enable first. A failed install always restores the off barrier and uninstalls.
-    // The scheduler starts jobs with a minimal PATH; the turn gets the PATH the owner's harness runs with now.
+    // OS install starts immediately, so enable first, with the launch details in the same write. A failed install
+    // always restores the off barrier and uninstalls. The scheduler starts jobs with a minimal PATH; the turn gets
+    // the PATH the owner's harness runs with now.
     const mode = await setMode(options, true, { harness, command, path: env.PATH ?? null });
     if (!mode.ok) { await setMode(options, false); return { ...mode, ok: false, enabled: false, code: 'away-daemon-barrier', say: 'A Soul did not accept away mode. Nothing was installed; retry when its client is connected.' }; }
     let job;
