@@ -3630,3 +3630,248 @@ fn motion_start_serialized_replay_and_resting_restart_are_deterministic() {
     assert_eq!(motion_start_record(true, true), first, "resting restart");
     assert_motion_start(&first.0, first.1, first.2);
 }
+
+/// A test skill uses the real runner/controller for two moves separated by rest.
+struct MotionPulses(Vec<(i64, i64)>);
+impl replica::host::Skill for MotionPulses {
+    fn shape(&self) -> replica::bodies::SkillShape {
+        replica::bodies::SkillShape {
+            name: name("test:motion-pulses"),
+            claims: vec![replica::bodies::Want::All(Class::Locomotion)],
+            blocks: Vec::new(),
+            cancelled_by: Vec::new(),
+        }
+    }
+    fn step(&mut self, host: &mut dyn replica::host::Host) -> replica::host::Progress {
+        let moving = self
+            .0
+            .iter()
+            .any(|&(start, end)| start <= host.now() && host.now() < end);
+        host.control(replica::pose::ControllerInput {
+            velocity: if moving {
+                Vec3::new(0, 0, -1_000_000)
+            } else {
+                Vec3::ZERO
+            },
+            mode: replica::pose::Mode::Surface,
+        });
+        replica::host::Progress::Going
+    }
+}
+
+fn motion_pulses(spans: Vec<(i64, i64)>) -> (Bodies, Replica) {
+    let mut b = bodies().unwrap();
+    let r = world();
+    b.step(1_500_000);
+    assert!(b.motion(r.tree()).is_empty());
+    b.runner.start(w1(), Box::new(MotionPulses(spans))).unwrap();
+    (b, r)
+}
+
+#[test]
+fn motion_start_keeps_each_transition_when_one_publication_contains_two_starts() {
+    let spans = vec![(1_500_000, 1_600_000), (1_650_000, 1_750_000)];
+    let (mut b, mut r) = motion_pulses(spans.clone());
+    let (mut reference, _) = motion_pulses(spans);
+    let mut starts = Vec::new();
+    while reference.runner.now < 1_800_000 {
+        let prior = *reference.runner.controller.body(w1()).unwrap();
+        let at = reference.runner.now;
+        reference.step(at + reference.runner.tick);
+        let next = reference.runner.controller.body(w1()).unwrap();
+        if prior.linear == Vec3::ZERO && next.linear != Vec3::ZERO {
+            starts.push((at, prior.pose));
+        }
+    }
+    assert_eq!(starts.len(), 2);
+    b.step(1_800_000);
+    assert_eq!(
+        b.poses(),
+        reference.poses(),
+        "catch-up changes no physical movement"
+    );
+    let part = motion_start_part(&mut b, &r);
+    let bytes = encode(&part.to_value()).unwrap();
+    let motions: Vec<_> = part
+        .effects
+        .iter()
+        .flat_map(|e| match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .filter_map(|c| match &c.change {
+                    Change::Motion(h) if h.node == w1() => Some(*h),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(
+        motions.len(),
+        3,
+        "two starts, then the current resting sample"
+    );
+    assert_eq!(
+        motions[..2]
+            .iter()
+            .map(|h| (h.at, h.pose))
+            .collect::<Vec<_>>(),
+        starts
+    );
+    assert!(motions.windows(2).all(|pair| pair[0].at < pair[1].at));
+    r.apply(&Part::read(&bytes).unwrap()).unwrap();
+    assert!(
+        b.motion(r.tree()).is_empty(),
+        "published starts are drained"
+    );
+    b.step(3_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "continued rest stays silent");
+}
+
+#[test]
+fn motion_start_preserves_moving_keyframe_cadence_and_standing_turns() {
+    let (mut b, mut r) = motion_pulses(vec![(1_500_000, 2_000_000)]);
+    let mut published = Vec::new();
+    for at in (1_550_000..=2_100_000).step_by(50_000) {
+        b.step(at);
+        let part = motion_start_part(&mut b, &r);
+        for e in &part.effects {
+            if let Body::Changes(cs) = &e.body {
+                published.extend(cs.iter().filter_map(|c| match &c.change {
+                    Change::Motion(h) if h.node == w1() => Some((h.at, h.linear != Vec3::ZERO)),
+                    _ => None,
+                }));
+            }
+        }
+        r.apply(&part).unwrap();
+    }
+    assert_eq!(
+        published,
+        vec![
+            (1_500_000, false),
+            (1_550_000, true),
+            (1_750_000, true),
+            (1_950_000, true),
+            (2_050_000, false)
+        ]
+    );
+    let position = b.runner.controller.body(w1()).unwrap().pose.position;
+    let facing = sim::controller::facing_toward(
+        position,
+        Vec3::new(position.x, position.y, position.z + 1_000_000),
+    )
+    .unwrap();
+    b.runner.controller.face(w1(), facing).unwrap();
+    let mut changed = false;
+    for at in (2_150_000..=2_650_000).step_by(50_000) {
+        b.step(at);
+        let samples = b.motion(r.tree());
+        for sample in samples {
+            assert_eq!(
+                sample.handoff.at, at,
+                "a turn has no synthetic start endpoint"
+            );
+            assert_eq!(sample.handoff.pose.position, position);
+            assert_eq!(sample.handoff.linear, Vec3::ZERO);
+            changed = true;
+        }
+    }
+    assert!(changed, "standing turn is still published");
+}
+
+#[test]
+fn motion_start_does_not_change_slot_or_surface_handoffs() {
+    let (mut b, r) = motion_pulses(vec![(1_500_000, 2_000_000)]);
+    let standing = *b.runner.controller.body(w1()).unwrap();
+    b.step(1_550_000); // An unpublished start must not cross the slot handoff.
+    let at = b.runner.now;
+    b.runner.end(w1(), name("done"));
+    let shape = replica::host::Skill::shape(&MotionPulses(Vec::new()));
+    let driver = b.runner.controller.claim(w1(), &shape).unwrap();
+    let seated = b
+        .runner
+        .controller
+        .slot_in(
+            w1(),
+            driver,
+            Frame {
+                node: circle(),
+                slot: Some(1),
+            },
+            at,
+        )
+        .unwrap();
+    let samples = b.motion(r.tree());
+    assert_eq!(
+        samples.len(),
+        1,
+        "no start endpoint across a changed frame/support"
+    );
+    assert_eq!(samples[0].handoff, seated);
+    assert_eq!(samples[0].to, Some(seated.pose));
+    let risen = b
+        .runner
+        .controller
+        .stand(w1(), driver, standing, at)
+        .unwrap();
+    let samples = b.motion(r.tree());
+    assert_eq!(
+        samples.len(),
+        1,
+        "no stale start after returning to the surface"
+    );
+    assert_eq!(samples[0].handoff, risen);
+    assert_eq!(samples[0].to, Some(risen.pose));
+    assert!(b.motion(r.tree()).is_empty());
+}
+
+#[test]
+fn motion_start_after_recorded_stop_matches_restored_body_state() {
+    let record = |restart| {
+        let (mut b, mut r) = motion_pulses(vec![(1_500_000, 1_600_000)]);
+        for at in (1_550_000..=1_650_000).step_by(50_000) {
+            b.step(at);
+            let part = motion_start_part(&mut b, &r);
+            r.apply(&part).unwrap();
+        }
+        b.step(3_000_000);
+        assert!(b.motion(r.tree()).is_empty());
+        b.runner.end(w1(), name("done"));
+        let placed = b.placed();
+        assert_ne!(
+            placed[&w1()].0.position,
+            at1(),
+            "a recorded walk already happened"
+        );
+        if restart {
+            let (town, _) = town();
+            let mut restored = Bodies::new(town, b.runner.tick).unwrap();
+            for body in b.runner.controller.bodies() {
+                restored.add_body_at(humanoid(), *body, &placed).unwrap();
+            }
+            restored.begin(b.runner.now);
+            assert_eq!(restored.poses(), b.poses(), "restoration moves nobody");
+            b = restored;
+        }
+        b.runner
+            .start(w1(), Box::new(MotionPulses(vec![(3_000_000, 4_000_000)])))
+            .unwrap();
+        b.step(3_200_000);
+        let part = motion_start_part(&mut b, &r);
+        let bytes = encode(&part.to_value()).unwrap();
+        assert_motion_start(&bytes, placed[&w1()].0, 3_000_000);
+        r.apply(&Part::read(&bytes).unwrap()).unwrap();
+        (bytes, r.tree().to_state(), b.poses())
+    };
+    let first = record(false);
+    assert_eq!(
+        record(false),
+        first,
+        "same public history and physical state on replay"
+    );
+    assert_eq!(
+        record(true),
+        first,
+        "same history after recorded resting-state restoration"
+    );
+}
