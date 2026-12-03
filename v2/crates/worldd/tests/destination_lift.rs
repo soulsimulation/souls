@@ -428,6 +428,22 @@ fn destination_lift_with_recorded_solids_prepares_without_its_own_obstacle() {
     );
     let retry = c.engine.way_back(ask, result).unwrap();
     c.run(&retry).unwrap();
+    assert_eq!(c.world.tree().to_state(), before);
+    assert_eq!(c.world.version(), version);
+    assert_eq!(c.body_records(), body_records);
+    assert!(c.engine.out().is_empty());
+    let (mut ready, refused) = c.engine.assembled();
+    assert!(refused.is_empty());
+    assert_eq!(ready.len(), 1);
+    let ready = ready.pop().unwrap();
+    assert_eq!(ready.step, worldd::assembly::Step::GenericLift);
+    assert_eq!(ready.answer_intent(), Some(act.id));
+    c.engine.ready_current(&ready).unwrap();
+    // This engine-level fixture drives the paired completion explicitly; the served
+    // B2/callback fixtures separately exercise the asynchronous map transaction.
+    apply(&mut c.world, ready.effects.clone());
+    c.engine
+        .part_written(&ready, true, 1_000_000, c.world.tree());
     c.commit();
     let node = c
         .world
@@ -505,4 +521,109 @@ fn destination_lift_keeps_coincident_unrelated_obstacles_and_refuses_atomically(
         body_records,
         "preparation/refusal leaves physical bodies unchanged"
     );
+}
+
+#[test]
+fn pending_destination_lift_departure_cancels_without_stale_carry_reinstall() {
+    let mut c = Case::new(false);
+    let before = c
+        .world
+        .tree()
+        .node(c.world.tree().handle(plank()).unwrap())
+        .unwrap()
+        .clone();
+    let act = c.lift();
+    c.run(&act).unwrap();
+    let ask = c.engine.ways_asked().pop().unwrap();
+    let result = ask.search();
+    let retry = c.engine.way_back(ask, result).unwrap();
+    c.run(&retry).unwrap();
+    let ready = c.engine.assembled().0.pop().unwrap();
+    c.engine.ready_current(&ready).unwrap();
+    assert!(c.engine.waits(act.id));
+    assert!(c.engine.out().is_empty());
+    let leave = c.act(w1(), Verb::Leave, Some(c.crew), BTreeMap::new());
+    c.run(&leave).unwrap();
+    c.commit();
+    assert!(
+        c.bodies
+            .runner
+            .controller
+            .claims(w1())
+            .unwrap()
+            .running()
+            .is_empty()
+    );
+    assert_eq!(
+        c.engine.ready_current(&ready).unwrap_err().name,
+        "carry.lift-cancelled"
+    );
+    assert!(!c.engine.waits(act.id));
+    assert!(!c.engine.retry(ready.clone(), 1_100_000, c.world.tree()));
+    c.engine
+        .part_written(&ready, false, 1_100_000, c.world.tree());
+    for tick in 23..=60 {
+        c.engine.tick(
+            c.world.tree(),
+            &mut c.bodies.runner.controller,
+            &mut c.bodies.slots,
+            &c.bodies.town,
+            tick * 50_000,
+        );
+        c.commit();
+    }
+    assert!(c.engine.assembled().0.is_empty());
+    let after = c
+        .world
+        .tree()
+        .node(c.world.tree().handle(plank()).unwrap())
+        .unwrap();
+    assert_eq!(after.parent(), before.parent());
+    assert_eq!(after.slot(), before.slot());
+    assert_eq!(after.place(), before.place());
+    assert!(
+        worldd::engine::holds_on(c.world.tree(), c.crew)
+            .is_none_or(|h| h.phase == sim::activity::carry::grips::RELEASED
+                || h.holds.iter().all(|hold| hold.body != w1()))
+    );
+}
+
+#[test]
+fn refused_pending_destination_lift_keeps_canonical_support_and_emits_no_transfer() {
+    let mut c = Case::new(false);
+    let before = c.world.tree().to_state();
+    let version = c.world.version();
+    let bodies = c.body_records();
+    let act = c.lift();
+    c.run(&act).unwrap();
+    let ask = c.engine.ways_asked().pop().unwrap();
+    let result = ask.search();
+    let retry = c.engine.way_back(ask, result).unwrap();
+    c.run(&retry).unwrap();
+    let ready = c.engine.assembled().0.pop().unwrap();
+    c.engine
+        .part_written(&ready, false, 1_100_000, c.world.tree());
+    assert!(!c.engine.waits(act.id));
+    assert!(c.engine.out().is_empty());
+    assert_eq!(c.world.tree().to_state(), before);
+    assert_eq!(c.world.version(), version);
+    assert_eq!(c.body_records(), bodies);
+    for tick in 23..=60 {
+        c.engine.tick(
+            c.world.tree(),
+            &mut c.bodies.runner.controller,
+            &mut c.bodies.slots,
+            &c.bodies.town,
+            tick * 50_000,
+        );
+        c.commit();
+    }
+    assert!(c.engine.assembled().0.is_empty());
+    let load = c
+        .world
+        .tree()
+        .node(c.world.tree().handle(plank()).unwrap())
+        .unwrap();
+    assert_eq!(load.parent(), Some(ground()));
+    assert_eq!(load.slot(), None);
 }
