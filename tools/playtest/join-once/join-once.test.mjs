@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -104,7 +104,17 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
   }
   const { template } = sceneOf(CASES.dance);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/dance_floor@1']);
-  assert.deepEqual(CASES.dance.people.filter((p) => p.then).map((p) => p.then.join(' ')), ['act dance --wait', 'act dance --wait', 'act dance --wait']);
+  // #5873: one command each. The dancer's join is its whole turn: walk to its spot, then existing moves, then it stays
+  assert.deepEqual(CASES.dance.people.filter((p) => p.then), []);
+  const steps = e.forms.join_the_dance.steps;
+  assert.deepEqual(steps[0], { step: 'walk_to', point: { arg: 'spot' } });
+  assert.deepEqual(steps.slice(1).map((s) => s.move), ['dance', 'jump', 'dance', 'cheer']);
+  for (const s of steps.slice(1)) {
+    assert.equal(s.step, 'move');
+    assert.ok(existsSync(join(REPO_ROOT, 'content/moves', `${s.move}.json`)), `${s.move} is an existing move`);
+  }
+  assert.deepEqual(e.forms.play_the_deck.steps, [{ step: 'walk_to', point: { arg: 'place' } }], 'the DJ only walks to the deck');
+  assert.equal(new Set(CASES.dance.people.map((p) => p.body)).size, CASES.dance.people.length, 'each Soul in a different body');
 });
 
 test('#5381: how far a thing is, read from look\'s here list', () => {

@@ -8,7 +8,10 @@
 // where each walks after leaving. The meal is the first; another activity adds its own case, nothing else.
 //
 //   node tools/playtest/join-once/join-once.mjs scene --case meal --dir .local/<fresh>      the world files only
-//   node tools/playtest/join-once/join-once.mjs run --case meal --dir .local/<fresh> [--film]
+//   node tools/playtest/join-once/join-once.mjs run --case meal --dir .local/<fresh> [--film] [--bodies <catalogue>]
+//
+// --bodies: a built body catalogue (v2/tools/import-body/presets.ts --out <dir>), served to the world and the page; each
+// person with a `body` wears it first. --film also answers the renderer and the page's own frame rate (`frames`).
 //
 // `run` starts the old page on a new-engine world (arena/new-engine/old-page.mjs: needs a built apps/web, the viewer's
 // character set, the replica package and the release programs, V2_BIN), pairs one served client per seat, and writes
@@ -103,7 +106,24 @@ async function pairSeat({ world, page, dir, client, name, index, record }) {
   throw new Error(`${name}: the paired Soul did not arrive`);
 }
 
-/** The page filmed in Playwright's Chromium (tools/playtest/lib/platform.mjs), uncut, real speed, one picture a second. */
+/** A person's body preset (`body`), put on by the Soul's own `wear` on open ground before anyone joins (Gene, 2 Dec:
+ *  each Soul in a different body). A wear the world refuses leaves the default body (#5848), recorded. → what it wears */
+async function dress(seat, preset, index, record) {
+  const walked = await seat.cli('walk', `${-6 + 3 * index},-6`, '--wait');
+  assert.equal(walked.phase, 'done', `${seat.name} walks to open ground to dress: ${walked.phase ?? walked.code}`);
+  const answer = await seat.cli('wear', preset);
+  let end = answer.ok === true ? null : { answer: 'refused', reason: answer.code ?? answer.detail };
+  for (const until = Date.now() + 15_000; !end && Date.now() < until; await sleep(200)) {
+    const last = (await seat.cli('receipt', String(answer.sequence))).receipt?.answers?.at(-1);
+    if (last?.answer === 'receipt' || last?.answer === 'refused') end = last;
+  }
+  const wears = end?.answer === 'receipt' ? preset : 'default';
+  record({ person: seat.name, words: ['dress', preset], wears, ...(wears === 'default' ? { refused: end?.reason ?? 'no answer' } : {}) });
+  return wears;
+}
+
+/** The page filmed in Playwright's Chromium (tools/playtest/lib/platform.mjs), uncut, real speed, one picture a second;
+ *  `stop` answers the pictures taken, the renderer and the page's own frame rate over the recording. */
 async function film({ url, dir, size = { width: 1280, height: 720 } }) {
   const { resolvePlaywright, browsersPath, launchArgs } = await import('../lib/platform.mjs');
   browsersPath();
@@ -114,15 +134,21 @@ async function film({ url, dir, size = { width: 1280, height: 720 } }) {
   const page = await context.newPage();
   mkdirSync(join(dir, 'frames'), { recursive: true });
   await page.goto(url, { waitUntil: 'load', timeout: 120_000 });
+  const renderer = await page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl'), info = gl?.getExtension('WEBGL_debug_renderer_info');
+    return gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : null;
+  });
+  await page.evaluate(() => { const w = window; w.__frames = 0; w.__from = performance.now(); const tick = () => { w.__frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
   let n = 0, shooting = true;
   const shots = (async () => { while (shooting) { await page.screenshot({ path: join(dir, 'frames', `f${String(n++).padStart(4, '0')}.png`) }).catch(() => {}); await sleep(1000); } })();
   return { page, stop: async () => {
     shooting = false; await shots;
+    const fps = await page.evaluate(() => Math.round(window.__frames / ((performance.now() - window.__from) / 1000) * 10) / 10).catch(() => null);
     const video = page.video();
     await context.close();
     if (video) await video.saveAs(join(dir, 'page.webm'));
     await browser.close();
-    return n;
+    return { pictures: n, renderer, fps };
   } };
 }
 
@@ -130,7 +156,7 @@ async function film({ url, dir, size = { width: 1280, height: 720 } }) {
  * A case run end to end: the world, the seats, each seat's one join command from its own `look`, the hold, each one's
  * `leave`, then its own walk away and two reads at rest. Asserts as it goes; the report says what each step answered.
  */
-export async function runCase(c, { dir, filmIt = false, log = () => {} }) {
+export async function runCase(c, { dir, filmIt = false, bodies = null, log = () => {} }) {
   dir = resolve(dir);
   assert(!existsSync(dir), 'use a fresh output folder');
   mkdirSync(dir, { recursive: true });
@@ -142,12 +168,13 @@ export async function runCase(c, { dir, filmIt = false, log = () => {} }) {
   let running = null, camera = null;
   const seats = [];
   try {
-    running = await startOldPage({ template, facts, dir: join(dir, 'page'), log });
+    running = await startOldPage({ template, facts, dir: join(dir, 'page'), bodies, log });
     const config = await fetch(running.page + 'v1/config').then((r) => r.json());
     const served = Buffer.from(await fetch(running.page + 'eden.mjs').then((r) => r.arrayBuffer()));
     assert.equal(createHash('sha256').update(served).digest('hex'), config.soulClient.sha256, 'the served client is the one the world names');
     const client = join(dir, 'served-client.mjs'); writeFileSync(client, served);
     for (const [i, s] of c.people.entries()) seats.push(await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i, record }));
+    if (bodies) for (const [i, s] of c.people.entries()) if (s.body) { report.seats[s.name] = { wears: await dress(seats[i], s.body, i, record) }; save(); }
     // by name and kind, as the conference rehearsal finds its lectern: a name alone can match a place of the thing too
     const kind = JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8')).kind;
     const named = (await seats[0].cli('find', c.thing.name)).found ?? [], found = named.filter((n) => n.name === c.thing.name && n.kind === kind);
@@ -167,7 +194,7 @@ export async function runCase(c, { dir, filmIt = false, log = () => {} }) {
       const answer = await seat.cli(...cmd.split(' '));
       assert.equal(answer.ok, true, `${seat.name} ${cmd}: ${answer.code ?? answer.note ?? 'refused'}`);
       if (p.role) assert.equal(answer.role, p.role, `${seat.name} holds the ${p.role}`);
-      report.seats[seat.name] = { line, command: cmd, role: answer.role, seat: answer.seat ?? null }; save();
+      report.seats[seat.name] = { ...report.seats[seat.name], line, command: cmd, role: answer.role, seat: answer.seat ?? null }; save();
       log(`${seat.name}: ${cmd} -> ${answer.role}${answer.seat ? ` at ${answer.seat}` : ''}`);
       // its own next command while it holds its place (a dancer's `act dance`), the client's as any agent sends it
       if (p.then) {
@@ -214,12 +241,13 @@ export async function runCase(c, { dir, filmIt = false, log = () => {} }) {
 export async function main(args = process.argv.slice(2)) {
   const command = args.shift(), opt = (n) => { const i = args.indexOf(`--${n}`); return i < 0 ? undefined : args[i + 1]; };
   const c = CASES[opt('case') ?? ''];
-  if (!c || !opt('dir') || !['scene', 'run'].includes(command)) throw new Error(`usage: join-once.mjs scene|run --case ${Object.keys(CASES).join('|')} --dir .local/<fresh> [--film]`);
+  if (!c || !opt('dir') || !['scene', 'run'].includes(command)) throw new Error(`usage: join-once.mjs scene|run --case ${Object.keys(CASES).join('|')} --dir .local/<fresh> [--film] [--bodies <catalogue>]`);
   const dir = resolve(opt('dir'));
   assert(dir.startsWith(join(REPO_ROOT, '.local') + '/') || process.env.JOIN_ONCE_OUT === dir, 'outputs go under this checkout\'s ignored .local/ (or JOIN_ONCE_OUT)');
   if (command === 'scene') { console.log(JSON.stringify(await writeScene(c, dir))); return; }
-  const report = await runCase(c, { dir, filmIt: args.includes('--film'), log: (l) => console.log(l) });
-  console.log(JSON.stringify({ complete: report.complete, seats: report.seats }));
+  const bodies = opt('bodies') ? resolve(opt('bodies')) : null;
+  const report = await runCase(c, { dir, filmIt: args.includes('--film'), bodies, log: (l) => console.log(l) });
+  console.log(JSON.stringify({ complete: report.complete, seats: report.seats, frames: report.frames }));
 }
 
 if (isMain(import.meta.url)) main().catch((e) => { console.error(e.stack ?? e.message); process.exitCode = 1; });

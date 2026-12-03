@@ -5,7 +5,8 @@
 //   seats       Eden's own furniture placed near it (def as in content/worlds/eden/map.json)
 //   people      the Souls, in the order they join: name, role (the lead role, asked by name; none: the plain `join`)
 //               and away [x, z], the point each walks to on its own after it leaves; then (optional): the one command
-//               it sends itself once it holds its place, as the client's words (a dancer's `act dance --wait`)
+//               it sends itself once it holds its place, as the client's words; body (optional): the body preset it
+//               wears first (`wear <preset>`, needs `run --bodies <catalogue>`; the default body where it is refused)
 //   holdMs      how long they stay joined; camera {eye, at} for --film; restToleranceM: how near its walk's point a
 //               Soul at rest must read (look rounds metres)
 //
@@ -78,8 +79,10 @@ export const game = {
   restToleranceM: 0.6,
 };
 
-/** #5430: a dance. One DJ at the deck at the floor's edge, three dancers on free spots on the floor itself, standing;
- *  each dancer, once on its spot, dances by its own body's act. No seats: the floor's own places are its roles'. */
+/** #5430, #5873: a dance. One DJ at the deck at the floor's edge, three dancers on free spots on the floor itself,
+ *  standing. A dancer's one `join` is its whole turn: the world walks it to its spot and carries out the dancer's
+ *  listed steps there (dance, jump, dance, cheer), then it stays on its spot. No seats: the floor's own places are its
+ *  roles'. Each Soul wears a different body (Gene, 2 Dec), where the world admits it (#5848). */
 export const dance = {
   name: 'dance',
   title: 'Dance floor',
@@ -88,12 +91,12 @@ export const dance = {
   thing: { name: 'dance-floor', p: [0, 0, 5] },
   seats: [],
   people: [
-    { name: 'DJ', role: 'dj', away: [0, -2] },
-    { name: 'Ash', away: [-6, 4], then: ['act', 'dance', '--wait'] },
-    { name: 'Bay', away: [6, 4], then: ['act', 'dance', '--wait'] },
-    { name: 'Elm', away: [-6, 9], then: ['act', 'dance', '--wait'] },
+    { name: 'DJ', role: 'dj', away: [0, -2], body: 'kalama' },
+    { name: 'Ash', away: [-6, 4], body: 'pip' },
+    { name: 'Bay', away: [6, 4], body: 'verdelis' },
+    { name: 'Elm', away: [-6, 9], body: 'mycos' },
   ],
-  holdMs: 30_000,
+  holdMs: 8_000,
   camera: { eye: [6, 4.5, 13], at: [0, 0.8, 4.5] },
   restToleranceM: 0.6,
 };
