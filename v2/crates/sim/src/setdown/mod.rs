@@ -307,9 +307,9 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
     };
     for s in boxes {
         for p in s.ring {
-            for k in 0..2 {
-                b.lo[k] = b.lo[k].min(p[k]);
-                b.hi[k] = b.hi[k].max(p[k]);
+            for (k, coordinate) in p.into_iter().enumerate() {
+                b.lo[k] = b.lo[k].min(coordinate);
+                b.hi[k] = b.hi[k].max(coordinate);
             }
         }
         b.y0 = b.y0.min(s.y0);
