@@ -113,9 +113,11 @@ fn past_deadline(w: &Seeded, intent: Id, crew: Id) {
         30,
         "the live clock passes the ordinary act deadline",
         || {
+            let ended = terminal(w, intent);
             assert!(
-                terminal(w, intent).is_empty(),
-                "pending leave must not time out or finish early"
+                ended.is_empty(),
+                "pending leave must not time out or finish early; advanced {} ticks of {ticks}, terminal {ended:?}",
+                tick(w).saturating_sub(from)
             );
             assert_eq!(pending(w, crew), Some(intent));
             (tick(w) > from + ticks).then_some(())
