@@ -7645,3 +7645,48 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// #5796: Eden's classroom question stand (`classroom-conference-question`, its `post_question` a point at its face
+/// made from where the Soul is). Born outside the classroom, a Soul is refused `out-of-reach` (the stand is behind
+/// the classroom's walls) and nothing moves it; it then sits on a classroom chair (about 4.4 m from the stand) and
+/// posts from it: done, and the body is still in that chair.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i5796_a_seated_listener_posts_at_the_classroom_stand_and_one_outside_is_refused() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let stand = im.nodes[&facts_id(&text, "classroom-conference-question")];
+    let chair = im.nodes[&facts_id(&text, "classroom-chair-1-2")];
+    // The classroom (a 16 m by 19 m hall) stands at (42, -8.5) m: born 3.5 m south of its south wall.
+    let lineage = im.nodes["world"].scope();
+    let (served, mut soul, dir) = serve(&facts, "42.0,4.5", "i5796", lineage);
+    let words = |n: u64| {
+        let id = Id::new(Scope([0xc1; 16]), 9_000 + n).unwrap();
+        Value::Map(BTreeMap::from([(
+            replica::audience::REFERENCE,
+            id.to_value(),
+        )]))
+    };
+    let outside = end_pose(&dir);
+    let far = soul.act("eden:post_question", Some(stand), args(&[("words", words(1))]));
+    let after = end_pose(&dir);
+    println!("from outside the classroom, post: {far:?}; body {outside:?} then {after:?}");
+    let sat = soul.act("eden:sit", Some(chair), args(&[("seat", Value::Uint(1))]));
+    println!("sit on the classroom chair: {sat:?}");
+    let seated = last_frames(&dir);
+    let posted = soul.act("eden:post_question", Some(stand), args(&[("words", words(2))]));
+    std::thread::sleep(Duration::from_secs(1));
+    let still = last_frames(&dir);
+    println!("from the chair, post: {posted:?}; frames {seated:?} then {still:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let refused = far.expect_err("refused from outside");
+    assert!(refused.starts_with("out-of-reach"), "{refused}");
+    assert_eq!(outside, after, "the refusal moved nothing");
+    sat.expect("sat on the classroom chair");
+    posted.expect("posted from the chair");
+    let in_chair = |f: &BTreeMap<Id, (Id, Option<u64>)>| f.values().any(|(node, _)| *node == chair);
+    assert!(in_chair(&seated), "seated before the post: {seated:?}");
+    assert!(in_chair(&still), "still in the chair after the post: {still:?}");
+}
