@@ -585,6 +585,111 @@ pub(super) fn one(tag: &str, place: &str) {
     c.filled(60);
 }
 
+/// A6's loose-part reduction: accepted creator mistakes change current facts during an approach.
+/// This does not yet cover a wrongly seated, supported assembly part.
+#[test]
+fn one_beam_follows_accepted_creator_relocation_without_another_join() {
+    let mut c = Case::build("ms-a6-beam", "deck_bay", Some("beam_low_l"), 2);
+    c.join();
+    let load = c.parts["beam_low_l"];
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let approaching = logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|e| {
+                e.name.as_str() == "souls:member-step"
+                    && c.joins
+                        .keys()
+                        .any(|body| e.fields.get(&2) == Some(&body.to_value()))
+                    && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:walk").unwrap()))
+            });
+        if approaching {
+            break;
+        }
+        assert!(Instant::now() < until, "members never began their approach");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let original_joins = c.joins.clone();
+    let (_, actor) = creator(0xe4);
+    let socket = c.w.dir.parent().unwrap().join("s");
+    let mut maker = connect_socket(&socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let mut basis = 0;
+    let mut sequence = 21;
+    for (x, z) in [(70_200_000, -22_000_000), (71_700_000, -22_000_000)] {
+        let (copy, _) = served_copy(&c.w);
+        assert_eq!(
+            copy.tree()
+                .node(copy.tree().handle(load).unwrap())
+                .unwrap()
+                .parent(),
+            Some(c.w.ground),
+            "creator edits must still concern a loose part"
+        );
+        let position = v3(x, 0, z);
+        let orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+        let mut accepted = false;
+        for _ in 0..20 {
+            let bytes = edit_batch_intent(
+                &c.w,
+                actor,
+                sequence,
+                basis,
+                vec![Op::Move {
+                    node: Ref::Node(load),
+                    at: Spot {
+                        slot: None,
+                        position,
+                        orientation,
+                        support: Support::Surface {
+                            surface: c.w.ground,
+                            height: 0,
+                        },
+                    },
+                }],
+            );
+            sequence += 1;
+            maker
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            maker.write_all(&bytes).unwrap();
+            let got = socket_answer(&mut maker);
+            basis = got.version;
+            if got.reason == "edit.stale" {
+                continue;
+            }
+            assert_eq!(
+                got.kind, 1,
+                "creator relocation must actually commit: {got:?}"
+            );
+            accepted = true;
+            break;
+        }
+        assert!(accepted, "creator relocation exhausted stale retries");
+        let (copy, _) = served_copy(&c.w);
+        let node = copy.tree().node(copy.tree().handle(load).unwrap()).unwrap();
+        assert_eq!(
+            node.place().unwrap().position,
+            position,
+            "canonical moved position"
+        );
+        assert_eq!(
+            node.place().unwrap().orientation,
+            orientation,
+            "canonical mistaken orientation"
+        );
+    }
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.filled(60);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    assert_eq!(c.joins, original_joins);
+    c.replay();
+}
+
 /// A4's bounded recovery seam: restart one actual working child after lift, without replaying joins.
 #[test]
 fn one_beam_resumes_after_restart_without_another_join() {
