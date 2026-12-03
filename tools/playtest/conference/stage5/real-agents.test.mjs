@@ -4,7 +4,20 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
-import { DRESSING, bodiesFor, checkoutNames, fromCheckout, hallTemplate, readCast, summaryOf, turnText, usageLimited } from './real-agents.mjs';
+import { DRESSING, bodiesFor, checkoutNames, fromCheckout, hallTemplate, readCast, strayIn, summaryOf, turnText, usageLimited } from './real-agents.mjs';
+
+test('the processes a run left are those in its own folder, never the run or what started it', () => {
+  const dir = '/x/.local/run-1', rows = [
+    { pid: 10, ppid: 1, args: 'zsh -c node real-agents.mjs run --dir /x/.local/run-1', cwd: '/x' },
+    { pid: 11, ppid: 10, args: 'node real-agents.mjs run --dir /x/.local/run-1', cwd: '/x' },
+    { pid: 20, ppid: 1, args: 'node eden.mjs listen --follow', cwd: '/x/.local/run-1/seats/bo' },
+    { pid: 21, ppid: 1, args: 'node /x/.local/run-1/served-client.mjs serve', cwd: '/' },
+    { pid: 30, ppid: 1, args: 'node eden.mjs listen --follow', cwd: '/x/.local/run-10/seats/bo' },
+    { pid: 31, ppid: 1, args: 'node /x/.local/run-1b/eden.mjs', cwd: '/x' },
+    { pid: 32, ppid: 1, args: 'worldd serve', cwd: null },
+  ];
+  assert.deepEqual(strayIn(rows, dir, 11).map((r) => r.pid), [20, 21]);
+});
 
 test('an owner says only what a person would: no role, id, command or join line', () => {
   const cast = readCast();
@@ -25,7 +38,7 @@ test('the hall is stage 3\'s, each place named for what it is', async () => {
   const t = hallTemplate(JSON.parse(readFileSync(join(REPO_ROOT, 'worlds/templates/eden-2026.json'), 'utf8')), rehearsalTemplate);
   const places = t.batches.flatMap((b) => b.ops).filter((o) => o.op === 'place');
   assert.deepEqual(places.map((o) => o.name).sort(), ['bench-1', 'bench-2', 'conference-question', 'hall-lecture']);
-  assert.match(places.find((o) => o.name === 'hall-lecture').def, /^core\/hall_lecture@2$/, 'the rehearsal\'s own (stage 3) lecture revision');
+  assert.match(places.find((o) => o.name === 'hall-lecture').def, /^core\/screen_lecture@1$/, 'the rehearsal\'s own lecture (the screen lecture since #5773)');
   assert.doesNotMatch(JSON.stringify(places), /presentation|audience/);
 });
 
