@@ -1465,6 +1465,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn a_member_without_an_active_hold_cannot_replace_the_last_real_holder() {
+        leave_child(LeaveCase::ParkedNonHolder);
+    }
+
+    #[test]
     fn last_parked_carrier_cannot_be_freed_by_removing_the_supported_load() {
         leave_child(LeaveCase::ParkedLastHolder);
     }
@@ -1501,6 +1506,7 @@ mod leave_tests {
         LandingLeaves,
         ParkedDeparture,
         PendingLandingDeparture,
+        ParkedNonHolder,
         ParkedLastHolder,
     }
 
@@ -1515,6 +1521,7 @@ mod leave_tests {
                 | LeaveCase::LandingLeaves
                 | LeaveCase::ParkedDeparture
                 | LeaveCase::PendingLandingDeparture
+                | LeaveCase::ParkedNonHolder
                 | LeaveCase::ParkedLastHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
@@ -1930,6 +1937,7 @@ mod leave_tests {
                 case,
                 LeaveCase::ParkedDeparture
                     | LeaveCase::PendingLandingDeparture
+                    | LeaveCase::ParkedNonHolder
                     | LeaveCase::ParkedLastHolder
             ) {
                 // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
@@ -1991,6 +1999,7 @@ mod leave_tests {
                 case,
                 LeaveCase::ParkedDeparture
                     | LeaveCase::PendingLandingDeparture
+                    | LeaveCase::ParkedNonHolder
                     | LeaveCase::ParkedLastHolder
             ) {
                 e.grip(
@@ -2012,6 +2021,7 @@ mod leave_tests {
                 | LeaveCase::LandingLeaves
                 | LeaveCase::ParkedDeparture
                 | LeaveCase::PendingLandingDeparture
+                | LeaveCase::ParkedNonHolder
                 | LeaveCase::ParkedLastHolder
         ) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
@@ -2144,7 +2154,24 @@ mod leave_tests {
                 );
                 return;
             }
-            if matches!(case, LeaveCase::ParkedDeparture) {
+            if matches!(
+                case,
+                LeaveCase::ParkedDeparture | LeaveCase::ParkedNonHolder
+            ) {
+                if matches!(case, LeaveCase::ParkedNonHolder) {
+                    // A restored member record is not a physical hand. Keep the canonical single real hold.
+                    e.drop_grip(
+                        &mut tree,
+                        child,
+                        partner,
+                        end,
+                        (end, Actor::World, Cause::World),
+                    );
+                    e.collect(None);
+                    flush(&mut e, &mut tree);
+                    assert_eq!(holds_on(&tree, child).unwrap().holds.len(), 1);
+                    assert_eq!(e.activities.members(child).unwrap().len(), 2);
+                }
                 let before = tree
                     .node(tree.handle(load).unwrap())
                     .unwrap()
@@ -2161,6 +2188,23 @@ mod leave_tests {
                 e.act(&tree, &mut c, &mut slots, &town, &leave, end + 1)
                     .unwrap();
                 flush(&mut e, &mut tree);
+                if matches!(case, LeaveCase::ParkedNonHolder) {
+                    assert!(
+                        e.activities
+                            .members(child)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body),
+                        "a non-holding member does not replace the final physical holder"
+                    );
+                    assert_eq!(holds_on(&tree, child).unwrap().holds[0].body, body);
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                        Some(before)
+                    );
+                    assert!(e.held[&child].iter().any(|a| a.id == leave.id));
+                    return;
+                }
                 assert!(
                     !e.activities
                         .members(child)
