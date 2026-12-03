@@ -1032,7 +1032,11 @@ export class HumanViews {
     if (!this.templates.length&&!this.bodyTemplates.size) return;
     const seen = new Set<string>();
     const world = { entities: parts } as unknown as WorldState;
-    for (const f of frame) {
+    for (const source of frame) {
+      // Prepare/release starts from this actor's ordinary pose, including its animation binding history.
+      // A newly created free probe can have different clip reference translations at the same clock.
+      const carrySample=source.carryWeight!==undefined&&source.carryWeight<1?source:undefined;
+      const f=carrySample?{...source,hands:undefined,carryWeight:undefined}:source;
       if(f.bodyModel?!this.bodyTemplates.has(f.bodyModel):!templateFor(f.id,this.templates))continue;
       seen.add(f.id);
       // a record that goes straight between standing and a seat draws the old engine's own sit-down / stand-up phase
@@ -1063,7 +1067,7 @@ export class HumanViews {
       v.grip = f.grip;
       v.gripSlot = f.gripSlot;
       v.carryWeight = f.carryWeight;
-      v.carrySample=f.carryWeight!==undefined&&f.carryWeight<1?f:undefined;
+      v.carrySample=carrySample;
       if(!v.carrySample&&v.carryProbe){v.carryProbe.clear();v.carryProbe=undefined;}
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
@@ -1952,12 +1956,12 @@ export class HumanViews {
     const probe=v.carryProbe??=new HumanViews(false);
     probe.setTemplates([v.rig.template]);
     if(sample.bodyModel)probe.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
-    const draw=(carried:boolean)=>{
-      probe.setFrame([{...sample,...(carried?{carryWeight:1}:{hands:undefined,carryWeight:undefined})}],time);probe.render(1);
+    const draw=()=>{
+      probe.setFrame([{...sample,carryWeight:1}],time);probe.render(1);
       const view=probe.views.get(h.name)!;
       return{bones:poseBones(view.rig.model).map(o=>({p:o.position.clone(),q:o.quaternion.clone()})),palms:view.arms.map(a=>palm(a,V()))};
     };
-    const from=draw(false),to=draw(true),bones=poseBones(v.rig.model);
+    const bones=poseBones(v.rig.model),from={bones:bones.map(o=>({p:o.position.clone(),q:o.quaternion.clone()})),palms:v.arms.map(a=>palm(a,V()))},to=draw();
     bones.forEach((bone,i)=>{bone.position.lerpVectors(from.bones[i].p,to.bones[i].p,weight);bone.quaternion.slerpQuaternions(from.bones[i].q,to.bones[i].q,weight);});
     h.updateMatrixWorld(true);
     // Keep an unclaimed palm on the chord of its actual free/contact endpoints. Ease the correction to zero
