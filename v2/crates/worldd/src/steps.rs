@@ -1445,6 +1445,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn refused_generic_landing_does_not_resume_as_world_motion_after_restart() {
+        leave_child(LeaveCase::LandingRestart);
+    }
+
+    #[test]
     fn finishing_raise_publishes_its_endpoint_before_held() {
         leave_child(LeaveCase::FinishContacts);
     }
@@ -1472,6 +1477,7 @@ mod leave_tests {
         LowerCompletion,
         FinishContacts,
         LandingRefused,
+        LandingRestart,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -1481,6 +1487,7 @@ mod leave_tests {
                 | LeaveCase::LowerCause
                 | LeaveCase::RemainingHolder
                 | LeaveCase::LandingRefused
+                | LeaveCase::LandingRestart
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
         let completion = matches!(case, LeaveCase::LowerCompletion | LeaveCase::FinishContacts);
@@ -1928,7 +1935,7 @@ mod leave_tests {
             carry.log.parts.clear();
             e.carries.insert(child, carry);
         }
-        if matches!(case, LeaveCase::LandingRefused) {
+        if matches!(case, LeaveCase::LandingRefused | LeaveCase::LandingRestart) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
             e.out.clear();
             e.activities.stream.clear();
@@ -1956,15 +1963,25 @@ mod leave_tests {
             assert_eq!(landing.answer_intent(), Some(down.id));
             let supported = tree.to_state();
             e.part_written(&landing, false, end, &tree);
+            if matches!(case, LeaveCase::LandingRestart) {
+                for (b, _) in &bodies {
+                    let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
+                    for driver in drivers {
+                        c.release(*b, driver).unwrap();
+                    }
+                }
+                e.carry_refused.clear();
+                e.carry_landings.clear();
+                e.restore(&tree, &mut c, &mut slots).unwrap();
+            }
             e.tick(&tree, &mut c, &mut slots, &town, end + 50_000);
             assert!(
                 e.assembled().0.is_empty(),
                 "a refused request cannot replay on the next tick"
             );
             flush(&mut e, &mut tree);
-            assert_eq!(
-                tree.to_state(),
-                supported,
+            assert!(
+                tree.to_state() == supported,
                 "no release or implicit lift after refusal"
             );
             let retry = Act {
