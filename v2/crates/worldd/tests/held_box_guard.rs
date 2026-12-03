@@ -58,7 +58,7 @@ fn entry(held: bool) -> Json {
         };
         g.push((
             "held_mm".into(),
-            Json::Arr([2100, 60, 120, 1000].map(|n| Json::Int(n)).to_vec()),
+            Json::Arr([2100, 60, 120, 1000].map(Json::Int).to_vec()),
         ));
     }
     e
@@ -794,6 +794,96 @@ fn a_creator_cannot_change_geometry_of_an_actually_lifted_load() {
         [(12, Some("edit.in-use")), (152, Some("edit.in-use"))],
         "actual lifted-load edit outcomes: {outcomes:?}"
     );
+}
+
+#[test]
+fn lifted_geometry_guard_uses_pre_batch_holds_and_preserves_ordinary_edits() {
+    use replica::edit::{Op, Ref, Spot};
+    for field in [12, 152] {
+        let mut w = Commands::new(false);
+        w.run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        w.tick(10_000_000);
+        let pose = w
+            .tree
+            .node(w.tree.handle(id(3)).unwrap())
+            .unwrap()
+            .place()
+            .unwrap();
+        assert_eq!(
+            w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().slot(),
+            Some(1)
+        );
+        w.rules
+            .kinds
+            .get_mut(full("test:crew").as_str())
+            .unwrap()
+            .children
+            .insert("thing".into());
+        let set = Op::Set {
+            node: Ref::Node(id(3)),
+            field,
+            to: geometry_value(field),
+        };
+        for evade in [
+            Op::Set {
+                node: Ref::Node(w.crew),
+                field: grips::F_GRIPS,
+                to: Value::Array(vec![]),
+            },
+            Op::Move {
+                node: Ref::Node(id(3)),
+                at: Spot {
+                    slot: None,
+                    position: pose.position,
+                    orientation: pose.orientation,
+                    support: Support::Surface {
+                        surface: id(1),
+                        height: 0,
+                    },
+                },
+            },
+            Op::Remove {
+                node: Ref::Node(w.crew),
+            },
+        ] {
+            for first in [false, true] {
+                let mut ops = vec![set.clone(), evade.clone()];
+                if first {
+                    ops.reverse();
+                }
+                let why = creator_edit(&w, ops)
+                    .expect_err("pre-state holding bodies protect the carried geometry");
+                // Removing the whole crew first also removes its load, so ordinary edit checking refuses earlier.
+                let expected = if first && matches!(evade, Op::Remove { .. }) {
+                    "edit.node-missing"
+                } else {
+                    "edit.in-use"
+                };
+                assert_eq!(
+                    why.name, expected,
+                    "field {field}, first {first}, {evade:?}: {why:?}"
+                );
+            }
+        }
+        // An ordinary world update is still allowed; the creator can retain that value and edit unrelated facts.
+        w.stored_geometry(field, geometry_value(field));
+        creator_edit(&w, vec![set]).unwrap();
+        creator_edit(
+            &w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field: 90,
+                to: Value::Uint(1),
+            }],
+        )
+        .unwrap();
+    }
 }
 
 #[test]
