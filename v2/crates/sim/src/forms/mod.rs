@@ -1490,6 +1490,38 @@ impl Forms {
                 _ => true,
             });
         }
+        // An approach the binding put before a move at a point of the thing (`form_runner::approach`) is not walked by a
+        // body that move already reaches from where it is, seated or standing (#5796): it is dropped here, so a seated
+        // body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
+        // world's distance from the body to the point against the move's reach. Unknown is not near: the walk stays.
+        // A form with a rise, a sit or a settle of its own moves the body and keeps its steps (a sit on the sofa asked
+        // from a stool walks to the sofa, Eden indoor audit).
+        if !steps
+            .iter()
+            .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
+            && let Some(k) = steps.iter().position(|s| {
+                matches!(
+                    s,
+                    Step::WalkTo {
+                        approach: true,
+                        on: None,
+                        ..
+                    }
+                )
+            })
+            && let Some(Step::Move {
+                name: mv,
+                at: Some(p),
+                on: None,
+                ..
+            }) = steps.get(k + 1)
+            && let Some(m) = w.library.iter().find(|m| m.name == *mv)
+            && w.reach
+                .distance(body, &m.effector, None, node, p)
+                .is_some_and(|d| d <= m.reach)
+        {
+            steps.remove(k);
+        }
         // A body held by a seat, a bed or a standing slot of another thing, asked to do a form here that walks (the
         // lamp across the room asked from the sofa, Eden indoor audit; a seated Soul's `take` of a book stack, trial
         // 0.137), first rises from that slot by the rise move (as a form that moves the actor does, `rises_out`), as a
@@ -1498,7 +1530,8 @@ impl Forms {
         // waits behind that run and is decided when it starts (#4187): after a sit it rises first, after a rise it
         // walks from where it stands. A form with a rise, a sit or a settle of its own keeps its steps (a sit at a seat
         // walks there by itself), and a walk the runner would skip (an approach to a hand step's thing already within
-        // reach, a cup by the chair, #4086) needs no rise, so that take is made from the seat.
+        // reach, a cup by the chair, #4086) needs no rise, so that take is made from the seat. Nor does a move the body
+        // reaches from its seat: its approach was dropped above (#5796).
         let held_in = w.places.as_ref().and_then(|p| {
             p.slots
                 .held_by(body)
