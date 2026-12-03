@@ -1746,6 +1746,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn first_carrier_leaves_before_generic_lift_commit() {
+        leave_child(LeaveCase::PendingLiftDeparture);
+    }
+
+    #[test]
     fn first_carrier_leaves_while_final_landing_awaits_commit() {
         leave_child(LeaveCase::PendingLandingDeparture);
     }
@@ -1793,6 +1798,7 @@ mod leave_tests {
         LandingMissingContext,
         ParkedDeparture,
         PendingLandingDeparture,
+        PendingLiftDeparture,
         ParkedNonHolder,
     }
 
@@ -1812,6 +1818,7 @@ mod leave_tests {
                 | LeaveCase::LandingMismatchedContext
                 | LeaveCase::LandingMissingContext
                 | LeaveCase::ParkedDeparture
+                | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
                 | LeaveCase::ParkedNonHolder
         );
@@ -2234,6 +2241,7 @@ mod leave_tests {
                     | LeaveCase::LandingBadContext
                     | LeaveCase::LandingMismatchedContext
                     | LeaveCase::LandingMissingContext
+                    | LeaveCase::PendingLiftDeparture
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::ParkedNonHolder
             ) {
@@ -2256,21 +2264,40 @@ mod leave_tests {
                     sim::activity::carry::grips::grips_of(&entry).unwrap(),
                 );
             }
-            let (position, orientation) = carry.load.held().unwrap();
+            let pending_lift = matches!(case, LeaveCase::PendingLiftDeparture);
+            let (position, orientation) = if pending_lift {
+                (
+                    Vec3::new((at.x + partner_at.x) / 2, 50_000, at.z),
+                    Quat::IDENTITY,
+                )
+            } else {
+                carry.load.held().unwrap()
+            };
             let mut create = crate::carrier::entry(
                 &tree,
-                child,
+                if pending_lift { ground } else { child },
                 vec![Change::Create {
                     node: load,
                     kind: load_name,
                     pose: Pose {
                         frame: Frame {
-                            node: child,
-                            slot: Some(sim::activity::carry::SLOT),
+                            node: if pending_lift { ground } else { child },
+                            slot: if pending_lift {
+                                None
+                            } else {
+                                Some(sim::activity::carry::SLOT)
+                            },
                         },
                         position,
                         orientation,
-                        support: Support::Slot,
+                        support: if pending_lift {
+                            Support::Surface {
+                                surface: ground,
+                                height: 0,
+                            }
+                        } else {
+                            Support::Slot
+                        },
                     },
                     audience: Audience::Everyone,
                     fields: BTreeMap::new(),
@@ -2287,6 +2314,55 @@ mod leave_tests {
                 &e.rules,
             )
             .unwrap();
+            if pending_lift {
+                e.out.clear();
+                e.activities.stream.clear();
+                let before = tree.node(tree.handle(load).unwrap()).unwrap().place();
+                let lift = Act {
+                    id: mint.mint().unwrap(),
+                    soul,
+                    body,
+                    verb: Verb::Lift,
+                    target: Some(child),
+                    params: BTreeMap::from([(1, load.to_value())]),
+                };
+                let mut slots = Slots::new();
+                e.act(&tree, &mut c, &mut slots, &town, &lift, 2_000)
+                    .unwrap();
+                let (ready, _) = e.assembled();
+                assert_eq!(ready.len(), 1);
+                assert_eq!(ready[0].step, crate::assembly::Step::GenericLift);
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                    before
+                );
+                let leave = Act {
+                    id: mint.mint().unwrap(),
+                    soul,
+                    body,
+                    verb: Verb::Leave,
+                    target: Some(child),
+                    params: BTreeMap::new(),
+                };
+                e.act(&tree, &mut c, &mut slots, &town, &leave, 3_000)
+                    .unwrap();
+                flush(&mut e, &mut tree);
+                assert!(
+                    !e.activities
+                        .members(child)
+                        .unwrap()
+                        .iter()
+                        .any(|member| member.body == body),
+                    "a pending lift has not removed ground support; the first member is free immediately"
+                );
+                assert!(c.claims(body).unwrap().running().is_empty());
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                    before
+                );
+                assert!(!e.carry_commits.contains_key(&child));
+                return;
+            }
             let (point, turn) = Carry::pose_at(at, partner_at, carry.load.carried).unwrap();
             carry.turn_to(&mut tree, 1_000, point, turn).unwrap();
             carry.span = 2_000_000;
@@ -2302,6 +2378,7 @@ mod leave_tests {
                     | LeaveCase::LandingBadContext
                     | LeaveCase::LandingMismatchedContext
                     | LeaveCase::LandingMissingContext
+                    | LeaveCase::PendingLiftDeparture
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::ParkedNonHolder
             ) {
@@ -2329,6 +2406,7 @@ mod leave_tests {
                 | LeaveCase::LandingMismatchedContext
                 | LeaveCase::LandingMissingContext
                 | LeaveCase::ParkedDeparture
+                | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
                 | LeaveCase::ParkedNonHolder
         ) {
