@@ -62,3 +62,23 @@ test('filled places accept swapped identical staged parts but reject wrong kinds
   nodes.set('foreign', {id: 'foreign', kind: 'mars:deck_beam@fixture', parent: 'plan', slot: 1});
   assert.deepEqual(filledPlaces(plan, 'plan', staged, nodes), ['right']);
 });
+
+test('unfinished or refused intents never count as joins or begin observations', async () => {
+  const {runJoinedBuild} = await import('./build-case.mjs');
+  for (const answer of [
+    {ok:true,phase:'running',stillRunning:true},
+    {ok:true,phase:'accepted'},
+    {ok:true},
+    {ok:true,phase:'refused',reason:'activity.full'},
+    {ok:false,phase:'refused',code:'activity.full'},
+  ]) {
+    let observed=0, sent=0;
+    await assert.rejects(runJoinedBuild({
+      participants:[{name:'builder',command:async()=>{sent++;return answer;}}],
+      prepare:async()=>({activity:'build-fixture',setupActors:['proposer'],places:['frame']}),
+      observe:async()=>{observed++;return {filled:['frame']};},
+    }));
+    assert.equal(sent,1);assert.equal(observed,0);
+  }
+  assert.equal((await joinBuild([{command:async()=>({ok:true,phase:'done'})}],'build-fixture')).length,1);
+});
