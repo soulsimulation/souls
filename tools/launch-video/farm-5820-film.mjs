@@ -32,6 +32,8 @@ const PROBE = (opt = {}) => {
     if (!s) { s = { gl, fb: null, cc: [0, 0, 0, 0], scissor: false, f: fresh() }; S.set(gl, s); if (gl.canvas) CS.set(gl.canvas, s); }
     lg = gl; ls = s; return s;
   };
+  // D5820_NOAA=1: every WebGL canvas without its own multisampling (the look pass multisamples its own target)
+  if (opt.noaa) { const gc = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, attrs) { if (/webgl/.test(String(type))) attrs = { ...(attrs || {}), antialias: false }; return gc.call(this, type, attrs); }; }
   const ORAF = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (cb) => ORAF((t) => { inRaf++; try { return cb(t); } finally { inRaf--; } });
   const draw = (s) => { if (s.fb === null) { s.f.drawFB0++; if (!inRaf) s.f.outDraw++; } else s.f.drawRT++; };
@@ -191,7 +193,7 @@ chromium.launch = async (...a) => {
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...c) => {
     const ctx = await newContext(...c);
-    await ctx.addInitScript(PROBE, { after: process.env.D5820_AFTER === '1' });
+    await ctx.addInitScript(PROBE, { after: process.env.D5820_AFTER === '1', noaa: process.env.D5820_NOAA === '1' });
     ctx.on('page', (page) => {
       page.on('console', (m) => { const t = m.text(); if (t.startsWith('[d5820] ')) appendFileSync(diagFile, t.slice(8) + '\n'); });
       const t0 = Date.now();
