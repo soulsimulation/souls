@@ -14,7 +14,7 @@ try {
     commands: r.run.commands.map((c) => ({ soul: c.soul, at: c.at, words: c.words.join(' '), error: c.error ?? null, answer: c.answer?.ok ?? c.answer?.code ?? c.answer?.reason ?? null })) }));
   if (!/NVIDIA|A5000/i.test(r.sidecar.gpu ?? '')) { console.log(`not on the GPU: ${r.sidecar.gpu}; no re-shoots`); code = 3; }
   else for (const a of [
-    ['--aspect', '16:9', '--camera', 'track', '--subject', 'ada', '--lens', '50'],
+    ['--aspect', '16:9', '--camera', 'plan', '--subject', 'ada', '--lens', '50'],
     ['--aspect', '9:16', '--camera', 'orbit', '--subject', 'ada', '--lens', '35'],
     ['--aspect', '1:1', '--camera', 'plan', '--subject', 'bo', '--speed', '2'],
   ]) {

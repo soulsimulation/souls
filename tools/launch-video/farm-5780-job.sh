@@ -13,10 +13,12 @@ command -v caddy || { echo "no caddy"; exit 1; }
 command -v ffmpeg || { echo "no ffmpeg"; exit 1; }
 step corepack pnpm install --frozen-lockfile --config.confirmModulesPurge=false || exit 1
 step corepack pnpm assets:pull || exit 1
-step node --test tools/launch-video/reshoot.test.mjs tools/launch-video/scene.test.mjs tools/launch-video/shoot.test.mjs tools/launch-video/recording-meta.test.mjs tools/recording-meta/meta.test.mjs packages/camera/src/pathfinder.test.ts
+step node --test tools/launch-video/reshoot.test.mjs tools/launch-video/scene.test.mjs tools/launch-video/shoot.test.mjs tools/launch-video/recording-meta.test.mjs tools/recording-meta/meta.test.mjs packages/camera/src/pathfinder.test.ts apps/web/src/v2-engine/history.test.ts apps/web/src/v2-engine/bridge.test.ts
 echo "== tests exit $?"
 step corepack pnpm exec tsc --noEmit -p packages/camera
 echo "== tsc camera exit $?"
+step corepack pnpm exec tsc --noEmit -p apps/web
+echo "== tsc web exit $?"
 step corepack pnpm --filter @souls/web build || exit 1
 step corepack pnpm build:viewer || exit 1
 (cd v2 && step cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld && step cargo build --release --locked -p assets --bin assets-check && step cargo build --release --locked -p directoryd --bin register-world) || exit 1
