@@ -109,7 +109,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const replica = replicaUrl(PAGE_CONFIG?.v2Replica);
       // R2: the old page's rewind reads this world's past from its history export (history.ts)
       const past = historyBase(stream, PAGE_CONFIG);
-      if (past) setV2History(new V2History(past, () => makeHistoryReader(replica), frame, hour, parts));
+      const history = past ? new V2History(past, () => makeHistoryReader(replica), frame, hour, parts) : null;
+      if (history) setV2History(history);
       // W2: the world's first picture from the stream, for a world with no captured snapshot (stream-scene.ts)
       const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2');
       // #4159: the live stream from the CDN when the launcher names it (stream-cdn.ts), else from this page's origin
@@ -128,9 +129,9 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const url = bodiesUrl(new URLSearchParams(location.search).get('bodies') ?? cfg);
       const rows = url ? catalogueOf(await fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)) : null;
       if (rows && url && !stopped) {
-        bridge.looks(rows);
+        bridge.looks(rows); history?.looks(rows);   // #5780: the past too, in the bodies the live page draws
         const resolved = await loadBodyResources(rows, url.slice(0, url.lastIndexOf('/') + 1));
-        if (!stopped) bridge.looks(resolved);
+        if (!stopped) { bridge.looks(resolved); history?.looks(resolved); }
       }
      } catch (e) { failed = true; console.warn('v2 stream:', e); }
     })();

@@ -101,7 +101,8 @@ node tools/launch-video/scene.mjs tools/launch-video/scenes/hamlet-stroll.json [
 A scene file names its genesis and the things it places, its Souls (paired and joined as above), commands before the take
 and beats during it (the new client's words), and the camera; the head of `tools/launch-video/scene.mjs` has its format
 and known limits. `tools/launch-video/capture.mjs` records one take of any local world page (the canvas and its sound),
-including a past span of its history (`--shot` with a range). A scene's camera may also be `{"plan": {...}}`: the scene
+including a past span of its history (`--shot` with a range). It records a 2D copy of the canvas made after each drawn frame
+(a stream of the WebGL canvas itself has about 1 frame in 30 black), and refuses a clip with any all-black frame (`tools/launch-video/black-frames.mjs <clip>` counts them in any clip). A scene's camera may also be `{"plan": {...}}`: the scene
 plays, `tools/launch-video/shoot.mjs` plans the best move with `@souls/camera`'s pathfinder (`packages/camera`) from the
 world's own folder (its solids from `facts.json`, its people from its history), and the take replays the span with that
 camera (`tools/launch-video/scenes/hamlet-planned.json`). `shoot.mjs --recording <scene dir> --describe` shows who moves
@@ -118,6 +119,22 @@ node tools/launch-video/scene.mjs --span --page <old page url> --from '<old page
 ```
 
 `--from first` (a local world's folder) starts at the first moment the world ran.
+
+A staged scene's moment can be filmed again with another camera (#5780). Stage it with `--keep` (its world serves the
+history the page replays), then name the recording and the seconds of its take:
+
+```sh
+node tools/launch-video/reshoot.mjs --recording hamlet-reshoot --from 2 --to 22 --aspect 9:16 --camera orbit \
+  --subject ada --lens 35 [--speed 2] [--framing close]
+```
+
+`--camera` is `plan` (the planner's best), `follow` or planner moves; `--lens` is a 35 mm-equivalent focal length
+(the planner keeps the framing's size and stands further back). The clip goes to `<scene dir>/reshoots/` with its
+`.meta.json` (the recording's id, its world ticks, the camera's settings) and the page's camera log. Each re-shoot is
+checked on what the page drew: every Soul's place at three ticks matches the scene's planned take and earlier re-shoots
+within 1 cm, and the subject is never off the frame 3 s or more, the eye never under the ground. A Soul in a scene file
+may wear a body preset (`"body": "pip"`) when `scene.mjs --bodies <dir>` names a built catalogue
+(`v2/tools/import-body/presets.ts --out <dir>`). World history that was not staged is not re-shot yet.
 
 Everything prints JSON on stdout and logs to stderr. `--server-root` is the Souls checkout whose server the dev worlds
 run from (it needs a built `apps/web/dist`). Pass it explicitly, and pass `--out` or `--runs-root` for where runs go.

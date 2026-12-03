@@ -484,8 +484,21 @@ export class TakePeople {
     return sample;
   }
 
+  /** #5780: heldOrigin asks heldSample at every earlier change, whose clipOrigin asks heldOrigin again: without one memo
+   *  per outermost call the work doubled with each change and froze the page (a native-hands body, 16 s into a replay).
+   *  A predecessor depends only on its id, tick and the current body model and anchor; nested asks are always earlier. */
+  private heldMemo:Map<string,SampledHuman|undefined>|null=null;
+  private heldSampleOnce(id:string,tick:number,current:SampledHuman):SampledHuman|undefined{
+    const key=`${id}|${tick}|${current.bodyModel}|${current.p.join()}|${current.yaw}`,memo=this.heldMemo!;
+    if(!memo.has(key))memo.set(key,this.heldSample(id,tick,current));
+    return memo.get(key);
+  }
   private heldOrigin(id:string,tick:number,current:SampledHuman):{heldArmKnown:boolean;heldArmOrigin?:HeldArmOrigin}{
     if(heldArmBinding(current)===undefined)return {heldArmKnown:false};
+    const outermost=!this.heldMemo;if(outermost)this.heldMemo=new Map();
+    try{return this.heldOriginOf(id,tick,current);}finally{if(outermost)this.heldMemo=null;}
+  }
+  private heldOriginOf(id:string,tick:number,current:SampledHuman):{heldArmKnown:boolean;heldArmOrigin?:HeldArmOrigin}{
     const times=new Set<number>(),fields=new Set(['heldEntries','body','activity','baseActivity','seatHeight','hands','grip','on','prop','instrument','partner','sleepPose','handHold','rps','handActuator','itemTransferV1','heldItemsV1','handTransferV1','carryContactV1','wateringV1','letGoV1','cupV1','formPress']);
     for(const [take,offset]of this.heldWindows){
       let streams=this.heldStreams.get(take);if(!streams){streams=new Map();for(const [at,actor,key]of take.changes)if(fields.has(key)){const list=streams.get(actor)??[];if(list.at(-1)!==at)list.push(at);streams.set(actor,list);}this.heldStreams.set(take,streams);}
@@ -494,7 +507,7 @@ export class TakePeople {
     const boundaries:{tick:number;sample:SampledHuman;hands:('left'|'right')[]}[]=[];
     let known=false;
     for(const at of [...times].sort((a,b)=>a-b)){
-      const before=this.heldSample(id,at-1e-6,current),after=this.heldSample(id,at,current);
+      const before=this.heldSampleOnce(id,at-1e-6,current),after=this.heldSampleOnce(id,at,current);
       if(!before||!after){boundaries.length=0;known=false;continue;}
       const a=heldArmBinding(before),b=heldArmBinding(after);
       if(a===undefined||b===undefined||before.nativeHands?.kindHash!==after.nativeHands?.kindHash){boundaries.length=0;known=false;continue;}
