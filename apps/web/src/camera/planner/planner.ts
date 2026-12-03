@@ -302,11 +302,13 @@ export class FollowPlanner {
     const e = this.rig.eye, small = I.atOnce;
     const shown = () => this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1 && !I.plans.floorBetween(e, s.centre[0], s.centre[1] + 1.5, s.centre[2]);
     let wait = !small && !(I.spacedOnly ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && shown() && (!want || want === this.room || this.real(s, e));
-    // #5840, R1 and R2: within `roomFloor` seconds of the last cut on screen, a going in, a room's new vantage (a small
-    // room's too) or a going out waits while the camera sees the Soul (the map, another storey's floor and the drawn
+    // #5840, R1 and R2: within `roomFloor` seconds of the last cut on screen, a going in, a room's new vantage or a going
+    // out waits while the camera sees the Soul (the map, another storey's floor and the drawn
     // scene), and is made once it has not seen it for `roomBlind` seconds in a row. After that, all is as before.
     // (the time out of sight counts from when the camera lost the Soul, inside the floor, not from when the cut was due)
-    const within = t - this.lastCut < TUNING.roomFloor, floor = within && (!want || want !== this.room);
+    // (fix round: not for a view cut to at once, a small room's or a settled Soul's close one, nor for leaving it: on the
+    // reel a held exit left a close view in a doorway with the door leaf in a third of the frame and the Soul walking off)
+    const within = !small && t - this.lastCut < TUNING.roomFloor, floor = within && (!want || want !== this.room);
     this.unseenSince = !within || (shown() && this.real(s, e)) ? null : this.unseenSince ?? t;
     if (floor) wait = this.unseenSince === null || t - this.unseenSince < TUNING.roomBlind;
     // (R4: while a cut waits so, the ordinary planner makes no cut of its own: the one it waits for is the recovery)

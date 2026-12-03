@@ -329,16 +329,15 @@ test('#5840: a Soul out of sight within 6 s of a cut is cut to within 2.3 s of b
   assert.ok(blind <= 2.3, `out of sight ${blind.toFixed(2)} s`);
 });
 
-test('#5840: a small room entered 3 s after a cut: seen through its doorway, no cut before 6 s; hidden, cut 2 s after it is lost', () => {
+test('#5840: a small room entered 3 s after a cut is cut to at once, as before (the fix round: no 6 s floor for a view cut to at once)', () => {
   const at = route([[-10, 1.5], [0.5, 1.5], [4.3, 1], [4.4, -1.2]], 2.6), start: Vec3 = [-14, 2, 6];
-  // seen: the room's vantage looks through the wide doorway at the Soul in the small room
-  const seen = follow(alcove(), at, 20, start, () => true, -Math.PI / 2), [a, b] = seen.cuts.filter((c) => c.reason === 'enter');
-  assert.ok(a && b && b.t - a.t >= 6 - 1e-6, JSON.stringify(seen.cuts));
-  assert.equal(seen.blind, 0);
-  // hidden: the drawn scene shows nothing past the doorway (here a door it draws shut). The Soul's centre is past it from
-  // about 6.1 s (a hair later than its feet, at 5.99 s): the cut is made 2 s on, before the 6 s are up
-  const shut = follow(alcove(), at, 20, start, (_ax, _ay, az, _bx, _by, bz) => !(bz < -0.25 && az > -0.1), -Math.PI / 2), [c, d] = shut.cuts.filter((x) => x.reason === 'enter');
-  assert.ok(c && d && d.t - c.t < 6 && d.t > 7.9 && d.t < 8.4, JSON.stringify(shut.cuts));
+  // seen through its wide doorway from the room's vantage, or hidden (a door the drawn scene draws shut): either way the
+  // small room's view is cut to as the Soul comes to it, 3 s after the cut inside, and nothing is out of sight for long
+  for (const probe of [() => true, (_ax: number, _ay: number, az: number, _bx: number, _by: number, bz: number) => !(bz < -0.25 && az > -0.1)]) {
+    const { cuts, blind } = follow(alcove(), at, 20, start, probe, -Math.PI / 2), [a, b] = cuts.filter((c) => c.reason === 'enter');
+    assert.ok(a && b && b.t - a.t > 2.5 && b.t - a.t < 3.5, JSON.stringify(cuts));
+    assert.ok(blind <= 0.5, `out of sight ${blind.toFixed(2)} s`);
+  }
 });
 
 test('#5840: a view is clearly unlike another at 30° round the Soul or 1.3 times the distance, and not under both', () => {
