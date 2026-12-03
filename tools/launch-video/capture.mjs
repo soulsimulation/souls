@@ -27,9 +27,12 @@
 // in 30 all black, with or without a kept drawing buffer (measured on the farm's GPU). So the take records a 2D copy of
 // the canvas, made after each frame the page draws, from a page whose WebGL buffer is kept (so the copy never reads a
 // cleared one; as the god look page does; viewers are unchanged). The clip's black frames are counted
-// (black-frames.mjs): a clip with any is refused.
+// (black-frames.mjs): a clip with any is refused. LV_LIT_CHECK=0 copies every frame without first testing that it is
+// lit: the test reads the frame back, about 5 ms a frame at 1920x1080, which cost a page with seven walking Souls about
+// 10 fps (measured on the farm's GPU); a black frame then still refuses the clip. The sidecar's `slowBySecond` says
+// where in the take frames were slow; LV_CPU_PROFILE=<from>,<to> keeps the page's CPU profile for those seconds.
 import { spawnSync } from 'node:child_process';
-import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createWriteStream, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,6 +91,15 @@ export function captureFields({ shot = null, follow = null, speed = 1, hour = nu
   return { tool: 'launch-video/capture', ...meta, wallTime: { from: playedAt, to: endedAt },
     worldTime: shot && !shot.live ? { from: shot.fromTick, to: shot.toTick, unit: 'tick' } : undefined,
     camera: { mode: shot ? 'shot' : follow ? 'follow' : 'page', move: shot?.move, live: shot ? !!shot.live : undefined, speed: shot && !shot.live ? speed : undefined, hour, ...meta.camera } };
+}
+
+/** Replaces the clip's frames `at` (indexes, none of them 0) by the frame before each, in place: the frames are dropped
+ *  and the constant rate puts the one before in their place. → ffmpeg's result */
+export function holdFrames(out, at, fps = 60, preset = 'slow') {
+  const tmp = out.replace(/\.mp4$/, '') + '.held.mp4';
+  const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', out, '-vf', `select='not(${at.map((i) => `eq(n,${i})`).join('+')})',fps=${fps}`, '-c:v', 'libx264', '-crf', '14', '-preset', preset, '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { encoding: 'utf8' });
+  if (r.status === 0) renameSync(tmp, out);
+  return r;
 }
 
 /** Records one take. `onPlay()` is called as the recording starts (a staged scene's beats run from then). → the sidecar */
@@ -159,6 +171,13 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       const cdp = probe ? await page.context().newCDPSession(page) : null;
       if (cdp) await cdp.send('Debugger.enable');
       const unprobe = probe ? probeMemory(page, log, cdp) : () => {};
+      // LV_CPU_PROFILE=<from>,<to>: the page's CPU profile between those seconds of the take, kept as <out>.cpuprofile
+      const profileAt = process.env.LV_CPU_PROFILE?.split(',').map(Number);
+      const profiled = profileAt ? (async () => {
+        const c = await page.context().newCDPSession(page); await c.send('Profiler.enable'); await c.send('Profiler.setSamplingInterval', { interval: 250 });
+        await sleep(profileAt[0] * 1000); await c.send('Profiler.start'); await sleep((profileAt[1] - profileAt[0]) * 1000);
+        writeFileSync(`${out}.cpuprofile`, JSON.stringify((await c.send('Profiler.stop')).profile));
+      })().catch((e) => log(`cpu profile: ${e.message}`)) : null;
       try { pacing = await page.evaluate(async ({ seconds, fps, mbps, want }) => {
         const canvas = document.querySelector('canvas[aria-label="Live 3D view of the world"]');
         if (!canvas) throw Error('no world canvas');
@@ -167,13 +186,16 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height }), copy2d = copy.getContext('2d', { alpha: false });
         const look = Object.assign(document.createElement('canvas'), { width: 16, height: 9 }).getContext('2d', { willReadFrequently: true });
         let heldBlack = 0; const blackAt = [], dts = [];
-        const copyFrame = () => { look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else { heldBlack++; if (blackAt.length < 40) blackAt.push(dts.length); } };
+        // LV_LIT_CHECK=0 skips the test: its read of the frame cost about 5 ms a frame at 1920x1080, which a page busy with a
+        // full cast cannot spare; a black frame then reaches the clip, and the clip is refused below (blackFrames)
+        const litCheck = !want.noLit;
+        const copyFrame = () => { if (!litCheck) return copy2d.drawImage(canvas, 0, 0); look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else { heldBlack++; if (blackAt.length < 40) blackAt.push(dts.length); } };
         copyFrame();
         // each copied frame is pushed to the recorder (`requestFrame`), not sampled at `fps`: a sampler out of step with the
         // page's frames missed some (about 1 in 25 at 60 fps)
         const stream = copy.captureStream(0), pushFrame = () => stream.getVideoTracks()[0]?.requestFrame?.(), sound = window.__edenSound.tap();
         for (const t of sound?.getAudioTracks() ?? []) stream.addTrack(t);
-        const mime = [want, 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => m && MediaRecorder.isTypeSupported(m));
+        const mime = [want.mime, 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => m && MediaRecorder.isTypeSupported(m));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: mbps * 1e6, audioBitsPerSecond: 256_000 });
         const sends = [];
         let chain = Promise.resolve();
@@ -186,10 +208,13 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         seconds = Math.min(seconds, (performance.now() - t0) / 1000);
         on = false; const stopped = new Promise((r) => { rec.onstop = r; }); rec.stop(); await stopped;
         for (const s of sends) await s;
+        // the slow frames by the second of the take they fell in, to tell a heavy moment from a steady cost
+        const slowBySecond = {}; let at = 0; for (const d of dts) { at += d; if (d > 25) slowBySecond[Math.floor(at / 1000)] = (slowBySecond[Math.floor(at / 1000)] ?? 0) + 1; }
         dts.sort((a, b) => a - b); const q = (p) => +dts[Math.min(dts.length - 1, Math.floor(dts.length * p))].toFixed(2);
-        return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, heldBlack, blackAt };
-      }, { seconds, fps, mbps, want: process.env.LV_MIME ?? null }); } finally { unprobe(); }
+        return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, slowBySecond, heldBlack, blackAt };
+      }, { seconds, fps, mbps, want: { mime: process.env.LV_MIME ?? null, noLit: process.env.LV_LIT_CHECK === '0' } }); } finally { unprobe(); }
       endedAt = Date.now();
+      await profiled;
       // `cameraLog`: every frame the page drew (its tick, the camera, each Soul's place and head on screen), for reshoot.mjs
       if (cameraLog) writeFileSync(`${out}.camera-log.json`, JSON.stringify(await page.evaluate(() => window.__soulsCameraLog?.drain() ?? null)));
       await pending; await new Promise((r) => file.end(r));
@@ -199,7 +224,15 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   const ff = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-r', String(fps), '-c:v', 'libx264', '-crf', '14', '-preset', preset, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', '-max_muxing_queue_size', '4096', '-movflags', '+faststart', out], { encoding: 'utf8' });
   const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,nb_frames,avg_frame_rate,duration', '-of', 'json', out], { encoding: 'utf8' });
   const vol = spawnSync('ffmpeg', ['-i', out, '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { encoding: 'utf8' }).stderr.match(/(mean|max)_volume: [-\d.]+ dB/g) ?? [];
-  const black = ff.status === 0 ? blackFrames(out) : null;
+  let black = ff.status === 0 ? blackFrames(out) : null;
+  // LV_LIT_CHECK=0: the few black frames the page's test would have held are held here instead, each replaced by the
+  // frame before it (as the test did), and counted; a clip with more than a few, or one that starts black, is refused
+  if (black?.black && process.env.LV_LIT_CHECK === '0' && black.black <= 30 && !black.at.includes(0)) {
+    const held = holdFrames(out, black.at, fps, preset);
+    if (held.status !== 0) throw Error(`ffmpeg (holding black frames): ${held.stderr.slice(0, 300)}`);
+    pacing = { ...pacing, heldBlack: (pacing?.heldBlack ?? 0) + black.black, blackAt: [...(pacing?.blackAt ?? []), ...black.at.map((i) => `clip ${i}`)] };
+    black = blackFrames(out);
+  }
   const sidecar = { size: [width, height], seconds, speed, shot: shot ? { move: shot.move, live: !!shot.live, fromTick: shot.fromTick ?? null, toTick: shot.toTick ?? null } : null, follow, fps, hour, music, gpu, pacing, blackFrames: black, volume: vol, streams: JSON.parse(probe.stdout || '{}').streams ?? [], pageErrors: errors, ffmpeg: ff.status === 0 ? 'ok' : ff.stderr.slice(0, 400) };
   writeFileSync(`${out}.json`, JSON.stringify(sidecar, null, 1));
   if (ff.status !== 0) throw Error(`ffmpeg: ${ff.stderr.slice(0, 300)}`);
