@@ -1568,3 +1568,222 @@ for (const mode of ['keep', 'yaw', 'malformed']) {
         );
     }
 }
+
+#[test]
+fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
+    use replica::edit::{Edit, Op, Ref};
+    use replica::world_model::End;
+    use sim::ground::scene::{F_WHILE_JOINED, Scene};
+    use sim::links::Doors;
+    use sim::walk::town::Town;
+
+    let mut outcomes = Vec::new();
+    for field in [12, 152] {
+        let mut w = CreatorGeometry::new();
+        let building = w
+            .live
+            .tree()
+            .node(w.live.tree().handle(w.floor).unwrap())
+            .unwrap()
+            .parent()
+            .unwrap();
+        let ground_kind = w
+            .live
+            .tree()
+            .node(w.live.tree().handle(w.ground).unwrap())
+            .unwrap()
+            .kind()
+            .clone();
+        // A synthetic joined support at the floor's height, outside its plan. The sibling obstacle is not
+        // that support, so changing its box only changes headroom, not the floor's join condition.
+        w.world
+            .kinds
+            .get_mut(ground_kind.as_str())
+            .unwrap()
+            .slots
+            .insert(1, ["thing".into()].into());
+        let mut brace = creator_pose(w.ground, -10000, 3000, -10000, Quat::IDENTITY);
+        brace.frame.slot = Some(1);
+        brace.support = Support::Slot;
+        w.setup(
+            id(81),
+            brace,
+            BTreeMap::from([(12, Value::Array(vec![row(&[0, 0, 50, 50, 0, 0, 100])]))]),
+        );
+        let value = |low: bool| {
+            if field == 12 {
+                Value::Array(vec![row(&[
+                    0,
+                    0,
+                    500,
+                    500,
+                    0,
+                    if low { -2100 } else { -100 },
+                    if low { -1900 } else { 100 },
+                ])])
+            } else {
+                row(&[
+                    if low { -2000 } else { 0 },
+                    0,
+                    0,
+                    100,
+                    0,
+                    0,
+                    0,
+                    500,
+                    0,
+                    0,
+                    0,
+                    500,
+                ])
+            }
+        };
+        let turn = if field == 12 {
+            Quat::IDENTITY
+        } else {
+            quarter_roll()
+        };
+        let building_at = sim::ground::scene::xform_to(
+            w.live.tree(),
+            w.live.tree().handle(building).unwrap(),
+            w.live.tree().handle(w.ground).unwrap(),
+        )
+        .unwrap();
+        let mut obstacle = creator_pose(w.ground, 0, 0, 0, turn);
+        obstacle.position = building_at
+            .point(Vec3::new(5_000_000, 6_000_000, -3_000_000))
+            .unwrap();
+        w.setup(id(80), obstacle, BTreeMap::from([(field, value(false))]));
+        let header = w.live.header().clone();
+        let seed = Part::of_effects(
+            header.hash().to_bytes(),
+            [
+                (
+                    w.ground,
+                    Change::Set {
+                        node: w.ground,
+                        field: 13,
+                        to: Value::Array(vec![row(&[1, 0, 0, 0])]),
+                        by: None,
+                    },
+                ),
+                (
+                    w.floor,
+                    Change::Set {
+                        node: w.floor,
+                        field: F_WHILE_JOINED,
+                        to: Value::Uint(1),
+                        by: None,
+                    },
+                ),
+                (
+                    building,
+                    Change::Link {
+                        link: id(82),
+                        ty: name("test:join"),
+                        ends: [building, id(81)],
+                        owner: End::First,
+                        audience: Audience::Everyone,
+                    },
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(k, (node, change))| Effect {
+                envelope: Envelope {
+                    sequence: w.live.version() + k as u64,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect(),
+        )
+        .unwrap();
+        let mut before = w.live.tree().frozen();
+        before.apply(&header, &seed).unwrap();
+        let next = before.next();
+        w.live = replica::apply::Replica::restored(header.clone(), before.frozen(), next);
+        assert!(
+            sim::ground::scene::braced(&before, before.handle(w.floor).unwrap()),
+            "field {field}: joined floor starts with headroom"
+        );
+        let mut town = Town::new(
+            before,
+            w.ground,
+            Doors::new(
+                header.clone(),
+                replica::tree::Rules {
+                    kinds: w.world.kinds.clone(),
+                    ..Default::default()
+                },
+                next,
+            ),
+        )
+        .unwrap();
+        let at = Vec3::new(5_000_000, 3_000_000, -3_000_000);
+        assert!(
+            town.map.spot_near(w.floor, at, 20).is_some(),
+            "field {field}: floor initially walkable"
+        );
+        let checked = replica::edit::check(
+            Edit {
+                claim: None,
+                intent: id(98),
+                actor: Actor::Creator(w.world.creator),
+                planned: w.live.version(),
+                ops: vec![Op::Set {
+                    node: Ref::Node(id(80)),
+                    field,
+                    to: value(true),
+                }],
+            },
+            &w.live,
+            &w.world,
+        )
+        .unwrap();
+        let planned = sim::edit::plan(checked, &w.live, Some(w.ground)).unwrap();
+        let committed = sim::edit::commit(
+            &mut w.live,
+            &mut replica::ids::Minter::new(Scope([0x61; 16])),
+            &planned,
+            &[],
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            Scene::of(w.live.tree(), w.floor).unwrap_err(),
+            "a floor with no surfaces",
+            "field {field}: lowered sibling removes authoritative headroom"
+        );
+        let fresh = sim::routes::Map::build(w.live.tree(), w.ground, &|_| 0).unwrap();
+        assert!(
+            fresh.spot_near(w.floor, at, 20).is_none(),
+            "field {field}: fresh map has no standing place"
+        );
+        let rebuilt = Town::rebuild(
+            town.tree.frozen(),
+            &header,
+            w.ground,
+            &town.versions,
+            &town.basis(),
+            &committed.part,
+        )
+        .unwrap();
+        town.install(rebuilt, &committed.part).unwrap();
+        outcomes.push((field, town.map.spot_near(w.floor, at, 20).is_some()));
+    }
+    assert_eq!(
+        outcomes,
+        [(12, false), (152, false)],
+        "cached ground must agree with the fresh scene after creator geometry edits"
+    );
+}
