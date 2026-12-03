@@ -1,5 +1,6 @@
 // Read-only verification of the public boot support supplied beside a capture.
 import {createHash} from 'node:crypto';
+export const publicEntryName = name => /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.json$/.test(name);
 const raw = (v, name) => { if (!(v instanceof Uint8Array)) throw new Error(`${name} missing`); return Buffer.from(v); };
 const digest = b => createHash('sha256').update(b).digest();
 const exact = (a,b,name) => { if (!raw(a,name).equals(raw(b,name))) throw new Error(`${name} mismatch`); };
@@ -13,7 +14,7 @@ export function verifyPublicSupport({header,boot,facts,entries,catalogue}) {
   for (const row of boot.get(4)) {
     if (!Array.isArray(row) || row.length!==2) throw new Error('public entry manifest invalid');
     const name=raw(row[0],'entry name').toString('utf8');
-    if (!/^[A-Za-z0-9_-]+\.json$/.test(name) || seen.has(name)) throw new Error('public entry name invalid');
+    if (!publicEntryName(name) || seen.has(name)) throw new Error('public entry name invalid');
     seen.add(name);
     const content=raw(entries.get(name),'entry bytes');
     exact(row[1],digest(content),'entry fingerprint');

@@ -118,7 +118,14 @@ fn reconstruct(
     }
     for (id, v) in pairs(m.get(&3).ok_or("public links missing")?)? {
         let l = replica::effects::LinkState::read(&v).map_err(refusal)?;
-        if !l.ends.iter().all(|e| seen.contains(e)) {
+        // Public bodies own body-of links to external Soul ids, not hidden nodes.
+        // Preserve that exact reference; physical member/joint endpoints still need records.
+        let external_soul = replica::world_model::plain(l.ty.as_str()) == "souls:body-of"
+            && l.owner == End::First
+            && nodes
+                .get(&l.ends[0])
+                .is_some_and(|n| replica::world_model::plain(n.kind.as_str()) == "souls:body");
+        if !external_soul && !l.ends.iter().all(|e| seen.contains(e)) {
             return Err("public link endpoint missing".into());
         }
         changes.push(Change::Link {

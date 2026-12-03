@@ -86,3 +86,16 @@ is proved and no decided hard fault occurred. Public capture and detailed raw
 results stay in the ignored run directory. They require publication checks and
 media inspection before sharing. Tool fixture tests do not constitute a live
 build or an uncut real-speed film.
+
+For a smaller prerequisite check, `public-world-smoke.mjs` takes an unused local
+output folder, prebuilt engine directory, replica package and observer executable.
+It starts the ordinary zero-Soul bootstrap with a minimal body catalogue, births
+one Soul and sends one walk. It captures actual public baseline/parts and verifies
+them against the world's own boot, entry and catalogue fingerprints. It creates
+no build activity and records no film. Output remains ignored local data.
+
+```sh
+node tools/playtest/rack-bay/public-world-smoke.mjs .local/observer-smoke \
+  .local/artifacts/bin .local/artifacts/pkg \
+  .local/5737-plan-check/target/debug/plan-check
+```

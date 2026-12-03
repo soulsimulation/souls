@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {decode,encode} from '../../../apps/web/src/v2-engine/source/profile.ts';
 import {localOutputPath} from './input-path.mjs';
-import {verifyPublicSupport} from './public-support.mjs';
+import {verifyPublicSupport,publicEntryName} from './public-support.mjs';
 
 export function observerExecutable(root,path) {
   try {const file=localOutputPath(root,path); if(!statSync(file).isFile())throw Error(); accessSync(file,constants.R_OK|constants.X_OK);return file;}
@@ -20,7 +20,7 @@ function supportAt(root,dir,header) {
   if(!(boot instanceof Map)||!Array.isArray(boot.get(4)))throw new Error('public boot entry manifest missing');
   for(const [bytes] of boot.get(4)) {
     const name=Buffer.from(bytes).toString('utf8');
-    if(!/^[A-Za-z0-9_-]+\.json$/.test(name))throw new Error('public entry name invalid');
+    if(!publicEntryName(name))throw new Error('public entry name invalid');
     entries.set(name,read(join('entries',name)));
   }
   return verifyPublicSupport({header,boot,facts:read('facts.json'),entries,catalogue:boot.has(7)?read('bodies.json'):null});
