@@ -20,10 +20,13 @@ for r in $(seq 1 "$ROUNDS"); do
   for i in $(seq 1 "$COPIES"); do
     ids=""
     # odd copies pin fresh random ids (so a failure can be replayed without load); even copies use the fixture's own ids
-    if [ $((i % 2)) -eq 1 ] || [ -n "${PINALL:-}" ]; then ids=$(node -e 'const h=()=>"s_"+require("crypto").randomBytes(5).toString("hex");console.log([h(),h(),h()].join(","))'); fi
+    # SEEDED: every id (souls, invites, receipts) comes from a per-run seed instead, so a failure replays exactly
+    seedv=""; if [ -n "${SEEDED:-}" ]; then seedv="$(basename "$OUT")-r$r-i$i"; fi
+    if [ -z "$seedv" ] && { [ $((i % 2)) -eq 1 ] || [ -n "${PINALL:-}" ]; }; then ids=$(node -e 'const h=()=>"s_"+require("crypto").randomBytes(5).toString("hex");console.log([h(),h(),h()].join(","))'); fi
     (
       start=$(date +%s)
       if [ -n "$ids" ]; then export TOGETHER_DIAGNOSTIC_IDS="$ids"; fi
+      if [ -n "$seedv" ]; then export TOGETHER_SEED="$seedv" NODE_OPTIONS="--import=$PWD/src/edge-together-seed-5818.mjs"; ids="seed:$seedv"; fi
       BRAIN_MODE=fake DATA_DIR="$OUT/data" "${PIN[@]}" node --test --test-reporter=spec --test-name-pattern="$PATTERN" src/edge-ledger-together.test.ts > "$OUT/together-r$r-i$i.log" 2>&1
       code=$?
       echo "r$r i$i exit=$code secs=$(( $(date +%s) - start )) ids=${ids:-fixture}" >> "$OUT/summary.txt"
