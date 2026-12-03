@@ -526,12 +526,14 @@ fn destination_lift_keeps_coincident_unrelated_obstacles_and_refuses_atomically(
 #[test]
 fn pending_destination_lift_departure_cancels_without_stale_carry_reinstall() {
     let mut c = Case::new(false);
-    let before = c
-        .world
-        .tree()
-        .node(c.world.tree().handle(plank()).unwrap())
-        .unwrap()
-        .clone();
+    let before = {
+        let load = c
+            .world
+            .tree()
+            .node(c.world.tree().handle(plank()).unwrap())
+            .unwrap();
+        (load.parent(), load.slot(), load.place())
+    };
     let act = c.lift();
     c.run(&act).unwrap();
     let ask = c.engine.ways_asked().pop().unwrap();
@@ -542,6 +544,9 @@ fn pending_destination_lift_departure_cancels_without_stale_carry_reinstall() {
     c.engine.ready_current(&ready).unwrap();
     assert!(c.engine.waits(act.id));
     assert!(c.engine.out().is_empty());
+    let queued = c.lift();
+    c.run(&queued).unwrap();
+    assert!(c.engine.waits(queued.id));
     let leave = c.act(w1(), Verb::Leave, Some(c.crew), BTreeMap::new());
     c.run(&leave).unwrap();
     c.commit();
@@ -559,6 +564,13 @@ fn pending_destination_lift_departure_cancels_without_stale_carry_reinstall() {
         "carry.lift-cancelled"
     );
     assert!(!c.engine.waits(act.id));
+    assert!(
+        !c.engine.waits(queued.id),
+        "cancelling its admission releases the queued command"
+    );
+    let reruns = c.engine.reruns();
+    assert_eq!(reruns.len(), 1);
+    assert_eq!(reruns[0].id, queued.id);
     assert!(!c.engine.retry(ready.clone(), 1_100_000, c.world.tree()));
     c.engine
         .part_written(&ready, false, 1_100_000, c.world.tree());
@@ -578,9 +590,9 @@ fn pending_destination_lift_departure_cancels_without_stale_carry_reinstall() {
         .tree()
         .node(c.world.tree().handle(plank()).unwrap())
         .unwrap();
-    assert_eq!(after.parent(), before.parent());
-    assert_eq!(after.slot(), before.slot());
-    assert_eq!(after.place(), before.place());
+    assert_eq!(after.parent(), before.0);
+    assert_eq!(after.slot(), before.1);
+    assert_eq!(after.place(), before.2);
     assert!(
         worldd::engine::holds_on(c.world.tree(), c.crew)
             .is_none_or(|h| h.phase == sim::activity::carry::grips::RELEASED
@@ -626,4 +638,47 @@ fn refused_pending_destination_lift_keeps_canonical_support_and_emits_no_transfe
         .unwrap();
     assert_eq!(load.parent(), Some(ground()));
     assert_eq!(load.slot(), None);
+}
+
+#[test]
+fn cancelled_lift_callback_preserves_a_replacement_pending_request() {
+    let mut c = Case::new(false);
+    let old = c.lift();
+    c.run(&old).unwrap();
+    let ask = c.engine.ways_asked().pop().unwrap();
+    let result = ask.search();
+    let retry = c.engine.way_back(ask, result).unwrap();
+    c.run(&retry).unwrap();
+    let old_ready = c.engine.assembled().0.pop().unwrap();
+    let leave = c.act(w1(), Verb::Leave, Some(c.crew), BTreeMap::new());
+    c.run(&leave).unwrap();
+    c.commit();
+    let join = c.act(
+        w1(),
+        Verb::Join,
+        Some(c.crew),
+        BTreeMap::from([(1, Value::Text(name("test:front")))]),
+    );
+    c.run(&join).unwrap();
+    c.commit();
+    let replacement = c.lift();
+    c.run(&replacement).unwrap();
+    let ask = c.engine.ways_asked().pop().unwrap();
+    let result = ask.search();
+    let retry = c.engine.way_back(ask, result).unwrap();
+    c.run(&retry).unwrap();
+    let current = c.engine.assembled().0.pop().unwrap();
+    assert_ne!(old_ready.by, current.by);
+    c.engine.ready_current(&current).unwrap();
+    assert_eq!(
+        c.engine.ready_current(&old_ready).unwrap_err().name,
+        "carry.lift-cancelled"
+    );
+    c.engine
+        .part_written(&old_ready, false, 1_100_000, c.world.tree());
+    assert!(
+        c.engine.waits(replacement.id),
+        "the old callback must not discard the replacement request"
+    );
+    c.engine.ready_current(&current).unwrap();
 }
