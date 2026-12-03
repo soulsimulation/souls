@@ -1644,6 +1644,68 @@ mod selection_tests {
     use super::*;
 
     #[test]
+    fn a_shade_rail_approach_keeps_the_load_clear_of_the_bent_posts() {
+        use crate::assembly::{Crew, Stood, admitted_from, walk_clear};
+        use replica::pose::Quat;
+        use sim::activity::carry::{Fixed, node_way};
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/carpentry/timber_rail.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let bodies = [1, 2].map(|n| Id::new(replica::ids::Scope([1; 16]), n).unwrap());
+        let points = take_places(
+            &load,
+            &grips,
+            (Vec3::new(4_700_000, 0, 0), Quat::IDENTITY),
+            None,
+            bodies,
+        )
+        .unwrap();
+        let crew = Crew {
+            load: &load,
+            grips: &grips,
+            front: Stood {
+                body: bodies[0],
+                feet: points[0],
+                reach: 2_060_000,
+            },
+            back: Stood {
+                body: bodies[1],
+                feet: points[1],
+                reach: 2_060_000,
+            },
+            sides: &[],
+        };
+        let carriers = crew.carriers(load.held().unwrap()).unwrap();
+        let yaw = Quat::from_yaw_mdeg(-90_000).unwrap();
+        let from = (Vec3::new(4_700_000, load.carried, 0), yaw);
+        let to = (Vec3::new(-850_000, 1_900_000 + load.middle.y, 0), yaw);
+        // The first rail goes to the left side, past the actual right-hand bent posts.
+        // Its retained front destination was x=117 mm relative to the site, still beyond those posts.
+        let fixed = Fixed::with_heights(
+            [-1_500_000, 1_500_000]
+                .into_iter()
+                .map(|z| {
+                    [
+                        [800_000, z - 50_000],
+                        [900_000, z - 50_000],
+                        [900_000, z + 50_000],
+                        [800_000, z + 50_000],
+                    ]
+                })
+                .collect(),
+            vec![[0, 1_800_000]; 2],
+        );
+        let walkable = |_: Id, a: Vec3, b: Vec3| walk_clear(&fixed, a, b);
+        let at = admitted_from(&carriers, bodies, from, to, &walkable)
+            .expect("existing carrier admission supplies an approach");
+        node_way(&fixed, &load, 0, from, (at, yaw))
+            .expect("an offered rail approach must also clear the supporting posts with the load");
+    }
+
+    #[test]
     fn upright_bent_uses_existing_standing_take_contacts() {
         let entry = replica::rules::json::parse(include_str!(
             "../../../../content/kinds/carpentry/timber_bent.json"
