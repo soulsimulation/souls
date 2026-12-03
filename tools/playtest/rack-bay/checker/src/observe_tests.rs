@@ -524,6 +524,11 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
             ("baseline", text(hex(&base))),
         ]))
         .unwrap();
+    session.anchor = Some(id(99));
+    let absent = session.command(&obj(vec![("op", text("inspect"))])).unwrap();
+    assert_eq!(absent.get("proved"), Some(&J::Bool(false)));
+    assert!(!session.failed, "missing physical anchor is not stream corruption");
+    session.anchor = Some(id(8));
     let first = session
         .command(&obj(vec![("op", text("inspect"))]))
         .unwrap();
@@ -612,6 +617,10 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
                 ("anchor", text(format!("{}.8", "73".repeat(16)))),
                 ("header", text(hex(header.stored()))),
                 ("baseline", text(hex(&base))),
+                ("beforeAnchor", text(hex(&{
+                    let mut early = state.clone(); early.nodes.remove(&id(8));
+                    baseline(&header, &early, 0).unwrap()
+                }))),
                 ("part", text(hex(&encode(&Value::Map(encoded)).unwrap()))),
             ])
             .to_json()
