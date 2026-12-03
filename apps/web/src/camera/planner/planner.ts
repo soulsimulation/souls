@@ -118,6 +118,9 @@ export const TUNING = {
   /** C19, a scene: its high wide is held this long (a big scene's for as long as it lasts), and a better shot takes
    *  over a group's only by `sceneHold` (`marginMoment` once the shot is old): a group is held, not re-framed. */
   sceneWide: 6, sceneHold: 0.15,
+  /** #5840, rooms and stairs: no going in, room or out cut within `roomFloor` seconds of the last cut on screen while
+   *  the camera sees the Soul; one out of sight `roomBlind` seconds in a row is cut to all the same. */
+  roomFloor: 6, roomBlind: 2,
 };
 
 const tmp: Vec3 = [0, 0, 0], tmp2: Vec3 = [0, 0, 0];
@@ -171,6 +174,9 @@ export class FollowPlanner {
   private readonly interior: Interior | null;
   private room: Shot | null = null;
   private lens = 45;
+  /** #5840: when the last cut on screen was (the camera's life, as the limiter's), since when an indoor cut waiting
+   *  under `roomFloor` has not seen the Soul, and whether one waits now (the ordinary planner then cuts nothing of its own). */
+  private lastCut = -Infinity; private unseenSince: number | null = null; private roomWaits = false;
 
   /** `seed`: any number; the same seed breaks ties the same way (the owner's note on in front or behind: seeded, so a
    *  scene filmed twice is filmed alike). The interior is handed the probe: the drawn scene's word on a vantage (C16). */
@@ -180,7 +186,7 @@ export class FollowPlanner {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
     this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = null;
-    this.sceneIn = null; this.sceneId = null; this.sceneSide = 0;
+    this.sceneIn = null; this.sceneId = null; this.sceneSide = 0; this.unseenSince = null; this.roomWaits = false;
   }
 
   /** C19: the side of the scene's line a shot's camera stands on, seen from the scene's centre (0 without a line). */
@@ -241,7 +247,7 @@ export class FollowPlanner {
     const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
     this.kind = s.kind;
     const indoors = this.indoors(t, dt, s, view);
-    if (indoors) return indoors;
+    if (indoors) { if (indoors.cut) this.lastCut = t; return indoors; }
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
     this.rig.line = s.line;
     // (C15: no cut of the executor's own with the Soul about to go into a room, or walking up to its destination: the
@@ -271,6 +277,7 @@ export class FollowPlanner {
     const lead = input.members[0], feet: Vec3 = [lead.p[0], lead.p[1], lead.p[2]], head: Vec3 = [feet[0], feet[1] + 0.93 * (lead.height ?? 1.75), feet[2]];
     const { eye, look, change } = this.rig.step(t, dt, shot, s, this.space, view, head, feet);
     const cut = set || change === 'cut', above = eye[1] - s.centre[1] > BAND.high;
+    if (cut) this.lastCut = t;
     if (shot.high) this.fromWide = true; else if (!above) this.fromWide = false;
     // the shot as it reads now: its own slow move while that runs (an arc, a push), a close shot, a high wide, else
     // a hold or how the travelling shot stands to its subject
@@ -286,14 +293,24 @@ export class FollowPlanner {
     if (!I) return null;
     if (s.jumped) { I.reset(); this.room = null; }
     const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t), this.rig.cuts.urgent(t));
-    if (!want && !this.room) return null;
+    if (!want && !this.room) { this.unseenSince = null; this.roomWaits = false; return null; }
     // C12: going in or out waits for the limiter while the camera still sees the Soul from where it is (through the
     // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says.
     // (C16: nor through another storey's floor, which the map does not hold.)
     // C16: a settled Soul's close view keeps only the limiter's spacing; a small room's view taken as the Soul went in is
     // cut to at once, like going in (from the room before, door leaves the map does not hold hid a Soul in a kitchen for 16 s)
     const e = this.rig.eye, small = I.atOnce;
-    const wait = !small && !(I.spacedOnly ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1 && !I.plans.floorBetween(e, s.centre[0], s.centre[1] + 1.5, s.centre[2]) && (!want || want === this.room || this.real(s, e));
+    const shown = () => this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1 && !I.plans.floorBetween(e, s.centre[0], s.centre[1] + 1.5, s.centre[2]);
+    let wait = !small && !(I.spacedOnly ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && shown() && (!want || want === this.room || this.real(s, e));
+    // #5840, R1 and R2: within `roomFloor` seconds of the last cut on screen, a going in, a room's new vantage (a small
+    // room's too) or a going out waits while the camera sees the Soul (the map, another storey's floor and the drawn
+    // scene), and is made once it has not seen it for `roomBlind` seconds in a row. After that, all is as before.
+    // (the time out of sight counts from when the camera lost the Soul, inside the floor, not from when the cut was due)
+    const within = t - this.lastCut < TUNING.roomFloor, floor = within && (!want || want !== this.room);
+    this.unseenSince = !within || (shown() && this.real(s, e)) ? null : this.unseenSince ?? t;
+    if (floor) wait = this.unseenSince === null || t - this.unseenSince < TUNING.roomBlind;
+    // (R4: while a cut waits so, the ordinary planner makes no cut of its own: the one it waits for is the recovery)
+    this.roomWaits = floor && wait;
     if (want && want !== this.room && wait) { if (!this.room) return null; }
     else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
@@ -307,7 +324,13 @@ export class FollowPlanner {
       // shots; without that the camera stood at the lost vantage for as long as the Soul was in the hall.)
       this.decideAt = t + TUNING.decide;
       const best = this.confirmed(t, s, this.scored(t, s, view, this.rig.eye));
-      if (best) { this.room = null; I.left(); this.take(t, best.shot, 'exit'); return null; }
+      if (best) {
+        // (#5840, R3: a hall handed over to a shot like the view in hand, by a clear way, is a move there, not a cut)
+        const like = I.handed && !this.clearly(s, best.shot, this.rig.eye) && this.wayClear(eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !best.shot.anchor);
+        this.room = null; I.left(); this.take(t, best.shot, 'exit');
+        if (like) this.pendingCut = false;
+        return null;
+      }
     }
     const shot = this.room!, cut = this.pendingCut; this.pendingCut = false;
     const lead = s.centre, feet: Vec3 = [lead[0], lead[1], lead[2]], head: Vec3 = [lead[0], lead[1] + 0.93 * Math.min(s.height, 1.75), lead[2]];
@@ -366,7 +389,7 @@ export class FollowPlanner {
   /** C21 fix round: a cut Broadcast made at `t` (this planner's clock) on another path, or one the rig did not record
    *  (a start after a change of subject): the rig's limiter counts it, so the planner's own cuts keep their spacing
    *  from every cut on screen. */
-  noteCut(t: number): void { this.rig.cuts.seen(t); }
+  noteCut(t: number): void { this.rig.cuts.seen(t); this.lastCut = Math.max(this.lastCut, t); }
 
   private count(reason: string): void { this.stats.changes[reason] = (this.stats.changes[reason] ?? 0) + 1; }
 
@@ -514,7 +537,9 @@ export class FollowPlanner {
       // shows only from above)
       const level = (c: Shot) => s.kind === 'ride' || !!s.rider?.down || eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[1] - s.centre[1] <= height + 0.05;
       // blind through one answer after another for `blind` seconds: a cut, as soon as the spacing allows one
-      if (t - this.blindSince >= T.blind && this.rig.cuts.urgent(t)) { const cut = cutTo((c) => level(c.shot)); if (cut) return this.take(t, cut.shot, 'cut'); }
+      // (#5840, R4: none while a cut into a room waits under `roomFloor`: that cut is the answer, one cut a walk)
+      const own = !this.roomWaits;
+      if (own && t - this.blindSince >= T.blind && this.rig.cuts.urgent(t)) { const cut = cutTo((c) => level(c.shot)); if (cut) return this.take(t, cut.shot, 'cut'); }
       const ease = this.confirmed(t, s, list, (c) => !c.shot.anchor === !shot.anchor && Math.abs(c.shot.height - shot.height) < 0.05 && Math.abs(c.shot.dist - shot.dist) <= T.easeDist * shot.dist && turnTo(c.shot) <= T.ease);
       if (ease) return this.take(t, ease.shot, 'ease');
       const replan = this.confirmed(t, s, list, (c) => level(c.shot) && turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor));
@@ -527,7 +552,7 @@ export class FollowPlanner {
       // the camera stands and watches: it never moves through what stands between)
       const any = this.confirmed(t, s, list, (c) => level(c.shot) && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor));
       if (any) return this.take(t, any.shot, 'replan');
-      if (this.rig.cuts.urgent(t)) { const cut = cutTo((c) => level(c.shot)); if (cut) return this.take(t, cut.shot, 'cut'); }
+      if (own && this.rig.cuts.urgent(t)) { const cut = cutTo((c) => level(c.shot)); if (cut) return this.take(t, cut.shot, 'cut'); }
       // C17, recovery: Follow does not stand while its Soul leaves. Every rung above keeps the camera at its height
       // over the subject's ground or lower, so once the subject has climbed above a camera that lost it (a dune, a
       // ramp) no shot is "level" and nothing above can answer: on the reel the camera stood for 18 s while its Soul
@@ -536,7 +561,7 @@ export class FollowPlanner {
       // cuts a minute, `recoverGap` seconds after the last such cut at the earliest. Where nothing is confirmed, it
       // is set down behind the subject on the ground it has just walked, travelling with it, if the map has that
       // place free and in sight. The log's reason is `recover`.
-      if (t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
+      if (own && t - this.blindSince >= T.lost && t - this.lastRecover >= T.recoverGap) {
         const cut = cutTo(() => true);
         const trail: Shot = { kind: 'trail', az: Math.PI, frame: s.front, dist: T.recoverTrail, height: BAND.low + 0.1, fov: shot.fov, anchor: null };
         const to = cut?.shot ?? (s.moving && judge(this.space, s, trail, null, t, [], true, ctx).ok ? trail : null);

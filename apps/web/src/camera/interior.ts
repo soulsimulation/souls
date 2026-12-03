@@ -50,7 +50,8 @@
 // imported buildings with room data are covered as generated ones are), and, a little before it is in, the room its
 // forecast enters and stays in.
 import { BLOCKED, CELL, DOOR, inRing, N, TILE, type Rooms, type Tile, type TileUpdate } from './space-map/space-map.ts';
-import { DEG, type Shot, type Space } from './planner/shots.ts';
+import { DEG, wrap, type Shot, type Space } from './planner/shots.ts';
+import { MOTION } from './executor.ts';
 import { STEP, type Subject, type Vec3 } from './planner/subject.ts';
 
 export const INTERIOR = {
@@ -142,6 +143,13 @@ const hold = (p: Vec3, at: Vec3, fill: number, kind: Vantage['kind'], wide?: num
   return { shot: { kind: 'hold', az: 0, frame: 0, dist, height: p[1] - at[1], fov: lensFor(Math.hypot(p[0] - at[0], p[1] - at[1] - 1, p[2] - at[2]), fill, wide), anchor: p }, fill, kind, ...(wide ? { wide } : {}) };
 };
 const sees = (m: Space, p: Vec3, x: number, y: number, z: number) => m.sight(p[0], p[1], p[2], x, y, z) !== BLOCKED;
+/** #5840, R3: whether a camera at `a` frames a Soul at `c` clearly unlike one at `b`, by the executor's measure of a cut
+ *  worth making (the planner's `clearly`): 30° round it or more, or 1.3 times the distance or more. */
+export function unlike(a: Vec3, b: Vec3, c: Vec3): boolean {
+  const turn = Math.abs(wrap(Math.atan2(a[2] - c[2], a[0] - c[0]) - Math.atan2(b[2] - c[2], b[0] - c[0])));
+  const da = Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]), db = Math.hypot(b[0] - c[0], b[1] - c[1], b[2] - c[2]);
+  return turn >= MOTION.cutAngle || Math.max(da, db) >= MOTION.cutSize * Math.max(1e-3, Math.min(da, db));
+}
 
 /** Planned rooms, cached by room index; a room's plan is dropped when the tiles under it are rebuilt. */
 export class RoomPlans {
@@ -597,7 +605,8 @@ export class Interior {
         // its lens closes)
         const beside = !!v && Math.hypot(v.shot.anchor![0] - e[0], v.shot.anchor![2] - e[2]) <= (small ? 0.4 : 0.8);
         if (v && beside && v.kind === 'near' && !near && e[1] - c[1] <= 1.75) { this.kind = 'near'; this.wide = I.nearFov; return this.held; }
-        if (v && (!beside || v.kind === 'near' && !near)) { this.set(v, true); this.at = t; this.lostSince = null; return this.held; }
+        // (#5840, R3: with the Soul in sight, only a view clearly unlike the one in hand is cut to; else that one stays)
+        if (v && (!beside || v.kind === 'near' && !near) && (hidden || unlike(v.shot.anchor!, e, feet))) { this.set(v, true); this.at = t; this.lostSince = null; return this.held; }
       }
       if (s.moving && this.stillSince === null) this.settled = this.settled && flat < I.away && (this.kind === 'close' || near);
       // a small room's hold closes its lens on a settled Soul, slowly, and opens it again when the Soul moves off
@@ -612,7 +621,7 @@ export class Interior {
         if (P.of(want)?.size === 'hall') { this.released = want; this.set(null); return null; }
         const front = s.moving ? null : s.front;
         const again = P.choose(want, feet, null, front) ?? (!s.moving ? P.nearView(want, feet, s.front, uses, e) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
-        if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > (small ? 0.4 : 1) && (hidden || flat >= I.near || near || off(again.shot.anchor!) >= flat + I.step)) { this.set(again, true); this.at = t; this.settled = !s.moving && again.kind === 'near'; }
+        if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > (small ? 0.4 : 1) && (hidden || flat >= I.near || near || off(again.shot.anchor!) >= flat + I.step) && (hidden || unlike(again.shot.anchor!, e, feet))) { this.set(again, true); this.at = t; this.settled = !s.moving && again.kind === 'near'; }
       }
       return this.held;
     }

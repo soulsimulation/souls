@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
-import { closeView, Interior, INTERIOR, planRoom, RoomPlans } from './interior.ts';
+import { closeView, Interior, INTERIOR, planRoom, RoomPlans, unlike } from './interior.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 
@@ -258,4 +258,100 @@ test('a hall hands over to the ordinary shots while the Soul is still in it (C16
   assert.ok(!last!.shot.startsWith('room'), last!.shot);
   const e = last!.eye;
   assert.ok(e[0] > 0 && e[0] < 24 && e[2] > 0 && e[2] < 10 && Math.hypot(e[0] - 22, e[2] - 5) < 12, `an ordinary shot inside the hall, near the Soul: ${e}`);
+});
+
+// #5840: rooms and stairs: no going in, room or out cut within 6 s of the last cut while the camera sees the Soul (R1),
+// one out of sight 2 s is cut to all the same (R2), no cut to a like view (R3), one cut a walk (R4).
+/** `n` rooms 4.8 m by 5 m in a row along x (room i from x 5i), each entered by a door in its west wall at z 2 to 3. */
+function row(n: number): SpaceMap {
+  const st = new SpaceWorkerState(), map = new SpaceMap(), nodes: MapNode[] = [node('world', 'souls:world', [0, 0, 0])], doors: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    const x0 = i * 5;
+    nodes.push(node('r' + i, 'eden:room', [0, 0, 0], { outline: [[x0 * 1000, 0], [(x0 + 4.8) * 1000, 0], [(x0 + 4.8) * 1000, 5000], [x0 * 1000, 5000]], fields: { 9: 2600 } }), wall('wa' + i, x0 - 0.1, 1, 0.1, 1), wall('wb' + i, x0 - 0.1, 4, 0.1, 1));
+    doors.push([(x0 - 0.1) * 1000, 2500, 90000, 1000, 2100]);
+  }
+  nodes.push(wall('e', n * 5 - 0.1, 2.5, 0.1, 2.7), wall('n', n * 2.5, -0.1, n * 2.5 + 0.2, 0.1), wall('s', n * 2.5, 5.1, n * 2.5 + 0.2, 0.1), node('doors', 'eden:house', [0, 0, 0], { doorways: doors }));
+  const u = st.receive({ t: 'snapshot', s: { nodes, removed: [] } });
+  if (u) map.apply(u);
+  return map;
+}
+/** A room 6 m by 5 m (door in the west wall at z 1 to 2) with a small room south of it, x 3..5.6, z -2.2..-0.2, through
+ *  a doorway 1.4 m wide at x 3.6 to 5 that the room's vantage sees through. */
+function alcove(): SpaceMap {
+  const st = new SpaceWorkerState(), map = new SpaceMap();
+  const u = st.receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), node('r', 'eden:room', [0, 0, 0], { outline: [[0, 0], [6000, 0], [6000, 5000], [0, 5000]], fields: { 9: 2600 } }),
+    node('a', 'eden:room', [0, 0, 0], { outline: [[3000, -2200], [5600, -2200], [5600, -200], [3000, -200]], fields: { 9: 2600 } }),
+    node('doors', 'eden:house', [0, 0, 0], { doorways: [[0, 1500, 90000, 1000, 2100], [4300, -100, 0, 1400, 2100]] }),
+    wall('n1', 1.7, -0.1, 1.9, 0.1), wall('n2', 5.6, -0.1, 0.6, 0.1), wall('s', 3, 5.1, 3.2, 0.1), wall('e', 6.1, 2.5, 0.1, 2.7), wall('w1', -0.1, 0.5, 0.1, 0.5), wall('w2', -0.1, 3.5, 0.1, 1.5),
+    wall('aw', 2.9, -1.2, 0.1, 1.1), wall('ae', 5.7, -1.2, 0.1, 1.1), wall('as', 4.3, -2.3, 1.5, 0.1)], removed: [] } });
+  if (u) map.apply(u);
+  return map;
+}
+const route = (pts: [number, number][], speed = 1.4) => (t: number): Vec3 => {
+  let d = Math.max(0, t) * speed;
+  for (let i = 0; i + 1 < pts.length; i++) { const [ax, az] = pts[i], [bx, bz] = pts[i + 1], l = Math.hypot(bx - ax, bz - az); if (d <= l) return [ax + ((bx - ax) * d) / l, 0, az + ((bz - az) * d) / l]; d -= l; }
+  const [x, z] = pts[pts.length - 1];
+  return [x, 0, z];
+};
+/** Follow a Soul on `at` for `seconds`: the cuts (time, reason), the longest the map hid its head from the camera, and
+ *  the planner's changes. */
+function follow(map: SpaceMap, at: (t: number) => Vec3, seconds: number, start: Vec3, probe: ((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean) | null = null, facing?: number) {
+  const planner = new FollowPlanner(map, probe, new Interior(map)), dt = 1 / 60, cuts: { t: number; reason: string }[] = [];
+  let view: View = { eye: start, look: at(0), fov: 45, aspect: 16 / 9 }, hid = 0, blind = 0;
+  for (let i = 0; i < seconds * 60; i++) {
+    const t = i * dt, f: number[] = [];
+    for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) f.push(s, ...at(t + s));
+    const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: at(t), future: f, ...(facing === undefined ? {} : { facing }) }] }, view), p = at(t);
+    hid = map.sight(pose.eye[0], pose.eye[1], pose.eye[2], p[0], 1.5, p[2]) === 1 ? hid + dt : 0; blind = Math.max(blind, hid);
+    if (pose.cut) cuts.push({ t, reason: pose.reason });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return { cuts, blind, changes: planner.stats.changes };
+}
+
+test('#5840: a Soul going through three rooms in 10 s gets at most two cuts, and is never out of sight over 2.3 s', () => {
+  // in by the first room's door at about 5.7 s, through the second at 9.3 s, into the third at 12.9 s, and still there
+  const { cuts, blind } = follow(row(3), route([[-8, 2.5], [13, 2.5]]), 22, [-12, 2, 6]);
+  const first = cuts.find((c) => c.reason === 'enter')!;
+  assert.ok(first, JSON.stringify(cuts));
+  assert.ok(cuts.filter((c) => c.t >= first.t && c.t < first.t + 10).length <= 2, JSON.stringify(cuts));
+  for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i].t - cuts[i - 1].t >= 2, JSON.stringify(cuts));
+  // R2: a cut held back while the camera sees the Soul is made once it has not seen it for 2 s
+  assert.ok(blind <= 2.3, `out of sight ${blind.toFixed(2)} s`);
+});
+
+test('#5840: a Soul out of sight within 6 s of a cut is cut to within 2.3 s of being lost (a small room through a wall)', () => {
+  // into the house and on through the kitchen door 3.8 s after the cut inside: the room's vantage cannot see the kitchen
+  const { cuts, blind } = follow(house(true), route([[-10, 1.5], [0.5, 1.5], [5, 1], [7.4, 1]], 2), 20, [-14, 2, 6], null, 0);
+  const enters = cuts.filter((c) => c.reason === 'enter');
+  assert.equal(enters.length, 2, JSON.stringify(cuts));
+  assert.ok(enters[1].t - enters[0].t < 6, JSON.stringify(cuts));
+  assert.ok(blind <= 2.3, `out of sight ${blind.toFixed(2)} s`);
+});
+
+test('#5840: a small room entered 3 s after a cut: seen through its doorway, no cut before 6 s; hidden, cut 2 s after it is lost', () => {
+  const at = route([[-10, 1.5], [0.5, 1.5], [4.3, 1], [4.4, -1.2]], 2.6), start: Vec3 = [-14, 2, 6];
+  // seen: the room's vantage looks through the wide doorway at the Soul in the small room
+  const seen = follow(alcove(), at, 20, start, () => true, -Math.PI / 2), [a, b] = seen.cuts.filter((c) => c.reason === 'enter');
+  assert.ok(a && b && b.t - a.t >= 6 - 1e-6, JSON.stringify(seen.cuts));
+  assert.equal(seen.blind, 0);
+  // hidden: the drawn scene shows nothing past the doorway (here a door it draws shut). The Soul's centre is past it from
+  // about 6.1 s (a hair later than its feet, at 5.99 s): the cut is made 2 s on, before the 6 s are up
+  const shut = follow(alcove(), at, 20, start, (_ax, _ay, az, _bx, _by, bz) => !(bz < -0.25 && az > -0.1), -Math.PI / 2), [c, d] = shut.cuts.filter((x) => x.reason === 'enter');
+  assert.ok(c && d && d.t - c.t < 6 && d.t > 7.9 && d.t < 8.4, JSON.stringify(shut.cuts));
+});
+
+test('#5840: a view is clearly unlike another at 30° round the Soul or 1.3 times the distance, and not under both', () => {
+  const c: Vec3 = [0, 0, 0], at = (deg: number, d: number): Vec3 => [Math.cos(deg * Math.PI / 180) * d, 1.5, Math.sin(deg * Math.PI / 180) * d];
+  assert.equal(unlike(at(0, 3), at(25, 3.4), c), false);
+  assert.equal(unlike(at(0, 3), at(-29, 2.6), c), false);
+  assert.equal(unlike(at(0, 3), at(31, 3), c), true);
+  assert.equal(unlike(at(0, 3), at(0, 4.2), c), true);
+});
+
+test('#5840: an outdoor walk round a house, never going in, is filmed as before: no room cut, the same one cut at the same time', () => {
+  const { cuts, changes } = follow(house(), route([[-8, -3], [8, -3], [8, 8], [-4, 8]]), 34, [-12, 2, -6]);
+  // main at 30a18b27b: one cut, at 20.95 s, and these changes
+  assert.deepEqual(cuts.map((c) => [+c.t.toFixed(2), c.reason]), [[20.95, 'cut']]);
+  assert.deepEqual(changes, { start: 1, better: 3, cut: 1 });
 });
