@@ -4457,7 +4457,9 @@ mod tests {
             back: stood(2, -stand),
             sides: &[],
         };
-        let held = load.held().unwrap();
+        // take_check keeps a flat part's slot at ground-relative y=0.
+        let held = (Vec3::ZERO, Quat::IDENTITY);
+        let carried = load.held_at(held.0, held.1).unwrap().carried;
         let carriers = crew.carriers(held).unwrap();
         for angle in [0, 37_000, 90_000] {
             let q = Quat::from_yaw_mdeg(angle).unwrap();
@@ -4468,7 +4470,7 @@ mod tests {
                     ..*c
                 })
                 .collect();
-            let pose = (q.rotate(held.0).unwrap(), q.then(held.1).unwrap());
+            let pose = (Vec3::new(0, carried, 0), q);
             out_of_reach(&carriers, pose).expect("both authored hands reachable");
             for drift in [
                 Vec3::new(skills::route::AT_SPOT, 0, 0),
