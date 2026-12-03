@@ -34,7 +34,6 @@
 import { MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { SAMPLES, STEP, SubjectModel, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 import { INTERIOR, lensFor, type Interior } from '../interior.ts';
-import { BLOCKED } from '../space-map/space-map.ts';
 import { arriving, BAND, BEAT, candidates, DEG, eyeOf, judge, kindOf, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
 
 /** The camera as the page has it. `safe`: the part of the frame no panel covers (-1 to 1 across and up; the whole
@@ -111,9 +110,8 @@ export const TUNING = {
   push: 5, arc: 7, round: 3.5, descend: 6, wideHold: 4,
   /** A blend round a walker is tested for a clear way over this long (the executor's blends take 1.5 to 4 s). */
   blend: 3,
-  /** Behind the subject: more than `back` off its front, for `behind` seconds (`behindWalk` for a walker, #5835: where
-   *  the camera's eye is, not only where its shot stands). */
-  back: 120 * DEG, behind: 4, behindWalk: 2,
+  /** Behind the subject: more than `back` off its front, for `behind` seconds. */
+  back: 120 * DEG, behind: 4,
   /** Ease: within this bearing and share of the distance, at the same height. Re-plan: within this bearing. */
   ease: 35 * DEG, easeDist: 0.25, replan: 100 * DEG,
   /** A cut changes the bearing by at least this (§4.8). How often one may be made, and how the camera moves, is the
@@ -397,7 +395,8 @@ export class FollowPlanner {
     this.shot = shot; this.reason = reason; this.since = t; this.failAt = Infinity; this.next = null; this.following = null; this.resort = false;
     this.betterSince = null; this.threatened = null; this.waiting = false; this.unconfirmed = 0; this.pending = null;
     if (reason === 'cut' || reason === 'exit' || reason === 'recover') this.pendingCut = true;
-    this.count(reason);  }
+    this.count(reason);
+  }
 
   /** Whether the forecast has the subject in a room within two and a half seconds (with rooms to go into: C11; C16:
    *  a second and a half let a cut fall 1.6 s before the one inside a tower, whose stair delays that one); `soon`:
@@ -463,17 +462,16 @@ export class FollowPlanner {
 
   /** Whether a slow move of `over` seconds round a walking subject to `to` stays clear on the map all its way: the
    *  arc is ridden while the subject walks on, so each place on it is tested where the forecast has the subject then.
-   *  (#5835 R5, `lane`, round a walker: `laneRoom` of room, and the walker's head in sight from each place on the arc:
-   *  on Eden's street a swing from behind to the front passed a lamp post and a trunk under a metre from the lens.) */
+   *  (#5835 R5, `lane`, round a walker: `laneRoom` of room: on Eden's street a swing from behind to the front passed a
+   *  lamp post and a trunk under a metre from the lens.) */
   private roundClear(s: Subject, to: Shot, over: number, lane = false): boolean {
-    const a = this.rig.eye, c = s.centre, sp = this.space, room = lane ? TUNING.laneRoom : ROOM, head = Math.min(s.height, 2.6) * 0.9;
+    const a = this.rig.eye, c = s.centre, sp = this.space, room = lane ? TUNING.laneRoom : ROOM;
     const b0 = Math.atan2(a[2] - c[2], a[0] - c[0]), d0 = Math.hypot(a[0] - c[0], a[2] - c[2]), h0 = a[1] - c[1], db = wrap(to.frame + to.az - b0);
     let px = a[0], py = a[1], pz = a[2];
     for (let i = 1; i <= 6; i++) {
       const u = i / 6, k = Math.min(SAMPLES - 1, Math.round((u * over) / STEP)) * 3, e = u * u * (3 - 2 * u), b = b0 + db * e, d = d0 + (to.dist - d0) * e;
       const x = s.path[k] + Math.cos(b) * d, y = s.path[k + 1] + h0 + (to.height - h0) * e, z = s.path[k + 2] + Math.sin(b) * d;
-      if (sp.clearance(x, y, z, 1) < room || sp.sight(px, py, pz, x, y, z) === BLOCKED) return false;
-      if (lane && sp.sight(x, y, z, s.path[k], s.path[k + 1] + head, s.path[k + 2]) === BLOCKED) return false;
+      if (sp.clearance(x, y, z, 1) < room || sp.sight(px, py, pz, x, y, z) === 1) return false;
       px = x; py = y; pz = z;
     }
     return true;
@@ -483,13 +481,15 @@ export class FollowPlanner {
     const T = TUNING, shot = this.shot!, eye = this.rig.eye;
     // (C19: never a shot from the far side of a scene's line)
     if (this.sceneSide) all = all.filter((c) => !this.crosses(s, c.shot));
-    // #5835: the street rules (R1 to R5) are for a walker, filmed from the eye-level band
+    // #5835: the street rules (R1, R2, R3, R5) are for a walker, filmed from the eye-level band
     const lane = walking(s) && !shot.high;
     // a close shot is only ever taken on purpose, at its moment (below): never as a successor or an answer to a cut view
     // (#5835 R1: nor a hold in a walker's way)
     const list = all.filter((c) => c.shot.kind !== 'close' && !(lane && inLane(s, c.shot)));
     this.stats.decisions++;
     const cur = this.current = judge(this.space, s, shot, eye, t, this.distrust, true, ctx);
+    // (#5835: R2 shortened the running hold's `lasts` at this decision)
+    let walkingUp = false;
     // (C17: a camera that stands, or is on its way to where it will stand, is judged where it is too. The shot is judged
     // at its own place, and a camera still on a slow arc to it stood in the way of a crew that set off with its load:
     // a box and the back of a head filled the frame. Where the forecast brings the subject, or one of its company
@@ -505,7 +505,8 @@ export class FollowPlanner {
       // from it, at her pace, past the forecast's second and a half)
       if (lane) {
         const dx = eye[0] - s.centre[0], dz = eye[2] - s.centre[2], along = dx * Math.cos(s.front) + dz * Math.sin(s.front), beside = Math.abs(dz * Math.cos(s.front) - dx * Math.sin(s.front));
-        if (along > 0 && beside < T.inWay) cur.lasts = Math.min(cur.lasts, Math.max(0, (along - Math.sqrt(T.inWay ** 2 - beside ** 2)) / Math.max(s.speed, 0.5)));
+        const upTo = along > 0 && beside < T.inWay ? Math.max(0, (along - Math.sqrt(T.inWay ** 2 - beside ** 2)) / Math.max(s.speed, 0.5)) : Infinity;
+        if (upTo < cur.lasts) { cur.lasts = upTo; walkingUp = true; }
       }
     }
     // the drawn scene's word on the running shot, where the camera is now
@@ -520,18 +521,13 @@ export class FollowPlanner {
     const bearing = Math.atan2(eye[2] - s.centre[2], eye[0] - s.centre[0]), height = eye[1] - s.centre[1];
     const turnTo = (c: Shot) => Math.abs(wrap(Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0]) - bearing));
     const off = (c: Shot) => Math.abs(wrap(Math.atan2(eyeOf(c, s.centre[0], s.centre[1], s.centre[2], tmp2)[2] - s.centre[2], tmp2[0] - s.centre[0]) - s.front));
-    const age = t - this.since;
-    // #5835 R4: behind a walker is read where the camera's eye is, as well as where its shot stands (a hold she has
-    // walked past is behind her while the shot's own place still reads as beside), and it is kept up to date before any
-    // early return below (a hand-over restarted it: the camera stayed behind her for 7 s on Eden's street)
-    if (lane) this.behindSince = !ctx.arriving && (Math.abs(wrap(bearing - s.front)) > T.back || off(shot) > T.back) ? this.behindSince ?? t : null;
     // the successor: the best shot the camera can reach by a smooth move (else the best there is), kept fresh here
     // (the 48 best are looked at: a shot further down the list is not worth a move)
     // (C15: and, round a walker, a move it can make while the walker walks on: the blend's arc where the forecast
     // has the subject then, since a way that is clear now may cut a corner two seconds on)
     const reach = list.slice(0, 48).filter((c) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend, lane)));
-    // (#5835 R3: round a walker the successor keeps her face: the first within reach that is not behind her)
-    const heir = (lane ? reach.find((c) => off(c.shot) <= T.back) : undefined) ?? reach[0] ?? list[0] ?? null;
+    // (#5835 R3: from a hold she is walking up to, the successor keeps her face: the first within reach not behind her)
+    const heir = (walkingUp ? reach.find((c) => off(c.shot) <= T.back) : undefined) ?? reach[0] ?? list[0] ?? null;
     this.next = heir?.shot ?? null; this.following = heir?.v ?? null;
 
     // a cut sets the camera down anywhere, so it is chosen by the shot itself, never by how near it is to the view in
@@ -590,6 +586,7 @@ export class FollowPlanner {
     if (this.reason === 'stuck') this.reason = 'start';
     this.failAt = cur.lasts < NEVER ? t + cur.lasts : Infinity;
     if (!list.length) return;
+    const age = t - this.since;
     // a high wide has its time and then the camera comes down to the best shot there is, by a slow move of its own
     // where the way is clear (the executor cuts where it is not)
     if (shot.high) {
@@ -601,9 +598,9 @@ export class FollowPlanner {
     }
     // before the running shot fails: hand over to the successor, now
     if (cur.lasts <= T.ahead) {
-      // (#5835 R3: round a walker, a hand-over keeps her face where a shot within reach does: on Eden's street a hold
-      // handed over to the nearest shot, behind her, whatever its face)
-      const smooth = (lane ? this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1 && off(c.shot) <= T.back) : null) ?? this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1);
+      // (#5835 R3: from a hold she is walking up to, a hand-over keeps her face where a shot within reach does: on
+      // Eden's street a hold handed over to the nearest shot, behind her, whatever its face)
+      const smooth = (walkingUp ? this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1 && off(c.shot) <= T.back) : null) ?? this.confirmed(t, s, reach, (c) => c.v.lasts > cur.lasts + 1);
       if (smooth) return this.take(t, smooth.shot, 'ahead');
       // (C12: not when the Soul is about to go into a room: the cut inside is coming, and this one fell 1.2 s before it)
       if (this.mayCut(t) && !this.entering(s)) {
@@ -626,17 +623,14 @@ export class FollowPlanner {
     // (C15, in front or behind: a view from behind is right while the Soul walks up to a destination the world named)
     // (behind is where the running shot stands, so a move that is coming round to the front is not tired of on its way)
     // (nor is a subject that goes nowhere: its front turns about, and no side of it stays its back)
-    // (#5835 R4: a walker's is kept above, by the eye as well)
-    const behind = lane ? this.behindSince !== null : s.kind !== 'ride' && !ctx.arriving && !s.roam && off(shot) > T.back;
-    if (!lane) this.behindSince = behind ? this.behindSince ?? t : null;
+    const behind = s.kind !== 'ride' && !ctx.arriving && !s.roam && off(shot) > T.back;
+    this.behindSince = behind ? this.behindSince ?? t : null;
     // (C15: and so is a view in which the drawn scene covers the body while the head shows: a load carried in front of
     // it, a counter, a neighbour. The camera looks for a shot that shows it, in its own time.)
     // (asked of the drawn scene once a second: a ray there is the dearest thing a decision does)
     if (this.probe && this.stats.decisions % 3 === 0) this.coveredSince = !this.real(s, eye, true, false) ? this.coveredSince ?? t : null;
     const covered = this.coveredSince !== null && t - this.coveredSince >= T.covered;
-    // (#5835 R4: a walker tires of it in `behindWalk` seconds, unless the camera is on its way to a shot that is not
-    // behind her and has not had the time that way takes)
-    const behindTired = behind && t - (this.behindSince ?? t) >= (t - s.moment < 2 * T.turned ? T.turned : lane ? T.behindWalk : T.behind) && !(lane && off(shot) <= T.back && age < (shot.over ?? T.blend));
+    const behindTired = behind && t - (this.behindSince ?? t) >= (t - s.moment < 2 * T.turned ? T.turned : T.behind);
     const tired = covered || behindTired;
     // C15: a change of shot is for a natural moment (a turn, a start, a stop, a beat) or for a shot that has had a long
     // time; in the middle of a stretch only a clearly better shot takes over. A close shot, and any slow move, is
@@ -670,18 +664,14 @@ export class FollowPlanner {
     for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
     // (#5771: in Broadcast a new angle on the same subject is a move or nothing, so where no move leads to the face the
     // camera stays behind. Follow keeps this cut: without it the move it makes later on a slope climbs, C17)
-    const faceCut = (): boolean => {
-      if (!behindTired || this.direct || !this.mayCut(t)) return false;
+    if (!better && behindTired && !this.direct && this.mayCut(t)) {
       // (this cut is the camera's own choice, so it never crosses the line; straight behind, the camera is on it)
       const cut = this.confirmed(t, s, best, (c) => fit(c) && c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= Math.min(cur.lasts, T.faceLasts) && stays(c.shot));
-      if (cut) this.take(t, cut.shot, 'cut');
-      return !!cut;
-    };
-    if (!better && faceCut()) return;
+      if (cut) return this.take(t, cut.shot, 'cut');
+    }
     if (!better) { this.betterSince = null; return; }
     this.betterSince ??= t;
-    // (#5835 R4: a walker the camera is tired of being behind has no age to wait out)
-    if (t - this.betterSince >= T.steady && age >= (behindTired && lane ? 0 : behindTired || settling || came ? 1.5 : covered ? T.coveredAge : moment && !still ? T.ageMoment : still && beat ? (better.shot.kind === 'close' || shot.kind === 'close' ? 1.5 : T.stillGap) : T.age)) {
+    if (t - this.betterSince >= T.steady && age >= (behindTired || settling || came ? 1.5 : covered ? T.coveredAge : moment && !still ? T.ageMoment : still && beat ? (better.shot.kind === 'close' || shot.kind === 'close' ? 1.5 : T.stillGap) : T.age)) {
       const c = this.confirmed(t, s, [better], undefined, true);
       if (!c) return;
       // how the camera goes there. To and from a close shot, and at a beat or on a long hold of a still subject: by a
@@ -690,8 +680,7 @@ export class FollowPlanner {
       // (a change that hardly moves the camera, as from a travelling shot to a hold where it stands, is no move at all)
       const turn = turnTo(c.shot), far = Math.hypot(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2)[0] - eye[0], tmp2[1] - eye[1], tmp2[2] - eye[2]);
       const slow = far < 0.6 ? false : still ? c.shot.kind === 'close' || shot.kind === 'close' || beat || old : s.kind !== 'ride' && (!!c.shot.drop || !!shot.drop || turn > T.ease || Math.abs(c.shot.height - (eye[1] - s.centre[1])) > 1);
-      // (#5835 R5: where the way round a walker the camera is tired of being behind is not clear, the face is cut to)
-      if (slow && !still && !this.roundClear(s, c.shot, T.round, lane)) { if (lane) faceCut(); return; }
+      if (slow && !still && !this.roundClear(s, c.shot, T.round, lane)) return;
       this.take(t, slow ? { ...c.shot, over: !still && !c.shot.drop && !shot.drop ? T.round : turn > 15 * DEG ? T.arc : T.push, move: turn > 15 * DEG ? 'arc' : 'push' } : c.shot, 'better');
     }
   }
