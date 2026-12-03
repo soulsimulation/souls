@@ -67,8 +67,15 @@ reserved recording window. It never compiles at startup:
 node tools/playtest/rack-bay/first-build.mjs --case single_bay --crew 4 \
   --bin .local/artifacts/bin --pkg .local/artifacts/pkg \
   --observer .local/5737-plan-check/target/debug/plan-check \
-  --dir .local/joined-single --record
+  --artifact-pin .local/artifacts/manifest.json \
+  --dir .local/joined-single
 ```
+
+This example is an integration run without recording. To record, supply `--record`,
+`--bodies <local catalogue directory>` and `--body-presets <comma-separated names>`
+with a distinct admitted BODY revision for every builder and the setup proposer.
+Recordings require a coordinated quiet window, uncut real-time video at least
+1280×720, and measured FPS in the result.
 
 Setup creates every part and uses a separate proposer before measurement. Each
 measured participant sends exactly one build join. Later samples only observe.

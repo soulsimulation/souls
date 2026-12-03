@@ -10,13 +10,14 @@
 //
 // `nodes`: stream.mjs's `v.nodes`. `slotMm(kind, n)`: place n (from 1) of a kind's entry, mm, or null.
 
-import { isCrew } from '../../../v2/client/src/carry/carry.mjs';
 
 const ONE = 2 ** 30;
 /** sim's `structure::F_KEPT`: the holders a crew still counts for after they left the world. */
 export const F_KEPT = 5;
 const isGround = (kind) => /(^|:)ground$/.test(plain(kind));
 const plain = (kind) => String(kind ?? '').split('@')[0];
+// Public kind label only: this diagnostic does not decide carry admission.
+const isCrew = kind => /(^|:)carry_activity$/.test(plain(kind));
 
 /** `v` turned by the quaternion `q` ([w, x, y, z], each in 2^30ths). */
 export function turned(q, v) {
