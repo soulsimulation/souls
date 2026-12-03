@@ -334,8 +334,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // camera, daylight and atmosphere (no second GL context; its programs are linked); its poster stays until this draws
     const adopted=newWorld?takeEarlyRender():null;
     // #5820: where the look pass draws the picture (its own multisampled target, then one full-screen quad), the canvas has
-    // no multisampling of its own; resolving the canvas's samples as the frame is shown left about 1 frame a minute black
-    // on the test farm's GPU (the picture drawn into it was right). Everywhere else (phones, `?post=0`) the canvas keeps it.
+    // no multisampling of its own. With it, some frames came out all black on the test farm's GPU although every input
+    // of the quad was lit and the same quad drawn again was lit; without it, none. Elsewhere (phones, `?post=0`) it stays.
     const canvasAntialias=!lookSettings(location.search,browserQuality().tier,newWorld).ao;
     try { renderer = adopted ? adopted.renderer as THREE.WebGLRenderer : new THREE.WebGLRenderer({ antialias: canvasAntialias }); } catch {
       setGraphicsUnavailable('This browser could not start 3D graphics.');
