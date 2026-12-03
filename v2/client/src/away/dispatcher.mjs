@@ -14,7 +14,9 @@ const defaults = (o) => ({ ...o, souls: o.souls ?? homeSouls(o.home), ask: o.ask
 export async function setMode(options, enabled) {
   const o = defaults(options);
   return withControl(o.home, async () => {
-    const state = { ...readState(o.home), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
+    const prior = readState(o.home), { path: _p, harness: _h, command: _c, ...kept } = prior;
+    // Off keeps no saved agent launch details; on saves them again after this.
+    const state = { ...(enabled ? prior : kept), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
     // Disable locally first: even a disconnected daemon cannot let the dispatcher start another turn.
     writeState(o.home, state);
     const failures = [];

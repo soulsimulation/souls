@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { turnPath } from './runner.mjs';
 import { spawn } from 'node:child_process';
 import { dispatch, setMode } from './dispatcher.mjs';
 import { awayCommand } from './away.mjs';
@@ -63,4 +64,17 @@ test('off cannot report success while a process group remains after cleanup', as
   writeFileSync(join(area(h), 'child.json'), JSON.stringify({ pid: 400001, turnId: 'stubborn' }));
   const result = await awayCommand(['off'], { home: h, souls: [], platform: 'linux', kill: () => {}, waitMs: 0, remove: async () => ({ removed: true }) });
   assert.equal(result.ok, false); assert.equal(result.code, 'away-turn-stopping');
+});
+test('off leaves no saved agent PATH, harness or command behind', async (t) => {
+  const h = home(t), options = { home: h, souls: [], env: { PATH: '/usr/bin' }, script: 'stand-in', resolveHarness: () => process.execPath,
+    install: async () => ({ platform: 'darwin' }), remove: async () => ({ removed: true }) };
+  await awayCommand(['on', '--harness', 'codex'], options);
+  assert.equal(readState(h).path, '/usr/bin');
+  assert.equal((await awayCommand(['off'], options)).ok, true);
+  const state = readState(h);
+  for (const key of ['path', 'harness', 'command']) assert.equal(key in state, false, key);
+});
+test('the turn PATH keeps only absolute entries', () => {
+  const parts = turnPath(['.', 'bin', '/usr/bin', ''].join(delimiter)).split(delimiter);
+  assert.deepEqual(parts, [dirname(process.execPath), '/usr/bin']);
 });
