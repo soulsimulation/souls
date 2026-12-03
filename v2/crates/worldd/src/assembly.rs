@@ -3722,6 +3722,13 @@ mod tests {
         assert_eq!(r.name, "part.grip-out-of-reach");
         assert!(r.detail.starts_with("the back stands "), "{}", r.detail);
         assert!(r.detail.contains("grip_low"), "{}", r.detail);
+        let next = r.detail.split("next: stand at (").nth(1).unwrap();
+        let advised = next.split(',').next().unwrap().parse::<i64>().unwrap() * 1000;
+        assert_eq!(
+            take(front, advised),
+            Ok(()),
+            "following the actual named station admits the take"
+        );
         assert!(
             r.detail
                 .ends_with(&format!("next: stand at ({}, 0) mm", advised_back / 1000)),
