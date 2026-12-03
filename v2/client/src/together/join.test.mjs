@@ -316,6 +316,10 @@ test('#5673: join plans the form of the role asked, any takes a role nobody depe
   assert.deepEqual(joinPlan(full, { activity: talk }, roleCtx(full)), fullAny);
   assert.deepEqual(joinPlan(full, { activity: talk, place: 'any' }, roleCtx(full)), fullAny);
   assert.equal(toJoinLines(openNear(full, roleCtx(full)), [], { nameOf: (k) => k })[0].match(/`join [^`]*`/g).join(), `\`join ${talk} speaker\``, 'no plain join on the line');
+  // #5709: nothing free at all (a speaker and every seat): still the next step, by name
+  const packed = hall({ 'eden:speaker': [frame] },[[ada, benchL, 1], [bo, benchL, 2], [cy, benchR, 1], [frame2, benchR, 2]]);
+  assert.deepEqual(joinPlan(packed, { activity: talk }, roleCtx(packed)),
+    { code: 'seats-full', detail: `the listener places at the hall lecture (${talk}) are full; a plain join never takes the speaker place; free: none; a place frees when its holder leaves: \`wait\`, then \`join ${talk}\`` });
   // In a role already: no second join; leave sends the form only that role may send.
   const mineL = hall({ 'eden:listener': [me] }, [[me, benchR, 2]]);
   assert.equal(joinPlan(mineL, { activity: talk }, roleCtx(mineL)).code, 'already-joined');
@@ -357,6 +361,47 @@ test('#5673: join and leave send the one form, waited for to its end; a seat tak
   assert.equal(busy.asked.filter((r) => r.op === 'act').length, 3);
 });
 
+// #5795: the world refuses a sit whose way another body stands in (`place-way-taken`, P4e), as the stage 3 hall did
+// for the first listener: Bo, still standing where it arrived, was in the way of the seat nearest Ada.
+test('#5795: four Souls join the lecture one after another and each gets its own seat, one seat\'s way taken by a Soul standing by it', async () => {
+  const slotOf = (name) => Object.keys(BENCH.slots).indexOf(name) + 1;
+  const world = (stands) => {
+    const seated = [];
+    const rows = () => hall({ 'eden:listener': seated.map(([w]) => w) }, seated);
+    // the act of `who` sitting in `seat` (`<bench>/<slot>`): refused while a Soul `stands` in its way, else seated
+    const sit = (who, seat) => {
+      const [bench, slot] = seat.split('/'), by = stands(seat, seated);
+      if (seated.some(([, b, s]) => b === bench && s === slotOf(slot))) return { ok: false, code: 'place-taken', detail: 'taken' };
+      if (by && by !== who) return { ok: false, code: 'place-way-taken', detail: `audience: ${by} stands in the way; ask again once it has moved, or ask it to move` };
+      seated.push([who, bench, slotOf(slot)]);
+      return { ok: true, phase: 'done' };
+    };
+    const join = (who, ids) => joinSteps(async (r) => {
+      const all = rows(), p = joinPlan(all, r, roleCtx(all, who, ids));
+      return p.code ? p : { ok: true, ...p };
+    }, { activity: talk }, async (r) => sit(who, r.acts.find((a) => a.startsWith('seat=')).slice(5)));
+    return { join, seated };
+  };
+  // Bo stands in the way of the first seat anyone tries until Bo itself sits
+  let first = null;
+  const { join: joinHall, seated } = world((seat, all) => (all.some(([w]) => w === bo) ? null : (first ??= seat) === seat ? bo : null));
+  const answers = [];
+  for (const [who, ids] of [[ada, [id(102), ada]], [bo, [id(103), bo]], [cy, [id(104), cy]], [me, mine]]) answers.push(await joinHall(who, ids));
+  for (const a of answers) assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(new Set(answers.map((a) => a.seat)).size, 4, 'four different seats');
+  assert.deepEqual(seated.map(([w]) => w), [ada, bo, cy, me], 'each sat in turn');
+  assert.deepEqual(answers[0].passed_over, [{ seat: first, code: 'place-way-taken', detail: `audience: ${bo} stands in the way; ask again once it has moved, or ask it to move` }]);
+  assert.notEqual(answers[0].seat, first, 'Ada sat in the next free seat');
+  // Every free seat's way taken: the world's refusal, each seat passed over named, and the one next step.
+  const blocked = world(() => cy);
+  const none = await blocked.join(ada, [id(102), ada]);
+  assert.equal(none.ok, false);
+  assert.equal(none.code, 'place-way-taken');
+  assert.equal(none.passed_over.length, 4, 'each free seat tried once');
+  assert.match(none.note, new RegExp(`the way to each free seat is taken \\(4 passed over\\): \`wait\` until they move, then \`join ${talk}\``));
+  assert.deepEqual(blocked.seated, []);
+});
+
 test('#5673 review: beds, posters and swings near are not offered; activities and crews stay first, the talk after them', () => {
   const BED = entryAt('rest/bed.json'), POSTER = entryAt('posters/poster.json'), SWINGS = entryAt('play/swings.json');
   const all = { ...kinds, ...rk, [BED.kind]: BED, [POSTER.kind]: POSTER, [SWINGS.kind]: SWINGS };
@@ -381,4 +426,39 @@ test('#5673 review: beds, posters and swings near are not offered; activities an
   assert.match(lines[2], new RegExp(`^the hall lecture \\(${talk}`));
   assert.ok(!lines.some((l) => /bed|poster|swings/.test(l)), 'no bed, poster or swings line');
   assert.equal(joinPlan(rows, { activity: bed }, ctx).code, 'activity-missing', 'join is for activities and talks only');
+});
+
+// #5430: a thing whose open role stands on the thing's own named places (a dance floor: one DJ at the deck, dancers on
+// its spots), no seat near. Each own place is a slot of the thing; a node in it has its 1-based index.
+test('#5430: a role on the thing\'s own named standing places is offered; join takes a free one of its own, never another role\'s', () => {
+  const FLOOR = entryAt('together/dance_floor.json'), fk = { [FLOOR.kind]: FLOOR };
+  assert.deepEqual(rolesOf(FLOOR).map((r) => [r.role, r.enter, r.exit, r.own, r.seat, r.slots?.length]),
+    [['dj', 'play_the_deck', 'stop_playing', 'place', null, 1], ['dancer', 'join_the_dance', 'leave_the_dance', 'spot', null, 6]]);
+  const floor = id(50), dancers = [61, 62, 63, 64, 65, 66].map(id);
+  const at = (linked = {}, standing = []) => {
+    const rows = rowsOf([[floor, Object.defineProperty({ id: floor, name: 'dance-floor', kind: FLOOR.kind, parent: ground, pos: [0, 0, 4e6] }, 'linked', { value: linked })]]);
+    for (const [who, slot] of standing) {
+      if (!rows.has(who)) rows.set(who, { id: who, name: `d${slot}`, kind: 'souls:body', soul: `${who}s`, parent: ground, pos: [0, 0, 4e6] });
+      Object.defineProperty(rows.get(who), 'slot', { value: slot }).parent = floor;
+    }
+    return rows;
+  };
+  const fe = (r) => (r ? fk[r.entry ?? r.kind] : null);
+  const ctx = (rows) => ({ served, kinds: fk, mine, me, metres: metresOf(rows), entryOf: fe, at: placer(rows, (k) => rows.get(k)?.slot ?? null, fe) });
+  const empty = at(), nameOf = (k) => empty.get(k)?.name ?? k;
+  const [line] = toJoinLines(openNear(empty, ctx(empty)), [], { nameOf });
+  assert.match(line, new RegExp(`^the dance floor \\(${floor}, [0-9.]+ m\\) has free places: dj, dancer \\(6\\)\\.`));
+  assert.equal(commandIn(line), `join ${floor}`, 'the plain join takes a dancer\'s place');
+  // Nobody at the deck yet: a plain join takes the first free spot, never the deck (the DJ's place).
+  assert.deepEqual(joinPlan(empty, { activity: floor }, ctx(empty)),
+    { thing: floor, word: 'dance floor', role: 'dancer', place: 'dancer', form: 'join_the_dance', act: [`join_the_dance:${floor}`, 'spot=spot_1'] });
+  assert.deepEqual(joinPlan(empty, { activity: floor, place: 'dj' }, ctx(empty)).act, [`play_the_deck:${floor}`, 'place=at_the_deck']);
+  // Ada at the deck (slot 1) and Bo on spot_1 (slot 2): the next dancer takes spot_2; five spots are free.
+  const busy = at({ 'eden:dj': [ada], 'eden:dancer': [bo] }, [[ada, 1], [bo, 2]]);
+  assert.deepEqual(joinPlan(busy, { activity: floor }, ctx(busy)).act, [`join_the_dance:${floor}`, 'spot=spot_2']);
+  assert.match(toJoinLines(openNear(busy, ctx(busy)), [], { nameOf: (k) => busy.get(k)?.name ?? k })[0], /, dj Ada\) has free places: dancer \(5\)\./);
+  // A body on every spot: refused by name; a plain join never takes the DJ's place.
+  const full = at({}, dancers.map((d, k) => [d, k + 2]));
+  assert.equal(joinPlan(full, { activity: floor }, ctx(full)).code, 'seats-full');
+  assert.equal(joinPlan(full, { activity: floor, place: 'dancer' }, ctx(full)).code, 'role-taken');
 });

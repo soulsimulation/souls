@@ -55,6 +55,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hitSummary, readPageText, watchTake } from '../../../tools/proof/clip-privacy.mjs';
 import { resolvePlan } from '../../../tools/proof/clip-presets.mjs';
 import { finalizePanel, panelHtml, panelLog, panelStates, readPanelFile } from '../../../tools/proof/clip-panel.mjs';
+import { writeProofClipMeta } from '../../../tools/proof/clip-meta.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -417,6 +418,7 @@ async function main() {
     commit: git('rev-parse', 'HEAD'), dirty: (git('status', '--porcelain') ?? '') !== '', recordedAt: new Date().toISOString(),
   };
   writeFileSync(`${file}.json`, JSON.stringify(meta, null, 2) + '\n');
+  if (existsSync(file)) writeProofClipMeta(file, meta);   // the shared, publishable description (#5779)
   console.log(`${file}  ${durationSec}s ${clip.preset} ${clip.out.width}x${clip.out.height}${clip.fps ? ` ${clip.fps}fps` : ''}${clip.panel ? ` panel ${clip.panel.side}` : ''} from ${meta.start}${meta.scrubBar ? ' +scrub bar' : ' (raw: no ffmpeg or ffmpeg failed)'}  console errors: ${consoleErrors.length}`);
   console.log(`${file}.json`);
   if (privacy.hits.length) { console.error(`privacy: this take showed ${hitSummary(privacy.hits)}; it is failed and upload.mjs refuses it. Fix what showed it and record a new take; never publish this one`); process.exit(4); }

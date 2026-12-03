@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Stream one Souls world to X from code, on the stream machine (a Mac running OBS 33 and Chrome).
 //
-//   node tools/stream/stream.mjs start <world-url> [--record]   open Chrome, set up OBS, start the output, start the watchdog
+//   node tools/stream/stream.mjs start <world-url> [--record | --keep]   open Chrome, set up OBS, start the output, start the watchdog
 //   node tools/stream/stream.mjs status                         output state, fps, frames, bitrate, audio, page frame rate
 //   node tools/stream/stream.mjs stop                           end the output, close Chrome, give OBS back its own profile
 //   node tools/stream/stream.mjs watch                          the watchdog itself (start runs it in the background)
 //
+// --record records instead of streaming (a rehearsal); --keep streams and also keeps a local recording of it.
 // Dependency-free (Node 22: global WebSocket and fetch), so the file can be copied to the stream machine and run there.
+// Run from a checkout, it also writes each recording's <clip>.meta.json (tools/recording-meta/meta.mjs).
 // Secrets come from the environment or a file outside the repo and are never printed. Docs: docs/operations/streaming.md.
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
@@ -34,7 +36,8 @@ export const CHROME_FLAGS = [
 // keys and values are OBS 33's (frontend/utility/SimpleOutput.cpp): "apple_h264" is Apple's hardware H.264 encoder
 // (com.apple.videotoolbox.videoencoder.ave.avc); simple mode always uses CBR and that encoder's default keyframe
 // interval of 2 s. AAC at 128 kbps and 48 kHz. Recording reuses the stream encoder ("Stream"), so a --record test
-// checks the stream settings.
+// checks the stream settings and a --keep recording has the stream's size and frame rate. Recordings are fragmented
+// MP4 ("fragmented_mp4", OBS 30 and later): written in self-contained pieces, so a stop or a crash leaves a playable file.
 export const PROFILE_PARAMS = [
   ['Output', 'Mode', 'Simple'],
   ['SimpleOutput', 'StreamEncoder', 'apple_h264'],
@@ -45,7 +48,7 @@ export const PROFILE_PARAMS = [
   ['SimpleOutput', 'ABitrate', '128'],
   ['SimpleOutput', 'UseAdvanced', 'false'],
   ['SimpleOutput', 'RecQuality', 'Stream'],
-  ['SimpleOutput', 'RecFormat2', 'mkv'],
+  ['SimpleOutput', 'RecFormat2', 'fragmented_mp4'],
   ['Audio', 'SampleRate', '48000'],
 ];
 // The stream page runs in Chrome for Testing, not the user's Chrome: it has its own bundle id, so OBS's app-audio
@@ -236,10 +239,28 @@ export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
   const flags = new Set(rest.filter((a) => a.startsWith('--')));
   const pos = rest.filter((a) => !a.startsWith('--'));
-  for (const f of flags) if (f !== '--record') throw new Error(`unknown option ${f}`);
-  if (!['start', 'status', 'stop', 'watch'].includes(cmd)) throw new Error('usage: stream.mjs start <world-url> [--record] | status | stop | watch');
-  if (cmd === 'start' && (pos.length !== 1 || !/^https?:\/\//.test(pos[0]))) throw new Error('usage: stream.mjs start <world-url> [--record]');
-  return { cmd, url: pos[0], record: flags.has('--record') };
+  for (const f of flags) if (f !== '--record' && f !== '--keep') throw new Error(`unknown option ${f}`);
+  if (!['start', 'status', 'stop', 'watch'].includes(cmd)) throw new Error('usage: stream.mjs start <world-url> [--record | --keep] | status | stop | watch');
+  if (cmd === 'start' && (pos.length !== 1 || !/^https?:\/\//.test(pos[0]))) throw new Error('usage: stream.mjs start <world-url> [--record | --keep]');
+  if (flags.has('--record') && flags.has('--keep')) throw new Error('--record already records (instead of streaming); --keep is for a stream');
+  return { cmd, url: pos[0], record: flags.has('--record'), keep: flags.has('--keep') };
+}
+// Where recordings go: SOULS_STREAM_RECORD_DIR, else the repo's ignored .local/stream-recordings when the tool runs
+// from a checkout, else <state dir>/recordings.
+export function recordDirFor({ environ = env, repoRoot = repoRootOf(fileURLToPath(import.meta.url)), state = stateDir() } = {}) {
+  if (environ.SOULS_STREAM_RECORD_DIR) return resolve(environ.SOULS_STREAM_RECORD_DIR);
+  return repoRoot ? join(repoRoot, '.local', 'stream-recordings') : join(state, 'recordings');
+}
+// What the recording's <clip>.meta.json says (docs/testing/recording-metadata.md). The page's own camera shows; a
+// ?track= or ?camera= in the world URL names its mode. Size and frame rate are measured from the file by meta.mjs.
+export function recordingFields({ url, recordStartedAt, recordStoppedAt }, worldFromUrl) {
+  const q = new URL(url).searchParams;
+  const mode = q.get('track') ? 'track' : q.get('camera') ?? 'page';
+  return {
+    tool: 'tools/stream/stream.mjs', kind: 'live', world: worldFromUrl(url),
+    wallTime: { from: recordStartedAt, to: recordStoppedAt },
+    camera: { mode, capture: 'OBS window capture', canvas: `${WIDTH}x${HEIGHT}@${FPS}` },
+  };
 }
 // One watchdog step: what to do, given what was seen. `w` is the watchdog's memory, updated in place.
 export function watchDecision(w, { now, frames, outputActive, outputReconnecting }) {
@@ -310,16 +331,14 @@ async function switchTo(obs, kind, name) {
 }
 
 // ---------- commands
-async function start({ url, record }) {
+async function start({ url, record, keep }) {
   const secrets = loadSecrets();
   if (!record && !(secrets.server && secrets.key)) throw new Error('streaming needs X_STREAM_SERVER and X_STREAM_KEY (environment or secrets file); use --record to test without them');
   if (readState()) throw new Error('a stream is already set up here; run `stop` first');
   const port = cdpPort();
   const dir = stateDir();
-  const recordDir = env.SOULS_STREAM_RECORD_DIR && resolve(env.SOULS_STREAM_RECORD_DIR);
-  if (recordDir) {
-    try { mkdirSync(recordDir, { recursive: true }); } catch (e) { throw new Error(`cannot create the recording folder SOULS_STREAM_RECORD_DIR (${e.code ?? e.message})`); }
-  }
+  const recordDir = recordDirFor();
+  try { mkdirSync(recordDir, { recursive: true }); } catch (e) { throw new Error(`cannot create the recording folder (${e.code ?? e.message})`); }
   mkdirSync(dir, { recursive: true });
 
   // 1. Chrome for Testing: its own profile, an app window on the stream URL, no throttling when covered or in the background.
@@ -329,7 +348,7 @@ async function start({ url, record }) {
   execFileSync('open', ['-na', browser.app, '--args', `--user-data-dir=${join(dir, 'chrome')}`, `--app=${target}`,
     `--window-size=${CSS_WIDTH},${CSS_HEIGHT}`, '--window-position=40,40', `--remote-debugging-port=${port}`, ...CHROME_FLAGS]);
   if (!(await cdpReady(port))) throw new Error('the stream Chrome did not open its debugging port');
-  writeState({ url, target, record, port, bundleId: browser.bundleId, user: null, startedAt: new Date().toISOString() });
+  writeState({ url, target, record, keep, port, bundleId: browser.bundleId, user: null, startedAt: new Date().toISOString() });
   log(`chrome for testing (${browser.bundleId}) open on ${target}`);
   const page = await cdpPage(port);
   const loaded = `location.origin === ${JSON.stringify(new URL(target).origin)} && document.readyState === 'complete'`;
@@ -368,7 +387,7 @@ async function start({ url, record }) {
   if (!profiles.profiles.includes(NAME)) await obs.call('CreateProfile', { profileName: NAME });
   await switchTo(obs, 'profile', NAME);
   for (const [parameterCategory, parameterName, parameterValue] of PROFILE_PARAMS) await obs.call('SetProfileParameter', { parameterCategory, parameterName, parameterValue });
-  if (recordDir) await obs.call('SetProfileParameter', { parameterCategory: 'SimpleOutput', parameterName: 'FilePath', parameterValue: recordDir });
+  await obs.call('SetProfileParameter', { parameterCategory: 'SimpleOutput', parameterName: 'FilePath', parameterValue: recordDir });
   await obs.call('SetVideoSettings', { baseWidth: WIDTH, baseHeight: HEIGHT, outputWidth: WIDTH, outputHeight: HEIGHT, fpsNumerator: FPS, fpsDenominator: 1 });
   // OBS picks the output mode and encoder when a profile is activated, so switch away and back.
   await switchTo(obs, 'profile', user.profile);
@@ -416,6 +435,15 @@ async function start({ url, record }) {
   for (let i = 0; i < 10 && !active; i++) { await wait(500); active = (await obs.call(oc.status)).outputActive; }
   if (!active) throw new Error(`OBS did not start the ${oc.label} within 5 s (look for an OBS dialog${record ? ', for example about the recording path' : ''}); run stop`);
   log(`${oc.label} started`);
+  if (record) writeState({ ...readState(), recordStartedAt: new Date().toISOString() });
+  if (keep) {
+    // The local recording runs beside the stream; if it does not start, the stream goes on and status says so.
+    await obs.raw('StartRecord');
+    let rec = false;
+    for (let i = 0; i < 10 && !rec; i++) { await wait(500); rec = (await obs.call('GetRecordStatus')).outputActive; }
+    if (rec) { writeState({ ...readState(), recordStartedAt: new Date().toISOString() }); log(`keeping a local recording in ${recordDir}`); }
+    else log('warning: OBS did not start the local recording within 5 s (look for an OBS dialog); the stream goes on without it');
+  }
   obs.close();
   const logPath = join(dir, 'watch.log');
   const fd = openSync(logPath, 'a');
@@ -456,6 +484,7 @@ async function status() {
     `bitrate ${kbps} kbps  audio ${db}  cpu ${st.cpuUsage?.toFixed(1)}%`,
     `page ${pageRate}`,
   ];
+  if (s.keep) { const r = await obs.call('GetRecordStatus'); lines.push(`local recording: ${r.outputActive ? `active  elapsed ${r.outputTimecode ?? '-'}` : 'stopped'}`); }
   console.log(redact(lines.join('\n')));
   page?.close(); obs.close();
 }
@@ -467,11 +496,27 @@ async function stop() {
   const secrets = loadSecrets();
   const obs = await obsWhenReady(secrets.obsPassword);
   const oc = outputCalls(s.record);
+  let clip = null, recordStoppedAt;
+  if (s.keep) {
+    const k = await obs.raw('StopRecord');
+    clip = k.responseData?.outputPath ?? null;
+    recordStoppedAt = new Date().toISOString();
+    for (let i = 0; i < 40 && (await obs.call('GetRecordStatus')).outputActive; i++) await wait(500);
+  }
   const r = await obs.raw(oc.stop);
-  if (r.responseData?.outputPath) log(`recording saved to ${r.responseData.outputPath}`);
+  if (s.record) { clip = r.responseData?.outputPath ?? null; recordStoppedAt = new Date().toISOString(); }
   for (let i = 0; i < 40 && (await obs.call(oc.status)).outputActive; i++) await wait(500);
   await wait(1000);
   log(`${oc.label} stopped`);
+  if (clip) {
+    log(`recording saved to ${clip}`);
+    const meta = await import('../recording-meta/meta.mjs').catch(() => null);
+    if (!meta) log('no metadata file: run the tool from a checkout to write <clip>.meta.json');
+    else if (s.recordStartedAt) {
+      const written = meta.sidecar(clip, recordingFields({ ...s, recordStoppedAt }, meta.worldFromUrl), { warn: log });
+      if (written) log(`its metadata is in ${written}`);
+    }
+  }
   if (await closeChrome(s.port)) log('chrome closed');
   if (s.user) {
     await switchTo(obs, 'collection', s.user.collection);

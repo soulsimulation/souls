@@ -170,6 +170,27 @@ test('held, seat and clip origins retain their own native identity, old point ta
   } finally { people.dispose(); }
 });
 
+test('a native-hands body with many held and gesture changes is reconstructed in polynomial work (#5780: the page froze)', () => {
+  const start = 100_000_000, at = (s: number) => start + s * 1e6, n = 50;
+  const nativeHands = { body: 'native-body', kindHash: 'ab'.repeat(32), resources: [['souls:hand-left', 2, 7], ['souls:hand-right', 2, 4]] as const };
+  const observation = (s: number, soup?: number) => ({ ...held(at(s), soup), entries: held(at(s), soup).entries.map(e => ({ ...e, slot: 7 })) });
+  const body = { entity: 'busy', soul: 'fixture-soul', name: 'Busy', heading: 0, samples: [{ at: at(0), p: [0, 0, 0] as [number, number, number] }],
+    heldEntries: Array.from({ length: n }, (_, i) => observation(i * .2, i % 2 ? 1 : undefined)),
+    held: Array.from({ length: n }, (_, i) => ({ at: at(i * .2), prop: i % 2 ? 'plate' : null })),
+    look: { family: 'humanoid', model: 'casual', params: {}, nativeBody: nativeHands.body, nativeKindHash: nativeHands.kindHash, nativeResources: nativeHands.resources },
+    gestures: Array.from({ length: n }, (_, i) => ({ start: at(i * .2 + .1), end: at(i * .2 + .2), activity: i % 2 ? 'nod' : 'wave' })) };
+  const take = chunkOf([body], start / 50_000, { rulesVersion: 'busy-history', datetime: null }, 220).take as unknown as Take;
+  const proto = TakePeople.prototype as unknown as { heldSample: (...a: unknown[]) => unknown }, real = proto.heldSample;
+  let calls = 0;
+  proto.heldSample = function (this: unknown, ...a: unknown[]) { if (++calls > 20_000) throw Error(`heldSample asked ${calls} times: runaway`); return real.apply(this, a); };
+  const people = new TakePeople(take), views = (people as unknown as { humans: HumanViews }).humans;
+  views.setFrame = () => {};
+  try {
+    for (const s of [9.85, 9.95, 10.05]) people.show(s, 9000);
+    assert.ok(calls <= 20_000, `${calls} predecessor samples for ${n} changes`);
+  } finally { proto.heldSample = real; people.dispose(); }
+});
+
 test('historical reconstruction refuses an unadmitted body model and keeps the actual current rig', async () => {
   const template = await productionTemplate(), p: SampledHuman = { id: 'admitted-history', bodyModel: 'woman', p: [1, 0, -1], yaw: .25, walk: 0, walkDist: 0, activity: 'nod', activityAge: .1 };
   const source: SampledHuman = { ...p, activity: 'wave', activityAge: .7 };

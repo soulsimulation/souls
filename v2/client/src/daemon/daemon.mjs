@@ -167,6 +167,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
 import { QUOTED_NOTE, brief, changedBlock, heldBy, holdingOf as heldIn } from '../brief/brief.mjs';
+import { STATE_WORDS_NOTE, shownState } from './shown.mjs';
 import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames, rowsOf, sequenceOf, shapesOf, takeRecords } from '../brief/copy.mjs';
 import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
@@ -2704,13 +2705,6 @@ function thingOf(id) {
   return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving) }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
 }
 
-/** A field the copy holds as bytes (hex), shown as its text when that is plain printable text. */
-const readable = (fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => {
-  if (typeof v !== 'string' || !/^(?:[0-9a-f]{2})+$/.test(v)) return [k, v];
-  const t = Buffer.from(v, 'hex').toString('utf8');
-  return [k, /^[\x20-\x7e]+$/.test(t) ? t : v];
-}));
-
 /** `inspect <id>`: what the thing is, where, its state as the copy holds it, and its own offers with their parameters. */
 async function inspect(req) {
   let seen = thingOf(req.this);
@@ -2724,11 +2718,13 @@ async function inspect(req) {
   const { row, entry, offers, fields, ways } = seen;
   const rows = rowsOf(copy), poses = posesOf(copy);
   const activity = activityCard(rows, row, mineIn(rows)), slots = slotsCard(rows, row, entry, (id) => poses.get(id)?.slot ?? null, (k) => heldKinds()[k]);
+  const shown = fields ? shownState(row, entry, fields, rows) : null;
   return closing({
     ok: true, id: row.id, name: row.name, kind: row.kind, ...(row.parent ? { parent: row.parent } : {}), ...activity, ...slots,
     ...(row.path?.length ? { in: row.path.slice().reverse().join(', ') } : {}),
     ...(typeof entry?.text?.[entry?.card?.text] === 'string' ? { card: entry.text[entry.card.text] } : {}),
-    ...(fields ? { state: readable(fields) } : {}), ...(row.hours ? { hours: row.hours } : {}),
+    ...(shown ? { state: shown.state } : {}), ...(Object.keys(shown?.linked ?? {}).length ? { linked: shown.linked } : {}),
+    ...(shown?.quoted ? { note: STATE_WORDS_NOTE } : {}), ...(row.hours ? { hours: row.hours } : {}),
     ...(ways?.places.length ? { places: ways.places.map((p) => ({ id: p.id, name: p.name, walk: `act ${p.id}` })) } : {}),
     ...(ways?.ways.length ? { ways_up: ways.ways.map((w) => ({ name: w.name, to: w.to })) } : {}), offers,
     ...(entry || activity ? {} : { note: 'its kind\'s entry is not on this machine: walking to it is all that is known here' }),

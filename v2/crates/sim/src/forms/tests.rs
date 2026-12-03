@@ -97,6 +97,10 @@ struct Snap {
     aimed: Option<Id>,
     /// Every thing is within a hand's reach of every body, when set (worldd's `Sight::within_reach`).
     within: bool,
+    /// Where seated bodies are, for the reach (the controller rests them apart from `bodies`, #5796).
+    seated: BTreeMap<Id, Vec3>,
+    /// No distance is known, when set (#5796: an approach is kept when the reach is unknown).
+    unknown: bool,
 }
 
 impl Geometry for Snap {
@@ -146,7 +150,10 @@ impl Reach for Snap {
         if self.far {
             return Some(5_000_000);
         }
-        let b = self.bodies.get(&body)?;
+        if self.unknown {
+            return None;
+        }
+        let b = self.bodies.get(&body).or_else(|| self.seated.get(&body))?;
         let (t, points) = self.things.get(&target)?;
         let p = points.get(point.as_str())?;
         let d = [
@@ -1359,10 +1366,13 @@ fn s11_an_approach_with_no_way_moves_and_a_souls_walk_leaves_it_at_the_phase_end
         Some(skills::form_runner::Step::WalkTo { approach: true, .. })
     ));
     let mut b = Bench::new();
-    // Within reach of the button: the move needs no walk.
+    // Within reach of the button: the move needs no walk. The reach is not known when the run starts, so the approach
+    // stays (#5796 drops it only for a move known to reach), and the move measures its own reach.
     let (body, node) = b.add(&entry, Vec3::new(0, 0, -400_000), Vec3::ZERO);
     b.snap.defer_walk = true;
+    b.snap.unknown = true;
     b.start(body, node, &entry, &form, Limits::default());
+    b.snap.unknown = false;
     let run = b.forms.by_body[&body];
     assert!(
         b.forms.runs[&run].walk.is_some(),
@@ -1709,6 +1719,89 @@ fn a_seated_stretch_is_made_from_the_seat_never_refused_resource_held() {
     }
 }
 
+/// #5430: a body a slot holds standing (handed in on its feet: a lectern, a place on a floor) makes any move where it
+/// stands, its legs left to the slot as a seated move's are: the slot keeps it on its place, so the move never walks it
+/// off, and it stays standing. A move that claims the legs and is not marked `seated` (a jump) was refused
+/// `resource-held` by the slot's hold; it plays, the body still held in that slot at the same point. A seated body's
+/// jump is still refused (the test above).
+#[test]
+fn a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_stands() {
+    use replica::bodies::Want;
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let stand = Step::Sit {
+        slot,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(body, chair, vec![stand], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.stance(body)),
+        Some(crate::controller::Stance::Stand),
+        "held standing"
+    );
+    // What holds the body before: the slot's driver, holding its legs. A move made there leaves it as it is.
+    let hold = b.c.claims(body).expect("claims").running().clone();
+    let press = b
+        .library
+        .iter()
+        .find(|m| m.name.as_str() == "souls:press")
+        .expect("press")
+        .clone();
+    // A move that claims only the legs (as a jump does), and one that claims the legs and a hand.
+    for (n, legs_only) in [("test:hop", true), ("test:twirl", false)] {
+        let mut mv = press.clone();
+        mv.name = Name::new(n).expect("a name");
+        if legs_only {
+            mv.claims = vec![Want::All(Class::Locomotion)];
+            mv.blocks = vec![Class::Locomotion];
+        } else {
+            mv.claims.push(Want::All(Class::Locomotion));
+            mv.blocks.push(Class::Locomotion);
+        }
+        mv.reach = 20_000_000;
+        b.library.push(mv);
+    }
+    b.snap.far = true;
+    for (k, n) in ["test:hop", "test:twirl"].into_iter().enumerate() {
+        let mv = Step::Move {
+            name: Name::new(n).expect("a name"),
+            at: None,
+            on: None,
+            repeat: None,
+        };
+        let i = intent(body, 1 + k as u64);
+        b.steps(body, body, vec![mv], i, Limits::default())
+            .expect("started");
+        b.run(30_000_000);
+        let e = b.forms.ended.pop().expect("ended");
+        let held = b.slots.as_ref().and_then(|s| s.held_by(body));
+        println!(
+            "#5430: standing in a slot, {n} ended {}, body in {held:?}",
+            e.how.as_str()
+        );
+        assert_eq!(e.how.as_str(), "done", "{n}: not resource-held");
+        assert_eq!(held, Some(chair), "{n}: still held in its slot");
+        assert_eq!(
+            b.slots.as_ref().and_then(|s| s.stance(body)),
+            Some(crate::controller::Stance::Stand),
+            "{n}: still standing"
+        );
+        assert_eq!(
+            b.c.claims(body).expect("claims").running(),
+            &hold,
+            "{n}: the slot's driver still holds the legs, and nothing else is left running"
+        );
+    }
+}
+
 /// 0.135 E17: a form's own `walk_to` while the body is in a slot of the thing. A form that leaves the body there (a
 /// phone box's `open` from inside: no rise, no sit) is done from inside: its own walk is dropped and the run ends
 /// `done` with the body still in the slot, never refused `resource-held`. A form that moves the actor starts with the
@@ -1940,6 +2033,110 @@ fn a_seated_body_takes_a_thing_within_reach_from_its_seat() {
         b.slots.as_ref().and_then(|s| s.held_by(body)),
         Some(chair),
         "taken without rising, still in the chair"
+    );
+}
+
+/// A body seated in `b`'s chair, and a thing with a `button` point `off` µm east of the body's effector.
+fn seated_by_a_button(off: i64) -> (Bench, Id, Id, Id) {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let sit = Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    let at = b.c.body(body).expect("a body").pose.position;
+    b.snap.seated.insert(body, at);
+    let thing = b.mint.mint().expect("id");
+    b.snap.things.insert(
+        thing,
+        (
+            Vec3::new(at.x + off, at.y + SHOULDER, at.z),
+            BTreeMap::from([("button".to_owned(), Vec3::ZERO)]),
+        ),
+    );
+    (b, body, chair, thing)
+}
+
+/// #5796 P1: a press at a point of another thing that the press reaches from the seat (300 mm, its reach 600 mm) is
+/// made from the seat: the approach the binding put before it is dropped, so the body is not stood up, and it ends
+/// done still in its chair. Before, any walk stood it up first (`rises_elsewhere`).
+#[test]
+fn i5796_a_seated_body_presses_a_point_within_reach_without_rising() {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, thing) = seated_by_a_button(300_000);
+    let button = Name::new("button").expect("a name");
+    let approach = Step::WalkTo {
+        point: button.clone(),
+        at: Vec3::ZERO,
+        on: None,
+        approach: true,
+        face: None,
+    };
+    let press = Step::Move {
+        name: Name::new("souls:press").expect("a name"),
+        at: Some(button),
+        on: None,
+        repeat: None,
+    };
+    let before = b.c.body(body).expect("a body").pose;
+    b.steps(
+        body,
+        thing,
+        vec![approach, press],
+        intent(body, 1),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(30_000_000);
+    let e = b.forms.ended.pop().expect("ended");
+    assert_eq!(e.how.as_str(), "done");
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.held_by(body)),
+        Some(chair),
+        "pressed without rising, still in the chair"
+    );
+    assert_eq!(b.c.body(body).expect("a body").pose, before, "never moved");
+}
+
+/// #5796 P3: a form whose press is written `"from": "here"` (the question stand's post) binds no walk; asked of a
+/// seated body 3 m off (beyond the press's 600 mm), it is refused `out-of-reach` by the move at its start: nothing
+/// rose or walked, the body is still in its chair where it sat. Before, the binding walked to the point, which stood
+/// the body up first.
+#[test]
+fn i5796_a_seated_body_out_of_reach_of_a_move_from_here_is_refused_and_stays() {
+    let (mut b, body, chair, thing) = seated_by_a_button(3_000_000);
+    let entry = parse(
+        r#"{"format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+          "points": {"button": {"role": "contact", "at_mm": [0, 0, 0]}},
+          "forms": {"post": {"who": "anyone", "starts": "act",
+            "steps": [{"step": "move", "move": "press", "at": "button", "from": "here"}], "effects": []}}}"#,
+    )
+    .expect("JSON");
+    let steps = bind(&entry, "post").expect("bound");
+    let before = b.c.body(body).expect("a body").pose;
+    b.steps(body, thing, steps, intent(body, 1), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    let e = b.forms.ended.pop().expect("ended");
+    assert_eq!(e.how.as_str(), "out-of-reach");
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.held_by(body)),
+        Some(chair),
+        "refused in the chair: no rise"
+    );
+    assert_eq!(
+        b.c.body(body).expect("a body").pose,
+        before,
+        "no walk, no move"
     );
 }
 
