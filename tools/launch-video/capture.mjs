@@ -162,14 +162,16 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         let heldBlack = 0;
         const copyFrame = () => { look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else heldBlack++; };
         copyFrame();
-        const stream = copy.captureStream(fps), sound = window.__edenSound.tap();
+        // each copied frame is pushed to the recorder (`requestFrame`), not sampled at `fps`: a sampler out of step with the
+        // page's frames missed some (about 1 in 25 at 60 fps)
+        const stream = copy.captureStream(0), pushFrame = () => stream.getVideoTracks()[0]?.requestFrame?.(), sound = window.__edenSound.tap();
         for (const t of sound?.getAudioTracks() ?? []) stream.addTrack(t);
         const mime = [want, 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => m && MediaRecorder.isTypeSupported(m));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: mbps * 1e6, audioBitsPerSecond: 256_000 });
         const sends = [];
         rec.ondataavailable = (e) => { if (e.data.size) sends.push(e.data.arrayBuffer().then((b) => { let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return window.__lvChunk(btoa(s)); })); };
         const dts = []; let last = 0, on = true;
-        const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); if (on) requestAnimationFrame(tick); };
+        const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); pushFrame(); if (on) requestAnimationFrame(tick); };
         rec.start(250); requestAnimationFrame(tick); window.__soulsShot?.play(); // a quarter second a chunk: each is sent as text, and a whole second's held frames up
         const t0 = performance.now();
         await new Promise((r) => { setTimeout(r, seconds * 1000); window.__lvStop = r; });
