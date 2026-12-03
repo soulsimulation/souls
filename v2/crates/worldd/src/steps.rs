@@ -2255,6 +2255,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn standing_leave_restore_requires_matching_committed_answer_context() {
+        leave_child(LeaveCase::StandingContext);
+    }
+
+    #[test]
     fn refused_generic_landing_stays_supported_until_a_new_explicit_retry() {
         leave_child(LeaveCase::LandingRefused);
     }
@@ -2350,6 +2355,7 @@ mod leave_tests {
         RemainingHolder,
         DirectChild,
         LowerCompletion,
+        StandingContext,
         FinishContacts,
         LandingRefused,
         LandingRestart,
@@ -2389,7 +2395,10 @@ mod leave_tests {
                 | LeaveCase::ParkedNonHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
-        let completion = matches!(case, LeaveCase::LowerCompletion | LeaveCase::FinishContacts);
+        let completion = matches!(
+            case,
+            LeaveCase::LowerCompletion | LeaveCase::FinishContacts | LeaveCase::StandingContext
+        );
         let check_recovery = matches!(case, LeaveCase::Recovery);
         let standing = matches!(
             case,
@@ -2397,6 +2406,7 @@ mod leave_tests {
                 | LeaveCase::RemainingHolder
                 | LeaveCase::DirectChild
                 | LeaveCase::LowerCompletion
+                | LeaveCase::StandingContext
                 | LeaveCase::FinishContacts
         );
         let lower = matches!(case, LeaveCase::LowerCause);
@@ -3698,6 +3708,15 @@ mod leave_tests {
             assert!(append_member_leave_answers(&mut e.out, |_| Some(wrong.clone())).is_err());
             assert_eq!(e.out, before);
             let legacy = e.member_tree(&tree).unwrap();
+            if matches!(case, LeaveCase::StandingContext) {
+                e.held.clear();
+                e.restore_member_leaves(&legacy);
+                assert!(
+                    !e.held.contains_key(&child),
+                    "same-tick acceptance without captured context grants no restored authority"
+                );
+                return;
+            }
             assert!(
                 pending_member_leave_answers(&legacy).unwrap().is_empty(),
                 "legacy request is diagnosed without preventing physical recovery"
