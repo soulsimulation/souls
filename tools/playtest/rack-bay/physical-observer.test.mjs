@@ -18,3 +18,9 @@ test('final physical verdict includes faults from the post-seat held interval', 
   assert.equal(physicalPass([{proved:false,faults:[]}]),false);
   assert.equal(physicalPass([]),false);
 });
+
+test('post-seat faults retain category and reason in the final verdict', async () => {
+  const {physicalVerdict} = await import('./physical-observer.mjs');
+  const fault={category:'soul-stuck',reason:'body.pose-not-supported'};
+  assert.deepEqual(physicalVerdict([{proved:true,faults:[fault]}]),{proved:true,pass:false,faults:[fault]});
+});
