@@ -1,7 +1,8 @@
 //! #5521: legacy tilt-changing loads through the real command and recovery boundaries.
 //! Run these identical test bytes on pinned main and the candidate; compare the canonical trace bytes.
 //! No geometry projections are included: all effects and the final stored state are retained unchanged.
-//! Carriers are stationary fixture bodies; controller trajectories and daemon/client behavior are not traced.
+//! Lifecycle carriers are stationary; Take/Put steps carriers on the fixture surface.
+//! Controller trajectories and daemon/client behavior are not traced.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -26,6 +27,8 @@ use sim::walk::town::Town;
 use worldd::engine::{Act, Engine, Verb};
 
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
+const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
+const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
 const ENTRY_SHA: &str = "5b3003faf764e52f558d1bcfec788c8f1ed86808b6bfe83a7300789131b49808";
 // Recorded by these identical test bytes on main 30a18b27bd53b93357b8b2f48873625ff385eb18.
 // This pins command/recovery behavior, not ground projections or served-client behavior.
@@ -98,10 +101,13 @@ fn full(s: &str) -> Name {
     name(&format!("{s}@1220{}", "65".repeat(32)))
 }
 fn label(s: &str) -> Value {
-    Value::Text(name(s))
+    // Refusal details can contain spaces or Unicode; retain their exact UTF-8 bytes.
+    Name::new(s)
+        .map(Value::Text)
+        .unwrap_or_else(|| Value::Bytes(s.as_bytes().to_vec()))
 }
 
-fn crew_kind(crew: u64) -> ActivityKind {
+fn crew_kind(crew: u64, kind: &str) -> ActivityKind {
     let role = |r: &str| {
         Value::Map(BTreeMap::from([
             (1, label(r)),
@@ -116,7 +122,7 @@ fn crew_kind(crew: u64) -> ActivityKind {
         ]))
     };
     ActivityKind::from_value(&Value::Map(BTreeMap::from([
-        (1, Value::Text(full("test:crew"))),
+        (1, Value::Text(full(kind))),
         (2, Value::Uint(1)),
         (
             3,
@@ -128,14 +134,14 @@ fn crew_kind(crew: u64) -> ActivityKind {
     .unwrap()
 }
 
-fn controller(load: &Load) -> Controller {
+fn surface() -> sim::mover::Surface {
     let corners = vec![
         [-10000, 0, -10000],
         [10000, 0, -10000],
         [10000, 0, 10000],
         [-10000, 0, 10000],
     ];
-    let surface = sim::mover::Surface::new(
+    sim::mover::Surface::new(
         id(1),
         vec![sim::ground::Piece {
             outline: vec![corners.clone()],
@@ -143,7 +149,11 @@ fn controller(load: &Load) -> Controller {
             triangles: vec![[0, 2, 1], [0, 3, 2]],
             ground: sim::gaits::Ground::Dry,
         }],
-    );
+    )
+}
+
+fn controller(load: &Load) -> Controller {
+    let surface = surface();
     let family = Family {
         name: full("test:walker"),
         resources: vec![
@@ -196,9 +206,22 @@ struct World {
     load: Load,
     trace: Vec<Value>,
     records: Vec<Vec<u8>>,
+    assembly: bool,
+    crew_name: &'static str,
+    pending: Vec<Act>,
+    submitted: BTreeMap<Id, Value>,
+    replayed: Vec<(Id, Option<String>)>,
 }
 impl World {
     fn new(spec: &Entry) -> Self {
+        Self::configured(spec, false)
+    }
+    fn configured(spec: &Entry, assembly: bool) -> Self {
+        let crew_name = if assembly {
+            "mars:carry_activity"
+        } else {
+            "test:crew"
+        };
         assert_eq!(
             to_hex(&sha256(spec.bytes.as_bytes())),
             spec.sha,
@@ -213,7 +236,24 @@ impl World {
             1_000_000,
             "this legacy lift changes tilt"
         );
-        let entries = Arc::new(Json::Obj(vec![("upright".into(), entry.clone())]));
+        let mut entries = vec![("upright".into(), entry.clone())];
+        if assembly {
+            assert_eq!(spec.label, UPRIGHT.label, "the first minimal assembly case");
+            assert_eq!(to_hex(&sha256(BEAM.as_bytes())), BEAM_SHA);
+            entries.push(("beam".into(), json::parse(BEAM).unwrap()));
+            entries.push(("site".into(), json::parse(r#"{
+                "format":"souls-entry/1", "kind":"test:site", "owner":"thing",
+                "slots": {
+                    "upright":{"n":1,"admits":"thing","kinds":["mars:rack_upright"],"most":1,"at_mm":[0,0,0]},
+                    "beam":{"n":2,"admits":"thing","kinds":["mars:rack_beam"],"most":1,"at_mm":[0,0,0]}
+                }
+            }"#).unwrap()));
+        }
+        let entries = Arc::new(Json::Obj(entries));
+        let mut header_kinds = vec!["eden:ground", crew_name, kind, "test:walker"];
+        if assembly {
+            header_kinds.push("test:site");
+        }
         let header = Header::read(
             &encode(&Value::Map(BTreeMap::from([
                 (
@@ -227,9 +267,10 @@ impl World {
                 (
                     6,
                     Value::Array(
-                        ["eden:ground", "test:crew", kind, "test:walker"]
+                        header_kinds
+                            .into_iter()
                             .map(|s| Value::Text(full(s)))
-                            .to_vec(),
+                            .collect(),
                     ),
                 ),
                 (7, Value::Array(vec![])),
@@ -237,19 +278,19 @@ impl World {
             .unwrap(),
         )
         .unwrap();
-        let rules = Rules {
+        let mut rules = Rules {
             souls: (0..load.crew).map(|who| id(10 + who)).collect(),
             kinds: BTreeMap::from([
                 (
                     full("eden:ground").as_str().into(),
                     Kind {
                         owner: "place".into(),
-                        children: ["test:crew".into(), "thing".into(), "body".into()].into(),
+                        children: [crew_name.into(), "thing".into(), "body".into()].into(),
                         ..Kind::default()
                     },
                 ),
                 (
-                    full("test:crew").as_str().into(),
+                    full(crew_name).as_str().into(),
                     Kind {
                         owner: "activity".into(),
                         slots: BTreeMap::from([(1, ["thing".into()].into())]),
@@ -273,6 +314,31 @@ impl World {
             ]),
             ..Rules::default()
         };
+        if assembly {
+            rules
+                .kinds
+                .get_mut(full(kind).as_str())
+                .unwrap()
+                .children
+                .insert(crew_name.into());
+            rules.kinds.insert(
+                full("test:site").as_str().into(),
+                Kind {
+                    owner: "thing".into(),
+                    slots: BTreeMap::from([
+                        (1, ["thing".into()].into()),
+                        (2, ["thing".into()].into()),
+                    ]),
+                    ..Kind::default()
+                },
+            );
+            let structure = sim::structure::Structure::from_entries(&entries);
+            assert!(
+                structure.is_bay("test:site")
+                    && structure.is_part(kind)
+                    && structure.is_crew(crew_name)
+            );
+        }
         let mut tree = Tree::start(id(1), full("eden:ground"));
         let mut nodes = vec![(id(3), kind, Vec3::ZERO)];
         nodes.extend(
@@ -281,6 +347,15 @@ impl World {
                 .enumerate()
                 .map(|(who, place)| (id(4 + who as u64), "test:walker", place)),
         );
+        let lying = load.resting(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        if assembly {
+            nodes.push((id(20), "test:site", Vec3::ZERO));
+            nodes.push((
+                id(21),
+                "test:site",
+                Vec3::new(lying.0.x + 250_000, lying.0.y, lying.0.z),
+            ));
+        }
         let seed = Part::of_effects(
             header.hash().to_bytes(),
             vec![Effect {
@@ -304,8 +379,16 @@ impl World {
                                         node: id(1),
                                         slot: None,
                                     },
-                                    position,
-                                    orientation: Quat::IDENTITY,
+                                    position: if assembly && node == id(3) {
+                                        lying.0
+                                    } else {
+                                        position
+                                    },
+                                    orientation: if assembly && (node == id(3) || node == id(21)) {
+                                        lying.1
+                                    } else {
+                                        Quat::IDENTITY
+                                    },
                                     support: Support::Surface {
                                         surface: id(1),
                                         height: 0,
@@ -316,6 +399,24 @@ impl World {
                                     BTreeMap::from([(
                                         12,
                                         replica::kinds::defined::solids_of(&entry).unwrap(),
+                                    )])
+                                } else if node == id(20) || node == id(21) {
+                                    BTreeMap::from([(
+                                        13,
+                                        Value::Array(vec![
+                                            Value::Array(vec![
+                                                Value::Uint(1),
+                                                Value::Uint(0),
+                                                Value::Uint(0),
+                                                Value::Uint(0),
+                                            ]),
+                                            Value::Array(vec![
+                                                Value::Uint(2),
+                                                Value::Uint(0),
+                                                Value::Uint(0),
+                                                Value::Uint(0),
+                                            ]),
+                                        ]),
                                     )])
                                 } else {
                                     BTreeMap::new()
@@ -337,13 +438,16 @@ impl World {
             sim::links::Doors::new(header.clone(), rules.clone(), tree.next()),
         )
         .unwrap();
-        let engine = Engine::new(
+        let mut engine = Engine::new(
             header.clone(),
             rules.clone(),
-            vec![crew_kind(load.crew)],
+            vec![crew_kind(load.crew, crew_name)],
             Scope([0x66; 16]),
         )
         .with_loads(&entries);
+        if assembly {
+            engine = engine.with_structure(&entries);
+        }
         let mut w = Self {
             tree,
             header,
@@ -359,12 +463,17 @@ impl World {
             load,
             trace: vec![label("seed"), seed.to_value()],
             records: vec![],
+            assembly,
+            crew_name,
+            pending: vec![],
+            submitted: BTreeMap::new(),
+            replayed: vec![],
         };
         w.act(
             0,
             Verb::Propose,
             id(1),
-            BTreeMap::from([(1, Value::Text(full("test:crew")))]),
+            BTreeMap::from([(1, Value::Text(full(crew_name)))]),
             "propose",
         )
         .unwrap();
@@ -373,7 +482,7 @@ impl World {
             .to_state()
             .nodes
             .iter()
-            .find(|(_, n)| n.kind == full("test:crew"))
+            .find(|(_, n)| n.kind == full(crew_name))
             .map(|(id, _)| *id)
             .unwrap();
         for (who, role) in roles(w.load.crew).iter().enumerate() {
@@ -391,6 +500,33 @@ impl World {
         w
     }
     fn flush(&mut self) {
+        self.drain();
+        if !self.assembly {
+            return;
+        }
+        for _ in 0..20 {
+            let (ready, refused) = self.engine.assembled();
+            assert!(refused.is_empty(), "assembly commit refused: {refused:?}");
+            if ready.is_empty() {
+                return;
+            }
+            for r in ready {
+                // Use the existing test commit callback boundary, retaining the real support rule.
+                sim::structure::Structure::from_entries(&self.entries)
+                    .check(&self.tree, &r.effects)
+                    .unwrap();
+                let part =
+                    Part::of_effects(self.header.hash().to_bytes(), r.effects.clone()).unwrap();
+                self.tree.commit(&self.header, &part, &self.rules).unwrap();
+                self.trace.push(part.to_value());
+                self.records.push(encode(&part.to_value()).unwrap());
+                self.engine.part_written(&r, true, self.now, &self.tree);
+                self.drain();
+            }
+        }
+        panic!("assembly callback did not quiesce");
+    }
+    fn drain(&mut self) {
         let out = self.engine.out();
         if !out.is_empty() {
             let part = Part::of_effects(self.header.hash().to_bytes(), out).unwrap();
@@ -405,10 +541,15 @@ impl World {
                 Value::Array(answered.into_iter().map(|id| id.to_value()).collect()),
             ]));
         }
-        assert!(
-            self.engine.reruns().is_empty(),
-            "this fixture has no deferred command to replay"
-        );
+        let reruns = self.engine.reruns();
+        if self.assembly {
+            self.pending.extend(reruns);
+        } else {
+            assert!(
+                reruns.is_empty(),
+                "this fixture has no deferred command to replay"
+            );
+        }
     }
     fn act(
         &mut self,
@@ -430,6 +571,7 @@ impl World {
             target: Some(target),
             params,
         };
+        self.submitted.insert(act.id, act_value(&act));
         let got = self.engine.act(
             &self.tree,
             &mut self.controller,
@@ -450,8 +592,46 @@ impl World {
     }
     fn tick(&mut self, at: i64) {
         assert!(at > self.now, "tick time must advance");
+        let elapsed = at - self.now;
         self.now = at;
+        if self.assembly {
+            let stepped = self
+                .controller
+                .step(&BTreeMap::from([(id(1), surface())]), elapsed, at);
+            assert!(
+                stepped.refused.is_empty(),
+                "controller step refused: {:?}",
+                stepped.refused
+            );
+        }
         self.serial = at as u64 / 1000;
+        for act in std::mem::take(&mut self.pending) {
+            let value = act_value(&act);
+            assert_eq!(
+                self.submitted.get(&act.id),
+                Some(&value),
+                "deferred act retains identity, authority, verb and parameters"
+            );
+            self.trace.push(Value::Array(vec![label("rerun"), value]));
+            let got = self.engine.act(
+                &self.tree,
+                &mut self.controller,
+                &mut self.slots,
+                &self.town,
+                &act,
+                at,
+            );
+            self.trace.push(Value::Array(vec![
+                label("rerun-result"),
+                match &got {
+                    Ok(()) => label("ok"),
+                    Err(r) => Value::Array(vec![label(r.name), label(&r.detail)]),
+                },
+            ]));
+            self.replayed
+                .push((act.id, got.err().map(|r| r.name.to_owned())));
+            self.flush();
+        }
         self.engine.tick(
             &self.tree,
             &mut self.controller,
@@ -522,13 +702,17 @@ impl World {
         self.controller = controller(&self.load);
         self.slots = Slots::new();
         // A fixed fresh allocation scope after restart; identical on both builds, with no ID normalization.
-        self.engine = Engine::new(
+        let mut engine = Engine::new(
             self.header.clone(),
             self.rules.clone(),
-            vec![crew_kind(self.load.crew)],
+            vec![crew_kind(self.load.crew, self.crew_name)],
             Scope([0x67; 16]),
         )
         .with_loads(&self.entries);
+        if self.assembly {
+            engine = engine.with_structure(&self.entries);
+        }
+        self.engine = engine;
         self.engine
             .restore(&self.tree, &mut self.controller, &mut self.slots)
             .unwrap();
@@ -573,6 +757,103 @@ fn remaining_legacy_tilt_loads_match_main_through_commands_and_recovery() {
     for spec in &REMAINING {
         compare(spec);
     }
+}
+
+#[test]
+fn legacy_upright_take_put_matches_main() {
+    let mut w = World::configured(&UPRIGHT, true);
+    let before = w.tree.to_state();
+    let refusal = w
+        .act(
+            0,
+            Verb::Put,
+            w.crew,
+            BTreeMap::from([(1, id(20).to_value()), (2, Value::Uint(1))]),
+            "put-before-take",
+        )
+        .unwrap_err();
+    assert_eq!(refusal.name, "part.not-held");
+    assert_eq!(w.tree.to_state(), before);
+    w.act(
+        0,
+        Verb::Take,
+        w.crew,
+        BTreeMap::from([(1, id(3).to_value())]),
+        "take",
+    )
+    .unwrap();
+    w.act(
+        0,
+        Verb::Put,
+        w.crew,
+        BTreeMap::from([(1, id(20).to_value()), (2, Value::Uint(1))]),
+        "put-during-take",
+    )
+    .unwrap();
+    for at in (200_000..=2_000_000).step_by(50_000) {
+        w.tick(at);
+    }
+    assert_eq!(w.replayed.len(), 1);
+    assert_eq!(w.replayed[0].1.as_deref(), Some("part.grip-out-of-reach"));
+    w.act(
+        0,
+        Verb::Put,
+        w.crew,
+        BTreeMap::from([(1, id(21).to_value()), (2, Value::Uint(1))]),
+        "put-to-lying-place",
+    )
+    .unwrap();
+    for at in (2_050_000..=10_000_000).step_by(50_000) {
+        w.tick(at);
+    }
+    let n = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+    assert_eq!((n.parent(), n.slot()), (Some(id(21)), Some(1)));
+    assert!(w.pending.is_empty());
+    assert_eq!(n.place().unwrap().support, Support::Slot);
+    assert_eq!(
+        w.tree
+            .node(w.tree.handle(w.crew).unwrap())
+            .unwrap()
+            .parent(),
+        Some(id(3)),
+        "the real crew remains supporting the seated load"
+    );
+    let phases: Vec<_> = w
+        .records
+        .iter()
+        .flat_map(|b| Part::read(b).unwrap().effects)
+        .flat_map(|e| e.events.unwrap_or_default())
+        .filter(|e| e.name.as_str() == "souls:carry-track")
+        .filter_map(|e| e.fields.get(&3).cloned())
+        .collect();
+    assert!(
+        phases.contains(&label("souls:fit")) && phases.contains(&label("souls:fitted")),
+        "a real completed set-in track: {phases:?}"
+    );
+    w.trace.push(w.tree.to_state().to_value());
+    let bytes = encode(&Value::Array(w.trace)).unwrap();
+    check_trace(
+        &Entry {
+            label: "rack_upright_take_put",
+            bytes: ENTRY,
+            sha: ENTRY_SHA,
+            main_trace_sha: "651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1",
+        },
+        bytes,
+    );
+}
+
+fn act_value(act: &Act) -> Value {
+    Value::Array(vec![
+        act.id.to_value(),
+        act.soul.to_value(),
+        act.body.to_value(),
+        label(&format!("{:?}", act.verb)),
+        act.target
+            .map(|v| v.to_value())
+            .unwrap_or(Value::Array(vec![])),
+        Value::Map(act.params.clone()),
+    ])
 }
 
 fn artifact(base: std::ffi::OsString, spec: &Entry) -> std::path::PathBuf {
@@ -748,7 +1029,11 @@ fn compare(spec: &Entry) {
         }
         traces.push(Value::Array(vec![label(case), Value::Array(w.trace)]));
     }
-    let bytes = encode(&Value::Array(traces)).unwrap();
+    check_trace(spec, encode(&Value::Array(traces)).unwrap());
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+fn check_trace(spec: &Entry, bytes: Vec<u8>) {
     if let Some(path) = std::env::var_os("LEGACY_TRACE_OUT") {
         use std::io::Write;
         let mut out = std::fs::OpenOptions::new()
@@ -779,5 +1064,4 @@ fn compare(spec: &Entry) {
         bytes.len(),
         spec.sha
     );
-    std::fs::remove_dir_all(scratch).unwrap();
 }
