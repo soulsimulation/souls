@@ -46,12 +46,22 @@ export function takeUrl(url, { hour = null, shot = false, cameraLog = false, pro
 
 /** LV_PROBE=1: once a second while a take records, the page's JS heap and GPU geometries, textures and programs, logged
  *  as they come so a page that dies mid-take leaves its numbers (#5780). → stop() */
-function probeMemory(page, log) {
-  const t0 = Date.now();
-  const id = setInterval(() => void page.evaluate(() => {
-    const s = document.querySelector('output[data-renderer-stats]')?.dataset.rendererStats, r = s ? JSON.parse(s) : {};
-    return { heapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 2 ** 20).toFixed(1) : null, geometries: r.geometries ?? null, textures: r.textures ?? null, programs: r.programs ?? null };
-  }).then((m) => log(`probe ${((Date.now() - t0) / 1000).toFixed(0)} s ${JSON.stringify(m)}`), (e) => log(`probe ${((Date.now() - t0) / 1000).toFixed(0)} s: ${String(e.message ?? e).split('\n')[0]}`)), 1000);
+function probeMemory(page, log, cdp) {
+  const t0 = Date.now(), s = () => ((Date.now() - t0) / 1000).toFixed(0);
+  let answered = Date.now(), paused = false;
+  const id = setInterval(() => {
+    // a page that has not answered for 5 s: its JS stack, once (CDP pause); none in 10 s means it is stuck outside JS
+    if (cdp && !paused && Date.now() - answered > 5000) {
+      paused = true; log(`probe ${s()} s: no answer for 5 s; pausing the page for its stack`);
+      const none = setTimeout(() => log('probe: no JS stack in 10 s: the page is stuck outside JS (GPU or native code)'), 10_000);
+      cdp.once('Debugger.paused', (e) => { clearTimeout(none); log(`probe stack: ${e.callFrames.slice(0, 20).map((f) => `${f.functionName || '(anon)'} ${f.url.split('/').pop()}:${f.location.lineNumber + 1}:${f.location.columnNumber + 1}`).join(' < ')}`); void cdp.send('Debugger.resume').catch(() => {}); });
+      void cdp.send('Debugger.pause').catch((e) => log(`probe: pause refused: ${e.message}`));
+    }
+    void page.evaluate(() => {
+      const st = document.querySelector('output[data-renderer-stats]')?.dataset.rendererStats, r = st ? JSON.parse(st) : {};
+      return { heapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 2 ** 20).toFixed(1) : null, geometries: r.geometries ?? null, textures: r.textures ?? null, programs: r.programs ?? null };
+    }).then((m) => { answered = Date.now(); log(`probe ${s()} s ${JSON.stringify(m)}`); }, (e) => log(`probe ${s()} s: ${String(e.message ?? e).split('\n')[0]}`));
+  }, 1000);
   return () => clearInterval(id);
 }
 /** A take's length: a range's exactly (its ticks at its dt), a live track's its seconds, else the asked seconds. */
@@ -124,7 +134,9 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       playedAt = Date.now(); onPlay?.();
       // `until`: a promise that ends the take early, once what it films is done (a trial's play), `seconds` at most
       until?.then(() => page.evaluate(() => window.__lvStop?.()).catch(() => {}));
-      const unprobe = probe ? probeMemory(page, log) : () => {};
+      const cdp = probe ? await page.context().newCDPSession(page) : null;
+      if (cdp) await cdp.send('Debugger.enable');
+      const unprobe = probe ? probeMemory(page, log, cdp) : () => {};
       try { pacing = await page.evaluate(async ({ seconds, fps, mbps }) => {
         const canvas = document.querySelector('canvas[aria-label="Live 3D view of the world"]');
         if (!canvas) throw Error('no world canvas');
