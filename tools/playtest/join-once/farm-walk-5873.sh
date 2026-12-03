@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # TEMPORARY (#5873): the dance's join-once walk as one test farm job, each Soul in its own body. Removed in a normal
 # commit before the PR is ready. Run by farm-exec in this lane's checkout. Writes only this checkout (node_modules,
-# builds, the body importer's own scratch under .local/import-body, which it removes itself) and one new folder under
+# v2/web's own node_modules from its lockfile, builds, the body importer's own scratch under .local/import-body, which it removes itself) and one new folder under
 # FARM_DATA, whose path it prints. Fake minds, loopback only.
 set -euo pipefail
 OUT="$FARM_DATA/5873-dance-$1"
@@ -20,6 +20,7 @@ cat "$OUT/engine-build.json"
 V2_BIN="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).bin)' "$OUT/engine-build.json")"
 SOULS_REPLICA_PKG="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).pkg)' "$OUT/engine-build.json")"
 export V2_BIN SOULS_REPLICA_PKG
+npm install --prefix v2/web --no-audit --no-fund
 node v2/tools/import-body/presets.ts --out "$OUT/bodies"
 node --test tools/playtest/join-once/join-once.test.mjs v2/client/src/together/join.test.mjs
 FILM=()
