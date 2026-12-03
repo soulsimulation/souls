@@ -70,6 +70,7 @@ const PROBE = () => {
     const render = r.render;
     r.render = function (scene, camera) {
       const s = CS.get(r.domElement), rt = r.getRenderTarget();
+      if (s && !rt && scene?.isScene) R3.last = { r, scene, camera };
       if (s && s.f.r3.length < 12) {
         s.f.r3.push({ rt: rt ? rt.width + 'x' + rt.height + ':' + rt.samples : 'canvas', cam: camera?.type, fin: !!camera && fin(camera.projectionMatrix) && fin(camera.matrixWorldInverse) && fin(camera.projectionMatrixInverse), near: camera?.near, far: camera?.far, aspect: camera?.aspect && +camera.aspect.toFixed(3), scene: scene?.isScene ? scene.children.length : null, bg: scene?.background ? (scene.background.isColor ? 'color' : 'tex') : null, vis: scene?.visible });
         if (rt && s.f.r3.length <= 4) { R3.r = r; if (!R3.frame.includes(rt)) R3.frame.push(rt); }
@@ -100,6 +101,31 @@ const PROBE = () => {
   const lit2d = (c) => { lc.drawImage(c, 0, 0, 16, 9); const d = lc.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); return lit; };
   const labels = () => { const out = []; for (const ref of scenes) { const sc = ref.deref(); if (sc) sc.traverse((o) => { if (o.isCSS2DObject && o.visible && o.element?.textContent) { o.updateWorldMatrix(true, false); const e = o.matrixWorld.elements; out.push({ text: (o.element?.textContent ?? '').slice(0, 24), p: [+e[12].toFixed(3), +e[13].toFixed(3), +e[14].toFixed(3)] }); } }); } return out; };
   window.__d5820labels = labels;
+  // on a black frame: the GL state the composite left (it is the last draw of the frame), its texture units against the
+  // textures it should sample, then the composite drawn again as it is, and again after three's state is reset
+  const glState = (gl) => {
+    try {
+      const P = (p) => { const v = gl.getParameter(p); return v && typeof v === 'object' && 'length' in v ? Array.from(v) : (typeof v === 'object' && v !== null ? true : v); };
+      const out = { err: gl.getError(), lost: gl.isContextLost(), vp: P(gl.VIEWPORT), blend: P(gl.BLEND), cull: P(gl.CULL_FACE), front: P(gl.FRONT_FACE), cullMode: P(gl.CULL_FACE_MODE), mask: P(gl.COLOR_WRITEMASK), depth: P(gl.DEPTH_TEST), stencil: P(gl.STENCIL_TEST), scissor: P(gl.SCISSOR_TEST), discard: P(gl.RASTERIZER_DISCARD), fb: P(gl.FRAMEBUFFER_BINDING), drawBuf: P(gl.DRAW_BUFFER0), vao: P(gl.VERTEX_ARRAY_BINDING), prog: P(gl.CURRENT_PROGRAM) };
+      const L = R3.last, R = L?.r, mat = L?.scene?.children?.[0]?.material, prog = gl.getParameter(gl.CURRENT_PROGRAM);
+      const want = (t) => (R && t ? R.properties.get(t).__webglTexture : null);
+      const tex = { tColor: want(mat?.uniforms?.tColor?.value), tAo: want(mat?.uniforms?.tAo?.value) };
+      const at = (name) => { try { const loc = prog && gl.getUniformLocation(prog, name); return loc ? gl.getUniform(prog, loc) : 'none'; } catch (e) { return 'e'; } };
+      out.uniforms = { tColor: at('tColor'), tAo: at('tAo'), uStrength: at('uStrength'), uDebug: at('uDebug') };
+      out.matIsComposite = !!mat?.uniforms?.tColor;
+      const active = gl.getParameter(gl.ACTIVE_TEXTURE);
+      out.units = [];
+      for (let u = 0; u < 4; u++) { gl.activeTexture(gl.TEXTURE0 + u); const b = gl.getParameter(gl.TEXTURE_BINDING_2D); out.units.push({ u, is: b === tex.tColor ? 'tColor' : b === tex.tAo ? 'tAo' : b ? 'other' : 'none', sampler: !!gl.getParameter(gl.SAMPLER_BINDING) }); }
+      gl.activeTexture(active);
+      if (R && L) {
+        const prev = R.getRenderTarget();
+        R.setRenderTarget(null); R.render(L.scene, L.camera); out.replayLit = glLit(gl); out.replayErr = gl.getError();
+        R.resetState(); R.setRenderTarget(null); R.render(L.scene, L.camera); out.resetLit = glLit(gl);
+        R.setRenderTarget(prev);
+      }
+      return out;
+    } catch (e) { return { error: String(e).slice(0, 120) }; }
+  };
   let main = null, frames = 0, black = 0, noDraw = 0, last = 0, controls = 0;
   const hist = [], dts = [];
   const mc = new MessageChannel();
@@ -117,6 +143,7 @@ const PROBE = () => {
     if (!f.drawFB0 && !f.blitFB0) noDraw++;
     const rec = { t: +(now - T0).toFixed(1), lit, ...f, w: main.width, h: main.height };
     hist.push(rec); if (hist.length > 4) hist.shift();
+    if (lit <= 8 && black < 6) console.log('[d5820] state ' + JSON.stringify({ n: black + 1, ...glState(s.gl) }));
     if (lit <= 8) { black++; const gl = glLit(s.gl), again = lit2d(main); console.log('[d5820] black ' + JSON.stringify({ n: black, frames, glLit: gl, drawImageAgain: again, targets: rtLit(rts), r3: f.r3, dpr: window.__soulsAdaptive?.pixelRatio ?? null, adaptiveLog: window.__soulsAdaptive?.log?.slice(-3) ?? null, vis: document.visibilityState, hist })); }
     else if (frames % 300 === 0 && controls++ < 12) console.log('[d5820] control ' + JSON.stringify({ t: rec.t, lit, glLit: glLit(s.gl), targets: rtLit(rts), r3: f.r3 }));
   };
