@@ -503,7 +503,7 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     let mut session = configure(&obj(vec![
         ("op", text("configure")),
-        ("entries", entries),
+        ("entries", entries.clone()),
         ("catalogue", text(CATALOGUE)),
         ("catalogueAbsent", J::Bool(false)),
         (
@@ -582,7 +582,10 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
     session
         .command(&obj(vec![
             ("op", text("part")),
-            ("bytes", text(hex(&encode(&Value::Map(encoded)).unwrap()))),
+            (
+                "bytes",
+                text(hex(&encode(&Value::Map(encoded.clone())).unwrap())),
+            ),
             ("deferred", J::Bool(true)),
         ]))
         .unwrap();
@@ -595,4 +598,19 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
         "{}",
         changed.to_json()
     );
+    // Opt-in fixture export for the JS/native pipe smoke; these are public records only.
+    if std::env::var("RACK_OBSERVER_FIXTURE").as_deref() == Ok("1") {
+        println!(
+            "RACK_PUBLIC_FIXTURE:{}",
+            obj(vec![
+                ("entries", entries),
+                ("catalogue", text(CATALOGUE)),
+                ("anchor", text(format!("{}.8", "73".repeat(16)))),
+                ("header", text(hex(header.stored()))),
+                ("baseline", text(hex(&base))),
+                ("part", text(hex(&encode(&Value::Map(encoded)).unwrap()))),
+            ])
+            .to_json()
+        );
+    }
 }

@@ -1,0 +1,51 @@
+// Scoped integration smoke using a native-produced public fixture and prebuilt observer.
+// First run the incremental native test with RACK_OBSERVER_FIXTURE=1 into a local log.
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {resolve,join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {decode,encode} from '../../../apps/web/src/v2-engine/source/profile.ts';
+import {localOutputPath} from './input-path.mjs';
+import {startPublicObserver,invariantFields} from './physical-observer.mjs';
+
+const root=resolve(import.meta.dirname,'../../..');
+const [fixtureLog,executable]=process.argv.slice(2);
+if(!fixtureLog||!executable)throw new Error('native fixture log and prebuilt observer required');
+const line=readFileSync(localOutputPath(root,fixtureLog),'utf8').split('\n').find(s=>s.startsWith('RACK_PUBLIC_FIXTURE:'));
+if(!line)throw new Error('native public fixture missing');
+const fixture=JSON.parse(line.slice('RACK_PUBLIC_FIXTURE:'.length));
+const output=localOutputPath(root,join(root,'.local/5737-observer/adapter-smoke'));
+const worldDir=join(output,'world');
+mkdirSync(join(worldDir,'entries'),{recursive:true});
+const hash=b=>createHash('sha256').update(b).digest();
+const facts=Buffer.from('{}'),catalogue=Buffer.from(fixture.catalogue),manifest=[];
+let serial=0;
+for(const entry of Object.values(fixture.entries)) {
+  const name=`entry-${serial++}.json`,bytes=Buffer.from(JSON.stringify(entry));
+  writeFileSync(join(worldDir,'entries',name),bytes);
+  manifest.push([Buffer.from(name),hash(bytes)]);
+}
+const header=decode(Buffer.from(fixture.header,'hex'));
+const boot=new Map([[1,Buffer.from('souls/public-boot/1')],[2,hash(facts)],[3,header.get(6)],[4,manifest],[7,hash(catalogue)]]);
+writeFileSync(join(worldDir,'boot'),encode(boot));
+writeFileSync(join(worldDir,'facts.json'),facts);
+writeFileSync(join(worldDir,'bodies.json'),catalogue);
+const env={BRAIN_MODE:'fake',DATA_DIR:output,TMPDIR:output,SOULS_HOME:output};
+const open=()=>startPublicObserver({root,executable,worldDir,output,anchorBody:fixture.anchor,env});
+const baseline={op:'baseline',header:fixture.header,baseline:fixture.baseline};
+let observer=open();
+try {
+  const first=await observer.observe([baseline]);
+  assert.equal(first.proved,true);assert.deepEqual(first.faults,[]);console.log('baseline passed');
+  const changed=await observer.observe([{op:'part',bytes:fixture.part,deferred:true},{op:'verify'}]);
+  assert.equal(changed.proved,true);
+  assert.equal(invariantFields(changed).stuck.length,1);console.log('incremental fault passed');
+  await assert.rejects(observer.observe([{op:'part',bytes:'00',deferred:false}]));
+  await assert.rejects(observer.observe([]),/public observer process failed/);
+} finally {await observer.close();}
+// Fingerprint failure must propagate before accepting physical state.
+writeFileSync(join(worldDir,'bodies.json'),Buffer.from('{}'));
+observer=open();
+try {await assert.rejects(observer.observe([baseline]),/catalogue fingerprint mismatch/);}
+finally {await observer.close();writeFileSync(join(worldDir,'bodies.json'),catalogue);}
+console.log('PASS: native baseline, incremental physical fault, poisoned-stream refusal, and boot fingerprint refusal');
