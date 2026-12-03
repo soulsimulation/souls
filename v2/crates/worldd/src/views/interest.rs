@@ -40,8 +40,6 @@ pub struct Places {
     bodies: BTreeSet<Id>,
     /// Every node's pose as the log has it now, a thing's as well as a body's (#5788: what a slot is carried up by).
     poses: BTreeMap<Id, Pose>,
-    /// The nodes something stands on (a pose's surface): the floors a body in a slot is carried down to.
-    floors: BTreeSet<Id>,
     /// The bodies resting in a slot now.
     slotted: BTreeSet<Id>,
 }
@@ -65,21 +63,19 @@ impl Places {
     }
 
     /// Where body `id` is over a floor (#5788): one standing, the surface it stands on; one in a slot (a bench, a
-    /// lectern, a ride's seat), carried up through the thing it rests in, and what that rests in, to the first floor,
-    /// by their poses as the log has them now. The thing's own place stands for its slot's point, which the log does
-    /// not hold. `None` when no floor is found.
+    /// lectern, a ride's seat), carried up through the thing it rests in (and what that rests in, while it too rests
+    /// in a slot) to that thing's place: the surface it stands on, else its frame, as the engine's reach measures a
+    /// seated body's feet (`engine.rs` `feet_of`). By the poses as the log has them now; the thing's own place stands
+    /// for its slot's point, which the log does not hold. `None` when a thing's pose is not known.
     pub fn on_floor(&self, id: Id) -> Option<(Id, [i64; 2])> {
         let mut p = self.poses.get(&id)?;
         let mut at = p.position;
         for _ in 0..16 {
-            if let Support::Surface { surface, .. } = p.support {
-                return Some((surface, [at.x, at.z]));
-            }
-            let node = p.frame.node;
-            if self.floors.contains(&node) {
+            if p.support != Support::Slot {
+                let (node, _) = place(p);
                 return Some((node, [at.x, at.z]));
             }
-            let up = self.poses.get(&node)?;
+            let up = self.poses.get(&p.frame.node)?;
             at = up.position.plus(up.orientation.rotate(at).ok()?).ok()?;
             p = up;
         }
@@ -93,9 +89,6 @@ impl Places {
 
     /// Notes node `id`'s pose, a body's or a thing's.
     fn note(&mut self, id: Id, p: &Pose) {
-        if let Support::Surface { surface, .. } = p.support {
-            self.floors.insert(surface);
-        }
         self.poses.insert(id, *p);
     }
 

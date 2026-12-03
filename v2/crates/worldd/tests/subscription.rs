@@ -768,8 +768,9 @@ fn follow_all(hub: &mut Hub, bodies: &[Id]) -> Vec<(Id, usize)> {
 }
 
 /// #5788: the stage 3 hall. The speaker rests in the lectern's slot and four listeners in the benches' slots, each on
-/// its own thing's node, none on the hall's; a passer-by stands on the hall floor. The speaker says two lines: each
-/// listener, 4.18 m away over the floor, is sent both in order; the passer-by 6 m away neither.
+/// its own thing's node, none on the hall's; a passer-by stands on the hall floor, and a thing stands on the lectern.
+/// The speaker says two lines: each listener, 4.18 m away over the floor, is sent both in order; the passer-by 6 m
+/// away neither.
 #[test]
 fn h3_seated_listeners_hear_both_lines_from_the_lectern() {
     let (hall, lectern, left, right) = (id(1), id(2), id(3), id(4));
@@ -787,6 +788,8 @@ fn h3_seated_listeners_hear_both_lines_from_the_lectern() {
         w.create(lectern, "hall:lectern", stand(hall, 0, 4_000_000, 180_000)),
         w.create(left, "hall:bench", stand(hall, -1_400_000, 60_000, 0)),
         w.create(right, "hall:bench", stand(hall, 1_400_000, 60_000, 0)),
+        // Something stands on the lectern, as in the real hall: the lectern is a surface too, never the floor.
+        w.create(id(5), "hall:notes", stand(lectern, 0, 300_000, 0)),
         w.create(speaker, BODY, seated(lectern, 0)),
         w.create(passer, BODY, stand(hall, 6_000_000, 4_000_000, 0)),
     ];
