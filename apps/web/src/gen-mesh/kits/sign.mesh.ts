@@ -11,7 +11,7 @@ import { apiPath } from '../../world-path.ts';
 import { artOf, brokenLinkLines, coverWhenReady, imageBroken, imageFailed, imageLoaded, videoTexture, whenImageFails } from '../art-media.ts';
 import { CHECKERS_CELL, checkersBoard, checkersSquare, frameMediaKind, gameSquare, gameStatus, notebookLine, NOTEBOOK_LINES_MAX, privateThing, pinSlot, signupSlot, signupPageStart, pollSlot, pollOptions, posterSlot, posterList, posterPaper, wantedSlot, wantedList, POSTER_W, POSTER_H, type WantedRec } from '@souls/world-compiler';
 import { posterMesh, posterAgeDays } from '../../../../../mars/viewer/app/engine-view/poster-sheet.ts';
-import { drawSlide, faceShows } from './slide.ts';
+import { drawSlide, faceShows, slideOf, wordsOf, type Slide } from './slide.ts';
 
 type Face = { at: [number, number, number]; w: number; h: number; yaw?: number; pitch?: number; bg?: string; ink?: string; font?: string; line?: number; media?: boolean; slot?: number; fadeDays?: number;
   /** #5766: a slide face (creator-kinds.ts `textFaces`): it shows the thing's text field `shows`, lit while it has words */
@@ -291,17 +291,19 @@ function faceMaterialFor(map: THREE.Texture, art: boolean): THREE.Material {
 const isFaceMaterial = (m: THREE.Material | undefined) => { const map = (m as THREE.MeshBasicMaterial | undefined)?.map, e = map ? faceMaterials.get(map) : undefined; return !!e && (e.std === m || e.art === m); };
 
 /** #5766: a slide face: its own canvas, drawn again whenever the field's words change (slide.ts `showWords`), with no
- *  rebuild of the thing. While it shows words a lit face glows (unlit material); empty, it is matte (`off`). */
-function slidePlane(entity: string, f: Face, index: number): THREE.Mesh {
+ *  rebuild of the thing. While it shows words a lit face glows (unlit material); empty, it is matte (`off`). Only the
+ *  live world's face is registered: a preview (God mode's ghost) or a canonical capture under the same thing's id draws
+ *  the words once and never replaces the live face; it lets go of its canvas when its geometry is disposed. */
+export function slidePlane(entity: string, f: Face, index: number, live = true): THREE.Mesh {
   const canvas = document.createElement('canvas'), texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8;
   const glow = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }), matte = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.85, metalness: 0 });
   const plane = new THREE.Mesh<THREE.PlaneGeometry, THREE.Material>(new THREE.PlaneGeometry(f.w, f.h), matte);
   plane.position.set(...f.at); plane.rotation.set(f.pitch ?? 0, f.yaw ?? 0, 0, 'YXZ'); plane.name = 'slide-face';
-  faceShows(entity, f.shows!, index, {
-    redraw(slide) { drawSlide(canvas, slide, f); texture.needsUpdate = true; plane.material = slide && f.lit ? glow : matte; plane.userData.slide = slide; },
-    dispose() { texture.dispose(); glow.dispose(); matte.dispose(); plane.geometry.dispose(); canvas.width = canvas.height = 0; },
-  });
+  const redraw = (slide: Slide | null) => { drawSlide(canvas, slide, f); texture.needsUpdate = true; plane.material = slide && f.lit ? glow : matte; plane.userData.slide = slide; };
+  const free = () => { texture.dispose(); glow.dispose(); matte.dispose(); canvas.width = canvas.height = 0; };
+  if (live) faceShows(entity, f.shows!, index, { redraw, dispose() { free(); plane.geometry.dispose(); } });
+  else { redraw(slideOf(wordsOf(entity, f.shows!))); plane.geometry.addEventListener('dispose', free); }
   return plane;
 }
 
@@ -316,7 +318,7 @@ registerMesh({
     const st = ctx.entity.state ?? {};
     const poweredOff=ctx.def.tags.includes('hand-powered-display')&&st.on===false;
     const text = typeof st.text === 'string' && st.text.trim() ? st.text.split('\n') : (ctx.def.components.sign?.lines ?? []);
-    faces.forEach((f, i) => { if (f.slide && f.shows) root.add(slidePlane(ctx.entity.id, f, i)); });
+    faces.forEach((f, i) => { if (f.slide && f.shows) root.add(slidePlane(ctx.entity.id, f, i, !ctx.canonicalContext && !ctx.preview)); });
     for (const f of faces) {
       if (f.slide) continue;
       let map: THREE.Texture;
