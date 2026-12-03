@@ -383,6 +383,13 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
         retry.s.read_exact(&mut len).unwrap();
         let mut frame = vec![0; u32::from_be_bytes(len) as usize];
         retry.s.read_exact(&mut frame).unwrap();
+        // The socket adds per-delivery timing in outer field 3; version and answer remain the exact
+        // retained durable frame. Timing is not part of receipt identity and is never logged.
+        let Value::Map(mut delivered) = decode(&frame).unwrap().value else {
+            panic!("answer frame");
+        };
+        delivered.remove(&3);
+        let frame = encode(&Value::Map(delivered)).unwrap();
         assert_eq!(
             &frame, expected_frame,
             "retry returns the exact durable final receipt"
