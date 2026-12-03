@@ -25,3 +25,13 @@ test('declared absence of a catalogue preserves the authoritative default contra
   const f=fixture(); f.boot.delete(7); f.catalogue=null;
   assert.equal(verifyPublicSupport(f).catalogue,null);
 });
+test('public boot accepts served dotted basenames but refuses path traversal', () => {
+  const f=fixture(), entry=f.entries.get('part.json');
+  f.entries=new Map([['eden.abacus.json',entry]]);
+  f.boot.set(4,[[bytes('eden.abacus.json'),hash(entry)]]);
+  assert.deepEqual(verifyPublicSupport(f).entries, {'test:part':{kind:'test:part'}});
+  for(const name of ['../part.json','sub/part.json','sub\\part.json','a..part.json']) {
+    f.entries=new Map([[name,entry]]);f.boot.set(4,[[bytes(name),hash(entry)]]);
+    assert.throws(()=>verifyPublicSupport(f),/entry name invalid/);
+  }
+});
