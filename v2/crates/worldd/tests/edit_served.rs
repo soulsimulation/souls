@@ -11610,5 +11610,7 @@ mod member_unloaded;
 
 #[path = "edit_served/parent_member_landing.rs"]
 mod parent_member_landing;
+#[path = "edit_served/ordinary_holder_leave.rs"]
+mod ordinary_holder_leave;
 #[path = "edit_served/pending_leave.rs"]
 mod pending_leave;
