@@ -1529,7 +1529,7 @@ impl Engine {
                 .map_or(&[], Vec::as_slice),
             (x.pos, x.rot),
             span,
-            pair,
+            &pair,
         )?;
         let mut walks = Vec::new();
         for (m, at) in hands.iter().zip(points) {
@@ -1600,8 +1600,8 @@ fn take_places(
     grips: &[grips::Grip],
     (origin, turn): (Vec3, replica::pose::Quat),
     span: Option<i64>,
-    bodies: [Id; 2],
-) -> R<[Vec3; 2]> {
+    bodies: &[Id],
+) -> R<Vec<Vec3>> {
     let Some(axis) = load.lies_along(turn)? else {
         // A part already standing uses the same declared holds and stances as the existing standing take.
         let holds = grips::assign(
@@ -1618,30 +1618,64 @@ fn take_places(
             .map(|body| {
                 let hold = holds
                     .iter()
-                    .find(|hold| hold.body == body)
-                    .ok_or_else(|| refusal("member.grip-missing", show(body)))?;
+                    .find(|hold| hold.body == *body)
+                    .ok_or_else(|| refusal("member.grip-missing", show(*body)))?;
                 let (point, _) = grips::stance(hold);
                 turn.rotate(point)
                     .and_then(|p| origin.plus(p))
                     .map_err(|e| refusal("member.pose", format!("{e:?}")))
             })
             .collect::<R<_>>()?;
-        return Ok([points[0], points[1]]);
+        return Ok(vec![points[0], points[1]]);
     };
     let middle = turn
         .rotate(load.middle)
         .and_then(|p| origin.plus(p))
         .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
     let [back, front] = span.map_or_else(|| load.places(), |s| [-s, s]);
-    Ok([front, back].map(|along| {
-        let p = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
-        Vec3::new(p[0], 0, p[1])
-    }))
+    Ok([front, back]
+        .map(|along| {
+            let p = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
+            Vec3::new(p[0], 0, p[1])
+        })
+        .to_vec())
 }
 
 #[cfg(test)]
 mod selection_tests {
     use super::*;
+
+    #[test]
+    fn cloth_take_places_include_every_required_side_carrier() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/carpentry/shade_cloth.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let bodies = [1, 2, 3, 4].map(|n| Id::new(replica::ids::Scope([1; 16]), n).unwrap());
+        let points = take_places(
+            &load,
+            &grips,
+            (Vec3::ZERO, replica::pose::Quat::IDENTITY),
+            None,
+            &bodies,
+        )
+        .unwrap();
+        assert_eq!(
+            points.len(),
+            bodies.len(),
+            "every required carrier must receive its existing approach station"
+        );
+        let axis = load
+            .lies_along(replica::pose::Quat::IDENTITY)
+            .unwrap()
+            .unwrap();
+        for (point, place) in points[2..].iter().zip(load.side_places()) {
+            let expected = Load::stand_at([0, 0], axis, place);
+            assert_eq!(*point, Vec3::new(expected[0], 0, expected[1]));
+        }
+    }
 
     #[test]
     fn a_shade_rail_approach_keeps_the_load_clear_of_the_bent_posts() {
@@ -1660,7 +1694,7 @@ mod selection_tests {
             &grips,
             (Vec3::new(4_700_000, 0, 0), Quat::IDENTITY),
             None,
-            bodies,
+            &bodies,
         )
         .unwrap();
         let crew = Crew {
@@ -1722,7 +1756,7 @@ mod selection_tests {
             &grips,
             (Vec3::ZERO, replica::pose::Quat::IDENTITY),
             None,
-            bodies,
+            &bodies,
         )
         .expect("a standing bent can be taken without a raise");
         assert_eq!(
