@@ -30,8 +30,6 @@ step node v2/tools/import-body/presets.ts --out "$out/bodies" || exit 1
 echo "== load $(cat /proc/loadavg) of $(nproc) CPUs"
 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used --format=csv,noheader
 echo "== farm jobs:"; ps -eo args | grep "^bash bin/farm-exec " | cut -d' ' -f3 | sort | uniq -c
-load=$(cut -d' ' -f1 /proc/loadavg)
-if [ "$(node -e 'console.log(+process.argv[1] < +process.argv[2] / 2 ? 1 : 0)' "$load" "$(nproc)")" != 1 ]; then echo "== loaded: $load; not filming"; exit 5; fi
 export LV_CHROME_ARGS="--no-sandbox --disable-dev-shm-usage --enable-gpu --use-gl=angle --use-angle=gl-egl"
 step timeout -k 30 1500 node tools/launch-video/farm-5820-film.mjs "$out/lv" "$out/bodies" "$name" "$seconds" 2> "$out/film.err"
 echo "== film exit $?"
