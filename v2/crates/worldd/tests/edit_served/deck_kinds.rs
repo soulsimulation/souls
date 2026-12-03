@@ -216,14 +216,37 @@ impl Yard {
     /// Each Soul named walks to its place, all at once; every walk ends there.
     fn walk(&mut self, to: &[(usize, (i64, i64))], what: &str) {
         let g = self.w.ground;
+        self.diag(&format!("DIAG5808 before {what}"));
         for (k, (dx, dz)) in to {
             let p = self.at(*dx, *dz);
             self.hands[*k].walk_to(g, p);
         }
         for (k, _) in to {
             let got = socket_end(&mut self.hands[*k].s);
+            if got.kind != 1 {
+                self.diag(&format!("DIAG5808 after {what}"));
+            }
             assert_eq!(got.kind, 1, "{what}: Soul {}: {got:?}", k + 1);
         }
+    }
+
+    // DIAG5808: every Soul's last logged place, mm from the bay's middle (diagnostic only, not a result).
+    fn diag(&self, what: &str) {
+        let bodies: Vec<Id> = self.w.souls.iter().map(|s| body_of(&self.w, *s)).collect();
+        let mut at = vec![None; bodies.len()];
+        for p in logged(&self.w) {
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(k) = bodies.iter().position(|x| *x == b) {
+                        at[k] = Some((
+                            pose.position.x / 1000 - self.x,
+                            pose.position.z / 1000 - self.z,
+                        ));
+                    }
+                }
+            }
+        }
+        println!("{what}: {at:?}");
     }
 
     /// A carry crew Soul `a` offers on the open ground to `others`, who each accept.
