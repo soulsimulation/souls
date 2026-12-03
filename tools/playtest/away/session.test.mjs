@@ -27,3 +27,9 @@ test('controlled outage is explicit and requires its candidate inbox configurati
   await assert.rejects(prepareSession({ ...options, scene: 'closed-lid' }), /explicit candidate kept inbox/);
   await assert.rejects(prepareSession({ ...options, scene: 'long-wake', keptInbox: true }), /closed-lid catalog scene/);
 });
+
+test('multi-directors opt-in rejects incompatible scenes and population before fixture access', async () => {
+  const options = {manifest:'must-not-be-read',out:'must-not-be-created',multiDirectors:true};
+  await assert.rejects(prepareSession({...options,scene:'five-souls',souls:8}), /Multi-director/);
+  await assert.rejects(prepareSession({...options,scene:'dinner-talk',souls:21}), /Multi-director/);
+});

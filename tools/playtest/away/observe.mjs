@@ -6,6 +6,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { pinnedFixture } from './smoke.mjs';
 import { outputFolder } from './run.mjs';
 import { pressureSampler } from './pressure.mjs';
+import { speechCursor } from './multi.mjs';
 export const evidenceLine = row => JSON.stringify(row, (_key, value) => typeof value === 'bigint' ? value.toString() : value) + '\n';
 export const publicPose = node => Object.fromEntries(['id', 'kind', 'parent', 'slot', 'pos', 'rot', 'at', 'soul', 'name'].filter(k => node[k] !== undefined).map(k => [k, node[k]]));
 
@@ -18,6 +19,8 @@ export async function observe({ session, quietWindow = false, unmeasured = false
   const write = row => appendFileSync(join(out, 'observations.jsonl'), evidenceLine(row), { mode: 0o600 });
   let browser, viewer, camera, startedAt, pressureFree = true, failure = null;
   const samplePressure = pressureSampler();
+  const speech = s.multi ? speechCursor() : null;
+  const captureSpeech = () => { if (speech) for (const row of speech.take(viewer.said())) write({ type: 'public-utterance', observedAt: Date.now(), ...row }); };
   try {
     viewer = await streamViewer({ world: s.world, pkg: f.pkg });
     browser = await openBrowser({ serverRoot: f.checkout });
@@ -33,10 +36,15 @@ export async function observe({ session, quietWindow = false, unmeasured = false
       signal?.throwIfAborted();
       const at = Date.now();
       write({ type: 'public-stream', at, played: viewer.played, parts: viewer.parts, errors: viewer.errors.length, target: lineage(s.seats[0].body), dinner: lineage(s.bindings.dinner), hall: lineage(s.bindings.hall) });
+      if (s.multi) {
+        captureSpeech();
+        write({ type: 'directed-public-bodies', at, owners: s.multi.owners.map(owner => ({ ownerIndex: owner.index, souls: owner.souls.map(soul => ({ ...soul, lineage: lineage(soul.body) })) })) });
+      }
       if (at >= nextPressure) { const p = samplePressure(); pressureFree &&= p.pressureFree; write({ type: 'pressure', ...p }); nextPressure = at + 5000; }
       await new Promise(ok => setTimeout(ok, 1000));
     }
     await camera.page.screenshot({ path: join(out, 'page-end.png') });
+    captureSpeech();
     write({ type: 'public-speech', at: Date.now(), words: viewer.said() });
     browser.markComplete();
   } catch (e) { failure = String(e.stack); writeFileSync(join(out, 'error.log'), failure, { mode: 0o600 }); throw e; }

@@ -16,3 +16,5 @@ behavioral, quiet-machine and closed-lid proof remain separate.
 Address inbox readiness speech with the bound public body ID.
 Author a default-off controlled daemon outage using the pinned dispatcher turn
 lock, with explicit timing and release evidence; physical sleep remains unproved.
+Prepare an opt-in three-owner director cast with isolated queues and immutable
+wake authority, original per-owner deadlines and complete public speech evidence.

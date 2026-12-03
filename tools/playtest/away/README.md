@@ -378,3 +378,76 @@ never requests process arguments or environments. Generic runtimes can host
 tests and cannot be classified from executable names: quiet coordination is
 required in addition to these samples. Browser and fixture CPU are included in
 host totals; the observer counter does not include browser child processes.
+
+## Three directors in one public world
+
+The default remains one owner director and eight public Souls. The separate
+candidate-only opt-in prepares exactly 21 public Souls, 15 directed by three
+Terra directors in the first three five-Soul homes, and six inactive Souls:
+
+```sh
+node tools/playtest/away/session.mjs --manifest "$MANIFEST" --out "$RUN" \
+  --scene five-souls --souls 21 --multi-directors --model gpt-6.1-terra
+```
+
+Use two fresh worlds for the two measured repeats. Other scenes, counts, models,
+controller modes and the historical baseline are refused. Preparation starts
+no director or model. `fixture-ready.json.multi.owners` contains three separate
+setup actors, prompts, owner homes, bridge bins, queues and command scopes.
+Each setup prompt contains only the served-guide/client instructions and the
+unchanged generic catalog owner ask. No owner receives another owner's prompt,
+queue, wrapper or request authority.
+
+The root keeps the fixture and wide recorder alive throughout all three actual
+directors and cleanup. With the `multi` record loaded from fixture readiness,
+call `recordMultiStart({multi, ownerIndex, initialOwnerAskAt})` immediately before
+each actual ordinary owner ask. This is immutable per owner; each deadline is
+its own original ask plus 300 seconds, even if a director waits for a slot.
+Launch the owner's `promptFile` with actual Terra/high and record real actor
+identity and intervals using `recordMultiResult({multi, ownerIndex, result})`.
+Results require the exact `home`, `actorFolder`, `actor`, `model`, `effort`,
+`phase` (`setup` or `wake`), `status`, `startedAt` and `endedAt`. Do not infer
+execution from queue creation or actor allocation.
+
+For an actual installed-dispatcher queue request, call
+`prepareMultiWake({multi, ownerIndex, requestId})` and give a fresh director only
+its returned prompt. The helper reads that owner's request file, verifies the
+exact home/revision/model and dispatcher authority, refuses expired/cancelled/
+answered requests and refuses an existing actor folder. Its wrapper embeds the
+request authority once; there is no ordinary-owner fallback. Wake results also
+require `requestId` and the returned actor folder; a verified result is written
+to that owner's matching response file only while the request is eligible.
+Response bytes are prepared privately and published atomically without replacing
+an existing response. Actual terminal execution history remains recordable after
+expiry, cancellation or a prior answer, with the true outcome and interval;
+inactive requests are not answered or resurrected, and duplicate execution
+history is refused. Never fabricate a wake when none is
+requested. Helpers are exported from `multi.mjs`; root owns collaboration
+creation, cancellation and actual completion attestation.
+
+Use `readMultiExecutions(multi)` and
+`multiEvidence({multi, executions, speech})` for original deadlines, actual
+execution intervals, slot delays, observed overlap, per-home dispatcher request
+and bridge-result rows, and distinct observed/completed wake counts. This is
+an evidence summary, not an automatic behavioral PASS. It attributes each
+expected own-name utterance to its public body and owner, preserves duplicates,
+all other utterances and the six inactive bodies' speech. Command journals and
+film still require review for unasked acts and correct timing; public stream
+speech time is not silently converted to wall time.
+
+For this mode the owned observer records each newly appended public utterance
+and all 15 body lineages during the film. The inspected candidate stream helper
+retains speech without a cap; repeated identical utterances remain separate.
+A shrinking retention list fails observation instead of silently dropping
+speech. The wide film must show readable relevant action; public stream rows
+cannot substitute for inspected, uncut real-speed video. Inspect framing before
+the owner asks and retain film through every owner's final required evidence.
+
+Before session cleanup, root must stop/wait for every actual director and
+record its terminal outcome. Session cleanup closes all three command scopes
+before the existing fixture closes all five homes. Independently verify every
+home's jobs disabled/removed and all owned daemon PIDs exited; helper resolution
+alone does not establish cleanup. Report 21 public Souls, 15 directed Souls,
+three actual directors and six inactive Souls only if observed. Throughput,
+even/uneven load and broader behavior remain UNKNOWN. This stage is authored;
+no several-director film or runtime result is implied.
