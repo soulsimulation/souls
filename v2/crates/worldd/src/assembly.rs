@@ -4775,3 +4775,80 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod turn_admission_tests {
+    use super::*;
+    #[test]
+    fn relocated_beam_set_in_walks_keep_their_actual_contacts() {
+        use crate::assembly::{Crew, Stood, out_of_reach, ways_turning};
+        use replica::pose::Quat;
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = sim::activity::carry::grips::grips_of(&entry).unwrap();
+        let bodies = [1, 2].map(|n| Id::new(replica::ids::Scope([0x66; 16]), n).unwrap());
+        // First admitted set-in after both accepted creator relocations in the one-beam fixture.
+        let feet = [
+            Vec3::new(66_129_000, 0, -23_705_000),
+            Vec3::new(64_537_307, 0, -23_677_532),
+        ];
+        let held = (
+            Vec3::ZERO,
+            Quat::new(761_710_883, 0, 756_781_366, 0).unwrap(),
+        );
+        let crew = Crew {
+            load: &load,
+            grips: &grips,
+            front: Stood {
+                body: bodies[0],
+                feet: feet[0],
+                reach: 2_060_000,
+            },
+            back: Stood {
+                body: bodies[1],
+                feet: feet[1],
+                reach: 2_060_000,
+            },
+            sides: &[],
+        };
+        let carriers = crew.carriers(held).unwrap();
+        let from = (
+            Vec3::new(65_333_153, 1_050_000, -23_691_266),
+            Quat::new(1_073_701_915, 0, 9_257_608, 0).unwrap(),
+        );
+        let to = (
+            Vec3::new(64_428_000, 500_000, -24_000_000),
+            Quat::new(761_710_883, 0, -756_781_366, 0).unwrap(),
+        );
+        out_of_reach(&carriers, from).expect("actual starting contacts are in reach");
+        let walks = match ways_turning(
+            &carriers,
+            bodies,
+            from.0,
+            to.0,
+            (from.1, to.1),
+            &|_, _, _| true,
+        ) {
+            Ok(walks) => walks,
+            Err(reason) => {
+                assert_eq!(reason.name, "part.grip-out-of-reach");
+                return;
+            }
+        };
+        let finished: Vec<_> = carriers
+            .iter()
+            .map(|c| crate::assembly::Carrier {
+                feet: walks
+                    .iter()
+                    .find(|w| w.body == c.body)
+                    .map_or(c.feet, |w| w.to),
+                ..*c
+            })
+            .collect();
+        out_of_reach(&finished, to)
+            .expect("admitted set-in walks must reach their actual final contacts");
+    }
+}
