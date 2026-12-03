@@ -14,6 +14,7 @@ A tool's own sidecar (`<clip>.json`: local addresses, page errors, pacing) stays
 | --- | --- | --- |
 | `schema` | `souls-recording-meta/1` | always |
 | `producer` | `{tool, commit}`: the tool and the repository commit it ran from | always (`commit` outside a checkout: left out) |
+| `recording` | `{id}`: the staged recording a clip was filmed or re-shot from (`tools/launch-video/reshoot.mjs`) | staged scenes and re-shoots |
 | `world` | `{id}` from the page's address (`/w/<id>/`), or `{template}` for a staged world | when known |
 | `place` | `{id, x, z}` | when known |
 | `worldTime` | `{from, to, unit}`: world ticks (`unit: tick`) or the world clock as the camera opened | when known |
@@ -33,6 +34,7 @@ Unknown fields are left out, never guessed. Page addresses, Soul ids and file pa
 | Camera reel (`tools/camera-reel/run.mjs`) | `aligned/<variant>.mp4`, `<scene>.side.mp4` | `….mp4.meta.json` |
 | Camera reel montage (`tools/camera-reel/montage.mjs`) | `montage.mp4` | `montage.mp4.meta.json` |
 | Staged scenes and spans (`tools/launch-video/capture.mjs`, `scene.mjs`) | `<name>.mp4` | `<name>.mp4.meta.json` |
+| Re-shoots (`tools/launch-video/reshoot.mjs`) | `reshoots/<from>-<to>s-<aspect>-<camera>….mp4` | `….mp4.meta.json` |
 | Playtest cameras (`tools/playtest/observer/browser.mjs`, fields in `tools/playtest/record/recording-meta.mjs`) | `recordings/<camera>.webm` | `<camera>.webm.meta.json` |
 | Stream recordings (`tools/stream/stream.mjs --keep` or `--record`, on `stop`) | `.local/stream-recordings/<OBS name>.mp4` | `<OBS name>.mp4.meta.json` |
 
