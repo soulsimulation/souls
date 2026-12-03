@@ -1736,12 +1736,15 @@ mod selection_tests {
         );
         let walkable = |_: Id, a: Vec3, b: Vec3| walk_clear(&fixed, a, b);
         let incoming = |at| node_way(&fixed, &load, 0, from, (at, yaw)).is_ok();
-        if let Some(at) = admitted_from_with_way(&carriers, bodies, from, to, &walkable, &incoming)
-        {
-            node_way(&fixed, &load, 0, from, (at, yaw)).expect(
-                "an offered rail approach must also clear the supporting posts with the load",
-            );
-        }
+        assert_eq!(
+            admitted_from_with_way(&carriers, bodies, from, to, &walkable, &incoming),
+            None,
+            "every left-rail set-in candidate crosses the opposite posts; use the existing feed fallback"
+        );
+        let right = (Vec3::new(850_000, to.0.y, 0), yaw);
+        let at = admitted_from_with_way(&carriers, bodies, from, right, &walkable, &incoming)
+            .expect("the near-side rail retains a clear existing approach");
+        node_way(&fixed, &load, 0, from, (at, yaw)).unwrap();
     }
 
     #[test]
