@@ -93,7 +93,8 @@
     0,
     319,
     0
-   ]
+   ],
+   "hand_offsets_mm": [[-100, 0, 0], [100, 0, 0]]
   },
   "grip_high": {
    "role": "grip",
@@ -101,7 +102,8 @@
     0,
     3339,
     0
-   ]
+   ],
+   "hand_offsets_mm": [[-100, 0, 0], [100, 0, 0]]
   },
   "seat_front_l_0": {
    "role": "joint",
