@@ -3234,7 +3234,7 @@ impl Clock {
                 .and_then(|m| m.as_ref())
                 .map(|m| Arc::clone(&m.maps.part));
             let done = checked.and_then(|pm| {
-                let commit = (|| -> R<_> {
+                let commit: R<_> = {
                     let maps = pm.map(|pm| pm.maps);
                     let (replica, structure) = (&mut self.replica, &self.structure);
                     // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
@@ -3276,7 +3276,7 @@ impl Clock {
                                 detail: String::new(),
                             })
                         })
-                })();
+                };
                 commit.map_err(crate::setdown::PartRefusal::from)
             });
             // A part whose walkers' maps went stale before its commit is prepared again from the world as it is then
