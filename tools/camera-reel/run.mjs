@@ -5,7 +5,7 @@
 // the takes joined side by side.
 //
 //   node tools/camera-reel/run.mjs (--scene <id>[,<id>…] | --set tuning|held-out) [--variants old,new]
-//        [--out <folder>] [--port 7440] [--jobs N] [--software]
+//        [--out <folder>] [--port 7440] [--jobs N] [--software | --gpu <name>]
 //
 // --variants  comma-separated names: `old` (the old Follow, `?camera=old`), `new` (the page's default, the new Follow
 //             since C13), or `name=query` for any other (`old,old-b=camera=old` films two pages of the old camera;
@@ -18,6 +18,12 @@
 //             ports (the first job's from --port, the next 20 above, …). For a machine with cores and a GPU to spare:
 //             the report's frame rates say whether it had them.
 // --software  record with SwiftShader instead of the machine's GPU.
+// --gpu       the GPU Chromium draws with: on macOS the ANGLE backend (`metal`, `gl`), on Linux an EGL device's render
+//             node (`/dev/dri/renderD129`) or an ANGLE backend (`gl-egl`, `vulkan`). The take names the renderer the
+//             page reports (`takes[].gl`), so a choice that did not take shows.
+//
+// Each seat of a scene wears a different body preset (`look set`, in seat order: casual, punk, woman, then again),
+// recorded in scene.json `looks_by_seat`.
 //
 // Per world template: the world is started once (the catalogue's template, exported to facts with its world's map; a
 // world that does not start is tried once more, then its scenes are reported not staged) and its scenes run back to
@@ -48,6 +54,7 @@ import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
 import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
 import { sidecar } from '../recording-meta/meta.mjs';
 import { openTake } from './take.mjs';
+import { LOOK_PRESETS } from '../../v2/client/src/cli/souls.mjs';
 import { renderLabels } from './labels.mjs';
 
 const FACTS = join(REPO_ROOT, '.local/camera-reel/facts');
@@ -131,11 +138,11 @@ async function setupStep(step, ctx, poll = true) {
 }
 
 /** Opens one take per variant (take.mjs); `takesReady` waits until every one is capturing. */
-function openTakes({ scene, variants, page, follow, dir, software }) {
+function openTakes({ scene, variants, page, follow, dir, software, gpu }) {
   const viewport = scene.shape === 'portrait' ? 'phone' : 'desktop', hour = loadCatalogue().conventions.light[scene.light] ?? '13:00';
   return variants.map((v) => {
     const url = variantUrl(page, { query: [v.query, `hour=${hour}`, 'camera-log=1'].filter(Boolean).join('&') }, follow);
-    return { variant: v, url, ...openTake({ url, name: v.name, dir, viewport, follow, software }) };
+    return { variant: v, url, ...openTake({ url, name: v.name, dir, viewport, follow, software, gpu }) };
   });
 }
 
@@ -147,10 +154,10 @@ async function takesReady(takes, log) {
   return takes;
 }
 
-/** Ends the takes. → seconds until every take was written */
-async function endTakes(takes) {
+/** Ends the takes (`startMs` the scene's start). → seconds until every take was written */
+async function endTakes(takes, startMs) {
   const t0 = Date.now();
-  await Promise.all(takes.map(async (t) => { t.meta = await t.stop().catch((e) => { t.error = String(e?.message ?? e); return null; }); }));
+  await Promise.all(takes.map(async (t) => { t.meta = await t.stop({ startMs }).catch((e) => { t.error = String(e?.message ?? e); return null; }); }));
   return +((Date.now() - t0) / 1000).toFixed(1);
 }
 
@@ -213,7 +220,7 @@ export async function stopWorld(world) {
 }
 
 /** Stages and films one scene on a running world. → its record (also written to <dir>/scene.json) */
-export async function runScene(scene, { cat, world, variants, out, labels, software = false, say = (s) => console.error(s) }) {
+export async function runScene(scene, { cat, world, variants, out, labels, software = false, gpu = null, say = (s) => console.error(s) }) {
   const dir = resolve(out, scene.id), t0 = Date.now();
   for (const d of ['aligned']) rmSync(join(dir, d), { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -241,6 +248,14 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
       world.used.add(id);
     }
     record.bodies_by_seat = Object.fromEntries(scene.souls.map((id) => [id, world.bodies[id]]));
+    // each seat of the scene its own body preset, in seat order (only three exist: a scene of four or more repeats
+    // them); a look not set is recorded with its state, not failed
+    record.looks_by_seat = {};
+    for (const [i, id] of scene.souls.entries()) {
+      const preset = LOOK_PRESETS[i % LOOK_PRESETS.length];
+      const { answer, state } = await toEnd(seats[id], ['look', 'set', preset], { until: Date.now() + 60_000, log: ctx.log });
+      record.looks_by_seat[id] = state === 'done' ? preset : { preset, state, code: answer?.code ?? answer?.reason ?? null };
+    }
     for (const [alias, spec] of Object.entries(scene.things ?? {})) {
       const found = await seats[scene.souls[0]].cli('find', spec.name, '--limit', '50');
       const m = matchThing(found.found, spec);
@@ -254,7 +269,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     const s0 = Date.now();
     // the pages open (a minute or more on a busy machine) while the setup places the Souls
     const follow = scene.camera?.mode === 'follow' ? seats[scene.camera.subject].soul : null;
-    takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software });
+    takes = openTakes({ scene, variants, page: world.old.page, follow, dir, software, gpu });
     const opened = takesReady(takes, log).then(() => Date.now());
     opened.catch(() => {});
     for (const step of before) await setupStep(step, sctx);
@@ -288,7 +303,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     const w0 = Date.now(), endTick = startTick === null ? null : startTick + scene.length_s / TICK_S;
     while (endTick !== null && Date.now() - w0 < scene.length_s * 1000 && (await Promise.all(takes.map((t) => t.tick()))).some((k) => k === null || k < endTick)) await sleep(500);
     record.timings.catchUpS = +((Date.now() - w0) / 1000).toFixed(1);
-    record.timings.closeS = await endTakes(takes);
+    record.timings.closeS = await endTakes(takes, startMs);
     await Promise.race([playing, sleep(5000)]);
   } catch (e) {
     record.reason = e instanceof StageError ? e.message : `error: ${String(e?.message ?? e).slice(0, 400)}`;
@@ -316,10 +331,13 @@ function cut(scene, record, takes, dir, labels, log) {
       const camLog = { ...JSON.parse(readFileSync(camlog, 'utf8')), scene: scene.id, variant: t.variant.name, bodies_by_seat: record.bodies_by_seat };
       writeFileSync(camlog, JSON.stringify(camLog));
       const startedAtMs = t.meta.frames[0].at, ticks = JSON.parse(readFileSync(join(dir, `${t.variant.name}.ticks.json`), 'utf8'));
-      return { name: t.variant.name, url: t.url, size: t.meta.size, gl: t.meta.gl.renderer, software: t.meta.gl.software, frames: t.meta.frames, rows: logRows(camLog), dropped: camLog.dropped, ticks, startedAtMs, durationSec: (t.meta.frames.at(-1).at - startedAtMs) / 1000 };
+      return { name: t.variant.name, url: t.url, size: t.meta.size, gl: t.meta.gl.renderer, software: t.meta.gl.software, gpu: t.meta.gl.gpu, faults: t.meta.faults, frames: t.meta.frames, rows: logRows(camLog), dropped: camLog.dropped, ticks, startedAtMs, durationSec: (t.meta.frames.at(-1).at - startedAtMs) / 1000 };
     });
     const during = { fromMs: record.startMs, toMs: record.startMs + scene.length_s * 1000 };
-    record.takes = got.map(({ name, url, size, gl, software, frames, rows, dropped, ticks }) => ({ name, url, size, gl, software, frames: frames.length, logRows: rows.length, dropped, tickRows: ticks.length, fps: drawnFps(rows, during) }));
+    // the take's faults (take.mjs): its first 20 page errors with their count, every lost or restored context, white
+    // and unlit frames
+    const faults = ({ errors, ...f }) => ({ ...f, errorCount: errors.length, errors: errors.slice(0, 20) });
+    record.takes = got.map(({ name, url, size, gl, software, gpu, faults: f, frames, rows, dropped, ticks }) => ({ name, url, size, gl, software, gpu, faults: faults(f), frames: frames.length, logRows: rows.length, dropped, tickRows: ticks.length, fps: drawnFps(rows, during) }));
     record.lowFps = record.takes.filter((t) => !(t.fps.medianFps >= LOW_FPS)).map((t) => t.name);
     log(`drawn: ${record.takes.map((t) => `${t.name} ${t.fps.medianFps} fps median, ${t.fps.p5Fps} 5th percentile, ${t.gl}`).join('; ')}${record.lowFps.length ? ` — UNDER ${LOW_FPS} FPS: ${record.lowFps.join(', ')}` : ''}`);
     const a = alignFrames(got, { startEpochMs: record.startMs, lengthS: scene.length_s });
@@ -350,7 +368,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--software') o.software = true;
-    else if (['--scene', '--set', '--variants', '--out', '--port', '--jobs', '--part'].includes(k)) o[k.slice(2)] = argv[++i];
+    else if (['--scene', '--set', '--variants', '--out', '--port', '--jobs', '--part', '--gpu'].includes(k)) o[k.slice(2)] = argv[++i];
     else throw Error(`unknown argument ${k}`);
   }
   return o;
@@ -380,7 +398,7 @@ if (isMain(import.meta.url)) {
       for (let next; (next = queue.shift());) {
         const [i, [name, list]] = next;
         mkdirSync(join(out, '_worlds', name), { recursive: true });
-        const child = spawn(process.execPath, [process.argv[1], '--scene', list.map((s) => s.id).join(','), '--variants', o.variants ?? 'old,new', '--out', out, '--port', String(port + 20 * slot), '--part', name, ...(o.software ? ['--software'] : [])],
+        const child = spawn(process.execPath, [process.argv[1], '--scene', list.map((s) => s.id).join(','), '--variants', o.variants ?? 'old,new', '--out', out, '--port', String(port + 20 * slot), '--part', name, ...(o.software ? ['--software'] : []), ...(o.gpu ? ['--gpu', o.gpu] : [])],
           { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, V2_BIN: bin } });
         const end = async () => { child.kill('SIGTERM'); };
         running.add(end);
@@ -404,11 +422,11 @@ if (isMain(import.meta.url)) {
       report.worlds.push(row);
       for (const scene of list) {
         console.error(`== ${scene.n} ${scene.id} (${scene.world})`);
-        let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software });
+        let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu });
         if (!r.staged && scene.fallback && world.old) {
           console.error(`${scene.id}: ${r.reason}; trying its fallback`);
           const { note: _note, ...fields } = scene.fallback;
-          r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software })), fallback: true, firstReason: r.reason };
+          r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu })), fallback: true, firstReason: r.reason };
           writeFileSync(join(out, scene.id, 'scene.json'), JSON.stringify(r, null, 1));
         }
         const { commands: _c, ...brief } = r;
@@ -422,7 +440,7 @@ if (isMain(import.meta.url)) {
   }
   writeReport();
   for (const w of report.worlds) console.log(`${w.name.padEnd(20)} start ${w.startS ?? 'FAILED'} s (${w.attempts.length} attempt(s)), ${w.scenes} scene(s) in ${w.wallS} s: ${w.perSceneS} s a scene`);
-  const fps = (s) => (s.takes ?? []).map((t) => `${t.name} ${t.fps?.medianFps ?? '-'}/${t.fps?.p5Fps ?? '-'} fps${t.fps?.medianFps >= LOW_FPS ? '' : ' LOW'}${t.software && !o.software ? ' SOFTWARE GL' : ''}`).join(', ');
+  const fps = (s) => (s.takes ?? []).map((t) => `${t.name} ${t.fps?.medianFps ?? '-'}/${t.fps?.p5Fps ?? '-'} fps${t.fps?.medianFps >= LOW_FPS ? '' : ' LOW'}${t.software && !o.software ? ' SOFTWARE GL' : ''}${t.faults?.white.count ? ` WHITE ${t.faults.white.count}` : ''}${t.faults?.unlit.count ? ` UNLIT ${t.faults.unlit.count}` : ''}`).join(', ');
   for (const s of report.scenes) console.log([String(s.n).padStart(2), s.id.padEnd(32), s.staged ? (s.side ? 'filmed' : 'staged, not cut') : 'FAILED', s.align?.residual ? `residual ${s.align.residual.maxS}s` : '', fps(s), s.reason ?? s.cutError ?? ''].join('  '));
   const low = report.scenes.filter((s) => s.lowFps?.length);
   console.log(`${report.scenes.filter((s) => s.side).length}/${report.scenes.length} filmed in ${((Date.now() - t0) / 60000).toFixed(1)} min; frame rates are median/5th percentile drawn; ${low.length} scene(s) with a take under ${LOW_FPS} fps${low.length ? ` (${low.map((s) => s.id).join(', ')})` : ''}; ${reportFile}`);
