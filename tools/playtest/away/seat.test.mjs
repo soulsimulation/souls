@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { outputFolder, ROOT } from './run.mjs';
 import { installBridge } from './actor.mjs';
@@ -37,8 +37,10 @@ test('a seat environment is exactly the login, path and isolation variables', ()
   // A seat that skips eden.mjs still reaches only the fixture: the bridge shims first on PATH, the actor home as SOULS_HOME.
   assert.equal(env.PATH.split(':')[0], bridgeBin); assert.ok(env.PATH.endsWith('/bin')); assert.equal(env.SOULS_HOME, home);
   assert.ok(!('SOULS_AWAY_TURN_ID' in env));
+  // The seat's Bash tool reads no user rc that could put the real CLI back first: zsh with an empty ZDOTDIR in the actor.
+  assert.equal(seatEnv({ cwd, src: { ...src, SHELL: '/bin/bash' }, home, bridgeBin }).SHELL, '/bin/zsh'); assert.equal(env.ZDOTDIR, join(cwd, 'shell'));
   assert.throws(() => seatEnv({ cwd, src, bridgeBin })); assert.throws(() => seatEnv({ cwd, src, home }));
-  for (const k of Object.keys(env)) assert.ok(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'SHELL', 'TMPDIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'GIT_CEILING_DIRECTORIES', 'SOULS_HOME'].includes(k), k);
+  for (const k of Object.keys(env)) assert.ok(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'SHELL', 'ZDOTDIR', 'TMPDIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'GIT_CEILING_DIRECTORIES', 'SOULS_HOME'].includes(k), k);
 });
 
 test('a seat folder holding instructions, settings or MCP config is refused before any model starts', () => {
@@ -68,6 +70,11 @@ test('the seat check refuses loaded servers, skills, plugins, memory, hooks, the
   // The CLI may not report memory paths at all: that is recorded as unknown, never as clean.
   assert.deepEqual(seatCheck({ model: 'claude-sonnet', init, firstCallTokens: 1000, ctxMax: 2000 }).unknown, ['memory_paths']);
   assert.deepEqual(seatCheck({ model: 'claude-sonnet', init: { ...init, memory_paths: {} }, firstCallTokens: 1000, ctxMax: 2000 }).unknown, []);
+  // A partial first-call count stays null and unknown, and still fails when the reported parts alone exceed the limit.
+  const clean = { ...init, memory_paths: {} };
+  const partial = seatCheck({ model: 'claude-sonnet', init: clean, firstCallTokens: null, firstCallKnown: 1500, ctxMax: 2000 });
+  assert.equal(partial.ok, true); assert.deepEqual(partial.unknown, ['firstCallTokens']);
+  assert.equal(seatCheck({ model: 'claude-sonnet', init: clean, firstCallTokens: null, firstCallKnown: 2500, ctxMax: 2000 }).ok, false);
 });
 
 // A stand-in for the CLI: prints a stream like `claude -p --output-format stream-json --verbose`.
@@ -111,7 +118,13 @@ test('a seat journals its stream and records the exact model id, its own start a
     const missing = await runSeat({ ...base, model: 'claude-opus', text: 'x', label: 'family', executable: fakeClaude(out) });
     assert.equal(missing.status, 'failed');
     const partial = await runSeat({ ...base, model: 'claude-sonnet', text: 'x', label: 'partial', executable: fakeClaude(out, { partialUsage: true }) });
-    assert.equal(partial.firstCallTokens, null);
+    assert.equal(partial.firstCallTokens, null); assert.deepEqual(partial.check.unknown, ['memory_paths', 'firstCallTokens']);
+    assert.equal(seen.env.ZDOTDIR, join(cwd, 'shell')); assert.deepEqual(readdirSync(join(cwd, 'shell')), []);
+    // zsh's own completion cache is allowed (a resumed seat reuses the folder); a startup file is refused.
+    writeFileSync(join(cwd, 'shell', '.zcompdump'), 'x');
+    assert.equal((await runSeat({ ...base, model: 'claude-sonnet', text: 'x', label: 'cache', executable: fakeClaude(out) })).status, 'completed');
+    writeFileSync(join(cwd, 'shell', '.zshrc'), 'x');
+    await assert.rejects(runSeat({ ...base, model: 'claude-sonnet', text: 'x', label: 'rc', executable: fakeClaude(out) }), /shell/);
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 

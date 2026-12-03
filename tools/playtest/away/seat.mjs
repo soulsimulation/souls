@@ -17,6 +17,7 @@ export const SEAT_MODELS = { 'claude-sonnet': 'sonnet', 'claude-opus': 'opus' };
 export const SEAT_CTX_MAX = 35_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INSTRUCTIONS = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', '.claude'];
+const ZSH_STARTUP = ['.zshenv', '.zprofile', '.zshrc', '.zlogin', '.zlogout'];
 // Built-in plugins ship inside the CLI; only the one that reads AGENTS.md is turned off. Any other plugin is refused.
 export const SEAT_SETTINGS = '{"enabledPlugins":{"cc-plugin-agents-md@builtin":false}}';
 
@@ -31,11 +32,13 @@ export function seatArgs({ model, sessionId, resume = false, text }) {
 
 /** Exactly these variables: the existing login (CLAUDE_CONFIG_DIR, no API key or token), isolation, and the fixture:
  * the actor's bridge shims first on PATH (a `claude` or `codex` the seat finds is the bridge, never the real CLI),
- * then this node, and SOULS_HOME set to the actor home, so a seat that skips eden.mjs still reaches only the fixture. */
+ * then this node, and SOULS_HOME set to the actor home, so a seat that skips eden.mjs still reaches only the fixture.
+ * The Bash tool's shell is zsh with ZDOTDIR an empty folder in the actor, so no user rc puts the real CLI back first. */
 export function seatEnv({ cwd, src = process.env, home, bridgeBin }) {
   if (!home || !bridgeBin) throw Error('A seat needs the actor home and its bridge-bin.');
-  const keep = Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'LANG', 'SHELL'].filter(k => src[k] != null).map(k => [k, src[k]]));
-  return { ...keep, PATH: [bridgeBin, dirname(process.execPath), src.PATH].filter(Boolean).join(':'), SOULS_HOME: home, TMPDIR: join(cwd, 'tmp'),
+  const keep = Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'LANG'].filter(k => src[k] != null).map(k => [k, src[k]]));
+  return { ...keep, SHELL: '/bin/zsh', ZDOTDIR: join(cwd, 'shell'),
+    PATH: [bridgeBin, dirname(process.execPath), src.PATH].filter(Boolean).join(':'), SOULS_HOME: home, TMPDIR: join(cwd, 'tmp'),
     CLAUDE_CONFIG_DIR: src.SEAT_CONFIG_DIR || join(src.HOME ?? '', '.claude'), CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     GIT_CEILING_DIRECTORIES: dirname(cwd) };
 }
@@ -47,7 +50,7 @@ export function cleanFolder(cwd) {
 
 const listed = v => Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : v ? 1 : 0;
 /** {ok, reasons}: the seat's own init event and first call must show nothing loaded and the requested family. */
-export function seatCheck({ model, init, firstCallTokens = null, hookEvents = 0, ctxMax = SEAT_CTX_MAX }) {
+export function seatCheck({ model, init, firstCallTokens = null, firstCallKnown = null, hookEvents = 0, ctxMax = SEAT_CTX_MAX }) {
   const reasons = [], unknown = [];
   if (init && !('memory_paths' in init)) unknown.push('memory_paths');
   if (!init) reasons.push('no init event');
@@ -58,6 +61,10 @@ export function seatCheck({ model, init, firstCallTokens = null, hookEvents = 0,
   }
   if (hookEvents) reasons.push(`${hookEvents} hook events`);
   if (firstCallTokens != null && ctxMax > 0 && firstCallTokens > ctxMax) reasons.push(`first call ${firstCallTokens} tokens over ${ctxMax}`);
+  if (firstCallTokens == null && firstCallKnown != null) {
+    unknown.push('firstCallTokens');
+    if (ctxMax > 0 && firstCallKnown > ctxMax) reasons.push(`first call's reported parts ${firstCallKnown} tokens over ${ctxMax}`);
+  }
   return { ok: !reasons.length, reasons, unknown };
 }
 
@@ -90,12 +97,16 @@ export async function runSeat({ cwd, model, text, sessionId = randomUUID(), resu
   if (!/^[a-z0-9][a-z0-9-]*$/.test(label ?? '')) throw Error('A seat label is lowercase words.');
   cleanFolder(cwd);
   mkdirSync(join(cwd, 'tmp'), { recursive: true, mode: 0o700 });
+  mkdirSync(env.ZDOTDIR, { recursive: true, mode: 0o700 });
+  // zsh writes its completion cache here; only startup files are refused.
+  const rc = readdirSync(env.ZDOTDIR).filter(n => ZSH_STARTUP.includes(n));
+  if (rc.length) throw Error(`The seat shell folder holds startup files (${rc.join(', ')}); no rc file is read.`);
   mkdirSync(journal, { recursive: true, mode: 0o700 });
   const streamFile = join(journal, `${label}.stream.jsonl`), summaryFile = join(journal, `${label}.seat.json`);
   writeFileSync(streamFile, '', { flag: 'wx', mode: 0o600 });
   const row = e => appendFileSync(streamFile, JSON.stringify(e) + '\n');
   row({ type: 'harness_user', text, sessionId, resume, model, _rx: Date.now() });
-  let init = null, firstCallTokens = null, firstCallSeen = false, hookEvents = 0, result = null, stopReason = null, endedAfterResult = false, timedOut = false, grace = null;
+  let init = null, firstCallTokens = null, firstCallKnown = null, firstCallSeen = false, hookEvents = 0, result = null, stopReason = null, endedAfterResult = false, timedOut = false, grace = null;
   const startedAt = Date.now();
   const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let killTimer = null;
@@ -103,7 +114,8 @@ export async function runSeat({ cwd, model, text, sessionId = randomUUID(), resu
   const wall = setTimeout(() => { timedOut = true; stop('wall time'); }, maxWallSec * 1000);
   const cancelPoll = cancelFile ? setInterval(() => { if (existsSync(cancelFile)) stop('request cancelled'); }, 1000) : null;
   let buf = '', err = '';
-  const check = () => { const c = seatCheck({ model, init, firstCallTokens: resume ? null : firstCallTokens, hookEvents, ctxMax }); if (!c.ok) stop(`seat-not-clean: ${c.reasons.join('; ')}`); };
+  const first = () => resume ? {} : { firstCallTokens, firstCallKnown };
+  const check = () => { const c = seatCheck({ model, init, ...first(), hookEvents, ctxMax }); if (!c.ok) stop(`seat-not-clean: ${c.reasons.join('; ')}`); };
   const onLine = line => {
     if (!line.trim()) return;
     let e; try { e = JSON.parse(line); } catch { e = { type: 'unparsed', raw: line.slice(0, 2000) }; }
@@ -112,7 +124,9 @@ export async function runSeat({ cwd, model, text, sessionId = randomUUID(), resu
     if (e.type === 'system' && e.subtype === 'init' && !init) { init = e; check(); }
     if (e.type === 'assistant' && !firstCallSeen && e.message?.usage) {
       const u = e.message.usage, parts = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens];
-      firstCallSeen = true; firstCallTokens = parts.every(count) ? parts[0] + parts[1] + parts[2] : null; check();
+      firstCallSeen = true; firstCallTokens = parts.every(count) ? parts[0] + parts[1] + parts[2] : null;
+      if (firstCallTokens == null) firstCallKnown = parts.filter(count).reduce((a, b) => a + b, 0);
+      check();
     }
     if (grace && e.type === 'assistant') { clearTimeout(grace); grace = null; }
     if (isFinal(e)) { result = e; clearTimeout(grace); grace = setTimeout(() => { endedAfterResult = true; stop('final result; background tasks ended'); }, graceMs); }
@@ -123,7 +137,7 @@ export async function runSeat({ cwd, model, text, sessionId = randomUUID(), resu
   if (buf) onLine(buf);
   clearTimeout(wall); clearTimeout(grace); clearTimeout(killTimer); if (cancelPoll) clearInterval(cancelPoll);
   const endedAt = Date.now();
-  const final = seatCheck({ model, init, firstCallTokens: resume ? null : firstCallTokens, hookEvents, ctxMax });
+  const final = seatCheck({ model, init, ...first(), hookEvents, ctxMax });
   const succeeded = result?.subtype === 'success' && result.is_error === false && final.ok && !timedOut && (code === 0 || endedAfterResult);
   const reason = succeeded ? null : !final.ok ? `seat-not-clean: ${final.reasons.join('; ')}` : stopReason ?? (result ? `result ${result.subtype}` : `no result (exit ${code ?? signal})`);
   if (err && !succeeded) row({ type: 'harness_stderr', text: err, _rx: Date.now() });

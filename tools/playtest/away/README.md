@@ -185,11 +185,16 @@ sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, sto
 folder, and refuses a folder holding `CLAUDE.md`, `AGENTS.md`, `.claude` or `.mcp.json`. The seat's own CLI is
 found on the launcher's PATH; the seat itself gets the fixture's bridge-bin first on its PATH and `SOULS_HOME` set
 to the actor home, so a seat command that skips `eden.mjs` but resolves `claude`, `codex` or the Souls home from its
-environment still reaches the bridge and the fixture home. This is not a sandbox: a command that names another
-binary path or home explicitly is not stopped. A seat whose init event lists MCP servers, skills, plugins or memory
-paths, that emits a hook event, reports another model family, or whose first call exceeds the clean context limit
-is stopped and recorded as failed. An init event without a `memory_paths` key is recorded under `check.unknown`,
-not as clean, and the first call's token count is null unless all three input counts are reported.
+environment still reaches the bridge and the fixture home. The seat's shell is `/bin/zsh` with `ZDOTDIR` an empty
+`shell/` folder in the actor (HOME and the login unchanged), so its Bash tool reads no user rc file that could put
+the real CLI back first; a seat folder whose `shell/` holds a zsh startup file is refused. This is not a sandbox: a
+command that changes its environment or names another binary or home is not stopped (with `SOULS_HOME` removed,
+the client looks for a home upward from the actor folder). A seat whose init event lists MCP servers, skills,
+plugins or memory paths, that emits a hook event, reports another model family, or whose first call exceeds the
+clean context limit is stopped and recorded as failed. An init event without a `memory_paths` key is recorded under
+`check.unknown`, not as clean. The first call's token count is null unless all three input counts are reported;
+then `firstCallTokens` is listed under `check.unknown`, and the seat still fails if the reported parts alone exceed
+the limit.
 
     node seat.mjs --fixture <run>/fixture-ready.json --cwd <run>/setup-actor --model claude-sonnet --text-file <run>/setup-prompt.txt --journal <run>/seats --label setup
     node seat.mjs --fixture <run>/fixture-ready.json --cwd <run>/setup-actor --model claude-sonnet --session <id> --resume --text Yes --journal <run>/seats --label setup-yes
