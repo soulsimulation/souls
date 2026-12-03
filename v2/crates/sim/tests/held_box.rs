@@ -2969,3 +2969,132 @@ fn ordinary_top_keeps_absent_and_empty_sill_fallback_but_validates_held_data() {
         }
     }
 }
+
+fn joined_height_tree(parent_turn: Quat, part_turn: Quat, height: i64, held: bool) -> Tree {
+    let mut tree = fixture(Quat::IDENTITY, parent_turn, false, false);
+    let mut fields = BTreeMap::from([(
+        F_SOLIDS,
+        Value::Array(vec![row(&[0, 0, 100, 150, 0, 0, 1200])]),
+    )]);
+    if held {
+        fields.insert(
+            F_HELD_BOX,
+            row(&[0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]),
+        );
+    }
+    changes(
+        &mut tree,
+        vec![
+            Change::Set {
+                node: id(2),
+                field: 13,
+                to: Value::Array(vec![row(&[1, 0, 0, 0])]),
+                by: None,
+            },
+            Change::Create {
+                node: id(4),
+                kind: name("test:load"),
+                pose: creator_pose(id(3), 0, 0, 0, Quat::IDENTITY),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([
+                    (sim::ground::scene::F_WHILE_JOINED, integer(1)),
+                    (
+                        14,
+                        Value::Array(vec![Value::Array(vec![
+                            integer(0),
+                            Value::Array(vec![
+                                row(&[-500, -500]),
+                                row(&[500, -500]),
+                                row(&[500, 500]),
+                                row(&[-500, 500]),
+                            ]),
+                        ])]),
+                    ),
+                ]),
+            },
+            Change::Create {
+                node: id(5),
+                kind: name("test:load"),
+                pose: Pose {
+                    frame: Frame {
+                        node: id(2),
+                        slot: Some(1),
+                    },
+                    position: Vec3::new(5_000_000, height * MM, 0),
+                    orientation: part_turn,
+                    support: Support::Slot,
+                },
+                audience: Audience::Everyone,
+                fields,
+            },
+            Change::Link {
+                link: id(6),
+                ty: name("test:join"),
+                ends: [id(3), id(5)],
+                owner: replica::world_model::End::First,
+                audience: Audience::Everyone,
+            },
+        ],
+    );
+    tree
+}
+
+#[test]
+fn joined_ordinary_tilted_height_uses_the_parent_frame_band() {
+    for (turn, height, expected) in [
+        (Quat::IDENTITY, 400, true),
+        (Quat::IDENTITY, 601, false),
+        (quarter_roll(), 0, true),
+        (quarter_roll(), 400, false),
+    ] {
+        let tree = joined_height_tree(Quat::IDENTITY, turn, height, false);
+        let n = tree.node(tree.handle(id(5)).unwrap()).unwrap();
+        let boxes = replica::kinds::solid::in_frame(
+            n.fields(),
+            Vec3::new(5_000_000, height * MM, 0),
+            turn,
+            turn,
+        )
+        .unwrap();
+        if turn == quarter_roll() {
+            assert_eq!(
+                (boxes[0].y0, boxes[0].y1),
+                ((height - 100) * MM, (height + 100) * MM)
+            );
+        }
+        assert_eq!(
+            sim::ground::scene::braced(&tree, tree.handle(id(4)).unwrap()),
+            expected,
+            "height={height} turn={turn:?}: linked sibling lies outside headroom plan"
+        );
+    }
+}
+
+#[test]
+fn joined_height_projects_in_the_common_parent_but_selects_held_in_world() {
+    let inverse = Quat::new(759_250_125, 0, 0, -759_250_125).unwrap();
+    for (local, height, selected, expected) in [
+        (Quat::IDENTITY, 0, true, true),
+        (Quat::IDENTITY, 400, true, false),
+        (inverse, 400, false, false),
+    ] {
+        let tree = joined_height_tree(quarter_roll(), local, height, true);
+        let part = tree.handle(id(5)).unwrap();
+        let world = sim::ground::scene::xform_to(&tree, part, tree.root()).unwrap();
+        let parent =
+            sim::ground::scene::xform_to(&tree, part, tree.handle(id(2)).unwrap()).unwrap();
+        let n = tree.node(part).unwrap();
+        assert_eq!(
+            replica::kinds::solid::uses_held(n.fields(), world.rot).unwrap(),
+            selected
+        );
+        let boxes =
+            replica::kinds::solid::in_frame(n.fields(), parent.pos, parent.rot, world.rot).unwrap();
+        assert_eq!(boxes.iter().any(|b| b.y0 <= 0 && 0 <= b.y1), expected);
+        assert_eq!(
+            sim::ground::scene::braced(&tree, tree.handle(id(4)).unwrap()),
+            expected,
+            "join height belongs to the common parent, not world y: local={local:?} height={height}"
+        );
+    }
+}
