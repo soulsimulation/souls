@@ -170,7 +170,7 @@ export async function stageLive(god, log = () => {}, at = AT_LIVE, batch = stage
 }
 
 /** The open ground's id in the creator's copy (a daemon just started has no copy yet: its first describe is empty). */
-async function groundOf(god) {
+export async function groundOf(god) {
   for (let i = 0; i < 40; i++) {
     const ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id;
     if (ground) return ground;

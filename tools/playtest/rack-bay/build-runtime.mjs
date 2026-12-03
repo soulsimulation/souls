@@ -16,7 +16,7 @@ import {focusedPin, sha256} from './focused-pin.mjs';
 import {setupParts} from './build-setup.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
-import {pairCreator} from './rack-bay.mjs';
+import {pairCreator, groundOf} from './rack-bay.mjs';
 import {holdersOf} from './holders.mjs';
 import {readWorldLog} from './world-log.mjs';
 import {namesInSource} from './raise-check.mjs';
@@ -110,7 +110,7 @@ export async function main(argv = process.argv.slice(2)) {
       }});
     }
     god = await pairCreator({world: run.world, worldDir: run.world.dir, dir, pkg});
-    const ground = ((await god('describe')).nodes ?? []).find(n => /(^|:)ground$/.test(plain(n.kind)))?.id;
+    const ground = await groundOf(god);
     if (!ground) throw new Error('setup ground unavailable');
     const place = async op => {
       const before = new Set(viewer.nodes.keys());
