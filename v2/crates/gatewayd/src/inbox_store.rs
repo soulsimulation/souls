@@ -37,6 +37,9 @@ pub struct Store {
     entries: BTreeMap<String, Entry>,
     /// Retained item bytes across every recipient, kept as entries change so a put never re-measures them all.
     total: usize,
+    /// Each recipient's earliest time a retained word is past its lifetime, kept with `total`, so a put at the global
+    /// bound looks only at recipients that hold a stale word instead of every retained word.
+    stale_at: BTreeMap<String, i64>,
 }
 fn bad() -> io::Error {
     io::Error::other("inbox-store-unreadable")
@@ -101,6 +104,17 @@ fn item_json(i: &Item) -> Json {
 fn stale(i: &Json, now: i64) -> bool {
     num(i, "saidAt")
         .is_none_or(|at| now.saturating_sub(at.min(num(i, "retainedAt").unwrap_or(at))) >= TTL)
+}
+/// The earliest `now` at which `stale` holds for one of the entry's words (`i64::MAX` when it holds none).
+fn stale_at(e: &Entry) -> i64 {
+    e.items
+        .iter()
+        .map(|i| match num(i, "saidAt") {
+            Some(at) => at.min(num(i, "retainedAt").unwrap_or(at)).saturating_add(TTL),
+            None => i64::MIN,
+        })
+        .min()
+        .unwrap_or(i64::MAX)
 }
 impl Entry {
     fn expire(&mut self, now: i64) {
@@ -208,6 +222,7 @@ impl Store {
             path,
             entries: BTreeMap::new(),
             total: 0,
+            stale_at: BTreeMap::new(),
         };
         for f in fs::read_dir(&s.path)? {
             let f = f?;
@@ -227,6 +242,7 @@ impl Store {
                 return Err(bad());
             }
             let e = Entry::read(&v).ok_or_else(bad)?;
+            s.stale_at.insert(grant.clone(), stale_at(&e));
             s.entries.insert(grant, e);
         }
         s.total = s.entries.values().map(bytes).sum();
@@ -261,6 +277,7 @@ impl Store {
         File::open(&self.path)?.sync_all()?;
         let old = self.entries.get(grant).map_or(0, bytes);
         self.total = self.total.saturating_sub(old) + bytes(&e);
+        self.stale_at.insert(grant.into(), stale_at(&e));
         self.entries.insert(grant.into(), e);
         Ok(())
     }
@@ -301,6 +318,7 @@ impl Store {
         if let Some(e) = self.entries.remove(grant) {
             self.total = self.total.saturating_sub(bytes(&e));
         }
+        self.stale_at.remove(grant);
         Ok(())
     }
     pub fn gap(&mut self, grant: &str) -> io::Result<bool> {
@@ -347,9 +365,9 @@ impl Store {
             if self.total.saturating_sub(own) + bytes(&e) > GLOBAL_BYTES {
                 // A word already past its lifetime is lost to expiry, never counted as overflow.
                 let old: Vec<String> = self
-                    .entries
+                    .stale_at
                     .iter()
-                    .filter(|(g, x)| g.as_str() != grant && x.items.iter().any(|i| stale(i, now)))
+                    .filter(|(g, at)| g.as_str() != grant && **at <= now)
                     .map(|(g, _)| g.clone())
                     .collect();
                 for other in old {
@@ -820,6 +838,12 @@ mod tests {
         }
         assert_eq!(s.total, s.entries.values().map(bytes).sum::<usize>());
         assert!(s.total <= GLOBAL_BYTES);
+        let fresh: BTreeMap<String, i64> = s
+            .entries
+            .iter()
+            .map(|(g, e)| (g.clone(), stale_at(e)))
+            .collect();
+        assert_eq!(s.stale_at, fresh, "the stale times are kept with every change");
     }
 
     #[test]
@@ -845,6 +869,44 @@ mod tests {
         );
         assert_eq!(s.items("a"), 0);
         others_unchanged(&s, &before, &["a", "new"]);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn c2_expiry_frees_part_of_the_room_and_the_oldest_live_word_makes_the_rest() {
+        let path = scratch("store-global-partial");
+        let mut s = Store::open(path.clone()).unwrap();
+        let now = 1000 + TTL;
+        // "l" keeps live words retained at 1200: older in the gateway than the stale word below.
+        s.register("l", [1; 32], 1200).unwrap();
+        for n in 0..2 {
+            s.put("l", big(n, 1200), 1200).unwrap();
+        }
+        // "s" keeps one short word said at 1000 and retained at 1500: past its lifetime at `now`.
+        s.register("s", [1; 32], 1500).unwrap();
+        s.put("s", item(1, 1000), 1500).unwrap();
+        fill(&mut s, now - 500);
+        s.register("new", [1; 32], now).unwrap();
+        let before = losses(&s);
+        // Expiring the short word alone cannot make room for a full-size word.
+        let need = s.total + size(&big(9, now), now) - GLOBAL_BYTES;
+        assert!(need > size(&item(1, 1000), 1500));
+        s.put("new", big(9, now), now).unwrap();
+        assert_eq!((s.items("new"), s.entries["new"].overflow), (1, 0));
+        assert_eq!(
+            (s.items("s"), s.entries["s"].overflow, s.entries["s"].expired),
+            (0, before["s"].0, before["s"].1 + 1),
+            "the stale word is expired, not counted as overflow"
+        );
+        assert_eq!(
+            (s.items("l"), s.entries["l"].overflow, s.entries["l"].expired),
+            (1, before["l"].0 + 1, before["l"].1),
+            "the oldest live word makes the rest of the room"
+        );
+        others_unchanged(&s, &before, &["l", "s", "new"]);
+        drop(s);
+        let s = Store::open(path.clone()).unwrap();
+        others_unchanged(&s, &before, &["l", "s", "new"]);
         fs::remove_dir_all(path).unwrap();
     }
 
