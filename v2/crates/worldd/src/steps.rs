@@ -1455,6 +1455,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn first_parked_carrier_leaves_free_without_a_departed_active_hand() {
+        leave_child(LeaveCase::ParkedDeparture);
+    }
+
+    #[test]
     fn finishing_raise_publishes_its_endpoint_before_held() {
         leave_child(LeaveCase::FinishContacts);
     }
@@ -1484,6 +1489,7 @@ mod leave_tests {
         LandingRefused,
         LandingRestart,
         LandingLeaves,
+        ParkedDeparture,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -1495,6 +1501,7 @@ mod leave_tests {
                 | LeaveCase::LandingRefused
                 | LeaveCase::LandingRestart
                 | LeaveCase::LandingLeaves
+                | LeaveCase::ParkedDeparture
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
         let completion = matches!(case, LeaveCase::LowerCompletion | LeaveCase::FinishContacts);
@@ -1905,6 +1912,26 @@ mod leave_tests {
                 header.clone(),
                 e.rules.clone(),
             );
+            if matches!(case, LeaveCase::ParkedDeparture) {
+                // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
+                let entry = replica::rules::json::parse(
+                    r#"{
+                    "geometry":{"bounds_mm":[2000,100,100]},
+                    "points":{
+                        "grip_back":{"role":"grip","at_mm":[-1000,0,0]},
+                        "grip_front":{"role":"grip","at_mm":[1000,0,0]}
+                    }
+                }"#,
+                )
+                .unwrap();
+                carry.load = Load::of(&entry).unwrap();
+                e.loads
+                    .insert(plain(load_name.as_str()).to_owned(), carry.load);
+                e.grips.insert(
+                    plain(load_name.as_str()).to_owned(),
+                    sim::activity::carry::grips::grips_of(&entry).unwrap(),
+                );
+            }
             let (position, orientation) = carry.load.held().unwrap();
             let mut create = crate::carrier::entry(
                 &tree,
@@ -1941,10 +1968,25 @@ mod leave_tests {
             carry.span = 2_000_000;
             carry.log.parts.clear();
             e.carries.insert(child, carry);
+            if matches!(case, LeaveCase::ParkedDeparture) {
+                e.grip(
+                    &mut tree,
+                    child,
+                    load,
+                    &[],
+                    sim::activity::carry::grips::CARRY,
+                    (1_000, Actor::Soul(soul), Cause::Intent(join.intent)),
+                );
+                let contacts = holds_on(&tree, child).expect("published ordinary contacts");
+                assert_eq!(contacts.holds.len(), 2);
+            }
         }
         if matches!(
             case,
-            LeaveCase::LandingRefused | LeaveCase::LandingRestart | LeaveCase::LandingLeaves
+            LeaveCase::LandingRefused
+                | LeaveCase::LandingRestart
+                | LeaveCase::LandingLeaves
+                | LeaveCase::ParkedDeparture
         ) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
             e.out.clear();
@@ -1985,6 +2027,53 @@ mod leave_tests {
             flush(&mut e, &mut tree);
             let supported = tree.to_state();
             e.part_written(&landing, false, end, &tree);
+            if matches!(case, LeaveCase::ParkedDeparture) {
+                let before = tree
+                    .node(tree.handle(load).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap();
+                let leave = Act {
+                    id: mint.mint().unwrap(),
+                    soul,
+                    body,
+                    verb: Verb::Leave,
+                    target: Some(child),
+                    params: BTreeMap::new(),
+                };
+                e.act(&tree, &mut c, &mut slots, &town, &leave, end + 1)
+                    .unwrap();
+                flush(&mut e, &mut tree);
+                assert!(
+                    !e.activities
+                        .members(child)
+                        .unwrap()
+                        .iter()
+                        .any(|m| m.body == body),
+                    "the first carrier is free while a real other holder remains"
+                );
+                assert!(
+                    c.claims(body).unwrap().running().is_empty(),
+                    "departure releases locomotion immediately"
+                );
+                assert_eq!(e.activities.holder(partner), Some(child));
+                let contacts = holds_on(&tree, child).expect("remaining real hold");
+                assert_ne!(contacts.phase, sim::activity::carry::grips::RELEASED);
+                assert!(
+                    contacts.holds.iter().all(|h| h.body != body),
+                    "a departed hand cannot remain an active contact"
+                );
+                assert_eq!(contacts.holds.len(), 1);
+                assert_eq!(contacts.holds[0].body, partner);
+                let part = tree.node(tree.handle(load).unwrap()).unwrap();
+                assert_eq!(part.parent(), Some(child));
+                assert_eq!(part.place(), Some(before));
+                assert!(
+                    e.carry_refused.contains_key(&child),
+                    "refused lowering remains frozen at its supported pose"
+                );
+                return;
+            }
             if matches!(case, LeaveCase::LandingLeaves) {
                 let mut answers = Vec::new();
                 for (index, (body, soul)) in [(body, soul), (partner, partner_soul)]
