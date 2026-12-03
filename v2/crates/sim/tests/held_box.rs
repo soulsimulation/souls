@@ -791,8 +791,8 @@ fn held_selection_uses_world_turn_when_read_in_a_tilted_parent_frame() {
     )
     .unwrap();
     assert_eq!(boxes, expected);
-    assert_eq!(boxes[0].y0, 0);
-    assert_eq!(boxes[0].y1, 1_200_000);
+    assert_eq!(boxes[0].y0, -100_000);
+    assert_eq!(boxes[0].y1, 100_000);
 }
 
 #[test]
@@ -1412,7 +1412,7 @@ fn creator_tilted_geometry_set_and_place_preserve_standing_bodies() {
     check_creator_standing(152);
 }
 #[test]
-fn legacy_tilted_field12_keeps_main_standing_admissions() {
+fn approved_tilted_field12_projection_preserves_standing_bodies() {
     check_creator_standing(12);
 }
 fn check_creator_standing(field: u64) {
@@ -1427,13 +1427,8 @@ fn check_creator_standing(field: u64) {
             let body = creator_body(creator_pose(w.ground, -5000, 0, -10000, Quat::IDENTITY));
             let pose = creator_pose(w.ground, -5000 + dx, 750, -10000, quarter_roll());
             let result = w.geometry(set, pose, field, creator_box(field, offset, half), &[body]);
-            // Executed main admits these two physical-overlap cases: this is a legacy field12 gap,
-            // not a safety pass. Selected field152 retains all three burial refusals above.
-            let expected = if field == 12 && dx != 0 {
-                None
-            } else {
-                expected
-            };
+            // Main admitted the offset/oversized field12 overlaps (pinned at a7033dcfe).
+            // The approved eight-corner projection now exposes them to the existing burial check.
             assert_eq!(
                 result.as_ref().err().map(|r| r.name),
                 expected,
@@ -1447,7 +1442,7 @@ fn creator_tilted_geometry_preserves_seated_and_lying_bodies_and_their_exit() {
     check_creator_slotted(152);
 }
 #[test]
-fn legacy_tilted_field12_keeps_main_slotted_refusals() {
+fn approved_tilted_field12_projection_preserves_slots_and_clear_exits() {
     check_creator_slotted(12);
 }
 fn check_creator_slotted(field: u64) {
@@ -1501,10 +1496,9 @@ fn check_creator_slotted(field: u64) {
                     creator_pose(frame, x, 750, z, quarter_roll())
                 };
                 let result = w.geometry(set, pose, field, creator_box(field, 0, 600), &[body]);
-                // Main also refuses the nominally clear field12 exit fixture; preserve its refusal.
-                let expected = if field == 12 && block_exit {
-                    Some("edit.would-cut-off")
-                } else if clear {
+                // Main refused the clear field12 exit fixture (pinned at a7033dcfe).
+                // Its actual turned box leaves the exit clear; blocked exits still refuse.
+                let expected = if clear {
                     None
                 } else if block_exit {
                     Some("edit.would-cut-off")
@@ -2057,9 +2051,10 @@ fn sibling_headroom_reparent_cannot_cross_into_a_new_container() {
     assert_eq!(tree.next(), next);
 }
 
-// Executed on main 30a18b27 with these same cases and public-API helpers.
+// Main observations are preserved at a7033dcfe. Only the three approved geometry observations change here;
+// selection, set-down ordering/fallback and joined-support observations retain their executed main pins.
 #[test]
-fn legacy_tilted_readers_keep_executed_main_results() {
+fn approved_projection_changes_only_the_three_geometry_observations() {
     use replica::kinds::place::Word;
     use replica::select::{Answer, Spot};
     use sim::setdown::What;
@@ -2351,15 +2346,15 @@ fn legacy_tilted_readers_keep_executed_main_results() {
     let expected: Vec<(&str, &str)> = vec![
         (
             "solid",
-            "[([[0, -150000], [0, -150000], [0, 150000], [0, 150000]], 1000000, 2200000)]",
+            "[([[0, -150000], [0, 150000], [-1200000, 150000], [-1200000, -150000]], 900000, 1100000)]",
         ),
         (
             "under-slots",
-            "[([[0, -350000], [0, -350000], [0, -250000], [0, -250000]], 700000, 1400000), ([[0, 250000], [0, 250000], [0, 350000], [0, 350000]], 1300000, 2000000), ([[0, -350000], [0, -350000], [0, 350000], [0, 350000]], 1000000, 1700000)]",
+            "[([[0, -250000], [-700000, -250000], [-700000, -350000], [0, -350000]], 650000, 750000), ([[0, 350000], [-700000, 350000], [-700000, 250000], [0, 250000]], 1250000, 1350000)]",
         ),
         (
             "level-world-tilted-reader",
-            "[([[0, -150000], [0, -150000], [0, 150000], [0, 150000]], 0, 1200000)]",
+            "[([[1200000, -150000], [1200000, 150000], [0, 150000], [0, -150000]], -100000, 100000)]",
         ),
         ("front", "Ok([0, 750000])"),
         ("behind", "Ok([0, -750000])"),
@@ -2478,6 +2473,17 @@ fn approved_tilted_slot_legs_do_not_add_a_synthetic_under_slot_box() {
             boxes(&tree).len(),
             expected,
             "local={local:?}, ancestor={ancestor:?}"
+        );
+        let in_parent = solids_under(
+            &tree,
+            tree.handle(id(3)).unwrap(),
+            tree.handle(id(2)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            in_parent.len(),
+            if local == quarter_roll() { 2 } else { 3 },
+            "the projection frame controls the synthetic box"
         );
     }
 }

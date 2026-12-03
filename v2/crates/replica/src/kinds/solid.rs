@@ -160,8 +160,8 @@ pub fn tops(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<S
     Ok(out)
 }
 
-/// The selected boxes in the reader's frame. Only a tilted thing with stored held geometry uses eight corners.
-/// Otherwise field 12 keeps its legacy planar arithmetic and vertical band, including at tilted poses.
+/// The selected boxes in the reader's frame. Tilted field-12 boxes project all eight corners; level boxes
+/// retain their exact planar arithmetic and vertical band. Stored held geometry is selected at the world turn.
 /// Malformed held data is rejected even at a level pose, before an edit can store an unreadable future obstacle.
 pub fn now(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
     in_frame(fields, at, turn, turn)
@@ -181,6 +181,7 @@ pub fn in_frame(
     {
         return Ok(vec![project(centre, [u, v, w], at, turn)?]);
     }
+    let tipped = tilted(turn).map_err(pose)?;
     let mut out = Vec::new();
     for r in fields.get(&F_SOLIDS).map(rows).unwrap_or_default() {
         let n: Vec<i64> = rows(r).iter().take(7).map(um).collect::<Result<_, _>>()?;
@@ -192,6 +193,16 @@ pub fn in_frame(
             .plus(turn.rotate(Vec3::new(cx, 0, cz)).map_err(pose)?)
             .map_err(pose)?;
         let rot = turn.then(local).map_err(pose)?;
+        if tipped {
+            // Whole-mm heights have an exact micrometre midpoint, including an odd-mm span.
+            let centre = Vec3::new(0, (y0 + y1) / 2, 0);
+            let x = Vec3::new(hx, 0, 0);
+            let y = Vec3::new(0, (y1 - y0) / 2, 0);
+            let z = Vec3::new(0, 0, hz);
+            let axes = if hx >= hz { [x, y, z] } else { [z, y, x] };
+            out.push(project(centre, axes, origin, rot)?);
+            continue;
+        }
         let p = |x, z| {
             origin
                 .plus(rot.rotate(Vec3::new(x, 0, z)).map_err(pose)?)

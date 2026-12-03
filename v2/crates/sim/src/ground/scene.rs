@@ -676,7 +676,9 @@ fn solids_at(
     out.extend(replica::kinds::solid::in_frame(
         fields, x.pos, x.rot, world_turn,
     )?);
-    if replica::kinds::solid::uses_held(fields, world_turn).map_err(|e| e.to_string())? {
+    if replica::kinds::solid::uses_held(fields, world_turn).map_err(|e| e.to_string())?
+        || replica::kinds::solid::tilted(x.rot).map_err(|e| e.to_string())?
+    {
         return Ok(());
     }
     // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
