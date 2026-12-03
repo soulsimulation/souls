@@ -1440,6 +1440,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn refused_generic_landing_stays_supported_until_a_new_explicit_retry() {
+        leave_child(LeaveCase::LandingRefused);
+    }
+
+    #[test]
     fn finishing_raise_publishes_its_endpoint_before_held() {
         leave_child(LeaveCase::FinishContacts);
     }
@@ -1466,12 +1471,16 @@ mod leave_tests {
         DirectChild,
         LowerCompletion,
         FinishContacts,
+        LandingRefused,
     }
 
     fn leave_child(case: LeaveCase) {
         let carrying = matches!(
             case,
-            LeaveCase::Carrying | LeaveCase::LowerCause | LeaveCase::RemainingHolder
+            LeaveCase::Carrying
+                | LeaveCase::LowerCause
+                | LeaveCase::RemainingHolder
+                | LeaveCase::LandingRefused
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
         let completion = matches!(case, LeaveCase::LowerCompletion | LeaveCase::FinishContacts);
@@ -1918,6 +1927,60 @@ mod leave_tests {
             carry.span = 2_000_000;
             carry.log.parts.clear();
             e.carries.insert(child, carry);
+        }
+        if matches!(case, LeaveCase::LandingRefused) {
+            // Fixture setup is already committed in tree; only subsequent live effects are flushed.
+            e.out.clear();
+            e.activities.stream.clear();
+            let down = Act {
+                id: mint.mint().unwrap(),
+                soul,
+                body,
+                verb: Verb::SetDown,
+                target: Some(child),
+                params: BTreeMap::new(),
+            };
+            let mut slots = Slots::new();
+            e.act(&tree, &mut c, &mut slots, &town, &down, 2_000)
+                .unwrap();
+            flush(&mut e, &mut tree);
+            let end = e.carries[&child].hoist.unwrap().t1;
+            e.tick(&tree, &mut c, &mut slots, &town, end);
+            let (mut ready, _) = e.assembled();
+            assert_eq!(
+                ready.len(),
+                1,
+                "the final landing must await paired map admission"
+            );
+            let landing = ready.pop().unwrap();
+            assert_eq!(landing.answer_intent(), Some(down.id));
+            let supported = tree.to_state();
+            e.part_written(&landing, false, end, &tree);
+            e.tick(&tree, &mut c, &mut slots, &town, end + 50_000);
+            assert!(
+                e.assembled().0.is_empty(),
+                "a refused request cannot replay on the next tick"
+            );
+            flush(&mut e, &mut tree);
+            assert_eq!(
+                tree.to_state(),
+                supported,
+                "no release or implicit lift after refusal"
+            );
+            let retry = Act {
+                id: mint.mint().unwrap(),
+                ..down
+            };
+            e.act(&tree, &mut c, &mut slots, &town, &retry, end + 100_000)
+                .unwrap();
+            let (ready, _) = e.assembled();
+            assert_eq!(
+                ready.len(),
+                1,
+                "a new explicit request may revalidate the landing"
+            );
+            assert_eq!(ready[0].answer_intent(), Some(retry.id));
+            return;
         }
         if standing {
             let stage = include_str!("../../sim/src/structure/fixtures/test_stage.json");
