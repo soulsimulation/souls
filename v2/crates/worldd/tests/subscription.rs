@@ -707,7 +707,13 @@ impl W {
     fn create(&mut self, node: Id, kind: &str, pose: Pose) -> Effect {
         let c = Change::Create {
             node,
-            kind: Name::new(kind).expect("a name"),
+            // A thing's kind pinned as a log names it; the body's hash serves, the tier reads only the name.
+            kind: Name::new(&if kind.contains('@') {
+                kind.to_string()
+            } else {
+                format!("{kind}@{}", &BODY[BODY.find('@').expect("pinned") + 1..])
+            })
+            .expect("a name"),
             pose,
             audience: Audience::Everyone,
             fields: BTreeMap::new(),
