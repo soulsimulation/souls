@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-03 #5796: a new revision of the Engine v2 entry eden:conference_question (content/kinds/conference/conference_question.json). Its reference is the hash of its bytes, so the old revision keeps its bytes. post_question has one step again, a `point` at the stand's `face`, written `\"from\": \"here\"` (a new optional key of a move step in souls-entry/1, tools/entry/format.mjs): the binding gives it no walk, so a listener points at the stand and posts from its seat and keeps its place in the lecture, and a Soul beyond the point move's reach (20 m, or a stand in sight from afar, #5063) is refused `out-of-reach` by the move at its start, with nothing walked or risen. Until now any Soul anywhere could post (#5789's limits). howto_question says so. mark_answered and withdraw_question are unchanged (no steps). The needs, card, state, links and looks are unchanged, and so is the library def core-conference_question@1 that Eden 2026's template places. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

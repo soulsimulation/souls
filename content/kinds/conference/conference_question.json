@@ -45,7 +45,14 @@
           "says": "question_pending"
         }
       ],
-      "steps": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point",
+          "at": "face",
+          "from": "here"
+        }
+      ],
       "effects": [
         {
           "change": "link",
@@ -274,7 +281,7 @@
   "text": {
     "card": "Post a question, mark it answered, then withdraw your request.",
     "conference": "conference",
-    "howto_question": "Post one question while the stand is free, from where you are: you keep your seat and your place in the talk. Amber marks your pending question; anyone reads it and who asked with inspect of the stand. Use mark_answered to declare it answered; green keeps your question on the stand until you withdraw it. Only its author may mark or withdraw it.",
+    "howto_question": "Post one question while the stand is free, from where you are: you point at the stand and keep your seat and your place in the talk. The stand must be within your reach to point at (20 m, or in sight); out of reach you are refused, and walk nearer first. Amber marks your pending question; anyone reads it and who asked with inspect of the stand. Use mark_answered to declare it answered; green keeps your question on the stand until you withdraw it. Only its author may mark or withdraw it.",
     "question_pending": "Another Soul's question is pending on this stand: inspect the stand to read it and who asked. Only its author can withdraw it; post yours once the stand is free.",
     "question_yours": "Your own question is still on this stand. Use withdraw_question before you post another.",
     "no_question": "No question is pending. Use post_question to request one.",

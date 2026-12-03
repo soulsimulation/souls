@@ -637,7 +637,10 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   no pause, for whole seconds from 1 to 3600, written out or `{"arg": <a count it takes>, "default": <seconds>}`
   (with no default, a move the act gives no such count is done once: a wave, unless asked to keep waving): the
   humanoid's `dance for=60` dances a minute, `dance` alone (default 3600) until the Soul's next act or `stop` (a
-  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`;
+  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
+  A first move `at` a point of the thing is walked to first, unless it already reaches that point from where the body
+  is (seated or standing: no walk and no rise, #5796); `"from": "here"` makes it only from where the body is, never
+  walked to, and out of the move's reach it is refused `out-of-reach` (the question stand's `post_question`);
   the log holds a
   record of it for viewers at its start and every 15 s (a viewer who comes in mid-dance draws it from the next), each
   planned to the latest it can end, and the run's end says where it stopped), `take`, `put`, `use_held`,
