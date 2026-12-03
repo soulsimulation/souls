@@ -806,6 +806,30 @@ fn an_oblique_collision_envelope_is_not_a_horizontal_supporting_face() {
 }
 
 #[test]
+fn a_level_anchor_cannot_hide_malformed_held_geometry_in_its_own_footprint() {
+    let mut tree = fixture(Quat::IDENTITY, Quat::IDENTITY, true, true);
+    changes(
+        &mut tree,
+        vec![Change::Set {
+            node: id(3),
+            field: F_HELD_BOX,
+            to: Value::Array(vec![]),
+            by: None,
+        }],
+    );
+    let result = setdown_result(
+        &tree,
+        sim::setdown::What::Make(name("test:load")),
+        replica::kinds::place::Word::On,
+        &[],
+    );
+    assert!(
+        matches!(result, Err(ref e) if e.detail.contains("held-box.invalid")),
+        "the support anchor must be validated even when its own footprint is skipped: {result:?}"
+    );
+}
+
+#[test]
 fn a_level_set_down_preserves_the_authored_outline_and_height_with_held_data() {
     use replica::kinds::place::{Facing, Word};
     for yaw in [0, 37_000, 90_000] {
