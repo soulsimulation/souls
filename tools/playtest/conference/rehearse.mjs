@@ -242,7 +242,7 @@ export async function performConference({ seats, lecture, benches, question, rec
   };
   const flag = (value, wanted) => value === wanted || value === Number(wanted);
   const original = await readQuestion();
-  // inspect exposes a text field's reference identity, not the sentence itself (client/check/state.mjs).
+  // inspect shows a text field's words as the world gave them (#5789, client/daemon/shown.mjs).
   assert(typeof original.words === 'string' && original.words.length && flag(original.pending, true) && flag(original.answered, false),
     'the first question has a pending, unanswered text identity');
   const occupied = await command(next, 'can', `post_question:${question}`, 'words=Another question');
