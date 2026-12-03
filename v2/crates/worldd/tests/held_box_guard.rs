@@ -900,6 +900,7 @@ fn public_standing_held_box_does_not_inherit_the_legacy_unseat_exception() {
     );
     let why = result.expect_err("a stored held box requires its own proven take sweep");
     assert_eq!(why.name, "part.way-unproven");
+    assert!(!why.detail.contains("next: activity:leave"), "Leave cannot release this support: {why:?}");
     assert_eq!(w.tree.to_state(), before);
     assert!(w.engine.assembled().0.is_empty());
 }
