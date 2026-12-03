@@ -614,3 +614,42 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
         );
     }
 }
+
+#[test]
+fn public_body_owner_link_preserves_external_soul_without_inventing_a_node() {
+    let (entries, kinds) = pinned();
+    let mut state = base();
+    let soul = Id::new(Scope([0x84; 16]), 1).unwrap();
+    state.links.insert(
+        id(40),
+        LinkState {
+            ty: named("souls:body-of"),
+            ends: [id(3), soul],
+            owner: End::First,
+            audience: Audience::Everyone,
+        },
+    );
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        result.to_json()
+    );
+    let (header, projection) = capture(&state, &kinds);
+    let (tree, nodes) = reconstruct(&header, &projection).unwrap();
+    assert!(!nodes.contains_key(&soul));
+    assert!(tree.handle(soul).is_none());
+    assert_eq!(tree.link(id(40)).unwrap().1, [id(3), soul]);
+    // A missing physical member remains unproved, rather than receiving a made-up node.
+    let joint = Structure::from_entries(&entries)
+        .joint_type()
+        .unwrap()
+        .to_owned();
+    for ty in [replica::activity::MEMBER, joint.as_str()] {
+        state.links.get_mut(&id(40)).unwrap().ty = named(ty);
+        let missing = observe(&state, &entries, &kinds);
+        assert_eq!(missing.get("proved"), Some(&J::Bool(false)));
+        assert!(missing.to_json().contains("public link endpoint missing"));
+    }
+}
