@@ -4248,9 +4248,12 @@ mod tests {
         /// The crew, its span `span` and its front and back standing `feet` µm from the frame's middle on its line,
         /// puts the frame at a point 5 m east, its node straight above it, over ground every walk is open on.
         fn put(&mut self, span: i64, feet: [i64; 2]) -> R<Vec<Walk>> {
-            let at = Vec3::new(5_000_000, 0, 0);
+            self.put_at(span, feet, Vec3::new(5_000_000, 0, 0))
+        }
+
+        fn put_at(&mut self, span: i64, feet: [i64; 2], at: Vec3) -> R<Vec<Walk>> {
             let node = (
-                Vec3::new(at.x, sim::activity::carry::STAND_LIFT, at.z),
+                Vec3::new(5_000_000, sim::activity::carry::STAND_LIFT, 0),
                 self.turn,
             );
             let end = [1, -1];
@@ -4317,6 +4320,29 @@ mod tests {
                     .map_or(feet[k], |w| (w.to.x - 5_000_000).abs())
             })
         }
+    }
+
+    #[test]
+    fn a_far_put_names_an_admitted_nearer_carry_position_without_moving() {
+        let mut w = PutWorld::new();
+        let before = w.tree.to_state();
+        let target = Vec3::new(10_000_000, 0, 0);
+        let r = w
+            .put_at(1_870_000, [960_000, 960_000], target)
+            .expect_err("carry closer first");
+        assert_eq!(r.name, "part.out-of-reach");
+        assert_eq!(w.tree.to_state(), before);
+        assert!(!w.asm.busy(w.crew));
+        let (p, _) = w
+            .asm
+            .approaches
+            .get(&w.crew)
+            .expect("existing admission supplies the nearer position");
+        assert!(
+            p.x > 5_000_000
+                && i128::from(p.x - target.x).pow(2) + i128::from(p.z - target.z).pow(2)
+                    <= i128::from(PUT_REACH).pow(2)
+        );
     }
 
     /// #5612: the search alone: the first clear point out from the first base in the cut, 10 mm at a time, at most
