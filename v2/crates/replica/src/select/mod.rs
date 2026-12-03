@@ -830,11 +830,11 @@ impl<'a> View<'a> {
         let x = self.to_root(id)?;
         let f = self.fields(id)?;
         crate::kinds::solid::validate(f).map_err(pose_err)?;
-        if crate::kinds::solid::uses_held(f, x.rot).map_err(pose_err)? {
+        if crate::kinds::solid::tilted(x.rot).map_err(pose_err)? {
             let boxes = crate::kinds::solid::now(f, x.pos, x.rot).map_err(pose_err)?;
             if !boxes.is_empty() {
                 // All rings are already in the root frame. Keep their convex hull rather than turning a second,
-                // upright footprint; that would miss a held box's real height projected onto the ground.
+                // upright footprint; that would miss a box's real height projected onto the ground.
                 return Ok(Shape::Area(hull(
                     boxes.iter().flat_map(|s| s.ring).collect(),
                 )));
