@@ -1721,9 +1721,10 @@ fn point(v: Vec3) -> BTreeMap<u64, Value> {
 /// #4187, the trace: a Soul's take is running (its run open, its press under way) when its own controller sends a
 /// walk. The walk is a move, which the bodies take, not the form runner. The walk replaces the run: in the take's
 /// approach its claim on the legs ends the run, the take is refused `claim-taken` with nothing taken, and the walk is
-/// done where it was sent. In lockstep, the walk arriving at a fixed tick: the take starts at tick 1 and is in its approach at ticks 2
-/// and 3, which the walk's claim on the legs ends. From tick 4 the take is in its press, a hand move, which the walk
-/// leaves at its next phase end ([`i4_a_walk_leaves_a_run_in_its_hand_move_at_the_next_phase_end`]).
+/// done where it was sent. In lockstep, the walk arriving at a fixed tick: the take starts at tick 1 and is in its approach at tick 2,
+/// which the walk's claim on the legs ends. The take is of the can 2.2 m off, beyond the press's reach: the vessel by
+/// the body (0.3 m) is within it, so since #5796 its take has no approach and starts in its press, a hand move, which
+/// the walk leaves at its next phase end ([`i4_a_walk_leaves_a_run_in_its_hand_move_at_the_next_phase_end`]).
 #[test]
 fn i4187_a_walk_sent_during_an_open_form_run() {
     let run = lockstep();
@@ -1735,7 +1736,14 @@ fn i4187_a_walk_sent_during_an_open_form_run() {
             .send(answers::Event::ArrivalAt { tick, bytes, reply })
             .unwrap();
     };
-    arrive(1, 1, "test:take", Some(vessel()), BTreeMap::new(), take.0);
+    arrive(
+        1,
+        1,
+        "test:take",
+        Some(beyond_can()),
+        BTreeMap::new(),
+        take.0,
+    );
     arrive(
         WALK_AT,
         2,
@@ -1763,9 +1771,9 @@ fn i4187_a_walk_sent_during_an_open_form_run() {
     println!("#4187 trace: take then walk answered {first:?} then {second:?}");
     let r = run.replay();
     println!(
-        "#4187 trace: body at {:?}, vessel parent {:?}",
+        "#4187 trace: body at {:?}, can parent {:?}",
         at(&r, w1()),
-        parent(&r, vessel())
+        parent(&r, beyond_can())
     );
     assert_eq!(
         first,
@@ -1776,20 +1784,23 @@ fn i4187_a_walk_sent_during_an_open_form_run() {
         matches!(second, (_, (2, Ok(_)))),
         "the walk is accepted and done"
     );
-    assert_eq!(
-        at(&r, w1()),
-        south(3_000_000),
-        "walked to where it was sent"
+    // Arrived: within the walk's reach of its spot (`skills::route::AT_SPOT`), as in I4 below: where in it depends on
+    // where the take's approach left the body.
+    let (walker, to) = (at(&r, w1()), south(3_000_000));
+    let off = (i128::from(walker.x - to.x).pow(2) + i128::from(walker.z - to.z).pow(2)).isqrt();
+    assert!(
+        off <= i128::from(skills::route::AT_SPOT),
+        "walked to where it was sent: {off} µm off"
     );
     assert_eq!(
-        parent(&r, vessel()),
+        parent(&r, beyond_can()),
         (Some(ground()), None),
         "nothing taken"
     );
     run.world.stop();
 }
 
-/// The tick #4187's walk arrives at: the take's approach (ticks 2 and 3).
+/// The tick #4187's walk arrives at: in the take's approach.
 const WALK_AT: i64 = 2;
 
 /// The test world in lockstep (no socket): intents arrive at the ticks they name, and nothing waits on a clock.
@@ -1944,16 +1955,15 @@ fn take_then_walk(walk_at: i64) -> TakeThenWalk {
     out
 }
 
-/// 0.134 I4, intents rule 10 in a hand move: the take's press starts at tick 8 and makes contact at about tick 14 (its
-/// approach walk ends on the grip's point since 0.135 E20, not 300 mm short of it, so both are four ticks later than
-/// they were; a walk arriving before tick 8 is in the run's walk, which its claim on the legs ends `claim-taken`). The
-/// Soul's walk arriving before the contact leaves the run there (`left`, nothing taken); arriving after it, at the
-/// press's end (`left`, the vessel taken at the contact stays in the hand). Either way the walk goes on and is done,
-/// and no intent waits to its deadline.
+/// 0.134 I4, intents rule 10 in a hand move: the vessel lies within the press's reach of the body, so the take has no
+/// approach walk (#5796) and is in its press from its start at tick 1, making contact some six ticks in (it made
+/// contact at about tick 14 when an approach walk took ticks 1 to 7). The Soul's walk arriving before the contact
+/// leaves the run there (`left`, nothing taken); arriving after it, at the press's end (`left`, the vessel taken at the
+/// contact stays in the hand). Either way the walk goes on and is done, and no intent waits to its deadline.
 #[test]
 fn i4_a_walk_leaves_a_run_in_its_hand_move_at_the_next_phase_end() {
     let hand = (Some(w1()), Some(1));
-    for (walk_at, taken) in [(10, false), (16, true)] {
+    for (walk_at, taken) in [(4, false), (10, true)] {
         let (first, second, vessel_at, walker) = take_then_walk(walk_at);
         println!(
             "I4 walk at tick {walk_at}: take {first:?}, walk {second:?}, vessel {vessel_at:?}"
