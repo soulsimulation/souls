@@ -265,13 +265,14 @@
           "op": "define",
           "def": {
             "schema": "def/1",
-            "name": "core-hall_lecture",
-            "version": 2,
-            "description": "A lecture: one Soul speaks at the lectern, others sit in the seats near it.",
+            "name": "core-screen_lecture",
+            "version": 1,
+            "description": "A lecture: one Soul speaks at the lectern, with slides; others sit near it.",
             "tags": [
               "hall",
               "lectern",
-              "lecture"
+              "lecture",
+              "sign-text"
             ],
             "form": "point",
             "make": {
@@ -325,6 +326,98 @@
                     "round": 0.008,
                     "pitch": -0.3490658503988659,
                     "tint": "top"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      -1.6,
+                      0.02,
+                      -3.2
+                    ],
+                    "size": [
+                      0.08,
+                      0.04,
+                      0.6
+                    ],
+                    "round": 0.008,
+                    "tint": "stand"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      1.6,
+                      0.02,
+                      -3.2
+                    ],
+                    "size": [
+                      0.08,
+                      0.04,
+                      0.6
+                    ],
+                    "round": 0.008,
+                    "tint": "stand"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      -1.6,
+                      1.65,
+                      -3.2
+                    ],
+                    "size": [
+                      0.05,
+                      3.3,
+                      0.05
+                    ],
+                    "round": 0.01,
+                    "tint": "stand"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      1.6,
+                      1.65,
+                      -3.2
+                    ],
+                    "size": [
+                      0.05,
+                      3.3,
+                      0.05
+                    ],
+                    "round": 0.01,
+                    "tint": "stand"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      0,
+                      2.4,
+                      -3.2
+                    ],
+                    "size": [
+                      3.25,
+                      1.83,
+                      0.04
+                    ],
+                    "round": 0.01,
+                    "tint": "screen"
+                  }
+                ],
+                "faces": [
+                  {
+                    "shows": "slide",
+                    "at": [
+                      0,
+                      2.4,
+                      -3.175
+                    ],
+                    "w": 3.12,
+                    "h": 1.755,
+                    "lit": true,
+                    "bg": "#f4f1e8",
+                    "ink": "#1d2a3a",
+                    "off": "#101418",
+                    "slide": true
                   }
                 ]
               }
@@ -332,14 +425,17 @@
             "params": {},
             "palette": {
               "wood": "#9a6b3f",
-              "top": "#b98a57"
+              "top": "#b98a57",
+              "stand": "#2e3034",
+              "screen": "#16181b"
             },
             "state": {
               "phase": {
                 "type": "enum",
                 "values": [
                   "announced",
-                  "speaking"
+                  "speaking",
+                  "ended"
                 ],
                 "default": "announced"
               },
@@ -350,16 +446,16 @@
             },
             "size": {
               "box": [
-                1.6,
-                1.2,
-                1.6
+                4.2,
+                3.4,
+                7
               ]
             }
           }
         },
         {
           "op": "place",
-          "def": "core/hall_lecture@2",
+          "def": "core/screen_lecture@1",
           "name": "presentation-lectern",
           "p": [
             0,
