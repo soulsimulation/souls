@@ -895,3 +895,71 @@ fn a_level_destination_does_not_reuse_the_current_tilted_outline() {
     assert_eq!(plans[0].chosen, plans[1].chosen);
     assert_eq!(plans[0].entries, plans[1].entries);
 }
+
+#[test]
+fn held_geometry_survives_checkpoint_restore_and_a_world_fork() {
+    use replica::ids::Version;
+    use sim::checkpoint::{Blobs, Checkpoints, fork, restore};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.local")
+        .join(format!("held-box-persistence-{}", std::process::id()));
+    let parent = dir.join("parent");
+    let child = dir.join("child");
+    let mut tree = fixture(quarter_roll(), Quat::IDENTITY, true, true);
+    let expected = tree
+        .node(tree.handle(id(3)).unwrap())
+        .unwrap()
+        .fields()
+        .clone();
+    let chosen = boxes(&tree);
+    let mut checkpoints = Checkpoints::open(&parent, 1, Blobs::default()).unwrap();
+    let version = Version {
+        lineage: id(1).scope(),
+        zone: id(1),
+        epoch: 1,
+        sequence: tree.next(),
+    };
+    checkpoints
+        .take(&mut tree, version, 0, b"synthetic-seed")
+        .unwrap();
+    checkpoints.wait().unwrap();
+    let hashes = tree.seal().unwrap().hashes();
+    let mut restored = restore(&parent).unwrap().unwrap();
+    assert!(restored.rejected.is_empty());
+    assert_eq!(restored.tree.seal().unwrap().hashes(), hashes);
+    assert_eq!(
+        restored
+            .tree
+            .node(restored.tree.handle(id(3)).unwrap())
+            .unwrap()
+            .fields(),
+        &expected
+    );
+    assert_eq!(boxes(&restored.tree), chosen);
+    let forked = fork::fork(
+        &parent,
+        &child,
+        fork::Request {
+            through: id(99),
+            scope: Scope([0x66; 16]),
+            seed: b"synthetic-fork-seed".to_vec(),
+            real_us: 0,
+            build: Hash::of(Purpose::Fixture, b"held-box-fork").to_bytes(),
+            every: 1,
+        },
+    )
+    .unwrap();
+    forked.checkpoints.wait().unwrap();
+    assert_eq!(
+        forked
+            .tree
+            .node(forked.tree.handle(id(3)).unwrap())
+            .unwrap()
+            .fields(),
+        &expected
+    );
+    assert_eq!(boxes(&forked.tree), chosen);
+    drop(forked);
+    drop(checkpoints);
+    std::fs::remove_dir_all(dir).unwrap();
+}
