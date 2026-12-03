@@ -764,3 +764,118 @@ fn malformed_custom_held_geometry_cannot_bypass_the_closed_guard() {
         w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
     }
 }
+
+fn creator_edit(
+    w: &mut Commands,
+    ops: Vec<replica::edit::Op>,
+) -> Result<(), replica::edit::Refused> {
+    use replica::apply::Replica;
+    use replica::edit::{Edit, World};
+    use replica::ids::Minter;
+    let mut live = Replica::restored(w.header.clone(), w.tree.frozen(), w.tree.next());
+    let creator = id(99);
+    let checked = replica::edit::check(
+        Edit {
+            claim: None,
+            intent: id(98),
+            actor: Actor::Creator(creator),
+            planned: live.version(),
+            ops,
+        },
+        &live,
+        &World {
+            creator,
+            kinds: w.rules.kinds.clone(),
+        },
+    )?;
+    let planned = sim::edit::plan_on(checked, &live, &sim::edit::safety::Known::of(&w.town))?;
+    let bodies: Vec<_> = [id(4), id(5)]
+        .into_iter()
+        .map(|body| {
+            let m = w.controller.body(body).unwrap();
+            sim::edit::safety::Who {
+                soul: if body == id(4) { id(10) } else { id(11) },
+                body,
+                pose: m.pose,
+                has: sim::routes::ALL,
+                crossing: None,
+            }
+        })
+        .collect();
+    let before = live.tree().to_state();
+    let version = live.version();
+    let result = sim::edit::commit_guarded(
+        &mut live,
+        &mut Minter::new(Scope([0x65; 16])),
+        &planned,
+        &bodies,
+        300_000,
+        &Structure::from_entries(&w.entries),
+    );
+    if result.is_err() {
+        assert_eq!(live.tree().to_state(), before);
+        assert_eq!(live.version(), version);
+    } else {
+        w.tree = live.tree().frozen();
+    }
+    result.map(|_| ())
+}
+
+#[test]
+fn creator_cannot_add_stored_geometry_that_blocks_a_standing_holders_release() {
+    use replica::edit::{Op, Ref};
+    let mut w = Commands::new_at(false, true);
+    let before = w.tree.to_state();
+    let leave = w.run(0, Verb::Leave, w.crew, BTreeMap::new()).unwrap_err();
+    assert!(matches!(leave.name, "support.holders" | "support.none"));
+    assert_eq!(w.tree.to_state(), before);
+    let value = Value::Array(
+        [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
+            .map(Value::Uint)
+            .to_vec(),
+    );
+    let result = creator_edit(
+        &mut w,
+        vec![Op::Set {
+            node: Ref::Node(id(3)),
+            field: 152,
+            to: value.clone(),
+        }],
+    );
+    if result.is_ok() {
+        assert_eq!(
+            w.tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .fields()
+                .get(&152),
+            Some(&value),
+            "the guarded creator edit really committed"
+        );
+        let edited = w.tree.to_state();
+        let unseat = w
+            .run(
+                0,
+                Verb::Unseat,
+                w.crew,
+                BTreeMap::from([(1, id(3).to_value())]),
+            )
+            .expect_err("the new stored-geometry guard blocks the existing release");
+        assert_eq!(unseat.name, "part.way-unproven");
+        assert!(!unseat.detail.contains("next: activity:leave"));
+        assert_eq!(w.tree.to_state(), edited);
+        let leave = w.run(0, Verb::Leave, w.crew, BTreeMap::new()).unwrap_err();
+        assert!(matches!(leave.name, "support.holders" | "support.none"));
+        assert_eq!(w.tree.to_state(), edited);
+        panic!(
+            "creator Set152 committed on a standing held part; Unseat={unseat:?}; Leave={leave:?}"
+        );
+    }
+    let why = result.unwrap_err();
+    assert_eq!(why.name, "edit.in-use", "{why:?}");
+    assert_eq!(
+        w.tree.to_state(),
+        before,
+        "the part and supporting crew stay unchanged"
+    );
+}
