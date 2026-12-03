@@ -994,6 +994,7 @@ fn snapshot_contacts_follow_rotated_point_slots_and_refuse_missing_points() {
         result.to_json()
     );
     assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
+    state.nodes.remove(&id(31));
     state.nodes.get_mut(&id(40)).unwrap().fields.remove(&13);
     let missing = observe(&state, &entries, &kinds);
     assert_eq!(
@@ -1002,5 +1003,36 @@ fn snapshot_contacts_follow_rotated_point_slots_and_refuse_missing_points() {
         "{}",
         missing.to_json()
     );
-    assert!(missing.to_json().contains("slot its parent does not have"));
+    for value in [Value::Array(vec![]), Value::Array(vec![Value::Array(vec![Value::Uint(2),Value::Uint(0),Value::Uint(0),Value::Uint(0)])]), Value::Text(named("bad"))] {
+        state.nodes.get_mut(&id(40)).unwrap().fields.insert(13,value);
+        assert_eq!(observe(&state,&entries,&kinds).get("proved"),Some(&J::Bool(false)));
+    }
+    state.nodes.get_mut(&id(40)).unwrap().fields.insert(13,Value::Array(vec![Value::Array([1,1000,0,0].into_iter().map(Value::Uint).collect())]));
+    state.nodes.get_mut(&id(30)).unwrap().fields.insert(12,Value::Array(vec![Value::Array([0,0,100,100,0,0,1000].into_iter().map(Value::Uint).collect())]));
+    assert!(observe(&state,&entries,&kinds).to_json().contains("part-on-soul"));
+}
+
+#[test]
+fn snapshot_carried_offsets_require_actual_activity_and_exact_public_ride() {
+    let (mut state,entries,kinds)=contact_fixture(100_000);
+    let contacts=state.nodes[&id(31)].fields[&6].clone();
+    let fields=BTreeMap::from([(1,Value::Uint(0)),(2,Value::Uint(2)),(3,Value::Uint(0)),(4,Value::Array(vec![])),(6,contacts),
+        (15,Value::Array(vec![Value::Array([1,500,0,0].into_iter().map(Value::Uint).collect())]))]);
+    let mut crew=node(HOLD,id(2),None,Vec3::new(2_000_000,0,3_000_000),fields);
+    let mut pose=node_pose(&crew).unwrap();pose.orientation=Quat::from_yaw_mdeg(37_000).unwrap();
+    let Value::Map(mut place)=pose.to_value() else{panic!()};place.remove(&1);crew.place=Some(Value::Map(place));state.nodes.insert(id(31),crew);
+    let kind=state.nodes[&id(30)].kind.as_str().to_owned();
+    state.nodes.insert(id(30),node(&kind,id(31),Some(1),Vec3::ZERO,BTreeMap::from([(12,Value::Array(vec![]))])));
+    let at=sim::ground::scene::Xform{pos:pose.position,rot:pose.orientation}.point(Vec3::new(500_000,0,0)).unwrap();
+    state.nodes.get_mut(&id(3)).unwrap().place=node(BODY,id(2),None,at,body_fields()).place;
+    let good=observe(&state,&entries,&kinds);assert_eq!(good.get("proved"),Some(&J::Bool(true)),"{}",good.to_json());assert!(good.get("faults").unwrap().arr().unwrap().is_empty());
+    for value in [None,Some(Value::Text(named("bad"))),Some(Value::Array(vec![Value::Array([2,500,0,0].into_iter().map(Value::Uint).collect())]))] {
+        let mut bad=state.clone();bad.nodes.get_mut(&id(31)).unwrap().fields.remove(&15);
+        if let Some(v)=value{bad.nodes.get_mut(&id(31)).unwrap().fields.insert(15,v);}
+        assert_eq!(observe(&bad,&entries,&kinds).get("proved"),Some(&J::Bool(false)));
+    }
+    let mut bad=state.clone();bad.nodes.get_mut(&id(31)).unwrap().fields.remove(&2);
+    assert_eq!(observe(&bad,&entries,&kinds).get("proved"),Some(&J::Bool(false)));
+    let mut bad=state.clone();bad.nodes.get_mut(&id(31)).unwrap().kind=named(WALL);
+    assert_eq!(observe(&bad,&entries,&kinds).get("proved"),Some(&J::Bool(false)));
 }
