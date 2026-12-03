@@ -182,6 +182,11 @@ pub struct Ready {
 }
 
 impl Ready {
+    /// The real request whose terminal answer follows this commit, if this is not autonomous recovery.
+    pub fn answer_intent(&self) -> Option<Id> {
+        Some(self.intent)
+    }
+
     /// The same geometry the replica commits, including the crew that makes a load carried. Assembly fact sets
     /// do not change geometry; remove them individually so a mixed effect keeps its transfers and other changes.
     pub fn town_part(&self) -> Vec<Effect> {
