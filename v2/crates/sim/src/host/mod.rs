@@ -1206,11 +1206,12 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks, crews, places_of) = (
+        let (controller, fields, staying, asks, granted, crews, places_of) = (
             &self.controller,
             &self.fields,
             &self.staying,
             &self.asks,
+            &self.granted,
             &self.crews,
             &self.places_of,
         );
@@ -1224,10 +1225,14 @@ impl Runner {
             crossing: controller.carrying(b.id),
             carried: controller.carried(b.id),
             staying: staying.contains(&b.id),
-            // An ask stands while its order lasts and the body is not held (walked out by the world).
+            // An ask stands while its order lasts and the body is not held (walked out by the world), and only while its
+            // walk runs or holds its granted place (#5760): a body at rest whose place a change of the ground took away
+            // walks nowhere, so a place granted it afresh would keep others off a spot it never stands on. It keeps its
+            // room where it stands, as any body at rest does.
             spot: asks
                 .get(&b.id)
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
+                .filter(|_| running.contains(&b.id) || granted.contains_key(&b.id))
                 .copied(),
             // Held off the ground or moved by a skill, it is not at rest.
             rests: !running.contains(&b.id)
@@ -1340,6 +1345,17 @@ impl Runner {
     /// The bodies in a crew now (#5605): a place one of them holds keeps no rest room from another target's places.
     pub fn crews(&mut self, bodies: BTreeSet<Id>) {
         self.crews = bodies;
+    }
+
+    /// Whether `body` is in a crew now, as the world last said ([`Runner::crews`]).
+    pub fn in_crew(&self, body: Id) -> bool {
+        self.crews.contains(&body)
+    }
+
+    /// The thing whose place `body`'s walk goes to, while its ask lasts ([`Runner::places_of`]).
+    pub fn thing_of(&self, body: Id) -> Option<Id> {
+        let (_, order) = self.asks.get(&body)?;
+        self.places_of.get(order).copied()
     }
 
     /// The walks just started that are to a place of a thing, each `(order, thing)` (#5605): two places of one thing

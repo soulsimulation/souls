@@ -16,9 +16,12 @@ test('E301.1: the generator writes mars:deck_row_2 and mars:deck_row_3 from numb
   const row = entry('mars:deck_row_2'), names = Object.keys(row.slots);
   assert.equal(names.length, 26);
   assert.deepEqual(['frame', 'beam', 'joist', 'sheet', 'flight'].map(p => of(row, P.PARTS[p]).length), [3, 8, 10, 4, 1]);
-  // in the order a crew builds: frames, beams, joists, sheets, the flight
-  const rank = n => ['frame', 'beam', 'joist', 'sheet', 'flight'].findIndex(p => row.slots[n].kinds[0] === P.PARTS[p]);
-  assert.deepEqual(names.map(rank), [...names.map(rank)].sort((a, b) => a - b));
+  // Raise the middle before its near neighbour; brace bay 1 before the final frame arrives.
+  assert.deepEqual(names.slice(0, 11), ['frame_2', 'frame_1',
+    'beam_1_low_l', 'beam_1_low_r', 'beam_1_high_l', 'beam_1_high_r',
+    'frame_3', 'beam_2_low_l', 'beam_2_low_r', 'beam_2_high_l', 'beam_2_high_r']);
+  const rank = n => ['joist', 'sheet', 'flight'].findIndex(p => row.slots[n].kinds[0] === P.PARTS[p]);
+  assert.deepEqual(names.slice(11).map(rank), [...names.slice(11).map(rank)].sort((a, b) => a - b));
   // each bay's deck at 1.8 m: its high beams, the joists on them, the sheets on the joists
   for (const n of of(row, P.PARTS.beam).filter(n => n.includes('_high_'))) assert.equal(row.slots[n].at_mm[1], 1800, n);
   // a beam joins its two frames: the middle frame's back seats for bay 1, its front seats for bay 2

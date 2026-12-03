@@ -17,8 +17,8 @@ node stream.mjs start https://soul.game/w/<world>/ --record
 node stream.mjs status        # fps 30, encoder skipped 0, bitrate about 8000 kbps, an audio level
 node stream.mjs stop          # prints the recording's path; watch it, then delete it
 
-# 3. Go live (with the Live Studio source set to private first, for a test).
-node stream.mjs start https://soul.game/w/<world>/
+# 3. Go live (with the Live Studio source set to private first, for a test). --keep also keeps a local recording.
+node stream.mjs start https://soul.game/w/<world>/ [--keep]
 node stream.mjs status        # as often as you like; "dropped" counts network losses
 node stream.mjs stop
 ```
@@ -56,6 +56,7 @@ so copy that one file there; it needs nothing else from the repo.
 
 ```sh
 node stream.mjs start https://soul.game/w/<world>/            # stream to X
+node stream.mjs start https://soul.game/w/<world>/ --keep     # stream to X and keep a local recording of it
 node stream.mjs start https://soul.game/w/<world>/ --record   # record to a file instead (a test; needs no X key)
 node stream.mjs status
 node stream.mjs stop
@@ -75,13 +76,15 @@ node stream.mjs stop
 - Sets 1920×1080 at 30 fps and OBS's simple output mode, all over the websocket (`SetProfileParameter` on its own
   profile; the tool never touches OBS's files): Apple's hardware H.264 encoder (`apple_h264`) at 8000 kbps CBR, AAC
   at 128 kbps and 48 kHz, and recordings that reuse the stream encoder. Simple mode fixes the keyframe interval at
-  2 s. X recommends 3 s; 2 s works.
+  2 s. X recommends 3 s; 2 s works. Recordings are fragmented MP4 (`fragmented_mp4`), in the recording folder
+  (see [Recordings](#recordings)).
 - Captures that window (`screen_capture`, window mode) with the title bar cropped, and its sound
   (`sck_audio_capture`, application set to Chrome for Testing's bundle id). Every other audio input in the collection
   is muted.
 - Starts the stream (or the recording) and checks that OBS reports it active within 5 s; if not (OBS shows a dialog,
-  for example about the recording path), `start` fails and says so. Then it starts the watchdog in the background
-  and exits.
+  for example about the recording path), `start` fails and says so. With `--keep` it then starts the local
+  recording beside the stream; if that does not start within 5 s it warns and the stream goes on. Then it starts the
+  watchdog in the background and exits.
 
 `status` prints the output state and elapsed time, OBS's frame rate, frames skipped in rendering and encoding,
 frames dropped on the network (streaming only), the bitrate over 3 s, the peak level of the window's sound, and the
@@ -94,9 +97,28 @@ bitrate 8103 kbps  audio -15.1 dBFS peak  cpu 3.4%
 page 107.9 frames/s (rAF probe; page has no __soulsStream)
 ```
 
-`stop` stops the watchdog, ends the output (printing a recording's path), closes the Chrome window and switches OBS
-back to your own profile and collection. Switching back can take about 30 s after an output ends; the tool waits and
-retries. If `start` failed halfway, `stop` still undoes what it did.
+With `--keep`, `status` adds a line with the local recording's state and elapsed time.
+
+`stop` stops the watchdog, ends the local recording and the output (printing a recording's path and writing its
+metadata file), closes the Chrome window and switches OBS back to your own profile and collection. Switching back
+can take about 30 s after an output ends; the tool waits and retries. If `start` failed halfway, `stop` still undoes
+what it did.
+
+### Recordings
+
+A `--record` rehearsal and a `--keep` stream each leave one recording, at the stream's size and frame rate
+(1920×1080, 30 fps; OBS records with the stream's encoder). The folder is `SOULS_STREAM_RECORD_DIR` if set, else the
+repository's ignored `.local/stream-recordings/` when the tool runs from a checkout, else `<state dir>/recordings`.
+
+- **Fragmented MP4.** OBS writes the file in self-contained pieces, so a `stop`, an OBS crash or a power cut all
+  leave a file that plays up to its last whole piece. It plays in QuickTime and browsers.
+- **Metadata.** On `stop` the tool writes `<clip>.meta.json` beside it
+  ([recording metadata](../testing/recording-metadata.md)): `kind: live`, the world's id from its URL (never the
+  address), the wall-clock time from when the recording started to `stop`, the camera mode (`page`, the page's own
+  camera, unless the URL names one with `?camera=` or `?track=`) and the size and frame rate measured from the file.
+  This needs `tools/recording-meta/`, so run the tool from a checkout; a copied `stream.mjs` keeps the recording and
+  says it wrote no metadata. After a crash there is no `stop` for that recording, so it has no metadata file.
+- The watchdog restarts the stream, or a `--record` recording, as above; it does not restart a `--keep` recording.
 
 ### Watchdog
 
@@ -124,7 +146,7 @@ When the page has no `window.__soulsStream` (soul.game before `?stream=1` shippe
 | `SOULS_STREAM_SECRETS` | `~/.souls/stream.env` | the secrets file |
 | `SOULS_STREAM_DIR` | `~/.souls/stream` | state, Chrome for Testing and its profile, `watch.log` |
 | `SOULS_STREAM_CDP_PORT` | `9333` | Chrome's DevTools port (localhost only) |
-| `SOULS_STREAM_RECORD_DIR` | OBS's recording folder | where `--record` files go (`.mkv`); created if missing |
+| `SOULS_STREAM_RECORD_DIR` | `.local/stream-recordings/` in a checkout, else `<state dir>/recordings` | where `--record` and `--keep` recordings go (`.mp4`); created if missing |
 | `OBS_WEBSOCKET_URL` | OBS on this machine, port 4455 | OBS's websocket |
 
 ### OBS 33 faults the tool works around

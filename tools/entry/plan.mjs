@@ -10,7 +10,7 @@
 // A row of n bays has n + 1 frames: each bay's beams meet the frame before it at its front seats and the frame after it
 // at its back seats, so a frame between two bays is one place that both bays' beams join. Each bay has a low and a high
 // beam on each side, five 2x4 joists across its high beams and two sheets on the joists; the stair is one flight hooked
-// on one high beam. Places are listed in the order a crew builds (frames, beams, joists, sheets, the flight), and each
+// on one high beam. The two-bay row raises its middle frame first, braces bay 1, then raises the last frame; each
 // lists its `joins` as E101.1 gives them: toward a standing kind (one whose join points name a `brace`) a join names its
 // own join point and the other's; a part that rests (a joist on beams, a sheet on joists, a flight on a beam) meets
 // along a length, so its joins name the place only. The bay's layout is `mars:deck_bay`'s. The parts' sizes and join
@@ -66,8 +66,16 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, kind 
   const z0 = -bays * BAY.length / 2, frameZ = i => z0 + (i - 1) * BAY.length, mid = b => frameZ(b) + BAY.length / 2;
   const slots = {};
   const place = (name, part, at_mm, extra = {}) => { slots[name] = {admits: 'thing', kinds: [part.kind], most: 1, at_mm, ...extra}; };
-  for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+  // The middle frame lies toward -z before its near neighbour stands. Each loose frame is
+  // brought to its foot when called for, not laid among all the other frames at the start.
+  // Brace bay 1 before the last frame arrives, freeing its holders for the next bay.
+  if (bays === 2) {
+    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+  } else {
+    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+  }
   for (let b = 1; b <= bays; b++) {
+    if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
         {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, y)},

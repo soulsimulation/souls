@@ -1,0 +1,20 @@
+{
+  "name": "hamlet-reshoot",
+  "seconds": 24,
+  "hour": "17:30",
+  "size": "1280x720",
+  "world": {
+    "template": "worlds/templates/hello-hamlet.json",
+    "add": [
+      { "op": "place", "def": "core/bench@1", "name": "meadow-bench", "p": [24, 0, -2], "r": 1.2 }
+    ]
+  },
+  "souls": [{ "id": "ada", "body": "pip" }, { "id": "bo", "body": "verdelis" }, { "id": "cy", "body": "monster" }],
+  "setup": [{ "souls": "*", "do": ["act", "?bench", "--wait"] }],
+  "beats": [
+    { "at": 0, "souls": ["ada"], "do": ["act", "?meadow-bench"] },
+    { "at": 3, "souls": ["bo"], "do": ["act", "?meadow-bench"] },
+    { "at": 6, "souls": ["cy"], "do": ["act", "?meadow-bench"] }
+  ],
+  "camera": { "plan": { "subjects": ["ada"] } }
+}

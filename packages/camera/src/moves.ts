@@ -89,13 +89,14 @@ export function anchorAt(track: readonly Anchor[], t: number): Anchor {
 }
 
 /** How far back the camera sits for the subject to fill `fill` of the frame height and fit its width. */
-export function framingDistance(a: Pick<Anchor, 'radius' | 'height'>, framing: Framing, aspect: number, scale = 1): number {
-  const f = FRAMING[framing], tv = Math.tan((f.fov * DEG) / 2);
+export function framingDistance(a: Pick<Anchor, 'radius' | 'height'>, framing: Framing, aspect: number, scale = 1, fov = FRAMING[framing].fov): number {
+  const f = FRAMING[framing], tv = Math.tan((fov * DEG) / 2);
   const tall = a.height / f.fill / (2 * tv), across = (2 * a.radius) / 0.8 / (2 * tv * aspect);
   return Math.max(MIN_DISTANCE, tall, across) * scale;
 }
 
-export type MoveOpts = { duration: number; aspect: number; framing: Framing; side: 1 | -1; ground?: (x: number, z: number) => number };
+/** `fov`: a lens for the move (vertical degrees); default the framing's own. */
+export type MoveOpts = { duration: number; aspect: number; framing: Framing; side: 1 | -1; ground?: (x: number, z: number) => number; fov?: number };
 type Rig = { az: number; elevation: number; distance: number; fixed?: boolean };
 
 /** Angle off the subject's facing (0 = straight in front of it), elevation and distance scale through the move (u in 0..1). */
@@ -116,16 +117,16 @@ function rig(kind: MoveKind, u: number, o: MoveOpts): Rig {
 
 /** One move as a `path` shot over [0, duration]: a key every KEY_STEP seconds, joined by the engine's Catmull-Rom. */
 export function moveSpec(kind: MoveKind, track: readonly Anchor[], subjects: readonly string[], o: MoveOpts): ShotSpec {
-  const f = FRAMING[o.framing], ground = o.ground ?? (() => 0), n = Math.max(2, Math.round(o.duration / KEY_STEP) + 1), keys: Key[] = [];
+  const f = FRAMING[o.framing], fov = o.fov ?? f.fov, ground = o.ground ?? (() => 0), n = Math.max(2, Math.round(o.duration / KEY_STEP) + 1), keys: Key[] = [];
   const mid = anchorAt(track, o.duration / 2);
   for (let i = 0; i < n; i++) {
     const t = Math.min(o.duration, i * KEY_STEP), a = anchorAt(track, t), r = rig(kind, t / o.duration, o), base = r.fixed ? mid : a;
-    const az = base.frame + r.az * DEG, elev = r.elevation * DEG, d = framingDistance(base, o.framing, o.aspect, r.distance), look = a.height * f.look;
+    const az = base.frame + r.az * DEG, elev = r.elevation * DEG, d = framingDistance(base, o.framing, o.aspect, r.distance, fov), look = a.height * f.look;
     const position: Vec3 = [base.p[0] + Math.cos(elev) * Math.cos(az) * d, base.p[1] + base.height * f.look + Math.sin(elev) * d, base.p[2] + Math.cos(elev) * Math.sin(az) * d];
     position[1] = Math.max(position[1], ground(position[0], position[2]) + MIN_CAMERA_HEIGHT);
     // lead room: a walker is framed a little behind centre, with space ahead of it
     const ahead = Math.min(1, a.speed / 1.2) * 0.1 * d;
     keys.push({ t, position, target: [a.p[0] + Math.cos(a.heading) * ahead, a.p[1] + look, a.p[2] + Math.sin(a.heading) * ahead] });
   }
-  return { kind: 'path', keys, fov: f.fov, subjects: [...subjects] };
+  return { kind: 'path', keys, fov, subjects: [...subjects] };
 }

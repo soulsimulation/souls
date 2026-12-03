@@ -196,7 +196,7 @@ fn plan_two_bays_the_shared_frame_is_braced_from_either_side_and_an_end_frame_by
     for f in frames {
         accepted(b.let_go(f), &format!("both bays: {f} let go"));
     }
-    assert_eq!(b.w.braced(), frames);
+    assert_eq!(b.w.braced(), ["frame_2", "frame_1", "frame_3"]);
     let f3 = format!("mars:rack_upright_12ft {}", b.named("frame_3"));
     refused(
         b.take("beam_2_high_l"),
@@ -206,12 +206,16 @@ fn plan_two_bays_the_shared_frame_is_braced_from_either_side_and_an_end_frame_by
         ),
         "beam_2_high_l taken, frame 3 unheld",
     );
-    assert_eq!(b.w.braced(), frames, "a refusal changes nothing");
+    assert_eq!(
+        b.w.braced(),
+        ["frame_2", "frame_1", "frame_3"],
+        "a refusal changes nothing"
+    );
     accepted(b.raise_again("frame_3", 2), "frame_3 held again");
     accepted(b.take("beam_2_high_l"), "beam_2_high_l taken, frame 3 held");
     assert_eq!(
         b.w.braced(),
-        ["frame_1", "frame_2"],
+        ["frame_2", "frame_1"],
         "the middle frame stays braced by bay 1"
     );
 }

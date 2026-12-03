@@ -12,8 +12,11 @@ import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, type PlanFrame } from './follow-page.ts';
 import { inView, Programme, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
+import { Moves, type MoveKind } from './broadcast-moves.ts';
 
-export type StageShot = { pose: Pose; beat: Beat; lead: string };
+export type StageShot = { pose: Pose; beat: Beat; lead: string; move: MoveKind | null };
+/** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
+const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** Which kinds of beat the planner films (WorldBroadcast's ROUTE): a Soul's (`soul`) and a scene's (`scene`, its
  *  member beats too). A kind sent back films on the old path. */
 export type StageRoute = (kind: 'soul' | 'scene') => boolean;
@@ -31,6 +34,11 @@ export class BroadcastStage {
   private away = true;
   /** The beat on screen, for the cut log. */
   beat: Beat | null = null;
+  /** #5765: the pans and gentle zooms on top of the planner's pose; the planner's own last pose (it is handed back
+   *  its own view, not the moved one) and the one shown; the lead, and whether it was acting or speaking last frame. */
+  private readonly moves = new Moves();
+  private planned: Pose | null = null; private moved: Pose | null = null;
+  private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
 
   constructor(seed: number) { this.programme = new Programme(seed); }
 
@@ -38,6 +46,7 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
+    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null;
   }
 
   /** Whether the planner filmed the last frame (false after `leave`). */
@@ -45,8 +54,11 @@ export class BroadcastStage {
 
   /** This frame's shot of `choice` from the camera at `eye`/`look`; 'reject' when the planner cannot film it; null
    *  when the planner does not film it this frame (its lead is not drawn, or its kind goes the old way). `lastCutAt`:
-   *  Broadcast's one cut clock, the last cut on screen whatever path made it (wall seconds). */
-  shot(choice: ProgrammeChoice, f: PlanFrame, eye: Vec3, look: Vec3, now: number, lastCutAt: number, route: StageRoute): StageShot | 'reject' | null {
+   *  Broadcast's one cut clock, the last cut on screen whatever path made it (wall seconds). `speaking`: the bodies
+   *  speaking now (#5765: a Soul who starts is pushed in on). */
+  shot(choice: ProgrammeChoice, f: PlanFrame, eye: Vec3, look: Vec3, now: number, lastCutAt: number, route: StageRoute, speaking: ReadonlySet<string> = new Set()): StageShot | 'reject' | null {
+    // #5765: the planner is handed its own last view, not the one a pan or zoom made of it
+    if (this.planned && this.moved && same(eye, this.moved.eye) && same(look, this.moved.look)) { eye = this.planned.eye; look = this.planned.look; }
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
     // every cut on screen counts in the planner's own limiter too (a start after a change of lead is not counted there)
     if (lastCutAt > this.noted) { this.noted = lastCutAt; this.follow.noteCut(now - lastCutAt); }
@@ -83,6 +95,17 @@ export class BroadcastStage {
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     const out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     this.beat = b;
-    return { pose: out, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead };
+    // #5765: the Souls of the shot, and whether its Soul started speaking or acting this frame
+    const ids = b.kind === 'scene' ? input.members.map((m) => m.id) : [b.lead];
+    const at = ids.map((id) => f.entities[id]?.p).filter((p): p is readonly number[] => !!p);
+    const act = f.entities[b.lead]?.activity, acting = typeof act === 'string' && !PLAIN.test(act), talking = speaking.has(b.lead);
+    const cue = b.kind !== 'scene' && this.cueLead === b.lead && ((acting && !this.wasActing) || (talking && !this.wasSpeaking));
+    this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
+    const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue });
+    this.planned = out;
+    this.moved = m.move ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
+    return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move };
   }
 }
+
+const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];

@@ -151,6 +151,11 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   const fields = fieldsOf(f); // #3871: its kind's state, by field number
   if (fields) rec.fields = fields;
+  // #5766: its kind's text fields (a board's page) by reference, their words put in beside them (resolveWords)
+  for (const [k, v] of f) {
+    const ref = typeof k === 'number' && k !== NAME && k !== DESCRIPTION ? refOf(v) : null;
+    if (ref) (rec.texts ??= {})[k] = ref;
+  }
   const sky = skyFields(f); // V19: the world node's day, night and weather
   if (sky) rec.sky = sky;
   const family = defaultFamilyOf(f); // #5068: what the world's default body is made of (the world node's field 146)
@@ -266,6 +271,7 @@ async function run(stream: URL) {
       if (r.name) r.name = words.get(r.name) ?? null;
       if (r.description) r.description = words.get(r.description) ?? null;
       if (r.placeName) r.placeName = words.get(r.placeName) ?? null;
+      if (r.texts) for (const k in r.texts) { const ref = r.texts[k]; r.texts[k] = ref ? words.get(ref) ?? null : null; }
     }
   };
   // Preserve opaque local records in the WASM/public copy and here. Drawing may only observe a complete actual
@@ -436,7 +442,7 @@ async function run(stream: URL) {
       const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
-    const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName])].filter((r): r is string => !!r);
+    const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName, ...Object.values(r.texts ?? {})])].filter((r): r is string => !!r);
     // N8 (28 Nov): its words through the read ahead, as a catch-up's are: read one part at a time, they were 4.8 of the
     // 10 to 12 s a cold Verdelis Eden took to reach now (44 parts, each naming a word none had given). Not needed, the
     // read ahead's is let go.
