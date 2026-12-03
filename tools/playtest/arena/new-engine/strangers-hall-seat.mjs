@@ -65,7 +65,7 @@ export async function wear({ cli, body, away, record, now = Date.now, nap = slee
   const walk = async () => {
     const w = await cli('walk', away.join(','), '--wait');
     record({ command: 'walk', phase: w.phase ?? null }, w);
-    if (w?.stillRunning && w.sequence != null) await answered(w.sequence, true, 45);
+    if (w?.stillRunning && w.sequence != null) await answered(w.sequence, true, 180);  // a walk across a town takes minutes
   };
   await walk();
   for (let k = 0; k < 5; k++) {

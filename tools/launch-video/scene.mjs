@@ -213,6 +213,9 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
       try {
         const w = await bind(seats[id], words, run.bodies, vars);
         let answer = await seats[id].cli(...w);
+        // a setup step refused while its ride is away (`boarding-frame-away`, "... in N s") is asked again once it is back
+        const back = at === 'setup' && answer?.code === 'boarding-frame-away' && /in (\d+) s/.exec(answer.detail ?? '')?.[1];
+        if (back) { run.commands.push({ at, soul: id, words: w, answer }); await sleep(Number(back) + 1); answer = await seats[id].cli(...w); }
         if (at === 'setup' || b.settle) answer = await settle(seats[id], answer);
         for (const [v, key] of Object.entries(b.capture ?? {})) vars[v] ??= findKey(answer, key);
         run.commands.push({ at, soul: id, words: w, answer });
