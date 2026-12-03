@@ -109,7 +109,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
     const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', ...(process.env.LV_CHROME_ARGS?.split(' ').filter(Boolean) ?? [])];
     const browser = await chromium.launch({ channel: 'chromium', headless: !headed, args }).catch(() => chromium.launch({ headless: !headed, args }));
     try {
-      const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
+      const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, serviceWorkers: 'block' })).newPage();
       page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
       await page.addInitScript(PRESERVE);
       const probe = process.env.LV_PROBE === '1';
@@ -120,7 +120,9 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         browser.on('disconnected', () => log('browser disconnected'));
       }
       const file = createWriteStream(raw); let pending = Promise.resolve();
-      await page.exposeFunction('__lvChunk', (b64) => { pending = pending.then(() => new Promise((r) => file.write(Buffer.from(b64, 'base64'), r))); });
+      // the recorder's chunks come out as the page's own requests, in order, their bytes as they are: turning each into
+      // base64 text on the page's thread (as before) held up a frame every chunk, a few each second
+      await page.route((u) => u.pathname === '/__lv/chunk', (r) => { const b = r.request().postDataBuffer(); if (b) pending = pending.then(() => new Promise((ok) => file.write(b, ok))); return r.fulfill({ status: 204 }); });
       if (shot) await page.route((u) => u.pathname === '/__lv/shot.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(shot) }));
       await page.goto(takeUrl(url, { hour, shot: !!shot, cameraLog, probe }), { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(worldArrived, null, { timeout: 180_000 });
@@ -174,10 +176,11 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         const mime = [want, 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => m && MediaRecorder.isTypeSupported(m));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: mbps * 1e6, audioBitsPerSecond: 256_000 });
         const sends = [];
-        rec.ondataavailable = (e) => { if (e.data.size) sends.push(e.data.arrayBuffer().then((b) => { let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return window.__lvChunk(btoa(s)); })); };
+        let chain = Promise.resolve();
+        rec.ondataavailable = (e) => { if (e.data.size) { const d = e.data; chain = chain.then(() => fetch('/__lv/chunk', { method: 'POST', body: d })); sends.push(chain); } };
         const dts = []; let last = 0, on = true;
         const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); pushFrame(); if (on) requestAnimationFrame(tick); };
-        rec.start(250); requestAnimationFrame(tick); window.__soulsShot?.play(); // a quarter second a chunk: each is sent as text, and a whole second's held frames up
+        rec.start(250); requestAnimationFrame(tick); window.__soulsShot?.play(); // a quarter second a chunk
         const t0 = performance.now();
         await new Promise((r) => { setTimeout(r, seconds * 1000); window.__lvStop = r; });
         seconds = Math.min(seconds, (performance.now() - t0) / 1000);
