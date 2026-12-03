@@ -1,4 +1,4 @@
 ---
-type: internal
+type: fix
 ---
-The doorway carry test no longer depends on how loaded the test machine is: each carrier's walk starts from a crew at rest.
+When the back carrier of a load turning through a doorway walks to its own point, the crew keeps its pose instead of swinging the load into the wall.
