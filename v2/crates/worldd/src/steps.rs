@@ -136,6 +136,19 @@ impl Engine {
     }
 }
 
+/// An idle member may only use an existing carrier's actual feet, never a generated stand point.
+fn idle_clearance_walk(
+    _activity: Id,
+    _member: &replica::activity::Member,
+    _ground: Id,
+    _at: Vec3,
+    _feet: &[Vec3],
+    _inside: &dyn Fn(Vec3) -> R<bool>,
+    _walkable: &dyn Fn(Vec3) -> bool,
+) -> R<Option<Walk>> {
+    Ok(None)
+}
+
 /// The parent activity whose live memberships authorize an ordinary working crew. This is provenance, not progress.
 pub const F_MEMBER_ACTIVITY: u64 = 158;
 /// An explicit leave waiting for safe support: intent, Soul, body, original leave target (parent or child).
@@ -1666,6 +1679,38 @@ fn take_places(
 #[cfg(test)]
 mod selection_tests {
     use super::*;
+
+    #[test]
+    fn idle_parent_clearance_uses_only_admitted_feet_and_original_join() {
+        let id = |n| Id::new(replica::ids::Scope([0x53; 16]), n).unwrap();
+        let member = replica::activity::Member {
+            role: Name::new("test:member").unwrap(),
+            body: id(1),
+            soul: id(2),
+            link: id(3),
+            intent: id(4),
+        };
+        let feet = [Vec3::new(0, 0, 10_000), Vec3::new(0, 0, 800_000)];
+        let cut = |p: Vec3| Ok(p.z.abs() < 500_000);
+        let walk = idle_clearance_walk(id(5), &member, id(6), Vec3::ZERO, &feet, &cut, &|_| true)
+            .unwrap()
+            .expect("the idle member must clear the future cut before Put");
+        assert_eq!(
+            (walk.activity, walk.body, walk.soul, walk.join),
+            (id(5), id(1), id(2), id(4))
+        );
+        assert_eq!(walk.point, feet[1]);
+        assert!(!walk.crew);
+        assert!(
+            idle_clearance_walk(id(5), &member, id(6), feet[1], &feet, &cut, &|_| true)
+                .unwrap()
+                .is_none(),
+            "actual clear feet need no new move"
+        );
+        let refused =
+            idle_clearance_walk(id(5), &member, id(6), Vec3::ZERO, &feet, &cut, &|_| false);
+        assert_eq!(refused.unwrap_err().name, "member.clearance-waiting");
+    }
 
     #[test]
     fn cloth_take_places_include_every_required_side_carrier() {
