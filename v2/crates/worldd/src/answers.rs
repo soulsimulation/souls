@@ -3279,15 +3279,16 @@ impl Clock {
             }
             // A safe member leave remains accepted while the engine waits for a helper or retries lowering.
             // Taking the load, or refusing that preparation, is not its terminal receipt.
-            let pending_leave = self
-                .engine
-                .as_ref()
-                .is_some_and(|e| e.member_leave_pending(self.replica.tree(), r.intent));
-            let open = self
-                .open
-                .get(&r.intent)
-                .filter(|_| !pending_leave)
-                .map(|o| (o.actor, o.sequence));
+            let open = r.answer_intent().and_then(|intent| {
+                let pending_leave = self
+                    .engine
+                    .as_ref()
+                    .is_some_and(|e| e.member_leave_pending(self.replica.tree(), intent));
+                self.open
+                    .get(&intent)
+                    .filter(|_| !pending_leave)
+                    .map(|o| (intent, o.actor, o.sequence))
+            });
             match done {
                 Ok(part) => {
                     self.unsealed = true;
@@ -3297,8 +3298,7 @@ impl Clock {
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
                     self.parts.push(part);
-                    if let Some((actor, sequence)) = open {
-                        let id = r.intent;
+                    if let Some((id, actor, sequence)) = open {
                         self.end(id, |k| Answer::Receipt {
                             actor,
                             sequence,
@@ -3310,8 +3310,8 @@ impl Clock {
                 }
                 Err(e) => {
                     eprintln!("worldd: a crew's part was not written: {e}");
-                    if let Some((actor, sequence)) = open {
-                        self.end(r.intent, |c| c.refused(actor, sequence, &e));
+                    if let Some((id, actor, sequence)) = open {
+                        self.end(id, |c| c.refused(actor, sequence, &e));
                     }
                 }
             }
