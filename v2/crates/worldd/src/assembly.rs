@@ -4723,6 +4723,46 @@ mod tests {
     }
 
     #[test]
+    fn restarted_beam_retained_pose_has_an_approach_without_obstacles() {
+        // Actual stationary feet and crew orientation after the retained one-beam restart.
+        // This control isolates admission geometry from the live ground/path callbacks.
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let id = |n| Id::new(replica::ids::Scope([0x64; 16]), n).unwrap();
+        let stood = |n, x, z| Stood {
+            body: id(n),
+            feet: Vec3::new(x, 0, z),
+            reach: 2_060_000,
+        };
+        let crew = Crew {
+            grips: &grips,
+            load: &load,
+            front: stood(1, 69_203_413, -23_206_325),
+            back: stood(2, 69_267_117, -24_799_669),
+            sides: &[],
+        };
+        let carriers = crew.carriers(load.held().unwrap()).unwrap();
+        let from = (
+            Vec3::new(69_235_265, 1_050_000, -24_002_997),
+            Quat::new(743_926_663, 0, -774_270_382, 0).unwrap(),
+        );
+        let to = (
+            Vec3::new(64_428_000, 551_000, -24_000_000),
+            Quat::from_yaw_mdeg(-90_000).unwrap(),
+        );
+        out_of_reach(&carriers, from).expect("retained contacts remain reachable");
+        let offered = admitted_from(&carriers, [id(1), id(2)], from, to, &|_, _, _| true);
+        assert!(
+            offered.is_some(),
+            "retained yaw/feet alone must not explain the served refusal"
+        );
+    }
+
+    #[test]
     fn retained_diagonal_crate_landing_exceeds_the_existing_carrier_step_cap() {
         // The served B7 crate and final stationary feet, translated to the retained crew centre.
         let entry = replica::rules::json::parse(
