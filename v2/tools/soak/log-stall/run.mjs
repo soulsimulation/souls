@@ -15,7 +15,8 @@ import { spawn, spawnSync } from 'node:child_process';
 const [dir, bin, facts] = process.argv.slice(2).map((p) => path.resolve(p));
 const V2 = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..');
 const AGENTS = process.env.AGENTS ?? '1000';
-const SECONDS = Number(process.env.SECONDS ?? '900');
+// RUN_SECONDS first: a bash parent counts an inherited SECONDS up, so through job.sh the run grew by the build's time.
+const SECONDS = Number(process.env.RUN_SECONDS ?? process.env.SECONDS ?? '900');
 const STALL = process.env.STALL ?? '';
 const W = path.join(dir, 'w');
 const E = path.join(dir, 'entries');

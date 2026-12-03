@@ -209,7 +209,10 @@ signed in, it asks the directory `POST /v1/pair/waiting` `{world}` every 2 s, wi
 inline config's `v2World`, else the page's slug; never the stream's folder, which on soul.game is the world's id). The directory answers `{waiting: [{code, device, label, soul, age, former}]}`: that
 world's Soul requests still pending, asked in the last ten minutes from the same address as the page (the address is kept
 in memory only, never stored). The card shows the code for the owner to match against the agent's before Approve; the
-agent's own link (`/pair?code=…`) still works from anywhere. Decline on either card is `POST /v1/pair/decline` `{code}`:
+agent's own link (`/pair?code=…`) still works from anywhere. A request answered there leaves the waiting list; the open
+card then reads `POST /v1/account/souls` again, and the one Soul of the person's on that world that was not theirs when
+the card opened is the approved one: the card says it is arriving, closes when its body is in the picture and the camera
+follows it, as after Approve on the card (#5764); with no new Soul (declined or run out there) the card closes. Decline on either card is `POST /v1/pair/decline` `{code}`:
 the request is refused `declined`, and the agent's `start` ends with it at once (first day, 28 Nov). The navbar's "your Souls" on such a world is the
 directory's `POST /v1/account/souls` for that world (its rows whose `world` is that name), a Soul with no body there yet
 drawn as arriving. Such a page asks no old-world approvals (`/v1/account/approvals`), and asks the gateway's

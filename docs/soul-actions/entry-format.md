@@ -529,7 +529,12 @@ back row" resolve (Engine v2 E2, #2709). A middle place names no end. Cases are 
 `looks.shape` is the parts of the thing the look gate draws (`node tools/entry/look.mjs`): `shapes`, `round`, `palette`,
 `tags`, in whole millimetres (a polygon's points too), with an angle in whole millidegrees and a part's `scale` and
 `glow` in permille. The format has no floating-point number and `look.mjs` converts to metres and fractions only when it
-draws; a text, list or schedule field changes no part, so it is not drawn.
+draws; a text, list or schedule field changes no part, so it is not drawn. One exception (#5766): `faces`, a list
+beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
+below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
+centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
+does and `off`, its colour while the field is empty. The page draws it with the sign mesh; a change of words redraws the
+face alone, never the thing. The lecture's screen (`slide`) and the hall board's page (`page`) are the first.
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/souls/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/souls/issues/2823), T9 [#2663](https://github.com/soulsimulation/souls/issues/2663)).

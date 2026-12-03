@@ -9,7 +9,7 @@ Object.assign(globalThis, { location: { origin: 'https://soul.example', pathname
 const { Connect, OwnerGod } = await import('./GodModal.tsx');
 const { creatorPrompt } = await import('./god-api.ts');
 const { agentPaired, godAgentState } = await import('./god-agent-state.ts');
-const { isCreatorRequest, nextWaiting, waitingOf } = await import('./V2PairDialog.tsx');
+const { approvedElsewhere, isCreatorRequest, nextWaiting, waitingOf } = await import('./V2PairDialog.tsx');
 
 const GRANT = `creator-${'2b'.repeat(16)}-7`, GUIDE = 'https://soul.example/w/hamlet/creator.md';
 
@@ -58,4 +58,13 @@ test('the creator\'s agent request shows only on its own world\'s page, for its 
   assert.equal(nextWaiting(list, new Set(), null)?.code, 'LMNP-QRST', 'anyone else: never a creator\'s request');
   assert.equal(nextWaiting(list, new Set(), `creator-${'3c'.repeat(16)}-1`)?.code, 'LMNP-QRST', 'another world\'s creator grant is not this page\'s');
   assert.equal(nextWaiting(list, new Set(['BCDF-GHJK']), GRANT)?.code, 'LMNP-QRST', 'a closed card stays closed');
+});
+
+test('#5764: a request approved on the agent\'s link gives the card on the open world page the Soul it made', () => {
+  const before = new Set(['s_wren']);
+  assert.equal(approvedElsewhere(before, [{ id: 's_wren' }, { id: 's_new' }]), 's_new', 'the one Soul that was not the person\'s when the card opened');
+  assert.equal(approvedElsewhere(new Set(), [{ id: 's_first' }]), 's_first', 'a person\'s first Soul');
+  assert.equal(approvedElsewhere(before, [{ id: 's_wren' }]), null, 'declined or run out: no new Soul, nothing to follow');
+  assert.equal(approvedElsewhere(before, [{ id: 's_wren' }, { id: 's_a' }, { id: 's_b' }]), null, 'two new Souls: not guessed');
+  assert.equal(approvedElsewhere(null, [{ id: 's_new' }]), null, 'no list when the card opened: not guessed');
 });
