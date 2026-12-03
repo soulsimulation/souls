@@ -878,4 +878,205 @@ fn creator_cannot_add_stored_geometry_that_blocks_a_standing_holders_release() {
         before,
         "the part and supporting crew stay unchanged"
     );
+    w.run(
+        0,
+        Verb::Unseat,
+        w.crew,
+        BTreeMap::from([(1, id(3).to_value())]),
+    )
+    .expect("the rejected creator edit leaves the ordinary release available");
+    let (ready, refused) = w.engine.assembled();
+    assert!(refused.is_empty());
+    assert_eq!(ready.len(), 1);
+    for r in ready {
+        w.commit(r.effects.clone());
+        w.engine.part_written(&r, true, 200_000, &w.tree);
+        w.flush();
+    }
+    w.tick(10_000_000);
+    w.run(0, Verb::SetDown, w.crew, BTreeMap::new()).unwrap();
+    w.tick(20_000_000);
+    let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+    assert_eq!((part.parent(), part.slot()), (Some(id(1)), None));
+    assert!(!part.fields().contains_key(&152));
+    for who in [0, 1] {
+        w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
+    }
+    assert!(w.tree.handle(w.crew).is_none());
+}
+
+fn geometry_value(field: u64) -> Value {
+    if field == 12 {
+        Value::Array(vec![Value::Array(
+            [0, 0, 1000, 500, 0, 0, 600].map(Value::Uint).to_vec(),
+        )])
+    } else {
+        Value::Array(
+            [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
+                .map(Value::Uint)
+                .to_vec(),
+        )
+    }
+}
+
+#[test]
+fn a_creator_cannot_change_held_geometry_while_a_crew_supports_the_standing_part() {
+    use replica::edit::{Op, Ref};
+    for field in [12, 152] {
+        let mut w = Commands::new_at(false, true);
+        let why = creator_edit(
+            &mut w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field,
+                to: geometry_value(field),
+            }],
+        )
+        .expect_err("both representations protect the supporting crew");
+        assert_eq!(why.name, "edit.in-use", "field {field}: {why:?}");
+    }
+}
+
+#[test]
+fn a_creator_cannot_evade_geometry_in_use_by_removing_the_crew_in_the_same_batch() {
+    use replica::edit::{Op, Ref};
+    for field in [12, 152] {
+        for remove_first in [false, true] {
+            let mut w = Commands::new_at(false, true);
+            let mut ops = vec![
+                Op::Set {
+                    node: Ref::Node(id(3)),
+                    field,
+                    to: geometry_value(field),
+                },
+                Op::Remove {
+                    node: Ref::Node(w.crew),
+                },
+            ];
+            if remove_first {
+                ops.reverse();
+            }
+            let why =
+                creator_edit(&mut w, ops).expect_err("pre-edit holders still protect their part");
+            assert_eq!(
+                why.name, "edit.in-use",
+                "field {field}, remove first {remove_first}: {why:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn creator_geometry_guard_preserves_unchanged_unrelated_and_unheld_edits() {
+    use replica::edit::{Op, Ref};
+    for field in [12, 152] {
+        let mut w = Commands::new_at(false, true);
+        w.commit(vec![Effect {
+            envelope: Envelope {
+                sequence: w.tree.next(),
+                at: 110_000,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: id(3),
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: id(3),
+                    field,
+                    to: geometry_value(field),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }]);
+        creator_edit(
+            &mut w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field,
+                to: geometry_value(field),
+            }],
+        )
+        .unwrap();
+        creator_edit(
+            &mut w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field: 90,
+                to: Value::Uint(1),
+            }],
+        )
+        .unwrap();
+        let mut unheld = Commands::new(false);
+        creator_edit(
+            &mut unheld,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field,
+                to: geometry_value(field),
+            }],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn creator_rows_cannot_change_standing_geometry_under_a_supporting_crew() {
+    use replica::edit::{Op, Ref};
+    let mut w = Commands::new_at(false, true);
+    w.stored_geometry(12, geometry_value(12));
+    let Value::Array(mut rows) = geometry_value(12) else {
+        unreachable!()
+    };
+    let Value::Array(row) = &mut rows[0] else {
+        unreachable!()
+    };
+    row[6] = Value::Uint(700);
+    let why = creator_edit(
+        &mut w,
+        vec![Op::Rows {
+            node: Ref::Node(id(3)),
+            field: 12,
+            rows,
+        }],
+    )
+    .expect_err("Rows lowers to the same guarded geometry Set");
+    assert_eq!(why.name, "edit.in-use", "{why:?}");
+}
+
+#[test]
+fn the_geometry_in_use_rule_preserves_existing_world_and_soul_writes() {
+    let w = Commands::new_at(false, true);
+    let structure = Structure::from_entries(&w.entries);
+    for actor in [Actor::World, Actor::Soul(id(10))] {
+        for field in [12, 152] {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: w.tree.next(),
+                    at: 300_000,
+                    cause: Cause::World,
+                    actor,
+                    audience: Audience::Everyone,
+                    node: id(3),
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node: id(3),
+                        field,
+                        to: geometry_value(field),
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            structure
+                .check(&w.tree, &[effect])
+                .expect("ordinary engine field writes retain their existing admission");
+        }
+    }
 }
