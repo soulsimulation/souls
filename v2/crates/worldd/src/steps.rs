@@ -1614,7 +1614,7 @@ fn take_places(
         )?;
         let holds = grips::standing(&holds, load.half);
         let points: Vec<_> = bodies
-            .into_iter()
+            .iter()
             .map(|body| {
                 let hold = holds
                     .iter()
