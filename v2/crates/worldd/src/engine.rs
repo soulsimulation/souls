@@ -333,6 +333,8 @@ pub struct Engine {
     kinds: Vec<ActivityKind>,
     activities: Activities,
     carries: BTreeMap<Id, Carry>,
+    carry_commits: BTreeMap<Id, (Carry, Option<(Id, Id)>)>,
+    carry_ready: Vec<crate::assembly::Ready>,
     due: DueList,
     moves: Moves,
     mint: Minter,
@@ -1145,6 +1147,8 @@ impl Engine {
             header,
             rules,
             carries: BTreeMap::new(),
+            carry_commits: BTreeMap::new(),
+            carry_ready: Vec::new(),
             due: DueList::new(),
             moves: Moves::new(),
             mint: Minter::new(scope),
@@ -1209,6 +1213,10 @@ impl Engine {
     /// Whether act `id` waits for its way (a lift, [`WayAsk`]): it is answered when the way comes back.
     pub fn waits(&self, id: Id) -> bool {
         self.waiting.contains_key(&id)
+            || self
+                .carry_commits
+                .values()
+                .any(|(_, by)| by.is_some_and(|by| by.0 == id))
             || self.held.values().flatten().any(|a| a.id == id)
             || self.answering.values().any(|i| *i == id)
     }
@@ -2265,6 +2273,10 @@ impl Engine {
                     self.hold(activity, a);
                     return Ok(());
                 }
+                if self.carry_commits.contains_key(&activity) {
+                    self.hold(activity, a);
+                    return Ok(());
+                }
                 let transfer = self
                     .mint
                     .mint()
@@ -2364,6 +2376,7 @@ impl Engine {
                         self.rules.clone(),
                     );
                     carry.load = load;
+                    let out_start = self.out.len();
                     // #5067: the lift is a track from where the load lies up into its carriers' hands, said at once.
                     let times = carry.lift(&mut tree, now, f, k, lay, transfer)?;
                     carry.sides = sides
@@ -2393,7 +2406,16 @@ impl Engine {
                             .carry_way(&mut tree, activity, board, &way, by)?;
                         carry.way = way;
                     }
-                    self.carries.insert(activity, carry);
+                    self.collect(Some((a.id, a.soul)));
+                    let effects = self.out.split_off(out_start);
+                    self.carry_ready.push(crate::assembly::Ready {
+                        by: Some((a.id, a.soul)),
+                        activity,
+                        step: crate::assembly::Step::GenericLift,
+                        effects,
+                    });
+                    self.carry_commits
+                        .insert(activity, (carry, Some((a.id, a.soul))));
                 } else {
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         // #5373: a load the crew has set down already (asked again, or set down as its carry broke
@@ -4090,8 +4112,7 @@ impl Engine {
         self.mark(tree, now, activity, crew_audience, holding)?;
         match (plan, self.asm.as_mut()) {
             (Some(effects), Some(asm)) => asm.ready.push(crate::assembly::Ready {
-                intent: by.0,
-                soul: by.1,
+                by: Some(by),
                 activity,
                 step: crate::assembly::Step::Retired,
                 effects,
@@ -5219,8 +5240,7 @@ impl Engine {
         let mut effects = effects;
         effects.extend(asm.waits_written(tree, now, bay));
         asm.ready.push(crate::assembly::Ready {
-            intent: by.0,
-            soul: by.1,
+            by: Some(by),
             activity,
             step: crate::assembly::Step::Laid,
             effects,
@@ -5250,6 +5270,10 @@ impl Engine {
                 self.retried.remove(&r.activity);
                 return false;
             }
+        }
+        if r.step == crate::assembly::Step::GenericLift {
+            self.carry_ready.push(r);
+            return true;
         }
         match self.asm.as_mut() {
             Some(asm) => {
@@ -5375,10 +5399,15 @@ impl Engine {
     /// The takes and seatings to commit through the walkers' maps (0.135 A2, `crate::answers`), and the seatings
     /// refused when their track ended (the intent, its Soul and why).
     pub fn assembled(&mut self) -> (Vec<crate::assembly::Ready>, Vec<(Id, Id, Refusal)>) {
-        match self.asm.as_mut() {
-            Some(s) => (std::mem::take(&mut s.ready), std::mem::take(&mut s.refused)),
-            None => (Vec::new(), Vec::new()),
-        }
+        let mut ready = std::mem::take(&mut self.carry_ready);
+        let refused = match self.asm.as_mut() {
+            Some(s) => {
+                ready.append(&mut s.ready);
+                std::mem::take(&mut s.refused)
+            }
+            None => Vec::new(),
+        };
+        (ready, refused)
     }
 
     /// A take or a seating was committed (`written`) or refused at its commit: a committed take starts its crew's
@@ -5390,6 +5419,46 @@ impl Engine {
         now: Micros,
         live: &Tree,
     ) {
+        if r.step == crate::assembly::Step::GenericLift {
+            self.retried.remove(&r.activity);
+            let Some((mut carry, by)) = self.carry_commits.remove(&r.activity) else {
+                return;
+            };
+            if written {
+                // The map check owns no motion time: begin the unchanged lift only once its transfer is committed.
+                if let Some(h) = carry.hoist.as_mut() {
+                    let duration = h.t1 - h.t0;
+                    h.t0 = now;
+                    h.t1 = now + duration;
+                    let mut tree = live.frozen();
+                    self.activities.next = tree.next();
+                    let word = by.map_or((now, Actor::World, Cause::World), |(i, s)| {
+                        (now, Actor::Soul(s), Cause::Intent(i))
+                    });
+                    if let Err(error) = self.activities.carry_track(
+                        &mut tree,
+                        r.activity,
+                        carry.board,
+                        "souls:lift",
+                        (h.t0, h.t1),
+                        None,
+                        word,
+                    ) {
+                        eprintln!("worldd: a checked lift's start was not said: {error}");
+                    }
+                    self.collect(by);
+                }
+                if let Some(last) = carry.track.last_mut() {
+                    last.0 = now;
+                }
+                self.carries.insert(r.activity, carry);
+            }
+            self.unhold(r.activity);
+            return;
+        }
+        let Some((intent, soul)) = r.by else {
+            return;
+        };
         // Written or refused for good: its retries of stale maps are over.
         self.retried.remove(&r.activity);
         self.seat_since.remove(&r.activity);
@@ -5431,8 +5500,8 @@ impl Engine {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.parent());
             if let Some(part) = part {
-                match self.kept_word(&mut tree, r.activity, part, now, (r.intent, r.soul)) {
-                    Ok(()) => self.collect(Some((r.intent, r.soul))),
+                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                    Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
             }
@@ -5448,8 +5517,8 @@ impl Engine {
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.parent())
             {
-                match self.kept_word(&mut tree, r.activity, part, now, (r.intent, r.soul)) {
-                    Ok(()) => self.collect(Some((r.intent, r.soul))),
+                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                    Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
                 return;
@@ -5462,7 +5531,7 @@ impl Engine {
             // under it).
             if r.step == crate::assembly::Step::Seated && written {
                 self.set_sides.remove(&r.activity);
-                let word = (now, Actor::Soul(r.soul), Cause::Intent(r.intent));
+                let word = (now, Actor::Soul(soul), Cause::Intent(intent));
                 if let Some((part, t0, t1)) = fit {
                     self.activities.next = tree.next();
                     if let Err(e) = self.activities.carry_track(
@@ -5504,7 +5573,7 @@ impl Engine {
                         show(r.activity)
                     );
                 }
-                self.collect(Some((r.intent, r.soul)));
+                self.collect(Some((intent, soul)));
             }
             self.stop_refused(&mut tree, now);
             return;
@@ -5524,12 +5593,12 @@ impl Engine {
         if written && let Some(p) = part {
             let mut tree = live.frozen();
             let ask = Ask {
-                soul: r.soul,
-                intent: r.intent,
+                soul,
+                intent,
                 at: now,
             };
             match self.unkeep(&mut tree, p, r.activity, ask) {
-                Ok(()) => self.collect(Some((r.intent, r.soul))),
+                Ok(()) => self.collect(Some((intent, soul))),
                 Err(e) => eprintln!("worldd: a kept hold did not end at a take: {e}"),
             }
         }
@@ -5553,7 +5622,7 @@ impl Engine {
                 // of a slot or a stand, already unjoined, goes straight down from where it is.
                 carry.back = rested;
                 let mut tree = live.frozen();
-                let word = (now, Actor::Soul(r.soul), Cause::Intent(r.intent));
+                let word = (now, Actor::Soul(soul), Cause::Intent(intent));
                 // #5067: the take is a track from where the part was into its carriers' hands, said as a lift's is; its
                 // carriers' span at the take is kept (a carry they let drift apart breaks off, 0.135 C3).
                 // Who holds which grip is said as it is true (#5067): `souls:lift` while the part is on its way into
@@ -5605,7 +5674,7 @@ impl Engine {
                 self.grip(&mut tree, r.activity, part, &sides, phase, word);
                 carry.sides = sides;
                 self.carries.insert(r.activity, carry);
-                self.collect(Some((r.intent, r.soul)));
+                self.collect(Some((intent, soul)));
             }
             _ => asm.written(r.activity, r.step, false),
         }
