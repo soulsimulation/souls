@@ -74,6 +74,18 @@ node tools/playtest/rack-bay/first-build.mjs --case single_bay --crew 4 \
 This example is an integration run without recording. To record, supply `--record`,
 `--bodies <local catalogue directory>` and `--body-presets <comma-separated names>`
 with a distinct admitted BODY revision for every builder and the setup proposer.
+Both film runtimes require `--browser-cache <ignored local browser cache>`. Install
+only Playwright's full bundled Chromium before reserving the window:
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.local/film-browsers" node node_modules/playwright/cli.js install --no-shell chromium
+```
+
+Pass `--browser-cache .local/film-browsers` when launching. The runtime uses
+`channel: 'chromium'` with an isolated temporary profile under its local output,
+and records only WebGL availability and the backend category in
+`browser-backend.json`. A native backend is not a quiet-machine or performance
+proof; the complete take still requires the sampled machine gates.
 Recordings require a coordinated quiet window, uncut real-time video at least
 1280×720, and measured FPS in the result.
 

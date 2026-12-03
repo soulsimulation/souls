@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {waitForFilmArt} from './film-ready.mjs';
+import {launchFilmBrowser, filmBrowserBackend} from './film-browser.mjs';
 // A pinned ordinary-world follower scene. It never builds artifacts or repairs the world.
 import {existsSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -49,12 +50,13 @@ export async function main(argv = process.argv.slice(2)) {
     const positions = () => Object.fromEntries(Object.entries(seats).map(([name, seat]) => [name, viewer.nodes.get(pageKey(seat.info().body))?.pos]));
     const result = await runFollowScene({seats,
       begin: async () => {
-        const {chromium} = await import('playwright'); browser = await chromium.launch({headless: true});
+        browser = await launchFilmBrowser(REPO_ROOT, opt('browser-cache'));
         context = await browser.newContext({viewport: {width: 1280, height: 720}, ...(argv.includes('--record') ? {recordVideo: {dir: join(dir, 'video'), size: {width: 1280, height: 720}}} : {})});
         const page = await context.newPage(); video = page.video();
         page.on('pageerror', error => {pageErrors.push(error.message); writeFileSync(join(dir, 'page-errors.json'), evidenceJson(pageErrors));});
         await page.goto(`${run.page}?hour=12:00&eye=10,6,10&at=2,1,2`);
         await waitForFilmArt(page);
+        writeFileSync(join(dir, 'browser-backend.json'), JSON.stringify(await filmBrowserBackend(page)));
         measurement=await beginPhysicalMeasurement({observer,capture,
           retain:event=>appendFileSync(join(dir,'public-capture.jsonl'),JSON.stringify(event)+'\n'),
           saveSetup:setup=>writeFileSync(join(dir,'physical-setup.json'),evidenceJson(setup))});

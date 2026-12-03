@@ -1,4 +1,5 @@
 import {waitForFilmArt} from './film-ready.mjs';
+import {launchFilmBrowser, filmBrowserBackend} from './film-browser.mjs';
 // Local joined-build runtime. Setup may create and propose; measured builders
 // send one activity:join each. Everything afterward is observation.
 import {existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
@@ -138,13 +139,13 @@ export async function main(argv = process.argv.slice(2)) {
     })) throw new Error('proposed build missing from public stream');
     observer = startPublicObserver({root: REPO_ROOT, executable, worldDir: join(run.world.dir, 'world'), output: dir, anchorBody: proposer.info().body, env});
     if (recording) {
-      const {chromium} = await import('playwright');
-      browser = await chromium.launch({headless: true});
+      browser = await launchFilmBrowser(REPO_ROOT, opt('browser-cache'));
       context = await browser.newContext({viewport: {width: 1280, height: 720}, recordVideo: {dir: join(dir, 'video'), size: {width: 1280, height: 720}}});
       const page = await context.newPage(), [eye, at] = CAMERAS.wide;
       video = page.video();
       await page.goto(`${run.page}?hour=12:00&eye=${eye}&at=${at}`);
       await waitForFilmArt(page);
+      writeFileSync(join(dir, 'browser-backend.json'), JSON.stringify(await filmBrowserBackend(page)));
       await sleep(8000);
     }
     const result = await runJoinedBuild({participants,
