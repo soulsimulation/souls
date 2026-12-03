@@ -39,7 +39,12 @@ echo "== farm jobs:"; ps -eo args | grep "^bash bin/farm-exec " | cut -d' ' -f3 
 load=$(cut -d' ' -f1 /proc/loadavg)
 if [ "$(node -e 'console.log(+process.argv[1] < +process.argv[2] / 2 ? 1 : 0)' "$load" "$(nproc)")" != 1 ]; then echo "== loaded: $load; not filming"; exit 5; fi
 export LV_CHROME_ARGS="--no-sandbox --disable-dev-shm-usage --enable-gpu --use-gl=angle --use-angle=gl-egl"
-step node tools/launch-video/farm-5780-film.mjs "$out/lv" "$out/bodies" 2> "$out/film.err"
+# #5780 probe: the page's heap and GPU counters each second, its errors and crashes, Chrome's own stderr, the cards' memory
+export LV_PROBE=1 DEBUG=pw:browser
+nvidia-smi --query-gpu=timestamp,index,memory.used --format=csv,noheader -l 5 > "$out/gpu.log" & gpulog=$!
+step timeout -k 30 1200 node tools/launch-video/farm-5780-film.mjs "$out/lv" "$out/bodies" 2> "$out/film.err"
 echo "== film exit $?"
-tail -n 40 "$out/film.err"
+kill "$gpulog"
+grep -v GLTFLoader "$out/film.err" | grep -v -E "^\s*$" | grep -E -i "probe|crash|disconnect|page error|page console|context|webgl|gpu|oom|memory|fatal|error|scene:|reshoot:" | cut -c1-400 | tail -n 400
+echo "== gpu memory (every 5 s)"; cat "$out/gpu.log"
 ls -la "$out/lv/hamlet-reshoot" "$out/lv/hamlet-reshoot/reshoots"
