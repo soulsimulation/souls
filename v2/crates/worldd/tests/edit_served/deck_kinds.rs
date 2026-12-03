@@ -217,7 +217,21 @@ impl Yard {
     fn walk(&mut self, to: &[(usize, (i64, i64))], what: &str) {
         let g = self.w.ground;
         self.diag(&format!("DIAG5808 before {what}"));
-        for (k, (dx, dz)) in to {
+        // DIAG5808: at the left beam's ends step, the second walk sent DIAG5808_DELAY_MS after the first (negative: the
+        // second Soul's walk first, the first's that long after), as a starved test thread would send them.
+        let delay: i64 = std::env::var("DIAG5808_DELAY_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|_| what.starts_with("Souls 2 and 3 to the left"))
+            .unwrap_or(0);
+        let mut order: Vec<_> = to.to_vec();
+        if delay < 0 {
+            order.reverse();
+        }
+        for (n, (k, (dx, dz))) in order.iter().enumerate() {
+            if n > 0 && delay != 0 {
+                std::thread::sleep(Duration::from_millis(delay.unsigned_abs()));
+            }
             let p = self.at(*dx, *dz);
             self.hands[*k].walk_to(g, p);
         }
