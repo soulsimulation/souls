@@ -46,7 +46,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::activity::carry::grips::{F_GRIPS, Holds};
+use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
 use crate::ground::scene::{slot_points, solids_under, within, xform_to};
@@ -455,6 +455,7 @@ impl Guard {
                                 .and_then(|p| p.fields().get(&F_GRIPS))
                                 .and_then(Holds::read)
                             && holds.load == *node
+                            && holds.phase != RELEASED
                         {
                             for hold in holds.holds {
                                 held.entry(hold.body).or_default().push(*node);
