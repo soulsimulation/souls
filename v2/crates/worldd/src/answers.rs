@@ -1863,7 +1863,10 @@ enum Taken {
 /// go round (the same handoff an edit's commit takes: `buildsafe::PreparedMaps`, `Bodies::commit_map`).
 type SetDownChecked = (crate::setdown::Checked, Option<buildsafe::PreparedMaps>);
 /// A crew's take or seating (0.135 A2) and the walkers' maps prepared from its part (none without walkers), or why not.
-type PartChecked = (crate::assembly::Ready, R<Option<PartMaps>>);
+type PartChecked = (
+    crate::assembly::Ready,
+    Result<Option<PartMaps>, crate::setdown::PartRefusal>,
+);
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
@@ -3157,7 +3160,7 @@ impl Clock {
             match geometry {
                 Ok(effects) => r.effects.extend(effects),
                 Err(reason) => {
-                    self.seated.push((r, Err(reason)));
+                    self.seated.push((r, Err(reason.into())));
                     continue;
                 }
             }
@@ -3173,7 +3176,7 @@ impl Clock {
                                 name: "edit.map-unchecked",
                                 detail: "no checker for the walkers' maps".into(),
                             };
-                            self.seated.push((j.0, Err(refused)));
+                            self.seated.push((j.0, Err(refused.into())));
                         }
                     }
                 },
@@ -3183,7 +3186,7 @@ impl Clock {
                             name: "edit.map-unchecked",
                             detail: "no checker for the walkers' maps".into(),
                         };
-                        self.seated.push((j.0, Err(refused)));
+                        self.seated.push((j.0, Err(refused.into())));
                     }
                 }
             }
@@ -3204,12 +3207,13 @@ impl Clock {
                 checked = Err(Refusal {
                     name: e.name,
                     detail: e.detail,
-                });
+                }
+                .into());
             }
             // G2's guard, judged again against the bodies as they stand now (lookups only), as a set-down's is.
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
-                if let Err(e) = crate::setdown::verdict(&pm.guard.judge(&bodies)) {
+                if let Err(e) = crate::setdown::part_verdict(&pm.guard.judge(&bodies)) {
                     kept.push(std::mem::take(&mut pm.maps.surfaces));
                     checked = Err(e);
                 }
@@ -3230,47 +3234,50 @@ impl Clock {
                 .and_then(|m| m.as_ref())
                 .map(|m| Arc::clone(&m.maps.part));
             let done = checked.and_then(|pm| {
-                let maps = pm.map(|pm| pm.maps);
-                let (replica, structure) = (&mut self.replica, &self.structure);
-                // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
-                let mut effects =
-                    crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
-                for (k, e) in effects.iter_mut().enumerate() {
-                    e.envelope.sequence = replica.version() + k as u64;
-                }
-                // The log takes the whole part; the walkers' and the planner's maps the part they were prepared from.
-                let mut real = None;
-                let shown = town.clone();
-                let committed = {
-                    let write = || {
-                        let part = sim::commit::write_guarded(replica, &effects, structure)
-                            .map_err(|r| Refused {
-                                op: None,
-                                name: r.name,
-                                detail: r.detail,
-                            })?;
-                        real = Some(Arc::clone(&part));
-                        Ok(sim::edit::Committed {
-                            part: shown.unwrap_or(part),
-                            names: BTreeMap::new(),
-                        })
-                    };
-                    match (&mut self.bodies, maps) {
-                        (Some(b), Some(maps)) => b.commit_map(maps, write),
-                        _ => write(),
+                let commit = (|| -> R<_> {
+                    let maps = pm.map(|pm| pm.maps);
+                    let (replica, structure) = (&mut self.replica, &self.structure);
+                    // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
+                    let mut effects =
+                        crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
+                    for (k, e) in effects.iter_mut().enumerate() {
+                        e.envelope.sequence = replica.version() + k as u64;
                     }
-                };
-                committed
-                    .map_err(|r| Refusal {
-                        name: r.name,
-                        detail: r.detail,
-                    })
-                    .and_then(|_| {
-                        real.ok_or_else(|| Refusal {
-                            name: "part-unwritten",
-                            detail: String::new(),
+                    // The log takes the whole part; the walkers' and the planner's maps the part they were prepared from.
+                    let mut real = None;
+                    let shown = town.clone();
+                    let committed = {
+                        let write = || {
+                            let part = sim::commit::write_guarded(replica, &effects, structure)
+                                .map_err(|r| Refused {
+                                    op: None,
+                                    name: r.name,
+                                    detail: r.detail,
+                                })?;
+                            real = Some(Arc::clone(&part));
+                            Ok(sim::edit::Committed {
+                                part: shown.unwrap_or(part),
+                                names: BTreeMap::new(),
+                            })
+                        };
+                        match (&mut self.bodies, maps) {
+                            (Some(b), Some(maps)) => b.commit_map(maps, write),
+                            _ => write(),
+                        }
+                    };
+                    committed
+                        .map_err(|r| Refusal {
+                            name: r.name,
+                            detail: r.detail,
                         })
-                    })
+                        .and_then(|_| {
+                            real.ok_or_else(|| Refusal {
+                                name: "part-unwritten",
+                                detail: String::new(),
+                            })
+                        })
+                })();
+                commit.map_err(crate::setdown::PartRefusal::from)
             });
             // A part whose walkers' maps went stale before its commit is prepared again from the world as it is then
             // (0.135 A2: a retiring holder's set-down, its body leaving; #5067: a raise's or a seating's end, bodies
@@ -8560,6 +8567,7 @@ fn edit_checker(
                             .map_or(edited, |m| edited.max(m.version))
                             .max(planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let mut unsafe_bodies = Vec::new();
                         let checked = match &snapshot.map {
                             _ if late || copy.version() < needed => Err(Refusal {
                                 name: "edit.stale",
@@ -8595,7 +8603,10 @@ fn edit_checker(
                                         name: "part.unsafe-check",
                                         detail: e,
                                     })?;
-                                    crate::setdown::verdict(&v)?;
+                                    if let Err(error) = crate::setdown::part_verdict(&v) {
+                                        unsafe_bodies = error.unsafe_bodies;
+                                        return Err(error.reason);
+                                    }
                                     let maps = buildsafe::PreparedMaps::prepare_part(
                                         &copy,
                                         Arc::new(p),
@@ -8615,6 +8626,10 @@ fn edit_checker(
                                 detail: "no walkers' map was prepared for the seating".into(),
                             }),
                         };
+                        let checked = checked.map_err(|reason| crate::setdown::PartRefusal {
+                            reason,
+                            unsafe_bodies,
+                        });
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }
