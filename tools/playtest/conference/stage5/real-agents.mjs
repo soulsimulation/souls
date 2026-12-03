@@ -12,7 +12,8 @@
 // --bodies: a built body catalogue (v2/tools/import-body/presets.ts --out <dir>). Each Soul wears the preset the cast
 // names for it (`walk` to a spot clear of the benches, then `wear <preset>`, through its own client, its receipt read)
 // as part of the cast's setup, before its owner speaks: no seat is told of it. The seats run in Claude Code's safe mode,
-// so a session below this checkout is given none of its skills or agents; a session that is ends the run. --film: 1280x720, uncut, real speed; its frame rate is measured from the file, not assumed.
+// so a session below this checkout is given none of its skills or agents; a session that is ends the run. --film: the take path's clip (tools/launch-video/capture.mjs: the GPU canvas, black frames refused), 1280x720
+// at 30 fps, uncut, real speed; the page's drawn frames a second are in verdict.json's `film.pacing`.
 //
 // A seat is a folder holding the client the world serves (`eden.mjs`) and the served skill (`skill.md`), paired and
 // approved by its own test owner. Its agent (`claude -p`, arena/adapters/claude-headless.mjs) gets a turn for each line
@@ -23,7 +24,7 @@
 // Out, in --dir: `verdict.json` (the judge's verdict, why the run ended, what was said in public, per seat its counts),
 // `conference-record.json`, per seat `seats/<Name>.turn-<n>.jsonl` (the whole transcript, beside the seat's folder, not
 // in it) and `seats/<Name>.summary.json` (what it was told, what each `look` offered it, each command and how it
-// ended), and with --film `page.webm`.
+// ended), and with --film `take.mp4` and its sidecar `take.mp4.json`.
 // The transcripts and the world's files hold local addresses: they stay private.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -189,24 +190,59 @@ async function dress(seat, preset, [x, z]) {
   throw new Error(`${seat.name}: wear ${preset}: no receipt in 20 s`);
 }
 
-/** The page filmed in Playwright's Chromium, uncut and at real speed. No pictures are taken while it films (a
- *  screenshot stalls the page's frames); its frame rate is measured from the file afterwards. */
-async function film({ url, dir, size = { width: 1280, height: 720 } }) {
-  const { resolvePlaywright, browsersPath, launchArgs } = await import('../../lib/platform.mjs');
-  browsersPath();
-  const pw = resolvePlaywright();
-  assert(pw, 'Playwright\'s Chromium (mars/viewer) is needed for --film');
-  const browser = await pw.chromium.launch({ headless: true, args: launchArgs({}).args });
-  const context = await browser.newContext({ viewport: size, recordVideo: { dir: join(dir, 'video'), size } });
-  const page = await context.newPage();
-  await page.goto(url, { waitUntil: 'load', timeout: 120_000 });
-  return { stop: async () => {
-    const video = page.video();
-    await context.close();
-    if (video) await video.saveAs(join(dir, 'page.webm'));
-    await browser.close();
-    return video ? 'page.webm' : null;
-  } };
+/** The film's frame rate: the take's container rate, which the page's drawn frames must keep. */
+export const FILM_FPS = 30;
+
+/** The hall filmed by the take path (tools/launch-video/capture.mjs, as strangers.mjs films): the world's canvas on the
+ *  GPU, a 2D copy of each drawn frame, a clip with a black frame refused, 1280x720 at FILM_FPS, uncut and at real speed,
+ *  from CAMERA, until stop(). A screencast of the page (Playwright's recordVideo) kept 18 distinct frames a second in a
+ *  25 fps file (#5788). → {playing: resolves as the take starts, stop() → the take's sidecar} */
+async function film({ url, dir, seconds, log }) {
+  const { capture } = await import('../../../launch-video/capture.mjs'), { cameraShot } = await import('../../../launch-video/scene.mjs');
+  let end = null;
+  const until = new Promise((r) => { end = r; });
+  let take = null;
+  const playing = new Promise((play, no) => {
+    take = capture({ url, out: join(dir, 'take.mp4'), seconds, size: '1280x720', hour: '12:00', shot: cameraShot({ fixed: { position: CAMERA.eye, target: CAMERA.at } }, seconds, 16 / 9),
+      fps: FILM_FPS, mbps: 8, preset: 'veryfast', until, log, onPlay: play });
+    take.catch(no);
+  });
+  return { playing, stop: () => { end(); return take; } };
+}
+
+/** The processes a run left: those whose command line names a path in the run's own fresh folder, or whose working
+ *  folder is in it (a seat's agent runs `node eden.mjs …` from its seat's folder, and can leave a background `listen`
+ *  that outlives its turn; #5788: a run left 48). Never this process or one it runs under (the command that started
+ *  the run names its folder too). `rows`: [{pid, ppid, args, cwd}] */
+export function strayIn(rows, dir, self = process.pid) {
+  const inDir = (p) => typeof p === 'string' && (p === dir || p.startsWith(dir + '/'));
+  const byPid = new Map(rows.map((r) => [r.pid, r])), mine = new Set();
+  for (let p = self; p > 1 && !mine.has(p); p = byPid.get(p)?.ppid ?? 0) mine.add(p);
+  return rows.filter((r) => !mine.has(r.pid) && (inDir(r.cwd) || String(r.args ?? '').split(/\s+/).some(inDir)));
+}
+
+/** This machine's processes of this user: pid, parent, command line and working folder (`ps`, then `lsof`'s cwd). */
+function processRows() {
+  const ps = spawnSync('ps', ['-U', String(process.getuid()), '-o', 'pid=,ppid=,args='], { encoding: 'utf8', maxBuffer: 32 << 20 });
+  const rows = new Map(String(ps.stdout ?? '').split('\n').map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map(([, pid, ppid, args]) => [Number(pid), { pid: Number(pid), ppid: Number(ppid), args, cwd: null }]));
+  const cwd = spawnSync('lsof', ['-a', '-d', 'cwd', '-u', String(process.getuid()), '-Fpn'], { encoding: 'utf8', maxBuffer: 32 << 20 });
+  let pid = null;
+  for (const l of String(cwd.stdout ?? '').split('\n')) {
+    if (l[0] === 'p') pid = Number(l.slice(1));
+    else if (l[0] === 'n' && rows.has(pid)) rows.get(pid).cwd = l.slice(1);
+  }
+  return [...rows.values()];
+}
+
+/** Ends what the run left in its folder: TERM to each such process by its pid, KILL to any still there 10 s later.
+ *  → [{pid, args, killed}] for verdict.json */
+async function sweep(dir) {
+  const left = strayIn(processRows(), dir);
+  for (const r of left) { try { process.kill(r.pid, 'SIGTERM'); } catch { /* gone */ } }
+  if (left.length) await sleep(10_000);
+  const still = new Set(strayIn(processRows(), dir).map((r) => r.pid));
+  for (const r of left) if (still.has(r.pid)) { try { process.kill(r.pid, 'SIGKILL'); r.killed = true; } catch { /* gone */ } }
+  return left.map((r) => ({ pid: r.pid, args: r.args.slice(0, 200), killed: !!r.killed }));
 }
 
 /** The body presets the catalogue holds that the cast asks for, one per seat, in the cast's order. */
@@ -288,9 +324,9 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
     }
     await watching.begin(seats.map((s) => s.soul));
     if (filmIt) {
-      const url = new URL(running.page); url.searchParams.set('eye', CAMERA.eye.join(',')); url.searchParams.set('at', CAMERA.at.join(','));
-      camera = await film({ url: url.href, dir });
-      await sleep(15_000);
+      camera = await film({ url: running.page, dir, seconds: minutes * 60 + 120, log: say });
+      await camera.playing;
+      await sleep(5_000);
     }
     // each seat's agent, and its client's `listen --follow`: what hands the agent its turns
     for (const s of seats) {
@@ -339,7 +375,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
     say(`failed: ${out.failed}`);
   } finally {
     for (const p of listeners) { try { process.kill(-p.pid, 'SIGTERM'); } catch { p.kill('SIGTERM'); } }
-    if (camera) out.frames = await camera.stop().catch((e) => String(e));
+    if (camera) out.film = await camera.stop().then((t) => ({ file: 'take.mp4', size: t.size, fps: t.fps, gpu: t.gpu, pacing: t.pacing, blackFrames: t.blackFrames ?? null, streams: t.streams }), (e) => ({ failed: String(e.message ?? e).slice(0, 300) }));
     if (watching) {
       const record = watching.look(false).record;
       writeFileSync(join(dir, 'conference-record.json'), JSON.stringify(record));
@@ -357,6 +393,8 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
     }
     closeViewers();
     if (running) await running.stop();
+    out.strays = await sweep(dir).catch((e) => ({ failed: String(e.message ?? e).slice(0, 300) }));
+    say(`left processes ended: ${Array.isArray(out.strays) ? out.strays.length : out.strays.failed}`);
     out.stopped = true;
     save();
     say(`verdict: ${out.verdict?.pass ? 'PASS' : 'not a pass'}; ${Object.entries(out.verdict?.rules ?? {}).map(([k, r]) => `${k} ${r.result}`).join(', ')}`);
