@@ -4,7 +4,23 @@ use super::*;
 use replica::activity::F_MEMBERS;
 use replica::effects::{Cause, Part, read_id};
 use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
-use worldd::engine::steps::{F_MEMBER_ACTIVITY, F_MEMBER_LEAVE};
+use worldd::engine::steps::{F_MEMBER_ACTIVITY, F_MEMBER_LEAVE, F_MEMBER_LEAVE_ANSWER};
+
+fn field_values(part: &Part, crew: Id, field: u64) -> Vec<&Value> {
+    part.effects
+        .iter()
+        .flat_map(|e| match &e.body {
+            replica::effects::Body::Changes(changes) => changes.as_slice(),
+            _ => &[],
+        })
+        .filter_map(|c| match &c.change {
+            replica::effects::Change::Set {
+                node, field: f, to, ..
+            } if *node == crew && *f == field => Some(to),
+            _ => None,
+        })
+        .collect()
+}
 
 // Unlike the older fixture's logged(), retain answer-only and idle records.
 fn all_parts(w: &Seeded) -> Vec<Part> {
@@ -176,6 +192,16 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
     let intent = await_fact(10, "the original leave is durably pending", || {
         pending(&c.w, crew)
     });
+    let accepted = all_parts(&c.w);
+    let accepted = accepted.iter().find(|p| field_values(p, crew, F_MEMBER_LEAVE).iter().any(|v| {
+        matches!(v, Value::Array(ids) if ids.first() == Some(&intent.to_value()) && ids.last() == Some(&parent.to_value()))
+    })).expect("accepted original leave");
+    assert!(
+        field_values(accepted, crew, F_MEMBER_LEAVE_ANSWER)
+            .iter()
+            .any(|v| **v != Value::Array(Vec::new())),
+        "pending leave and its answer context are durable in the same tick"
+    );
     await_fact(10, "pending release names the missing helper", || {
         waiting_for_helper(&c.w, parent, from).then_some(())
     });
@@ -319,6 +345,12 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
         receipt_record >= released_record,
         "durable release precedes the final receipt"
     );
+    for field in [F_MEMBER_LEAVE, F_MEMBER_LEAVE_ANSWER] {
+        assert!(
+            field_values(&parts[receipt_record], crew, field).contains(&&Value::Array(Vec::new())),
+            "pending identity and answer context clear with the final answer"
+        );
+    }
 
     // The final answer and its original validated intent survive a second restart. Retrying that exact
     // sequence returns the retained frame, without another leave or physical lowering.
