@@ -4745,14 +4745,15 @@ mod tests {
             back: stood(2, 69_267_117, -24_799_669),
             sides: &[],
         };
-        let carriers = crew.carriers(load.held().unwrap()).unwrap();
+        let held = (Vec3::ZERO, Quat::new(757_678_209, 0, 760_818_793, 0).unwrap());
+        let carriers = crew.carriers(held).unwrap();
         let from = (
             Vec3::new(69_235_265, 1_050_000, -24_002_997),
             Quat::new(743_926_663, 0, -774_270_382, 0).unwrap(),
         );
         let to = (
-            Vec3::new(64_428_000, 551_000, -24_000_000),
-            Quat::from_yaw_mdeg(-90_000).unwrap(),
+            Vec3::new(64_428_000, 500_000, -24_000_000),
+            conj(held.1).unwrap(),
         );
         out_of_reach(&carriers, from).expect("retained contacts remain reachable");
         let offered = admitted_from(&carriers, [id(1), id(2)], from, to, &|_, _, _| true);
