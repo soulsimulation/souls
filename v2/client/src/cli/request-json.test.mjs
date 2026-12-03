@@ -71,6 +71,13 @@ test('structured join preserves empty params and existing Away authority without
   assert.ok(f.seen.filter(r => r.op === 'receipt').every(r => r.away?.turnId === 'turn-test'));
 });
 
+test('equivalent decimal and exponent spellings preserve their numeric values', async t => {
+  const f = await fixture(t, r => r.op === 'act' ? { ok: true, sequence: 17 } : receipt([{ answer: 'receipt' }]));
+  const raw = '{"op":"act","verb":"activity:propose","target":null,"params":{"1":[100.00,1e3,0.0012300,-42.500,0e400,1e-7,0.1]}}';
+  const { answer } = await f.run(['act', '--request-json', raw]);
+  assert.equal(answer.phase, 'done'); oneAct(f.seen, JSON.parse(raw));
+});
+
 test('a refused receipt with a rise hint sends no rise or retry', async t => {
   const f = await fixture(t, r => r.op === 'act' ? { ok: true, sequence: 17 }
     : { ...receipt([{ answer: 'refused', reason: 'resource-held', detail: 'stay seated' }]), try: { act: 'test:rise', then: 'activity:propose', from: 'ab-4' } });

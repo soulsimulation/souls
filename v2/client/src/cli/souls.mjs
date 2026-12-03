@@ -328,10 +328,17 @@ export function requestOf(argv, env = process.env) {
     const wait = args.indexOf('--wait');
     if (wait >= 0) args.splice(wait, 1);
     if (args.length !== 3 || args[1] !== '--request-json') return invalid();
+    const decimal = raw => {
+      const [base, exponent = '0'] = raw.toLowerCase().split('e'), digits = base.replace('.', '');
+      const coefficient = digits.replace(/^(-?)0+/, '$1').replace(/0+$/, '');
+      const fraction = base.includes('.') ? base.length - base.indexOf('.') - 1 : 0;
+      return !coefficient || coefficient === '-' ? '0' : `${coefficient}e${BigInt(exponent) - BigInt(fraction) + BigInt(digits.length - digits.replace(/0+$/, '').length)}`;
+    };
     let req;
     try {
-      req = JSON.parse(args[2], (_key, value) => {
-        if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) throw new Error('inexact number');
+      req = JSON.parse(args[2], (_key, value, context) => {
+        if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0) || (Number.isInteger(value) && !Number.isSafeInteger(value))
+          || decimal(context.source) !== decimal(JSON.stringify(value)))) throw new Error('inexact number');
         return value;
       });
     } catch { return invalid(); }
