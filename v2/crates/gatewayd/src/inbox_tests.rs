@@ -20,8 +20,11 @@ fn lineage() -> Hash {
     Hash::of(Purpose::Fixture, b"inbox-source")
 }
 fn record(owner: Id) -> Vec<u8> {
+    body_record(id(2), owner)
+}
+fn body_record(body: Id, owner: Id) -> Vec<u8> {
     encode(&Value::Map(BTreeMap::from([
-        (1, id(2).to_value()),
+        (1, body.to_value()),
         (2, Value::Text(name("test:body"))),
         (6, Value::Map(BTreeMap::new())),
         (
@@ -30,7 +33,7 @@ fn record(owner: Id) -> Vec<u8> {
                 id(10).to_value(),
                 Value::Map(BTreeMap::from([
                     (1, Value::Text(name("souls:body-of"))),
-                    (2, Value::Array(vec![id(2).to_value(), owner.to_value()])),
+                    (2, Value::Array(vec![body.to_value(), owner.to_value()])),
                     (3, Value::Uint(0)),
                     (4, Value::Map(BTreeMap::from([(1, Value::Uint(1))]))),
                 ])),
@@ -127,29 +130,167 @@ fn c0_whisper_and_named_speech_keep_original_time_and_words() {
 }
 
 #[test]
+fn c0_native_say_fallback_hearing_keeps_named_words_only_for_the_hearing_follow() {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+    use worldd::views::subscription::{Hub, Kind as ViewKind, Request, Scope as ViewScope};
+
+    // The native say writer leaves the hearer list empty. The real view tier resolves hearing from its world
+    // index, then sends the original entry through each hearing body's Follow subscription.
+    let world = worldd::checkers::toggles::World::build(2, 2, 0);
+    let speaker = world.pairs[0].0;
+    let body = world.pairs[1].0;
+    let far_body = world.pairs[2].0; // Another room, outside the spoken words' reach.
+    let recipient = Recipient::from_record(grant(), "Élm", &body_record(body, id(1))).unwrap();
+    let other_grant = Grant::Actor(Actor::Soul(id(8)));
+    let unrelated =
+        Recipient::from_record(other_grant, "Élm", &body_record(far_body, id(8))).unwrap();
+    let text = Arc::new(worldd::words::in_memory(Scope([9; 16])).unwrap());
+    let reference = text
+        .write("Hello, Élm!".as_bytes(), Audience::Everyone, speaker)
+        .unwrap();
+    let mut hub = Hub::with_words(text);
+    hub.seed(world.replica.tree());
+    let ours = hub
+        .subscribe_as(
+            Request::from_value(&recipient.request()).unwrap(),
+            [id(1)].into(),
+        )
+        .unwrap();
+    let theirs = hub
+        .subscribe_as(
+            Request::from_value(&unrelated.request()).unwrap(),
+            [id(8)].into(),
+        )
+        .unwrap();
+    let tree = world.replica.tree();
+    let room = tree
+        .node(tree.handle(body).unwrap())
+        .unwrap()
+        .parent()
+        .unwrap();
+    let mut node_request = Request::from_value(&recipient.request()).unwrap();
+    node_request.scopes = vec![ViewScope::Node(room)];
+    let node_only = hub.subscribe_as(node_request, [id(1)].into()).unwrap();
+    hub.drain(ours);
+    hub.drain(theirs);
+    hub.drain(node_only);
+    let value = Value::Map(BTreeMap::from([(
+        4,
+        Value::Map(BTreeMap::from([(
+            1,
+            Value::Map(BTreeMap::from([(21, reference.to_value())])),
+        )])),
+    )]));
+    let mut envelope = entry(
+        Said {
+            words: reference,
+            reach_mm: 1000,
+            audience: Audience::Everyone,
+            hearers: BTreeSet::new(),
+            length: 500_000,
+        }
+        .event(),
+        Audience::Everyone,
+    )
+    .envelope;
+    envelope.node = speaker;
+    let said = worldd::words::entry(
+        worldd::words::Form::Say,
+        &value,
+        &[(reference, "Hello, Élm!".chars().count())],
+        speaker,
+        BTreeSet::new(),
+        envelope,
+    )
+    .unwrap()
+    .unwrap();
+    let bytes = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(lineage().to_bytes())),
+        (2, Value::Array(vec![said.to_value()])),
+    ])))
+    .unwrap();
+    hub.tick(&Part::read(&bytes).unwrap()).unwrap();
+    let received = hub.drain(ours);
+    let addressed: Vec<_> = received
+        .iter()
+        .filter(|out| out.kind == ViewKind::Addressed)
+        .collect();
+    assert_eq!(addressed.len(), 1, "native view resolved nearby hearing");
+    let heard = replica::speech::heard(&addressed[0].bytes)
+        .unwrap()
+        .unwrap();
+    assert!(
+        heard.said.hearers.is_empty(),
+        "view preserves the native say entry"
+    );
+    assert!(
+        hub.drain(theirs)
+            .iter()
+            .all(|out| out.kind != ViewKind::Addressed),
+        "a matching name cannot make an unrelated Follow hear the words"
+    );
+    assert!(
+        hub.drain(node_only)
+            .iter()
+            .all(|out| out.kind != ViewKind::Addressed),
+        "a coarse node subscription cannot supply addressed hearing provenance"
+    );
+    let kept = recipient
+        .extract(&lineage(), &addressed[0].bytes)
+        .expect("native authenticated Follow keeps named words with view-resolved hearing");
+    assert_eq!(kept.kind, Kind::Named);
+    assert_eq!(kept.words.as_deref(), Some("Hello, Élm!"));
+    assert_eq!(kept.speaker, speaker);
+    assert_eq!(kept.said_at, 12_000);
+}
+
+#[test]
 fn c0_public_overhearing_wrong_recipient_and_unread_words_are_not_inbox() {
     let r = recipient();
     for s in [
         speech("ordinary talk", Audience::Everyone, &[id(2)]),
+        speech("ordinary talk", Audience::Everyone, &[]),
         speech("Élmer", Audience::Everyone, &[id(2)]),
+        speech("Élmer", Audience::Everyone, &[]),
         speech("Élm", Audience::Everyone, &[id(8)]),
+        speech("Élm", Audience::Of(id(1)), &[]),
+        speech("Élm", Audience::Of(id(8)), &[]),
         speech("secret", Audience::Of(id(8)), &[id(8)]),
         speech("secret", Audience::Of(id(8)), &[id(2)]),
     ] {
         assert!(r.extract(&lineage(), &s).is_none());
     }
-    let mut no_words = match replica::encode::decode(&speech("Élm", Audience::Everyone, &[id(2)]))
-        .unwrap()
-        .value
-    {
-        Value::Map(m) => m,
-        _ => unreachable!(),
-    };
-    no_words.remove(&3);
-    assert!(
-        r.extract(&lineage(), &encode(&Value::Map(no_words)).unwrap())
-            .is_none()
-    );
+    for hearers in [vec![], vec![id(2)]] {
+        let mut self_speech = entry(
+            Said {
+                words: id(20),
+                reach_mm: 1000,
+                audience: Audience::Everyone,
+                hearers: hearers.iter().copied().collect(),
+                length: 500_000,
+            }
+            .event(),
+            Audience::Everyone,
+        );
+        self_speech.envelope.node = id(2);
+        assert!(
+            r.extract(&lineage(), &item(&self_speech, Some("Élm")))
+                .is_none()
+        );
+        let Value::Map(mut no_words) =
+            replica::encode::decode(&speech("Élm", Audience::Everyone, &hearers))
+                .unwrap()
+                .value
+        else {
+            unreachable!()
+        };
+        no_words.remove(&3);
+        assert!(
+            r.extract(&lineage(), &encode(&Value::Map(no_words)).unwrap())
+                .is_none()
+        );
+    }
 }
 
 #[test]
