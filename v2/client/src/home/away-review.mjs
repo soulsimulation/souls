@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { request } from '../daemon/client.mjs';
 import { projectInbox } from './inbox-review.mjs';
+import { bellView } from '../away/bell.mjs';
 import { Refused, runtimeOf } from './home.mjs';
 const EVENTS = new Set(['queued', 'started', 'completed', 'failed', 'cancelled', 'resting']);
 const text = (v) => typeof v === 'string' ? v.slice(0, 2000) : null;
@@ -37,7 +38,7 @@ export async function readAwayReview(home, souls) {
     try {
       const s = await request(runtimeOf(home, id).socket, { op: 'away', do: 'snapshot' }, 1500);
       if (!s?.ok) return { soul: id, available: false };
-      return { soul: id, available: true, inbox: projectInbox(s.inbox), connected: !!s.connected, ownerPresent: !!s.ownerPresent,
+      return { soul: id, available: true, inbox: projectInbox(s.inbox), bell: bellView(s.bell), connected: !!s.connected, ownerPresent: !!s.ownerPresent,
         discardedOutcomes: Number(s.discardedOutcomes) || 0, discardedCancellations: Number(s.discardedCancellations) || 0, restingReason: text(s.restingReason), nextAt: s.nextAt ?? null,
         intentions: (Array.isArray(s.intentions) ? s.intentions : []).map((i) => ({ intentionId: text(i.intentionId), kind: text(i.kind), reason: text(i.reason), status: text(i.status), setAt: i.setAt ?? null })),
         pending: (Array.isArray(s.pending) ? s.pending : []).map((p) => ({ wakeId: text(p.wakeId), intentionId: text(p.intentionId), kind: text(p.kind), reason: text(p.reason), happenedAt: p.happenedAt ?? null, eligible: p.eligible !== false, missed: p.missed ?? null })),

@@ -163,6 +163,8 @@ import { createServer } from 'node:net';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Away } from './away.mjs';
 import { KeptInbox } from './inbox.mjs';
+import { randomBytes } from 'node:crypto';
+import { bellOf, bellView } from '../away/bell.mjs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
@@ -665,6 +667,8 @@ function onText(text, sock) {
   let f;
   try { f = JSON.parse(text); } catch { return; }
   if (f.inbox) {
+    // #5864: the gateway's word on this Soul's bell rides in the inbox frame; kept with the next durable save.
+    if ('bell' in f.inbox) { state.bell = bellOf(f.inbox.bell); for (const w of [...bellWaiters]) w(f.inbox.bell); }
     try {
       if (inbox.receive(f.inbox, ack => sock.send(JSON.stringify(ack)))) for (const w of wakers.splice(0)) w();
     } catch { log('inbox durable save or acknowledgment failed; frame remains replayable'); }
@@ -1491,7 +1495,7 @@ const confirmWait = () => CONFIRM_EVERY_MS - CONFIRM_SPREAD_MS / 2 + Math.random
 let confirmAfter = confirmWait();
 
 const OPS = new Set([
-  'away', 'presence',
+  'away', 'presence', 'bell',
   'carry',
   'join',
   'ack',
@@ -2076,10 +2080,31 @@ function withFree(gateway) {
   return u.href;
 }
 
+/** #5864: the owner registers (`url`) or removes (`url: null`) this Soul's bell at its gateway, over its own socket.
+ * The key is made here, sent once, and returned once for the owner's agent; the daemon keeps only the URL and result. */
+const bellWaiters = new Set();
+async function bellOp(req) {
+  const off = req.url === null;
+  if (!off && (typeof req.url !== 'string' || req.url.length > 512)) return { ok: false, code: 'bell-url-invalid' };
+  for (const until = Date.now() + 10_000; !(signedIn && ws) && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
+  if (!signedIn || !ws) return { ok: false, code: 'bell-not-connected', say: 'This Soul is not connected to its world, so its bell was not changed. Try again when it is.' };
+  const key = off ? null : randomBytes(32).toString('hex');
+  const answered = new Promise((resolve) => {
+    const timer = setTimeout(() => { bellWaiters.delete(w); resolve(undefined); }, 5000);
+    const w = (b) => { if (off ? b === null : b?.refused || b?.url === req.url) { clearTimeout(timer); bellWaiters.delete(w); resolve(b); } };
+    bellWaiters.add(w);
+  });
+  ws.send(JSON.stringify({ bell: off ? null : { url: req.url, key } }));
+  const b = await answered;
+  if (b === undefined) return { ok: false, code: 'bell-unconfirmed', say: 'The world\'s gateway did not confirm the bell. It may not keep words for offline Souls; nothing was changed.' };
+  if (b?.refused) return { ok: false, code: b.refused, say: b.refused === 'bell-url-not-https' ? 'The gateway takes only an https address.' : 'The gateway refused that address (no private or local addresses, no credentials in it).' };
+  return { ok: true, bell: b, ...(key ? { key } : {}) };
+}
+
 async function answer(req, conn = null) {
   if (req.away) {
     awayControl.authorize(req.away);
-    if (req.op === 'presence' || (req.op === 'away' && !['snapshot', 'confirm', 'release'].includes(req.do)))
+    if (req.op === 'presence' || req.op === 'bell' || (req.op === 'away' && !['snapshot', 'confirm', 'release'].includes(req.do)))
       throw Object.assign(new Error('Unattended turns cannot take owner authority.'), { code: 'away-owner-only' });
   }
   if (req.op === 'away') {
@@ -2090,8 +2115,9 @@ async function answer(req, conn = null) {
       else wakes.remove(req.intentionId);
       return awayControl.cancel(req.intentionId, intention.reason);
     }
-    return { ...awayControl.op(req), connected: signedIn, ...(req.do === 'snapshot' ? { intentions: intentions() } : {}) };
+    return { ...awayControl.op(req), connected: signedIn, ...(req.do === 'snapshot' ? { intentions: intentions(), bell: bellView(state.bell) } : {}) };
   }
+  if (req.op === 'bell') return bellOp(req);
   if (req.op === 'presence') return awayControl.presence(req);
   if (req.away && ['pending', 'listen', 'wait'].includes(req.op)) {
     const age = await ageAfter();

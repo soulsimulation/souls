@@ -491,7 +491,7 @@ async fn serve(
                         if token.as_ref().and_then(|t| gw.tokens.read().unwrap_or_else(|e| e.into_inner()).check(t)).is_none() {
                             let _=send(&mut socket,control(token::REFUSED)).await;break;
                         }
-                        if !gw.replaced(grant,attached.session) && gw.inbox.get().is_some_and(|inbox| (inbox.ack(&gw,grant,t.as_str()) || inbox.bell(&gw,grant,t.as_str()))) { continue; }
+                        if !gw.replaced(grant,attached.session) && gw.inbox.get().is_some_and(|inbox| inbox.ack(&gw,grant,t.as_str()) || inbox.bell(&gw,grant,t.as_str())) { continue; }
                         crate::mailbox::on_text(&gw, grant, attached.session, t.as_str());
                         continue;
                     }
