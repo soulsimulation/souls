@@ -30,7 +30,10 @@ const RAMP: &str = r#"{
 }"#;
 const POST: &str = r#"{
  "format":"souls-entry/1", "kind":"test:post", "owner":"thing",
- "points":{"seat":{"role":"joint","connector":"seat","mates":"end","at_mm":[0,600,0]}},
+ "state":{"hold_crew":{"n":28,"type":"int","unit":"count","default":2,"audience":{"rule":"everyone"}}},
+ "points":{"seat":{"role":"joint","connector":"seat","mates":"end","at_mm":[0,600,0]},
+ "back":{"role":"grip","at_mm":[-1000,0,0]},"front":{"role":"grip","at_mm":[1000,0,0]}},
+ "geometry":{"bounds_mm":[2000,600,1000]},"motion":{"how":"two_hands"},
  "children":{"crew":{"kind":"test:crew","most":2}}
 }"#;
 
@@ -62,6 +65,9 @@ fn entry(held: bool) -> Json {
 }
 
 fn fixture() -> (Tree, Header, Rules, Assembly, Activities) {
+    fixture_at(false)
+}
+fn fixture_at(standing: bool) -> (Tree, Header, Rules, Assembly, Activities) {
     let header = Header::read(
         &encode(&Value::Map(BTreeMap::from([
             (
@@ -75,9 +81,16 @@ fn fixture() -> (Tree, Header, Rules, Assembly, Activities) {
             (
                 6,
                 Value::Array(
-                    ["eden:ground", "test:crew", "test:ramp"]
-                        .map(|s| Value::Text(full(s)))
-                        .to_vec(),
+                    [
+                        "eden:ground",
+                        "test:crew",
+                        "test:ramp",
+                        "test:walker",
+                        "test:post",
+                        "test:bay",
+                    ]
+                    .map(|s| Value::Text(full(s)))
+                    .to_vec(),
                 ),
             ),
             (7, Value::Array(vec![])),
@@ -86,12 +99,36 @@ fn fixture() -> (Tree, Header, Rules, Assembly, Activities) {
     )
     .unwrap();
     let rules = Rules {
+        souls: [id(10), id(11)].into(),
         kinds: BTreeMap::from([
+            (
+                full("test:post").as_str().into(),
+                Kind {
+                    owner: "thing".into(),
+                    children: ["test:crew".into()].into(),
+                    ..Kind::default()
+                },
+            ),
+            (
+                full("test:bay").as_str().into(),
+                Kind {
+                    owner: "thing".into(),
+                    slots: BTreeMap::from([(1, ["test:post".into()].into())]),
+                    ..Kind::default()
+                },
+            ),
+            (
+                full("test:walker").as_str().into(),
+                Kind {
+                    owner: "family".into(),
+                    ..Kind::default()
+                },
+            ),
             (
                 full("eden:ground").as_str().into(),
                 Kind {
                     owner: "place".into(),
-                    children: ["test:crew".into(), "test:ramp".into()].into(),
+                    children: ["test:crew".into(), "thing".into(), "body".into()].into(),
                     ..Kind::default()
                 },
             ),
@@ -114,24 +151,65 @@ fn fixture() -> (Tree, Header, Rules, Assembly, Activities) {
         ..Rules::default()
     };
     let mut tree = Tree::start(id(1), full("eden:ground"));
-    let changes = [(id(2), "test:crew"), (id(3), "test:ramp")].map(|(node, kind)| ChangeRec {
+    let changes = [
+        (id(6), "test:bay"),
+        (id(3), if standing { "test:post" } else { "test:ramp" }),
+        (id(2), "test:crew"),
+        (id(4), "test:walker"),
+        (id(5), "test:walker"),
+    ]
+    .map(|(node, kind)| ChangeRec {
         change: Change::Create {
             node,
             kind: full(kind),
             pose: Pose {
                 frame: Frame {
-                    node: id(1),
-                    slot: None,
+                    node: if standing && node == id(3) {
+                        id(6)
+                    } else if standing && node == id(2) {
+                        id(3)
+                    } else {
+                        id(1)
+                    },
+                    slot: if standing && node == id(3) {
+                        Some(1)
+                    } else {
+                        None
+                    },
                 },
                 position: Vec3::ZERO,
                 orientation: Quat::IDENTITY,
-                support: Support::Surface {
-                    surface: id(1),
-                    height: 0,
+                support: if standing && node == id(3) {
+                    Support::Slot
+                } else {
+                    Support::Surface {
+                        surface: id(1),
+                        height: 0,
+                    }
                 },
             },
             audience: Audience::Everyone,
-            fields: BTreeMap::new(),
+            fields: if standing && node == id(2) {
+                BTreeMap::from([
+                    (1, Value::Uint(1)),
+                    (2, Value::Uint(2)),
+                    (3, Value::Uint(0)),
+                    (4, Value::Array(vec![])),
+                    (5, Value::Uint(2)),
+                ])
+            } else if node == id(6) {
+                BTreeMap::from([(
+                    13,
+                    Value::Array(vec![Value::Array(vec![
+                        Value::Uint(1),
+                        Value::Uint(0),
+                        Value::Uint(0),
+                        Value::Uint(0),
+                    ])]),
+                )])
+            } else {
+                BTreeMap::new()
+            },
         },
         rest: Rest::new(),
     });
@@ -176,8 +254,10 @@ fn fixture() -> (Tree, Header, Rules, Assembly, Activities) {
 }
 
 fn take(held: bool) -> Result<(worldd::assembly::Taken, (Vec3, Quat)), replica::effects::Refusal> {
-    let (tree, _, _, assembly, activities) = fixture();
+    let (tree, _, _, mut assembly, activities) = fixture();
     let e = entry(held);
+    assembly.held_boxes =
+        worldd::assembly::held_box_kinds(&Json::Obj(vec![("ramp".into(), e.clone())]));
     let load = Load::of(&e).unwrap();
     let grips = grips::grips_of(&e).unwrap();
     let stood = |n, x| Stood {
@@ -264,4 +344,407 @@ fn a_preexisting_level_carry_can_still_run_set_down() {
         (Vec3::ZERO, Quat::IDENTITY)
     );
     assert!(!carry.lowering());
+}
+
+use replica::activity::ActivityKind;
+use replica::bodies::{Class, Family, Resource};
+use sim::controller::Controller;
+use sim::slots::Slots;
+use sim::walk::town::Town;
+use std::sync::Arc;
+use worldd::engine::{Act, Engine, Verb};
+
+struct Commands {
+    entries: Arc<Json>,
+    tree: Tree,
+    header: Header,
+    rules: Rules,
+    engine: Engine,
+    controller: Controller,
+    slots: Slots,
+    town: Town,
+    serial: u64,
+    crew: Id,
+}
+impl Commands {
+    fn new(held: bool) -> Self {
+        Self::new_at(held, false)
+    }
+    fn new_at(held: bool, standing: bool) -> Self {
+        let (tree, header, rules, _, _) = fixture_at(standing);
+        let role = |r: &str| {
+            Value::Map(BTreeMap::from([
+                (1, Value::Text(name(r))),
+                (2, Value::Text(name(&format!("{r}-place")))),
+                (
+                    3,
+                    Value::Array(vec![Value::Map(BTreeMap::from([
+                        (1, Value::Uint(1)),
+                        (2, Value::Uint(2)),
+                    ]))]),
+                ),
+            ]))
+        };
+        let kind = ActivityKind::from_value(&Value::Map(BTreeMap::from([
+            (1, Value::Text(full("test:crew"))),
+            (2, Value::Uint(1)),
+            (3, Value::Array(vec![role("test:front"), role("test:back")])),
+            (4, Value::Uint(600_000_000)),
+            (5, Value::Uint(400_000)),
+        ])))
+        .unwrap();
+        let entries = Arc::new(Json::Obj(vec![
+            ("ramp".into(), entry(held)),
+            ("post".into(), json::parse(POST).unwrap()),
+            ("bay".into(), json::parse(r#"{"format":"souls-entry/1","kind":"test:bay","owner":"thing","slots":{"post":{"n":1,"admits":"thing","kinds":["test:post"],"most":1,"at_mm":[0,0,0]},"ramp":{"n":2,"admits":"thing","kinds":["test:ramp"],"most":1,"at_mm":[0,0,0]}}}"#).unwrap()),
+        ]));
+        assert!(
+            !Structure::from_entries(&entries).kinds().0.is_empty(),
+            "the synthetic bay enables assembly commands"
+        );
+        let engine = Engine::new(header.clone(), rules.clone(), vec![kind], Scope([0x53; 16]))
+            .with_loads(&entries)
+            .with_structure(&entries);
+        let far = 10_000;
+        let corners = vec![
+            [-far, 0, -far],
+            [far, 0, -far],
+            [far, 0, far],
+            [-far, 0, far],
+        ];
+        let surface = sim::mover::Surface::new(
+            id(1),
+            vec![sim::ground::Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let family = Family {
+            name: full("test:walker"),
+            resources: vec![
+                Resource {
+                    name: name("test:left"),
+                    class: Class::Manipulator,
+                    slot: Some(1),
+                },
+                Resource {
+                    name: name("test:right"),
+                    class: Class::Manipulator,
+                    slot: Some(2),
+                },
+            ],
+        };
+        let mut controller = Controller::new();
+        for (body, x) in [(id(4), 1_350_000), (id(5), -1_350_000)] {
+            controller
+                .add(
+                    family.clone(),
+                    surface
+                        .place(
+                            body,
+                            Frame {
+                                node: id(1),
+                                slot: None,
+                            },
+                            Vec3::new(x, 0, 0),
+                            Quat::IDENTITY,
+                        )
+                        .unwrap(),
+                )
+                .unwrap();
+        }
+        let doors = sim::links::Doors::new(header.clone(), rules.clone(), tree.next());
+        let town = Town::new(tree.frozen(), id(1), doors).unwrap();
+        let mut w = Self {
+            entries,
+            tree,
+            header,
+            rules,
+            engine,
+            controller,
+            slots: Slots::new(),
+            town,
+            serial: 100,
+            crew: Id::new(Scope([0x53; 16]), 1).unwrap(),
+        };
+        w.run(
+            0,
+            Verb::Propose,
+            if standing { id(3) } else { id(1) },
+            BTreeMap::from([(1, Value::Text(full("test:crew")))]),
+        )
+        .unwrap();
+        w.crew = w
+            .tree
+            .to_state()
+            .nodes
+            .iter()
+            .find(|(i, n)| **i != id(2) && n.kind == full("test:crew"))
+            .map(|(i, _)| *i)
+            .unwrap();
+        for (who, role) in [(0, "test:front"), (1, "test:back")] {
+            w.run(
+                who,
+                Verb::Join,
+                w.crew,
+                BTreeMap::from([(1, Value::Text(name(role))), (2, Value::Uint(1))]),
+            )
+            .unwrap();
+        }
+        w.run(0, Verb::Start, w.crew, BTreeMap::new()).unwrap();
+        if standing {
+            // The joined pair replaces the persisted support used while the crew was being assembled.
+            w.commit(vec![Effect {
+                envelope: Envelope {
+                    sequence: w.tree.next(),
+                    at: 110_000,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: id(2),
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node: id(2),
+                        field: 5,
+                        to: Value::Uint(0),
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }]);
+        }
+        w
+    }
+    fn run(
+        &mut self,
+        who: u64,
+        verb: Verb,
+        target: Id,
+        params: BTreeMap<u64, Value>,
+    ) -> Result<(), replica::effects::Refusal> {
+        self.serial += 1;
+        let act = Act {
+            id: id(self.serial),
+            soul: id(10 + who),
+            body: id(4 + who),
+            verb,
+            target: Some(target),
+            params,
+        };
+        let result = self.engine.act(
+            &self.tree,
+            &mut self.controller,
+            &mut self.slots,
+            &self.town,
+            &act,
+            self.serial as i64 * 1000,
+        );
+        self.flush();
+        result
+    }
+    fn flush(&mut self) {
+        let out = self.engine.out();
+        self.commit(out);
+    }
+    fn commit(&mut self, out: Vec<Effect>) {
+        if !out.is_empty() {
+            let p = Part::read(
+                &encode(&Value::Map(BTreeMap::from([
+                    (1, Value::Bytes(self.header.hash().to_bytes())),
+                    (2, Value::Array(out.iter().map(Effect::to_value).collect())),
+                ])))
+                .unwrap(),
+            )
+            .unwrap();
+            self.tree.commit(&self.header, &p, &self.rules).unwrap();
+        }
+    }
+    fn tick(&mut self, at: i64) {
+        self.serial = at as u64 / 1000;
+        self.engine.tick(
+            &self.tree,
+            &mut self.controller,
+            &mut self.slots,
+            &self.town,
+            at,
+        );
+        self.flush();
+    }
+}
+
+#[test]
+fn public_refused_take_and_lift_offer_a_leave_that_releases_the_crew() {
+    for verb in [
+        Verb::Take,
+        Verb::Lift,
+        Verb::Raise,
+        Verb::Lower,
+        Verb::Unseat,
+    ] {
+        let mut w = Commands::new(true);
+        let before = w.tree.to_state();
+        let why = w
+            .run(0, verb, w.crew, BTreeMap::from([(1, id(3).to_value())]))
+            .unwrap_err();
+        assert_eq!(why.name, "part.way-unproven");
+        assert!(why.detail.contains("next: activity:leave"), "{why:?}");
+        assert_eq!(
+            w.tree.to_state(),
+            before,
+            "the refused command writes nothing"
+        );
+        assert_eq!(
+            w.run(0, Verb::SetDown, w.crew, BTreeMap::new())
+                .expect_err("an unloaded crew has no pretend set-down")
+                .name,
+            "not-carried"
+        );
+        for who in [0, 1] {
+            w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
+        }
+        assert!(w.tree.handle(w.crew).is_none(), "both carriers have left");
+        let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+        assert_eq!((part.parent(), part.slot()), (Some(id(1)), None));
+        assert_eq!(part.place().unwrap().position, Vec3::ZERO);
+    }
+}
+
+#[test]
+fn public_preexisting_level_carry_offers_set_down_and_finishes_on_the_ground() {
+    let mut w = Commands::new(false);
+    w.run(
+        0,
+        Verb::Lift,
+        w.crew,
+        BTreeMap::from([(1, id(3).to_value())]),
+    )
+    .unwrap();
+    w.tick(10_000_000);
+    assert_eq!(
+        w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent(),
+        Some(w.crew)
+    );
+    // The entry is replaced while a real level carry exists. No held motion is newly admitted.
+    let entries = Arc::new(Json::Obj(vec![("ramp".into(), entry(true))]));
+    w.engine = w.engine.with_loads(&entries);
+    for verb in [Verb::Turn, Verb::Put] {
+        let before = w.tree.to_state();
+        let why = w.run(0, verb, w.crew, BTreeMap::new()).unwrap_err();
+        assert_eq!(why.name, "part.way-unproven");
+        assert!(why.detail.contains("next: carry:set-down"), "{why:?}");
+        assert_eq!(w.tree.to_state(), before);
+    }
+    w.run(0, Verb::SetDown, w.crew, BTreeMap::new()).unwrap();
+    w.tick(20_000_000);
+    let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+    assert_eq!((part.parent(), part.slot()), (Some(id(1)), None));
+    assert_eq!(
+        (
+            part.place().unwrap().position,
+            part.place().unwrap().orientation
+        ),
+        (Vec3::ZERO, Quat::IDENTITY)
+    );
+    for who in [0, 1] {
+        w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
+    }
+    assert!(w.tree.handle(w.crew).is_none());
+}
+
+#[test]
+fn public_standing_holder_keeps_its_existing_release_when_entry_gains_a_held_box() {
+    let mut w = Commands::new_at(false, true);
+    let before = w.tree.to_state();
+    let why = w.run(0, Verb::Leave, w.crew, BTreeMap::new()).unwrap_err();
+    assert!(
+        matches!(why.name, "support.holders" | "support.none"),
+        "{why:?}"
+    );
+    assert_eq!(w.tree.to_state(), before);
+    let mut post = json::parse(POST).unwrap();
+    let Json::Obj(p) = &mut post else {
+        unreachable!()
+    };
+    let (_, Json::Obj(g)) = p.iter_mut().find(|(k, _)| k == "geometry").unwrap() else {
+        unreachable!()
+    };
+    g.push((
+        "held_mm".into(),
+        Json::Arr([2100, 60, 120, 1000].map(Json::Int).to_vec()),
+    ));
+    let mut entries = w.entries.as_ref().clone();
+    let Json::Obj(es) = &mut entries else {
+        unreachable!()
+    };
+    es.iter_mut().find(|(k, _)| k == "post").unwrap().1 = post;
+    let entries = Arc::new(entries);
+    w.engine = w.engine.with_loads(&entries).with_structure(&entries);
+    let why = w
+        .run(
+            0,
+            Verb::Take,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap_err();
+    assert_eq!(why.name, "part.way-unproven");
+    assert!(why.detail.contains("next: part:unseat"), "{why:?}");
+    w.run(
+        0,
+        Verb::Unseat,
+        w.crew,
+        BTreeMap::from([(1, id(3).to_value())]),
+    )
+    .expect("a standing holder retains its existing escape, since Leave is refused");
+    let (ready, refused) = w.engine.assembled();
+    assert!(refused.is_empty());
+    assert_eq!(ready.len(), 1);
+    for r in ready {
+        w.commit(r.effects.clone());
+        w.engine.part_written(&r, true, 200_000, &w.tree);
+        w.flush();
+    }
+    w.tick(10_000_000);
+    w.run(0, Verb::SetDown, w.crew, BTreeMap::new()).unwrap();
+    w.tick(20_000_000);
+    let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+    assert_eq!((part.parent(), part.slot()), (Some(id(1)), None));
+    for who in [0, 1] {
+        w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
+    }
+    assert!(w.tree.handle(w.crew).is_none());
+}
+
+#[test]
+fn malformed_custom_held_geometry_cannot_bypass_the_closed_guard() {
+    let mut w = Commands::new(false);
+    let mut ramp = entry(true);
+    let Json::Obj(fields) = &mut ramp else {
+        unreachable!()
+    };
+    let (_, Json::Obj(geometry)) = fields.iter_mut().find(|(k, _)| k == "geometry").unwrap() else {
+        unreachable!()
+    };
+    geometry.iter_mut().find(|(k, _)| k == "held_mm").unwrap().1 = Json::Null;
+    let entries = Arc::new(Json::Obj(vec![("ramp".into(), ramp)]));
+    w.engine = w.engine.with_loads(&entries);
+    let before = w.tree.to_state();
+    let why = w
+        .run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap_err();
+    assert_eq!(why.name, "part.way-unproven");
+    assert_eq!(w.tree.to_state(), before);
+    for who in [0, 1] {
+        w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
+    }
 }

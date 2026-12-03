@@ -208,3 +208,21 @@ fn selecting_a_walk_goal_uses_the_same_held_footprint() {
         "walk goals use the held box selected by actual turn"
     );
 }
+
+#[test]
+fn tilt_is_one_world_pose_test_and_preserves_exact_yaw() {
+    use replica::kinds::solid::tilted;
+    for yaw in [0, 37_000, 90_000, 180_000, 270_000] {
+        let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+        let bytes = turn.parts();
+        assert!(!tilted(turn).unwrap());
+        assert_eq!(turn.parts(), bytes);
+        assert!(tilted(turn.then(quarter_roll()).unwrap()).unwrap());
+    }
+    // The threshold is 1/1024 of a unit, not a rounded millimetre or a kind-name special case.
+    for (mdeg, expected) in [(50, false), (60, true), (180_000, true)] {
+        let [w, _, y, _] = Quat::from_yaw_mdeg(mdeg).unwrap().parts();
+        assert_eq!(tilted(Quat::new(w, 0, 0, y).unwrap()).unwrap(), expected);
+        assert_eq!(tilted(Quat::new(w, y, 0, 0).unwrap()).unwrap(), expected);
+    }
+}
