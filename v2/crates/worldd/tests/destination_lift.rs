@@ -344,8 +344,18 @@ impl Case {
             1_000_000,
         )
     }
-    fn body_records(&self) -> [Value; 2] {
-        [w1(), w2()].map(|body| self.bodies.runner.controller.record(0, body))
+    fn body_records(&self) -> [(Pose, Value); 2] {
+        [w1(), w2()].map(|body| {
+            (
+                self.bodies.runner.controller.body(body).unwrap().pose,
+                self.bodies
+                    .runner
+                    .controller
+                    .input(body)
+                    .unwrap()
+                    .record(0, body),
+            )
+        })
     }
     fn commit(&mut self) {
         apply(&mut self.world, self.engine.out());
