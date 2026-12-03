@@ -179,9 +179,12 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
   on Linux an EGL device's render node (`/dev/dri/renderD129`) or an ANGLE backend (`gl-egl`, the default; `vulkan`).
   `takes[].gpu` is the choice and `takes[].gl` the renderer the page reports: a choice Chromium could not use shows
   there (headless `gl` on macOS falls back to SwiftShader, marked `SOFTWARE GL`). Without it the flags are as before.
-- **Body presets.** Each seat of a scene wears its own body preset, set with `look set` before the setup, in seat
-  order: casual, punk, woman. Only three presets exist, so a scene of four or more Souls repeats them from the fourth.
-  `scene.json` `looks_by_seat` has each seat's preset, or `{preset, state, code}` when the look was not set.
+- **Body presets.** Each world starts with the released body catalogue (`v2/tools/import-body/presets.ts`, built once
+  into `.local/camera-reel/bodies/`), and each seat of a scene wears its own body preset (`wear <preset>`) before the
+  setup, in seat order: pip, monster, kweku, ghost, verdelis, ada, centaur, duck, dog, nyx, snail, kalama
+  (`run.mjs` `BODY_PRESETS`). A scene of up to twelve Souls never repeats one; no catalogue scene keeps a speaker's
+  body. `scene.json` `body_presets_by_seat` has each seat's preset, or `{preset, state, code}` when the wear was not
+  answered done.
 - **Needs** a built `apps/web` (`pnpm --filter @souls/web build`), the people's character set (`pnpm build:viewer`),
   Playwright's Chromium, caddy, ffmpeg and the new engine's release programs: `V2_BIN=<folder>` uses programs already built, else they are
   built once (`old-page.mjs` `releaseBin`). `v2/web` is built once if missing. `--software` records with SwiftShader

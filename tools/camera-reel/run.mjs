@@ -22,8 +22,8 @@
 //             node (`/dev/dri/renderD129`) or an ANGLE backend (`gl-egl`, `vulkan`). The take names the renderer the
 //             page reports (`takes[].gl`), so a choice that did not take shows.
 //
-// Each seat of a scene wears a different body preset (`look set`, in seat order: casual, punk, woman, then again),
-// recorded in scene.json `looks_by_seat`.
+// Each seat of a scene wears a different body preset (`wear <preset>`, `BODY_PRESETS` in seat order, from the released
+// body catalogue the world is started with), recorded in scene.json `body_presets_by_seat`.
 //
 // Per world template: the world is started once (the catalogue's template, exported to facts with its world's map; a
 // world that does not start is tried once more, then its scenes are reported not staged) and its scenes run back to
@@ -61,8 +61,15 @@ const FACTS = join(REPO_ROOT, '.local/camera-reel/facts');
 export const DRIFT_LIMIT_S = 0.2;
 /** A take whose page drew slower than this (median, frames a second) is flagged: not fit for judging camera motion. */
 export const LOW_FPS = 20;
-/** The body presets `look set` takes (the Soul client's `LOOK_PRESETS`, v2/client/src/cli/souls.mjs; not imported: K14). */
-const LOOK_PRESETS = ['casual', 'punk', 'woman'];
+/** The body presets a scene's seats wear (`souls.mjs wear <preset>`), in seat order: twelve distinct ones from the
+ *  released catalogue (`v2/tools/import-body/presets.ts`), so a scene of up to twelve Souls never repeats one. */
+export const BODY_PRESETS = ['pip', 'monster', 'kweku', 'ghost', 'verdelis', 'ada', 'centaur', 'duck', 'dog', 'nyx', 'snail', 'kalama'];
+/** The world's body catalogue, built once (a program's answer, not an import: K14). */
+const BODIES = join(REPO_ROOT, '.local/camera-reel/bodies');
+function bodyCatalogue() {
+  if (!existsSync(join(BODIES, 'bodies.json'))) execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', BODIES], { stdio: ['ignore', 'ignore', 'inherit'] });
+  return BODIES;
+}
 /** How long a world may take to start (the new engine's world, then the launcher's page shell), and the launcher's
  *  wait for that shell (its own default is 90 s): Eden 2026 takes minutes on a busy machine (#5342). */
 const WORLD_START_MS = 600_000, SHELL_WAIT_MS = 540_000;
@@ -196,7 +203,7 @@ export async function startWorld(name, { cat, out, port = 7440, bin, say = (s) =
     const t0 = Date.now(), wdir = join(dir, `world-${attempt}`);
     rmSync(wdir, { recursive: true, force: true });
     try {
-      world.old = await startOldPage({ template: w.template, facts, dir: wdir, port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, timeoutMs: WORLD_START_MS, shellWaitMs: SHELL_WAIT_MS, log });
+      world.old = await startOldPage({ template: w.template, facts, bodies: bodyCatalogue(), dir: wdir, port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, timeoutMs: WORLD_START_MS, shellWaitMs: SHELL_WAIT_MS, log });
       world.startS = +((Date.now() - t0) / 1000).toFixed(1);
       world.attempts.push({ ok: true, s: world.startS });
       log(`started in ${world.startS} s`);
@@ -249,13 +256,13 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
       world.used.add(id);
     }
     record.bodies_by_seat = Object.fromEntries(scene.souls.map((id) => [id, world.bodies[id]]));
-    // each seat of the scene its own body preset, in seat order (only three exist: a scene of four or more repeats
-    // them); a look not set is recorded with its state, not failed
-    record.looks_by_seat = {};
+    // each seat of the scene its own body preset, in seat order (no catalogue scene has a speaker whose body is kept);
+    // a body not worn is recorded with its state, not failed
+    record.body_presets_by_seat = {};
     for (const [i, id] of scene.souls.entries()) {
-      const preset = LOOK_PRESETS[i % LOOK_PRESETS.length];
-      const { answer, state } = await toEnd(seats[id], ['look', 'set', preset], { until: Date.now() + 60_000, log: ctx.log });
-      record.looks_by_seat[id] = state === 'done' ? preset : { preset, state, code: answer?.code ?? answer?.reason ?? null };
+      const preset = BODY_PRESETS[i % BODY_PRESETS.length];
+      const { answer, state } = await toEnd(seats[id], ['wear', preset], { until: Date.now() + 60_000, log: ctx.log });
+      record.body_presets_by_seat[id] = state === 'done' ? preset : { preset, state, code: answer?.code ?? answer?.reason ?? null };
     }
     for (const [alias, spec] of Object.entries(scene.things ?? {})) {
       const found = await seats[scene.souls[0]].cli('find', spec.name, '--limit', '50');
@@ -387,6 +394,7 @@ if (isMain(import.meta.url)) {
   const out = resolve(o.out ?? join(REPO_ROOT, '.local/camera-reel/runs', stamp)), port = Number(o.port ?? 7440);
   const jobs = Math.max(1, Number(o.jobs ?? 1) || 1), worlds = byWorld(scenes);
   v2Web();
+  bodyCatalogue();  // once, before any world's job starts
   const bin = releaseBin(), t0 = Date.now(), report = { variants: variants.map((v) => v.name), jobs, load: os.loadavg().map((x) => +x.toFixed(1)), worlds: [], scenes: [] };
   // --part <world> (set by --jobs): this process is one world's job, its report and labels under _worlds/<world>/
   const reportFile = o.part ? join(out, '_worlds', o.part, 'report.json') : join(out, 'report.json');
