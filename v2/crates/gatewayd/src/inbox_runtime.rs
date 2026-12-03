@@ -47,7 +47,7 @@ impl Runtime {
     }
     fn authorized(&self, gw: &Gateway, grant: Grant) -> bool {
         let state = self.store();
-        let Some(e) = state.entries.get(&grant.to_text()) else {
+        let Some(e) = state.entries().get(&grant.to_text()) else {
             return false;
         };
         e.until > now()
@@ -77,7 +77,7 @@ impl Runtime {
     }
     pub fn renew_after_disconnect(&self, gw: &Gateway, grant: Grant) {
         if gw.connected(grant) == Some(false) && self.valid(gw, grant) {
-            let hash = self.store().entries.get(&grant.to_text()).map(|e| e.hash);
+            let hash = self.store().entries().get(&grant.to_text()).map(|e| e.hash);
             if let Some(hash) = hash {
                 let _ = self.store().register(&grant.to_text(), hash, now());
             }
@@ -86,7 +86,7 @@ impl Runtime {
     pub fn restore(self: &Arc<Self>, gw: &Arc<Gateway>) {
         let grants: Vec<_> = self
             .store()
-            .entries
+            .entries()
             .keys()
             .filter_map(|s| Grant::parse(s))
             .collect();
@@ -208,7 +208,7 @@ impl Runtime {
             if gw.connected(grant) == Some(true) {
                 let renewal = self
                     .store()
-                    .entries
+                    .entries()
                     .get(&grant.to_text())
                     .filter(|e| e.until.saturating_sub(now()) < super::store::TTL / 2)
                     .map(|e| e.hash);
@@ -522,7 +522,7 @@ mod retention_tests {
         gw.tokens.write().unwrap().revoke(&first.hash());
         assert!(runtime.frame(&gw, grant).is_none());
         runtime.capture(&gw, grant).await;
-        assert!(!runtime.store().entries.contains_key(&grant.to_text()));
+        assert!(!runtime.store().entries().contains_key(&grant.to_text()));
         gw.closing.send_replace(true);
         tokio::task::yield_now().await;
         std::fs::remove_dir_all(path).unwrap();
@@ -546,7 +546,7 @@ mod retention_tests {
                     .is_err(),
                 "unavailable metadata must pause the worker, not revoke registration"
             );
-            assert!(runtime.store().entries.contains_key(&grant.to_text()));
+            assert!(runtime.store().entries().contains_key(&grant.to_text()));
             std::fs::write(
                 &runtime.profiles,
                 format!("words {} 416461\n", grant.to_text()),
@@ -567,7 +567,7 @@ mod retention_tests {
         std::fs::write(&runtime.profiles, format!("retired {}\n", grant.to_text())).unwrap();
         assert!(runtime.frame(&gw, grant).is_none());
         runtime.capture(&gw, grant).await;
-        assert!(!runtime.store().entries.contains_key(&grant.to_text()));
+        assert!(!runtime.store().entries().contains_key(&grant.to_text()));
         std::fs::remove_dir_all(path).unwrap();
     }
     #[tokio::test]
@@ -587,7 +587,7 @@ mod retention_tests {
         runtime
             .register(&gw, creator, creator_token.hash())
             .unwrap();
-        assert!(!runtime.store().entries.contains_key(&creator.to_text()));
+        assert!(!runtime.store().entries().contains_key(&creator.to_text()));
         assert!(runtime.frame(&gw, creator).is_none());
         let profiles = std::fs::read_to_string(&runtime.profiles).unwrap();
         std::fs::write(

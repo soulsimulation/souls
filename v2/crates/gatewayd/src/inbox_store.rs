@@ -33,7 +33,8 @@ pub struct Entry {
 
 pub struct Store {
     path: PathBuf,
-    pub entries: BTreeMap<String, Entry>,
+    /// Private so every change goes through `commit` or `remove`, which keep `total` true.
+    entries: BTreeMap<String, Entry>,
     /// Retained item bytes across every recipient, kept as entries change so a put never re-measures them all.
     total: usize,
 }
@@ -235,6 +236,9 @@ impl Store {
     fn file(&self, grant: &str) -> PathBuf {
         self.path
             .join(format!("{}.json", to_hex(&sha256(grant.as_bytes()))))
+    }
+    pub fn entries(&self) -> &BTreeMap<String, Entry> {
+        &self.entries
     }
     fn commit(&mut self, grant: &str, e: Entry) -> io::Result<()> {
         let raw = e.json(grant).to_json();
@@ -742,6 +746,148 @@ mod tests {
             overflow(&s.frame("new", 3000).unwrap()),
             Some(&Json::Int(0))
         );
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    fn big(n: u64, at: i64) -> Item {
+        Item {
+            words: Some("w".repeat(4000)),
+            ..item(1_000_000 + n, at)
+        }
+    }
+    fn size(i: &Item, now: i64) -> usize {
+        let mut j = item_json(i);
+        if let Json::Obj(v) = &mut j {
+            v.push(("retainedAt".into(), Json::Int(now.into())));
+        }
+        j.to_json().len()
+    }
+    /// Later recipients' words, retained at `at`, to within one short word of the global bound.
+    fn fill(s: &mut Store, at: i64) {
+        s.register("b0", [1; 32], at).unwrap();
+        for n in 0..COUNT as u64 {
+            s.put("b0", big(n, at), at).unwrap();
+        }
+        let full = s.entries["b0"].clone();
+        let per = bytes(&full);
+        let mut n = 1;
+        while s.total + per <= GLOBAL_BYTES {
+            s.commit(&format!("b{n}"), full.clone()).unwrap();
+            n += 1;
+        }
+        s.register("pad", [1; 32], at).unwrap();
+        let mut k = 0;
+        while k < COUNT as u64 && s.total + size(&big(k, at), at) <= GLOBAL_BYTES {
+            s.put("pad", big(k, at), at).unwrap();
+            k += 1;
+        }
+        s.register("pad2", [1; 32], at).unwrap();
+        let mut k = 0;
+        while k < COUNT as u64 && s.total + size(&item(2_000_000 + k, at), at) <= GLOBAL_BYTES {
+            s.put("pad2", item(2_000_000 + k, at), at).unwrap();
+            k += 1;
+        }
+        assert_eq!(s.total, s.entries.values().map(bytes).sum::<usize>());
+    }
+    fn losses(s: &Store) -> BTreeMap<String, (u64, u64)> {
+        s.entries
+            .iter()
+            .map(|(g, e)| (g.clone(), (e.overflow, e.expired)))
+            .collect()
+    }
+    /// Every recipient except those named keeps its losses.
+    fn others_unchanged(s: &Store, before: &BTreeMap<String, (u64, u64)>, named: &[&str]) {
+        for (g, e) in &s.entries {
+            if !named.contains(&g.as_str()) {
+                assert_eq!((e.overflow, e.expired), before[g], "{g} was charged");
+            }
+        }
+        assert_eq!(s.total, s.entries.values().map(bytes).sum::<usize>());
+        assert!(s.total <= GLOBAL_BYTES);
+    }
+
+    #[test]
+    fn c2_a_word_past_its_lifetime_is_expired_not_overflow_when_the_global_bound_is_reached() {
+        let path = scratch("store-global-expired");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        for n in 0..COUNT as u64 {
+            s.put("a", big(n, 1000), 1000).unwrap();
+        }
+        let now = 1000 + TTL;
+        fill(&mut s, now - 500);
+        s.register("new", [1; 32], now).unwrap();
+        let (before, kept) = (losses(&s), s.items("a") as u64);
+        assert!(kept > 0);
+        assert!(s.total + size(&big(9, now), now) > GLOBAL_BYTES);
+        s.put("new", big(9, now), now).unwrap();
+        assert_eq!((s.items("new"), s.entries["new"].overflow), (1, 0));
+        assert_eq!(
+            (s.entries["a"].overflow, s.entries["a"].expired),
+            (before["a"].0, before["a"].1 + kept),
+            "words already past 24 h are counted as expired, never as overflow"
+        );
+        assert_eq!(s.items("a"), 0);
+        others_unchanged(&s, &before, &["a", "new"]);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn c2_the_global_bound_can_evict_the_newcomers_own_oldest_word() {
+        let path = scratch("store-global-own");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("new", [1; 32], 1000).unwrap();
+        for n in 0..4 {
+            s.put("new", big(n, 1000), 1000).unwrap();
+        }
+        fill(&mut s, 2000);
+        let before = losses(&s);
+        assert!(s.total + size(&big(9, 3000), 3000) > GLOBAL_BYTES);
+        s.put("new", big(9, 3000), 3000).unwrap();
+        let e = &s.entries["new"];
+        assert_eq!((e.items.len(), e.overflow), (4, before["new"].0 + 1));
+        assert_eq!(text(&e.items[0], "id"), Some("i_1000001"), "oldest went");
+        assert_eq!(text(&e.items[3], "id"), Some("i_1000009"), "newest stays");
+        others_unchanged(&s, &before, &["new"]);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn c2_the_global_bound_evicts_oldest_first_across_several_recipients() {
+        let path = scratch("store-global-several");
+        let mut s = Store::open(path.clone()).unwrap();
+        // Two short words, then full-size words, all older than the rest of the gateway.
+        s.register("a1", [1; 32], 1000).unwrap();
+        s.put("a1", item(1, 1000), 1000).unwrap();
+        s.register("a2", [1; 32], 1100).unwrap();
+        s.put("a2", item(2, 1100), 1100).unwrap();
+        s.register("a3", [1; 32], 1200).unwrap();
+        for n in 0..4 {
+            s.put("a3", big(n, 1200), 1200).unwrap();
+        }
+        fill(&mut s, 2000);
+        s.register("new", [1; 32], 3000).unwrap();
+        let before = losses(&s);
+        // Less than one short word is free, so the two short words cannot make room alone.
+        let need = s.total + size(&big(9, 3000), 3000) - GLOBAL_BYTES;
+        let short = size(&item(1, 1000), 1000) + size(&item(2, 1100), 1100);
+        assert!(need > short);
+        s.put("new", big(9, 3000), 3000).unwrap();
+        assert_eq!((s.items("new"), s.entries["new"].overflow), (1, 0));
+        for (g, left) in [("a1", 0), ("a2", 0), ("a3", 3)] {
+            assert_eq!(s.items(g), left, "{g}");
+            assert_eq!(s.entries[g].overflow, before[g].0 + 1, "{g}");
+        }
+        others_unchanged(&s, &before, &["a1", "a2", "a3", "new"]);
+        drop(s);
+        let mut s = Store::open(path.clone()).unwrap();
+        for g in ["a1", "a2", "a3"] {
+            assert_eq!(
+                overflow(&s.frame(g, 3000).unwrap()),
+                Some(&Json::Int((before[g].0 + 1).into())),
+                "{g} after a restart"
+            );
+        }
         fs::remove_dir_all(path).unwrap();
     }
 }
