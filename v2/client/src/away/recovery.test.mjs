@@ -73,6 +73,14 @@ test('off leaves no saved agent PATH, harness or command behind', async (t) => {
   assert.equal((await awayCommand(['off'], options)).ok, true);
   const state = readState(h);
   for (const key of ['path', 'harness', 'command']) assert.equal(key in state, false, key);
+  // The state that enables away already names the agent to launch; a failed install leaves none of it behind.
+  let enabledWithout = false;
+  const failing = { ...options, ask: async (_, req) => { if (req.do === 'mode' && req.enabled && !readState(h).command) enabledWithout = true; return { ok: true }; },
+    install: async () => { throw new Error('scheduler refused'); } };
+  await assert.rejects(awayCommand(['on', '--harness', 'codex'], { ...failing, souls: ['s_a'] }), /scheduler refused/);
+  assert.equal(enabledWithout, false);
+  const after = readState(h); assert.equal(after.enabled, false);
+  for (const key of ['path', 'harness', 'command']) assert.equal(key in after, false, key);
 });
 test('the turn PATH keeps only absolute entries', () => {
   const parts = turnPath(['.', 'bin', '/usr/bin', ''].join(delimiter)).split(delimiter);

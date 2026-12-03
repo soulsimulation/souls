@@ -11,12 +11,12 @@ export function homeSouls(home) {
   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
 }
 const defaults = (o) => ({ ...o, souls: o.souls ?? homeSouls(o.home), ask: o.ask ?? ((s, r) => call(o.home, s, r)), now: o.now ?? Date.now });
-export async function setMode(options, enabled) {
+/** `launch` (harness, command, PATH) is saved in the same write that enables; off keeps none of it. */
+export async function setMode(options, enabled, launch) {
   const o = defaults(options);
   return withControl(o.home, async () => {
     const prior = readState(o.home), { path: _p, harness: _h, command: _c, ...kept } = prior;
-    // Off keeps no saved agent launch details; on saves them again after this.
-    const state = { ...(enabled ? prior : kept), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
+    const state = { ...(enabled ? { ...prior, ...launch } : kept), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
     // Disable locally first: even a disconnected daemon cannot let the dispatcher start another turn.
     writeState(o.home, state);
     const failures = [];
