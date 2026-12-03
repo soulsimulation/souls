@@ -61,3 +61,36 @@ commit, and on a refusal prints a warning and returns null, so a clip is never l
 `writeRecordingMeta` instead where a refusal should stop the tool. Test it on a tiny clip from
 `tools/recording-meta/test-clip.mjs` (an ffmpeg test pattern, no world or browser), checking the sidecar against
 `readBack(clip)`.
+
+## Notable moments
+
+A world's notable moments (#5783) are a read-only list made from its public history alone: the objects the origin
+already serves to every viewer (`history/` of the world: the day bundle indexes and bundles, keys in
+`apps/web/src/v2-engine/history-keys.ts`). Nothing asks the world for them, so they cost its tick nothing.
+
+```sh
+node tools/recording-meta/moments.mjs --world <slug> --history <the world's /s/w/<world>/history/ or a history folder> \
+  [--site https://soul.game] [--out moments.json]
+```
+
+The tool opens each bundle with the replica's `historyTimeline`, reads its nodes with the page's `nodeRec`
+(`history-nodes.ts`) and makes the list with `momentsOf` (`apps/web/src/v2-engine/moments.ts`, pure: no DOM, no
+worker, no replica). It prints `{world, from, to, moments, read: {objects, bytes, ms}}`; each moment is
+
+```json
+{"kind": "gathering", "world": "dev", "place": {"node": "<node id>", "x": 10.7, "z": 11},
+ "from": 0, "to": 40000000, "souls": ["<body node id>", "..."], "link": "/w/dev?at=10.7,11#t=0"}
+```
+
+`from` and `to` are world time in µs; `x` and `z` are the ground point in world metres; `souls` are the bodies' public
+node ids; `link` is the place-and-time link's form (`/w/<world>?at=<x>,<z>#t=<µs>`, #5781). Nothing else is in it: no
+names, no words, no owner, no memory, no score or label.
+
+| Kind | What happened | Constants (`moments.ts`) |
+|---|---|---|
+| `gathering` | At least `GATHER_SOULS` bodies within `GATHER_M` of one of them for at least `GATHER_S` world seconds | 3 bodies, 4 m, 30 s |
+| `first-meeting` | Two bodies within `MEET_M` of each other for the first time in the history read, for as long as they stay so | 2 m |
+| `arrival` | A body appears in the world's public state; bodies there when the read starts have not arrived | — |
+
+The state is looked at once a world second at most (`STEP_US`). A body in a seat is placed at its seat's parent. A
+finished build is not a kind yet: no public event or record marks an assembly as done.
