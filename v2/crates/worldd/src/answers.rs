@@ -6134,11 +6134,7 @@ impl Clock {
             (Ok(()), Some((mm, false))) => {
                 stopped_refusal = Refusal {
                     name: "walk.stopped-short",
-                    detail: format!(
-                        "stopped {mm} mm short of the point it was sent to: no way nearer it that this body can \
-                         walk (ground it cannot stand on, or bodies in the way); next: walk there again, or choose a \
-                         point beside it"
-                    ),
+                    detail: stopped_short_detail(mm),
                 };
                 (Err("walk.stopped-short".to_owned()), Some(&stopped_refusal))
             }
@@ -6723,6 +6719,17 @@ impl Clock {
             still: self.still(),
         }
     }
+}
+
+/// `walk.stopped-short`'s words (#5619 A4): its next must be able to change something. The walk was already sent
+/// again from where it stood, its place let go between sends (#5808), so the same walk ends the same way; a walk to
+/// another point moves it, and its place with it. Whole within an answer's [`replica::intents::DETAIL_MOST`] bytes.
+fn stopped_short_detail(mm: u64) -> String {
+    format!(
+        "stopped {mm} mm short of the point it was sent to: no way nearer it that this body can walk (ground it \
+         cannot stand on, or bodies in the way); walking there again changes nothing; next: walk to another point \
+         first, or choose another point"
+    )
 }
 
 // Diagnostic only: enabled on the I/O threads, never by the deterministic clock. No payload or actor id leaves.
@@ -10854,6 +10861,23 @@ mod tests {
             Mapping::from_fields(root.fields()),
             Some(second),
             "A3: the same on replay"
+        );
+    }
+
+    /// #5619 A4: `walk.stopped-short`'s next reaches the Soul whole (an answer carries at most
+    /// [`replica::intents::DETAIL_MOST`] bytes of it), for a stop up to a kilometre short, and names a step that changes
+    /// something.
+    #[test]
+    fn a5619_a4_a_stopped_short_walks_next_is_whole_in_its_answer() {
+        let words = stopped_short_detail(999_999);
+        assert_eq!(
+            replica::intents::answer_detail(&words).as_deref(),
+            Some(words.as_str()),
+            "not cut"
+        );
+        assert!(
+            words.ends_with("next: walk to another point first, or choose another point"),
+            "{words}"
         );
     }
 }

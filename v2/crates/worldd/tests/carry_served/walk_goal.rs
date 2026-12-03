@@ -492,6 +492,19 @@ async fn walk_goal_a_walk_stopped_short_is_sent_again_six_times_before_it_ends_s
         "and then ended, not sent on: {} ticks",
         ended - moved
     );
+    // #5619 A4: the refusal's next, "walk to another point first", changes something: the Soul walks to another
+    // point (back where it was born), is answered done, and stands somewhere else.
+    let short = stood(&dir)[&body];
+    let other = Vec3::new(0, 0, 36 * M);
+    let back = s.act("eden:walk", ground, point(other)).await;
+    let now = stood(&dir)[&body];
+    println!(
+        "then to another point: {back:?}; it stood {} mm from where it stopped short, {} mm from that point",
+        gap(now, short) / 1000,
+        gap(now, other) / 1000
+    );
+    assert!(back.is_ok(), "the walk to another point lands: {back:?}");
+    assert!(gap(now, short) >= 900_000, "its place changes");
     drop(served);
 }
 
