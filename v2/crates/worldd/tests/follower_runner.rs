@@ -210,7 +210,53 @@ fn a_standing_follow_order_passes_a_stranger_with_every_input_guarded() {
         .unwrap();
     let mut passed = false;
     for tick in 0..200 {
-        orders.step(&mut runner.controller, &floor, tick * 50_000);
+        let (_, mut staged) = orders.stage(&mut runner.controller, &floor, tick * 50_000);
+        let followers = staged
+            .controls
+            .iter()
+            .filter_map(|(body, _, _)| {
+                orders.open(*body).and_then(|order| {
+                    matches!(order.what, sim::orders::What::Follow { .. }).then_some(*body)
+                })
+            })
+            .collect();
+        assert!(
+            runner
+                .guard_order_inputs(&mut town, &followers, &mut staged)
+                .is_empty()
+        );
+        orders.finish(&mut runner.controller, &staged, tick * 50_000);
+        let checked = staged
+            .controls
+            .iter()
+            .find(|(body, _, _)| *body == follower)
+            .unwrap()
+            .2
+            .velocity;
+        assert_eq!(runner.controller.input(follower).unwrap().velocity, checked);
+        let logged = orders
+            .log
+            .iter()
+            .rev()
+            .flat_map(|effect| effect.events.iter().flatten())
+            .find(|event| event.name.as_str() == sim::orders::INPUT)
+            .unwrap();
+        let int = |n: i64| {
+            if n >= 0 {
+                Value::Uint(n as u64)
+            } else {
+                Value::Nint(n.unsigned_abs() - 1)
+            }
+        };
+        assert_eq!(
+            logged.fields.get(&2),
+            Some(&Value::Array(vec![
+                int(checked.x),
+                int(checked.y),
+                int(checked.z)
+            ])),
+            "the durable order input is the checked physical input"
+        );
         runner.tick(&mut town).unwrap();
         assert!(
             orders.open(follower).is_some(),
