@@ -125,16 +125,24 @@ test('together: hug (accept), high-five (decline), handshake (lapses), hug back 
   // E2 #2 (once-v1, 2026-10-16): a guest who arrives after the shared window closed does it alone at once, marked late;
   // its own window is not the shared one, and it never borrows a settling body's stale deadline.
   const lateActors=new Set(frames.flatMap(f=>f.actors.filter(x=>x.late).map(x=>x.soulId)));
-  assert.ok(lateActors.size<=1&&!lateActors.has(a.soulId),'only a guest can be late, never the host');
-  const sharedUntils=new Set(frames.flatMap(f=>f.actors.flatMap(x=>x.until===undefined||x.late?[]:[x.until])));
+  // #5818: once-v1 sees a closed window only while a member still shows it (pose.ts `closed`). A guest held up until every
+  // member had finished and cleared finds nobody: it waits its waitSeconds as a first arrival would, then goes alone
+  // (alone:'start'), unmarked. That window is its own, never shared: it opens after the host's and nobody else is in it.
+  const at=(f:typeof frames[number],id:string)=>f.actors.find(x=>x.soulId===id)!;
+  const hostUntil=frames.map(f=>at(f,a.soulId).until).find(u=>u!==undefined);
+  const loneActors=new Set([b,c].filter(g=>{if(lateActors.has(g.soulId)||hostUntil===undefined)return false;const own=frames.filter(f=>at(f,g.soulId).activity==='jumping-jacks');
+    return own.length>0&&own[0].tick>=hostUntil&&own[0].actors.every(x=>x.soulId===g.soulId||x.until===undefined)&&own.every(f=>f.actors.every(x=>x.soulId===g.soulId||x.activity!=='jumping-jacks'));}).map(g=>g.soulId));
+  assert.ok(lateActors.size+loneActors.size<=1&&!lateActors.has(a.soulId),'only one guest can be late or alone, never the host');
+  const sharedUntils=new Set(frames.flatMap(f=>f.actors.flatMap(x=>x.until===undefined||x.late||loneActors.has(x.soulId)?[]:[x.until])));
   assert.equal(sharedUntils.size,1,'one actual shared pose deadline');const commonUntil=[...sharedUntils][0];
   assert.ok(overlap.maxSimultaneous>=2,'actual overlapping participation, not invitation-only');
-  assert.ok(frames.every(f=>f.tick<commonUntil||f.actors.every(x=>x.activity!=='jumping-jacks'||lateActors.has(x.soulId))),'no jumping-jacks beyond the shared pose window (except a late guest alone)');
+  assert.ok(frames.every(f=>f.tick<commonUntil||f.actors.every(x=>x.activity!=='jumping-jacks'||lateActors.has(x.soulId)||loneActors.has(x.soulId))),'no jumping-jacks beyond the shared pose window (except a late or lone guest alone)');
   for(const [actor,receipt] of [[a,jj],[b,jb],[c,jc]] as const){
     const record=records.find(r=>r.verb==='pose_v1'&&(r.params as {actor?:string;activity?:string}).actor===actor.entityId&&(r.params as {activity?:string}).activity==='jumping-jacks');
     assert.ok(record,'actual grouped pose record');const terminal=w.phase(actor,receipt).endedTick!;
     assert.equal(terminal,record.endedTick,'terminal receipt reflects actual native completion');assert.ok(terminal>=commonUntil,'no fabricated early completion');
     if(lateActors.has(actor.soulId)){const own=frames.find(f=>f.actors.find(x=>x.soulId===actor.soulId)!.late)!.actors.find(x=>x.soulId===actor.soulId)!.until!;assert.ok(own>commonUntil&&terminal>=own,'a late guest completes its own window');assert.equal((record.outputs as {late?:boolean}|undefined)?.late,true,'late is recorded');continue;}
+    if(loneActors.has(actor.soulId)){const own=frames.map(f=>at(f,actor.soulId).until).find(u=>u!==undefined)!;assert.ok(own>commonUntil&&terminal>=own,'a guest who found the group gone completes its own window');continue;}
     const release=frames.find(f=>f.tick>=commonUntil&&f.actors.find(x=>x.soulId===actor.soulId)!.holders.length===0);
     assert.ok(release,'owned actor settling actually releases');assert.ok(terminal>=release.tick&&terminal<=release.tick+1,'completion on holder-free tick or next fixed tick in submission order');
     assert.equal(frames.find(f=>f.tick===terminal)!.actors.find(x=>x.soulId===actor.soulId)!.holders.length,0,'completion cannot precede owned settling release');
