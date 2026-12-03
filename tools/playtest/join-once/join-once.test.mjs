@@ -107,6 +107,35 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
   assert.deepEqual(CASES.dance.people.filter((p) => p.then).map((p) => p.then.join(' ')), ['act dance --wait', 'act dance --wait', 'act dance --wait']);
 });
 
+test('#5380: the conference: a required speaker at the lectern, listeners who sit near, one Soul one role, listeners facing the speaker', () => {
+  const e = entryOf(CASES.conference);
+  assert.deepEqual(e.roles.speaker, { need: 'required', places: { in: 'this', slots: ['lectern'] } });
+  assert.equal(e.roles.listener.places.posture, 'sit');
+  // one Soul, one role (#5788: a listener took the lectern): each joining form needs the actor off the other role
+  assert.deepEqual(e.forms.take_the_lectern.needs.at(-1), { need: 'unlinked', link: 'listener', end: 'actor' });
+  assert.deepEqual(e.forms.attend.needs.at(-1), { need: 'unlinked', link: 'speaker', end: 'actor' });
+  // the speaker's place in the case is the entry's stand point (the thing is not turned)
+  const stand = e.points[e.slots.lectern.stand].at_mm, [sx, sz] = CASES.conference.speaker;
+  assert.equal(CASES.conference.thing.r, undefined);
+  assert.deepEqual([sx, sz], [CASES.conference.thing.p[0] + stand[0] / 1000, CASES.conference.thing.p[2] + stand[2] / 1000]);
+  // every bench seat faces the speaker within 10 degrees: a seat sits at the bench's slot offset and faces the bench's +z,
+  // (sin, cos) of its turn (the meal's benches, a quarter turn, face their table)
+  const bench = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/seating/bench.json'), 'utf8'));
+  for (const b of CASES.conference.seats) {
+    for (const s of Object.values(bench.slots)) {
+      const [ox, , oz] = s.at_mm.map((v) => v / 1000), x = b.p[0] + ox * Math.cos(b.r) + oz * Math.sin(b.r), z = b.p[2] - ox * Math.sin(b.r) + oz * Math.cos(b.r);
+      const off = Math.atan2(Math.sin(b.r - Math.atan2(sx - x, sz - z)), Math.cos(b.r - Math.atan2(sx - x, sz - z)));
+      assert.ok(Math.abs(off) < (10 * Math.PI) / 180, `${b.name}: a seat ${((off * 180) / Math.PI).toFixed(1)} degrees off the speaker`);
+    }
+  }
+  // the speaker keeps the default body (#5848: every preset is too large for the lectern); each listener wears its own
+  const people = CASES.conference.people;
+  assert.equal(people.find((p) => p.role === 'speaker').body, undefined);
+  assert.equal(new Set(people.filter((p) => !p.role).map((p) => p.body)).size, 3);
+  const { template } = sceneOf(CASES.conference);
+  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/screen_lecture@1', 'core/bench@1', 'core/bench@1']);
+});
+
 test('#5381: how far a thing is, read from look\'s here list', () => {
   assert.equal(metresTo({ here: ['bench-west (n2, 1.3 m)', 'meal-table (n1, 5.4 m)'] }, 'n1'), 5.4);
   assert.equal(metresTo({ here: ['meal-table (n10, 5.4 m)'] }, 'n1'), null);
