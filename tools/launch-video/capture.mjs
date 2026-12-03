@@ -19,7 +19,9 @@
 // audio track of the same MediaRecorder, so picture and sound stay in sync. Real Chrome on the GPU under the shared
 // Chrome lease. Frame pacing is measured in the page and written to the sidecar (<out>.json). Local worlds only (fake
 // minds); the canvas carries no URL, and name tags and speech bubbles (DOM, not canvas) are not in the picture. Never
-// commit the output: write under .local/. `capture()` is the same as a function, for scene.mjs.
+// commit the output: write under .local/. `capture()` is the same as a function, for scene.mjs. LV_MIME names the
+// recorder's format first (`video/webm;codecs=h264,opus`: the Mac's hardware encoder, which keeps 60 fps where VP9's
+// software one drops frames), when the browser has it.
 //
 // Black frames (#5798): a stream taken from the world's WebGL canvas itself (canvas.captureStream) has about 1 frame
 // in 30 all black, with or without a kept drawing buffer (measured on the farm's GPU). So the take records a 2D copy of
@@ -150,7 +152,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       const cdp = probe ? await page.context().newCDPSession(page) : null;
       if (cdp) await cdp.send('Debugger.enable');
       const unprobe = probe ? probeMemory(page, log, cdp) : () => {};
-      try { pacing = await page.evaluate(async ({ seconds, fps, mbps }) => {
+      try { pacing = await page.evaluate(async ({ seconds, fps, mbps, want }) => {
         const canvas = document.querySelector('canvas[aria-label="Live 3D view of the world"]');
         if (!canvas) throw Error('no world canvas');
         // the recorded picture is a 2D copy of the world's canvas, made after each frame it draws (#5798); a frame the
@@ -160,15 +162,17 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         let heldBlack = 0;
         const copyFrame = () => { look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else heldBlack++; };
         copyFrame();
-        const stream = copy.captureStream(fps), sound = window.__edenSound.tap();
+        // each copied frame is pushed to the recorder (`requestFrame`), not sampled at `fps`: a sampler out of step with the
+        // page's frames missed some (about 1 in 25 at 60 fps)
+        const stream = copy.captureStream(0), pushFrame = () => stream.getVideoTracks()[0]?.requestFrame?.(), sound = window.__edenSound.tap();
         for (const t of sound?.getAudioTracks() ?? []) stream.addTrack(t);
-        const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
+        const mime = [want, 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => m && MediaRecorder.isTypeSupported(m));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: mbps * 1e6, audioBitsPerSecond: 256_000 });
         const sends = [];
         rec.ondataavailable = (e) => { if (e.data.size) sends.push(e.data.arrayBuffer().then((b) => { let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return window.__lvChunk(btoa(s)); })); };
         const dts = []; let last = 0, on = true;
-        const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); if (on) requestAnimationFrame(tick); };
-        rec.start(1000); requestAnimationFrame(tick); window.__soulsShot?.play();
+        const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); pushFrame(); if (on) requestAnimationFrame(tick); };
+        rec.start(250); requestAnimationFrame(tick); window.__soulsShot?.play(); // a quarter second a chunk: each is sent as text, and a whole second's held frames up
         const t0 = performance.now();
         await new Promise((r) => { setTimeout(r, seconds * 1000); window.__lvStop = r; });
         seconds = Math.min(seconds, (performance.now() - t0) / 1000);
@@ -176,7 +180,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         for (const s of sends) await s;
         dts.sort((a, b) => a - b); const q = (p) => +dts[Math.min(dts.length - 1, Math.floor(dts.length * p))].toFixed(2);
         return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, heldBlack };
-      }, { seconds, fps, mbps }); } finally { unprobe(); }
+      }, { seconds, fps, mbps, want: process.env.LV_MIME ?? null }); } finally { unprobe(); }
       endedAt = Date.now();
       // `cameraLog`: every frame the page drew (its tick, the camera, each Soul's place and head on screen), for reshoot.mjs
       if (cameraLog) writeFileSync(`${out}.camera-log.json`, JSON.stringify(await page.evaluate(() => window.__soulsCameraLog?.drain() ?? null)));
