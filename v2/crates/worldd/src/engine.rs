@@ -1977,7 +1977,11 @@ impl Engine {
             Verb::Start => e.start(&mut tree, c, ask, target("start-needs-an-activity")?)?,
             Verb::Leave => {
                 let activity = target("leave-needs-an-activity")?;
-                if self.carry_refused.contains_key(&activity)
+                if (self.carry_refused.contains_key(&activity)
+                    && self
+                        .activities
+                        .members(activity)
+                        .is_some_and(|m| m.len() == 1))
                     || self.carry_invalid.contains(&activity)
                 {
                     self.hold(activity, a);
@@ -2917,6 +2921,14 @@ impl Engine {
             self.unhold(activity);
         } else if carry.lowering() {
             self.carries.insert(activity, carry);
+            // The remaining members still hold the lowering load; the departed hand does not.
+            self.drop_grip(
+                tree,
+                activity,
+                body,
+                now,
+                (now, Actor::Soul(by.1), Cause::Intent(by.0)),
+            );
         }
         // The front's own leave lets it walk on; a partner's stops the front's walk with the carry.
         if self.led.get(&activity).is_some_and(|l| l.front != body) {
@@ -5754,9 +5766,55 @@ impl Engine {
         ready: &crate::assembly::Ready,
         now: Micros,
         live: &Tree,
-        _findings: &[replica::edit::Unsafe],
+        findings: &[replica::edit::Unsafe],
     ) -> R<Vec<Effect>> {
-        self.landing_refusal(ready, now, live)
+        if ready.step != crate::assembly::Step::GenericLanding || findings.is_empty() {
+            return Ok(Vec::new());
+        }
+        let signed = |n: i64| {
+            u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+        };
+        // Each finding keeps the checker's name, Soul, frame, point and optional use unchanged.
+        let facts = findings
+            .iter()
+            .map(|f| {
+                Value::Array(vec![
+                    Value::Bytes(f.name.as_bytes().to_vec()),
+                    f.soul.to_value(),
+                    f.node.to_value(),
+                    Value::Array(vec![signed(f.at.x), signed(f.at.y), signed(f.at.z)]),
+                    Value::Array(
+                        f.thing
+                            .map(|(thing, usage)| {
+                                vec![
+                                    thing.to_value(),
+                                    Value::Uint(match usage {
+                                        replica::edit::Use::In => 0,
+                                        replica::edit::Use::On => 1,
+                                        replica::edit::Use::Holds => 2,
+                                    }),
+                                ]
+                            })
+                            .unwrap_or_default(),
+                    ),
+                ])
+            })
+            .collect();
+        let mut effect = crate::carrier::entry(
+            live,
+            ready.activity,
+            Vec::new(),
+            now,
+            Cause::World,
+            Actor::World,
+        )?;
+        effect.events = Some(vec![replica::effects::Event {
+            name: Name::new("souls:landing-waiting").expect("fixed event name"),
+            fields: BTreeMap::from([(1, ready.activity.to_value()), (2, Value::Array(facts))]),
+            changes: Vec::new(),
+            rest: replica::effects::Rest::new(),
+        }]);
+        Ok(vec![effect])
     }
 
     /// Persist an explicit terminal landing refusal before its answer is ended.
