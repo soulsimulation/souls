@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use replica::effects::Actor;
+use replica::effects::{Actor, Part};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
+use replica::pose::Vec3;
 use worldd::answers::{self, JOIN};
 
 mod world_child;
@@ -222,4 +223,84 @@ fn the_first_soul_born_on_the_mars_campus_walks() {
         .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-two.facts.json"));
     let failed = three_born_walk(&facts, (-6.0, -30.0), 4.0, "mars-campus");
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Where each body stands by the world's log in `dir`, in the order they first appear in its body rows (the world is
+/// seeded with none, so the order Souls joined). Not `body_at`: that reads `logged`, which leaves out records with no
+/// effects (#5620).
+fn bodies_at(dir: &Path) -> Vec<Vec3> {
+    let mut order: Vec<Id> = Vec::new();
+    let mut at: BTreeMap<Id, Vec3> = BTreeMap::new();
+    for r in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let p = Part::read(&r).unwrap();
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if !order.contains(&b) {
+                    order.push(b);
+                }
+                at.insert(b, pose.position);
+            }
+        }
+    }
+    order.iter().map(|b| at[b]).collect()
+}
+
+/// Where the `k`th body joined is at rest: two reads of the log a second apart that agree.
+fn at_rest(dir: &Path, k: usize) -> Vec3 {
+    for _ in 0..30 {
+        let a = bodies_at(dir)[k];
+        std::thread::sleep(Duration::from_secs(1));
+        if bodies_at(dir)[k] == a {
+            return a;
+        }
+    }
+    panic!("never at rest");
+}
+
+/// #5594: a Soul born on the ground's far edge line walks off it. Births by an entry at (120, 0) m on the empty
+/// template (its ground ends at x = 128 m, a line between 16 m squares) fill the rings round it, nearest first; the
+/// first spot of its eighth ring is (128, 0) m. Souls join until one is born there; it walks 12 m along the edge, and
+/// comes to rest by its goal, 900 mm or more from where it was born. Before, the world did not find the spot it stood
+/// on, and the walk was refused.
+#[test]
+fn a_soul_born_on_the_grounds_far_edge_line_walks() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = format!("{root}/worlds/templates/empty/facts.json");
+    let im = import_eden::load(&std::fs::read_to_string(&facts).expect("the facts file"))
+        .expect("the world loads");
+    let (ground, lineage) = (im.nodes["ground"], im.nodes["world"].scope());
+    let served = serve(&facts, "120,0", "edge-line");
+    let on_line = |p: &Vec3| (p.x - 128_000_000).abs() < 1_000 && p.z.abs() < 1_000;
+    let mut souls = Vec::new();
+    let mut found = None;
+    for n in 1..=120 {
+        souls.push(join(&served.1, n, lineage));
+        if n % 6 == 0 {
+            found = bodies_at(&served.1).iter().position(on_line);
+            if found.is_some() {
+                break;
+            }
+        }
+    }
+    let k = found.unwrap_or_else(|| panic!("no Soul born on the line in {} births", souls.len()));
+    let born = at_rest(&served.1, k);
+    println!("Soul {} of {} born at {born:?}", k + 1, souls.len());
+    let goal = (127.0, 12.0);
+    let walked = souls[k].walk(ground, goal);
+    println!("to {goal:?}: {walked:?}");
+    let rest = at_rest(&served.1, k);
+    let to = Vec3::new(127_000_000, 0, 12_000_000);
+    let (off, moved) = (
+        ((rest.x - to.x).pow(2) + (rest.z - to.z).pow(2)).isqrt(),
+        ((rest.x - born.x).pow(2) + (rest.z - born.z).pow(2)).isqrt(),
+    );
+    println!("at rest at {rest:?}: {off} µm from its goal, {moved} µm from its birth");
+    assert!(walked.is_ok(), "the walk: {walked:?}");
+    assert!(off <= 1_000_000 && moved >= 900_000, "at rest at {rest:?}");
 }

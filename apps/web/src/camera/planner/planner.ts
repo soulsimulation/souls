@@ -161,8 +161,11 @@ export class FollowPlanner {
   private direct = false;
   /** C21 fix round: this frame's subject has all its Souls in the picture (`SubjectIn.same`, with `direct` only). */
   private same = false;
-  /** #5708: this frame asks for a fresh shot, clearly unlike the view in hand, cut to (`SubjectIn.fresh`, with `direct`). */
+  /** #5708: this frame asks for a fresh shot, clearly unlike the view in hand, moved to (`SubjectIn.fresh`, with `direct`). */
   private fresh = false;
+  /** #5771: this frame's new lead is the scene on screen, one of its members, or Souls already in the picture (`direct`
+   *  only): a new angle on what is shown, so the camera moves to it and never cuts. */
+  private glide = false;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -228,6 +231,8 @@ export class FollowPlanner {
   update(t: number, dt: number, input: SubjectIn, view: View): Pose {
     // C19: the scene this subject belongs to; a new one (or none) forgets the side of the last one's line
     this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh;
+    // (#5771: the scene on screen stays the scene: a beat from it to one of its members, or back, is no change of scene)
+    this.glide = this.direct && (this.same || this.fresh || (!!this.sceneIn && this.sceneIn.id === this.sceneId));
     if ((this.sceneIn?.id ?? null) !== this.sceneId) { this.sceneId = this.sceneIn?.id ?? null; this.sceneSide = 0; }
     // (the line turns as its members move: the side is read against the way along it the camera took its side)
     if (this.sceneSide && this.sceneIn?.line != null) this.sceneRef = sideAlong(this.sceneIn.line, this.sceneRef, 0).ref;
@@ -259,6 +264,10 @@ export class FollowPlanner {
     if (this.sceneIn && this.sceneIn.line !== null && !this.sceneSide && (!shot.high || s.radius > SCENE.big)) { this.sceneSide = this.sceneSideOf(s, shot); this.sceneRef = this.sceneIn.line; }
     const set = this.pendingCut; this.pendingCut = false;
     if (set) this.rig.cut(t, shot, s);
+    // (#5771: in Broadcast a better shot of the same subject is the camera's own choice: the rig moves to it, slowly
+    // where it is far, and cuts only where the way there is blocked. Follow keeps the rig's cut in place of a far move:
+    // aboard a ride or up a slope the slow move hangs low or climbs, rides.test.ts and the recovery tests)
+    if (this.reason === 'better' && this.direct) this.rig.calm = true;
     const lead = input.members[0], feet: Vec3 = [lead.p[0], lead.p[1], lead.p[2]], head: Vec3 = [feet[0], feet[1] + 0.93 * (lead.height ?? 1.75), feet[2]];
     const { eye, look, change } = this.rig.step(t, dt, shot, s, this.space, view, head, feet);
     const cut = set || change === 'cut', above = eye[1] - s.centre[1] > BAND.high;
@@ -319,10 +328,15 @@ export class FollowPlanner {
 
   /** The first shot: the best from where the page's camera already is, eased into; a cut when that is far off. */
   private begin(t: number, s: Subject, view: View, jumped: boolean): void {
-    this.rig.reset(); this.rig.adopt(view.eye, view.look);
+    // (#5771: a new angle on what is on screen is a move from the shot in hand: the rig keeps running it, so it moves
+    // to the new shot and makes no cut of its own, unless the way there is blocked: the hard rules keep that cut)
+    const glide = jumped && this.glide && !!this.shot;
+    if (!glide) this.rig.reset();
+    this.rig.adopt(view.eye, view.look);
+    if (glide) this.rig.calm = true;
     // an opening (C15): the camera is set down afresh, so a high wide may open on the subject, where it has a view
     // (C19: a scene that asks for a high wide, or a big one, opens on the best high wide there is)
-    const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]), opening = jumped || far > 34 || !(far > 0.5) || !!this.sceneIn?.wide;
+    const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]), opening = !glide && (jumped || far > 34 || !(far > 0.5) || !!this.sceneIn?.wide);
     this.shot = null; this.types = [];
     const list = this.scored(t, s, view, view.eye, opening), establish = !!this.sceneIn && opening && (!!this.sceneIn.wide || s.radius > SCENE.big);
     // (it is cut to, so it is chosen by the shot itself, not by how near it is to the view in hand)
@@ -333,10 +347,9 @@ export class FollowPlanner {
     this.shot = best?.shot ?? fallback; this.next = null; this.reason = best ? 'start' : 'stuck'; this.since = t; this.failAt = Infinity;
     this.threatened = null; this.waiting = false; this.betterSince = null;
     this.types = [typeOf(s, this.shot)];
-    // (C21 fix round: Broadcast's new lead with all its Souls in the picture is cut to only for a clear change of
-    // framing; else the camera eases to it from the view in hand, as at a start)
-    const jump = jumped && !(this.same && !this.fresh && best && !this.clearly(s, best.shot, view.eye));
-    if (best && (jump || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && best.shot.high))) this.pendingCut = true;
+    // (#5771: a cut only for a new subject or scene; a glide is a move, whatever the framing it goes to, unless no clear
+    // way leads there: then the hard rule, no view through what stands between, keeps the cut)
+    if (best && (glide ? !(far > 0.5) || !this.wayClear(eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !best.shot.anchor) : jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && best.shot.high))) this.pendingCut = true;
     this.count(this.reason);
   }
 
@@ -608,7 +621,9 @@ export class FollowPlanner {
     const reachable = (c: { shot: Shot; v: Verdict }) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (!!c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend));
     const within = tired || moment || old || settling ? [...reach, ...[...list].sort((a, b) => b.v.quality - a.v.quality).slice(0, 48).filter((c) => !reach.includes(c) && reachable(c))] : reach;
     for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
-    if (!better && behindTired && this.mayCut(t)) {
+    // (#5771: in Broadcast a new angle on the same subject is a move or nothing, so where no move leads to the face the
+    // camera stays behind. Follow keeps this cut: without it the move it makes later on a slope climbs, C17)
+    if (!better && behindTired && !this.direct && this.mayCut(t)) {
       // (this cut is the camera's own choice, so it never crosses the line; straight behind, the camera is on it)
       const cut = this.confirmed(t, s, best, (c) => fit(c) && c.v.quality > cur.quality + margin && off(c.shot) <= T.back && turnTo(c.shot) >= T.cutAngle && c.v.lasts >= Math.min(cur.lasts, T.faceLasts) && stays(c.shot));
       if (cut) return this.take(t, cut.shot, 'cut');

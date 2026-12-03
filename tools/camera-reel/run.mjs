@@ -45,7 +45,8 @@ import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage, releaseBin } from '../playtest/arena/new-engine/old-page.mjs';
 import { pairSeat, REPLICA_PKG } from '../playtest/arena/new-engine/seat.mjs';
 import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
-import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
+import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
+import { sidecar } from '../recording-meta/meta.mjs';
 import { openTake } from './take.mjs';
 import { renderLabels } from './labels.mjs';
 
@@ -326,14 +327,19 @@ function cut(scene, record, takes, dir, labels, log) {
     try { record.align.oneOffset = alignTakes(got, { startEpochMs: record.startMs, lengthS: scene.length_s }).drift; } catch { /* comparison only */ }
     if (a.residual && a.residual.maxS > DRIFT_LIMIT_S) { record.driftOverLimit = true; log(`residual ${a.residual.maxS} s is over ${DRIFT_LIMIT_S} s (longest stall ${Math.max(...a.takes.map((t) => t.stallS))} s)`); }
     mkdirSync(join(dir, 'aligned'), { recursive: true });
+    // each clip's shared description (#5779): <clip>.meta.json
+    const variantOf = (name) => takes.find((x) => x.variant.name === name)?.variant ?? { name };
+    const describe = (file, names) => sidecar(file, reelClipFields(scene, { startMs: record.startMs, startTick: a.startTick }, names.map(variantOf)), { warn: log });
     const cuts = a.takes.map((t) => {
       const list = join(dir, `${t.name}.frames`, 'aligned.ffconcat'), f = join(dir, 'aligned', `${t.name}.mp4`);
       writeFileSync(list, pickList(t.pick));
       ffmpeg(pickArgs(list, f));
+      describe(f, [t.name]);
       return f;
     });
     const side = join(dir, `${scene.id}.side.mp4`);
     ffmpeg(sideArgs(cuts, side, labels ? { chips: labels.chips, glyphs: labels.glyphs, widths: cuts.map(clipWidth) } : {}));
+    describe(side, got.map((t) => t.name));
     record.side = { file: `${scene.id}.side.mp4`, order: got.map((t) => t.name) };
     log(`side by side (${record.side.order.join(' | ')}): residual max ${a.residual?.maxS ?? '-'} s, p95 ${a.residual?.p95S ?? '-'} s`);
   } catch (e) { record.filmed = false; record.cutError = String(e?.message ?? e).slice(0, 400); log(`cut failed: ${record.cutError}`); }
