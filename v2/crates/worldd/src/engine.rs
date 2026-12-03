@@ -1977,17 +1977,24 @@ impl Engine {
             Verb::Start => e.start(&mut tree, c, ask, target("start-needs-an-activity")?)?,
             Verb::Leave => {
                 let activity = target("leave-needs-an-activity")?;
-                if (self.carry_refused.contains_key(&activity)
-                    && self
-                        .activities
-                        .members(activity)
-                        .is_some_and(|m| m.len() == 1))
+                // Membership alone is not support: a restored member can lack an active hand.
+                let another_holder = holds_on(&tree, activity).is_some_and(|holds| {
+                    holds.phase != grips::RELEASED
+                        && holds.holds.iter().any(|hold| {
+                            hold.body != a.body
+                                && c.body(hold.body).is_some()
+                                && self.activities.members(activity).is_some_and(|members| {
+                                    members.iter().any(|member| member.body == hold.body)
+                                })
+                        })
+                });
+                if (self.carry_refused.contains_key(&activity) && !another_holder)
                     || self.carry_invalid.contains(&activity)
                 {
                     self.hold(activity, a);
                     return Ok(());
                 }
-                if self.carry_landings.contains_key(&activity)
+                if (self.carry_landings.contains_key(&activity) && !another_holder)
                     || self.carry_commits.contains_key(&activity)
                 {
                     self.hold(activity, a);

@@ -2078,6 +2078,23 @@ mod leave_tests {
                     tree.node(tree.handle(load).unwrap()).unwrap().place(),
                     before
                 );
+                let marker = e.landing_refusal(&landing, end + 2, &tree).unwrap();
+                e.out.extend(marker);
+                flush(&mut e, &mut tree);
+                e.part_written(&landing, false, end + 2, &tree);
+                e.tick(&tree, &mut c, &mut slots, &town, end + 100_000);
+                flush(&mut e, &mut tree);
+                let contacts = holds_on(&tree, child).unwrap();
+                assert_eq!(contacts.holds.len(), 1);
+                assert_eq!(contacts.holds[0].body, partner);
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                    before
+                );
+                assert!(
+                    e.assembled().0.is_empty(),
+                    "refusal does not replay the old request"
+                );
                 return;
             }
 
