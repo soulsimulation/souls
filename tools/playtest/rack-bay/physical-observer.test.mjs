@@ -24,3 +24,16 @@ test('post-seat faults retain category and reason in the final verdict', async (
   const fault={category:'soul-stuck',reason:'body.pose-not-supported'};
   assert.deepEqual(physicalVerdict([{proved:true,faults:[fault]}]),{proved:true,pass:false,faults:[fault]});
 });
+
+test('measurement boundary retains setup evidence before allowing measured commands',async()=>{
+  const {beginPhysicalMeasurement}=await import('./physical-observer.mjs');
+  const calls=[],setup={proved:false,faults:[],unproved:['public physical anchor missing']};
+  const observer={async observe(events){calls.push(events);return calls.length===1?setup:{proved:true,faults:[]};}};
+  const retained=[],saved=[];
+  const result=await beginPhysicalMeasurement({observer,capture:{drain:()=>[{op:'baseline'}]},retain:e=>retained.push(e),saveSetup:s=>saved.push(s)});
+  assert.deepEqual(saved,[setup]);assert.equal(result.setup,setup);
+  assert.deepEqual(retained,[{op:'baseline'},{op:'measurement-start'}]);
+  const refused=[];
+  await assert.rejects(beginPhysicalMeasurement({observer:{async observe(events){if(events[0].op==='measurement-start')throw Error('gate refused');return setup;}},capture:{drain:()=>[{op:'baseline'}]},retain:e=>refused.push(e),saveSetup:()=>{}}),/gate refused/);
+  assert.deepEqual(refused,[{op:'baseline'}]);
+});

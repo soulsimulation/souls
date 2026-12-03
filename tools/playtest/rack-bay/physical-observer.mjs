@@ -34,7 +34,7 @@ export function startPublicObserver({root,executable,worldDir,output,anchorBody,
   const errorFd=openSync(localOutputPath(root,join(output,'observer.stderr.log')),'a');
   let child;
   try {child=spawn(observerExecutable(root,executable),['--public-stream'],{env,stdio:['pipe','pipe',errorFd]});} finally {closeSync(errorFd);}
-  let pending=null,failed=null,configured=false,pins=null;
+  let pending=null,failed=null,configured=false,pins=null,phase='setup';
   const fail=()=>{failed=new Error('public observer process failed');pending?.reject(failed);pending=null;};
   child.once('error',fail);child.once('exit',fail);child.stdin.on('error',fail);
   const lines=createInterface({input:child.stdout});
@@ -48,7 +48,16 @@ export function startPublicObserver({root,executable,worldDir,output,anchorBody,
   };
   return {
     async observe(events) {
-      for(const event of events) {
+      const observations=[];
+      for(const [index,event] of events.entries()) {
+        if(event.op==='measurement-start') {
+          if(!configured || phase!=='setup')throw Error('measurement boundary requires configured setup');
+          const gate=await ask({op:'inspect'});
+          if(!physicalPass([gate]))throw Error('measurement setup physical gate refused');
+          phase='measurement';
+          observations.push({index,op:event.op,phase,...gate});
+          continue;
+        }
         if(event.op==='baseline') {
           const header=decode(Buffer.from(event.header,'hex'));
           if(!configured) {
@@ -60,9 +69,16 @@ export function startPublicObserver({root,executable,worldDir,output,anchorBody,
         }
         if(!configured)throw new Error('public baseline not captured');
         const answer=await ask(event);if(!answer.accepted)throw new Error(answer.unproved??'public stream refused');
+        // Each accepted Part is atomic. Never inspect changes inside a Part or
+        // coalesce a bad state with a later repair before retaining its verdict.
+        if(event.op==='baseline'||event.op==='part')
+          observations.push({index,op:event.op,phase,...await ask({op:'inspect'})});
       }
       if(!configured)return {proved:false,faults:[],unproved:'public baseline not captured'};
-      return ask({op:'inspect'});
+      if(!observations.length)observations.push({index:null,op:'current',phase,...await ask({op:'inspect'})});
+      return {proved:observations.every(sample=>sample.proved===true),
+        faults:observations.flatMap(sample=>sample.faults??[]),
+        unproved:observations.filter(sample=>!sample.proved).map(sample=>sample.unproved),observations};
     },
     async close(){child.stdin.end();lines.close();if(child.exitCode==null)child.kill();},
   };
@@ -73,4 +89,17 @@ export const physicalPass = samples => samples.length > 0 && samples.every(sampl
 export function physicalVerdict(samples) {
   return {proved:samples.length>0 && samples.every(sample=>sample.proved===true),
     pass:physicalPass(samples),faults:samples.flatMap(sample=>sample.faults??[])};
+}
+
+// Setup evidence is retained separately; only an explicit clean current-state
+// gate changes the measurement phase. No time or identifier heuristic is used.
+export async function beginPhysicalMeasurement({observer,capture,retain,saveSetup}) {
+  const events=capture.drain();
+  for(const event of events)retain(event);
+  const setup=await observer.observe(events);
+  saveSetup(setup);
+  const marker={op:'measurement-start'};
+  const gate=await observer.observe([marker]);
+  retain(marker);
+  return {setup,gate,marker};
 }

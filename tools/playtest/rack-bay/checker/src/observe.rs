@@ -465,11 +465,12 @@ impl Session {
                     let Value::Map(state) = p.state() else {
                         return Err("public projection missing".into());
                     };
-                    let record = pairs(state.get(&2).ok_or("public nodes missing")?)?
-                        .into_iter()
-                        .find(|(id, _)| *id == body)
-                        .ok_or("public setup anchor missing")?
-                        .1;
+                    let Some((_, record)) = pairs(state.get(&2).ok_or("public nodes missing")?)?
+                        .into_iter().find(|(id, _)| *id == body) else {
+                        return Ok(obj(vec![("proved", J::Bool(false)),
+                            ("faults", J::Arr(vec![])),
+                            ("unproved", text("public physical anchor missing"))]));
+                    };
                     let n = replica::effects::NodeState::read(&record).map_err(refusal)?;
                     let pose = node_pose(&n)?;
                     if pose.frame.slot.is_some() {

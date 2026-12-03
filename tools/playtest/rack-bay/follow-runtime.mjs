@@ -14,8 +14,8 @@ import {focusedPin} from './focused-pin.mjs';
 import {filmBodies, verifyFilmBody, filmVideo} from './film-contract.mjs';
 import {runFollowScene} from './follow-case.mjs';
 import {observePublicStream} from './public-capture.mjs';
-import {observerExecutable, startPublicObserver} from './physical-observer.mjs';
-import {startOldPage} from '../arena/new-engine/old-page.mjs';
+import {beginPhysicalMeasurement, observerExecutable, startPublicObserver} from './physical-observer.mjs';
+import {startLocalPage} from './local-page.mjs';
 import {pairSeat} from '../arena/new-engine/seat.mjs';
 import {streamViewer, closeViewers, pageKey} from '../observer/new-engine/stream.mjs';
 
@@ -30,12 +30,12 @@ export async function main(argv = process.argv.slice(2)) {
   if (existsSync(output)) throw Error('focused follow output already exists');
   const {dir, env} = localRuntime(REPO_ROOT, output); Object.assign(process.env, env);
   writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
-  let run, viewer, capture, observer, browser, context, video;
+  let run, viewer, capture, observer, browser, context, video, measurement;
   const seats = {}, observations = [], pageErrors = [];
   try {
     const {StreamPlayer} = await import(pathToFileURL(join(artifacts.pkg, 'replica.js')).href);
     capture = observePublicStream(StreamPlayer);
-    run = await startOldPage({template: 'worlds/templates/empty/genesis.json', facts: 'worlds/templates/empty/facts.json', dir: join(dir, 'world'), history: true, bodies: bodiesDir, checkout: pin.checkout, marsWeb: join(pin.checkout, 'mars/viewer/dist/client'), ...artifacts});
+    run = await startLocalPage({root:REPO_ROOT,pin,artifacts,template: 'worlds/templates/empty/genesis.json', facts: 'worlds/templates/empty/facts.json', dir: join(dir, 'world'), history: true, bodies: bodiesDir});
     viewer = await streamViewer({world: run.world, pkg: artifacts.pkg});
     for (const [i, label] of ['leader', 'follower', 'stranger'].entries()) {
       const seat = await pairSeat({world: run.world, dir: join(dir, 'seats'), label, owner: 'owner-' + label, pkg: artifacts.pkg});
@@ -55,6 +55,9 @@ export async function main(argv = process.argv.slice(2)) {
         page.on('pageerror', error => {pageErrors.push(error.message); writeFileSync(join(dir, 'page-errors.json'), evidenceJson(pageErrors));});
         await page.goto(`${run.page}?hour=12:00&eye=10,6,10&at=2,1,2`);
         await waitForFilmArt(page);
+        measurement=await beginPhysicalMeasurement({observer,capture,
+          retain:event=>appendFileSync(join(dir,'public-capture.jsonl'),JSON.stringify(event)+'\n'),
+          saveSetup:setup=>writeFileSync(join(dir,'physical-setup.json'),evidenceJson(setup))});
       },
       observe: async () => {
         if (viewer.errors.length || pageErrors.length) throw Error('focused follow public page or stream failed');
@@ -75,7 +78,7 @@ export async function main(argv = process.argv.slice(2)) {
     const moved = present && JSON.stringify(first.follower) !== JSON.stringify(last.follower);
     const strangerStayed = present && observations.every(s => JSON.stringify(s.positions.stranger) === JSON.stringify(first.stranger));
     const pass = moved && strangerStayed && observations.every(s => s.physical.proved && s.physical.faults.length === 0);
-    writeFileSync(join(dir, 'focused-follow.json'), evidenceJson({...result, pass, moved, strangerStayed, bodies, film, pageChecked: true}));
+    writeFileSync(join(dir, 'focused-follow.json'), evidenceJson({...result, pass, moved, strangerStayed, bodies, film, measurement, pageChecked: true}));
     return pass ? 0 : 4;
   } finally {
     await observer?.close(); capture?.close(); await context?.close(); await browser?.close();

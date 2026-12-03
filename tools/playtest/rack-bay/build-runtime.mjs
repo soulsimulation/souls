@@ -12,7 +12,7 @@ import {localOutputPath, localRuntime} from './input-path.mjs';
 import {runJoinedBuild, filledPlaces} from './build-case.mjs';
 import {prebuiltArtifacts} from './build-artifacts.mjs';
 import {observePublicStream} from './public-capture.mjs';
-import {observerExecutable, physicalVerdict, startPublicObserver, invariantFields} from './physical-observer.mjs';
+import {beginPhysicalMeasurement, observerExecutable, physicalVerdict, startPublicObserver, invariantFields} from './physical-observer.mjs';
 import {focusedFrame} from './focused-frame.mjs';
 import {focusedPin, sha256} from './focused-pin.mjs';
 import {setupParts} from './build-setup.mjs';
@@ -23,7 +23,7 @@ import {holdersOf} from './holders.mjs';
 import {readWorldLog} from './world-log.mjs';
 import {namesInSource} from './raise-check.mjs';
 import {libraryKinds} from '../../entry/plan.mjs';
-import {startOldPage} from '../arena/new-engine/old-page.mjs';
+import {startLocalPage} from './local-page.mjs';
 import {pairSeat} from '../arena/new-engine/seat.mjs';
 import {streamViewer, closeViewers, clientKey, pageKey} from '../observer/new-engine/stream.mjs';
 import {call} from '../../../v2/client/src/daemon/client.mjs';
@@ -64,8 +64,9 @@ export async function main(argv = process.argv.slice(2)) {
   if (existsSync(output)) throw new Error('joined-build output already exists');
   const {dir, env} = localRuntime(REPO_ROOT, output);
   Object.assign(process.env, env);
-  const pin = preset === 'focused_frame' ? focusedPin(REPO_ROOT, opt('artifact-pin'), artifacts) : null;
-  const focus = pin ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
+  const pin = focusedPin(REPO_ROOT, opt('artifact-pin'), artifacts);
+  writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
+  const focus = preset === 'focused_frame' ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
   if (focus && count !== focus.crew) throw Error('focused frame requires two join-only builders');
   const plan = focus?.plan ?? makePlan(PRESETS[preset]), slots = Object.keys(plan.slots), kinds = libraryKinds();
   if (focus) {
@@ -74,18 +75,17 @@ export async function main(argv = process.argv.slice(2)) {
     if (JSON.stringify(seeded) !== JSON.stringify(focus.frame)) throw Error('focused frame differs from pinned seeded entry');
     writeFileSync(join(entries, 'focused-plan.json'), JSON.stringify(focus.plan));
     kinds.set(focus.frame.kind, focus.frame); kinds.set(plan.kind, plan);
-    writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
     writeFileSync(join(dir, 'derived-entries.json'), JSON.stringify({frame: sha256(JSON.stringify(focus.frame)), plan: sha256(JSON.stringify(plan))}));
   }
   const slotMm = (kind, n) => Object.values(kinds.get(kind)?.slots ?? {})[n - 1]?.at_mm ?? null;
   const seats = [], setupActors = ['setup-proposer'];
-  let run, viewer, god, browser, context, capture, observer, video;
+  let run, viewer, god, browser, context, capture, observer, video, measurement;
   const invariants = [];
   const samples = [], codes = namesInSource();
   try {
     const {StreamPlayer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
     capture = observePublicStream(StreamPlayer);
-    run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...(bodiesDir ? {bodies: bodiesDir} : {}), ...artifacts, ...(pin ? {checkout: pin.checkout, marsWeb: join(pin.checkout, 'mars/viewer/dist/client')} : {})});
+    run = await startLocalPage({root:REPO_ROOT,pin,artifacts,template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...(bodiesDir ? {bodies: bodiesDir} : {})});
     viewer = await streamViewer({world: run.world, pkg});
     const born = async label => {
       const seat = await pairSeat({world: run.world, dir: join(dir, 'seats'), label, owner: `owner-${label}`, pkg});
@@ -148,7 +148,12 @@ export async function main(argv = process.argv.slice(2)) {
       await sleep(8000);
     }
     const result = await runJoinedBuild({participants,
-      prepare: async () => ({activity: clientKey(activity), setupActors, places: slots}),
+      prepare: async () => {
+        measurement=await beginPhysicalMeasurement({observer,capture,
+          retain:event=>appendFileSync(join(dir,'public-capture.jsonl'),JSON.stringify(event)+'\n'),
+          saveSetup:setup=>writeFileSync(join(dir,'physical-setup.json'),evidenceJson(setup))});
+        return {activity: clientKey(activity), setupActors, places: slots};
+      },
       timeoutMs: seconds * 1000,
       record: sample => samples.push(sample),
       observe: async () => {
@@ -184,8 +189,8 @@ export async function main(argv = process.argv.slice(2)) {
       writeFileSync(join(dir, 'film.json'), JSON.stringify(film, null, 2));
     }
     const physical = physicalVerdict(invariants);
-    const report = {...result, pass: result.pass && physical.pass, faults:[...result.faults,...physical.faults], completion: result.pass, case: preset, samples, invariants, film,
-      coverage: {physical:'final public state of each drained batch',continuousCarriedSupport:false,
+    const report = {...result, pass: result.pass && physical.pass, faults:[...result.faults,...physical.faults], completion: result.pass, case: preset, samples, invariants, film, measurement,
+      coverage: {physical:'every complete captured public baseline and Part',continuousCarriedSupport:false,
         continuousCarriedGeometry:false,landingAbsenceProved:false},
       unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
       setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},

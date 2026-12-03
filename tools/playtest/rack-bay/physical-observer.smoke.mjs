@@ -48,10 +48,31 @@ try {
 // Both complete public states must survive one drain, even when the final state is clean.
 observer=open();
 try {
+  await observer.observe([baseline,{op:'measurement-start'}]);
   const batch=await observer.observe([baseline,{op:'part',bytes:fixture.part,deferred:true},{op:'verify'},baseline]);
   assert.equal(batch.proved,true);
   assert.equal(invariantFields(batch).stuck.length,1,'repaired final state must not erase earlier fault');
   assert.equal(batch.observations.length,3,'inspect complete baseline/Part boundaries only');
+  assert.ok(batch.observations.every(sample=>sample.phase==='measurement'));
+} finally {await observer.close();}
+observer=open();
+try {
+  const missing={...baseline,baseline:fixture.beforeAnchor};
+  const setup=await observer.observe([missing,baseline]);
+  assert.equal(setup.proved,false);
+  assert.equal(setup.observations[0].phase,'setup');
+  assert.match(setup.observations[0].unproved,/anchor missing/);
+  assert.equal(setup.observations[1].proved,true);
+  const gate=await observer.observe([{op:'measurement-start'}]);
+  assert.equal(gate.proved,true);assert.deepEqual(gate.faults,[]);
+  const measured=await observer.observe([missing,baseline]);
+  assert.equal(measured.proved,false);
+  assert.equal(measured.observations[0].phase,'measurement');
+} finally {await observer.close();}
+observer=open();
+try {
+  await observer.observe([{...baseline,baseline:fixture.beforeAnchor}]);
+  await assert.rejects(observer.observe([{op:'measurement-start'}]),/setup physical gate refused/);
 } finally {await observer.close();}
 // Fingerprint failure must propagate before accepting physical state.
 writeFileSync(join(worldDir,'bodies.json'),Buffer.from('{}'));

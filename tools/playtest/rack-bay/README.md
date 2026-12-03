@@ -103,6 +103,9 @@ node tools/playtest/rack-bay/public-world-smoke.mjs .local/observer-smoke \
 `first-build.mjs --case focused_frame --crew 2 --artifact-pin <local manifest>`
 prepares one frame with the existing ordinary page launcher and native history.
 It also requires the existing `--dir`, `--bin`, `--pkg` and `--observer` inputs.
+All build cases require the complete `--artifact-pin`, including non-focused
+cases. Both build and follower page launches use an owned short ignored-local
+alias and refuse startup when the launcher path cannot fit its limit.
 This focused case is separate from the full-build acceptance. Recording still
 requires a coordinated quiet window; omit `--record` for an integration check.
 
@@ -128,7 +131,10 @@ These checks do not replace the native physical observer or the page/contact
 review of the eventual uncut recording.
 
 Physical verdict coverage is sampled public state, not continuous carried motion:
-currently each drained batch is checked at its final reconstructed state. Native
+every complete baseline and atomic public Part is checked and its verdict retained.
+Setup-prefix verdicts are saved separately, including a not-yet-born anchor. A
+clean current-state gate and explicit measurement-start marker precede the first
+builder join; all subsequent measured verdicts contribute to failure. Native
 Structure support and ground escape checks cannot prove unsampled intermediate
 states. The salvaged log reader retains any `souls:landed-on` record, but this
 engine source has no producer of that event: an empty landing list does not

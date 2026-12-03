@@ -5,14 +5,14 @@ import {dirname,join,resolve} from 'node:path';
 import {localOutputPath} from './input-path.mjs';
 // startWorld uses a temporary alias above 48 bytes. Supply our own owned link
 // below that limit, in this repository's ignored storage, before calling it.
-export function localWorldAlias(root, data, aliasRoot) {
+export function localWorldAlias(root, data, aliasRoot, child = '') {
   const common=execFileSync('git',['rev-parse','--git-common-dir'],{cwd:root,encoding:'utf8'}).trim();
   const repository=dirname(realpathSync(resolve(root,common)));
   aliasRoot??=repository;
   const target=localOutputPath(root,data);
   mkdirSync(target,{recursive:true});
   const path=join(aliasRoot,'.local',`rw-${randomBytes(4).toString('hex')}`);
-  if(Buffer.byteLength(path)>48 || realpathSync(aliasRoot)!==repository)
+  if(Buffer.byteLength(join(path,child))>48 || realpathSync(aliasRoot)!==repository)
     throw Error('no short ignored-local world alias available');
   localOutputPath(repository,path);
   symlinkSync(target,path);
