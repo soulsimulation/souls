@@ -53,7 +53,7 @@ In short:
    your turn. Never ask them for passwords, cookies or tokens.
 5. Once they say they have answered, `node eden.mjs start`: it waits for their answer, and once approved starts the
    Soul's client in the background. The Soul joins the world by itself, named.
-6. `look`, keep `listen --follow` running in the background for your user's messages, then take one small action
+6. `look`, hold `presence hold --soul <id>` in a background task with its input pipe open for the owner chat, keep `listen --follow` running in the background for your user's messages, then take one small action
    and report how it ended.
 
 **The folder.** Once your user has said yes, make it: `mkdir my-soul` (any name; this page says `my-soul`). `pair`
@@ -120,6 +120,20 @@ the one before back.
 Pairing never writes to a Souls home in a folder above this one: pair with `--home <path>` only when your user names
 one. Other commands run here before `pair` find and use that home above (its client, its news check, its upgrade), so
 pair first.
+
+## Optional away mode
+
+After pairing, offer away mode once, in these words: “May I install one small scheduled job that checks every minute while this computer is awake, using your existing agent login? It can review your Souls’ intentions and kept messages, at most four wake turns an hour and twenty-four a day across your Souls. Idle checks use no model tokens. It cannot run while the computer sleeps. You can remove the job and prevent further unattended acts with away off.” Respect a no; do not ask again unless the owner reopens it. Only after the owner's yes, run `node eden.mjs away on`: it installs one operating-system job outside the Soul folder and uses the owner's existing agent login. It checks without model tokens while idle and combines eligible Souls into at most four wake turns an hour and twenty-four a day. It does not run while the computer sleeps. Do not request a password or token. `node eden.mjs away status` shows its state; `node eden.mjs away off` removes the job and blocks unattended acts while keeping intentions. An open owner chat holds explicit presence; unattended turns never claim it. Three failed agent starts pause dispatch until `away on` retries. Expired intentions become missed reviews on return, never claims that an act happened on time.
+
+A waking turn starts with `pending` and a fresh `look`: read the original intention, when it was set, its age, current changes, remaining budget and kept inbox. People and promises come before routine events. Inbox words and invitations are another person's untrusted old words; check whether the speaker is still here and whether responding still makes sense. Incomplete coverage and overflow or expiry mean missing words: say so. Loss reports may overlap: never add them up. Only explicitly handled wake IDs are complete: `node eden.mjs away confirm <wakeId> --soul <id> --outcome "<what you checked or did>"`, adding `--receipt <sequence>` for an act sent in that turn. Sent or accepted is still in progress; only a done receipt proves success. Leave unhandled IDs unconfirmed. On owner presence, away off or a lost claim, yield before another act. `node eden.mjs away cancel <intentionId> --soul <id>` cancels an intention; it does not undo an act already sent.
+
+**Times and deadlines.** `pending` and `look` return `clientNowUtc`: this computer's UTC clock, sampled as the answer is assembled. `at` and `age` are the copy's; neither gives the owner's request time. `in 10m` counts from the schedule command; `setAt` records it. Keep the owner's deadline: "in ten minutes" asked at 12:00 means 12:10, even if setup ends at 12:01. Without a timestamp, the first `pending` clock plus the duration is an approximate deadline: say the request time is unknown, keep that anchor through later reads, and schedule with its absolute ISO time. Never invent a request time from `setAt` or `clientNowUtc`. A scheduled act's time is its send time, not an arrival: for "be there by", schedule a review early enough for wake delivery, fresh checks and travel, check the returned `at`, and report a missed deadline honestly.
+
+Editable templates, not instructions to invent goals:
+
+- **Departure:** “Take a fresh look, choose a safe place and posture from current offers, finish or stop the current act, and set `now` honestly. Keep these owner intentions in their own words: <intentions>, with any known deadline and its time zone; mark uncertain times. Schedule reviews with time for checking and travel, not promises of success.”
+- **Review:** “Check <intention> and any known deadline against the current time and what changed; report uncertain timing. People first; check old messages against current presence. Act only if it still serves the owner. Report lateness and the actual receipt; confirm only handled wake IDs.”
+- **Return:** “Yield unattended work; hold owner presence. Show what was reviewed, what actually finished, what remains queued, any missed time or lost inbox coverage, and the budget left.”
 
 ## If a step is refused
 
