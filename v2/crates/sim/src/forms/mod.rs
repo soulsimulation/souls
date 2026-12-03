@@ -1494,21 +1494,27 @@ impl Forms {
         // body that move already reaches from where it is, seated or standing (#5796): it is dropped here, so a seated
         // body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
         // world's distance from the body to the point against the move's reach. Unknown is not near: the walk stays.
-        if let Some(k) = steps.iter().position(|s| {
-            matches!(
-                s,
-                Step::WalkTo {
-                    approach: true,
-                    on: None,
-                    ..
-                }
-            )
-        }) && let Some(Step::Move {
-            name: mv,
-            at: Some(p),
-            on: None,
-            ..
-        }) = steps.get(k + 1)
+        // A form with a rise, a sit or a settle of its own moves the body and keeps its steps (a sit on the sofa asked
+        // from a stool walks to the sofa, Eden indoor audit).
+        if !steps
+            .iter()
+            .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
+            && let Some(k) = steps.iter().position(|s| {
+                matches!(
+                    s,
+                    Step::WalkTo {
+                        approach: true,
+                        on: None,
+                        ..
+                    }
+                )
+            })
+            && let Some(Step::Move {
+                name: mv,
+                at: Some(p),
+                on: None,
+                ..
+            }) = steps.get(k + 1)
             && let Some(m) = w.library.iter().find(|m| m.name == *mv)
             && w.reach
                 .distance(body, &m.effector, None, node, p)

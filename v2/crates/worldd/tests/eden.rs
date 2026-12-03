@@ -7669,13 +7669,21 @@ fn i5796_a_seated_listener_posts_at_the_classroom_stand_and_one_outside_is_refus
         )]))
     };
     let outside = end_pose(&dir);
-    let far = soul.act("eden:post_question", Some(stand), args(&[("words", words(1))]));
+    let far = soul.act(
+        "eden:post_question",
+        Some(stand),
+        args(&[("words", words(1))]),
+    );
     let after = end_pose(&dir);
     println!("from outside the classroom, post: {far:?}; body {outside:?} then {after:?}");
     let sat = soul.act("eden:sit", Some(chair), args(&[("seat", Value::Uint(1))]));
     println!("sit on the classroom chair: {sat:?}");
     let seated = last_frames(&dir);
-    let posted = soul.act("eden:post_question", Some(stand), args(&[("words", words(2))]));
+    let posted = soul.act(
+        "eden:post_question",
+        Some(stand),
+        args(&[("words", words(2))]),
+    );
     std::thread::sleep(Duration::from_secs(1));
     let still = last_frames(&dir);
     println!("from the chair, post: {posted:?}; frames {seated:?} then {still:?}");
@@ -7688,5 +7696,8 @@ fn i5796_a_seated_listener_posts_at_the_classroom_stand_and_one_outside_is_refus
     posted.expect("posted from the chair");
     let in_chair = |f: &BTreeMap<Id, (Id, Option<u64>)>| f.values().any(|(node, _)| *node == chair);
     assert!(in_chair(&seated), "seated before the post: {seated:?}");
-    assert!(in_chair(&still), "still in the chair after the post: {still:?}");
+    assert!(
+        in_chair(&still),
+        "still in the chair after the post: {still:?}"
+    );
 }
