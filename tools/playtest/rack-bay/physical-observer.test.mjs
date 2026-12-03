@@ -37,3 +37,8 @@ test('measurement boundary retains setup evidence before allowing measured comma
   await assert.rejects(beginPhysicalMeasurement({observer:{async observe(events){if(events[0].op==='measurement-start')throw Error('gate refused');return setup;}},capture:{drain:()=>[{op:'baseline'}]},retain:e=>refused.push(e),saveSetup:()=>{}}),/gate refused/);
   assert.deepEqual(refused,[{op:'baseline'}]);
 });
+
+test('native final occupancy faults reach the build landing verdict',()=>{
+  const fault={category:'part-on-soul',reason:'site.occupied'};
+  assert.deepEqual(invariantFields({proved:true,faults:[fault]}).landedOn,[fault]);
+});
