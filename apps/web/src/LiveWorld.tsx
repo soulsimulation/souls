@@ -333,7 +333,11 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // P7d: a phone's new world may have been drawn by the page's first phase (early-render.ts): adopt its renderer, scene,
     // camera, daylight and atmosphere (no second GL context; its programs are linked); its poster stays until this draws
     const adopted=newWorld?takeEarlyRender():null;
-    try { renderer = adopted ? adopted.renderer as THREE.WebGLRenderer : new THREE.WebGLRenderer({ antialias: true }); } catch {
+    // #5820: where the look pass draws the picture (its own multisampled target, then one full-screen quad), the canvas has
+    // no multisampling of its own; resolving the canvas's samples as the frame is shown left about 1 frame a minute black
+    // on the test farm's GPU (the picture drawn into it was right). Everywhere else (phones, `?post=0`) the canvas keeps it.
+    const canvasAntialias=!lookSettings(location.search,browserQuality().tier,newWorld).ao;
+    try { renderer = adopted ? adopted.renderer as THREE.WebGLRenderer : new THREE.WebGLRenderer({ antialias: canvasAntialias }); } catch {
       setGraphicsUnavailable('This browser could not start 3D graphics.');
       problem('This browser could not start 3D graphics, so the world view is unavailable here.');
       return () => abort.abort();
