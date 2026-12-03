@@ -346,9 +346,14 @@ fn physical(
             return Err("slotted body physical check unproved".into());
         }
         let surface = surfaces.get(&p.frame.node).ok_or("body surface missing")?;
-        let illegal = surface
-            .place_built(id, p.frame, p.position, p.orientation, build)
-            .err();
+        let illegal = match surface.place_built(id, p.frame, p.position, p.orientation, build) {
+            Err(r) => Some(r),
+            Ok(body) if body.pose != p => Some(replica::effects::Refusal {
+                name: "body.pose-not-supported",
+                detail: "public body pose or support differs from admitted surface pose".into(),
+            }),
+            Ok(_) => None,
+        };
         if let Some(r) = illegal {
             faults.push(obj(vec![
                 ("category", text("soul-stuck")),

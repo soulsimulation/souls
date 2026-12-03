@@ -12,7 +12,7 @@ import {localOutputPath, localRuntime} from './input-path.mjs';
 import {runJoinedBuild, filledPlaces} from './build-case.mjs';
 import {prebuiltArtifacts} from './build-artifacts.mjs';
 import {observePublicStream} from './public-capture.mjs';
-import {observerExecutable, startPublicObserver, invariantFields} from './physical-observer.mjs';
+import {observerExecutable, physicalPass, startPublicObserver, invariantFields} from './physical-observer.mjs';
 import {focusedFrame} from './focused-frame.mjs';
 import {focusedPin, sha256} from './focused-pin.mjs';
 import {setupParts} from './build-setup.mjs';
@@ -183,7 +183,7 @@ export async function main(argv = process.argv.slice(2)) {
       film = {...filmVideo(probe.streams?.[0]), bodies};
       writeFileSync(join(dir, 'film.json'), JSON.stringify(film, null, 2));
     }
-    const physicalProved = invariants.length > 0 && invariants.every(sample => sample.proved);
+    const physicalProved = physicalPass(invariants);
     const report = {...result, pass: result.pass && physicalProved, completion: result.pass, case: preset, samples, invariants, film,
       unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
       setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},

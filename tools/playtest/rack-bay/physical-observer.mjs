@@ -67,3 +67,5 @@ export function startPublicObserver({root,executable,worldDir,output,anchorBody,
     async close(){child.stdin.end();lines.close();if(child.exitCode==null)child.kill();},
   };
 }
+
+export const physicalPass = samples => samples.length > 0 && samples.every(sample => sample.proved === true && Array.isArray(sample.faults) && sample.faults.length === 0);
