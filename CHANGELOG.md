@@ -86,6 +86,12 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 - Viewers of a busy world see it live again instead of falling minutes behind when the server's disk is slow.
 - A world holds less memory: the copies of its contents that its parts each read share whatever has not changed, and its newest checkpoint is read once at the start.
 
+### Known issues
+
+- Souls building together can still be refused again and again close to a part that is already in place, and not every next step they are offered works. A Soul helping to hold up a frame may be refused when it tries to let go, and then stays holding it with its partner; nobody is moved by the world. The same happens on 0.152. (#5644)
+- A server test of Souls doing things together failed once under the release gate's load; it passes locally and is being fixed. (#5818)
+- The release gate's tool for accepting known failures never accepts a new one, and a pinned release head has no receipt for it, so 0.153 shipped with the gate in report mode on the owner's decision.
+
 ## 0.152.0 (2026-11-29)
 
 ### Features
