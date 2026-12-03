@@ -183,8 +183,10 @@ async function productionTemplates() {
 /** Explicit integration invocation (missing/malformed input FAILS):
  * CARRY_PAGE_CHECK_FULL=1 CARRY_PAGE_RECORDING=<recording.json.gz> CARRY_PAGE_REPORT=<faults.json>
  *   node --test apps/web/src/v2-engine/carry-page-check.test.ts
+ * CARRY_PAGE_CHECK_HELD=1 checks three page regressions plus four known world faults as a pinned negative control.
+ * That control is not acceptance proof; a fresh recording must pass FULL with zero faults.
  * Ordinary CI exercises the oracle above. The external full recording is separate proof, never an implicit pass. */
-if (process.env.CARRY_PAGE_CHECK_FULL === '1') test('full public recording through CarryPageFrame and production page palms', async ctx => {
+if (process.env.CARRY_PAGE_CHECK_FULL === '1' || process.env.CARRY_PAGE_CHECK_HELD === '1') test('full public recording through CarryPageFrame and production page palms', async ctx => {
   assert(process.env.CARRY_PAGE_RECORDING, 'CARRY_PAGE_RECORDING is required for the full recording check');
   const bytes = readFileSync(process.env.CARRY_PAGE_RECORDING), hash = createHash('sha256').update(bytes).digest('hex');
   const recording = JSON.parse((bytes[0] === 31 && bytes[1] === 139 ? gunzipSync(bytes) : bytes).toString(), revive) as Recording;
@@ -198,6 +200,7 @@ if (process.env.CARRY_PAGE_CHECK_FULL === '1') test('full public recording throu
   }
   const templates = await productionTemplates();
   let people: TakePeople | undefined, nextChunk = -Infinity;
+  const sampledTimes = new Set<number>();
   const gait = new RecordedGaitContinuity();
   setCarryPage(source); setHumanGround(() => 0);
   const sample = (safeTo: number) => {
@@ -221,6 +224,7 @@ if (process.env.CARRY_PAGE_CHECK_FULL === '1') test('full public recording throu
           drawn.set(id, {root, left: bones.arms.find(a => a.side === 'left')?.palm, right: bones.arms.find(a => a.side === 'right')?.palm});
         }
         for (const [body, entity] of bridge.nativeBodies) aliases.set(entity, aliases.get(body) ?? 'person');
+        sampledTimes.add(at);
         check.check(page, drawn, bridge.nativeBodies);
       }
       nextChunk = chunk.toTick;
@@ -237,8 +241,38 @@ if (process.env.CARRY_PAGE_CHECK_FULL === '1') test('full public recording throu
       loads: check.loads.size, phases: [...check.phases], limits: {contactMetres: CONTACT, transitMetresPerSecond: TRANSIT_SPEED, quantizationMetres: QUANTIZATION}, faults: check.faults};
     if (process.env.CARRY_PAGE_REPORT) writeFileSync(process.env.CARRY_PAGE_REPORT, JSON.stringify(report));
     ctx.diagnostic(JSON.stringify({...report, faults: check.faults.slice(0, 12), faultCount: check.faults.length}));
+    // Focused regressions from the retained successful raise/HELD capture. Keep the full replay chronology:
+    // replaying only the failing chunk loses the frozen-history seam and changes the free animation state.
+    // The immutable public capture stays in ignored proof storage, just like the full-build recording.
+    if (process.env.CARRY_PAGE_CHECK_HELD === '1') {
+      assert.equal(hash, 'a6fc433a026a0e4f9c006adcb546fb9ff2ea82eceecd023ce386c3fc78279491', 'focused HELD recording pin');
+      const windows = [
+        {name: 'preparation entry preserves the preceding free palms at weight zero', from: 1796255951500000, to: 1796255951500001, kinds: ['left-jump', 'right-jump']},
+        {name: 'preparation reaches its recorded contact within the ordinary palm transit bound', from: 1796255951500002, to: 1796255951799999, kinds: ['left-jump', 'right-jump']},
+        {name: 'sparse stationary body history remains continuous at a frozen chunk boundary', from: 1796255958999999, to: 1796255959000001, kinds: ['root-jump']},
+      ];
+      for (const window of windows) await ctx.test(window.name, () => {
+        assert([...sampledTimes].some(at => at >= window.from && at <= window.to), 'the boundary was evaluated');
+        assert.deepEqual(check.faults.filter(f => f.atUs >= window.from && f.atUs <= window.to && window.kinds.includes(f.fault)), [], window.name);
+      });
+      await ctx.test('negative control preserves exactly the four recorded world contact jumps into HELD', () => {
+        const atUs = 1796255959700000;
+        assert(sampledTimes.has(atUs), 'the world phase boundary was evaluated');
+        const expected = [
+          {body: 'person-51', fault: 'left-jump', metres: .025},
+          {body: 'person-51', fault: 'right-jump', metres: .020},
+          {body: 'person-52', fault: 'left-jump', metres: .0425},
+          {body: 'person-52', fault: 'right-jump', metres: .0375},
+        ];
+        // Compare the entire fault list, not just the boundary: no other defect may escape this mode.
+        assert.deepEqual(check.faults.map(({metres, ...fault}) => fault), expected.map(({metres, ...fault}) =>
+          ({frame: 2399, atUs, part: 'node-50', phase: 'souls:held', ...fault})));
+        check.faults.forEach((fault, i) => assert(Math.abs(fault.metres! - expected[i].metres) < 1e-9,
+          'the renderer must preserve the recorded jump magnitude'));
+      });
+    }
     assert.equal(check.loads.size, recording.expectedLoads, 'the whole recorded build, every carried/held load');
     assert(check.frames > 0 && check.contacts > 0, 'no empty recording pass');
-    assert.equal(check.faults.length, 0, 'contact/no-pop faults; complete frame/part/phase list is in CARRY_PAGE_REPORT');
+    if (process.env.CARRY_PAGE_CHECK_FULL === '1') assert.equal(check.faults.length, 0, 'contact/no-pop faults; complete frame/part/phase list is in CARRY_PAGE_REPORT');
   } finally { people?.dispose(); setCarryPage(null); setNativeBodyEntities(new Map()); setHumanGround(null); }
 });
