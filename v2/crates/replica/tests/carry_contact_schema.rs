@@ -38,6 +38,10 @@ fn authored_hand_pair_is_point_key_seven_and_changes_kind_identity() {
     let paired = entry_to_kind(&entry("grip", Some(PAIR))).unwrap();
     let expected = numbered("grip", Some("[[-100, 0, 0], [100, 0, 0]]"));
     assert_eq!(paired, expected);
+    let mut kinds = Kinds::default();
+    let names = kinds.load(&[("fixture", &paired)]);
+    let point = kinds.get(names[0].as_str()).unwrap().point("hold").unwrap();
+    assert_eq!(point.hand_offsets_mm, Some([[-100, 0, 0], [100, 0, 0]]));
     assert_ne!(loaded_name(&paired), loaded_name(&omitted));
     let another = entry_to_kind(&entry("grip", Some("[[-90,0,0],[90,0,0]]"))).unwrap();
     assert_ne!(loaded_name(&paired), loaded_name(&another));
