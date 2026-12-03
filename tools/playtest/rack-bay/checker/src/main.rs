@@ -232,110 +232,165 @@ fn check(input: &J) -> J {
     let mut order = Vec::new();
     let mut steps = Vec::new();
     let mut max_crew = 0;
-    for (place, slot) in plan.get("slots").unwrap().obj().unwrap() {
-        let kind = slot
-            .get("kinds")
-            .and_then(J::arr)
-            .and_then(|a| a.first())
-            .and_then(J::str)
-            .unwrap();
-        let Some(entry) = e
-            .iter()
-            .find_map(|(_, v)| (v.get("kind").and_then(J::str) == Some(kind)).then_some(v))
-        else {
-            return failure(place, "entry.missing", kind);
-        };
-        if let Err(r) = motion::reach(entry, slot, root, structure.stands(kind)) {
-            return failure(place, r.name, r.detail);
-        }
-        let incoming_path = match motion::arrival(entry, slot, structure.stands(kind), &solids) {
-            Ok(path) => path,
-            Err(r) => return failure(place, r.name, r.detail),
-        };
-        let state = entry.get("state");
-        let field = |key: &str| {
-            state
-                .and_then(|v| v.get(key))
-                .and_then(|v| v.get("default"))
-        };
-        let held = int(field("hold_crew")).max(1);
-        let incoming = int(field("carry_crew")).max(held).max(2);
-        let retained: i64 = holds.values().map(|(_, n)| n).sum();
-        let crew = retained + incoming;
-        max_crew = max_crew.max(crew);
-        // The support decision is committed through exactly the same guard as a world write.
-        let part = mint.mint().unwrap();
-        let number = slots[place];
-        let mut changes = vec![create(
-            part,
-            &full[kind],
-            site,
-            Some(number),
-            BTreeMap::new(),
-        )];
-        if structure.stands(kind) {
-            let act = mint.mint().unwrap();
-            changes.push(create(
-                act,
-                hold,
-                part,
-                None,
-                BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))]),
-            ));
-            for _ in 0..held {
-                let body = mint.mint().unwrap();
-                let link = mint.mint().unwrap();
-                changes.push(Change::Link {
-                    link,
-                    ty: name(replica::activity::MEMBER),
-                    ends: [body, act],
-                    owner: End::Second,
-                    audience: Audience::Everyone,
+    let mut remaining: Vec<_> = plan.get("slots").unwrap().obj().unwrap().iter().collect();
+    remaining.sort_by_key(|(place, _)| slots[place]);
+    while !remaining.is_empty() {
+        let waits = structure.waits(live.tree(), site).unwrap_or_default();
+        let mut first_failure = None;
+        let mut filled = None;
+        for (index, (place, slot)) in remaining.iter().copied().enumerate() {
+            let number = slots[place];
+            if let Some(supports) = waits.get(&number).filter(|v| !v.is_empty()) {
+                first_failure.get_or_insert_with(|| {
+                    failure(
+                        place,
+                        "member.support-missing",
+                        format!("place waits for numbered supports {supports:?}"),
+                    )
                 });
+                continue;
             }
-            holds.insert(number, (act, held));
-        }
-        for to in structure.plan_joins(plan_kind, number) {
-            if let Some(other) = at.get(&to) {
-                changes.push(Change::Link {
-                    link: mint.mint().unwrap(),
-                    ty: name(structure.joint_type().unwrap()),
-                    ends: [part, *other],
-                    owner: End::First,
-                    audience: Audience::Everyone,
-                });
-            }
-        }
-        let es = vec![effect(live.version(), site, changes)];
-        if let Err(r) = sim::commit::write_guarded(&mut live, &es, &structure) {
-            return failure(place, r.name, r.detail);
-        }
-        at.insert(number, part);
-        solids.extend(motion::solids(entry, slot));
-        if ground::enclosed(&solids, root).unwrap() {
-            return failure(place, "no-way-out", "a ground component has no usable exit");
-        }
-        let braced = structure.braced(live.tree(), site).unwrap_or_default();
-        for released in braced {
-            if let Some((act, _)) = holds.remove(&released) {
-                let es = vec![effect(
-                    live.version(),
-                    act,
-                    vec![Change::Remove { node: act }],
+            // A refused candidate cannot retain minted ids, holders, obstacles or crew costs.
+            // The existing guard and ground checks run on the same isolated candidate.
+            let candidate = (|| -> Result<_, J> {
+                let mut live = live.frozen();
+                let mut mint = mint.clone();
+                let mut at = at.clone();
+                let mut holds = holds.clone();
+                let mut solids = solids.clone();
+                let mut max_crew = max_crew;
+                let kind = slot
+                    .get("kinds")
+                    .and_then(J::arr)
+                    .and_then(|a| a.first())
+                    .and_then(J::str)
+                    .unwrap();
+                let Some(entry) = e
+                    .iter()
+                    .find_map(|(_, v)| (v.get("kind").and_then(J::str) == Some(kind)).then_some(v))
+                else {
+                    return Err(failure(place, "entry.missing", kind));
+                };
+                if let Err(r) = motion::reach(entry, slot, root, structure.stands(kind)) {
+                    return Err(failure(place, r.name, r.detail));
+                }
+                let incoming_path =
+                    match motion::arrival(entry, slot, structure.stands(kind), &solids) {
+                        Ok(path) => path,
+                        Err(r) => return Err(failure(place, r.name, r.detail)),
+                    };
+                let state = entry.get("state");
+                let field = |key: &str| {
+                    state
+                        .and_then(|v| v.get(key))
+                        .and_then(|v| v.get("default"))
+                };
+                let held = int(field("hold_crew")).max(1);
+                let incoming = int(field("carry_crew")).max(held).max(2);
+                let retained: i64 = holds.values().map(|(_, n)| n).sum();
+                let crew = retained + incoming;
+                max_crew = max_crew.max(crew);
+                // The support decision is committed through exactly the same guard as a world write.
+                let part = mint.mint().unwrap();
+                let number = slots[place];
+                let mut changes = vec![create(
+                    part,
+                    &full[kind],
+                    site,
+                    Some(number),
+                    BTreeMap::new(),
                 )];
+                if structure.stands(kind) {
+                    let act = mint.mint().unwrap();
+                    changes.push(create(
+                        act,
+                        hold,
+                        part,
+                        None,
+                        BTreeMap::from([(replica::activity::F_STATE, Value::Uint(2))]),
+                    ));
+                    for _ in 0..held {
+                        let body = mint.mint().unwrap();
+                        let link = mint.mint().unwrap();
+                        changes.push(Change::Link {
+                            link,
+                            ty: name(replica::activity::MEMBER),
+                            ends: [body, act],
+                            owner: End::Second,
+                            audience: Audience::Everyone,
+                        });
+                    }
+                    holds.insert(number, (act, held));
+                }
+                for to in structure.plan_joins(plan_kind, number) {
+                    if let Some(other) = at.get(&to) {
+                        changes.push(Change::Link {
+                            link: mint.mint().unwrap(),
+                            ty: name(structure.joint_type().unwrap()),
+                            ends: [part, *other],
+                            owner: End::First,
+                            audience: Audience::Everyone,
+                        });
+                    }
+                }
+                let es = vec![effect(live.version(), site, changes)];
                 if let Err(r) = sim::commit::write_guarded(&mut live, &es, &structure) {
-                    return failure(place, r.name, r.detail);
+                    return Err(failure(place, r.name, r.detail));
+                }
+                at.insert(number, part);
+                solids.extend(motion::solids(entry, slot));
+                if ground::enclosed(&solids, root).unwrap() {
+                    return Err(failure(
+                        place,
+                        "no-way-out",
+                        "a ground component has no usable exit",
+                    ));
+                }
+                let braced = structure.braced(live.tree(), site).unwrap_or_default();
+                for released in braced {
+                    if let Some((act, _)) = holds.remove(&released) {
+                        let es = vec![effect(
+                            live.version(),
+                            act,
+                            vec![Change::Remove { node: act }],
+                        )];
+                        if let Err(r) = sim::commit::write_guarded(&mut live, &es, &structure) {
+                            return Err(failure(place, r.name, r.detail));
+                        }
+                    }
+                }
+                let step = obj(vec![
+                    ("place", text(place)),
+                    ("incomingCrew", num(incoming)),
+                    ("incomingPath", route(incoming_path)),
+                    ("retainedHolders", num(retained)),
+                    ("crew", num(crew)),
+                ]);
+
+                Ok((live, mint, at, holds, solids, max_crew, step))
+            })();
+            match candidate {
+                Ok((next_live, next_mint, next_at, next_holds, next_solids, next_max, step)) => {
+                    live = next_live;
+                    mint = next_mint;
+                    at = next_at;
+                    holds = next_holds;
+                    solids = next_solids;
+                    max_crew = next_max;
+                    order.push(text(place));
+                    steps.push(step);
+                    filled = Some(index);
+                    break;
+                }
+                Err(reason) => {
+                    first_failure.get_or_insert(reason);
                 }
             }
         }
-        order.push(text(place));
-        steps.push(obj(vec![
-            ("place", text(place)),
-            ("incomingCrew", num(incoming)),
-            ("incomingPath", route(incoming_path)),
-            ("retainedHolders", num(retained)),
-            ("crew", num(crew)),
-        ]));
+        let Some(index) = filled else {
+            return first_failure.expect("an unfilled place has a refusal");
+        };
+        remaining.remove(index);
     }
     obj(vec![
         ("ok", J::Bool(true)),

@@ -34,8 +34,11 @@ Its isolated Cargo build, temporary files and fake-world directories stay under
 
 The Rust executable uses the engine's entry reader, support commit guard,
 bracing/hold rules, grip reach, raise trajectory, carry/load sweeps, feed and
-crew movement rules, and ground cut/exit rules. It checks authored slot order
-and reports the first refused place and reason. Crew counts include holders
+crew movement rules, and ground cut/exit rules. It scans unfilled places in authored numbering and fills the first currently
+admitted place, deferring places whose supports are missing. Every candidate
+uses isolated state; refusals do not retain holders, obstacles or crew costs.
+After each success the scan restarts; a full round without progress reports
+the first refused place and reason. Crew counts include holders
 retained for unbraced frames while the next part arrives. The output identifies
 the rule families used and the per-place crew counts.
 
