@@ -352,9 +352,7 @@ fn in_log(dir: &Path, find: impl Fn(&Change) -> Option<Id>) -> Id {
 
 fn body_of(dir: &Path, soul: Id) -> Id {
     in_log(dir, |c| match c {
-        Change::Link { ty, ends, .. }
-            if ty.as_str() == "souls:body-of" && ends.contains(&soul) =>
-        {
+        Change::Link { ty, ends, .. } if ty.as_str() == "souls:body-of" && ends.contains(&soul) => {
             ends.iter().copied().find(|e| *e != soul)
         }
         _ => None,
@@ -739,14 +737,14 @@ async fn run(tag: &str, starts: bool, every: Option<&str>, late_link: bool) {
         link.abort();
     }
     let served = serve(&dir, &sock, every);
-    println!(
-        "[{tag}] {}",
-        served.line("worldd: started at tick ", 180)
-    );
+    println!("[{tag}] {}", served.line("worldd: started at tick ", 180));
     if late_link {
         served.line("listening ", 180);
         tokio::time::sleep(Duration::from_secs(LINK_S)).await;
-        assert!(!gw.link.up(), "{tag}: the gateway has not reached the world");
+        assert!(
+            !gw.link.up(),
+            "{tag}: the gateway has not reached the world"
+        );
         tokio::spawn(world_link::run(gw.clone(), sock.clone()));
     }
     link_up(&gw, true).await;
@@ -815,7 +813,10 @@ async fn one(
         tokio::time::sleep(Duration::from_secs(LATE_S)).await;
         let said = s.again().await;
         again = Instant::now();
-        println!("[{tag}] {who}: connected again at {:.2} s: {said}", since(again));
+        println!(
+            "[{tag}] {who}: connected again at {:.2} s: {said}",
+            since(again)
+        );
     }
     // Away from the beam and its other carrier, and 3 m south for the rest.
     let by = if k == 0 { 3 * M } else { -3 * M };
@@ -857,10 +858,11 @@ async fn one(
             n.seq,
             since(n.sent),
             if open { "not answered" } else { "answered" },
-            n.moved.map_or("MOVED LESS THAN 300 mm".to_owned(), |m| format!(
-                "moved 300 mm after {:.2} s",
-                m.as_secs_f64()
-            )),
+            n.moved
+                .map_or("MOVED LESS THAN 300 mm".to_owned(), |m| format!(
+                    "moved 300 mm after {:.2} s",
+                    m.as_secs_f64()
+                )),
             said.map(|(t, w)| format!("at {:.2} s: {w}", since(t)))
         );
         news.push(n);
