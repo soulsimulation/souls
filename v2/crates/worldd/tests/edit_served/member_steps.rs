@@ -232,7 +232,7 @@ impl Case {
         let setup_at = v3(
             (testworld::SITE_X - 4_000 + (souls + support_souls) as i64 * 2_000) * 1000,
             0,
-            (testworld::YARD_Z - 12_000) * 1000,
+            (testworld::YARD_Z - 7_000) * 1000,
         );
         let moved = setup.act(
             "eden:walk",
