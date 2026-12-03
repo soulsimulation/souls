@@ -105,14 +105,22 @@ fn waiting_for_helper(w: &Seeded, activity: Id, from: u64) -> bool {
 }
 
 /// Wait for the served clock itself to advance beyond the default deadline, not merely for a quiet socket.
-fn past_deadline(w: &Seeded, intent: Id, crew: Id) {
+fn past_deadline(w: &Seeded, intent: Id, crew: Id, observer: &mut Hand) {
     let cfg = answers::Config::new(w.root.scope(), 1);
     let ticks = u64::try_from(cfg.deadline).unwrap() / cfg.tick.as_micros() as u64 + 2;
     let from = tick(w);
+    let mut next_probe = Instant::now();
     await_fact(
         30,
         "the live clock passes the ordinary act deadline",
         || {
+            // Idle ticks need no durable record. A refused unrelated verb publishes the live tick without
+            // moving a body, joining the activity, or replaying the accepted leave.
+            if Instant::now() >= next_probe {
+                let probe = observer.act("test:clock-probe", w.ground, BTreeMap::new());
+                assert_eq!(probe.kind, 2, "the clock probe changes no world state");
+                next_probe = Instant::now() + Duration::from_secs(1);
+            }
             let ended = terminal(w, intent);
             assert!(
                 ended.is_empty(),
@@ -163,7 +171,6 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
     let from = served_copy(&c.w).0.tree().next();
     let holder_soul = c.hands[holder].soul;
     let helper_soul = c.hands[helper].soul;
-    let helper_sequence = c.hands[helper].sequence;
     c.hands[holder].send("activity:leave", parent, BTreeMap::new());
     let sequence = c.hands[holder].sequence;
     let intent = await_fact(10, "the original leave is durably pending", || {
@@ -172,7 +179,8 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
     await_fact(10, "pending release names the missing helper", || {
         waiting_for_helper(&c.w, parent, from).then_some(())
     });
-    past_deadline(&c.w, intent, crew);
+    past_deadline(&c.w, intent, crew, &mut c.hands[helper]);
+    let helper_sequence = c.hands[helper].sequence;
     assert!(members(&c.w, parent).contains(&leaving_body));
     assert!(members(&c.w, crew).contains(&leaving_body));
 
@@ -185,13 +193,12 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
     server.line("listening ", 120);
     c.server = server;
     assert_eq!(pending(&c.w, crew), Some(intent));
-    past_deadline(&c.w, intent, crew);
+    let mut returning = Hand::new(&socket, &c.w, helper_soul);
+    // Preserve the helper's sequence, including its refused clock probes, across restart.
+    returning.sequence = helper_sequence;
+    past_deadline(&c.w, intent, crew, &mut returning);
     assert!(members(&c.w, parent).contains(&leaving_body));
     assert!(terminal(&c.w, intent).is_empty());
-
-    let mut returning = Hand::new(&socket, &c.w, helper_soul);
-    // Both participants joined once; the helper also left once. Its next intent must be fresh after restart.
-    returning.sequence = helper_sequence;
     let joined = returning.act("activity:join", parent, BTreeMap::new());
     assert_eq!(joined.kind, 1, "the helper rejoins the parent once");
     await_fact(60, "lawful lowering releases the original holder", || {

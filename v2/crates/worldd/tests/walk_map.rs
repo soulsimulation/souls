@@ -539,8 +539,10 @@ fn b6_a_carry_follower_keeps_a_walkers_distance_from_strangers() {
                 assert!(
                     distance(pose.position, stranger_at)
                         >= 2 * skills::route::ROOM + skills::route::SLACK,
-                    "B6: follower overlaps stranger: {:?}",
-                    pose.position
+                    "B6: follower overlaps stranger: follower {:?}, stranger {:?}, distance {}",
+                    pose.position,
+                    stranger_at,
+                    distance(pose.position, stranger_at)
                 );
             }
         }
