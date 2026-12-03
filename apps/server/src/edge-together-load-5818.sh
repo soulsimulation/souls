@@ -10,17 +10,17 @@ corepack pnpm install --frozen-lockfile --ignore-scripts > "$OUT/install.log" 2>
 cd apps/server || exit 1
 # CPUS (e.g. 0-3) pins every test process to those CPUs, so the copies and the load really contend
 PIN=(); if [ -n "${CPUS:-}" ]; then PIN=(taskset -c "$CPUS"); fi
-echo "rounds=$ROUNDS copies=$COPIES cpus=${CPUS:-all} pattern=$PATTERN"
+echo "rounds=$ROUNDS copies=$COPIES loadx=${LOADX:-1} cpus=${CPUS:-all} pattern=$PATTERN"
 LOAD=(src/edge-ledger-leisure-activities.test.ts src/edge-ledger-cn5-activities.test.ts src/edge-ledger-nav.test.ts
   src/edge-ledger-districts.test.ts src/edge-ledger-act-on-demand-id.test.ts src/edge-ledger-read-library.test.ts)
 for r in $(seq 1 "$ROUNDS"); do
-  for f in "${LOAD[@]}"; do
-    BRAIN_MODE=fake DATA_DIR="$OUT/data" "${PIN[@]}" node --test --test-reporter=dot "$f" > "$OUT/load-r$r-$(basename "$f").log" 2>&1 &
-  done
+  for x in $(seq 1 "${LOADX:-1}"); do for f in "${LOAD[@]}"; do
+    BRAIN_MODE=fake DATA_DIR="$OUT/data" "${PIN[@]}" node --test --test-reporter=dot "$f" > "$OUT/load-r$r-x$x-$(basename "$f").log" 2>&1 &
+  done; done
   for i in $(seq 1 "$COPIES"); do
     ids=""
     # odd copies pin fresh random ids (so a failure can be replayed without load); even copies use the fixture's own ids
-    if [ $((i % 2)) -eq 1 ]; then ids=$(node -e 'const h=()=>"s_"+require("crypto").randomBytes(5).toString("hex");console.log([h(),h(),h()].join(","))'); fi
+    if [ $((i % 2)) -eq 1 ] || [ -n "${PINALL:-}" ]; then ids=$(node -e 'const h=()=>"s_"+require("crypto").randomBytes(5).toString("hex");console.log([h(),h(),h()].join(","))'); fi
     (
       start=$(date +%s)
       if [ -n "$ids" ]; then export TOGETHER_DIAGNOSTIC_IDS="$ids"; fi
