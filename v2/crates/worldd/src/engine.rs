@@ -5748,6 +5748,17 @@ impl Engine {
         Some(l.held_at(at, turn).unwrap_or(Load { turn, ..*l }))
     }
 
+    /// Publish checked landing blockers without finishing any request.
+    pub fn landing_wait(
+        &self,
+        ready: &crate::assembly::Ready,
+        now: Micros,
+        live: &Tree,
+        _findings: &[replica::edit::Unsafe],
+    ) -> R<Vec<Effect>> {
+        self.landing_refusal(ready, now, live)
+    }
+
     /// Persist an explicit terminal landing refusal before its answer is ended.
     pub fn landing_refusal(
         &self,
@@ -7866,5 +7877,66 @@ mod aside_tests {
                 "{p:?}: the way on is clear"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod landing_wait_tests {
+    use super::*;
+
+    #[test]
+    fn autonomous_landing_wait_publishes_exact_checked_findings_as_world_event() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let header = Header::read(&imported.log.0).unwrap();
+        let ground = imported.nodes["ground"];
+        let engine = Engine::new(
+            header.clone(),
+            imported.rules,
+            Vec::new(),
+            Scope([0x59; 16]),
+        );
+        let ready = crate::assembly::Ready {
+            by: None,
+            activity: ground,
+            step: crate::assembly::Step::GenericLanding,
+            effects: Vec::new(),
+        };
+        let finding = replica::edit::Unsafe {
+            name: replica::edit::BURIES,
+            soul: ground,
+            node: ground,
+            at: Vec3::new(-123, 456, 789),
+            thing: Some((ground, replica::edit::Use::On)),
+        };
+        let effects = engine
+            .landing_wait(&ready, 42, &imported.tree, &[finding])
+            .unwrap();
+        assert_eq!(
+            effects.len(),
+            1,
+            "autonomous checked refusal must be public"
+        );
+        let effect = &effects[0];
+        assert_eq!(effect.envelope.actor, Actor::World);
+        assert_eq!(effect.envelope.cause, Cause::World);
+        let event = &effect.events.as_ref().unwrap()[0];
+        assert_eq!(event.name.as_str(), "souls:landing-waiting");
+        assert_eq!(event.fields[&1], ground.to_value());
+        assert_eq!(
+            event.fields[&2],
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(replica::edit::BURIES.as_bytes().to_vec()),
+                ground.to_value(),
+                ground.to_value(),
+                Value::Array(vec![Value::Nint(122), Value::Uint(456), Value::Uint(789)]),
+                Value::Array(vec![ground.to_value(), Value::Uint(1)]),
+            ])])
+        );
+        let mut tree = imported.tree;
+        let mut committed = effects;
+        committed[0].envelope.sequence = tree.next();
+        let part = replica::effects::Part::of_effects(header.hash().to_bytes(), committed).unwrap();
+        tree.apply(&header, &part).unwrap();
     }
 }
