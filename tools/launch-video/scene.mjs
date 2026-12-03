@@ -104,13 +104,15 @@ export function cameraShot(camera, seconds, aspect) {
 /** A command's words with "?<words>" found in the Soul's own copy and "@<soul>" as that Soul's body. */
 export async function bind(seat, words, bodies) {
   const out = [];
-  for (const w of words) {
-    if (w.startsWith('@') && bodies[w.slice(1)]) out.push(bodies[w.slice(1)]);
+  for (const word of words) {
+    // `<verb>:?<words>` and `<verb>:@<soul>` (`sit:?fire log`): the verb kept, the rest found as below
+    const verb = /^([a-z_]+):([?@].*)$/.exec(word), w = verb ? verb[2] : word, put = (v) => out.push(verb ? `${verb[1]}:${v}` : v);
+    if (w.startsWith('@') && bodies[w.slice(1)]) put(bodies[w.slice(1)]);
     else if (w.startsWith('?')) {
       const found = ((await seat.cli('find', ...w.slice(1).split(/\s+/))).found ?? []).find((r) => !r.kind?.startsWith('souls:body'));
       if (!found) throw Error(`nothing found for "${w}"`);
-      out.push(found.id);
-    } else out.push(w);
+      put(found.id);
+    } else out.push(word);
   }
   return out;
 }
