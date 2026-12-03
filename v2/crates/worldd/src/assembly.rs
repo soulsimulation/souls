@@ -4372,6 +4372,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_put_approach_keeps_distance_admitted_after_the_observed_arrival_error() {
+        let mut w = PutWorld::new();
+        let target = Vec3::new(10_000_000, 0, 0);
+        assert_eq!(
+            w.put_at(1_870_000, [960_000, 960_000], target)
+                .unwrap_err()
+                .name,
+            "part.out-of-reach"
+        );
+        let (p, _) = w.asm.approaches[&w.crew];
+        // The joined beam stopped 4.402 mm outward and 0.701 mm across its offered station.
+        // Mirror its approach side here; the unchanged Put distance must still admit it.
+        let arrived = Vec3::new(p.x - 4_402, p.y, p.z + 701);
+        assert!(
+            i128::from(arrived.x - target.x).pow(2) + i128::from(arrived.z - target.z).pow(2)
+                <= i128::from(PUT_REACH).pow(2),
+            "the offered approach must not strand a normally arrived crew at the Put boundary"
+        );
+    }
+
     /// #5612: the search alone: the first clear point out from the first base in the cut, 10 mm at a time, at most
     /// [`STEP_OUT`] beyond it; a base clear of the cut, or on the middle, is passed over; each check refuses a point,
     /// never the search; none beyond the cap. No hold to reach, no reach asked.
