@@ -167,9 +167,11 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
   clock (negative: captured before it started, while the setup ran).
   - `errors`: the page's uncaught errors (`pageerror`), each `{t, message}`; `takes[]` keeps the first 20 and
     `errorCount`.
-  - `contexts`: each lost and restored graphics context, `{t, event: "lost" | "restored", canvas}` (`canvas` numbers
-    the page's WebGL canvases in the order they were made). A lost context with no `restored` after it is what shows
-    as the page's "graphics context was lost".
+  - `contexts`: each lost and restored graphics context, `{t, event: "lost" | "restored", canvas, connected}`
+    (`canvas` numbers the page's WebGL canvases in the order they were made; `connected` says whether the canvas was
+    still in the page). A loss on a canvas no longer in the page is a teardown (the arrival light ends this way), not
+    a fault, as the page's own error report counts it; a loss on a connected canvas with no `restored` after it is
+    what shows as the page's "graphics context was lost".
   - `white`, `unlit`: how many captured frames have a mean luma of at least 235 (white) or at most 16 (unlit), of
     0–255, from every frame of the take, with the first five times. The printed table marks a take with any
     `WHITE n` or `UNLIT n`.

@@ -30,7 +30,7 @@ test('a take keeps the page\'s errors and its lost and restored graphics context
     await until(() => seen.contexts.length > 1);
     const f = faultsOf({ ...seen, frames: [] }, start);
     assert.deepEqual(f.errors.map((e) => e.message), ['reel test: thrown']);
-    assert.deepEqual(f.contexts.map((c) => [c.event, c.canvas]), [['lost', 0], ['restored', 0]]);
+    assert.deepEqual(f.contexts.map((c) => [c.event, c.canvas, c.connected]), [['lost', 0, true], ['restored', 0, true]]);
     assert.ok(f.errors[0].t >= 0 && f.contexts[0].t >= f.errors[0].t && f.contexts[1].t >= f.contexts[0].t, JSON.stringify(f));
   } finally { await browser.close(); }
 });

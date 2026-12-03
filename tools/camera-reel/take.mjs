@@ -14,7 +14,7 @@
 // Faults (#5836): the take also keeps the page's errors (`pageerror`) and each lost and restored graphics context
 // (`webglcontextlost`/`restored` on every canvas that gets a WebGL context), and measures each captured frame's mean
 // luma; take.json's `faults` has them on the scene's clock (`t` s from the scene's start, negative before it):
-// {errors: [{t, message}], contexts: [{t, event, canvas}], white: {count, first: [t]}, unlit: {count, first: [t]}}.
+// {errors: [{t, message}], contexts: [{t, event, canvas, connected}], white: {count, first: [t]}, unlit: {count, first: [t]}}.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
@@ -55,7 +55,7 @@ export async function watchFaults(page, into) {
       if (ctx && /webgl/.test(type) && !seen.has(this)) {
         seen.add(this);
         const canvas = n++;
-        for (const event of ['lost', 'restored']) this.addEventListener(`webglcontext${event}`, () => window.__reelGlEvent?.({ at: performance.timeOrigin + performance.now(), event, canvas }));
+        for (const event of ['lost', 'restored']) this.addEventListener(`webglcontext${event}`, () => window.__reelGlEvent?.({ at: performance.timeOrigin + performance.now(), event, canvas, connected: this.isConnected }));
       }
       return ctx;
     };
@@ -74,7 +74,7 @@ export function frameLuma(framesDir, count) {
 export function faultsOf({ errors, contexts, frames }, startMs) {
   const t = (at) => +((at - startMs) / 1000).toFixed(2);
   const count = (hit) => { const got = frames.filter((x) => x.y != null && hit(x.y)); return { count: got.length, first: got.slice(0, FIRST).map((x) => t(x.at)) }; };
-  return { errors: errors.map((e) => ({ t: t(e.at), message: e.message })), contexts: contexts.map((c) => ({ t: t(c.at), event: c.event, canvas: c.canvas })), white: count((y) => y >= WHITE_LUMA), unlit: count((y) => y <= UNLIT_LUMA) };
+  return { errors: errors.map((e) => ({ t: t(e.at), message: e.message })), contexts: contexts.map((c) => ({ t: t(c.at), event: c.event, canvas: c.canvas, connected: c.connected })), white: count((y) => y >= WHITE_LUMA), unlit: count((y) => y <= UNLIT_LUMA) };
 }
 
 /** Opens one take. → {ready: Promise (the page plays steadily and frames are being captured), stop(): Promise<meta>,
