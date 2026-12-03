@@ -2393,3 +2393,91 @@ fn legacy_tilted_readers_keep_executed_main_results() {
         expected
     );
 }
+
+// The approved #5583 projection is measured in the composed reader frame, independently of held selection.
+#[test]
+fn approved_ordinary_field12_projects_eight_corners_in_the_reader_frame() {
+    let fields = BTreeMap::from([(
+        12,
+        Value::Array(vec![row(&[200, -300, 100, 150, 0, -400, 800])]),
+    )]);
+    let at = Vec3::new(7_000_000, 11_000_000, 13_000_000);
+    for world in [Quat::IDENTITY, quarter_roll()] {
+        let boxes = replica::kinds::solid::in_frame(&fields, at, quarter_roll(), world).unwrap();
+        assert_eq!(boxes.len(), 1);
+        let b = &boxes[0];
+        assert_eq!((b.y0, b.y1), (11_100_000, 11_300_000));
+        assert_eq!(b.ring.iter().map(|p| p[0]).min(), Some(6_200_000));
+        assert_eq!(b.ring.iter().map(|p| p[0]).max(), Some(7_400_000));
+        assert_eq!(b.ring.iter().map(|p| p[1]).min(), Some(12_550_000));
+        assert_eq!(b.ring.iter().map(|p| p[1]).max(), Some(12_850_000));
+    }
+    // Level readers retain the exact old ring order and band, even with a tilted actual world frame.
+    let level =
+        replica::kinds::solid::in_frame(&fields, at, Quat::IDENTITY, quarter_roll()).unwrap();
+    assert_eq!(
+        level[0],
+        replica::kinds::solid::Solid {
+            ring: [
+                [7_100_000, 12_550_000],
+                [7_300_000, 12_550_000],
+                [7_300_000, 12_850_000],
+                [7_100_000, 12_850_000]
+            ],
+            y0: 10_600_000,
+            y1: 11_800_000,
+        }
+    );
+    // Two opposing ancestor/local turns are level in the world but tilted in the parent's reader frame.
+    let tree = fixture(
+        Quat::new(759_250_125, 0, 0, -759_250_125).unwrap(),
+        quarter_roll(),
+        false,
+        true,
+    );
+    let b = solids_under(
+        &tree,
+        tree.handle(id(3)).unwrap(),
+        tree.handle(id(2)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!((b[0].y0, b[0].y1), (-100_000, 100_000));
+    assert_eq!(b[0].ring.iter().map(|p| p[0]).max(), Some(1_200_000));
+}
+
+#[test]
+fn approved_tilted_slot_legs_do_not_add_a_synthetic_under_slot_box() {
+    for (local, ancestor, expected) in [
+        (Quat::IDENTITY, Quat::IDENTITY, 3),
+        (Quat::from_yaw_mdeg(37_000).unwrap(), Quat::IDENTITY, 3),
+        (quarter_roll(), Quat::IDENTITY, 2),
+        (Quat::IDENTITY, quarter_roll(), 2),
+    ] {
+        let mut tree = fixture(local, ancestor, false, false);
+        changes(
+            &mut tree,
+            vec![
+                Change::Set {
+                    node: id(3),
+                    field: 12,
+                    to: Value::Array(vec![
+                        row(&[-300, -300, 50, 50, 0, 0, 700]),
+                        row(&[300, 300, 50, 50, 0, 0, 700]),
+                    ]),
+                    by: None,
+                },
+                Change::Set {
+                    node: id(3),
+                    field: 13,
+                    to: Value::Array(vec![row(&[1, 0, 700, 0])]),
+                    by: None,
+                },
+            ],
+        );
+        assert_eq!(
+            boxes(&tree).len(),
+            expected,
+            "local={local:?}, ancestor={ancestor:?}"
+        );
+    }
+}
