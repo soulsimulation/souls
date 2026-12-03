@@ -175,7 +175,7 @@ export async function nativeInboxReadiness({ manifest, out, enabled, offlineMs =
     // --to alone turns the speaker but does not make generic words a named item.
     const targetMarker = `Alder, inbox readiness ${randomUUID()}`, foreignMarker = `recipient control ${randomUUID()}`;
     const before = f.viewer.said().length;
-    const speech = await call('sender', sender, ['say', '--to', target.soul, targetMarker]);
+    const speech = await call('sender', sender, ['say', '--to', target.info().body, targetMarker]);
     await f.viewer.until(v => v.said().slice(before).some(s => s.speaker === sender.info().body && s.words === targetMarker && !s.private), 15_000);
     const observed = f.viewer.said().slice(before).find(s => s.speaker === sender.info().body && s.words === targetMarker && !s.private);
     const sent = { beganAt: speech.beganAt, endedAt: Date.now(), ok: speech.exit === 0 && speech.answer?.ok === true, public: observed };

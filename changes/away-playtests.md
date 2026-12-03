@@ -13,3 +13,4 @@ recording requested, paired and publicly observed population counts.
 Keep actor command journals stable when prepared from relative paths.
 Add public-client native inbox readiness diagnostics with fresh feature controls;
 behavioral, quiet-machine and closed-lid proof remain separate.
+Address inbox readiness speech with the bound public body ID.
