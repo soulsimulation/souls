@@ -730,3 +730,14 @@ fn served_physical_descriptor_does_not_replace_missing_entry() {
     let (header, _, descriptor, _, _) = served_fixture();
     assert!(served_pins(&header, &J::Obj(vec![]), &descriptor).is_err());
 }
+
+#[test]
+fn exact_public_body_height_and_support_are_not_repaired() {
+    let (entries, kinds) = pinned();
+    for y in [-1_000_000, 1_000_000] {
+        let mut state = base();
+        state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::new(0, y, 0), body_fields()));
+        let result = observe(&state, &entries, &kinds);
+        assert!(result.to_json().contains("soul-stuck"), "{}", result.to_json());
+    }
+}

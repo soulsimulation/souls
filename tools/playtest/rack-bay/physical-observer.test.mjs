@@ -10,3 +10,11 @@ test('public observer requires a prebuilt executable, without a build fallback',
   assert.throws(()=>observerExecutable('/fixture',null),/prebuilt public observer/);
   assert.throws(()=>observerExecutable('/fixture','outside'),/prebuilt public observer/);
 });
+
+test('final physical verdict includes faults from the post-seat held interval', async () => {
+  const {physicalPass} = await import('./physical-observer.mjs');
+  assert.equal(physicalPass([{proved:true,faults:[]}]),true);
+  assert.equal(physicalPass([{proved:true,faults:[]},{proved:true,faults:[{category:'unsupported-part'}]}]),false);
+  assert.equal(physicalPass([{proved:false,faults:[]}]),false);
+  assert.equal(physicalPass([]),false);
+});
