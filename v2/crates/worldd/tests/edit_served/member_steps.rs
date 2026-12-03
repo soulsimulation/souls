@@ -290,6 +290,14 @@ impl Case {
                         38_000,
                         (testworld::YARD_Z + p.at[2] + dir * 60) * 1000,
                     )
+                } else if p.name == "stair" {
+                    // The proven scripted fixture stages the flight on the outside of its
+                    // west-side slot, clear of the completed deck and its supporting beams.
+                    v3(
+                        (testworld::SITE_X + p.at[0] - 800) * 1000,
+                        0,
+                        (testworld::YARD_Z + p.at[2] - 2_400) * 1000,
+                    )
                 } else {
                     v3(
                         (testworld::SITE_X + 4_700) * 1000,
