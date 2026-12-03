@@ -796,3 +796,127 @@ fn malformed_custom_held_geometry_cannot_bypass_the_closed_guard() {
         w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
     }
 }
+
+#[test]
+fn public_walk_goal_does_not_classify_a_held_only_obstacle_as_ground_cover() {
+    use replica::move_check::Ask;
+    use worldd::bodies::{Asked, Bodies};
+    let goals: Vec<_> = [false, true]
+        .into_iter()
+        .map(|with_empty_standing_field| {
+            let mut w = Commands::new(false);
+            let signed = |n: i64| {
+                if n >= 0 {
+                    Value::Uint(n as u64)
+                } else {
+                    Value::Nint((-1 - n) as u64)
+                }
+            };
+            let row = |a: &[i64]| Value::Array(a.iter().copied().map(signed).collect());
+            let [qw, _, qy, _] = Quat::from_yaw_mdeg(90_000).unwrap().parts();
+            let mut changes = vec![
+                Change::Set {
+                    node: id(3),
+                    field: 11,
+                    to: Value::Array(vec![
+                        row(&[-2000, -2000]),
+                        row(&[2000, -2000]),
+                        row(&[2000, 2000]),
+                        row(&[-2000, 2000]),
+                    ]),
+                    by: None,
+                },
+                Change::Set {
+                    node: id(3),
+                    field: 152,
+                    to: row(&[0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]),
+                    by: None,
+                },
+                Change::Reparent {
+                    node: id(3),
+                    from: Frame {
+                        node: id(1),
+                        slot: None,
+                    },
+                    pose: Pose {
+                        frame: Frame {
+                            node: id(1),
+                            slot: None,
+                        },
+                        position: Vec3::new(0, 1_000_000, 0),
+                        orientation: Quat::new(qw, 0, 0, qy).unwrap(),
+                        support: Support::Surface {
+                            surface: id(1),
+                            height: 0,
+                        },
+                    },
+                },
+            ];
+            if with_empty_standing_field {
+                changes.push(Change::Set {
+                    node: id(3),
+                    field: 12,
+                    to: Value::Array(vec![]),
+                    by: None,
+                });
+            }
+            w.commit(vec![Effect {
+                envelope: Envelope {
+                    sequence: w.tree.next(),
+                    at: 200_000,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: id(3),
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            }]);
+            let doors = sim::links::Doors::new(w.header.clone(), w.rules.clone(), w.tree.next());
+            let town = Town::new(w.tree.frozen(), id(1), doors).unwrap();
+            let mut bodies = Bodies::new(town, 50_000).unwrap();
+            bodies
+                .add_body(
+                    Family {
+                        name: full("test:walker"),
+                        resources: vec![Resource {
+                            name: name("test:legs"),
+                            class: Class::Locomotion,
+                            slot: None,
+                        }],
+                    },
+                    *w.controller.body(id(4)).unwrap(),
+                )
+                .unwrap();
+            let result = bodies.start(vec![(
+                id(300),
+                Asked {
+                    body: id(4),
+                    actor: Actor::World,
+                    ask: Ask::Walk {
+                        node: id(3),
+                        point: None,
+                        gait: None,
+                    },
+                    fallbacks: vec![],
+                },
+            )]);
+            assert!(result.iter().all(|(_, r)| r.is_ok()), "{result:?}");
+            let target = bodies.runner.asks[&id(4)].0;
+            (target.node, target.point())
+        })
+        .collect();
+    assert_eq!(
+        goals[0], goals[1],
+        "field 12's absence cannot turn the same held obstacle into a ground place"
+    );
+}
