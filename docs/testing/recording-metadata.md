@@ -34,6 +34,7 @@ Unknown fields are left out, never guessed. Page addresses, Soul ids and file pa
 | Camera reel montage (`tools/camera-reel/montage.mjs`) | `montage.mp4` | `montage.mp4.meta.json` |
 | Staged scenes and spans (`tools/launch-video/capture.mjs`, `scene.mjs`) | `<name>.mp4` | `<name>.mp4.meta.json` |
 | Playtest cameras (`tools/playtest/observer/browser.mjs`, fields in `tools/playtest/record/recording-meta.mjs`) | `recordings/<camera>.webm` | `<camera>.webm.meta.json` |
+| Stream recordings (`tools/stream/stream.mjs --keep` or `--record`, on `stop`) | `.local/stream-recordings/<OBS name>.mp4` | `<OBS name>.mp4.meta.json` |
 
 ## Example
 
