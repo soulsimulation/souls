@@ -410,6 +410,7 @@ dependencies = [
  "subtle",
  "tokio",
  "tokio-tungstenite",
+ "ureq",
  "worldd",
 ]
 

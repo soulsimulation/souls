@@ -13,6 +13,8 @@ mod tests;
 mod runtime;
 #[path = "inbox_store.rs"]
 pub(crate) mod store;
+#[path = "inbox_bell.rs"]
+pub mod bell;
 pub use runtime::Runtime;
 
 use std::collections::BTreeMap;
