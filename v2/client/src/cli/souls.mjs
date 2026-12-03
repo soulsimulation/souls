@@ -32,6 +32,8 @@
 //                                             or the floor there nearest the Soul's own level (down off a ladder);
 //                                             `act walk:<x>,<z>` is the same; off any ground, walk.no-ground-there
 //                                             names the nearest point to stand on
+//   souls.mjs act --request-json <object>    sends exactly {op: act, verb, target, params} and waits for its receipt
+//                                             without adding another act; timeout remains visibly unfinished
 //   souls.mjs act <act> ... --wait            the same, then returns its receipt's final phase (done, refused with the
 //                                             reason, resolved) or, after 60 s (a declared for=, up to 5 min), a
 //                                             still-running line saying how to check; at once, with when the world
@@ -315,6 +317,32 @@ export function requestOf(argv, env = process.env) {
     return { soul, req: { op: 'away', do: argv[1], ...(argv[1] === 'snapshot' ? {} : { turnId: env.SOULS_AWAY_TURN_ID, generation: env.SOULS_AWAY_GENERATION, wakeIds: args, ...evidence }) } };
   }
   if (argv[0] === 'away') return { local: 'away', args: argv.slice(1) };
+  // An exact act never adds preparation, fallback, status writes or join choreography.
+  if (argv[0] === 'act' && argv.includes('--request-json')) {
+    const args = [...argv], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
+    const invalid = () => ({ refused: 'act-request-json', detail: 'act --request-json <JSON object with exactly op: act, verb, target, params> [--soul <id>]' });
+    if (k >= 0) {
+      if (!soul || soul.startsWith('--')) return invalid();
+      args.splice(k, 2);
+    }
+    const wait = args.indexOf('--wait');
+    if (wait >= 0) args.splice(wait, 1);
+    if (args.length !== 3 || args[1] !== '--request-json') return invalid();
+    let req;
+    try {
+      req = JSON.parse(args[2], (_key, value) => {
+        if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) throw new Error('inexact number');
+        return value;
+      });
+    } catch { return invalid(); }
+    if (!req || Array.isArray(req) || typeof req !== 'object'
+      || Object.keys(req).sort().join(',') !== 'op,params,target,verb'
+      || req.op !== 'act' || typeof req.verb !== 'string' || !req.verb.trim()
+      || (req.target !== null && (typeof req.target !== 'string' || !req.target.trim()))
+      || !req.params || Array.isArray(req.params) || typeof req.params !== 'object'
+      || Object.keys(req.params).some(key => !/^(0|[1-9]\d*)$/.test(key))) return invalid();
+    return { soul, req, wait: true, exact: true };
+  }
   if (HOME_COMMANDS.includes(argv[0])) return { home: argv[0], args: argv.slice(1) };
   const args = [...argv], opts = {};
   // C14: `--now "<line>"` rides on any daemon command, set after it (today's flag).
@@ -1022,9 +1050,9 @@ if (isMain(import.meta.url)) {
       const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false });
       const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
         : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended) : null;
-      let answer = steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
+      let answer = asked.exact ? await ended(req) : steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
       // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
-      if (asked.wait && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
+      if (asked.wait && !asked.exact && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
       // #5067: a put refused out of reach that names where it would be admitted carries the crew there and asks again.
       if (asked.wait && req.op === 'carry') answer = await goOn(answer, ended);
       if (asked.wait && req.op === 'carry') answer = await putFromAdmitted(answer, req, async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false }));
