@@ -4389,6 +4389,17 @@ mod tests {
         let load = Load::of(&entry).unwrap();
         let grips = grips::grips_of(&entry).unwrap();
         let id = |n| Id::new(replica::ids::Scope([0x61; 16]), n).unwrap();
+        let stand = match entry
+            .get("state")
+            .unwrap()
+            .get("member_stand_mm")
+            .unwrap()
+            .get("default")
+            .unwrap()
+        {
+            replica::rules::json::Value::Int(n) => i64::try_from(*n).unwrap() * 1000,
+            _ => panic!("authored station"),
+        };
         let stood = |n, z| Stood {
             body: id(n),
             feet: Vec3::new(5_000_000, 0, z),
@@ -4397,8 +4408,8 @@ mod tests {
         let crew = Crew {
             grips: &grips,
             load: &load,
-            front: stood(1, 760_000),
-            back: stood(2, -760_000),
+            front: stood(1, stand),
+            back: stood(2, -stand),
             sides: &[],
         };
         let carriers = crew.carriers(load.held().unwrap()).unwrap();
