@@ -3455,3 +3455,178 @@ fn two_far_souls_take_at_once_and_their_approaches_are_planned_off_the_clock() {
     );
     run.world.stop();
 }
+
+// #5803: serialize the public Motion changes from the existing publication API. The
+// same-frame fixture needs no transfer; resting samples retain the writer's reparent.
+fn motion_start_part(b: &mut Bodies, r: &Replica) -> Part {
+    let mut sequence = r.version();
+    let effects = b
+        .motion(r.tree())
+        .into_iter()
+        .map(|s| {
+            assert!(
+                s.to.is_none(),
+                "this fixture stays on the same support/frame"
+            );
+            let h = s.handoff;
+            let mut changes = vec![ChangeRec {
+                change: Change::Motion(h),
+                rest: Rest::new(),
+            }];
+            if h.linear == Vec3::ZERO {
+                changes.push(ChangeRec {
+                    change: Change::Reparent {
+                        node: h.node,
+                        from: h.pose.frame,
+                        pose: h.pose,
+                    },
+                    rest: Rest::new(),
+                });
+            }
+            let current = sequence;
+            sequence += 1;
+            Effect {
+                envelope: Envelope {
+                    sequence: current,
+                    at: h.at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: s.audience,
+                    node: h.node,
+                },
+                body: Body::Changes(changes),
+                events: None,
+                rest: Rest::new(),
+            }
+        })
+        .collect();
+    let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+    Part::read(&encode(&part.to_value()).unwrap()).unwrap()
+}
+
+fn motion_start_fixture(restart: bool) -> (Bodies, Replica) {
+    let mut b = bodies().unwrap();
+    let mut r = world();
+    // Publish once, then remain quiet for longer than one second.
+    let first = motion_start_part(&mut b, &r);
+    r.apply(&first).unwrap();
+    b.step(1_500_000);
+    assert!(b.motion(r.tree()).is_empty(), "idle bodies stay silent");
+    if restart {
+        // Recreate the controller at the identical recorded resting pose and clock.
+        let prior = b.poses();
+        b = bodies().unwrap();
+        b.begin(1_500_000);
+        assert_eq!(b.poses(), prior);
+    }
+    let started = b.start(vec![(
+        id(5803),
+        worldd::bodies::Asked {
+            body: w1(),
+            actor: Actor::Soul(w1()),
+            ask: worldd::bodies::Ask::Walk {
+                node: ground(),
+                point: Some(south(3_000_000)),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        },
+    )]);
+    assert!(
+        started.iter().all(|(_, result)| result.is_ok()),
+        "{started:?}"
+    );
+    (b, r)
+}
+
+fn motion_start_record(catch_up: bool, restart: bool) -> (Vec<u8>, Pose, i64) {
+    // Observe the true first transition in a separate deterministic run. Never
+    // infer its time from the publication clock or the old public sample.
+    let (mut reference, _) = motion_start_fixture(false);
+    let (before, start_at, first_at) = loop {
+        let before = reference.runner.controller.body(w1()).unwrap().pose;
+        let at = reference.runner.now;
+        assert!(at < 2_500_000, "the walk must start");
+        reference.step(at + reference.runner.tick);
+        if reference
+            .runner
+            .controller
+            .body(w1())
+            .unwrap()
+            .pose
+            .position
+            != before.position
+        {
+            break (before, at, reference.runner.now);
+        }
+    };
+    let (mut b, mut r) = motion_start_fixture(restart);
+    let publish_at = first_at + if catch_up { 3 * b.runner.tick } else { 0 };
+    b.step(publish_at);
+    assert_ne!(
+        b.runner.controller.body(w1()).unwrap().pose.position,
+        before.position
+    );
+    let part = motion_start_part(&mut b, &r);
+    let bytes = encode(&part.to_value()).unwrap();
+    r.apply(&part).expect("serialized public motion applies");
+    let mut replay = world();
+    // The initial fixture publication is empty; this public part replays directly.
+    replay.apply(&Part::read(&bytes).unwrap()).unwrap();
+    assert_eq!(replay.tree().to_state(), r.tree().to_state());
+    (bytes, before, start_at)
+}
+
+fn assert_motion_start(bytes: &[u8], before: Pose, at: i64) {
+    let motions: Vec<_> = Part::read(bytes)
+        .unwrap()
+        .effects
+        .into_iter()
+        .flat_map(|e| {
+            let Body::Changes(changes) = e.body else {
+                return Vec::new();
+            };
+            changes
+                .into_iter()
+                .filter_map(|c| match c.change {
+                    Change::Motion(h) if h.node == w1() => Some(h),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let advanced = motions
+        .iter()
+        .position(|h| h.pose.position != before.position)
+        .expect("an advanced sample");
+    assert!(
+        motions[..advanced]
+            .iter()
+            .any(|h| h.pose == before && h.at == at),
+        "public Motion omits the true pre-step endpoint at {at}: {motions:?}"
+    );
+}
+
+#[test]
+fn motion_start_serializes_true_endpoint_after_long_rest() {
+    let (bytes, before, at) = motion_start_record(false, false);
+    assert_motion_start(&bytes, before, at);
+}
+
+#[test]
+fn motion_start_retains_first_endpoint_across_caught_up_ticks() {
+    let (bytes, before, at) = motion_start_record(true, false);
+    assert_motion_start(&bytes, before, at);
+}
+
+#[test]
+fn motion_start_serialized_replay_and_resting_restart_are_deterministic() {
+    let first = motion_start_record(true, false);
+    assert_eq!(
+        motion_start_record(true, false),
+        first,
+        "deterministic replay"
+    );
+    assert_eq!(motion_start_record(true, true), first, "resting restart");
+    assert_motion_start(&first.0, first.1, first.2);
+}
