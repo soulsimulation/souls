@@ -1583,6 +1583,12 @@ impl Engine {
                 if let Some(n) = live.node(k)
                     && n.slot() == Some(sim::activity::carry::SLOT)
                 {
+                    // A retained explicit leave must be validated before any physical recovery uses it.
+                    if let Err(error) = steps::parked_leaves(live, a) {
+                        self.carry_invalid.insert(a);
+                        eprintln!("worldd: pending carry leave remains held: {error}");
+                        continue;
+                    }
                     let marker = live
                         .node(h)
                         .and_then(|n| n.fields().get(&F_REFUSED_LANDING));
@@ -3233,6 +3239,23 @@ impl Engine {
             let Some((ground, audience, here)) = found else {
                 continue;
             };
+            let by = match steps::parked_leaves(tr, activity) {
+                Ok(records) => records.into_iter().find_map(|(act, _)| {
+                    self.activities
+                        .members(activity)
+                        .is_some_and(|members| {
+                            members
+                                .iter()
+                                .any(|member| member.body == act.body && member.soul == act.soul)
+                        })
+                        .then_some((act.id, act.soul))
+                }),
+                Err(error) => {
+                    self.carry_invalid.insert(activity);
+                    eprintln!("worldd: pending carry leave remains held: {error}");
+                    continue;
+                }
+            };
             let carry = Carry::new(
                 activity,
                 load,
@@ -3267,8 +3290,11 @@ impl Engine {
                 .find_map(|m| stands(c, m.body).ok())
                 .map(|(_, at)| at.y);
             let why = "souls:world-restarted";
-            match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
+            match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, by) {
                 Ok(()) => {
+                    if let Some(hoist) = carry.hoist.as_mut() {
+                        hoist.by = by;
+                    }
                     if carry.lowering() {
                         self.carries.insert(activity, carry);
                     }

@@ -284,7 +284,7 @@ fn read_parked(value: &Value) -> R<Vec<(Act, Value)>> {
     Ok(records)
 }
 
-fn parked_leaves(tree: &Tree, activity: Id) -> R<Vec<(Act, Value)>> {
+pub(super) fn parked_leaves(tree: &Tree, activity: Id) -> R<Vec<(Act, Value)>> {
     tree.handle(activity)
         .and_then(|h| tree.node(h))
         .and_then(|n| n.fields().get(&F_PARKED_LEAVES))
@@ -1706,6 +1706,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn malformed_inflight_leave_context_starts_no_recovery_motion() {
+        leave_child(LeaveCase::LoweringBadContext);
+    }
+
+    #[test]
     fn final_carrier_leave_keeps_authority_during_lowering_restart() {
         leave_child(LeaveCase::LoweringRestart);
     }
@@ -1780,6 +1785,7 @@ mod leave_tests {
         LandingRefused,
         LandingRestart,
         LoweringRestart,
+        LoweringBadContext,
         LandingLeaves,
         LandingParentLeaves,
         LandingBadContext,
@@ -1798,6 +1804,7 @@ mod leave_tests {
                 | LeaveCase::RemainingHolder
                 | LeaveCase::LandingRefused
                 | LeaveCase::LandingRestart
+                | LeaveCase::LoweringBadContext
                 | LeaveCase::LoweringRestart
                 | LeaveCase::LandingLeaves
                 | LeaveCase::LandingParentLeaves
@@ -2220,6 +2227,7 @@ mod leave_tests {
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture
+                    | LeaveCase::LoweringBadContext
                     | LeaveCase::LoweringRestart
                     | LeaveCase::LandingLeaves
                     | LeaveCase::LandingParentLeaves
@@ -2287,6 +2295,7 @@ mod leave_tests {
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture
+                    | LeaveCase::LoweringBadContext
                     | LeaveCase::LoweringRestart
                     | LeaveCase::LandingLeaves
                     | LeaveCase::LandingParentLeaves
@@ -2312,6 +2321,7 @@ mod leave_tests {
             case,
             LeaveCase::LandingRefused
                 | LeaveCase::LandingRestart
+                | LeaveCase::LoweringBadContext
                 | LeaveCase::LoweringRestart
                 | LeaveCase::LandingLeaves
                 | LeaveCase::LandingParentLeaves
@@ -2337,12 +2347,18 @@ mod leave_tests {
             e.act(&tree, &mut c, &mut slots, &town, &down, 2_000)
                 .unwrap();
             flush(&mut e, &mut tree);
-            let end = if matches!(case, LeaveCase::LoweringRestart) {
+            let end = if matches!(
+                case,
+                LeaveCase::LoweringRestart | LeaveCase::LoweringBadContext
+            ) {
                 3_000
             } else {
                 e.carries[&child].hoist.unwrap().t1
             };
-            if !matches!(case, LeaveCase::LoweringRestart) {
+            if !matches!(
+                case,
+                LeaveCase::LoweringRestart | LeaveCase::LoweringBadContext
+            ) {
                 e.tick(&tree, &mut c, &mut slots, &town, end);
                 let (mut ready, _) = e.assembled();
                 assert_eq!(
@@ -2499,7 +2515,8 @@ mod leave_tests {
             }
             if matches!(
                 case,
-                LeaveCase::LoweringRestart
+                LeaveCase::LoweringBadContext
+                    | LeaveCase::LoweringRestart
                     | LeaveCase::LandingLeaves
                     | LeaveCase::LandingParentLeaves
                     | LeaveCase::LandingBadContext
@@ -2623,7 +2640,8 @@ mod leave_tests {
                 }
                 if matches!(
                     case,
-                    LeaveCase::LandingBadContext
+                    LeaveCase::LoweringBadContext
+                        | LeaveCase::LandingBadContext
                         | LeaveCase::LandingMismatchedContext
                         | LeaveCase::LandingMissingContext
                 ) {
@@ -2673,7 +2691,8 @@ mod leave_tests {
 
                 if matches!(
                     case,
-                    LeaveCase::LandingBadContext
+                    LeaveCase::LoweringBadContext
+                        | LeaveCase::LandingBadContext
                         | LeaveCase::LandingMismatchedContext
                         | LeaveCase::LandingMissingContext
                 ) {
@@ -2689,7 +2708,7 @@ mod leave_tests {
                     );
                     flush(&mut e, &mut tree);
                     assert_eq!(tree.to_state(), supported);
-                    assert!(e.carry_refused.contains_key(&child));
+                    assert!(e.carry_invalid.contains(&child));
                     return;
                 }
                 assert_eq!(pending_member_leave_answers(&tree).unwrap(), answers);
@@ -2703,7 +2722,10 @@ mod leave_tests {
                 // Accepted leaves themselves resume the existing final transition after recovery;
                 // the already-terminal set-down is never replayed and no third command is supplied.
                 e.tick(&tree, &mut c, &mut slots, &town, end + 1_000_000);
-                if matches!(case, LeaveCase::LoweringRestart) {
+                if matches!(
+                    case,
+                    LeaveCase::LoweringRestart | LeaveCase::LoweringBadContext
+                ) {
                     assert_eq!(
                         e.carries[&child].hoist.unwrap().by,
                         Some((answers[0].intent, partner_soul)),
