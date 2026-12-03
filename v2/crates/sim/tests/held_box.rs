@@ -1455,3 +1455,116 @@ fn creator_malformed_tilted_held_geometry_is_refused_atomically() {
         assert!(why.detail.contains("a solid is"), "{why:?}");
     }
 }
+
+#[test]
+fn actual_creator_clone_import_keeps_held_geometry_and_obeys_explicit_yaw() {
+    // Invoke the production creator planner on synthetic content in its export format.
+    let script = r#"
+import assert from 'node:assert/strict';
+import { cloneFile } from './client/src/creator/things.mjs';
+import { importOf } from './client/src/creator/genesis.mjs';
+const held = [0,0,0,1000,0,0,0,300,0,0,0,500];
+const upright = [[0,0,100,150,0,0,1200]];
+for (const mode of ['keep', 'yaw', 'malformed']) {
+  const value = mode === 'malformed' ? [1] : held;
+  const nodes = [
+    { id:'g', kind:'test:ground@1', parent:null, fields:{} },
+    { id:'p', kind:'test:load@1', parent:'g', fields:{12:upright,152:value},
+      pose:{at:[0,1000000,0],orientation:[759250125,0,0,759250125],support:{which:1,node:'g',height:0}} },
+  ];
+  const made = cloneFile(nodes, 'p', {at:[2,0], ...(mode === 'yaw' ? {yaw:0} : {})});
+  assert.notEqual(made.ok, false);
+  const plan = importOf(made.file, {nodes});
+  const ops = plan.next();
+  assert.equal(ops.length, 1);
+  const op = ops[0];
+  assert.equal(op.op, 'place');
+  assert.deepEqual(op.fields[12], upright);
+  assert.deepEqual(op.fields[152], value);
+  assert.deepEqual(op.atUm, [2000000,1000000,0]);
+  assert.deepEqual(op.orientation, mode === 'yaw' ? [1073741824,0,0,0] : nodes[1].pose.orientation);
+  console.log([...op.orientation, ...op.atUm, ...op.fields[152]].join(' '));
+}
+"#;
+    let out = std::process::Command::new("node")
+        .args(["--input-type=module", "-e", script])
+        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(lines.lines().count(), 3);
+    for (case, line) in lines.lines().enumerate() {
+        let ns: Vec<i64> = line
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let turn = Quat::new(ns[0], ns[1], ns[2], ns[3]).unwrap();
+        let value = row(&ns[7..]);
+        if case == 2 {
+            let mut w = CreatorGeometry::new();
+            let body = creator_body(creator_pose(w.ground, -5000, 0, -10000, Quat::IDENTITY));
+            let pose = creator_pose(w.ground, ns[4] / MM, ns[5] / MM, ns[6] / MM, turn);
+            let why = w.geometry(false, pose, 152, value, &[body]).unwrap_err();
+            assert!(why.detail.contains("held-box.invalid"), "{why:?}");
+            continue;
+        }
+        let mut tree = fixture(turn, Quat::IDENTITY, false, true);
+        changes(
+            &mut tree,
+            vec![
+                Change::Set {
+                    node: id(3),
+                    field: 152,
+                    to: value,
+                    by: None,
+                },
+                Change::Reparent {
+                    node: id(3),
+                    from: Frame {
+                        node: id(2),
+                        slot: None,
+                    },
+                    pose: Pose {
+                        frame: Frame {
+                            node: id(2),
+                            slot: None,
+                        },
+                        // The fixture's level parent is one metre up; preserve the planner's world pose.
+                        position: Vec3::new(ns[4], ns[5] - 1_000_000, ns[6]),
+                        orientation: turn,
+                        support: Support::Surface {
+                            surface: id(2),
+                            height: 0,
+                        },
+                    },
+                },
+            ],
+        );
+        let solid = boxes(&tree).remove(0);
+        let span = |axis| {
+            solid.ring.iter().map(|p| p[axis]).max().unwrap()
+                - solid.ring.iter().map(|p| p[axis]).min().unwrap()
+        };
+        assert_eq!(
+            (span(0), span(1)),
+            if case == 0 {
+                (600_000, 1_000_000)
+            } else {
+                (200_000, 300_000)
+            }
+        );
+        assert_eq!(
+            (solid.y0, solid.y1),
+            if case == 0 {
+                (0, 2_000_000)
+            } else {
+                (1_000_000, 2_200_000)
+            }
+        );
+    }
+}
