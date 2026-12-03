@@ -7,10 +7,11 @@ import { test } from 'node:test';
 
 const stand = JSON.parse(readFileSync(new URL('../../../content/kinds/conference/conference_question.json', import.meta.url), 'utf8'));
 
-test('the question forms are done from where the Soul is: no walk, no move at the stand', () => {
+// #5796: a move at the stand written `"from": "here"` gets no walk to it (out of reach it is refused, nothing walks).
+test('the question forms are done from where the Soul is: no walk, no rise, every move from here', () => {
   for (const name of ['post_question', 'mark_answered', 'withdraw_question']) {
     const steps = stand.forms[name].steps ?? [];
-    assert.deepEqual(steps.filter((s) => s.step === 'walk_to' || s.step === 'rise' || (s.step === 'move' && s.at)), [], `${name} moves the body`);
+    assert.deepEqual(steps.filter((s) => s.step === 'walk_to' || s.step === 'rise' || (s.step === 'move' && s.from !== 'here')), [], `${name} moves the body`);
   }
   assert.match(stand.text.howto_question, /keep your seat/);
 });
