@@ -88,7 +88,9 @@ test('an immediate refusal sends no extra act or receipt request', async t => {
 
 test('malformed or mixed structured actions send nothing', async t => {
   const f = await fixture(t, () => ({ ok: false, code: 'unexpected-send' }));
-  const invalid = ['{', 'null', '[]', '{}', JSON.stringify({ ...request, op: 'stop' }),
+  const invalid = ['{', 'null', '[]', '{}',
+    '{"op":"act","verb":"activity:propose","target":"ab-2","params":{"1":9007199254740993}}',
+    '{"op":"act","verb":"activity:propose","target":"ab-2","params":{"1":[1e400]}}', JSON.stringify({ ...request, op: 'stop' }),
     JSON.stringify({ ...request, extra: true }), JSON.stringify({ ...request, params: [] }),
     JSON.stringify({ ...request, params: { named: 1 } }), JSON.stringify({ ...request, verb: 3 }),
     JSON.stringify({ ...request, target: {} })];
