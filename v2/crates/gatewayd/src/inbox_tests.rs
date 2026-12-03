@@ -488,14 +488,13 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
     use tokio_tungstenite::tungstenite::Message;
     use worldd::views::{served, subscription::Hub};
 
-    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../.local/inbox-5751/runtime");
+    let scratch =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/inbox-5751/runtime");
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
     let scratch = scratch.canonicalize().unwrap();
     // Socket names are kept in the short ignored fixture area for the platform's Unix-socket bound.
-    let socket_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/i5751");
+    let socket_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/i5751");
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_dir = socket_dir.canonicalize().unwrap();
     let world_path = socket_dir.join("world");

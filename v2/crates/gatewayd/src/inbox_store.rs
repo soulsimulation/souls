@@ -34,6 +34,8 @@ pub struct Entry {
 pub struct Store {
     path: PathBuf,
     pub entries: BTreeMap<String, Entry>,
+    /// Retained item bytes across every recipient, kept as entries change so a put never re-measures them all.
+    total: usize,
 }
 fn bad() -> io::Error {
     io::Error::other("inbox-store-unreadable")
@@ -202,6 +204,7 @@ impl Store {
         let mut s = Self {
             path,
             entries: BTreeMap::new(),
+            total: 0,
         };
         for f in fs::read_dir(&s.path)? {
             let f = f?;
@@ -223,7 +226,8 @@ impl Store {
             let e = Entry::read(&v).ok_or_else(bad)?;
             s.entries.insert(grant, e);
         }
-        if s.entries.values().map(bytes).sum::<usize>() > GLOBAL_BYTES {
+        s.total = s.entries.values().map(bytes).sum();
+        if s.total > GLOBAL_BYTES {
             return Err(bad());
         }
         Ok(s)
@@ -249,6 +253,8 @@ impl Store {
         f.sync_all()?;
         fs::rename(tmp, file)?;
         File::open(&self.path)?.sync_all()?;
+        let old = self.entries.get(grant).map_or(0, bytes);
+        self.total = self.total.saturating_sub(old) + bytes(&e);
         self.entries.insert(grant.into(), e);
         Ok(())
     }
@@ -286,7 +292,9 @@ impl Store {
             Err(e) => return Err(e),
         }
         File::open(&self.path)?.sync_all()?;
-        self.entries.remove(grant);
+        if let Some(e) = self.entries.remove(grant) {
+            self.total = self.total.saturating_sub(bytes(&e));
+        }
         Ok(())
     }
     pub fn gap(&mut self, grant: &str) -> io::Result<bool> {
@@ -319,16 +327,40 @@ impl Store {
         let size = i.to_json().len();
         if now.saturating_sub(item.said_at) >= TTL {
             e.expired = e.expired.saturating_add(1);
-        } else if item.words.as_ref().is_some_and(|w| w.len() > 4096)
-            || size > BYTES
-            || self.entries.values().map(bytes).sum::<usize>() + size > GLOBAL_BYTES
-        {
+        } else if item.words.as_ref().is_some_and(|w| w.len() > 4096) || size > BYTES {
             e.overflow = e.overflow.saturating_add(1);
         } else {
             e.items.push_back(i);
             while e.items.len() > COUNT || bytes(&e) > BYTES {
                 e.items.pop_front();
                 e.overflow = e.overflow.saturating_add(1);
+            }
+            // The global bound keeps the newest words: the oldest retained word in the gateway is removed and
+            // counted as overflow for its own recipient (the contract on #5751).
+            let own = self.entries.get(grant).map_or(0, bytes);
+            let at = |i: &Json| num(i, "retainedAt").or_else(|| num(i, "saidAt"));
+            while self.total.saturating_sub(own) + bytes(&e) > GLOBAL_BYTES {
+                let oldest = self
+                    .entries
+                    .iter()
+                    .filter(|(g, _)| g.as_str() != grant)
+                    .filter_map(|(g, x)| x.items.front().map(|i| (at(i), g)))
+                    .min()
+                    .map(|(when, g)| (when, g.clone()));
+                match oldest {
+                    Some((when, other)) if e.items.front().is_none_or(|i| when <= at(i)) => {
+                        let mut x = self.entries[&other].clone();
+                        x.items.pop_front();
+                        x.overflow = x.overflow.saturating_add(1);
+                        self.commit(&other, x)?;
+                    }
+                    _ => {
+                        if e.items.pop_front().is_none() {
+                            break;
+                        }
+                        e.overflow = e.overflow.saturating_add(1);
+                    }
+                }
             }
         }
         self.commit(grant, e)
@@ -690,7 +722,10 @@ mod tests {
         assert_eq!(s.items("a") as u64, kept as u64 - charged);
         for (g, e) in &s.entries {
             if g != "a" {
-                assert_eq!(e.overflow, before[g], "only the oldest word's recipient is charged");
+                assert_eq!(
+                    e.overflow, before[g],
+                    "only the oldest word's recipient is charged"
+                );
             }
         }
         assert!(s.entries.values().map(bytes).sum::<usize>() <= GLOBAL_BYTES);
@@ -703,7 +738,10 @@ mod tests {
             Some(&Json::Int((before["a"] + charged).into())),
             "the eviction is reported to its own recipient after a restart"
         );
-        assert_eq!(overflow(&s.frame("new", 3000).unwrap()), Some(&Json::Int(0)));
+        assert_eq!(
+            overflow(&s.frame("new", 3000).unwrap()),
+            Some(&Json::Int(0))
+        );
         fs::remove_dir_all(path).unwrap();
     }
 }

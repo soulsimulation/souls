@@ -579,9 +579,14 @@ mod retention_tests {
         let other_token = Token::issue(other).unwrap();
         let creator_token = Token::issue(creator).unwrap();
         gw.tokens.write().unwrap().add(other, other_token.hash());
-        gw.tokens.write().unwrap().add(creator, creator_token.hash());
+        gw.tokens
+            .write()
+            .unwrap()
+            .add(creator, creator_token.hash());
         // A creator sign-in never registers retention; the other Soul has its own, empty, inbox.
-        runtime.register(&gw, creator, creator_token.hash()).unwrap();
+        runtime
+            .register(&gw, creator, creator_token.hash())
+            .unwrap();
         assert!(!runtime.store().entries.contains_key(&creator.to_text()));
         assert!(runtime.frame(&gw, creator).is_none());
         let profiles = std::fs::read_to_string(&runtime.profiles).unwrap();
