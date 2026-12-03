@@ -3212,6 +3212,26 @@ mod leave_tests {
             return;
         }
         if check_recovery {
+            let child_fields = &tree.node(tree.handle(child).unwrap()).unwrap().fields();
+            let parent_fields = &tree.node(tree.handle(parent).unwrap()).unwrap().fields();
+            assert_eq!(
+                child_fields.get(&158),
+                Some(&parent.to_value()),
+                "child provenance uses its reserved activity field"
+            );
+            assert_eq!(
+                parent_fields.get(&159),
+                Some(&Value::Uint(1)),
+                "membership scope uses its reserved activity field"
+            );
+            assert!(
+                !child_fields.contains_key(&152),
+                "activity provenance must not look like held geometry"
+            );
+            assert!(
+                !parent_fields.contains_key(&153),
+                "activity scope must not look like a level end"
+            );
             assert_eq!(
                 e.member_recovery_word(&tree, child, body, 1_500),
                 (1_500, Actor::Soul(soul), Cause::Intent(join.intent))
