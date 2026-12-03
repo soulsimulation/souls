@@ -2487,3 +2487,121 @@ fn approved_tilted_slot_legs_do_not_add_a_synthetic_under_slot_box() {
         );
     }
 }
+
+#[test]
+fn ordinary_tilted_selection_uses_projected_boxes_for_gaps_and_goals() {
+    use replica::select::{Anchor, Answer, Spot};
+    for (local, parent, tilted) in [
+        (quarter_roll(), Quat::IDENTITY, true),
+        (Quat::IDENTITY, quarter_roll(), true),
+        (Quat::IDENTITY, Quat::IDENTITY, false),
+        (Quat::from_yaw_mdeg(90_000).unwrap(), Quat::IDENTITY, false),
+    ] {
+        for outline in [false, true] {
+            let mut tree = fixture(local, parent, false, true);
+            if outline {
+                changes(
+                    &mut tree,
+                    vec![Change::Set {
+                        node: id(3),
+                        field: replica::select::F_OUTLINE,
+                        to: Value::Array(vec![
+                            row(&[-800, -900]),
+                            row(&[800, -900]),
+                            row(&[800, 900]),
+                            row(&[-800, 900]),
+                        ]),
+                        by: None,
+                    }],
+                );
+            }
+            let left = if tilted {
+                -1_200_000
+            } else if outline {
+                if local == Quat::IDENTITY {
+                    -800_000
+                } else {
+                    -900_000
+                }
+            } else if local == Quat::IDENTITY {
+                -100_000
+            } else {
+                -150_000
+            };
+            let read_point = |spot| {
+                let resolved =
+                    replica::select::resolve(&tree, &spot, Some([-2_000_000, 0]), &|_, _| false)
+                        .unwrap();
+                let Answer::Point { at } = resolved.answer else {
+                    panic!("point");
+                };
+                at
+            };
+            assert_eq!(
+                replica::select::gap(&tree, id(3), id(1), Vec3::new(-2_000_000, 0, 0)).unwrap(),
+                left + 2_000_000,
+                "local={local:?} parent={parent:?} outline={outline}"
+            );
+            assert_eq!(
+                read_point(Spot::Middle(id(3))),
+                [if tilted { -600_000 } else { 0 }, 0]
+            );
+            assert_eq!(
+                read_point(Spot::By {
+                    node: id(3),
+                    toward: Anchor::Me
+                }),
+                [left - 600_000, 0]
+            );
+            if tilted {
+                assert_eq!(
+                    replica::select::gap(&tree, id(3), id(1), Vec3::new(-600_000, 0, 0)).unwrap(),
+                    0,
+                    "inside the actual turned box"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn tilted_selection_without_boxes_keeps_its_authored_shape_fallback() {
+    use replica::select::{Answer, Spot};
+    let mut tree = fixture(quarter_roll(), Quat::IDENTITY, false, false);
+    changes(
+        &mut tree,
+        vec![Change::Set {
+            node: id(3),
+            field: replica::select::F_OUTLINE,
+            to: Value::Array(vec![
+                row(&[-800, -900]),
+                row(&[800, -900]),
+                row(&[800, 900]),
+                row(&[-800, 900]),
+            ]),
+            by: None,
+        }],
+    );
+    let read = |tree: &Tree| {
+        let gap = replica::select::gap(tree, id(3), id(1), Vec3::new(-2_000_000, 0, 0)).unwrap();
+        let Answer::Point { at } =
+            replica::select::resolve(tree, &Spot::Middle(id(3)), None, &|_, _| false)
+                .unwrap()
+                .answer
+        else {
+            panic!("point");
+        };
+        (gap, at)
+    };
+    assert_eq!(read(&tree), (2_000_000, [0, 0]));
+    changes(
+        &mut tree,
+        vec![Change::Set {
+            node: id(3),
+            field: 12,
+            to: Value::Array(vec![]),
+            by: None,
+        }],
+    );
+    assert_eq!(read(&tree), (2_000_000, [0, 0]));
+}
