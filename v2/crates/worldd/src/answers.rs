@@ -3298,7 +3298,16 @@ impl Clock {
                 // record. If that marker cannot commit, retain only this checked refusal for retry.
                 let marker = self.engine.as_ref().map_or_else(
                     || Ok(Vec::new()),
-                    |e| e.landing_refusal(&r, now, self.replica.tree()),
+                    |e| {
+                        let mut effects = e.landing_refusal(&r, now, self.replica.tree())?;
+                        effects.extend(e.landing_wait(
+                            &r,
+                            now,
+                            self.replica.tree(),
+                            &original.unsafe_bodies,
+                        )?);
+                        Ok(effects)
+                    },
                 );
                 let recorded = marker.and_then(|effects| {
                     if effects.is_empty() {
