@@ -2393,6 +2393,10 @@ impl Bodies {
                         .get(&body)
                         .map_or(Micros::MAX, |(at, _)| self.runner.now.saturating_sub(*at));
                     if n < WALK_AGAIN && since < WALK_AGAIN_AFTER {
+                        // #5808: its place is let go while it waits (released at the next tick), so the walk sent again
+                        // is granted afresh from where it stands: the nearer place a body has since moved off, not
+                        // the one granted while that body stood there.
+                        self.runner.end_order(body);
                         continue;
                     }
                     if n < WALK_AGAIN {
