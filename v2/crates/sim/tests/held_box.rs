@@ -562,6 +562,84 @@ fn selecting_a_walk_goal_uses_the_same_held_footprint() {
 }
 
 #[test]
+fn selected_held_geometry_and_errors_take_priority_over_authored_outline() {
+    for (turn, valid) in [
+        (quarter_roll(), true),
+        (quarter_roll(), false),
+        (Quat::IDENTITY, false),
+    ] {
+        let mut tree = fixture(turn, Quat::IDENTITY, true, true);
+        if !valid {
+            changes(
+                &mut tree,
+                vec![Change::Set {
+                    node: id(3),
+                    field: F_HELD_BOX,
+                    to: row(&[1]),
+                    by: None,
+                }],
+            );
+        }
+        let read = |tree: &Tree| {
+            let gap = replica::select::gap(tree, id(3), id(1), Vec3::new(1_000_000, 0, 0))
+                .map_err(|e| (e.name, e.detail));
+            let points = [
+                replica::select::Spot::Front(id(3)),
+                replica::select::Spot::Behind(id(3)),
+            ]
+            .map(|spot| {
+                replica::select::resolve(tree, &spot, None, &|_, _| false)
+                    .map(|r| match r.answer {
+                        replica::select::Answer::Point { at } => at,
+                        _ => panic!("point"),
+                    })
+                    .map_err(|e| (e.name, e.detail))
+            });
+            (gap, points)
+        };
+        let before = read(&tree);
+        if valid {
+            assert_eq!(before.0, Ok(700_000));
+            assert!(before.1.iter().all(Result::is_ok));
+        } else {
+            assert!(
+                before
+                    .0
+                    .as_ref()
+                    .unwrap_err()
+                    .1
+                    .contains("held-box.invalid")
+            );
+            assert!(
+                before
+                    .1
+                    .iter()
+                    .all(|r| r.as_ref().unwrap_err().1.contains("held-box.invalid"))
+            );
+        }
+        changes(
+            &mut tree,
+            vec![Change::Set {
+                node: id(3),
+                field: replica::select::F_OUTLINE,
+                to: Value::Array(vec![
+                    row(&[-9000, -9000]),
+                    row(&[9000, -9000]),
+                    row(&[9000, 9000]),
+                    row(&[-9000, 9000]),
+                ]),
+                by: None,
+            }],
+        );
+        assert_eq!(
+            read(&tree),
+            before,
+            "an authored outline cannot replace selected geometry or hide invalid152"
+        );
+    }
+}
+
+#[test]
 fn tilt_is_one_world_pose_test_and_preserves_exact_yaw() {
     use replica::kinds::solid::tilted;
     for yaw in [0, 37_000, 90_000, 180_000, 270_000] {
