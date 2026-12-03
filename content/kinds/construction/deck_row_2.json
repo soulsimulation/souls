@@ -3,14 +3,6 @@
  "kind": "mars:deck_row_2",
  "owner": "thing",
  "slots": {
-  "frame_1": {
-   "admits": "thing",
-   "kinds": [
-    "mars:rack_upright_12ft"
-   ],
-   "most": 1,
-   "at_mm": [0, 0, -2896]
-  },
   "frame_2": {
    "admits": "thing",
    "kinds": [
@@ -19,13 +11,13 @@
    "most": 1,
    "at_mm": [0, 0, 0]
   },
-  "frame_3": {
+  "frame_1": {
    "admits": "thing",
    "kinds": [
     "mars:rack_upright_12ft"
    ],
    "most": 1,
-   "at_mm": [0, 0, 2896]
+   "at_mm": [0, 0, -2896]
   },
   "beam_1_low_l": {
    "admits": "thing",
@@ -106,6 +98,14 @@
      "its": "seat_back_r_1"
     }
    ]
+  },
+  "frame_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:rack_upright_12ft"
+   ],
+   "most": 1,
+   "at_mm": [0, 0, 2896]
   },
   "beam_2_low_l": {
    "admits": "thing",
@@ -468,13 +468,13 @@
    "shapes": [
     {
      "kind": "box",
-     "at": [0, 5, -2896],
+     "at": [0, 5, 0],
      "size": [1219, 10, 100],
      "tint": "foot"
     },
     {
      "kind": "box",
-     "at": [0, 5, 0],
+     "at": [0, 5, -2896],
      "size": [1219, 10, 100],
      "tint": "foot"
     },

@@ -58,6 +58,9 @@ use worldd::view_out::{Writer, follow};
 use worldd::views::Tier;
 use worldd::words;
 
+#[path = "carry/restart.rs"]
+mod restart;
+
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0x13, 0x51];

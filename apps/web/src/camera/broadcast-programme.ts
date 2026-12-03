@@ -9,7 +9,8 @@
 //   the scene's own timetable until `shot` seconds, unless the old lead is gone;
 // - a choice the planner has been `stuck` on for `stuck` seconds is answered `{ why: 'stuck' }`: the caller rejects it;
 // - #5708: no framing is held past `hold` seconds after the last cut: the next beat (a member closer, the scene again,
-//   or the same Soul from another angle) is `fresh`, a cut to a clearly different framing; and a group of three or more
+//   or the same Soul from another angle) is `fresh`, a clearly different framing (#5771: within one scene, or of the
+//   same Soul, the planner moves to it: a cut is for a new subject or scene); and a group of three or more
 //   Souls is filmed whole (its scene) at least every `whole` seconds while it stands, whatever the choice.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 
@@ -21,7 +22,7 @@ export type ProgrammeGroup = { id: string; age: number; cast: readonly string[];
  *  member of a scene filmed closer (`member`). `scene`: the group's id for a scene or a member beat. `why`: what began
  *  it, for the cut log. */
 export type Beat = { kind: 'soul' | 'scene' | 'member'; lead: string; wide: boolean; scene: string | null; why: string;
-  /** #5708: made because the framing on screen was held `hold` seconds: the planner cuts to a clearly different one. */
+  /** #5708: made because the framing on screen was held `hold` seconds: the planner moves to a clearly different one. */
   fresh?: true };
 export type Reject = { why: 'stuck' };
 
@@ -41,7 +42,7 @@ export const PROGRAMME = {
   /** The planner stuck this long rejects the choice (seconds). */
   stuck: 5,
   /** #5708 (the owner: no framing held longer than 30 s): a shot that has run this long since the last cut gives way
-   *  to a fresh beat, a cut to another framing (seconds; the margin is the planner's few frames to decide). */
+   *  to a fresh beat, another framing (seconds; the margin is the planner's few frames to decide). */
   hold: 25,
   /** #5708: a group of at least `big` Souls is filmed whole at least every `whole` seconds while it stands (the owner:
    *  once a minute). */
@@ -50,8 +51,8 @@ export const PROGRAMME = {
 
 /** Whether a Soul standing at `p` is in the picture from `eye` looking at `look` (vertical `fov` degrees, `aspect`):
  *  its head inside the frame and within 20 m (the reel's own count of Souls shown, without the occlusion test). The
- *  stage asks it of every Soul of a new subject: all of them in the picture already means a cut to it is a cut only
- *  if the framing changes clearly (planner.ts `same`). */
+ *  stage asks it of every Soul of a new subject: all of them in the picture already means it is reached by a move,
+ *  never a cut (planner.ts `same`, #5771). */
 export function inView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
   const hx = p[0] - eye[0], hy = p[1] + 1.6 - eye[1], hz = p[2] - eye[2];
   if (Math.hypot(hx, hy, hz) > 20) return false;

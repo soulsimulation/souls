@@ -157,7 +157,8 @@ them; a hit fails the take (exit 4, privacy kind `panel-text`) before anything i
 - Each clip gets a `<clip>.json` sidecar: url, viewport, `durationSec`, `videoSec` (the recording's own length, about a
   second longer), `start`, `startedAt`, marks (`arrived` among them), `worldTime`, console errors, `privacy`, commit and
   dirty flag. Sidecars hold local paths: they stay unpublished, and `upload.mjs` refuses one. A Playwright without `page.screencast` records from page creation
-  even without `--from-load`; the sidecar says so in `startFallback`.
+  even without `--from-load`; the sidecar says so in `startFallback`. Beside it, `<clip>.meta.json` is the shared,
+  publishable description every recording tool writes (`docs/testing/recording-metadata.md`).
 - **Exit 4: the take showed something private.** Every 500 ms the recorder reads the page's visible text, fields
   included, for the page's own host (any port; `soul.game` is exempt) and the wording of the Reconnect box and the start
   prompt. The sidecar's `privacy` lists each hit by kind and second, never the text: `page-host`, `reconnect-box`,

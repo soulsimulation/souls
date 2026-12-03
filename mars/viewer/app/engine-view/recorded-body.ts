@@ -1,5 +1,23 @@
 /** Additive BODY-v1 reader: recorded discrete state wins, including explicit legacy resets. */
-export type RenderBody={family:'humanoid'|'floater';type?:'humanoid'|'ceramic'|'floater';model?:string;modelUrl?:string;radius?:number;hoverHeight?:number;params?:Record<string,string|number>;motion?:import('../../engine/bodies/motion.ts').BodyMotion};
+export type RenderBody={family:'humanoid'|'floater';type?:'humanoid'|'ceramic'|'floater';model?:string;modelUrl?:string;radius?:number;hoverHeight?:number;params?:Record<string,string|number>;motion?:import('../../engine/bodies/motion.ts').BodyMotion;
+ /** #5775: how far the new engine's own pose holds this body above its ground point (m, the kind's `hover`). */
+ poseLift?:number};
+/** #5775: the new engine holds a hovering body's pose at its hover height, while this page's renderers, labels and ring
+ *  start from the ground point and lift a floater themselves. The body's catalogue record names that height
+ *  (`poseLift`); the ground point is the pose less it. 0 for any other record, and while seated: a seat holds the body
+ *  at its slot point, not at its hover. */
+export function poseLift(body:RenderBody|null,activity?:string):number{
+ const lift=body?.poseLift;
+ return typeof lift==='number'&&lift>0&&lift<=3&&activity!=='sit'?lift:0;
+}
+/** #5775: `entities` with each one's pose put on its ground point (poseLift); untouched entries are kept as they are. */
+export function groundPoses<E extends {p:readonly number[];activity?:string;state?:Readonly<Record<string,unknown>>}>(entities:Record<string,E>,records:Readonly<Record<string,{body?:unknown}|undefined>>):Record<string,E>{
+ for(const [id,e] of Object.entries(entities)){
+  const lift=poseLift(recordedBody(records[id]?.body,e.state??{}),e.activity);
+  if(lift)entities[id]={...e,p:[e.p[0],e.p[1]-lift,e.p[2]]};
+ }
+ return entities;
+}
 export function recordedBody(fallback:unknown,state:Readonly<Record<string,unknown>>):RenderBody|null{
  const value=Object.hasOwn(state,'body')?state.body:fallback;
  if(!value||typeof value!=='object'||Array.isArray(value))return null;const b=value as Record<string,unknown>;

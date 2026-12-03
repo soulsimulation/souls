@@ -84,6 +84,9 @@ export type NodeRec = {
   /** Its plain fields by number (record key 6: whole numbers, texts, timed values), which hold its kind's state by each
    *  state field's `n` (#3871, `kinds/state.ts`); absent when it has none. */
   fields?: Fields;
+  /** #5766: its kind's text fields (a board's `page`), by field number: the words of each `{21: id}` reference, from the
+   *  part's text file, null while unknown. Absent when it holds none. */
+  texts?: Record<number, string | null>;
   /** Public native activity membership and load-local two-hand records. */
   crewMembers?: CrewMember[];
   carryGrips?: CarryGrips;

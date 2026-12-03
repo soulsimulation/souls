@@ -7,7 +7,8 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { historyBase, V2History } from './history.ts';
 import { dayIndexKey, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
 import { TICK_US, TICKS } from './takes.ts';
-import { defaultLookOf, entityWithLook } from './take-bodies.ts';
+import { defaultLookOf, entityWithLook, type CatalogueBody } from './take-bodies.ts';
+import { V2Bridge } from './bridge.ts';
 import type { Seeked } from './history-worker.ts';
 import { solarPosition } from '../../../../mars/viewer/engine/env/sun.ts';
 import { setEquatorSun, sunSite } from '../sun-site.ts';
@@ -42,6 +43,22 @@ test('a past window is every chunk of it, made from the bundles that hold it, th
   const at = (c: (typeof got)[number]) => sampleTake(c.take as unknown as Take, 0).entities[E].p[0];
   assert.ok(Math.abs(at(got[0]) - 30) < 0.01 && Math.abs(at(got.at(-1)!) - 119) < 0.01, `${at(got[0])} m at 0:30, ${at(got.at(-1)!)} m at 1:59`);
   assert.equal((await h.chunks(from, from + 10 * TICKS, 4)).length, 4, 'no more than asked');
+});
+
+test('a past window is made in the world\'s body catalogue, as the live page is (#5780: it was drawn in default people)', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  const given: unknown[] = [], real = V2Bridge.prototype.looks;
+  V2Bridge.prototype.looks = function (b) { given.push(b); return real.call(this, b); };
+  try {
+    const h = new V2History('/s/x/history/', () => fakeWorker().w as unknown as Worker, { rulesVersion: 'test/1' });
+    const from = (T0 + 30_000_000) / TICK_US;
+    await h.chunks(from, from + 4 * TICKS, 4);
+    assert.deepEqual(given, [], 'no catalogue yet: nothing given');
+    const rows = [{ hash: 'a'.repeat(64) }] as unknown as CatalogueBody[];
+    h.looks(rows);
+    await h.chunks(from, from + 4 * TICKS, 4);
+    assert.deepEqual(given, [rows], 'the replay\'s bridge is given the catalogue');
+  } finally { V2Bridge.prototype.looks = real; }
 });
 
 test('a window past the newest bundle (a quiet minute writes none) is played from where that bundle left the world', async () => {

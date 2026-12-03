@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { completed, discoverConference, performConference, rehearsalTemplate, conferenceMemberships, performSlotPointComponent } from './rehearse.mjs';
+import { SLIDES, lecternTurns, completed, discoverConference, performConference, rehearsalTemplate, conferenceMemberships, performSlotPointComponent } from './rehearse.mjs';
 
 const exportedReplies = JSON.parse(readFileSync(new URL('./exported-replies.fixture.json', import.meta.url)));
 
@@ -42,21 +42,22 @@ test('the rehearsal reuses both existing definitions and refuses an incomplete f
   assert.throws(() => rehearsalTemplate({ batches: [{ ops: [definitions[0]] }] }), /existing furniture/);
 });
 
-test('the local lecture revision is compiled from the current entry without rewriting the shipped revision', async () => {
+test('the rehearsal lecture is compiled from the screen lecture entry without rewriting the shipped revision', async () => {
   const read = file => JSON.parse(readFileSync(new URL(file, import.meta.url)));
   const eden = read('../../../worlds/templates/eden-2026.json');
-  const canonical = read('../../../content/kinds/hall/lecture.json');
+  const canonical = read('../../../content/kinds/hall/screen_lecture.json');
   const { defOf } = await import('../../entry/look.mjs');
   const original = eden.batches.flatMap(b => b.ops).find(o => o.op === 'define' && o.def.name === 'core-hall_lecture');
   const originalBytes = JSON.stringify(original);
   const scene = rehearsalTemplate(eden);
   const ops = scene.batches.flatMap(b => b.ops);
-  const newDef = ops.find(o => o.op === 'define' && o.def.name === 'core-hall_lecture' && o.def.version === 2);
-  assert(newDef, 'the current entry needs a new local definition revision');
-  assert.deepEqual(newDef.def, { ...defOf(canonical), version: 2 }, 'complete canonical make/state/size, not a hand-copied subset');
+  // #5766: the screen lecture is its own entry (Eden's classroom keeps eden:hall_lecture's bytes), so its own def
+  const newDef = ops.find(o => o.op === 'define' && o.def.name === 'core-screen_lecture' && o.def.version === 1);
+  assert(newDef, 'the screen lecture entry needs a local definition');
+  assert.deepEqual(newDef.def, defOf(canonical), 'complete canonical make/state/size, not a hand-copied subset');
   assert.equal(JSON.stringify(ops.find(o => o.op === 'define' && o.def.name === 'core-hall_lecture' && o.def.version === 1)), originalBytes);
   assert.equal(JSON.stringify(original), originalBytes, 'generator must not mutate the shipped definition');
-  assert.equal(ops.find(o => o.op === 'place' && o.name === 'presentation-lectern').def, 'core/hall_lecture@2');
+  assert.equal(ops.find(o => o.op === 'place' && o.name === 'presentation-lectern').def, 'core/screen_lecture@1');
   assert.deepEqual(read('../../../worlds/templates/conference-rehearsal.json'), scene);
   const { WorldModel, applyBatch, correctKitDefines, coreLibrary } = await import('../../../packages/world-compiler/src/index.ts');
   const model = new WorldModel({ constants: scene.constants, seed: 1 });
@@ -68,9 +69,9 @@ test('the local lecture revision is compiled from the current entry without rewr
   const placed = [...model.entities.values()].find(e => e.name === 'presentation-lectern');
   assert(placed, 'normal WorldModel must place the lecture');
   const resolved = model.resolvedDef(placed.def);
-  assert.equal(resolved.ref, 'core-hall_lecture@2');
+  assert.equal(resolved.ref, 'core-screen_lecture@1');
   assert.deepEqual(resolved.make, newDef.def.make);
-  assert.equal(resolved.version, 2);
+  assert.equal(resolved.version, 1);
 });
 
 test('normal export preserves the canonical local lecture revision in the public boot facts', async () => {
@@ -82,16 +83,16 @@ test('normal export preserves the canonical local lecture revision in the public
     'worlds/templates/conference-rehearsal.json', '--out', out], { cwd: root, timeout: 30000, stdio: 'pipe' });
   const facts = JSON.parse(readFileSync(out, 'utf8'));
   const thing = facts.things.find(t => t.name === 'presentation-lectern');
-  assert.equal(thing.ref, 'core-hall_lecture@2');
+  assert.equal(thing.ref, 'core-screen_lecture@1');
   const kind = facts.kinds.find(k => k.ref === thing.ref);
-  assert.equal(kind.name, 'core:hall_lecture', 'ordinary native importer maps this public name to eden:hall_lecture');
+  assert.equal(kind.name, 'core:screen_lecture', 'ordinary native importer maps this public name to eden:screen_lecture');
   const stored = facts.ground.defs.filter(d => d.ref === thing.ref);
   assert.equal(stored.length, 1, 'the page must receive this exact world-local StoredDef');
   const def = JSON.parse(stored[0].body);
-  const entry = JSON.parse(readFileSync(join(root, 'content/kinds/hall/lecture.json'), 'utf8'));
+  const entry = JSON.parse(readFileSync(join(root, 'content/kinds/hall/screen_lecture.json'), 'utf8'));
   const { defOf } = await import('../../entry/look.mjs');
   const canonical = defOf(entry);
-  assert.equal(def.version, 2);
+  assert.equal(def.version, 1);
   assert.equal(def.hash, kind.hash);
   for (const key of ['make', 'state']) assert.deepEqual(def[key], canonical[key], `public boot ${key} must match the current entry`);
   assert.deepEqual(def.size, { ...canonical.size, scale: [1, 1] }, 'normal StoredDef adds only its declared identity size scale');
@@ -139,7 +140,7 @@ test('a gesture that loses the lectern fails the composition before question or 
 function meetingCast({ refusal = 'already_linked', can = 'unknown', current = true, mutateDuplicate = false, missingTerminal = false, wrongSequence = false,
   wrongReadID = false, failRepost = false, leaveRises = false, stuckActivity = false } = {}) {
   const calls = [], events = [], parents = Array(5).fill('ground'); let sequence = 0, posts = 0;
-  const question = { words: null, pending: 0, answered: 0 };
+  const question = { words: null, pending: 0, answered: 0 }, lecture = { slide: null, phase: 'announced' };
   const interrupted = new Map();
   const seats = Array.from({ length: 5 }, (_, index) => ({ label: `Person${index}`, soul: `soul${index}`, body: `body${index}`,
     cli: async (...words) => {
@@ -147,7 +148,7 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
       const [verb, form] = words;
       if (verb === 'inspect') return form === 'question'
         ? { ok: true, id: wrongReadID ? 'another-stand' : form, kind: 'eden:conference_question', state: { ...question } }
-        : { ok: true, parent: parents[index] };
+        : form === 'lectern' ? { ok: true, id: form, state: { ...lecture } } : { ok: true, parent: parents[index] };
       if (verb === 'look') return projectedLook(stuckActivity ? ['round-of-applause'] : []);
       if (verb === 'can') return { ok: true, can, current, ...(can === 'unknown' ? { why: 'not-seen:already_linked' } : can === 'no' ? { reason: refusal } : {}) };
       if (verb === 'receipt') {
@@ -156,7 +157,7 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
       }
       if (verb === 'together' && form === 'leave' && leaveRises) parents[index] = 'ground';
       if (verb === 'act') {
-        if (form.startsWith('take_the_lectern:')) parents[index] = 'lectern';
+        if (form.startsWith('take_the_lectern:')) { parents[index] = 'lectern'; lecture.phase = 'speaking'; }
         if (form.startsWith('attend:')) parents[index] = words.find(w => w.startsWith('seat=')).slice(5).split('/')[0];
         if (form === 'rise' || form.startsWith('step_down:') || form.startsWith('post_question:')) parents[index] = 'ground';
         if (form.startsWith('post_question:')) {
@@ -167,6 +168,8 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
           }
           question.words = `text-reference-${++posts}`; question.pending = 1; question.answered = 0;
         }
+        if (form.startsWith('show_slide:')) lecture.slide = `slide-reference-${calls.length}`;
+        if (form.startsWith('step_down:')) Object.assign(lecture, { slide: null, phase: 'ended' });
         if (form.startsWith('mark_answered:')) question.answered = 1;
         if (form.startsWith('withdraw_question:')) Object.assign(question, { words: null, pending: 0, answered: 0 });
         if (form === 'wave') assert(words.includes('for=1'), 'public wave requires a duration');
@@ -176,8 +179,35 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
       return receipt();
     } }));
   const observe = async (stage, { seat } = {}) => { events.push(`observe:${seat?.label}:${stage}`); };
-  return { seats, calls, events, observe, question };
+  return { seats, calls, events, observe, question, lecture };
 }
+
+test('#5766: each dressed Soul takes the lectern, shows a slide and steps down, the screen cleared each time', async () => {
+  const cast = meetingCast();
+  assert.deepEqual(await lecternTurns({ seats: cast.seats.slice(0, 2), lecture: 'lectern' }), { turns: ['Person0', 'Person1'] });
+  assert.deepEqual(cast.calls.filter(c => c.words[0] === 'act').map(c => `${c.index}:${c.words[1]}`),
+    ['0:take_the_lectern:lectern', '0:show_slide:lectern', '0:step_down:lectern', '1:take_the_lectern:lectern', '1:show_slide:lectern', '1:step_down:lectern']);
+  const stuck = meetingCast(); stuck.seats[0].cli = async (...words) => words[0] === 'inspect' ? { ok: true, parent: 'ground' } : { ok: true, phase: 'done', receipt: { answers: [{ answer: 'receipt' }] } };
+  await assert.rejects(lecternTurns({ seats: stuck.seats.slice(0, 1), lecture: 'lectern' }), /is at the lectern/);
+});
+
+test('#5766: the first presenter shows three slides from the lectern and stepping down clears the screen', async () => {
+  const cast = meetingCast();
+  const result = await performConference({ ...cast, lecture: 'lectern', question: 'question', benches: ['left', 'right'], slides: SLIDES });
+  assert.equal(result.slides, 3);
+  const shown = cast.calls.filter(c => c.words[0] === 'act' && c.words[1] === 'show_slide:lectern');
+  assert.deepEqual(shown.map(c => c.index), [0, 0, 0], 'only the first presenter shows slides');
+  assert.deepEqual(shown.map(c => c.words[2]), SLIDES.map(s => `slide=${s}`));
+  const stages = cast.events.filter(e => e.startsWith('observe:Person0:'));
+  const at = (stage) => stages.indexOf(`observe:Person0:${stage}`);
+  assert(at('lecture-ready') < at('slide-on') && at('slide-on') < at('screen-cleared') && at('screen-cleared') < at('introduction-start'));
+  assert.equal(stages.filter(e => e.endsWith(':slide-on')).length, 3);
+  assert.equal(cast.lecture.slide, null);
+  for (const s of SLIDES) assert(s.length <= 600 && s.split('|').length <= 6 && s.split('|').every(l => l.trim().length <= 60));
+  const plain = meetingCast();
+  await performConference({ ...plain, lecture: 'lectern', question: 'question', benches: ['left', 'right'] });
+  assert(!plain.calls.some(c => c.words[1]?.startsWith('show_slide:')), 'no slides unless asked: the default conference is unchanged');
+});
 
 test('full existing meeting observes command-start before sit, seated wave with its argument, question recovery and final cleanup', async () => {
   const cast = meetingCast();
@@ -256,7 +286,7 @@ test('the concise proof can deliberately interrupt only the first speaker while 
 
 test('authored speaker faces the actual audience and listeners face the stage in both helper and tracked scene', () => {
   const read = file => JSON.parse(readFileSync(new URL(file, import.meta.url)));
-  const canonical = read('../../../content/kinds/hall/lecture.json');
+  const canonical = read('../../../content/kinds/hall/screen_lecture.json');
   const bench = read('../../../content/kinds/seating/bench.json');
   const scene = rehearsalTemplate(read('../../../worlds/templates/eden-2026.json'));
   const tracked = read('../../../worlds/templates/conference-rehearsal.json');
@@ -272,7 +302,8 @@ test('authored speaker faces the actual audience and listeners face the stage in
     const placed=template.batches.flatMap(b=>b.ops).filter(o=>o.op==='place');
     const lectern=placed.find(o=>o.name==='presentation-lectern');
     const slot=canonical.slots.lectern, stand=canonical.points[slot.stand];
-    assert.deepEqual(slot.at_mm,stand.at_mm,'speaker arrives at the canonical standing slot');
+    // #5766: the stand point is straight behind the slot, clear for any body class; the speaker steps up from it.
+    assert(stand.at_mm[0]===slot.at_mm[0]&&stand.at_mm[2]<slot.at_mm[2],'speaker steps up to the canonical standing slot from behind it');
     // The stand point names the slot's own way (the thing's +z, toward its origin from behind it), so the walk's
     // arrival turns the speaker the way the slot then holds it.
     assert.equal(stand.yaw_mdeg,0);

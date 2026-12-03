@@ -586,17 +586,29 @@ impl Hub {
     /// The bodies within `reach_mm` of `speaker` on the node it stands on, itself included: who hears an utterance
     /// that records no hearers (C6; until the world records them in its tick, C5 #3369).
     fn within_reach(&self, speaker: Id, reach_mm: u64) -> BTreeSet<Id> {
-        let Some((node, p)) = self.places.of(speaker) else {
+        // Measured over the floor the bodies are on (#5788): a speaker at a lectern and a listener on a bench rest in
+        // their things' slots, so each is carried down to the hall's floor (`Places::on_floor`), not left on its
+        // thing's node where no other body is.
+        let Some((node, p)) = self.places.on_floor(speaker) else {
             return BTreeSet::new();
         };
         let reach = i64::try_from(reach_mm.saturating_mul(1_000)).unwrap_or(i64::MAX);
-        self.places
+        let mut near: BTreeSet<Id> = self
+            .places
             .index()
             .bodies_within(node, p, reach)
             .into_iter()
             .filter(|&(_, d)| d <= reach)
             .map(|(id, _)| id)
-            .collect()
+            .collect();
+        let r2 = i128::from(reach) * i128::from(reach);
+        near.extend(self.places.slotted().iter().copied().filter(|&b| {
+            self.places.on_floor(b).is_some_and(|(n, q)| {
+                let (dx, dz) = (i128::from(q[0] - p[0]), i128::from(q[1] - p[1]));
+                n == node && dx * dx + dz * dz <= r2
+            })
+        }));
+        near
     }
 
     pub fn places(&self) -> &Places {

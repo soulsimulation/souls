@@ -19,7 +19,7 @@ test('all released presets have measured admitted classes, exact resources and i
   assert.deepEqual(catalogue.legacyDefaults, legacyDefaults);
   const radii: Record<string, number> = { small: 200, standard: 280, large: 500, giant: 1300 };
   for (const body of catalogue.bodies) {
-    assert.deepEqual(body.legacy, [legacyBody(body.preset)], 'released BODY-v1 fields stay exact');
+    assert.deepEqual(body.legacy, [legacyBody(body.preset, body.hover)], 'released BODY-v1 fields stay exact');
     const entry = JSON.parse(files.get(body.entry)!.toString('utf8')), kind = files.get(body.entry.replace(/\.json$/, '.diag'))!;
     assert.equal(createHash('sha256').update(kind).digest('hex'), body.hash);
     assert.equal(entry.kindHash, body.hash, 'companion metadata belongs to this exact native kind');
