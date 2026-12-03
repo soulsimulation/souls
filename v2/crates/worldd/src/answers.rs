@@ -3133,11 +3133,8 @@ impl Clock {
             }
         }
         for r in ready {
-            // A take changes no walker's map (`crate::assembly::Ready::town_part`): written at the next tick as it is.
-            if r.step == crate::assembly::Step::Taken {
-                self.seated.push((r, Ok(None)));
-                continue;
-            }
+            // Taking also changes the load and crew frames. Prepare those same transfers before committing
+            // them, so a later lowering never starts from the walkers' former held frame.
             let job = CheckJob::Part(Box::new((r, self.replica.version())));
             match &self.edits {
                 Some(tx) => match tx.send(job) {
