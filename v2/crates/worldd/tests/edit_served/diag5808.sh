@@ -14,10 +14,19 @@ echo "binary: ${bin##*/}"
 [ -x "$bin" ] || { echo "no test binary"; exit 1; }
 bin=$(realpath "$bin")
 cd crates/worldd
+LOAD=${LOAD:-0}
 for r in $(seq 1 "$ROUNDS"); do
+  # LOAD busy loops share the job's CPUs with the tests and end by themselves when the round's tests are done.
+  for b in $(seq 1 "$LOAD"); do
+    (while [ ! -e "$out/round-$r.done" ]; do :; done) &
+  done
+  pids=()
   for i in $(seq 1 "$PAR"); do
     (timeout 1500 "$bin" "$TEST" --exact --nocapture > "$out/run-$r-$i.log" 2>&1; echo "run $r-$i exit $?") &
+    pids+=($!)
   done
+  wait "${pids[@]}"
+  touch "$out/round-$r.done"
   wait
   date -u +"round $r done %H:%M:%S"
 done
