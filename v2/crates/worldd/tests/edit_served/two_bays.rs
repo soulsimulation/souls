@@ -888,6 +888,80 @@ fn middle_frame_footer_reaches_wide_station_before_raise() {
     assert_eq!(where_is(&k.w, frame), before, "no raise was sent");
 }
 
+/// The original mouth is outside the far hand's reach even with perfect arrival, though the grip middle reaches.
+#[test]
+fn scripted_beam_mouth_exceeds_true_hand_reach_before_arrival_error() {
+    use sim::activity::carry::{Load, grips};
+    use worldd::assembly::{Carrier, out_of_reach, ways};
+    let entry = json::parse(include_str!(
+        "../../../../../content/kinds/construction/deck_beam.json"
+    ))
+    .unwrap();
+    let load = Load::of(&entry).unwrap();
+    let bodies = [1, 2].map(|n| Id::new(Scope([0x42; 16]), n).unwrap());
+    let holds = grips::assign(
+        &grips::grips_of(&entry).unwrap(),
+        &load,
+        (Vec3::ZERO, Quat::from_yaw_mdeg(90_000).unwrap()),
+        bodies[0],
+        bodies[1],
+        &[],
+    )
+    .unwrap();
+    let hold = holds.iter().find(|h| h.at.z > 0).unwrap();
+    let carrier = Carrier {
+        body: hold.body,
+        feet: v3(-MOUTH * 1000, 0, BEAM_END * 1000),
+        reach: 2_060_000,
+        grip: hold.middle(),
+        hands: Some(hold.hands),
+    };
+    let at = v3(0, 500_000, 0);
+    out_of_reach(
+        &[Carrier {
+            hands: None,
+            ..carrier
+        }],
+        (at, Quat::IDENTITY),
+    )
+    .unwrap();
+    assert_eq!(
+        out_of_reach(&[carrier], (at, Quat::IDENTITY))
+            .unwrap_err()
+            .name,
+        "part.grip-out-of-reach"
+    );
+    let far = hold
+        .hands
+        .iter()
+        .map(|p| {
+            (i128::from(p.x - carrier.feet.x).pow(2) + i128::from(p.z - carrier.feet.z).pow(2))
+                .isqrt()
+        })
+        .max()
+        .unwrap();
+    println!("perfect scripted arrival: far hand {far} um from feet");
+    let walks = ways(
+        &[carrier],
+        bodies,
+        v3(-MOUTH * 1000, at.y, 0),
+        at,
+        Quat::IDENTITY,
+        &|_, _, _| true,
+    )
+    .unwrap();
+    assert_eq!(walks.len(), 1, "the set-in translates the carrier");
+    let end = walks[0].to;
+    let h = load.half;
+    let ring = [[-h.x, -h.z], [h.x, -h.z], [h.x, h.z], [-h.x, h.z]];
+    for z in [end.z, end.z + 100_000] {
+        assert!(
+            sim::ground::cut_round(&ring, [end.x, z], sim::ground::HUMAN_RADIUS),
+            "the translated station and its existing 100 mm radial step remain inside the beam cut"
+        );
+    }
+}
+
 /// C2's first beam alone, with the original six actors, support raises, 760 mm take stations and mouth walks.
 #[test]
 fn first_low_beam_put_preserves_the_scripted_carrier_arrival() {
