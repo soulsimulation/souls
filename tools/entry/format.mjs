@@ -988,7 +988,9 @@ function form(f, path, ctx, err) {
     if (s.step === 'walk_to') { only(s, ['step', 'point'], p, err); place(s.point, `${p}.point`); }
     else if (s.step === 'sit') { only(s, ['step', 'slot'], p, err); slot(s.slot, `${p}.slot`); }
     else if (s.step === 'move') {
-      only(s, ['step', 'move', 'at', 'toward', 'for_s'], p, err);
+      only(s, ['step', 'move', 'at', 'toward', 'for_s', 'from'], p, err);
+      // #5796: made from where the body is: no walk to its point; out of the move's reach it is refused
+      if (s.from !== undefined && s.from !== 'here') err(`${p}.from`, '"here": the move is made from where the body is, or leave it out');
       if (typeof s.move !== 'string' || !IDENT.test(s.move)) err(`${p}.move`, 'names a move (moves are data, SA-D4)');
       // 0.135: the move repeats back to back for whole seconds (1 to 3600), written out or a `count` argument with a default
       const secs = (n) => isInt(n) && n >= 1 && n <= 3600;
