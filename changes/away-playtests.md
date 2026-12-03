@@ -8,3 +8,8 @@ Add timed public speech, calendar cancellation and owner-return fixtures with
 conservative evidence. Closed-lid scenes remain explicitly unsupported.
 Add a default-off candidate inbox fixture option with separately pinned runtime
 transport and private storage; full-world replay proof remains separate.
+Allow explicit larger fixture casts while preserving the default eight and
+recording requested, paired and publicly observed population counts.
+Keep actor command journals stable when prepared from relative paths.
+Add public-client native inbox readiness diagnostics with fresh feature controls;
+behavioral, quiet-machine and closed-lid proof remain separate.

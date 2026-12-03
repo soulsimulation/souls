@@ -1,11 +1,37 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { prepareActor, stopActorCommands } from './actor.mjs';
 import { outputFolder, ROOT } from './run.mjs';
+
+test('relative actor folder journals the actual client result from the actor working directory', () => {
+  const out = outputFolder(join(ROOT, '.local/away', `actor-relative-${process.pid}`));
+  try {
+    const client = join(out, 'client.mjs'), skill = join(out, 'skill.md');
+    writeFileSync(skill, 'fixture');
+    for (const scope of ['explicit', 'default']) {
+      const folder = join(out, scope), applied = join(out, scope + '-applied');
+      writeFileSync(client, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(applied)}, 'applied'); console.log(JSON.stringify({ ok: true, args: process.argv.slice(2) }));`);
+      const authority = { SOULS_AWAY_TURN_ID: 'fixture-turn', SOULS_AWAY_GENERATION: 'fixture-generation' };
+      const actor = prepareActor({ folder: relative(process.cwd(), folder), home: out, client, skill, pkg: out, bridgeBin: out, authority,
+        ...(scope === 'explicit' ? { commandScope: join(out, 'shared-commands') } : {}) });
+      const args = ['act', 'fixture:wave'];
+      const actual = spawnSync(process.execPath, ['eden.mjs', ...args], { cwd: folder, encoding: 'utf8' });
+      // The explicit-scope failure originally happened AFTER a successful client
+      // action/response. Check those before the wrapper exit and journal.
+      assert.equal(readFileSync(applied, 'utf8'), 'applied');
+      assert.deepEqual(JSON.parse(actual.stdout), { ok: true, args });
+      assert.equal(actual.status, 0, actual.stderr);
+      const row = JSON.parse(readFileSync(join(folder, 'commands.jsonl'), 'utf8').trim());
+      assert.deepEqual(row.args, args); assert.deepEqual(row.authority, authority);
+      assert.deepEqual(JSON.parse(row.out), { ok: true, args }); assert.equal(row.exit, 0); assert.equal(row.err, '');
+      assert.equal(actor.folder, folder); assert.equal(isAbsolute(actor.commandScope), true);
+    }
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
 
 test('fresh actor client calls retain immutable complete authority, without inherited actor tags', () => {
   const out = outputFolder(join(ROOT, '.local/away', `actor-regression-${process.pid}`));
@@ -43,20 +69,26 @@ for (const name of ['spawn', 'spawnSync']) { const original = cp[name]; cp[name]
 
 for (const ending of ['signal', 'session-stop']) test(`presence lives until explicit ${ending}, releases and leaves no command child`, async () => {
   const out = outputFolder(join(ROOT, '.local/away', `actor-cleanup-${ending}-${process.pid}`));
-  let wrapper, childPid;
+  let wrapper, childPid, passed = false;
   const until = async predicate => { const end = Date.now() + 3000; while (!predicate() && Date.now() < end) await new Promise(ok => setTimeout(ok, 20)); assert.ok(predicate()); };
   try {
     const client = join(out, 'client.mjs'), skill = join(out, 'skill.md'), ready = join(out, 'ready'), released = join(out, 'released'), commandScope = join(out, 'commands');
     writeFileSync(skill, 'fixture');
-    writeFileSync(client, `import { writeFileSync } from 'node:fs';
-writeFileSync(${JSON.stringify(ready)}, String(process.pid)); console.log('holding');
+    writeFileSync(client, `import { renameSync, writeFileSync } from 'node:fs';
 const timer = setInterval(() => {}, 1000);
-for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { writeFileSync(${JSON.stringify(released)}, signal); clearInterval(timer); });`);
+for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { writeFileSync(${JSON.stringify(released)}, signal); clearInterval(timer); });
+writeFileSync(${JSON.stringify(ready + '.tmp')}, JSON.stringify({ pid: process.pid, parentPid: process.ppid, startedAt: Date.now(), handlersInstalled: true }));
+renameSync(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)}); console.log('holding');`);
     const actor = prepareActor({ folder: join(out, 'actor'), home: out, client, skill, pkg: out, bridgeBin: out, commandScope });
     wrapper = spawn(process.execPath, [join(actor.folder, 'eden.mjs'), 'presence', 'hold'], { stdio: ['ignore', 'pipe', 'pipe'] });
     const closed = new Promise(ok => wrapper.once('close', ok));
     let output = ''; wrapper.stdout.on('data', b => { output += b; }); wrapper.stderr.resume();
-    await until(() => existsSync(ready)); childPid = Number(readFileSync(ready, 'utf8'));
+    await until(() => existsSync(ready));
+    const readyData = JSON.parse(readFileSync(ready, 'utf8'));
+    assert.equal(readyData.handlersInstalled, true);
+    assert.equal(readyData.parentPid, wrapper.pid);
+    assert.ok(Number.isSafeInteger(readyData.pid) && readyData.pid > 0, 'ready must carry a complete positive daemon PID');
+    childPid = readyData.pid;
     assert.doesNotThrow(() => process.kill(childPid, 0));
     if (ending === 'signal') wrapper.kill('SIGTERM');
     else await stopActorCommands(commandScope);
@@ -67,10 +99,22 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { writeFi
     const row = JSON.parse(readFileSync(join(actor.folder, 'commands.jsonl'), 'utf8').trim());
     assert.equal(row.exit, 0); assert.deepEqual(row.args, ['presence', 'hold']);
     if (ending === 'session-stop') assert.throws(() => execFileSync(process.execPath, [join(actor.folder, 'eden.mjs'), 'presence', 'hold'], { stdio: 'pipe' }));
+    passed = true;
+  } catch (error) {
+    let probe = null, processStatus = null;
+    if (Number.isSafeInteger(childPid) && childPid > 0) {
+      try { process.kill(childPid, 0); probe = { present: true }; } catch (e) { probe = { present: e.code === 'ESRCH' ? false : null, code: e.code }; }
+      const status = spawnSync('ps', ['-p', String(childPid), '-o', 'pid=,ppid=,stat=,lstart=,comm='], { encoding: 'utf8' });
+      processStatus = { exit: status.status, out: status.stdout, err: status.stderr };
+    }
+    writeFileSync(join(out, 'failure.json'), JSON.stringify({ ending, childPid, wrapperPid: wrapper?.pid,
+      wrapperExit: wrapper?.exitCode, wrapperSignal: wrapper?.signalCode, probe, processStatus,
+      reason: String(error.stack) }, null, 2), { mode: 0o600 });
+    throw error;
   } finally {
     if (wrapper?.exitCode === null) wrapper.kill('SIGKILL');
     if (childPid) { try { process.kill(childPid, 'SIGKILL'); } catch {} }
-    rmSync(out, { recursive: true, force: true });
+    if (passed) rmSync(out, { recursive: true, force: true });
   }
 });
 

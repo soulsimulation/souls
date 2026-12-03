@@ -1,4 +1,4 @@
-// Eight public Souls in two isolated owner homes (five plus three). Pairing and
+// Eight public Souls by default, with explicit larger fixture casts. Pairing and
 // every Soul action use black-box clients; no client implementation is imported.
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pinnedFixture } from './smoke.mjs';
 import { prepareInboxBin } from './inbox-bin.mjs';
+import { fixtureCast } from './capacity.mjs';
 
 async function pair({ world, folder, label, name, owner, pkg, checkout, shared }) {
   const { pairArgs, seatEnv, lastJson, seatOf } = await shared('tools/playtest/arena/new-engine/seat.mjs');
@@ -34,7 +35,8 @@ async function pair({ world, folder, label, name, owner, pkg, checkout, shared }
   } finally { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL'); }
 }
 
-export async function openFixture({ manifest, out, signal, calendar = false, keptInbox = false }) {
+export async function openFixture({ manifest, out, signal, calendar = false, keptInbox = false, souls = 8 }) {
+  const cast = fixtureCast(souls);
   const f = pinnedFixture(manifest), shared = p => import(pathToFileURL(join(f.checkout, p)).href);
   const runtime = prepareInboxBin({ fixture: f, out, enabled: keptInbox });
   const [{ startOldPage, genesisFor }, { streamViewer, closeViewers }] = await Promise.all([shared('tools/playtest/arena/new-engine/old-page.mjs'), shared('tools/playtest/observer/new-engine/stream.mjs')]);
@@ -52,16 +54,21 @@ export async function openFixture({ manifest, out, signal, calendar = false, kep
     }
     old = await startOldPage({ checkout: f.checkout, bin: runtime.bin, pkg: f.pkg, marsWeb: f.marsWeb, template: f.template, add, facts, dir: join(out, 'page'), pinnedArtifacts: true, timeoutMs: 240_000, signal });
     viewer = await streamViewer({ world: old.world, pkg: f.pkg });
-    const names = ['Alder', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fern', 'Grove', 'Hazel'];
-    for (let i = 0; i < names.length; i++) {
+    for (const member of cast) {
       signal?.throwIfAborted();
-      const s = await pair({ world: old.world, folder: join(out, i < 5 ? 'owner-one' : 'owner-two'), label: names[i].toLowerCase(), name: names[i], owner: i < 5 ? 'away-owner-one' : 'away-owner-two', pkg: f.pkg, checkout: f.checkout, shared });
+      const s = await pair({ world: old.world, folder: join(out, member.homeFolder), label: member.label, name: member.name, owner: member.owner, pkg: f.pkg, checkout: f.checkout, shared });
       seats.push(s); if (!(await s.join()).body) throw Error('Fixture Soul did not join.');
     }
-    if (!await viewer.until(v => seats.every(s => v.node(s.info().body)), 30_000)) throw Error('Eight public bodies missing.');
+    if (!await viewer.until(v => seats.every(s => v.node(s.info().body)), 30_000)) throw Error('Requested public Soul bodies missing.');
+    const capacity = { requestedSouls: souls, pairedSouls: seats.length,
+      publicSouls: seats.filter(s => viewer.node(s.info().body)).length,
+      ownerHomes: new Set(seats.map(s => s.home)).size,
+      homeSoulCounts: [...Map.groupBy(cast, s => s.homeFolder)].map(([home, members]) => ({ home, souls: members.length })),
+      evidence: 'Each paired Soul body was present in the public viewer before readiness; counts describe this fixture cast, not throughput or director coverage.' };
+    if (capacity.publicSouls !== souls) throw Error('Public fixture capacity changed before readiness.');
     const table = (await seats[0].cli('find', 'dinner-table')).found?.find(x => !x.kind?.startsWith('souls:body'));
     const hall = (await seats[0].cli('find', 'lab-presentation-hall')).found?.find(x => !x.kind?.startsWith('souls:body'));
     if (!table?.id || !hall?.id || !viewer.node(table.id) || !viewer.node(hall.id)) throw Error('Public dinner/hall binding unavailable.');
-    return { f, old, viewer, seats, shared, keptInbox: runtime.keptInbox, bindings: { dinner: table.id, hall: hall.id }, close };
+    return { f, old, viewer, seats, shared, capacity, keptInbox: runtime.keptInbox, bindings: { dinner: table.id, hall: hall.id }, close };
   } catch (e) { await close(); throw e; }
 }

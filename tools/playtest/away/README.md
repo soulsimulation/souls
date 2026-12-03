@@ -262,6 +262,73 @@ offline addressed-word capture and reconnect check must prove actual replay,
 original time/age and absence of an opt-out false positive. Existing appointment
 runs without the option cannot establish kept-inbox or offline-word behavior.
 
+`inbox-readiness.mjs` prepares fresh full-world fixtures using the existing
+verified candidate manifest and native build. From the chosen harness checkout,
+the root operator starts the fixture and then its recorder in separate owned
+sessions (substitute the pinned manifest and fresh ignored output):
+
+```sh
+node tools/playtest/away/inbox-readiness.mjs run --manifest "$CANDIDATE_MANIFEST" --out "$OUT_ON" --feature on
+node tools/playtest/away/observe.mjs --session "$OUT_ON/fixture-ready.json" --unmeasured
+```
+
+No director, owner ask, model or job is started. The runner waits for film
+readiness, stages untagged target/sender/recipient clients, turns away off,
+quits the target and control recipient, and verifies their exact public-status
+PIDs have exited before speech. The addressed public marker includes Alder's
+registered name: `--to` alone is insufficient for native named-word capture.
+Another marker is privately whispered to the control recipient. Both remain
+offline for at least sixty real seconds by default (`--offline-ms` can extend
+the interval). Public `pending` reconnects each and supplies repeated checked
+snapshots. Recipient isolation requires positive replay to the control recipient
+and absence across the two recipient scopes. The runner compares original
+`saidAt` to public speech time, checks `ageMs` and untrusted/old-word provenance,
+and counts unique IDs rather than repeated open-item listings. It checks the
+actual opt-in launch journal against native and wrapper hashes.
+
+Public `listen` is recorded, but the pinned formatter omits its inbox envelope;
+that channel stays explicitly UNKNOWN. Missing public envelopes or other
+unsupported evidence cannot become a pass. Run outputs retain private local
+diagnostics; do not publish them without the publication check. On the runner's
+request, the root operator writes `stop-film` under `readiness-camera` and waits
+for the recorder to finish. Only a clean observer result permits a final
+readiness result and fixture cleanup. The film must cover the final public
+evidence and listen completion, not merely have started successfully. Cleanup
+also probes every recorded owned daemon PID for exit after the fixture close;
+a resolved stop call is insufficient. A live or reused PID leaves cleanup
+UNKNOWN and is never killed by this verification. The operator must retain both
+process owners through that close. Interrupted recording leaves readiness UNKNOWN.
+
+Repeat with a fresh `OUT_OFF` and `--feature off`, using the same manifest and
+the same recorder procedure. Compare the two completed results:
+
+```sh
+node tools/playtest/away/inbox-readiness.mjs compare --on "$OUT_ON/readiness-result.json" --off "$OUT_OFF/readiness-result.json"
+```
+
+The comparison requires distinct fresh fixture identities, matching manifest
+and native hashes, and clean recorder closure. Feature-off checks absence of
+kept replay, without misclassifying ordinary historical world text. These are
+unmeasured readiness diagnostics: behavioral, quiet-machine, closed-lid and
+full-world gateway restart proofs remain UNKNOWN. No store, token or profile
+file is read or fabricated by the runner.
+
+## Larger fixture casts
+
+`session.mjs --souls 21` requests twenty-one directory-paired Souls through the
+same public pairing and join path. Omit the option for the unchanged default
+eight, in homes of five and three. Larger casts add independent owner homes
+of at most five Souls; they do not add directors or unattended authority.
+Invalid counts refuse before output or artifact access. There is no added
+product population limit.
+
+`fixture-ready.json` records `capacity.requestedSouls`, `pairedSouls`,
+`publicSouls`, `ownerHomes` and `homeSoulCounts`. Readiness requires every
+requested body's presence in the public viewer. These counts cover the paired
+fixture cast; they do not prove concurrent director coverage or performance.
+Use the same explicit cast size in both comparison arms and measure even and
+uneven activity separately when claiming a scaling effect.
+
 Wait for `controller-result.json`, then close the film before writing `stop`.
 Timed interventions and an intact controller result are prerequisites to
 independent scene scoring. They cannot substitute for an uncut film, checked

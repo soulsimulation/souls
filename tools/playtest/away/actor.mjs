@@ -1,7 +1,7 @@
 // Transparent fixture transport. No home records or credentials are copied.
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export function installBridge({ folder, home, queue, model, maxWallMs = 600_000, source = 'integrated-dispatcher', revision = null }) {
@@ -19,6 +19,8 @@ export function installBridge({ folder, home, queue, model, maxWallMs = 600_000,
 // The authority is embedded once per actor. A stale actor can never become an
 // untagged owner merely because a later request is being served.
 export function prepareActor({ folder, home, client, skill, pkg, bridgeBin, authority = {}, commandScope = join(folder, 'commands'), servedHashes = null }) {
+  folder = resolve(folder);
+  commandScope = resolve(commandScope);
   if (Object.keys(authority).some(k => !k.startsWith('SOULS_AWAY_'))) throw Error('Only away authority may be supplied.');
   if (Object.keys(authority).length && (!authority.SOULS_AWAY_TURN_ID || !authority.SOULS_AWAY_GENERATION)) throw Error('Away authority must include turn and generation.');
   if (servedHashes) for (const [key, file] of [['servedClient', client], ['servedSkill', skill]]) {

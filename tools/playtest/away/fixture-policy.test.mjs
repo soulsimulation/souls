@@ -9,3 +9,7 @@ test('dinner and talk require the same public calendar prelude in either product
   assert.equal(session.calendarMinutes(session.sessionScene('direct-versus-review', 'gpt-6.1-terra', true)), 5);
   assert.equal(session.calendarMinutes(session.sessionScene('five-souls', 'gpt-6.1-terra')), null);
 });
+
+test('session rejects invalid capacity before accessing its output or artifacts', async () => {
+  await assert.rejects(session.prepareSession({ souls: 7 }), { code: 'away-soul-count' });
+});
