@@ -473,10 +473,38 @@ fn b5_twenty_restarts_after_take_and_set_down_move_nobody() {
     let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
     c.aim(2, at);
     let before: Vec<_> = (0..3).map(|i| c.at(i)).collect();
+    let saved: BTreeMap<_, _> =
+        c.w.souls
+            .iter()
+            .zip(&before)
+            .map(|(soul, position)| (body_of(&c.w, *soul), *position))
+            .collect();
     for restart in 1..=20 {
+        let first = logged(&c.w).len();
         c.restart();
         let after: Vec<_> = (0..3).map(|i| c.at(i)).collect();
         assert_eq!(after, before, "B5: restart {restart} moved a body");
+        // Include answer-only and empty-effect records: a startup jump followed by a correction back must
+        // fail even when the live, settled position above is unchanged.
+        let mut observed = std::collections::BTreeSet::new();
+        for part in &logged(&c.w)[first..] {
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(position) = saved.get(&body) {
+                        assert_eq!(
+                            pose.position, *position,
+                            "B5: restart {restart} published a transient body move"
+                        );
+                        observed.insert(body);
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            observed,
+            saved.keys().copied().collect(),
+            "B5: restart {restart} published every restored body"
+        );
     }
 }
 
