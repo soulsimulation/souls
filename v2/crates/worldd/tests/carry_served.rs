@@ -1673,7 +1673,10 @@ async fn still(dir: &Path, bodies: &[Id]) {
     let t0 = Instant::now();
     let read = || {
         let at = stood(dir);
-        bodies.iter().map(|b| at.get(b).copied()).collect::<Vec<_>>()
+        bodies
+            .iter()
+            .map(|b| at.get(b).copied())
+            .collect::<Vec<_>>()
     };
     let mut was = read();
     loop {
