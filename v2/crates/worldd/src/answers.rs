@@ -3214,6 +3214,15 @@ impl Clock {
                     checked = Err(e);
                 }
             }
+            // A member may leave while the checker prepares a lift. Never commit an obsolete candidate.
+            if let Some(engine) = self.engine.as_ref()
+                && let Err(reason) = engine.ready_current(&r)
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.push(std::mem::take(&mut pm.maps.surfaces));
+                }
+                checked = Err(reason.into());
+            }
             // The walkers' map takes the seating as they see it (`town_part`), the replica the whole part.
             let town = checked
                 .as_ref()
