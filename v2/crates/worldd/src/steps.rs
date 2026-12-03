@@ -1604,23 +1604,43 @@ fn take_places(
     }
     let Some(axis) = load.lies_along(turn)? else {
         // A part already standing uses the same declared holds and stances as the existing standing take.
+        let sides: Vec<_> = bodies[2..]
+            .iter()
+            .copied()
+            .zip(load.side_places())
+            .collect();
         let holds = grips::assign(
             grips,
             load,
             (Vec3::ZERO, replica::pose::Quat::IDENTITY),
             bodies[0],
             bodies[1],
-            &[],
+            &sides,
         )?;
-        let holds = grips::standing(&holds, load.half);
+        let end_holds = holds
+            .get(..2)
+            .ok_or_else(|| refusal("member.grip-missing", "the standing load has no end holds"))?;
+        let ends = grips::standing(end_holds, load.half);
         let points: Vec<_> = bodies
             .iter()
-            .map(|body| {
+            .enumerate()
+            .map(|(index, body)| {
                 let hold = holds
                     .iter()
                     .find(|hold| hold.body == *body)
                     .ok_or_else(|| refusal("member.grip-missing", show(*body)))?;
-                let (point, _) = grips::stance(hold);
+                let point = if index < 2 {
+                    grips::stance(&ends[index]).0
+                } else {
+                    // Standing side carriers use their assigned hold's edge and the existing side reach.
+                    let contact = hold.middle();
+                    let side = sides[index - 2].1[1].signum();
+                    Vec3::new(
+                        contact.x,
+                        0,
+                        contact.z + side * sim::activity::carry::SIDE_REACH,
+                    )
+                };
                 turn.rotate(point)
                     .and_then(|p| origin.plus(p))
                     .map_err(|e| refusal("member.pose", format!("{e:?}")))
