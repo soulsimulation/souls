@@ -16,7 +16,8 @@
 //!   (B17, #3338). [`Kinds::check_link`] reads them: a link's type against the kinds at its ends.
 //! - **5, points:** named places in the thing's frame, `{1: name, 2: [x, y, z] in mm, 3: role, 4: yaw in mdeg}`, the
 //!   role one of `stand`, `grip`, `contact`, `outlet`, `joint`, or absent. A `joint` point is a connector (B17): where
-//!   the part joins another, with `5: its connector kind` and `6: the connector kind it mates with`.
+//!   the part joins another, with `5: its connector kind` and `6: the connector kind it mates with`. A grip may
+//!   declare `7: hand_offsets_mm`, two centered local vectors for lying hand contacts.
 //! - **6, slots** and **11, children:** what it admits, as T2 reads them (`v2/docs/world-model.md` rule 5). A slot is
 //!   its admit list, or `{1: admit list, 2: [x, y, z] in mm, 3: name}` with its place in the thing's frame (B17).
 //!
@@ -237,6 +238,8 @@ pub struct Point {
     pub yaw_mdeg: i64,
     /// A `joint` point's connector; `None` for every other role.
     pub connector: Option<Connector>,
+    /// Optional centered lying hand offsets in the part's own frame, whole millimetres.
+    pub hand_offsets_mm: Option<[[i64; 3]; 2]>,
 }
 
 /// A numbered slot: its name and place in the thing's frame when the kind gives them, and what it admits.
@@ -735,6 +738,14 @@ fn read_sections(src: &KindSource) -> Result<Sections, KindError> {
             None => 0,
             Some(v) => int(v).ok_or_else(|| why("4, the yaw, is whole millidegrees"))?,
         };
+        let hand_offsets_mm = match e.get(&7) {
+            None => None,
+            Some(value) => {
+                let pair = centered_hand_offsets(value).filter(|_| role == Some(Role::Grip))
+                    .ok_or_else(|| why("7, hand_offsets_mm, is only for a grip: two centered three-integer vectors convertible to micrometres"))?;
+                Some(pair)
+            }
+        };
         let connector = match (role, text(e.get(&5)), text(e.get(&6))) {
             (Some(Role::Joint), Some(kind), Some(mates)) => Some(Connector { kind, mates }),
             (Some(Role::Joint), _, _) => {
@@ -757,6 +768,7 @@ fn read_sections(src: &KindSource) -> Result<Sections, KindError> {
                 role,
                 yaw_mdeg,
                 connector,
+                hand_offsets_mm,
             },
         );
     }
@@ -978,6 +990,23 @@ fn texts(v: Option<&Value>) -> Option<Vec<Name>> {
         Some(Value::Array(a)) => a.iter().map(|x| text(Some(x))).collect(),
         _ => None,
     }
+}
+
+fn centered_hand_offsets(v: &Value) -> Option<[[i64; 3]; 2]> {
+    let Value::Array(pair) = v else { return None };
+    if pair.len() != 2 {
+        return None;
+    }
+    let a = xyz(&pair[0])?;
+    let b = xyz(&pair[1])?;
+    if !a.iter().chain(&b).all(|n| n.checked_mul(1000).is_some())
+        || a.iter()
+            .zip(b)
+            .any(|(a, b)| i128::from(*a) + i128::from(b) != 0)
+    {
+        return None;
+    }
+    Some([a, b])
 }
 
 fn xyz(v: &Value) -> Option<[i64; 3]> {
