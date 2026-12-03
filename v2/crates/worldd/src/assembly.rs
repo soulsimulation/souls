@@ -2478,7 +2478,7 @@ impl Assembly {
                 Err(why) => {
                     // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
                     // carries the crew there and asks again): the feed's is for a part with no such place.
-                    if r.name == "part.grip-out-of-reach"
+                    if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach")
                         && let Some(p) = admitted_from(&judged, ends, from, end, walkable)
                     {
                         self.approaches.insert(activity, (p, from.1));
@@ -2512,7 +2512,9 @@ impl Assembly {
             },
             // #5067: refused, it says where the crew's node would be admitted from, nearest where it is: the same
             // admission (`ways`) with the whole crew there, so a client carries it there and asks again.
-            (Err(mut r), None) if r.name == "part.grip-out-of-reach" => {
+            (Err(mut r), None)
+                if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
+            {
                 if let Some(p) = admitted_from(&judged, ends, from, end, walkable) {
                     self.approaches.insert(activity, (p, from.1));
                     r.detail = format!(
