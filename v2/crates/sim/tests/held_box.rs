@@ -1571,14 +1571,32 @@ for (const mode of ['keep', 'yaw', 'malformed']) {
 
 #[test]
 fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
-    use replica::edit::{Edit, Op, Ref};
+    use replica::edit::{Edit, Op, Ref, Spot};
     use replica::world_model::End;
     use sim::ground::scene::{F_WHILE_JOINED, Scene};
     use sim::links::Doors;
     use sim::walk::town::Town;
 
-    let mut outcomes = Vec::new();
-    for (field, nested) in [(12, false), (152, false), (12, true), (152, true)] {
+    for (field, case) in [12, 152].into_iter().flat_map(|field| {
+        [
+            "set",
+            "nested-set",
+            "move",
+            "container-move",
+            "set-move",
+            "move-set",
+            "turn",
+            "clear",
+            "unchanged",
+            "unrelated",
+        ]
+        .map(|case| (field, case))
+    }) {
+        let nested = matches!(
+            case,
+            "nested-set" | "container-move" | "set-move" | "move-set"
+        );
+        let blocked = !matches!(case, "clear" | "unchanged" | "unrelated");
         let mut w = CreatorGeometry::new();
         let building = w
             .live
@@ -1638,7 +1656,7 @@ fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
                 ])
             }
         };
-        let turn = if field == 12 {
+        let turn = if (field == 12) != (case == "turn") {
             Quat::IDENTITY
         } else {
             quarter_roll()
@@ -1663,7 +1681,19 @@ fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
         obstacle.position = building_at
             .point(Vec3::new(5_000_000, 6_000_000, -3_000_000))
             .unwrap();
-        w.setup(id(80), obstacle, BTreeMap::from([(field, value(false))]));
+        let mut fields = BTreeMap::from([(field, value(case == "turn"))]);
+        if case == "turn" {
+            // Both orientations have authoritative geometry; the turn changes which stored box is read.
+            fields.insert(
+                if field == 12 { 152 } else { 12 },
+                if field == 12 {
+                    row(&[0, 0, 0, 100, 0, 0, 0, 500, 0, 0, 0, 500])
+                } else {
+                    Value::Array(vec![row(&[0, 0, 500, 500, 0, -100, 100])])
+                },
+            );
+        }
+        w.setup(id(80), obstacle, fields);
         let header = w.live.header().clone();
         let seed = Part::of_effects(
             header.hash().to_bytes(),
@@ -1744,17 +1774,86 @@ fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
             town.map.spot_near(w.floor, at, 20).is_some(),
             "field {field}: floor initially walkable"
         );
+        let op = match case {
+            "move" | "container-move" | "turn" => {
+                let mut pose = if case == "container-move" {
+                    creator_pose(w.ground, 0, 0, 0, Quat::IDENTITY)
+                } else {
+                    obstacle
+                };
+                if case == "turn" {
+                    pose.orientation = if field == 12 {
+                        Quat::IDENTITY
+                    } else {
+                        quarter_roll()
+                    };
+                } else {
+                    pose.position.y -= 2_000_000;
+                }
+                Op::Move {
+                    node: Ref::Node(if case == "container-move" {
+                        id(83)
+                    } else {
+                        id(80)
+                    }),
+                    at: Spot {
+                        slot: None,
+                        position: pose.position,
+                        orientation: pose.orientation,
+                        support: pose.support,
+                    },
+                }
+            }
+            "unrelated" => Op::Set {
+                node: Ref::Node(id(80)),
+                field: 90,
+                to: Value::Uint(1),
+            },
+            _ => {
+                let mut to = value(blocked);
+                if case == "clear" {
+                    // A real geometry edit above the headroom, with no change in walkability.
+                    if let Value::Array(ref mut values) = to {
+                        if field == 152 {
+                            values[3] = Value::Uint(200);
+                        } else if let Value::Array(ref mut solid) = values[0] {
+                            solid[2] = Value::Uint(600);
+                        }
+                    }
+                }
+                Op::Set {
+                    node: Ref::Node(id(80)),
+                    field,
+                    to,
+                }
+            }
+        };
+        let ops = if matches!(case, "set-move" | "move-set") {
+            let pose = creator_pose(w.ground, 0, -100, 0, Quat::IDENTITY);
+            let moved = Op::Move {
+                node: Ref::Node(id(83)),
+                at: Spot {
+                    slot: None,
+                    position: pose.position,
+                    orientation: pose.orientation,
+                    support: pose.support,
+                },
+            };
+            if case == "set-move" {
+                vec![op, moved]
+            } else {
+                vec![moved, op]
+            }
+        } else {
+            vec![op]
+        };
         let checked = replica::edit::check(
             Edit {
                 claim: None,
                 intent: id(98),
                 actor: Actor::Creator(w.world.creator),
                 planned: w.live.version(),
-                ops: vec![Op::Set {
-                    node: Ref::Node(id(80)),
-                    field,
-                    to: value(true),
-                }],
+                ops,
             },
             &w.live,
             &w.world,
@@ -1769,16 +1868,21 @@ fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
             1,
         )
         .unwrap();
-        assert_eq!(
-            Scene::of(w.live.tree(), w.floor).unwrap_err(),
-            "a floor with no surfaces",
-            "field {field}: lowered sibling removes authoritative headroom"
-        );
+        if blocked {
+            assert_eq!(
+                Scene::of(w.live.tree(), w.floor).unwrap_err(),
+                "a floor with no surfaces",
+                "field {field} {case}: authoritative headroom"
+            );
+        } else {
+            assert!(
+                Scene::of(w.live.tree(), w.floor).is_ok(),
+                "field {field} {case}"
+            );
+        }
         let fresh = sim::routes::Map::build(w.live.tree(), w.ground, &|_| 0).unwrap();
-        assert!(
-            fresh.spot_near(w.floor, at, 20).is_none(),
-            "field {field}: fresh map has no standing place"
-        );
+        let fresh_stand = fresh.spot_near(w.floor, at, 20).is_some();
+        assert_eq!(fresh_stand, !blocked, "field {field} {case}: fresh map");
         let rebuilt = Town::rebuild(
             town.tree.frozen(),
             &header,
@@ -1788,17 +1892,77 @@ fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
             &committed.part,
         )
         .unwrap();
+        assert!(
+            !rebuilt.whole(),
+            "field {field} {case}: rebuild stays local"
+        );
+        let changed = sim::ground::changed(&town.tree, &committed.part);
+        assert_eq!(
+            changed.iter().filter(|&&node| node == building).count(),
+            usize::from(!matches!(case, "unchanged" | "unrelated")),
+            "field {field} {case}: conditional dependency is deduplicated and unchanged edits do not add it"
+        );
         town.install(rebuilt, &committed.part).unwrap();
-        outcomes.push((field, nested, town.map.spot_near(w.floor, at, 20).is_some()));
+        assert_eq!(
+            town.map.spot_near(w.floor, at, 20).is_some(),
+            fresh_stand,
+            "field {field} {case}: cached map agrees with fresh scene"
+        );
     }
+}
+
+#[test]
+fn sibling_headroom_reparent_cannot_cross_into_a_new_container() {
+    let mut tree = fixture(Quat::IDENTITY, Quat::IDENTITY, true, true);
+    let before = tree.to_state();
+    let next = tree.next();
+    let edits = [
+        Change::Create {
+            node: id(9),
+            kind: name("test:load"),
+            pose: creator_pose(id(1), 0, 0, 0, Quat::IDENTITY),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        },
+        Change::Reparent {
+            node: id(3),
+            from: Frame {
+                node: id(2),
+                slot: None,
+            },
+            pose: creator_pose(id(9), 0, 0, 0, Quat::IDENTITY),
+        },
+    ];
+    let part = Part::of_effects(
+        header().hash().to_bytes(),
+        edits
+            .into_iter()
+            .enumerate()
+            .map(|(i, change)| Effect {
+                envelope: Envelope {
+                    sequence: next + i as u64,
+                    at: 1,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: if i == 0 { id(1) } else { id(3) },
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let refused = tree.apply(&header(), &part).unwrap_err();
+    assert_eq!(refused.name, "crosses-nodes");
     assert_eq!(
-        outcomes,
-        [
-            (12, false, false),
-            (152, false, false),
-            (12, true, false),
-            (152, true, false)
-        ],
-        "cached ground must agree with the fresh scene after creator geometry edits"
+        tree.to_state(),
+        before,
+        "refused batch is atomic, including the new container"
     );
+    assert_eq!(tree.next(), next);
 }
