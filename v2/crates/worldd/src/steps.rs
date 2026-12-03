@@ -1460,6 +1460,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn last_parked_carrier_cannot_be_freed_by_removing_the_supported_load() {
+        leave_child(LeaveCase::ParkedLastHolder);
+    }
+
+    #[test]
     fn finishing_raise_publishes_its_endpoint_before_held() {
         leave_child(LeaveCase::FinishContacts);
     }
@@ -1490,6 +1495,7 @@ mod leave_tests {
         LandingRestart,
         LandingLeaves,
         ParkedDeparture,
+        ParkedLastHolder,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -1502,6 +1508,7 @@ mod leave_tests {
                 | LeaveCase::LandingRestart
                 | LeaveCase::LandingLeaves
                 | LeaveCase::ParkedDeparture
+                | LeaveCase::ParkedLastHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
         let completion = matches!(case, LeaveCase::LowerCompletion | LeaveCase::FinishContacts);
@@ -1912,7 +1919,10 @@ mod leave_tests {
                 header.clone(),
                 e.rules.clone(),
             );
-            if matches!(case, LeaveCase::ParkedDeparture) {
+            if matches!(
+                case,
+                LeaveCase::ParkedDeparture | LeaveCase::ParkedLastHolder
+            ) {
                 // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
                 let entry = replica::rules::json::parse(
                     r#"{
@@ -1968,7 +1978,10 @@ mod leave_tests {
             carry.span = 2_000_000;
             carry.log.parts.clear();
             e.carries.insert(child, carry);
-            if matches!(case, LeaveCase::ParkedDeparture) {
+            if matches!(
+                case,
+                LeaveCase::ParkedDeparture | LeaveCase::ParkedLastHolder
+            ) {
                 e.grip(
                     &mut tree,
                     child,
@@ -1987,6 +2000,7 @@ mod leave_tests {
                 | LeaveCase::LandingRestart
                 | LeaveCase::LandingLeaves
                 | LeaveCase::ParkedDeparture
+                | LeaveCase::ParkedLastHolder
         ) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
             e.out.clear();
@@ -2027,6 +2041,65 @@ mod leave_tests {
             flush(&mut e, &mut tree);
             let supported = tree.to_state();
             e.part_written(&landing, false, end, &tree);
+            if matches!(case, LeaveCase::ParkedLastHolder) {
+                // Diagnose the existing support/membership rule independently of Engine's blanket parked guard.
+                // Each write still passes Activities' Structure check and normal tree Rules commit.
+                let first = Ask {
+                    soul,
+                    intent: mint.mint().unwrap(),
+                    at: end + 1,
+                };
+                e.drop_grip(
+                    &mut tree,
+                    child,
+                    body,
+                    first.at,
+                    (first.at, Actor::Soul(soul), Cause::Intent(first.intent)),
+                );
+                e.activities.next = tree.next();
+                e.activities
+                    .leave(
+                        &mut tree,
+                        &mut c,
+                        &mut e.moves,
+                        &mut e.due,
+                        &mut e.mint,
+                        first,
+                        body,
+                        child,
+                    )
+                    .unwrap();
+                assert!(c.claims(body).unwrap().running().is_empty());
+                let contacts = holds_on(&tree, child).unwrap();
+                assert_eq!(contacts.holds.len(), 1);
+                assert_eq!(contacts.holds[0].body, partner);
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                    Some(child)
+                );
+                let mut final_candidate = tree.frozen();
+                e.activities.next = final_candidate.next();
+                let last = Ask {
+                    soul: partner_soul,
+                    intent: mint.mint().unwrap(),
+                    at: end + 2,
+                };
+                let result = e.activities.leave(
+                    &mut final_candidate,
+                    &mut c,
+                    &mut e.moves,
+                    &mut e.due,
+                    &mut e.mint,
+                    last,
+                    partner,
+                    child,
+                );
+                assert!(
+                    final_candidate.handle(load).is_some(),
+                    "final generic leave cannot delete its still-supported load: {result:?}"
+                );
+                return;
+            }
             if matches!(case, LeaveCase::ParkedDeparture) {
                 let before = tree
                     .node(tree.handle(load).unwrap())
