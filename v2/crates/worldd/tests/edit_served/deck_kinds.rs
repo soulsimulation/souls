@@ -232,12 +232,24 @@ impl Yard {
 
     // DIAG5808: every Soul's last logged place, mm from the bay's middle (diagnostic only, not a result).
     fn diag(&self, what: &str) {
-        let bodies: Vec<Id> = self.w.souls.iter().map(|s| body_of(&self.w, *s)).collect();
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let bodies: Vec<Option<Id>> = self
+            .w
+            .souls
+            .iter()
+            .map(|s| {
+                t.links_at(*s)
+                    .iter()
+                    .filter(|e| t.ty(e).as_str() == "souls:body-of")
+                    .find_map(|e| Some(t.link(e.link)?.1[0]))
+            })
+            .collect();
         let mut at = vec![None; bodies.len()];
         for p in logged(&self.w) {
             if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
                 for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                    if let Some(k) = bodies.iter().position(|x| *x == b) {
+                    if let Some(k) = bodies.iter().position(|x| *x == Some(b)) {
                         at[k] = Some((
                             pose.position.x / 1000 - self.x,
                             pose.position.z / 1000 - self.z,
