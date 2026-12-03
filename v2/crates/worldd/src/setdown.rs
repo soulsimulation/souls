@@ -372,7 +372,10 @@ impl std::fmt::Display for PartRefusal {
 
 /// The safety boundary shared by initial crew checks and the live commit guard.
 pub fn part_verdict(v: &[replica::edit::Unsafe]) -> Result<(), PartRefusal> {
-    verdict(v).map_err(PartRefusal::from)
+    verdict(v).map_err(|reason| PartRefusal {
+        reason,
+        unsafe_bodies: v.to_vec(),
+    })
 }
 
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.
