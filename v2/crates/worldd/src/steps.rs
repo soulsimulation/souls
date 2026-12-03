@@ -138,15 +138,40 @@ impl Engine {
 
 /// An idle member may only use an existing carrier's actual feet, never a generated stand point.
 fn idle_clearance_walk(
-    _activity: Id,
-    _member: &replica::activity::Member,
-    _ground: Id,
-    _at: Vec3,
-    _feet: &[Vec3],
-    _inside: &dyn Fn(Vec3) -> R<bool>,
-    _walkable: &dyn Fn(Vec3) -> bool,
+    activity: Id,
+    member: &replica::activity::Member,
+    ground: Id,
+    at: Vec3,
+    feet: &[Vec3],
+    inside: &dyn Fn(Vec3) -> R<bool>,
+    walkable: &dyn Fn(Vec3) -> bool,
 ) -> R<Option<Walk>> {
-    Ok(None)
+    if !inside(at)? {
+        return Ok(None);
+    }
+    for point in feet {
+        if !inside(*point)? && apart(at, *point) > skills::route::AT_SPOT && walkable(*point) {
+            return Ok(Some(Walk {
+                activity,
+                body: member.body,
+                soul: member.soul,
+                join: member.intent,
+                node: ground,
+                point: *point,
+                facing: sim::controller::facing_toward(at, *point)
+                    .unwrap_or(replica::pose::Quat::IDENTITY),
+                crew: false,
+                heading: None,
+            }));
+        }
+    }
+    Err(refusal(
+        "member.clearance-waiting",
+        format!(
+            "{} has no clear reachable carrier position",
+            show(member.body)
+        ),
+    ))
 }
 
 /// The parent activity whose live memberships authorize an ordinary working crew. This is provenance, not progress.
@@ -1092,6 +1117,11 @@ impl Engine {
                 return Ok(Vec::new());
             }
             if let Some(goal) = goal_of(&tree, *crew) {
+                if let Some(walk) = self.member_landing_clearance(
+                    &tree, c, town, activity, members, *crew, hands, goal,
+                )? {
+                    return Ok(vec![walk]);
+                }
                 return self.member_part(&tree, c, slots, town, now, *crew, hands, goal);
             }
             let keep = holds_on(&tree, *crew)
@@ -1240,6 +1270,123 @@ impl Engine {
         self.goals.insert(crew, false);
         self.collect(None);
         Ok(Vec::new())
+    }
+
+    /// Clear only an idle member of this parent, while the existing child holds still.
+    #[allow(clippy::too_many_arguments)]
+    fn member_landing_clearance(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        town: &sim::walk::town::Town,
+        parent: Id,
+        members: &[replica::activity::Member],
+        crew: Id,
+        hands: &[replica::activity::Member],
+        (plan, place): (Id, u64),
+    ) -> R<Option<Walk>> {
+        let Some(carry) = self.carries.get(&crew) else {
+            return Ok(None);
+        };
+        if carry.lifting()
+            || carry.lowering()
+            || hands
+                .iter()
+                .any(|m| c.carried(m.body) || c.body(m.body).is_none_or(|b| b.linear != Vec3::ZERO))
+        {
+            return Ok(None);
+        }
+        let Some(first) = hands.first() else {
+            return Ok(None);
+        };
+        let (ground, _) = stands(c, first.body)?;
+        let Some(part) = crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT) else {
+            return Ok(None);
+        };
+        let node = tree
+            .node(
+                tree.handle(part)
+                    .ok_or_else(|| refusal("part-nowhere", show(part)))?,
+            )
+            .expect("part");
+        let ph = tree
+            .handle(plan)
+            .ok_or_else(|| refusal("part-nowhere", show(plan)))?;
+        let gh = tree
+            .handle(ground)
+            .ok_or_else(|| refusal("part-nowhere", show(ground)))?;
+        let target =
+            sim::ground::scene::xform_to(tree, ph, gh).map_err(|e| refusal("member.pose", e))?;
+        let asm = self
+            .asm
+            .as_ref()
+            .ok_or_else(|| refusal("seating-off", "no assembly"))?;
+        let from = carry
+            .track
+            .last()
+            .ok_or_else(|| refusal("part.not-held", show(crew)))?;
+        let held = node
+            .place()
+            .ok_or_else(|| refusal("part.not-held", show(part)))?;
+        let turn = asm.seating_turn(
+            node.kind().as_str(),
+            tree.node(ph).expect("plan").kind().as_str(),
+            Some(place),
+            from.2
+                .then(held.orientation)
+                .map_err(|e| refusal("member.pose", format!("{e:?}")))?,
+            target.rot,
+        )?;
+        let feet: Vec<_> = hands
+            .iter()
+            .filter_map(|m| stands(c, m.body).ok())
+            .filter(|(g, _)| *g == ground)
+            .map(|(_, p)| p)
+            .collect();
+        for member in members {
+            if self.activities.holder(member.body).is_some()
+                || hands.iter().any(|h| h.body == member.body)
+            {
+                continue;
+            }
+            let Some(body) = c.body(member.body) else {
+                continue;
+            };
+            if body.pose.frame.node != ground || body.pose.frame.slot.is_some() {
+                continue;
+            }
+            let Some(build) = c.build(member.body) else {
+                continue;
+            };
+            let inside = |at| {
+                sim::ground::scene::cut_at(
+                    tree,
+                    ground,
+                    part,
+                    replica::pose::Frame {
+                        node: plan,
+                        slot: Some(place),
+                    },
+                    Vec3::ZERO,
+                    turn,
+                    build.size.radius_mm(),
+                    at,
+                )
+                .map_err(|e| refusal("member.clearance-unread", e))
+            };
+            if let Some(walk) = idle_clearance_walk(
+                parent,
+                member,
+                ground,
+                body.pose.position,
+                &feet,
+                &inside,
+                &|point| town.may_walk_to(body, point),
+            )? {
+                return Ok(Some(walk));
+            }
+        }
+        Ok(None)
     }
 
     fn member_raise_lay(
@@ -1706,6 +1853,20 @@ mod selection_tests {
                 .unwrap()
                 .is_none(),
             "actual clear feet need no new move"
+        );
+        let near_but_inside = idle_clearance_walk(
+            id(5),
+            &member,
+            id(6),
+            Vec3::new(0, 0, 490_000),
+            &[Vec3::new(0, 0, 510_000)],
+            &cut,
+            &|_| true,
+        );
+        assert_eq!(
+            near_but_inside.unwrap_err().name,
+            "member.clearance-waiting",
+            "ordinary walk tolerance must not count an occupied actual point as clear"
         );
         let refused =
             idle_clearance_walk(id(5), &member, id(6), Vec3::ZERO, &feet, &cut, &|_| false);

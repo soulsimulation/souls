@@ -1742,6 +1742,36 @@ pub fn waits_at_commit(
 }
 
 impl Assembly {
+    /// The same permitted final orientation for Put and its pre-seating body-cut query.
+    pub(crate) fn seating_turn(
+        &self,
+        part_kind: &str,
+        target_kind: &str,
+        slot: Option<u64>,
+        current: Quat,
+        target: Quat,
+    ) -> R<Quat> {
+        let pose = |e| refusal("part-pose", format!("{e:?}"));
+        let turned = match slot {
+            Some(k) => slot_turn(&self.slot_turns, target_kind, k)?,
+            None => Quat::IDENTITY,
+        };
+        if slot.is_some()
+            && self
+                .symmetric
+                .contains(replica::world_model::plain(part_kind))
+        {
+            let ax = |q: Quat| q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose);
+            let (a, b) = (ax(current)?, ax(target.then(turned).map_err(pose)?)?);
+            if i128::from(a.x) * i128::from(b.x) + i128::from(a.z) * i128::from(b.z) < 0 {
+                return turned
+                    .then(Quat::from_yaw_mdeg(180_000).map_err(pose)?)
+                    .map_err(pose);
+            }
+        }
+        Ok(turned)
+    }
+
     pub fn new(header: Header, rules: Rules, structure: Structure) -> Assembly {
         Assembly {
             symmetric: std::collections::BTreeSet::new(),
@@ -2437,30 +2467,13 @@ impl Assembly {
         let x = xform_to(tree, th, gh).map_err(|e| refusal("part-pose", e))?;
         // A part the same turned a half turn about its upright is seated turned the nearer way to how it is held now
         // (#5067: `symmetry` `front_back`).
-        let half = Quat::from_yaw_mdeg(180_000).map_err(pose)?;
-        // FOR-FABLE 10: a slot that declares a turn seats its part at it (and a part the same either way at it or a
-        // half turn from it); one that declares none, unturned.
-        let turned = match slot {
-            Some(k) => slot_turn(&self.slot_turns, tk.as_str(), k)?,
-            None => Quat::IDENTITY,
-        };
-        let seat_turn = match slot.is_some()
-            && self
-                .symmetric
-                .contains(replica::world_model::plain(pk.as_str()))
-        {
-            true => {
-                let now = from.1.then(held.orientation).map_err(pose)?;
-                let ax = |q: Quat| q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose);
-                let (a, b) = (ax(now)?, ax(x.rot.then(turned).map_err(pose)?)?);
-                if i128::from(a.x) * i128::from(b.x) + i128::from(a.z) * i128::from(b.z) < 0 {
-                    turned.then(half).map_err(pose)?
-                } else {
-                    turned
-                }
-            }
-            false => turned,
-        };
+        let seat_turn = self.seating_turn(
+            pk.as_str(),
+            tk.as_str(),
+            slot,
+            from.1.then(held.orientation).map_err(pose)?,
+            x.rot,
+        )?;
         let end = {
             let q = x
                 .rot
