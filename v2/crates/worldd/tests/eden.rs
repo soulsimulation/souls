@@ -7649,10 +7649,10 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
 /// #5796: Eden's classroom question stand (`classroom-conference-question`, its `post_question` a point at its face
 /// made from where the Soul is). The point move reaches the stand within 20 m from anywhere, or in sight up to 60 m;
 /// within 20 m it checks no sight, so walls do not stop it (`i5796_within_20_m_outside_the_classroom_wall_posts`).
-/// Born outside the classroom, 3.5 m south of its south wall and about 20 m from the stand (the refusal names the
-/// distance), a Soul is beyond 20 m and does not see the stand behind the walls: refused `out-of-reach`, and nothing
-/// moves it. It then sits on a classroom chair (about 4.4 m from the stand) and posts from it: done, and the body is
-/// still in that chair.
+/// Born outside the classroom, 3.5 m south of its south wall and about 20.04 m from the stand's centre by the
+/// template, a Soul is just beyond 20 m and does not see the stand behind the walls: refused `out-of-reach`, and
+/// nothing moves it. It then sits on a classroom chair (about 4.4 m from the stand) and posts from it: done, and the
+/// body is still in that chair.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i5796_a_seated_listener_posts_at_the_classroom_stand_and_one_outside_is_refused() {
@@ -7706,9 +7706,9 @@ fn i5796_a_seated_listener_posts_at_the_classroom_stand_and_one_outside_is_refus
 }
 
 /// #5796: within the point move's 20 m the stand is reached from anywhere, through walls: no sight is checked inside
-/// reach (#5063 is that). Born outside the classroom, 1 m south of its south wall and 3 m east of its door, so the
-/// wall, not the door, stands between it and the stand (about 17.5 m off by the template), a Soul posts: done, and
-/// nothing moves it.
+/// reach (#5063 is that). Born outside the classroom, 1 m south of its south wall and east of its door, so the wall,
+/// not the door, stands between it and the stand (about 17.6 m off by the template), a Soul posts: done, and nothing
+/// moves it.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i5796_within_20_m_outside_the_classroom_wall_posts() {
