@@ -1,0 +1,301 @@
+//! #5872: creator geometry is part of the guarded edit, before real map use.
+#![allow(clippy::disallowed_methods)]
+include!("creator_restart/support.rs");
+include!("creator_geometry/actor.rs");
+include!("creator_geometry/fixture.rs");
+const M: i64 = 1_000_000;
+
+struct Case {
+    w: Seeded,
+    _process: Served,
+    hand: Hand,
+    actor: Actor,
+    ws: Ws,
+    support: Id,
+    beam: Name,
+}
+impl Case {
+    async fn new(tag: &str) -> Self {
+        let d = scratch(tag);
+        let mut f = json::parse(&facts(&d, false)).unwrap();
+        let json::Value::Obj(top) = &mut f else {
+            panic!("facts")
+        };
+        let things = top.iter_mut().find(|(k, _)| k == "things").unwrap();
+        let json::Value::Arr(things) = &mut things.1 else {
+            panic!("things")
+        };
+        things.retain(|t| t.get("id").and_then(json::Value::str) != Some("low"));
+        let text = f.to_json();
+        let support = import_eden::load(&text).unwrap().nodes["supports"];
+        let w = seed_entries(&d, &text, 1, (-40, 35), Some(&d.join("entries")));
+        let (id, actor) = creator(0xc7);
+        static_creator(&w, id);
+        let socket = d.join("s");
+        let process = serve_with(&w, &socket, None);
+        process.line("listening ", 120);
+        let meta =
+            json::parse(&std::fs::read_to_string(w.dir.join("world.json")).unwrap()).unwrap();
+        let scope =
+            replica::encode::from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let soul = Id::new(Scope(scope), 1).unwrap();
+        let hand = Hand::new(&socket, &w, soul);
+        let (copy, _) = served_copy(&w);
+        let beam = copy
+            .header()
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("mars:rack_beam@"))
+            .unwrap()
+            .clone();
+        let (url, tokens) = gateway(&socket, &[actor]).await;
+        let ws = sign_in(&url, &tokens[0]).await;
+        Self {
+            w,
+            _process: process,
+            hand,
+            actor,
+            ws,
+            support,
+            beam,
+        }
+    }
+    fn walk(&mut self, at: Vec3) {
+        self.hand.walk_to(self.w.ground, at);
+        let got = socket_end(&mut self.hand.s);
+        assert_eq!(got.kind, 1, "walk: {got:?}");
+    }
+    fn beam_op(&self) -> Op {
+        Op::Place {
+            name: 1,
+            kind: self.beam.clone(),
+            parent: Ref::Node(self.support),
+            at: Spot {
+                slot: Some(1),
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }
+    }
+    async fn edit(&mut self, sequence: u64, ops: Vec<Op>) -> Got {
+        let (copy, _) = served_copy(&self.w);
+        send(
+            &mut self.ws,
+            edit_batch_intent(&self.w, self.actor, sequence, copy.version(), ops),
+        )
+        .await
+        .0
+    }
+}
+fn all_parts(w: &Seeded) -> Vec<replica::effects::Part> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(&r).unwrap())
+        .collect()
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn creator_thin_beam_is_recorded_and_walked_round_without_restart() {
+    let mut c = Case::new("cg-walk").await;
+    c.walk(v3(-38 * M, 0, 30 * M));
+    let got = c.edit(1, vec![c.beam_op()]).await;
+    assert_eq!(got.kind, 1, "beam placement: {got:?}");
+    let before = all_parts(&c.w).len();
+    c.walk(v3(-34 * M, 0, 30 * M));
+    let body = body_of(&c.w, c.hand.soul);
+    let rows: Vec<_> = all_parts(&c.w)[before..]
+        .iter()
+        .flat_map(|r| match r.rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => rows
+                .iter()
+                .filter_map(worldd::bodies::read_row)
+                .filter(|(b, _, _)| *b == body)
+                .map(|(_, p, _)| p.position)
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert!(rows.len() > 5, "the native walk was observed");
+    let radius = sim::ground::HUMAN_RADIUS * 1000;
+    for row in rows {
+        let dx = ((row.x + 36 * M).abs() - 25_500).max(0);
+        let dz = ((row.z - 30 * M).abs() - 1_371_500).max(0);
+        assert!(
+            i128::from(dx).pow(2) + i128::from(dz).pow(2) >= i128::from(radius).pow(2),
+            "body crossed the newly placed beam: {row:?}"
+        );
+    }
+    let (copy, _) = served_copy(&c.w);
+    let beam = got.names[&1];
+    assert_eq!(
+        copy.tree().to_state().nodes[&beam]
+            .fields
+            .get(&sim::ground::scene::F_SOLIDS),
+        Some(&Value::Array(vec![Value::Array(
+            [0, 0, 25, 1371, 0, 0, 102].map(Value::Uint).to_vec()
+        )]))
+    );
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn creator_thin_beam_bury_refusal_preserves_tree_and_body() {
+    let mut c = Case::new("cg-bury").await;
+    c.walk(v3(-36 * M, 0, 30 * M));
+    let (before, _) = served_copy(&c.w);
+    let body = body_of(&c.w, c.hand.soul);
+    let at = body_at(&c.w, body);
+    let got = c.edit(1, vec![c.beam_op()]).await;
+    refused_as(&got, "edit.would-bury", "a new beam cannot bury a body");
+    let (after, _) = served_copy(&c.w);
+    assert_eq!(before.version(), after.version());
+    assert_eq!(before.tree().to_state(), after.tree().to_state());
+    assert_eq!(body_at(&c.w, body), at);
+}
+
+fn thin_record(height: u64, carry: bool) -> String {
+    format!(
+        r#"{{"format":"souls-entry/1","kind":"maker:{}","owner":"thing",
+        "points":{{"left":{{"role":"grip","at_mm":[0,50,-1000]}},"right":{{"role":"grip","at_mm":[0,50,1000]}}}},
+        "geometry":{{"bounds_mm":[600,{height},2000]}},"motion":{{"how":"{}"}},"loose":{{"ever":true}}}}"#,
+        if carry { "thin" } else { "fixed" },
+        if carry { "two_hands" } else { "fixed" }
+    )
+}
+fn define(w: &Seeded, name: u64, record: &str) -> Op {
+    use replica::kinds::defined;
+    Op::Place {
+        name,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+    }
+}
+fn loose(w: &Seeded, name: u64, kind: &str, fields: BTreeMap<u64, Value>) -> Op {
+    Op::Place {
+        name,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: v3((-46 + name as i64 * 2) * M, 0, 45 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields,
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn same_batch_and_stored_exact_entries_preserve_explicit_geometry() {
+    use replica::kinds::defined;
+    use sim::ground::scene::F_SOLIDS;
+    let mut c = Case::new("cg-entry").await;
+    let records = [
+        thin_record(100, true),
+        thin_record(120, true),
+        thin_record(100, false),
+    ];
+    let defs: Vec<_> = records
+        .iter()
+        .map(|r| defined::read(r.as_bytes(), &|_| false).unwrap())
+        .collect();
+    assert_ne!(
+        defs[0].full, defs[1].full,
+        "two exact revisions of one plain kind"
+    );
+    let empty = Value::Array(Vec::new());
+    let authored = Value::Array(vec![Value::Array(
+        [0, 0, 10, 20, 0, 0, 30].map(Value::Uint).to_vec(),
+    )]);
+    let mut ops: Vec<_> = records
+        .iter()
+        .enumerate()
+        .map(|(i, r)| define(&c.w, 10 + i as u64, r))
+        .collect();
+    ops.extend([
+        loose(&c.w, 1, &defs[0].full, BTreeMap::new()),
+        loose(&c.w, 2, &defs[1].full, BTreeMap::new()),
+        loose(
+            &c.w,
+            3,
+            &defs[0].full,
+            BTreeMap::from([(F_SOLIDS, empty.clone())]),
+        ),
+        loose(
+            &c.w,
+            4,
+            &defs[0].full,
+            BTreeMap::from([(F_SOLIDS, authored.clone())]),
+        ),
+        loose(&c.w, 5, &defs[2].full, BTreeMap::new()),
+    ]);
+    let got = c.edit(1, ops).await;
+    assert_eq!(got.kind, 1, "define and place atomically: {got:?}");
+    let state = served_copy(&c.w).0.tree().to_state();
+    for (name, d) in [(1, &defs[0]), (2, &defs[1])] {
+        let expected = sim::ground::scene::solids_for_entry(&d.entry)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            state.nodes[&got.names[&name]].fields.get(&F_SOLIDS),
+            Some(&expected),
+            "the exact same-batch record"
+        );
+    }
+    assert_eq!(
+        state.nodes[&got.names[&3]].fields.get(&F_SOLIDS),
+        Some(&empty)
+    );
+    assert_eq!(
+        state.nodes[&got.names[&4]].fields.get(&F_SOLIDS),
+        Some(&authored)
+    );
+    assert!(
+        !state.nodes[&got.names[&5]].fields.contains_key(&F_SOLIDS),
+        "non-carry behavior is unchanged"
+    );
+    let got = c
+        .edit(2, vec![loose(&c.w, 6, &defs[0].full, BTreeMap::new())])
+        .await;
+    assert_eq!(got.kind, 1, "place the older stored revision: {got:?}");
+    let expected = sim::ground::scene::solids_for_entry(&defs[0].entry)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        served_copy(&c.w).0.tree().to_state().nodes[&got.names[&6]]
+            .fields
+            .get(&F_SOLIDS),
+        Some(&expected)
+    );
+    let mut invalid = define(&c.w, 10, &thin_record(140, true));
+    if let Op::Place { parent, .. } = &mut invalid {
+        *parent = Ref::Node(c.w.ground);
+    }
+    let before = served_copy(&c.w).0;
+    let got = c.edit(3, vec![invalid]).await;
+    refused_as(
+        &got,
+        "kind.invalid",
+        "normal definition admission still owns the batch",
+    );
+    let after = served_copy(&c.w).0;
+    assert_eq!(before.version(), after.version());
+    assert_eq!(before.tree().to_state(), after.tree().to_state());
+}
