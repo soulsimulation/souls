@@ -3135,12 +3135,34 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &r));
             }
         }
-        for r in ready {
-            // A take changes no walker's map (`crate::assembly::Ready::town_part`): written at the next tick as it is.
-            if r.step == crate::assembly::Step::Taken {
-                self.seated.push((r, Ok(None)));
-                continue;
+        for mut r in ready {
+            // Resolve resting geometry on the exact post-part state before the checker cuts its maps. The
+            // resulting facts join the canonical part as well; neither reader invents a second geometry state.
+            let geometry = (|| {
+                let Some(engine) = self.engine.as_ref() else {
+                    return Ok(Vec::new());
+                };
+                let mut tree = self.replica.tree().frozen();
+                let mut effects = r.effects.clone();
+                for (k, effect) in effects.iter_mut().enumerate() {
+                    effect.envelope.sequence = tree.next() + k as u64;
+                }
+                tree.apply(
+                    self.replica.header(),
+                    &part_of(self.replica.header(), &effects)?,
+                )?;
+                let at = effects.last().map_or(0, |effect| effect.envelope.at);
+                engine.resting_solids(&tree, at)
+            })();
+            match geometry {
+                Ok(effects) => r.effects.extend(effects),
+                Err(reason) => {
+                    self.seated.push((r, Err(reason)));
+                    continue;
+                }
             }
+            // Taking also changes the load and crew frames. Prepare those same transfers before committing
+            // them, so a later lowering never starts from the walkers' former held frame.
             let job = CheckJob::Part(Box::new((r, self.replica.version())));
             match &self.edits {
                 Some(tx) => match tx.send(job) {
@@ -3191,6 +3213,15 @@ impl Clock {
                     kept.push(std::mem::take(&mut pm.maps.surfaces));
                     checked = Err(e);
                 }
+            }
+            // A member may leave while the checker prepares a lift. Never commit an obsolete candidate.
+            if let Some(engine) = self.engine.as_ref()
+                && let Err(reason) = engine.ready_current(&r)
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.push(std::mem::take(&mut pm.maps.surfaces));
+                }
+                checked = Err(reason);
             }
             // The walkers' map takes the seating as they see it (`town_part`), the replica the whole part.
             let town = checked
@@ -3258,7 +3289,11 @@ impl Clock {
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
-            let open = self.open.get(&r.intent).map(|o| (o.actor, o.sequence));
+            let open = r.answer_intent().and_then(|intent| {
+                self.open
+                    .get(&intent)
+                    .map(|o| (intent, o.actor, o.sequence))
+            });
             match done {
                 Ok(part) => {
                     self.unsealed = true;
@@ -3268,8 +3303,7 @@ impl Clock {
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
                     self.parts.push(part);
-                    if let Some((actor, sequence)) = open {
-                        let id = r.intent;
+                    if let Some((id, actor, sequence)) = open {
                         self.end(id, |k| Answer::Receipt {
                             actor,
                             sequence,
@@ -3281,8 +3315,8 @@ impl Clock {
                 }
                 Err(e) => {
                     eprintln!("worldd: a crew's part was not written: {e}");
-                    if let Some((actor, sequence)) = open {
-                        self.end(r.intent, |c| c.refused(actor, sequence, &e));
+                    if let Some((id, actor, sequence)) = open {
+                        self.end(id, |c| c.refused(actor, sequence, &e));
                     }
                 }
             }
