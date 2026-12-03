@@ -2497,6 +2497,35 @@ impl Bodies {
                     if crowd {
                         self.short.insert(id);
                     }
+                    if !crowd {
+                        let g = self.runner.granted.get(&body).copied();
+                        let reach = self.pose(body).and_then(|from| {
+                            self.town
+                                .view_for(body)
+                                .ok()
+                                .and_then(|v| v.stand_reached(t, p, from))
+                        });
+                        let moving = self.runner.running_bodies();
+                        eprintln!(
+                            "DIAG5760 walker={body:?} node={t:?} point={p:?} granted={g:?} gap={:?} taken={:?} \
+                             nearest={:?} reach={reach:?} pose={:?} mm={mm}",
+                            g.and_then(|g| self.gap_to(body, t, g)),
+                            self.taken_by(body, t, p),
+                            self.nearest_other(body, t, p),
+                            self.pose(body)
+                        );
+                        for m in self.runner.controller.bodies() {
+                            eprintln!(
+                                "DIAG5760   other={:?} node={:?} pos={:?} moving={} carried={} ask={:?}",
+                                m.id,
+                                m.pose.frame.node,
+                                m.pose.position,
+                                moving.contains(&m.id),
+                                self.runner.controller.carried(m.id),
+                                self.runner.asks.get(&m.id).map(|(a, _)| (a.node, a.at))
+                            );
+                        }
+                    }
                     self.stopped_short.insert(id, (mm, crowd));
                 }
                 self.walked_again.remove(&id);
