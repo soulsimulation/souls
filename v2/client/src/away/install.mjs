@@ -28,10 +28,15 @@ async function command(exec, name, args, missingOkay = false) {
     throw Object.assign(new Error('The operating system refused the away job change. Check its background scheduler approval, then retry away on or away off.'), { code: 'away-job-refused' });
   }
 }
-const launchAgents = () => join(homedir(), 'Library', 'LaunchAgents');
-function jobOf({ home, platform = process.platform, agentsDir = launchAgents() }) {
+/** The real LaunchAgents folder. Under the test runner it is refused, so a test that forgets agentsDir fails, never
+ * writes into the real ~/Library. */
+export function launchAgents(env = process.env) {
+  if (env.NODE_TEST_CONTEXT) throw Object.assign(new Error('A test must pass agentsDir; the real LaunchAgents folder is refused under test.'), { code: 'away-test-launchagents' });
+  return join(homedir(), 'Library', 'LaunchAgents');
+}
+function jobOf({ home, platform = process.platform, agentsDir }) {
   const key = createHash('sha256').update(home).digest('hex').slice(0, 12), id = `game.soul.away.${key}`;
-  const dir = platform === 'darwin' ? agentsDir : join(area(home), 'jobs');
+  const dir = platform === 'darwin' ? agentsDir ?? launchAgents() : join(area(home), 'jobs');
   if (!['darwin', 'linux', 'win32'].includes(platform)) throw Object.assign(new Error('Away supports macOS, Linux systemd user timers and Windows Task Scheduler.'), { code: 'away-os' });
   return { id, platform, file: join(dir, platform === 'darwin' ? `${id}.plist` : platform === 'linux' ? `${id}.timer` : `${id}.xml`), ...(platform === 'linux' ? { service: join(dir, `${id}.service`) } : {}) };
 }

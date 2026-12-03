@@ -6,9 +6,11 @@ import { jobLoaded } from './install.mjs';
 import { lock, readState, writeState, withControl } from './state.mjs';
 import { ownerBudget } from './budget.mjs';
 import { droppedLogRows, logWake, plainRow, readLog } from './log.mjs';
-/** Only Souls holding a token can be served. Only the owner's own on/off (a mode change) may start a stopped daemon:
- * the dispatcher and status ask running daemons alone, so they never restart a Soul the owner quit. */
-const askDaemon = (home) => (soul, req) => req.do === 'mode' ? call(home, soul, req) : request(runtimeOf(home, soul).socket, req);
+/** Only Souls holding a token can be served. Only the owner's own `away on` may start a stopped daemon: off, the
+ * dispatcher and status ask running daemons alone, so they never restart a Soul the owner quit. The daemon leaves no
+ * quit marker, so a crashed daemon is not restarted either; status shows it `not-running` until the owner starts it. */
+const askDaemon = (home) => (soul, req) => req.do === 'mode' && req.enabled ? call(home, soul, req) : request(runtimeOf(home, soul).socket, req);
+const notRunning = (e) => ['ENOENT', 'ECONNREFUSED'].includes(e?.code);
 const defaults = (o) => ({ ...o, souls: o.souls ?? soulsWithTokens(o.home), ask: o.ask ?? askDaemon(o.home), now: o.now ?? Date.now });
 /** `launch` (harness, command, PATH) is saved in the same write that enables; off keeps none of it. */
 export async function setMode(options, enabled, launch) {
@@ -23,7 +25,11 @@ export async function setMode(options, enabled, launch) {
       try {
         const a = await o.ask(soul, { op: 'away', do: 'mode', enabled, generation: state.generation });
         if (a.ok !== true) failures.push({ soul, code: a.code ?? 'away-mode-refused' });
-      } catch (e) { failures.push({ soul, code: e.code ?? 'daemon-unavailable' }); }
+      } catch (e) {
+        // A daemon that is not running cannot act: for off it is already off, and it is not started just to be told.
+        if (!enabled && notRunning(e)) continue;
+        failures.push({ soul, code: e.code ?? 'daemon-unavailable' });
+      }
     }
     return { ok: failures.length === 0, enabled, generation: state.generation, failures };
   });
@@ -33,7 +39,7 @@ export async function awayStatus(options) {
   const o = defaults(options), state = readState(o.home), souls = [];
   for (const soul of o.souls) {
     try { souls.push({ soul, ...await o.ask(soul, { op: 'away', do: 'snapshot' }) }); }
-    catch (e) { souls.push({ soul, connected: false, code: ['ENOENT', 'ECONNREFUSED'].includes(e.code) ? 'not-running' : e.code ?? 'daemon-unavailable' }); }
+    catch (e) { souls.push({ soul, connected: false, code: notRunning(e) ? 'not-running' : e.code ?? 'daemon-unavailable' }); }
   }
   const recent = readLog(o.home).slice(-20);
   // `enabled` is the saved switch; `job.loaded` is what the OS scheduler holds now (null: it could not say).

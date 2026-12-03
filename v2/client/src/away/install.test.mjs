@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { installJob, removeJob, detectHarness, jobLoaded } from './install.mjs';
+import { installJob, removeJob, detectHarness, jobLoaded, launchAgents } from './install.mjs';
 const root = fileURLToPath(new URL('../../../../.local/5749/', import.meta.url)); mkdirSync(root, { recursive: true });
 for (const platform of ['darwin', 'linux', 'win32']) test(`${platform} installs and removes one owner job with command adapter`, async (t) => {
   const home = mkdtempSync(join(root, `${platform}-`)); t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -41,4 +41,12 @@ test('the macOS job lives in LaunchAgents so it loads again after a restart; sta
   assert.equal(await jobLoaded({ job: timer, exec: async () => { throw Object.assign(new Error('inactive'), { code: 3, stdout: 'inactive\n' }); } }), false);
   assert.equal(await jobLoaded({ job: { id: 'game.soul.away.x', platform: 'win32' }, exec: async () => { throw Object.assign(new Error('?'), { stderr: 'ERROR: The system cannot find the file specified.' }); } }), false);
   await removeJob({ home, platform: 'darwin', job, uid: 501, exec: async () => ({ code: 0 }) }); assert.equal(existsSync(job.file), false);
+});
+test('under the test runner the real LaunchAgents folder is refused', async (t) => {
+  assert.throws(() => launchAgents({ NODE_TEST_CONTEXT: 'child-v8' }), { code: 'away-test-launchagents' });
+  assert.match(launchAgents({}), /LaunchAgents$/);
+  // Run only through node --test: there a forgotten agentsDir is refused before anything is written.
+  if (!process.env.NODE_TEST_CONTEXT) assert.fail('run this file with node --test');
+  const home = mkdtempSync(join(root, 'guard-')); t.after(() => rmSync(home, { recursive: true, force: true }));
+  await assert.rejects(installJob({ home, platform: 'darwin', uid: 501, script: '/example/souls.mjs', exec: async () => assert.fail('no scheduler call') }), { code: 'away-test-launchagents' });
 });

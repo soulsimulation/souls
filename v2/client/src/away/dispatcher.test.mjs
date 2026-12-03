@@ -81,6 +81,9 @@ test('only Souls with a token are served, and status and dispatch never start a 
   const status = await awayStatus({ home: f.home, jobLoaded: async () => true });
   assert.deepEqual(status.souls.map((s) => [s.soul, s.connected, s.code]), [['s_held', false, 'not-running']]);
   assert.equal((await dispatch({ home: f.home, monitor: false, run: () => assert.fail('no daemon runs') })).reason, 'idle');
+  // Off asks only a running daemon; one that is not running is already off and is not started to be told.
+  const off = await setMode({ home: f.home }, false);
+  assert.equal(off.ok, true); assert.deepEqual(off.failures, []);
   assert.equal(existsSync(join(f.home, 'souls', 's_held', 'runtime', 'daemon.log')), false);
 });
 test('status says when away is switched on but its background job is not loaded', async (t) => {
