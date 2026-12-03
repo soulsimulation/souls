@@ -1,0 +1,562 @@
+{
+ "name": "hamlet-village",
+ "seconds": 100,
+ "hour": "16:30",
+ "world": {
+  "template": "worlds/templates/hello-hamlet.json",
+  "map": "content/worlds/godmode-lab/map.json",
+  "rows": [
+   {
+    "def": "core/chess-table@1",
+    "entry": "eden:chess_table",
+    "forms": "own",
+    "state": {
+     "turn": "default",
+     "phase": "default",
+     "winner": "default",
+     "pieces": "default",
+     "castling": "default",
+     "en_passant": "default"
+    }
+   }
+  ],
+  "add": [
+   {
+    "op": "place",
+    "def": "core/footpath@1",
+    "name": "village-path",
+    "shape": {
+     "path": [
+      [
+       30,
+       12
+      ],
+      [
+       18,
+       9
+      ],
+      [
+       8,
+       7
+      ],
+      [
+       -8,
+       6
+      ]
+     ],
+     "width": 2
+    },
+    "params": {
+     "width": 2,
+     "material": "gravel"
+    }
+   },
+   {
+    "op": "place",
+    "def": "core/chess-table@1",
+    "name": "green-chess-table",
+    "p": [
+     -3,
+     3.5
+    ]
+   },
+   {
+    "op": "place",
+    "def": "core/bench@1",
+    "name": "green-chess-west",
+    "p": [
+     -4.5,
+     3.5
+    ],
+    "r": 1.5708
+   },
+   {
+    "op": "place",
+    "def": "core/bench@1",
+    "name": "green-chess-east",
+    "p": [
+     -1.5,
+     3.5
+    ],
+    "r": -1.5708
+   },
+   {
+    "op": "place",
+    "def": "core/bench@1",
+    "name": "green-bench",
+    "p": [
+     5,
+     0
+    ],
+    "r": 0
+   },
+   {
+    "op": "place",
+    "def": "core/lamp-post@1",
+    "name": "green-lamp-1",
+    "p": [
+     3,
+     8.8
+    ]
+   },
+   {
+    "op": "place",
+    "def": "core/lamp-post@1",
+    "name": "green-lamp-2",
+    "p": [
+     -7,
+     8.6
+    ]
+   },
+   {
+    "op": "place",
+    "def": "core/lamp-post@1",
+    "name": "green-lamp-3",
+    "p": [
+     14,
+     10.2
+    ]
+   },
+   {
+    "op": "place",
+    "def": "core/oak-tree-1-pack@1",
+    "name": "green-oak-1",
+    "p": [
+     -11,
+     11
+    ]
+   },
+   {
+    "op": "place",
+    "def": "core/oak-tree-1-pack@1",
+    "name": "green-oak-2",
+    "p": [
+     9,
+     -4
+    ]
+   },
+   {
+    "op": "place",
+    "def": "core/tree@1",
+    "name": "green-tree-1",
+    "p": [
+     -12,
+     -1
+    ]
+   },
+   {
+    "op": "place",
+    "def": "core/tree@1",
+    "name": "green-tree-2",
+    "p": [
+     12,
+     15
+    ]
+   }
+  ]
+ },
+ "souls": [
+  {
+   "id": "bc",
+   "body": "look:beach"
+  },
+  {
+   "id": "wp",
+   "body": "look:woman-punk"
+  },
+  {
+   "id": "ce",
+   "body": "centaur",
+   "away": [
+    34,
+    16
+   ]
+  },
+  {
+   "id": "kg",
+   "body": "look:king"
+  },
+  {
+   "id": "wf",
+   "body": "look:woman-formal"
+  },
+  {
+   "id": "ca",
+   "body": "look:casual"
+  },
+  {
+   "id": "wm",
+   "body": "look:woman"
+  },
+  {
+   "id": "sn",
+   "body": "snail",
+   "away": [
+    30,
+    6
+   ]
+  }
+ ],
+ "setup": [
+  {
+   "each": {
+    "bc": [
+     "walk",
+     "31,12.6",
+     "--wait"
+    ],
+    "wp": [
+     "walk",
+     "30.5,11",
+     "--wait"
+    ],
+    "ce": [
+     "walk",
+     "32.5,13.6",
+     "--wait"
+    ],
+    "kg": [
+     "act",
+     "sit:?green-bench",
+     "--wait"
+    ],
+    "wf": [
+     "act",
+     "sit:?green-bench",
+     "--wait"
+    ],
+    "ca": [
+     "walk",
+     "-6,1",
+     "--wait"
+    ],
+    "wm": [
+     "walk",
+     "0,1",
+     "--wait"
+    ],
+    "sn": [
+     "walk",
+     "8,2.5",
+     "--wait"
+    ]
+   }
+  },
+  {
+   "souls": [
+    "kg"
+   ],
+   "do": [
+    "converse",
+    "start",
+    "@wf",
+    "Lovely afternoon."
+   ]
+  },
+  {
+   "souls": [
+    "wf"
+   ],
+   "do": [
+    "wait",
+    "15"
+   ],
+   "capture": {
+    "conv": "conversation"
+   }
+  },
+  {
+   "souls": [
+    "wf"
+   ],
+   "do": [
+    "converse",
+    "accept",
+    "{conv}"
+   ]
+  }
+ ],
+ "beats": [
+  {
+   "at": 1,
+   "souls": [
+    "bc"
+   ],
+   "do": [
+    "walk",
+    "-2,7"
+   ]
+  },
+  {
+   "at": 1.6,
+   "souls": [
+    "wp"
+   ],
+   "do": [
+    "walk",
+    "-4.2,6.6"
+   ]
+  },
+  {
+   "at": 2.2,
+   "souls": [
+    "ce"
+   ],
+   "do": [
+    "walk",
+    "-3,8.4"
+   ]
+  },
+  {
+   "at": 4,
+   "souls": [
+    "ca"
+   ],
+   "do": [
+    "act",
+    "play_white:?green-chess-table"
+   ]
+  },
+  {
+   "at": 6,
+   "souls": [
+    "wm"
+   ],
+   "do": [
+    "act",
+    "play_black:?green-chess-table"
+   ]
+  },
+  {
+   "at": 20,
+   "souls": [
+    "ca"
+   ],
+   "do": [
+    "act",
+    "begin:?green-chess-table"
+   ]
+  },
+  {
+   "at": 12,
+   "souls": [
+    "kg"
+   ],
+   "do": [
+    "converse",
+    "say",
+    "{conv}",
+    "The orchard is full of apples this year."
+   ]
+  },
+  {
+   "at": 24,
+   "souls": [
+    "wf"
+   ],
+   "do": [
+    "converse",
+    "say",
+    "{conv}",
+    "We should press some cider."
+   ]
+  },
+  {
+   "at": 36,
+   "souls": [
+    "kg"
+   ],
+   "do": [
+    "converse",
+    "say",
+    "{conv}",
+    "Who is winning over there?"
+   ]
+  },
+  {
+   "at": 48,
+   "souls": [
+    "wf"
+   ],
+   "do": [
+    "converse",
+    "say",
+    "{conv}",
+    "Hard to tell. Shall we go and see?"
+   ]
+  },
+  {
+   "at": 10,
+   "souls": [
+    "sn"
+   ],
+   "do": [
+    "walk",
+    "6.5,3.4"
+   ]
+  },
+  {
+   "at": 54,
+   "souls": [
+    "kg"
+   ],
+   "do": [
+    "act",
+    "rise"
+   ],
+   "then": [
+    [
+     "walk",
+     "-0.6,6.3"
+    ]
+   ]
+  },
+  {
+   "at": 55.5,
+   "souls": [
+    "wf"
+   ],
+   "do": [
+    "act",
+    "rise"
+   ],
+   "then": [
+    [
+     "walk",
+     "0.5,5.3"
+    ]
+   ]
+  }
+ ],
+ "camera": {
+  "smooth": true,
+  "path": [
+   {
+    "at": 0,
+    "position": [
+     42,
+     11,
+     25
+    ],
+    "target": [
+     18,
+     1,
+     9
+    ],
+    "fov": 50
+   },
+   {
+    "at": 15,
+    "position": [
+     26,
+     5,
+     18
+    ],
+    "target": [
+     10,
+     1,
+     8
+    ],
+    "fov": 46
+   },
+   {
+    "at": 30,
+    "position": [
+     13,
+     3.5,
+     13
+    ],
+    "target": [
+     1,
+     1,
+     4
+    ],
+    "fov": 44
+   },
+   {
+    "at": 45,
+    "position": [
+     8.5,
+     2.0,
+     5
+    ],
+    "target": [
+     5,
+     0.9,
+     0.3
+    ],
+    "fov": 40
+   },
+   {
+    "at": 58,
+    "position": [
+     3,
+     2.4,
+     8.5
+    ],
+    "target": [
+     -3,
+     0.8,
+     3.8
+    ],
+    "fov": 40
+   },
+   {
+    "at": 68,
+    "position": [
+     -2.5,
+     3.0,
+     12
+    ],
+    "target": [
+     -3,
+     0.8,
+     4
+    ],
+    "fov": 40
+   },
+   {
+    "at": 79,
+    "position": [
+     -8.5,
+     2.4,
+     7.5
+    ],
+    "target": [
+     -3,
+     0.9,
+     3.8
+    ],
+    "fov": 40
+   },
+   {
+    "at": 89,
+    "position": [
+     -8,
+     2.6,
+     -1
+    ],
+    "target": [
+     -3,
+     0.9,
+     3.8
+    ],
+    "fov": 42
+   },
+   {
+    "at": 100,
+    "position": [
+     -6,
+     10,
+     -14
+    ],
+    "target": [
+     0,
+     1,
+     4
+    ],
+    "fov": 50
+   }
+  ]
+ }
+}

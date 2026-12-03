@@ -65,24 +65,18 @@
  ],
  "setup": [
   {
-   "souls": [
-    "ada"
-   ],
-   "do": [
-    "walk",
-    "1,38",
-    "--wait"
-   ]
-  },
-  {
-   "souls": [
-    "bo"
-   ],
-   "do": [
-    "walk",
-    "2,44",
-    "--wait"
-   ]
+   "each": {
+    "ada": [
+     "walk",
+     "1,38",
+     "--wait"
+    ],
+    "bo": [
+     "walk",
+     "2,44",
+     "--wait"
+    ]
+   }
   }
  ],
  "beats": [

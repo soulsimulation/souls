@@ -40,7 +40,8 @@ test('a take is as long as its range, its live track or its seconds, and its add
   assert.equal(takeSeconds({ fromTick: 100, toTick: 300, dt: 0.05 }, 9), 10);
   assert.equal(takeSeconds({ live: true, seconds: 4 }, 9), 4);
   assert.equal(takeSeconds(null, 9), 9);
-  assert.equal(takeUrl('http://127.0.0.1:1/w/a/', { hour: '17:30', shot: true }), 'http://127.0.0.1:1/w/a/?hour=17%3A30&track=%2F__lv%2Fshot.json');
+  assert.equal(takeUrl('http://127.0.0.1:1/w/a/', { hour: '17:30', shot: true }), 'http://127.0.0.1:1/w/a/?hour=17%3A30&track=%2F__lv%2Fshot.json&dpr=1');
+  assert.equal(takeUrl('http://127.0.0.1:1/w/a/?dpr=2', {}), 'http://127.0.0.1:1/w/a/?dpr=2', 'a pinned ratio is kept');
 });
 
 test('a span is named by moments as the page names them, and its camera is a range of take ticks', async () => {

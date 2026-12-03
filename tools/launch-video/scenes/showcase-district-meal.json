@@ -75,6 +75,15 @@
  ],
  "setup": [
   {
+   "each": {
+    "ws": [
+     "act",
+     "open:?eden-library-1-door-1",
+     "--wait"
+    ]
+   }
+  },
+  {
    "souls": [
     "ck"
    ],
@@ -98,14 +107,13 @@
    "stagger": 3
   },
   {
-   "souls": [
-    "dg"
-   ],
-   "do": [
-    "walk",
-    "75.6,-5",
-    "--wait"
-   ]
+   "each": {
+    "dg": [
+     "walk",
+     "75.6,-5",
+     "--wait"
+    ]
+   }
   }
  ],
  "beats": [
@@ -278,8 +286,8 @@
     "at": 50,
     "position": [
      74,
-     1.65,
-     -1.6
+     1.7,
+     -1.2
     ],
     "target": [
      73.6,

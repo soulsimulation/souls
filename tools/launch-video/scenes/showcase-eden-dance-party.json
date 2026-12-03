@@ -1,47 +1,302 @@
 {
-  "name": "eden-dance-party",
-  "seconds": 100,
-  "hour": "19:10",
-  "world": {
-    "template": "worlds/templates/eden-2026.json",
-    "entries": ["content/kinds/together/dance_floor.json"],
-    "add": [{ "op": "place", "def": "core/dance_floor@1", "name": "dance-floor", "p": [21, 0, 18] }]
+ "name": "eden-dance-party",
+ "seconds": 100,
+ "hour": "17:50",
+ "world": {
+  "template": "worlds/templates/eden-2026.json",
+  "entries": [
+   "content/kinds/together/dance_floor.json"
+  ],
+  "add": [
+   {
+    "op": "place",
+    "def": "core/dance_floor@1",
+    "name": "dance-floor",
+    "p": [
+     21,
+     0,
+     18
+    ]
+   }
+  ]
+ },
+ "souls": [
+  {
+   "id": "dj",
+   "body": "look:suit"
   },
-  "souls": [
-    { "id": "dj", "body": "look:suit" },
-    { "id": "pk", "body": "look:punk" },
-    { "id": "wp", "body": "look:woman-punk" },
-    { "id": "bc", "body": "look:beach" },
-    { "id": "wf", "body": "look:woman-formal" },
-    { "id": "du", "body": "duck", "away": [16, 24] },
-    { "id": "gh", "body": "ghost", "away": [27, 24] },
-    { "id": "kg", "body": "look:king" },
-    { "id": "ws", "body": "look:woman-scifi" }
-  ],
-  "setup": [
-    { "souls": ["dj"], "do": ["walk", "19,24", "--wait"] },
-    { "souls": ["pk"], "do": ["walk", "20,26", "--wait"] },
-    { "souls": ["wp"], "do": ["walk", "22,25.5", "--wait"] },
-    { "souls": ["bc"], "do": ["walk", "23.5,27", "--wait"] },
-    { "souls": ["wf"], "do": ["walk", "18.5,27.5", "--wait"] },
-    { "souls": ["du"], "do": ["walk", "17,25.5", "--wait"] },
-    { "souls": ["gh"], "do": ["walk", "25,25", "--wait"] },
-    { "souls": ["kg"], "do": ["walk", "26,28", "--wait"] },
-    { "souls": ["ws"], "do": ["walk", "16,28", "--wait"] }
-  ],
-  "beats": [
-    { "at": 1, "souls": ["dj"], "do": ["join", "?dance-floor", "dj"] },
-    { "at": 5, "souls": ["pk", "wp", "gh", "bc", "du", "wf"], "stagger": 2.5, "do": ["join", "?dance-floor"], "then": [["act", "dance", "--wait"]] },
-    { "at": 14, "souls": ["kg"], "do": ["walk", "24.6,19"], "then": [["wait", "6"], ["act", "dance", "for=80s"]] },
-    { "at": 16, "souls": ["ws"], "do": ["walk", "17.4,19.6"], "then": [["wait", "6"], ["act", "dance", "for=80s"]] }
-  ],
-  "camera": { "smooth": true, "path": [
-    { "at": 0, "position": [34, 9, 36], "target": [21, 1, 21], "fov": 50 },
-    { "at": 15, "position": [30, 5, 27], "target": [21, 1, 19], "fov": 46 },
-    { "at": 32, "position": [28.5, 3, 18.5], "target": [21, 1.1, 18.5], "fov": 42 },
-    { "at": 50, "position": [20, 3.4, 12.5], "target": [21, 1.2, 18.5], "fov": 40 },
-    { "at": 66, "position": [14.5, 2.3, 16], "target": [21, 1.1, 18.5], "fov": 38 },
-    { "at": 82, "position": [15, 2.5, 25], "target": [21, 1.1, 18.6], "fov": 40 },
-    { "at": 100, "position": [21, 12, 37], "target": [21, 1, 18], "fov": 50 }
-  ] }
+  {
+   "id": "pk",
+   "body": "look:punk"
+  },
+  {
+   "id": "wp",
+   "body": "look:woman-punk"
+  },
+  {
+   "id": "bc",
+   "body": "look:beach"
+  },
+  {
+   "id": "wf",
+   "body": "look:woman-formal"
+  },
+  {
+   "id": "du",
+   "body": "duck",
+   "away": [
+    16,
+    24
+   ]
+  },
+  {
+   "id": "gh",
+   "body": "ghost",
+   "away": [
+    27,
+    24
+   ]
+  },
+  {
+   "id": "kg",
+   "body": "look:king"
+  },
+  {
+   "id": "ws",
+   "body": "look:woman-scifi"
+  }
+ ],
+ "setup": [
+  {
+   "each": {
+    "dj": [
+     "walk",
+     "19,24",
+     "--wait"
+    ],
+    "pk": [
+     "walk",
+     "20,26",
+     "--wait"
+    ],
+    "wp": [
+     "walk",
+     "22,25.5",
+     "--wait"
+    ],
+    "bc": [
+     "walk",
+     "23.5,27",
+     "--wait"
+    ],
+    "wf": [
+     "walk",
+     "18.5,27.5",
+     "--wait"
+    ],
+    "du": [
+     "walk",
+     "17,25.5",
+     "--wait"
+    ],
+    "gh": [
+     "walk",
+     "25,25",
+     "--wait"
+    ],
+    "kg": [
+     "walk",
+     "26,28",
+     "--wait"
+    ],
+    "ws": [
+     "walk",
+     "16,28",
+     "--wait"
+    ]
+   }
+  }
+ ],
+ "beats": [
+  {
+   "at": 1,
+   "souls": [
+    "dj"
+   ],
+   "do": [
+    "join",
+    "?dance-floor",
+    "dj"
+   ]
+  },
+  {
+   "at": 5,
+   "souls": [
+    "pk",
+    "wp",
+    "gh",
+    "bc",
+    "du",
+    "wf"
+   ],
+   "stagger": 4,
+   "do": [
+    "join",
+    "?dance-floor"
+   ],
+   "then": [
+    [
+     "act",
+     "dance",
+     "--wait"
+    ]
+   ],
+   "retry": 6
+  },
+  {
+   "at": 14,
+   "souls": [
+    "kg"
+   ],
+   "do": [
+    "walk",
+    "24.6,19"
+   ],
+   "then": [
+    [
+     "wait",
+     "6"
+    ],
+    [
+     "act",
+     "dance",
+     "for=80s"
+    ]
+   ]
+  },
+  {
+   "at": 16,
+   "souls": [
+    "ws"
+   ],
+   "do": [
+    "walk",
+    "17.4,19.6"
+   ],
+   "then": [
+    [
+     "wait",
+     "6"
+    ],
+    [
+     "act",
+     "dance",
+     "for=80s"
+    ]
+   ]
+  }
+ ],
+ "camera": {
+  "smooth": true,
+  "path": [
+   {
+    "at": 0,
+    "position": [
+     8,
+     9,
+     34
+    ],
+    "target": [
+     20,
+     1,
+     20
+    ],
+    "fov": 50
+   },
+   {
+    "at": 15,
+    "position": [
+     11,
+     5,
+     28
+    ],
+    "target": [
+     20.5,
+     1,
+     19
+    ],
+    "fov": 46
+   },
+   {
+    "at": 32,
+    "position": [
+     13,
+     3,
+     22
+    ],
+    "target": [
+     21,
+     1.1,
+     18.5
+    ],
+    "fov": 42
+   },
+   {
+    "at": 50,
+    "position": [
+     19,
+     3.6,
+     12.5
+    ],
+    "target": [
+     21,
+     1.2,
+     18.5
+    ],
+    "fov": 40
+   },
+   {
+    "at": 66,
+    "position": [
+     25.5,
+     2.4,
+     17
+    ],
+    "target": [
+     21,
+     1.1,
+     18.6
+    ],
+    "fov": 40
+   },
+   {
+    "at": 82,
+    "position": [
+     24,
+     2.6,
+     25
+    ],
+    "target": [
+     21,
+     1.1,
+     18.6
+    ],
+    "fov": 40
+   },
+   {
+    "at": 100,
+    "position": [
+     14,
+     11,
+     36
+    ],
+    "target": [
+     21,
+     1,
+     18
+    ],
+    "fov": 50
+   }
+  ]
+ }
 }
