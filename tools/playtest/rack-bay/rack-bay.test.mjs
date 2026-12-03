@@ -16,6 +16,7 @@ test('the template exports its yard in the construction kinds, frames in the sta
     const yard = f.things.filter((t) => /^mars:(frame_stand|rack_upright|rack_beam|rack_bay)$/.test(kind[t.ref]));
     assert.deepEqual(yard.map((t) => [t.name, kind[t.ref]]).sort(), [
       ['frame-stand', 'mars:frame_stand'], ['rack-bay', 'mars:rack_bay'], ['rack-beam-1', 'mars:rack_beam'], ['rack-beam-2', 'mars:rack_beam'],
+      ['rack-beam-3', 'mars:rack_beam'], ['rack-beam-4', 'mars:rack_beam'],
       ['rack-frame-1', 'mars:rack_upright'], ['rack-frame-2', 'mars:rack_upright']]);
     const by = Object.fromEntries(yard.map((t) => [t.name, t]));
     assert.deepEqual(by['frame-stand'].slots.map((s) => [s.n, s.id]), [[1, 'frame_1'], [2, 'frame_2']], "the stand's slots in its entry's order");

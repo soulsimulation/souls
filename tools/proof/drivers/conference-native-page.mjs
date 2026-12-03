@@ -119,7 +119,7 @@ export async function conferencePublicLecture({ paths, recipe, nativeLecture }) 
 export async function conferenceNativeLectureBinding({ checkout, nativeLecture, node, name }) {
   assert(typeof checkout === 'string' && nativeLecture && node?.id === nativeLecture, 'conference native lectern binding missing');
   assert.equal(name, 'presentation-lectern', 'conference native lectern name differs');
-  assert.equal(node.kind.split('@')[0], 'eden:hall_lecture', 'conference native lectern kind differs');
+  assert.equal(node.kind.split('@')[0], 'eden:screen_lecture', 'conference native lectern kind differs');
   const file = join(checkout, 'apps/web/src/v2-engine/layer-draws.ts');
   const { OLD_ENTITY, layerDraws } = await import(pathToFileURL(file).href);
   let entity, mapping;
@@ -148,10 +148,10 @@ export function conferenceLecternIdentity(world, binding, drawnLoad) {
     const matches = entities.filter(e => e.id === binding.entity);
     if (matches.length !== 1) throw Error('conference mapped lectern identity missing or ambiguous');
     const entity = matches[0];
-    if (entity.name !== undefined && entity.name !== binding.nativeName || binding.def && entity.def !== binding.def || model.resolvedDef(entity.def)?.name !== 'core-hall_lecture') throw Error('conference mapped lectern name or kind differs');
+    if (entity.name !== undefined && entity.name !== binding.nativeName || binding.def && entity.def !== binding.def || model.resolvedDef(entity.def)?.name !== 'core-screen_lecture') throw Error('conference mapped lectern name or kind differs');
     const load = drawnLoad(world.layer, world.scene, entity.id);
     if (load.entity !== entity.id || !Number.isInteger(load.parts) || load.parts < 1) throw Error('conference mapped lectern geometry unavailable');
-    witness.matched = { id: entity.id, name: entity.name, def: entity.def, resolvedDef: 'core-hall_lecture',
+    witness.matched = { id: entity.id, name: entity.name, def: entity.def, resolvedDef: 'core-screen_lecture',
       source: load.source, parts: load.parts, root: load.matrix.toArray() };
     return { ok: true, witness };
   } catch (error) { return { ok: false, witness, error: String(error) }; }
@@ -536,7 +536,7 @@ export async function prepare({ base, paths, recipe, signal }) {
     return (answer.found ?? []).filter(n => n.kind.split('@')[0] === kind);
   };
   const [lecterns, questions, benches] = await Promise.all([
-    find('presentation-lectern', 'eden:hall_lecture'), find('question-stand', 'eden:conference_question'), find('audience', 'eden:bench'),
+    find('presentation-lectern', 'eden:screen_lecture'), find('question-stand', 'eden:conference_question'), find('audience', 'eden:bench'),
   ]);
   state.fixtures = conferenceFixtures({ lecterns, questions, benches });
   const nativeLecture = await conferencePublicLecture({ paths, recipe, nativeLecture: state.fixtures.lecture });
@@ -615,7 +615,7 @@ export async function beforeNavigation({ paths, page, base }) {
   const geometryURL = new URL('/__proof/conference-clearance.mjs', base).href;
   await page.route(geometryURL, route => route.fulfill({ status: 200, contentType: 'text/javascript', body: conferenceGeometryModule() }));
   state.geometryURL = geometryURL;
-  const entryBytes = readFileSync(new URL('../../../content/kinds/hall/lecture.json', import.meta.url));
+  const entryBytes = readFileSync(new URL('../../../content/kinds/hall/screen_lecture.json', import.meta.url));
   state.lecternEntry = { kind: JSON.parse(entryBytes).kind, sha256: createHash('sha256').update(entryBytes).digest('hex') };
   const response = r => { if (new URL(r.url()).origin === new URL(base).origin && /\/people-kit-[^/]+\.js$/.test(new URL(r.url()).pathname)) state.kitURL = r.url(); };
   page.on('response', response);

@@ -89,6 +89,8 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 
 /// How far a leg's end may lie off the ground and still be aimed at, mm: a link's end on its piece's edge.
 const AT_EDGE: i64 = 20;
+/// How near its end a straight walk [`Town::walks_straight`] checks must come, µm: the mover's rounding.
+pub const STRAIGHT_WITHIN: i64 = 10_000;
 /// How far a crossing's landing may be moved onto the far surface, µm: less than a body's radius (#3168).
 const LAND: i64 = HUMAN_RADIUS * 1000;
 /// How far from a link's near end a crossing may be asked, µm (the walk asks within 50 mm of it, #3168).
@@ -942,6 +944,23 @@ impl Town {
             return false;
         };
         map.may_reach(a.piece, b.piece)
+    }
+
+    /// Whether `body` walks from where it stands to `to` in a straight line on its own surface for its size (#5711):
+    /// the controller's dry run of that walk ends within [`STRAIGHT_WITHIN`] of `to`, so no wall, fence or edge of
+    /// its ground lies on the way. Dry ground only; false with no surface.
+    pub fn walks_straight(&self, body: &Body, to: Vec3) -> bool {
+        let Some(s) = self
+            .surfaces_for(self.size_of(body.id))
+            .and_then(|s| s.get(&node_of(body)))
+        else {
+            return false;
+        };
+        let p = body.pose.position;
+        // In one second, at the velocity that is the whole way: the controller's dry run, moving nothing.
+        Controller::probe(s, body, walk([to.x - p.x, to.z - p.z]), 1_000_000, 0).is_ok_and(|b| {
+            dist2_xz([b.pose.position.x, b.pose.position.z], [to.x, to.z]) <= sq(STRAIGHT_WITHIN)
+        })
     }
 
     /// A successful class change invalidates that body's line; refused changes never call this.

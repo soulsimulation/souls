@@ -10,6 +10,8 @@ import { applyLook, lookKey } from './vocab-look.ts';
 export type MeshCtx = {
   /** Immutable architectural capture: no implicit camera-dependent roof/storey cuts. */
   canonicalContext?: boolean;
+  /** A preview build (God mode's ghost of an edit): drawn once, with no live hooks (#5766: a slide face is not registered). */
+  preview?: boolean;
   def: StoredDef;
   entity: Entity;
   /** Instance params with generator and def defaults filled. */

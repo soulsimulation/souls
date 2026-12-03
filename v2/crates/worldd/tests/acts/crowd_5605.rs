@@ -460,6 +460,22 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
             }
         }
     }
+    // A refused walker's neighbourhood at rest: the point and every body within 2.5 m, mm from it (#5711).
+    for k in (0..N).filter(|&k| matches!(first[k], Some((_, Err(_), _)))) {
+        let p = rows1b.get(&walker(k)).map_or(at[k], |r| r.0);
+        let rel = |q: Vec3| ((q.x - p.x) / 1000, (q.z - p.z) / 1000);
+        let near: Vec<_> = (0..N)
+            .filter(|&j| j != k)
+            .map(|j| rows1b.get(&walker(j)).map_or(at[j], |r| r.0))
+            .filter(|&q| dist(p, q) < 2_500_000)
+            .map(rel)
+            .collect();
+        println!(
+            "C5605 {label} seed {seed} w{k:02} REFUSED_AT {:?} point {:?} near {near:?}",
+            (p.x / 1000, p.z / 1000),
+            rel(target)
+        );
+    }
     let min_rest1 = closest_at_rest(&rows1b, &at, None);
     let min_done1 = closest_at_rest(&rows1b, &at, Some(&first));
     let refused1 = refusals(&first);
@@ -689,11 +705,10 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         not_away.len(),
         "every walker not walked away walks when sent again"
     );
-    // Not yet asserted for a walk refused `goal-unreachable`: it stops where it was held, which can be at the guard's
-    // room from a body at rest (#5605, 2 of 20 crowds); `min_rest_mm` above still prints it.
+    // Every body at rest, a walk refused `goal-unreachable` too: it steps back out of a body's room (#5711).
     assert!(
-        min_done1 >= 2 * R - TOL && min_done2 >= 2 * R - TOL,
-        "no two bodies at rest whose walks were done nearer than two radii less {TOL} µm: {min_done1} and {min_done2} µm"
+        min_rest1 >= 2 * R - TOL && min_rest2 >= 2 * R - TOL,
+        "no two bodies at rest nearer than two radii less {TOL} µm: {min_rest1} and {min_rest2} µm"
     );
 }
 

@@ -484,6 +484,8 @@ pub struct Ran {
     pub searched: u64,
     /// What the engine keeps for lifts' ways (0.135 R2): lifts waiting for one, and ways back not yet read.
     pub ways_kept: (usize, usize),
+    /// Nothing in hand, so the world may sleep (`Clock::still`, O2).
+    pub still: bool,
 }
 
 /// How a start found the world (K18c, #3176): from the newest checkpoint and the log after it, or the whole log.
@@ -1391,8 +1393,9 @@ struct Tick {
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
-    /// The tick's parts, handed to the sync thread once its records are on the disk (C16).
-    parts: Vec<Arc<Part>>,
+    /// The tick's parts as stored, handed to the sync thread once its records are on the disk (C16), which reads them
+    /// back. A waiting tick holds their bytes only, never their decoded form (#5707).
+    parts: Vec<Vec<u8>>,
     /// The text store's records queued by the end of the tick: on the disk before the tick's records go to the log
     /// (#4134), so the log never refers to words a crash would lose; 0 for none.
     words: u64,
@@ -2548,6 +2551,8 @@ impl Clock {
             && let Some(b) = self.bodies.as_mut()
         {
             b.agent_acted(body, now);
+            // #5774: and ends the away step off's hold on its links (its step back is dropped in `agent_acted`).
+            self.forms.acted(body);
         }
         // A leave retires the Soul's body (C3).
         if let (Actor::Soul(soul), true) =
@@ -6058,6 +6063,12 @@ impl Clock {
         for (id, how) in replaced {
             self.settle(id, how, now);
         }
+        self.answer_started(started, now);
+    }
+
+    /// The moves [`Bodies::start`] started or refused, each for its intent: a refused one ends with its refusal; a sit,
+    /// lie or rise under way is answered accepted.
+    fn answer_started(&mut self, started: Vec<(Id, R<()>)>, now: Micros) {
         for (id, r) in started {
             match r {
                 Ok(()) => {
@@ -6460,8 +6471,21 @@ impl Clock {
             })
             .collect();
         if written > 0 || !replies.is_empty() || !progress.is_empty() || !parts.is_empty() {
+            // While the log is behind (a tick still waits for the disk), this one will wait too: it holds its bytes
+            // exactly, not an encoder's room to grow (#5707). A tick the log keeps up with skips the realloc.
+            let (mut inputs, mut record) = (inputs, record);
+            let behind = self
+                .measures
+                .as_ref()
+                .is_some_and(|m| m.log_waiting.ticks() > 0);
+            if behind {
+                for b in [&mut inputs, &mut record].into_iter().flatten() {
+                    b.shrink_to_fit();
+                }
+            }
+            let parts: Vec<Vec<u8>> = parts.iter().map(|p| p.stored().to_vec()).collect();
             let size = bytes
-                + parts.iter().map(|p| p.stored().len()).sum::<usize>()
+                + parts.iter().map(Vec::len).sum::<usize>()
                 + replies.iter().map(|r| r.1.len()).sum::<usize>()
                 + progress.iter().map(|p| p.1.len()).sum::<usize>();
             let size = u64::try_from(size).unwrap_or(u64::MAX);
@@ -6580,6 +6604,27 @@ impl Clock {
         for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
             self.away.again(soul, now);
         }
+        // #5759, #5774: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent),
+        // or held standing in a standing slot a form handed it into (a speaker at its lectern), stands up; the form's
+        // links end with the seat ([`crate::acts::Acts::untie`]). Other moves its start committed are answered as any
+        // start's.
+        let mut started = Vec::new();
+        for &(soul, _) in &gone {
+            let body = self
+                .life
+                .as_ref()
+                .map_or(Some(soul), |l| l.life.body_of(soul));
+            if let Some(body) = body
+                && self
+                    .forms
+                    .still_seated(self.replica.tree(), Some(&*b), body)
+                && self.forms.stands_when_away(body)
+            {
+                self.forms.stood_away(body);
+                started.extend(b.stand_away(body));
+            }
+        }
+        self.answer_started(started, now);
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the
@@ -6675,6 +6720,7 @@ impl Clock {
             seated,
             searched: self.bodies.as_ref().map_or(0, Bodies::searched),
             ways_kept: self.engine.as_ref().map_or((0, 0), Engine::ways_kept),
+            still: self.still(),
         }
     }
 }
@@ -6855,6 +6901,7 @@ fn answer_loop<S: Storage + 'static>(
                 v.record(r);
             }
             // The sync thread's copy takes the tick once it is on the disk, before its answers leave (C16).
+            // As their stored bytes: the sync thread reads them back, off this thread (#5707).
             if !t.parts.is_empty() {
                 let _ = syncs.send(ToSync::Parts(t.parts));
             }
@@ -7958,10 +8005,10 @@ pub fn start<S: Storage + 'static>(
                         replies: Vec::new(),
                         started: None,
                         handed: None,
-                        parts: Vec::new(),
                         bare: Vec::new(),
                         words: 0,
                         ran: Some((done, c.ran())),
+                        parts: Vec::new(),
                         size: 0,
                     };
                     if let Err(e) = c.answers.send(ran)
