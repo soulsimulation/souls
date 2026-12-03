@@ -166,7 +166,7 @@ import { KeptInbox } from './inbox.mjs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
-import { QUOTED_NOTE, brief, changedBlock, heldBy, holdingOf as heldIn } from '../brief/brief.mjs';
+import { BRIEF_MOST, QUOTED_NOTE, brief, changedBlock, heldBy, holdingOf as heldIn } from '../brief/brief.mjs';
 import { STATE_WORDS_NOTE, shownState } from './shown.mjs';
 import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames, rowsOf, sequenceOf, shapesOf, takeRecords } from '../brief/copy.mjs';
 import { find } from '../find/find.mjs';
@@ -316,6 +316,14 @@ const inbox = new KeptInbox({ state, save: saveWakes, wake: inboxIds => {
   wakes.merge([{ rule: 'kept-inbox', why: 'Review kept words or inbox coverage', at: Date.now(), count: 1,
     inboxIds, priority: 'people', untrusted: true }]);
 } });
+/** The owner's `look` names the kept inbox only when it holds words or losses, and only by count: `pending` carries it. */
+const inboxNews = () => {
+  const v = inbox.view();
+  const lost = Object.values(v.losses).some(Boolean) || Object.values(v.localLosses).some(Boolean) || v.lossReports.length > 0;
+  return v.items.length || lost ? { inbox: { kept: v.items.length, lost, read: 'pending' } } : {};
+};
+// The owner's look keeps its brief under BRIEF_MOST with the answer's client clock (and inbox count) in it.
+const CLOCK_BYTES = Buffer.byteLength(`,"clientNowUtc":"${new Date(0).toISOString()}"`);
 const awayControl = new Away({ state, wakes, save: saveWakes, inbox, mail: () => [...mail.values()], barrier: () => {
   try { return JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')); }
   catch (e) { if (e.code === 'ENOENT') return null; return { enabled: false, generation: null }; }
@@ -2182,9 +2190,11 @@ async function answer(req, conn = null) {
       const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
       const fill = card ? fillableLines(rows, row, meNow(rows).metres) : [];
       return closing(card ? { ok: true, ...card, ...(fill.length ? { can_fill: fill } : {}) } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
-    } return closing({ ok: true, ...(req.away ? awayControl.brief(req.away) : { inbox: inbox.view() }) }, (rows, changes) => {
+    } const lookExtra = req.away ? awayControl.brief(req.away) : inboxNews();
+    const lookMost = BRIEF_MOST - CLOCK_BYTES - (req.away ? 0 : Buffer.byteLength(JSON.stringify(lookExtra)) - 2);
+    return closing({ ok: true, ...lookExtra }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
-      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
+      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt), most: lookMost });
       delete b.changed; // the answer's own closes it
       // Plainly, while this Soul has no body here: what it sees is the world without it, and what happens next.
       const away = (arrive(), arrival());
@@ -3126,7 +3136,12 @@ const server = createServer((c) => {
           }
           // A client wall-clock observation, sampled at response assembly after the read/wait has finished.
           // It is independent of replica sequence `at`, replica age, world `clock`, and the owner's request time.
-          if (asked?.op === 'pending' || asked?.op === 'look') out.clientNowUtc = new Date().toISOString();
+          // Placed before `changed`, which closes every answer.
+          if (asked?.op === 'pending' || asked?.op === 'look') {
+            const { changed } = out; delete out.changed;
+            out.clientNowUtc = new Date().toISOString();
+            if (changed !== undefined) out.changed = changed;
+          }
 
           // Every answer carries its age (R10); each but stats's is traced with the bytes it prints.
           const said = JSON.stringify('age' in out ? out : { ...out, ...ageNow() }) + '\n';
