@@ -60,7 +60,7 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
    A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
    it names its join as the cause. Leave is always accepted and leaves the Soul free where it stands, with a load
    it held supported by the others or safely set down. If it is the last physical holder of an unbraced standing
-   part and nobody can take over, leave safely lowers it first with support and hand contacts maintained, then
+   part or carried load and nobody can take over, leave safely lowers it first with support and hand contacts maintained, then
    frees the Soul automatically without another command. If lowering cannot proceed, the world publishes why.
    The first four expire and can be cancelled; taking part
    lasts until leave. Each is recorded as the agent's; an order is in the log, so it survives a restart.

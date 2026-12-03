@@ -16,7 +16,7 @@ A Soul's agent chooses what to take part in. It does not have to choose each obv
 - **Taking part is an order, like follow.** A Soul that joins a started activity asks for that activity's moves
   until it leaves. Each move the world gives it names its join as the cause. Leave is always accepted and leaves
   the Soul free where it stands, with any load supported. If it is the last physical holder of an unbraced standing
-  part and nobody can take over, leave safely lowers the part first, then frees the Soul automatically without
+  part or carried load and nobody can take over, leave safely lowers the part first, then frees the Soul automatically without
   another command. If lowering cannot proceed, the world publishes why; it never invents a remaining holder.
 - The world still never runs a Soul's mind. Whether to join, when to leave and what to say stay the agent's.
 - The single moves (take, lift, carry, put, raise, lower, hold, set down) stay as commands a Soul can send itself.
