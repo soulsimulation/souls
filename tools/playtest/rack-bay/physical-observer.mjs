@@ -69,3 +69,8 @@ export function startPublicObserver({root,executable,worldDir,output,anchorBody,
 }
 
 export const physicalPass = samples => samples.length > 0 && samples.every(sample => sample.proved === true && Array.isArray(sample.faults) && sample.faults.length === 0);
+
+export function physicalVerdict(samples) {
+  return {proved:samples.length>0 && samples.every(sample=>sample.proved===true),
+    pass:physicalPass(samples),faults:samples.flatMap(sample=>sample.faults??[])};
+}

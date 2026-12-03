@@ -21,10 +21,13 @@ import { isMain } from '../../lib/is-main.mjs';
 import {localOutputPath, localRuntime} from './input-path.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { startWorld, stopWorld } from '../arena/new-engine/world.mjs';
-import { CLI, REPLICA_PKG, lastJson, pairSeat, seatEnv } from '../arena/new-engine/seat.mjs';
+import { CLI, lastJson, pairSeat, seatEnv } from '../arena/new-engine/seat.mjs';
 import { clientKey, closeViewers, hookOnce, pageKey, streamViewer } from '../observer/new-engine/stream.mjs';
 import { holdersOf, poseOn, turned } from './holders.mjs';
 import { FACTS, PLAN, ROW, frameBatch, partsBatch, places } from './first-build.mjs';
+import {prebuiltArtifacts} from './build-artifacts.mjs';
+import {focusedPin} from './focused-pin.mjs';
+import {localWorldAlias} from './launch-local.mjs';
 import { pairCreator } from './rack-bay.mjs';
 
 const ID = '[0-9a-f]{32}-\\d+', POINT = '-?\\d+(?:\\.\\d+)?,-?\\d+(?:\\.\\d+)?';
@@ -218,7 +221,11 @@ async function main() {
   const dir = localOutputPath(REPO_ROOT, opt('dir') ?? ''), worldDir = join(dir, 'w');
   if (![1, 2, 3].includes(which) || !opt('dir')) { console.error('--world 1|2|3 --dir <new folder>'); return 4; }
   if (existsSync(dir)) { console.error('the folder is already there'); return 4; }
+  const artifacts = prebuiltArtifacts(REPO_ROOT, {bin:opt('bin'),pkg:opt('pkg')});
+  const pin = focusedPin(REPO_ROOT,opt('artifact-pin'),artifacts);
   const {env} = localRuntime(REPO_ROOT, dir);
+  Object.assign(env,{V2_BIN:artifacts.bin,V2_REPLICA_PKG:artifacts.pkg,V2_WEB:join(pin.checkout,'v2/web/dist')});
+  const alias = localWorldAlias(REPO_ROOT,worldDir);
   Object.assign(process.env, env);
   const t0 = Date.now(), codes = namesInSource(), events = [], samples = [], numbers = [], seats = {}, bodies = {};
   const out = { world: which, script: 'the script chooses every command: this checks the steps, not independent Souls', steps: [], reads: {}, outs: {} };
@@ -293,7 +300,8 @@ async function main() {
     log('end', { ended: out.ended, worldMoves: out.worldMoves, reasonNotKnown: out.reasonNotKnown, samples: out.samples, parts: out.parts, otherEvents: out.otherEvents, tracks: out.tracks });
     for (const w of Object.keys(seats)) await run(w, ['quit']);
     closeViewers();
-    if (world) await stopWorld(world);
+    try {if (world) await stopWorld(world);} finally {alias.close();}
+    pin.check();
   })());
   let ending = false;
   const onSignal = () => { if (ending) return; ending = true; out.ended = 'a signal'; cleanup().finally(() => process.exit(5)); };
@@ -303,11 +311,12 @@ async function main() {
   try {
     // Set up. Anything that fails here is this script's fault or the farm's, before any Soul asked for a step.
     const setup = async (what, f) => { let v; try { v = await f(); } catch (e) { throw new Setup(`${what}${e instanceof Setup ? `: ${e.message}` : ''}`); } if (!v) throw new Setup(what); return v; };
-    world = await setup('the world did not start', () => startWorld({ facts: join(REPO_ROOT, FACTS), dir: worldDir }));
+    world = await setup('the world did not start', () => startWorld({ facts: join(REPO_ROOT, FACTS), dir: alias.path, env, checkout:pin.checkout }));
+    world.dir = worldDir; // Public reads use the real ignored data path, not the launch alias.
     log('world started');
     await setup('the stream reader did not start', async () => {
-      hookOnce(REPLICA_PKG);
-      const { StreamPlayer } = await import(pathToFileURL(join(REPLICA_PKG, 'replica.js')).href);
+      hookOnce(artifacts.pkg);
+      const { StreamPlayer } = await import(pathToFileURL(join(artifacts.pkg, 'replica.js')).href);
       const { decode } = await import(pathToFileURL(join(REPO_ROOT, 'apps/web/node_modules/cborg/cborg.js')).href);
       const { unpack } = await import(pathToFileURL(join(REPO_ROOT, 'apps/web/src/v2-engine/source/sound-record.ts')).href);
       for (const name of ['play', 'playDeferred']) {
@@ -323,7 +332,7 @@ async function main() {
           return answer;
         };
       }
-      viewer = await streamViewer({ world });
+      viewer = await streamViewer({ world, pkg:artifacts.pkg });
       return viewer;
     });
     await setup('the creator', async () => {
@@ -341,7 +350,7 @@ async function main() {
     });
     if (!await viewer.until(() => { const f = frameFacts(viewer.nodes, viewer.links); return f?.onGround && f.lying; }, 30_000)) throw new Setup('the stream does not show frame_1 lying');
     for (const who of ['ada', 'bo']) {
-      seats[who] = await setup(`${who}'s pairing`, () => pairSeat({ world, dir: join(dir, 'seats'), label: who, owner: `owner-${who}` }));
+      seats[who] = await setup(`${who}'s pairing`, () => pairSeat({ world, dir: join(dir, 'seats'), label: who, pkg:artifacts.pkg, owner: `owner-${who}` }));
       const j = keep(await run(who, ['act', 'life:join', '--wait']), { codes, known });
       log(`${who}: act life:join --wait`, { ok: j.ok, code: j.code });
       bodies[who] = await setup(`${who}'s body is not in the stream`, async () => {

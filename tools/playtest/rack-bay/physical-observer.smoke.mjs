@@ -28,6 +28,8 @@ for(const entry of Object.values(fixture.entries)) {
 const header=decode(Buffer.from(fixture.header,'hex'));
 const boot=new Map([[1,Buffer.from('souls/public-boot/1')],[2,hash(facts)],[3,header.get(6)],[4,manifest],[7,hash(catalogue)]]);
 writeFileSync(join(worldDir,'boot'),encode(boot));
+if(typeof fixture.descriptors!=='string')throw Error('native fixture descriptor missing');
+writeFileSync(join(worldDir,'world.kinds'),fixture.descriptors);
 writeFileSync(join(worldDir,'facts.json'),facts);
 writeFileSync(join(worldDir,'bodies.json'),catalogue);
 const env={BRAIN_MODE:'fake',DATA_DIR:output,TMPDIR:output,SOULS_HOME:output};

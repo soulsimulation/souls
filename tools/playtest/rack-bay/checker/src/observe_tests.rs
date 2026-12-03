@@ -505,6 +505,8 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
         ("op", text("configure")),
         ("entries", entries.clone()),
         ("catalogue", text(CATALOGUE)),
+        // This fixture contains only native public categories, no imported kinds.
+        ("descriptors", text("")),
         ("catalogueAbsent", J::Bool(false)),
         (
             "entry",
@@ -605,6 +607,8 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
             obj(vec![
                 ("entries", entries),
                 ("catalogue", text(CATALOGUE)),
+        // This fixture contains only native public categories, no imported kinds.
+        ("descriptors", text("")),
                 ("anchor", text(format!("{}.8", "73".repeat(16)))),
                 ("header", text(hex(header.stored()))),
                 ("baseline", text(hex(&base))),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,realpathSync,existsSync,rmSync,symlinkSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,realpathSync,existsSync,rmSync,symlinkSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {REPO_ROOT} from '../../lib/paths.mjs';
 test('short world alias stays ignored and removes only its owned link', async () => {
@@ -12,6 +12,10 @@ test('short world alias stays ignored and removes only its owned link', async ()
   assert.ok(Buffer.byteLength(alias.path)<=48);
   assert.equal(realpathSync(alias.path),data);
   alias.close();assert.equal(existsSync(alias.path),false);assert.equal(existsSync(data),true);
+  const replaced=localWorldAlias(REPO_ROOT,data,shortRoot);
+  unlinkSync(replaced.path);mkdirSync(replaced.path);
+  replaced.close();assert.equal(existsSync(replaced.path),true);
+  rmSync(replaced.path,{recursive:true});
   assert.throws(()=>localWorldAlias(REPO_ROOT,data,REPO_ROOT),/short ignored-local/);
   rmSync(base,{recursive:true});
 });

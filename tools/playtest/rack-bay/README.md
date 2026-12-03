@@ -116,9 +116,9 @@ SHA256. `renderer` maps every file in `apps/web/dist`, `v2/web/dist`,
 matching `engineHead`. Source identities must come from the artifact owners;
 a checksum alone does not establish how a binary was built.
 
-The focused frame preserves every owner-entry field and changes only its kind
-name. An older two-holder revision is refused. The one-place plan and frame are
-added before ordinary seeding, so the actual public boot hashes their bytes.
+The focused frame preserves every owner-entry field and its original kind
+identity, including the bearing kinds’ references to it. An older two-holder revision is refused. The one-place plan is
+added before ordinary seeding alongside the pinned frame, so the actual public boot hashes their bytes.
 The output retains the supplied pin, derived entry hashes, exact public capture,
 world boot and native history. An absent catalogue remains the engine's explicit
 boot contract; no replacement catalogue or history header is invented. Two
@@ -126,3 +126,15 @@ builders join once; the setup proposer stays separate. The tool observes ten
 seconds after seating and requires a public one-holder state and history header.
 These checks do not replace the native physical observer or the page/contact
 review of the eventual uncut recording.
+
+Physical verdict coverage is sampled public state, not continuous carried motion:
+currently each drained batch is checked at its final reconstructed state. Native
+Structure support and ground escape checks cannot prove unsampled intermediate
+states. Landings are retained from authoritative world events; holder proximity
+is an observation, not an additional failure rule. Full continuous carried
+support/geometry coverage and live build acceptance remain unproved.
+
+The legacy scripted `raise-check.mjs` requires `--bin`, `--pkg`, and
+`--artifact-pin` just like the focused runtime. It uses only those prebuilt
+artifacts and an owned short alias in the repository's ignored local storage;
+startup refuses when no such alias fits the launcher's path limit.
