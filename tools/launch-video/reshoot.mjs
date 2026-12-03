@@ -116,7 +116,9 @@ export function placesAt(frames, tick) {
   const out = {};
   for (let i = 1; i < frames.length; i++) {
     const a = frames[i - 1], b = frames[i];
-    if (!(a.tick <= tick && tick <= b.tick && b.tick - a.tick < 1)) continue; // a seek or a pause between them is not a span
+    // a seek between them is not a span; up to 4 ticks (0.2 s of the world) is: a ×2 take advances about 0.7 tick a
+    // frame and a 66 ms frame 2.7 (farm run 10's 1:1 ×2 lost its middle tick to that under a 1-tick limit)
+    if (!(a.tick <= tick && tick <= b.tick && b.tick - a.tick < 4)) continue;
     const u = b.tick === a.tick ? 0 : (tick - a.tick) / (b.tick - a.tick);
     for (const id of Object.keys(a.souls)) if (b.souls[id] && !out[id]) out[id] = a.souls[id].p.map((x, k) => x + (b.souls[id].p[k] - x) * u);
   }

@@ -80,6 +80,10 @@ test('R2: the same world drawn by two cameras matches within 1 cm at three ticks
   assert.equal(sameWorld(a, b, [1000, 1050], [1100, 1400]).pass, null, 'no overlap: nothing to compare');
   // a seek between two frames is not interpolated across
   assert.deepEqual(placesAt([{ tick: 10, souls: { x: { p: [0, 0, 0] } } }, { tick: 50, souls: { x: { p: [9, 0, 0] } } }], 20), {});
+  // a ×2 take with a slow frame (2.7 ticks between two frames) is still a span (farm run 10's 1:1 ×2)
+  const x2 = framesOf(render({ step: 2 / 3 })).filter((f) => !(f.tick > 1249 && f.tick < 1251.6));
+  const fast = sameWorld(a, x2, [1000, 1400], [1000, 1400]);
+  assert.equal(fast.pass, true, JSON.stringify(fast)); assert.ok(fast.maxM < 0.01, `${fast.maxM}`);
 });
 
 test('R4: the subject off the frame under 3 s passes, 3 s or more fails; an eye under the ground or through something drawn fails', () => {
