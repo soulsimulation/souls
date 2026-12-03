@@ -137,7 +137,7 @@ impl Engine {
 }
 
 /// The parent activity whose live memberships authorize an ordinary working crew. This is provenance, not progress.
-pub const F_MEMBER_ACTIVITY: u64 = 152;
+pub const F_MEMBER_ACTIVITY: u64 = 158;
 /// An explicit leave waiting for safe support: intent, Soul, body, original leave target (parent or child).
 /// No motion phase is stored: recovery reads the real part and crew.
 pub const F_MEMBER_LEAVE: u64 = 154;

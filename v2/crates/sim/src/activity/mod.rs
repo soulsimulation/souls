@@ -285,7 +285,7 @@ pub const THING_GONE: &str = "souls:thing-gone";
 pub const EXPIRED: &str = "souls:activity-expired";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
-pub const F_MEMBER_SCOPE: u64 = 153;
+pub const F_MEMBER_SCOPE: u64 = 159;
 
 /// Who turns to face its activity's middle (#423, [`Activities::turns`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
