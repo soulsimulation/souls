@@ -653,3 +653,80 @@ fn public_body_owner_link_preserves_external_soul_without_inventing_a_node() {
         assert!(missing.to_json().contains("public link endpoint missing"));
     }
 }
+
+// Ordinary served worlds name imported descriptors independently of the richer
+// structural entry reader. Generated activity pins are explicit boot records.
+fn served_fixture() -> (Header, J, String, String, String) {
+    let source = "{1: \"test:yard\", 2: \"place\", 11: [\"thing\"]}\n{1: \"test:frame\", 2: \"thing\", 6: {}, 11: [\"thing\"], 19: \"fixture-definition\"}\n";
+    let kinds = replica::world_model::parse_kinds(source).unwrap();
+    let yard = kinds
+        .keys()
+        .find(|k| k.starts_with("test:yard@"))
+        .unwrap()
+        .clone();
+    let part = kinds
+        .keys()
+        .find(|k| k.starts_with("test:frame@"))
+        .unwrap()
+        .clone();
+    let activity = format!(
+        "test:joined@{}",
+        Hash::of(Purpose::Fixture, b"served activity").to_string()
+    );
+    let (mut header, _) = capture(&base(), &Kinds::default());
+    header.kinds = kinds
+        .keys()
+        .map(|k| named(k))
+        .chain([named(&activity)])
+        .collect();
+    let entries = json::parse(r#"{"test:frame":{"format":"souls-entry/1","kind":"test:frame","owner":"thing","geometry":{"bounds_mm":[100,100,100]}}}"#).unwrap();
+    (
+        header,
+        entries,
+        format!("{source}# souls-boot-activity {yard} {activity}\n"),
+        part,
+        activity,
+    )
+}
+
+#[test]
+fn served_generated_activity_uses_exact_public_boot_descriptor() {
+    let (header, entries, descriptor, _, activity) = served_fixture();
+    assert!(
+        served_pins(&header, &entries, &descriptor)
+            .unwrap()
+            .contains(&activity)
+    );
+}
+
+#[test]
+fn served_structural_revision_uses_runtime_descriptor_not_entry_reader_hash() {
+    let (header, entries, descriptor, part, _) = served_fixture();
+    assert!(!load_entries(&entries).unwrap().admits().contains_key(&part));
+    assert!(
+        served_pins(&header, &entries, &descriptor)
+            .unwrap()
+            .contains(&part)
+    );
+}
+
+#[test]
+fn served_descriptor_tampering_or_missing_header_binding_is_unproved() {
+    let (mut header, entries, descriptor, _, activity) = served_fixture();
+    assert!(
+        served_pins(
+            &header,
+            &entries,
+            &descriptor.replace("fixture-definition", "tampered")
+        )
+        .is_err()
+    );
+    header.kinds.retain(|k| k.as_str() != activity);
+    assert!(served_pins(&header, &entries, &descriptor).is_err());
+}
+
+#[test]
+fn served_physical_descriptor_does_not_replace_missing_entry() {
+    let (header, _, descriptor, _, _) = served_fixture();
+    assert!(served_pins(&header, &J::Obj(vec![]), &descriptor).is_err());
+}
