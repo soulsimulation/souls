@@ -2232,6 +2232,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn first_carrier_leave_cancels_its_landing_track_immediately() {
+        leave_child(LeaveCase::TrackedDeparture);
+    }
+
+    #[test]
     fn first_carrier_leaves_before_generic_lift_commit() {
         leave_child(LeaveCase::PendingLiftDeparture);
     }
@@ -2283,6 +2288,7 @@ mod leave_tests {
         LandingMismatchedContext,
         LandingMissingContext,
         ParkedDeparture,
+        TrackedDeparture,
         PendingLandingDeparture,
         PendingLiftDeparture,
         ParkedNonHolder,
@@ -2304,6 +2310,7 @@ mod leave_tests {
                 | LeaveCase::LandingMismatchedContext
                 | LeaveCase::LandingMissingContext
                 | LeaveCase::ParkedDeparture
+                | LeaveCase::TrackedDeparture
                 | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
                 | LeaveCase::ParkedNonHolder
@@ -2720,6 +2727,7 @@ mod leave_tests {
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture
+                    | LeaveCase::TrackedDeparture
                     | LeaveCase::LoweringBadContext
                     | LeaveCase::LoweringRestart
                     | LeaveCase::LandingLeaves
@@ -2877,6 +2885,7 @@ mod leave_tests {
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture
+                    | LeaveCase::TrackedDeparture
                     | LeaveCase::LoweringBadContext
                     | LeaveCase::LoweringRestart
                     | LeaveCase::LandingLeaves
@@ -2912,6 +2921,7 @@ mod leave_tests {
                 | LeaveCase::LandingMismatchedContext
                 | LeaveCase::LandingMissingContext
                 | LeaveCase::ParkedDeparture
+                | LeaveCase::TrackedDeparture
                 | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
                 | LeaveCase::ParkedNonHolder
@@ -3018,7 +3028,9 @@ mod leave_tests {
             let supported = tree.to_state();
             if matches!(
                 case,
-                LeaveCase::ParkedDeparture | LeaveCase::ParkedNonHolder
+                LeaveCase::ParkedDeparture
+                    | LeaveCase::TrackedDeparture
+                    | LeaveCase::ParkedNonHolder
             ) {
                 if matches!(case, LeaveCase::ParkedNonHolder) {
                     // A restored member record is not a physical hand. Keep the canonical single real hold.
@@ -3039,6 +3051,23 @@ mod leave_tests {
                     .unwrap()
                     .place()
                     .unwrap();
+                if matches!(case, LeaveCase::TrackedDeparture) {
+                    let from = c.body(body).unwrap().pose.position;
+                    c.carry_on(
+                        body,
+                        super::super::walk_track(
+                            ground,
+                            &crate::assembly::Walk {
+                                body,
+                                from,
+                                to: Vec3::new(from.x + 100_000, from.y, from.z),
+                                speed: 200_000,
+                            },
+                        ),
+                    )
+                    .unwrap();
+                    assert!(c.carried(body));
+                }
                 let leave = Act {
                     id: mint.mint().unwrap(),
                     soul,
@@ -3079,6 +3108,12 @@ mod leave_tests {
                     c.claims(body).unwrap().running().is_empty(),
                     "departure releases locomotion immediately"
                 );
+                if matches!(case, LeaveCase::TrackedDeparture) {
+                    assert!(
+                        !c.carried(body),
+                        "explicit leave must cancel only this activity's body track immediately"
+                    );
+                }
                 assert_eq!(e.activities.holder(partner), Some(child));
                 let contacts = holds_on(&tree, child).expect("remaining real hold");
                 assert_ne!(contacts.phase, sim::activity::carry::grips::RELEASED);
