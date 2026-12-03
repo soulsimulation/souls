@@ -5,10 +5,10 @@
 // between seeks. The node records are read as the stream worker reads them, the fields the bridge reads.
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
-import { decode, encode } from './source/profile.ts';
+import { decode } from './source/profile.ts';
+import { nodeRec } from './history-nodes.ts';
 import { coursePlaces, type CoursePlaces } from './course-samples.ts';
-import {nativeId as key,carryFields,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
-import {fieldsOf} from './source/kinds-state.ts';
+import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
 
@@ -25,9 +25,7 @@ export type HistoryMsg = { t: 'seeked'; s: Seeked } | { t: 'error'; seq: number;
 
 const post = (m: HistoryMsg) => (self as unknown as Worker).postMessage(m);
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
-const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 type IdValue = [Uint8Array, number];
-const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(num));
 const text = new TextDecoder();
 
 async function get(url: URL): Promise<Uint8Array | null> {
@@ -38,35 +36,6 @@ async function get(url: URL): Promise<Uint8Array | null> {
 async function inflate(b: Uint8Array): Promise<Uint8Array> {
   const s = new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(s).arrayBuffer());
-}
-
-function nodeRec(v: Map<number, unknown>): HistoryNode {
-  const pose = v.get(7) as Map<number, unknown> | undefined;
-  const moved = v.get(8) as Map<number, unknown> | undefined;
-  const f = (v.get(6) as Map<number, unknown>) ?? new Map();
-  const rec: HistoryNode = {
-    id: key(v.get(1) as IdValue),
-    kind: v.get(2) as string,
-    parent: v.has(3) ? key(v.get(3) as IdValue) : null,
-    slot: v.has(4) ? num(v.get(4)) : null,
-    pos: ((pose?.get(2) as unknown[]) ?? [0, 0, 0]).map(num) as HistoryNode['pos'],
-    rot: ((pose?.get(3) as unknown[]) ?? [1 << 30, 0, 0, 0]).map(num) as HistoryNode['rot'],
-    at: moved ? num(moved.get(1)) : null,
-  };
-  rec.fields=fieldsOf(f);
-  const origin=f.get(1),definition=f.get(2);
-  if(typeof origin==='string'&&definition instanceof Uint8Array){rec.defines=origin;rec.entry=definition;}
-  if(origin instanceof Uint8Array&&(typeof definition==='string'||definition instanceof Uint8Array))rec.def=typeof definition==='string'?definition:text.decode(definition);
-  if(f.get(19) instanceof Uint8Array)try{rec.params=JSON.parse(text.decode(f.get(19) as Uint8Array));}catch{ /* retained canonical defaults */ }
-  if(Array.isArray(f.get(102)))rec.defBodies=(f.get(102) as unknown[][]).flatMap(r=>r[0] instanceof Uint8Array&&r[1] instanceof Uint8Array?[[text.decode(r[0]),text.decode(r[1])] as [string,string]]:[]);
-  if (f.get(1) instanceof Uint8Array) rec.origin = text.decode(f.get(1) as Uint8Array);
-  if (f.has(13)) rec.slots = rows(f.get(13));
-  carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
-  if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
-  if (f.has(80)) rec.course = encode(f.get(80));
-  // the world node's calendar (fields 60, 61), which dates each take as the live bridge dates it
-  if (f.has(60) && f.has(61)) rec.sky = { 60: num(f.get(60)), 61: num(f.get(61)) };
-  return rec;
 }
 
 let header: Promise<Uint8Array> | null = null;

@@ -94,7 +94,8 @@ need not set off within the 0.7 s a 1 m stretch allows.
 **The crew turns with its front.** A front's walk that names the carry's heading at its goal (the walk's parameter 3,
 `[x, z]`, from the back toward the front: the client's `carry to <crew> <bay> <slot>` and `carry to <crew> the loading
 spot` send it, so a load goes into a slot or a bay square), or that goes to a pose of the way a lift found (0.135 R2:
-its front within 0.1 m of the walk's goal), turns the group: each order also names the goal and the place's offset there
+the walker's own end of it within 0.1 m of the walk's goal: the front's point for the front, the back's for the back, none
+for a side, #5791), turns the group: each order also names the goal and the place's offset there
 (parameter 5, `[goal x, goal z, x, z]`, `Follow::turning`), and the place swings about the front by the share of the way
 to the goal the front has walked, keeping its length, at most a jog's pace along its chord (`skills::close::SWING`), so
 a large turn on a short walk is a pivot that goes on after the front stops; the carrier is fed its place's own pace, so

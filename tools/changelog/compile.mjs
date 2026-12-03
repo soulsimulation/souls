@@ -19,7 +19,13 @@
 //       write CHANGELOG.md with the new section to <file> instead; the tree (CHANGELOG.md and the fragments) is left as
 //       it is. release.yml's ship job builds the web app from it (SIM_CHANGELOG_FILE), so the public changelog page
 //       shows the release it ships (#393); publish later writes the same section into the committed CHANGELOG.md.
+//   node tools/changelog/compile.mjs --proof-manifest <file> (--range <from>..<to> | --prs <prs.json>) [--version <v>]
+//       write the release proof manifest (#5782) and nothing else: each merged PR in the release that links a proof
+//       clip, with its title, author, tier, clip URLs and their `<clip>.meta.json` when the body links one. --range
+//       reads the PR numbers from the squash subjects on main (`(#n)` at the end) and their bodies through `gh api
+//       graphql`; --prs reads the same fields from a JSON array. The changelog and the fragments are not touched.
 import { isMain } from '../lib/is-main.mjs';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,9 +82,67 @@ export function insertSection(changelog, section) {
   return `${HEADER}\n${section}\n${changelog.slice(i)}`;
 }
 
-function main(argv) {
+export const PROOF_MANIFEST_SCHEMA = 'souls-release-proofs/1';
+const CLIP_EXT = /\.(mp4|webm|mov|m4v)$/i;
+
+/** One PR's manifest entry, or null when its body links no proof clip (never a placeholder). A clip is a video file
+ *  under the PR's own `https://cdn.soul.game/proofs/pr-<n>/` (where tools/proof/upload.mjs puts it); a clip linked
+ *  from another PR's folder is that PR's credit, not this one's. The tier is the body's `Tier: Tn` line, raised by a
+ *  `tier:Tn` label as tier.mjs does. `author` accepts GraphQL (`{ login }`), REST (`user.login`) or a plain login. */
+export function proofEntry(pr) {
+  const number = Number(pr.number), body = String(pr.body ?? '');
+  const own = `https://cdn.soul.game/proofs/pr-${number}/`;
+  const links = [...new Set([...body.matchAll(/https:\/\/[^\s)<>\]"'`]+/g)].map(m => m[0].replace(/[.,;:]+$/, '')))];
+  const mine = links.filter(u => u.startsWith(own) && /^[A-Za-z0-9._-]+$/.test(u.slice(own.length)));
+  const clips = mine.filter(u => CLIP_EXT.test(u)).map(url => mine.includes(`${url}.meta.json`) ? { url, meta: `${url}.meta.json` } : { url });
+  if (!clips.length) return null;
+  const labels = (Array.isArray(pr.labels) ? pr.labels : pr.labels?.nodes ?? []).map(l => typeof l === 'string' ? l : l.name);
+  const tiers = [/^\s*(?:[-*]\s*)?\**tier\**\s*:?\s*\**\s*(T[0-4])\b/im.exec(body)?.[1], ...labels.map(l => /^tier:(T[0-4])$/.exec(l)?.[1])].filter(Boolean);
+  const author = typeof pr.author === 'string' ? pr.author : pr.author?.login ?? pr.user?.login ?? null;
+  return { number, title: String(pr.title ?? ''), author, tier: tiers.sort().at(-1) ?? null, clips };
+}
+
+/** The manifest for a release: entries for merged PRs with a clip, in PR order. A PR known to be unmerged (GraphQL
+ *  `merged: false`, REST `merged_at: null`) is left out. */
+export function proofManifest(prs, { version = null, range = null } = {}) {
+  const entries = prs.filter(p => p.merged !== false && p.merged_at !== null).map(proofEntry).filter(Boolean)
+    .sort((a, b) => a.number - b.number);
+  return { schema: PROOF_MANIFEST_SCHEMA, version, range, prs: entries };
+}
+
+/** PR numbers squash-merged in a git range: the `(#n)` that ends each first-parent subject. */
+export function prNumbersInRange(range, { root, git = (args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }) } = {}) {
+  return [...new Set(git(['log', '--first-parent', '--format=%s', range]).split('\n').map(s => /\(#(\d+)\)\s*$/.exec(s)?.[1]).filter(Boolean).map(Number))];
+}
+
+/** Title, author, body, labels and merge state for PR numbers, 50 to a `gh api graphql` call. */
+export function fetchPrs(numbers, { repo = 'soulsimulation/souls', gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 << 20 }) } = {}) {
+  const [owner, name] = repo.split('/'), out = [];
+  for (let i = 0; i < numbers.length; i += 50) {
+    const part = numbers.slice(i, i + 50);
+    const fields = part.map(n => `p${n}: pullRequest(number: ${n}) { number title body merged author { login } labels(first: 30) { nodes { name } } }`).join('\n');
+    const res = JSON.parse(gh(['api', 'graphql', '-f', `query=query { repository(owner: "${owner}", name: "${name}") {\n${fields}\n} }`]));
+    out.push(...Object.values(res.data.repository).filter(Boolean));
+  }
+  return out;
+}
+
+async function writeProofManifest(opt, root) {
+  const range = opt('--range') ?? null;
+  if (!range === !opt('--prs')) { console.error('usage: compile.mjs --proof-manifest <file> (--range <from>..<to> | --prs <prs.json>) [--version <v>]'); return 2; }
+  const prs = range ? fetchPrs(prNumbersInRange(range, { root })) : JSON.parse(readFileSync(resolve(opt('--prs')), 'utf8'));
+  const manifest = proofManifest(prs, { version: opt('--version') ?? null, range });
+  const { assertPublishable } = await import('../proof/publication.mjs');
+  assertPublishable(manifest);
+  writeFileSync(resolve(opt('--proof-manifest')), `${JSON.stringify(manifest, null, 2)}\n`);
+  console.log(`proof manifest: ${manifest.prs.length} of ${prs.length} PR(s) with a proof clip -> ${opt('--proof-manifest')}`);
+  return 0;
+}
+
+async function main(argv) {
   const opt = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   const root = resolve(opt('--root') || fileURLToPath(new URL('../../', import.meta.url)));
+  if (opt('--proof-manifest')) return writeProofManifest(opt, root);
   const dir = join(root, 'changes'), file = join(root, 'CHANGELOG.md');
   const fragments = readFragments(dir); // throws on the first invalid fragment
   if (argv.includes('--check')) { console.log(`changelog: ${fragments.length} valid fragment(s)`); return 0; }
@@ -102,5 +166,5 @@ function main(argv) {
 }
 
 if (isMain(import.meta.url)) {
-  try { process.exitCode = main(process.argv.slice(2)); } catch (e) { console.error(`changelog: ${e.message}`); process.exitCode = 1; }
+  main(process.argv.slice(2)).then(code => { process.exitCode = code; }, e => { console.error(`changelog: ${e.message}`); process.exitCode = 1; });
 }
