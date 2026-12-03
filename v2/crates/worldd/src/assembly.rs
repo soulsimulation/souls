@@ -4745,7 +4745,10 @@ mod tests {
             back: stood(2, 69_267_117, -24_799_669),
             sides: &[],
         };
-        let held = (Vec3::ZERO, Quat::new(757_678_209, 0, 760_818_793, 0).unwrap());
+        let held = (
+            Vec3::ZERO,
+            Quat::new(757_678_209, 0, 760_818_793, 0).unwrap(),
+        );
         let carriers = crew.carriers(held).unwrap();
         let from = (
             Vec3::new(69_235_265, 1_050_000, -24_002_997),
@@ -4760,6 +4763,88 @@ mod tests {
         assert!(
             offered.is_some(),
             "retained yaw/feet alone must not explain the served refusal"
+        );
+        // Use the production scene cut with the exact authored beam boxes. The fixture supplies
+        // a real tree/part; only its solids are replaced, before checking this prospective pose.
+        let mut w = PutWorld::new();
+        let part = w.asm.held[&w.crew];
+        let solids = replica::encode::Value::Array(vec![replica::encode::Value::Array(
+            [0, 0, 25, 1371, 0, 0, 102]
+                .into_iter()
+                .map(replica::encode::Value::Uint)
+                .collect(),
+        )]);
+        w.asm
+            .seating
+            .write(
+                &mut w.tree,
+                w.now,
+                vec![(
+                    part,
+                    replica::world_model::Audience::Everyone,
+                    replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
+                        change: replica::effects::Change::Set {
+                            node: part,
+                            field: sim::ground::scene::F_SOLIDS,
+                            to: solids,
+                            by: None,
+                        },
+                        rest: replica::effects::Rest::new(),
+                    }]),
+                )],
+            )
+            .unwrap();
+        let clear = |at| {
+            !sim::ground::scene::cut_at(
+                &w.tree,
+                w.ground,
+                part,
+                Frame {
+                    node: w.ground,
+                    slot: None,
+                },
+                to.0,
+                Quat::IDENTITY,
+                sim::ground::HUMAN_RADIUS,
+                at,
+            )
+            .expect("the prospective beam cut")
+        };
+        let initial = Crew {
+            front: stood(1, 69_693_413, -23_206_696),
+            back: stood(2, 69_700_000, -24_800_000),
+            ..crew
+        };
+        let initial_carriers = initial.carriers(held).unwrap();
+        let initial_from = (
+            Vec3::new(69_696_706, 1_050_000, -24_003_348),
+            Quat::new(757_678_210, 0, -760_818_793, 0).unwrap(),
+        );
+        assert!(
+            admitted_clear_from(
+                &initial_carriers,
+                [id(1), id(2)],
+                initial_from,
+                to,
+                &|_, _, _| true,
+                &clear,
+                &|_| true,
+            )
+            .is_some(),
+            "the initial feet admit the final cut"
+        );
+        assert!(
+            admitted_clear_from(
+                &carriers,
+                [id(1), id(2)],
+                from,
+                to,
+                &|_, _, _| true,
+                &clear,
+                &|_| true,
+            )
+            .is_some(),
+            "the exact final cut still admits an approach without path obstacles"
         );
     }
 
