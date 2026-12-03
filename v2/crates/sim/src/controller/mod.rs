@@ -1083,9 +1083,40 @@ impl Controller {
         Ok(())
     }
 
-    /// Conditionally ends an exact owned world track; false means ownership is no longer current.
-    pub fn cancel_owned_track(&mut self, _body: Id, _expected: &Track) -> R<bool> {
-        Ok(false)
+    /// Ends only this exact, single-segment world track on the body's current surface. False means ownership
+    /// is no longer current; pose, support and any newer input remain unchanged in either case.
+    pub fn cancel_owned_track(&mut self, body: Id, expected: &Track) -> R<bool> {
+        if expected.link.is_some()
+            || expected.arrive.is_some()
+            || expected.line.len() != 1
+            || expected.hold
+            || expected.speed <= 0
+        {
+            return refuse(
+                "track-cancel-invalid",
+                "expected a single same-surface world track",
+            );
+        }
+        let Some(s) = self.get(body) else {
+            return Ok(false);
+        };
+        if s.glide.is_some() || s.track.as_ref() != Some(expected) {
+            return Ok(false);
+        }
+        if s.moved.pose.frame.node != expected.to
+            || s.moved.pose.frame.slot.is_some()
+            || !matches!(s.moved.pose.support, Support::Surface { surface, .. } if surface == expected.to)
+        {
+            return refuse(
+                "track-cancel-invalid",
+                "the owned track is not on the current surface",
+            );
+        }
+        let s = self.slot(body)?;
+        s.track = None;
+        s.track_len = 0;
+        s.landing = 0;
+        Ok(true)
     }
 
     /// The world glides `body` by its own rule, with no driver ([`Glide`]): from where it is now, which the glide keeps
@@ -2412,10 +2443,7 @@ mod class_tests {
         }
     }
 
-    fn track_state(
-        c: &Controller,
-        id: Id,
-    ) -> (
+    type TrackState = (
         Moved,
         Input,
         Option<Track>,
@@ -2423,7 +2451,9 @@ mod class_tests {
         i64,
         u32,
         bool,
-    ) {
+    );
+
+    fn track_state(c: &Controller, id: Id) -> TrackState {
         let s = c.get(id).unwrap();
         (
             s.moved,
@@ -2510,6 +2540,10 @@ mod class_tests {
             },
         ] {
             c.carry_on(id, replacement).unwrap();
+            // A newer owner may already have changed support and ordinary input. Check identity first.
+            let slot = c.slot(id).unwrap();
+            slot.moved.pose.support = Support::None;
+            slot.input.velocity = Vec3::new(1000, 0, 0);
             let before = track_state(&c, id);
             assert!(!c.cancel_owned_track(id, &expected).unwrap());
             assert_eq!(track_state(&c, id), before);
@@ -2577,6 +2611,17 @@ mod class_tests {
         let before = track_state(&c, id);
         assert_eq!(
             c.cancel_owned_track(id, &cross_frame).unwrap_err().name,
+            "track-cancel-invalid"
+        );
+        assert_eq!(track_state(&c, id), before);
+
+        let (id, mut c, _) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        c.slot(id).unwrap().moved.pose.support = Support::None;
+        let before = track_state(&c, id);
+        assert_eq!(
+            c.cancel_owned_track(id, &expected).unwrap_err().name,
             "track-cancel-invalid"
         );
         assert_eq!(track_state(&c, id), before);
