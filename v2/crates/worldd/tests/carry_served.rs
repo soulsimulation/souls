@@ -1088,29 +1088,37 @@ async fn r2_through_the_doorway(tag: &str, front_only: bool) {
     for (k, p) in way.iter().enumerate().skip(1) {
         a.send("eden:walk", ground, point(Vec3::new(p[0], 0, p[1])))
             .await;
+        a.answer()
+            .await
+            .unwrap_or_else(|r| panic!("the front's walk {k}: {r}"));
+        // The back keeps its place at the pose by its own order, sending nothing: where the pose has it from the
+        // front, wherever the front stood its walk's end.
+        let f = stood(&dir)[&front];
+        let off = close_to(
+            &dir,
+            back,
+            Vec3::new(f.x + p[2] - p[0], 0, f.z + p[3] - p[1]),
+            50_000,
+            5,
+        )
+        .await;
         if front_only {
-            a.answer()
-                .await
-                .unwrap_or_else(|r| panic!("the front's walk {k}: {r}"));
-            // The back keeps its place at the pose by its own order, sending nothing: where the pose has it from the
-            // front, wherever the front stood its walk's end.
-            let f = stood(&dir)[&front];
-            let off = close_to(
-                &dir,
-                back,
-                Vec3::new(f.x + p[2] - p[0], 0, f.z + p[3] - p[1]),
-                50_000,
-                5,
-            )
-            .await;
             lag = lag.max(off);
             continue;
         }
+        // #5791: the back walks to its own point of the pose once the front's walk has turned the crew there and both
+        // stand still, and the front's next walk waits until both stand still again. A crew walk sent while another
+        // member's goes is answered already done; one sent after leads the crew itself, and a back's goal is no pose's
+        // front point, so it moves the crew without turning it (`worldd::engine` `crew_walks`, `turn_of`). Sent
+        // together, which of the two the back's walk was depended on the gateway's latency against a front's walk of
+        // 0.2 m or less, not on the test: under load the back's walk came after and the beam met the wall.
+        still(&dir, &[front, back]).await;
         b.send("eden:walk", ground, point(Vec3::new(p[2], 0, p[3])))
             .await;
-        let (wa, wb) = (a.answer().await, b.answer().await);
-        wa.unwrap_or_else(|r| panic!("the front's walk {k}: {r}"));
-        wb.unwrap_or_else(|r| panic!("the back's walk {k}: {r}"));
+        b.answer()
+            .await
+            .unwrap_or_else(|r| panic!("the back's walk {k}: {r}"));
+        still(&dir, &[front, back]).await;
     }
     let setter = if front_only { &mut a } else { &mut b };
     setter
@@ -1646,6 +1654,29 @@ async fn close_to(dir: &Path, body: Id, to: Vec3, within: i64, secs: u64) -> i64
             return off;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Waits until `bodies` stand still (#5791): two reads of the log's body rows 300 ms apart the same, at most 20 s; else
+/// the test fails. So the next intent starts from the same state however loaded the machine is.
+async fn still(dir: &Path, bodies: &[Id]) {
+    let t0 = Instant::now();
+    let read = || {
+        let at = stood(dir);
+        bodies.iter().map(|b| at.get(b).copied()).collect::<Vec<_>>()
+    };
+    let mut was = read();
+    loop {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let now = read();
+        if now == was {
+            return;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "still moving after 20 s: {now:?}"
+        );
+        was = now;
     }
 }
 
