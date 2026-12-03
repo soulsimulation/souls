@@ -1,0 +1,631 @@
+{
+ "schema": "genesis/1",
+ "name": "Ember Lagoon",
+ "description": "A sand beach on a calm lagoon at sunset: palms, a wooden pier with canoes, tents in the dunes and a fire circle where the day ends.",
+ "constants": {
+  "extent": 800,
+  "ground": "land"
+ },
+ "state": {
+  "constitution": "# Ember Lagoon\nA sand beach on a calm lagoon at sunset: palms, a wooden pier with canoes, tents in the dunes and a fire circle where the day ends."
+ },
+ "batches": [
+  {
+   "note": "climate",
+   "ops": [
+    {
+     "op": "world",
+     "state": {
+      "sky": {
+       "palette": "sunset",
+       "sun": 0.3
+      },
+      "ground": {
+       "palette": "sand"
+      },
+      "weather": {
+       "kind": "manual",
+       "clouds": 0.2,
+       "wind": 0.15,
+       "rain": 0,
+       "fog": 0,
+       "intensity": 1
+      },
+      "time": {
+       "set": {
+        "hour": 19,
+        "n": 1
+       },
+       "calendar": "07-20"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "note": "terrain",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/lake@1",
+     "name": "lagoon",
+     "shape": {
+      "area": [
+       [
+        18,
+        -260
+       ],
+       [
+        320,
+        -260
+       ],
+       [
+        320,
+        320
+       ],
+       [
+        -320,
+        320
+       ],
+       [
+        -320,
+        46
+       ],
+       [
+        -120,
+        44
+       ],
+       [
+        -60,
+        40
+       ],
+       [
+        -24,
+        32
+       ],
+       [
+        4,
+        24
+       ],
+       [
+        18,
+        10
+       ],
+       [
+        24,
+        -14
+       ],
+       [
+        24,
+        -60
+       ],
+       [
+        20,
+        -140
+       ]
+      ]
+     },
+     "params": {
+      "level": -0.5,
+      "depth": 5,
+      "edge": 16
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/shore@1",
+     "name": "beach",
+     "shape": {
+      "area": [
+       [
+        18,
+        -260
+       ],
+       [
+        320,
+        -260
+       ],
+       [
+        320,
+        320
+       ],
+       [
+        -320,
+        320
+       ],
+       [
+        -320,
+        46
+       ],
+       [
+        -120,
+        44
+       ],
+       [
+        -60,
+        40
+       ],
+       [
+        -24,
+        32
+       ],
+       [
+        4,
+        24
+       ],
+       [
+        18,
+        10
+       ],
+       [
+        24,
+        -14
+       ],
+       [
+        24,
+        -60
+       ],
+       [
+        20,
+        -140
+       ]
+      ]
+     },
+     "params": {
+      "material": "sand",
+      "width": 7,
+      "inner": 3
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/knoll@1",
+     "name": "dune-west",
+     "p": [
+      -60,
+      -40
+     ],
+     "params": {
+      "height": 4,
+      "radius": 26
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/knoll@1",
+     "name": "dune-north",
+     "p": [
+      -20,
+      -70
+     ],
+     "params": {
+      "height": 6,
+      "radius": 34
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/hill@1",
+     "name": "headland",
+     "p": [
+      -180,
+      -160
+     ],
+     "params": {
+      "height": 40,
+      "radius": 120,
+      "peak": 1.4
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/hill@1",
+     "name": "far-island",
+     "p": [
+      150,
+      120
+     ],
+     "params": {
+      "height": 22,
+      "radius": 40,
+      "peak": 1.6
+     }
+    }
+   ]
+  },
+  {
+   "note": "palms and dunes",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/woodland@1",
+     "name": "palm-grove",
+     "shape": {
+      "area": [
+       [
+        -30,
+        30
+       ],
+       [
+        -140,
+        36
+       ],
+       [
+        -140,
+        -120
+       ],
+       [
+        -14,
+        -120
+       ],
+       [
+        -24,
+        -30
+       ],
+       [
+        -34,
+        -10
+       ]
+      ]
+     },
+     "params": {
+      "palette": [
+       {
+        "kind": "palm",
+        "weight": 6,
+        "scale": [
+         0.8,
+         1.3
+        ]
+       },
+       {
+        "kind": "bush",
+        "weight": 2
+       },
+       {
+        "kind": "grass",
+        "weight": 3
+       }
+      ],
+      "density": 0.02,
+      "cluster": 0.5,
+      "minSpacing": 4
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/woodland@1",
+     "name": "island-palms",
+     "shape": {
+      "area": [
+       [
+        178,
+        120
+       ],
+       [
+        172.65,
+        136.46
+       ],
+       [
+        158.65,
+        146.63
+       ],
+       [
+        141.35,
+        146.63
+       ],
+       [
+        127.35,
+        136.46
+       ],
+       [
+        122,
+        120
+       ],
+       [
+        127.35,
+        103.54
+       ],
+       [
+        141.35,
+        93.37
+       ],
+       [
+        158.65,
+        93.37
+       ],
+       [
+        172.65,
+        103.54
+       ]
+      ]
+     },
+     "params": {
+      "palette": [
+       {
+        "kind": "palm",
+        "weight": 1,
+        "scale": [
+         1,
+         1.5
+        ]
+       }
+      ],
+      "density": 0.02,
+      "minSpacing": 5
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/palm@1",
+     "name": "beach-palm-0",
+     "p": [
+      -2,
+      14
+     ],
+     "r": 0
+    },
+    {
+     "op": "place",
+     "def": "core/palm@1",
+     "name": "beach-palm-1",
+     "p": [
+      8,
+      -24
+     ],
+     "r": 1.3
+    },
+    {
+     "op": "place",
+     "def": "core/palm@1",
+     "name": "beach-palm-2",
+     "p": [
+      -20,
+      18
+     ],
+     "r": 2.6
+    },
+    {
+     "op": "place",
+     "def": "core/palm@1",
+     "name": "beach-palm-3",
+     "p": [
+      14,
+      4
+     ],
+     "r": 3.9000000000000004
+    },
+    {
+     "op": "place",
+     "def": "core/palm@1",
+     "name": "beach-palm-4",
+     "p": [
+      -30,
+      -2
+     ],
+     "r": 5.2
+    }
+   ]
+  },
+  {
+   "note": "pier, boats, camp",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/pier@1",
+     "name": "pier",
+     "shape": {
+      "path": [
+       [
+        20,
+        2
+       ],
+       [
+        52,
+        2
+       ]
+      ]
+     },
+     "params": {
+      "width": 2.4,
+      "platform": 5
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/canoe@1",
+     "name": "canoe-red",
+     "p": [
+      42,
+      8
+     ],
+     "r": 0.3
+    },
+    {
+     "op": "place",
+     "def": "core/canoe@1",
+     "name": "canoe-blue",
+     "p": [
+      36,
+      -6
+     ],
+     "r": -0.5,
+     "params": {
+      "hull": "#2f6fa8"
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/tent@3",
+     "name": "tent-orange",
+     "p": [
+      -26,
+      -20
+     ],
+     "r": 0.6
+    },
+    {
+     "op": "place",
+     "def": "core/tent@3",
+     "name": "tent-blue",
+     "p": [
+      -30,
+      -6
+     ],
+     "r": 1.4,
+     "params": {
+      "canvas": "#3a6fa8",
+      "canvas2": "#2f5d8b",
+      "variant": "dome"
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/campfire@2",
+     "name": "fire",
+     "p": [
+      -8,
+      -4
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/log@1",
+     "name": "fire-log-0",
+     "p": [
+      -5.45,
+      -1.45
+     ],
+     "r": -2.356
+    },
+    {
+     "op": "place",
+     "def": "core/log@1",
+     "name": "fire-log-1",
+     "p": [
+      -10.55,
+      -1.45
+     ],
+     "r": 2.356
+    },
+    {
+     "op": "place",
+     "def": "core/log@1",
+     "name": "fire-log-2",
+     "p": [
+      -10.55,
+      -6.55
+     ],
+     "r": 0.785
+    },
+    {
+     "op": "place",
+     "def": "core/log@1",
+     "name": "fire-log-3",
+     "p": [
+      -5.45,
+      -6.55
+     ],
+     "r": -0.785
+    },
+    {
+     "op": "place",
+     "def": "core/standing-torch@1",
+     "name": "torch-0",
+     "p": [
+      -0.83,
+      -1.78
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/standing-torch@1",
+     "name": "torch-1",
+     "p": [
+      -7.89,
+      3.5
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/standing-torch@1",
+     "name": "torch-2",
+     "p": [
+      -15.1,
+      -1.58
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/standing-torch@1",
+     "name": "torch-3",
+     "p": [
+      -12.49,
+      -10
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/standing-torch@1",
+     "name": "torch-4",
+     "p": [
+      -3.68,
+      -10.13
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/zone@1",
+     "name": "fire-circle",
+     "params": {
+      "use": "park"
+     },
+     "shape": {
+      "area": [
+       [
+        1,
+        -4
+       ],
+       [
+        -0.72,
+        1.29
+       ],
+       [
+        -5.22,
+        4.56
+       ],
+       [
+        -10.78,
+        4.56
+       ],
+       [
+        -15.28,
+        1.29
+       ],
+       [
+        -17,
+        -4
+       ],
+       [
+        -15.28,
+        -9.29
+       ],
+       [
+        -10.78,
+        -12.56
+       ],
+       [
+        -5.22,
+        -12.56
+       ],
+       [
+        -0.72,
+        -9.29
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

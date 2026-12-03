@@ -31,9 +31,12 @@
 // scene/2:
 //   { "name", "seconds", "hour"?: "HH:MM", "size"?: "1280x720",
 //     "world": { "template": "worlds/templates/<name>.json" | "<file>", "add"?: [<god ops, as a template's batch>] },
-//     "souls": [{ "id": "ada", "body"?: "<preset>" }],   (a body needs --bodies: a built catalogue, below)
-//     "setup"?: [{ "souls": ["ada"] | "*", "do": ["act", "?bench", "--wait"] }],
-//     "beats": [{ "at": 0, "souls": ["ada", "bo"] | "*", "do": ["say", "hello"], "stagger"?: 1.5 }],
+//     "souls": [{ "id": "ada", "body"?: "<preset>", "look"?: "<preset>" | {<core/humanoid@2 params>}, "at"?: [x, z] }],
+//              (a body needs --bodies: a built catalogue, below; with `at`, the Soul walks to its own open ground there
+//              and puts on its body or look before the setup, retried as a body is refused where Souls crowd)
+//     "setup"?: [{ "souls": ["ada"] | "*", "do": ["act", "?bench", "--wait"] } | { "each": { "ada": [...], "bo": [[...], [...]] } }],
+//     "beats": [{ "at": 0, "souls": ["ada", "bo"] | "*", "do": ["say", "hello"], "stagger"?: 1.5 } | { "at": 0, "each": {…} }],
+//              (`each`: each Soul's own command, or its own commands one after another)
 //     "camera"?: { "follow": "ada" } | { "fixed": {…} } | { "path": [{…}] } | { "plan": {…} } }
 // In a command, "?<words>" is the first thing the Soul's own copy finds for those words (`find`), so a scene carries no
 // ids, which differ from world to world, and "@<soul>" is that Soul's body.
@@ -51,6 +54,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage } from '../playtest/arena/new-engine/old-page.mjs';
 import { pairSeat } from '../playtest/arena/new-engine/seat.mjs';
+import { wear } from '../playtest/arena/new-engine/strangers-hall-seat.mjs';
 import { capture } from './capture.mjs';
 import { shoot, TICK_US } from './shoot.mjs';
 import { placesIn } from './v2-history.mjs';
@@ -65,9 +69,15 @@ export function checkScene(scene) {
   if (typeof scene?.world?.template !== 'string') errs.push('world.template: a template file');
   if (!ids.length || !ids.every((id) => /^[a-z][a-z0-9-]{0,31}$/.test(id ?? ''))) errs.push('souls[].id: lowercase letters, digits, dashes');
   if (!(scene?.souls ?? []).every((s) => s?.body === undefined || /^[a-z][a-z0-9-]{0,40}$/.test(s.body))) errs.push('souls[].body: the name of a body preset');
+  const words = (w) => Array.isArray(w) && w.length > 0 && w.every((x) => typeof x === 'string');
+  if (!(scene?.souls ?? []).every((s) => s?.at === undefined || (Array.isArray(s.at) && s.at.length === 2 && s.at.every(Number.isFinite)))) errs.push('souls[].at: [x, z]');
   for (const [k, list] of [['setup', scene?.setup ?? []], ['beats', scene?.beats ?? []]]) list.forEach((b, i) => {
-    if (b.souls !== '*' && !(Array.isArray(b.souls) && b.souls.every((id) => ids.includes(id)))) errs.push(`${k}[${i}].souls: "*" or ids of the scene's Souls`);
-    if (!Array.isArray(b.do) || !b.do.length || !b.do.every((w) => typeof w === 'string')) errs.push(`${k}[${i}].do: a command's words`);
+    if (b.each) {
+      if (!Object.entries(b.each).every(([id, w]) => ids.includes(id) && (words(w) || (Array.isArray(w) && w.length > 0 && w.every(words))))) errs.push(`${k}[${i}].each: a command's words, or a list of them, per Soul of the scene`);
+    } else {
+      if (b.souls !== '*' && !(Array.isArray(b.souls) && b.souls.every((id) => ids.includes(id)))) errs.push(`${k}[${i}].souls: "*" or ids of the scene's Souls`);
+      if (!words(b.do)) errs.push(`${k}[${i}].do: a command's words`);
+    }
     if (k === 'beats' && !(b.at >= 0)) errs.push(`beats[${i}].at: seconds into the take`);
   });
   const c = scene?.camera;
@@ -123,15 +133,29 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
     for (const s of scene.souls) {
       seats[s.id] = await pairSeat({ world: world.world, dir: join(dir, 'seats'), label: s.id });
       run.bodies[s.id] = (await seats[s.id].join()).body;
-      if (s.body) run.commands.push({ at: 'join', soul: s.id, words: ['wear', s.body], answer: await seats[s.id].cli('wear', s.body) });
+      if (s.body && !s.at) run.commands.push({ at: 'join', soul: s.id, words: ['wear', s.body], answer: await seats[s.id].cli('wear', s.body) });
       log(`${s.id}: ${seats[s.id].soul}, body ${run.bodies[s.id]}`);
     }
+    // `at`: the Soul's own open ground, where it puts on its body or look before anything else (a body is refused where
+    // Souls crowd, as at the world's entry), so no one changes body on camera
+    await Promise.all(scene.souls.filter((s) => s.at).map(async (s) => {
+      const cli = (...w) => seats[s.id].cli(...w), record = (row, answer) => run.commands.push({ at: 'dress', soul: s.id, ...row, answer });
+      if (!s.body && !s.look) { record({ command: 'walk' }, await cli('walk', s.at.join(','), '--wait')); return; }
+      let body = s.body ?? null;
+      if (s.look) { const f = join(dir, 'looks', `${s.id}.json`); mkdirSync(join(dir, 'looks'), { recursive: true }); writeFileSync(f, JSON.stringify(typeof s.look === 'string' ? { preset: s.look } : s.look)); body = `look:${f}`; }
+      if (s.look) record({ command: 'walk' }, await cli('walk', s.at.join(','), '--wait'));
+      const end = await wear({ cli, body, away: s.at, record });
+      log(`${s.id}: ${s.body ?? 'look'} ${end}`);
+    }));
     const doOne = async (id, words, at) => {
       try { const w = await bind(seats[id], words, run.bodies); const answer = await seats[id].cli(...w); run.commands.push({ at, soul: id, words: w, answer }); }
       catch (e) { run.commands.push({ at, soul: id, words, error: e.message }); log(`${id} ${words.join(' ')}: ${e.message}`); }
     };
-    const whoOf = (b) => (b.souls === '*' ? scene.souls.map((s) => s.id) : b.souls);
-    for (const b of scene.setup ?? []) await Promise.all(whoOf(b).map((id) => doOne(id, b.do, 'setup')));
+    // `each`: each Soul's own command, or its own commands in order (`[[…], […]]`), in one step
+    const whoOf = (b) => (b.each ? Object.keys(b.each) : b.souls === '*' ? scene.souls.map((s) => s.id) : b.souls);
+    const wordsOf = (b, id) => { const w = b.each ? b.each[id] : b.do; return Array.isArray(w[0]) ? w : [w]; };
+    const doAll = async (id, b, at) => { for (const w of wordsOf(b, id)) await doOne(id, w, typeof at === 'function' ? at() : at); };
+    for (const b of scene.setup ?? []) await Promise.all(whoOf(b).map((id) => doAll(id, b, 'setup')));
     save();
     const [w, h] = (size ?? scene.size ?? '1280x720').split('x').map(Number);
     const camera = scene.camera ?? null;
@@ -139,7 +163,7 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
     const beats = [];
     const play = () => {
       t0 = Date.now();
-      for (const b of scene.beats ?? []) whoOf(b).forEach((id, i) => beats.push(sleep(b.at + i * (b.stagger ?? 0)).then(() => doOne(id, b.do, (Date.now() - t0) / 1000))));
+      for (const b of scene.beats ?? []) whoOf(b).forEach((id, i) => beats.push(sleep(b.at + i * (b.stagger ?? 0)).then(() => doAll(id, b, () => (Date.now() - t0) / 1000))));
     };
     const take = { url: world.page, out: join(dir, `${scene.name}.mp4`), seconds: scene.seconds, size: `${w}x${h}`, hour: scene.hour ?? '12:00', headed, log, meta: { kind: 'staged', recording: { id: scene.name }, world: { template: basename(scene.world.template, '.json') } } };
     let sidecar, planned = null;
