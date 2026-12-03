@@ -1277,6 +1277,11 @@ mod leave_tests {
         leave_child(LeaveCase::LowerCompletion);
     }
 
+    #[test]
+    fn finishing_raise_publishes_its_endpoint_before_held() {
+        leave_child(LeaveCase::FinishContacts);
+    }
+
     fn flush(e: &mut Engine, tree: &mut Tree) {
         for mut effect in std::mem::take(&mut e.out) {
             effect.envelope.sequence = tree.next();
@@ -1298,6 +1303,7 @@ mod leave_tests {
         RemainingHolder,
         DirectChild,
         LowerCompletion,
+        FinishContacts,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -1305,7 +1311,8 @@ mod leave_tests {
             case,
             LeaveCase::Carrying | LeaveCase::LowerCause | LeaveCase::RemainingHolder
         );
-        let completion = matches!(case, LeaveCase::LowerCompletion);
+        let finishing = matches!(case, LeaveCase::FinishContacts);
+        let completion = matches!(case, LeaveCase::LowerCompletion | LeaveCase::FinishContacts);
         let check_recovery = matches!(case, LeaveCase::Recovery);
         let standing = matches!(
             case,
@@ -1313,6 +1320,7 @@ mod leave_tests {
                 | LeaveCase::RemainingHolder
                 | LeaveCase::DirectChild
                 | LeaveCase::LowerCompletion
+                | LeaveCase::FinishContacts
         );
         let lower = matches!(case, LeaveCase::LowerCause);
         let direct = matches!(case, LeaveCase::DirectChild);
@@ -1650,7 +1658,7 @@ mod leave_tests {
                 .unwrap();
         }
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
-        if completion {
+        if completion && !finishing {
             // Setup begins a valid two-person crew, then one actual holder leaves before the measured request.
             for activity in [child, parent] {
                 e.activities
@@ -1814,6 +1822,12 @@ mod leave_tests {
             );
         }
         e.activities.stream.clear();
+        if finishing {
+            super::raise::contact_tests::finishing_endpoint(
+                &mut e, &mut tree, &c, child, load, body, partner,
+            );
+            return;
+        }
         if lower {
             super::raise::contact_tests::explicit_lower(
                 &mut e,

@@ -1547,6 +1547,128 @@ pub(super) mod contact_tests {
         }
     }
 
+    /// The public reader interpolates only within a phase and onset. A final HELD sample cannot finish RAISE.
+    pub(in crate::engine) fn finishing_endpoint(
+        e: &mut Engine,
+        tree: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        load: Id,
+        lifter: Id,
+        footer: Id,
+    ) {
+        let half = e.half_width(tree, load).unwrap();
+        let onset = 100;
+        let start = 10_000;
+        let from = Holds {
+            load,
+            phase: RAISE.to_owned(),
+            since: onset,
+            until: Some(start + CONTACT_SETTLE),
+            holds: vec![
+                Hold {
+                    body: lifter,
+                    grip: "grip_high".into(),
+                    at: Vec3::ZERO,
+                    hands: contact_pair(Vec3::new(half.x, 1_650_000, 0), 3_657_600),
+                },
+                Hold {
+                    body: footer,
+                    grip: "foot".into(),
+                    at: Vec3::ZERO,
+                    hands: contact_pair(Vec3::new(-half.x, 400_000, 0), 3_657_600),
+                },
+            ],
+        };
+        e.finishing_holds
+            .insert(activity, Finishing { from, start: None });
+        e.finish_holds(tree, c, &Slots::new(), start);
+        let end = start + CONTACT_SETTLE;
+        e.finish_holds(tree, c, &Slots::new(), end - 50_000);
+        e.activities.stream.clear();
+        let before = tree.to_state();
+        e.finish_holds(tree, c, &Slots::new(), end);
+        // Use the public writer's Full-view projection and packed StreamPart wire format. Events and
+        // the final state alone cannot prove that the page receives both ordered field changes.
+        let part = replica::effects::Part::of_effects(
+            e.header.hash().to_bytes(),
+            e.activities.stream.clone(),
+        )
+        .unwrap();
+        let views = replica::views::build(
+            &before,
+            &e.header,
+            &[part],
+            &[replica::views::Key {
+                node: before.root,
+                level: replica::views::Level::Full,
+                audience: replica::world_model::Audience::Everyone,
+            }],
+            &replica::views::Redactions::default(),
+        )
+        .unwrap();
+        let bytes = replica::encode::encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(e.header.hash().to_bytes())),
+            (
+                2,
+                Value::Array(
+                    views[0]
+                        .records
+                        .iter()
+                        .map(|(_, record)| record.clone())
+                        .collect(),
+                ),
+            ),
+        ])))
+        .unwrap();
+        let wire = replica::stream::StreamPart {
+            number: 0,
+            from: end,
+            to: end,
+            first: before.next,
+            entries: views[0].records.len() as u64,
+            part: bytes,
+            hash: None,
+            gaps: Vec::new(),
+            carried: Vec::new(),
+        }
+        .to_bytes()
+        .unwrap();
+        let decoded = replica::stream::StreamPart::read(&wire).unwrap();
+        let decoded = replica::effects::Part::read(&decoded.part).unwrap();
+        let mut samples = Vec::new();
+        for effect in &decoded.effects {
+            let replica::effects::Body::Changes(changes) = &effect.body else {
+                continue;
+            };
+            for change in changes {
+                if let replica::effects::Change::Set {
+                    node, field, to, ..
+                } = &change.change
+                    && *node == activity
+                    && *field == grips::F_GRIPS
+                {
+                    assert_eq!(effect.envelope.at, end);
+                    samples.push(Holds::read(to).expect("serialized public contact field"));
+                }
+            }
+        }
+        assert_eq!(
+            samples.len(),
+            2,
+            "publish the final RAISE endpoint before changing phase"
+        );
+        assert_eq!(samples[0].phase, RAISE);
+        assert_eq!(samples[0].since, onset);
+        assert_eq!(samples[1].phase, grips::HELD);
+        assert_eq!(samples[1].since, end);
+        assert_eq!(samples[0].holds, samples[1].holds);
+        for hold in &samples[0].holds {
+            assert_eq!(hold.hands.map(|point| point.y), grips::HOLD_HANDS);
+        }
+        assert!(!e.finishing_holds.contains_key(&activity));
+    }
+
     #[test]
     fn finishing_contacts_stay_on_posts_and_resume_without_a_jump() {
         let half = Vec3::new(609_500, 1_828_800, 38_000);
