@@ -2550,6 +2550,8 @@ impl Clock {
             && let Some(b) = self.bodies.as_mut()
         {
             b.agent_acted(body, now);
+            // #5774: and ends the away step off's hold on its links (its step back is dropped in `agent_acted`).
+            self.forms.acted(body);
         }
         // A leave retires the Soul's body (C3).
         if let (Actor::Soul(soul), true) =
@@ -6588,9 +6590,10 @@ impl Clock {
         for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
             self.away.again(soul, now);
         }
-        // #5759: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent) stands
-        // up; the form's links end with the seat ([`crate::acts::Acts::untie`]). Other moves its start committed are
-        // answered as any start's.
+        // #5759, #5774: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent),
+        // or held standing in a standing slot a form handed it into (a speaker at its lectern), stands up; the form's
+        // links end with the seat ([`crate::acts::Acts::untie`]). Other moves its start committed are answered as any
+        // start's.
         let mut started = Vec::new();
         for &(soul, _) in &gone {
             let body = self
@@ -6601,8 +6604,9 @@ impl Clock {
                 && self
                     .forms
                     .still_seated(self.replica.tree(), Some(&*b), body)
-                && self.forms.on_other_seat(body)
+                && self.forms.stands_when_away(body)
             {
+                self.forms.stood_away(body);
                 started.extend(b.stand_away(body));
             }
         }
