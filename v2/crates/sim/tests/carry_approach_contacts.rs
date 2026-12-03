@@ -97,11 +97,13 @@ fn entry_of(name: &str) -> json::Value {
 }
 
 fn with_pair(entry: &mut json::Value, name: &str, pair: &str) {
-    point_mut(entry, name).push(("hand_offsets_mm".into(), json::parse(pair).unwrap()));
+    let point = point_mut(entry, name);
+    point.retain(|(key, _)| key != "hand_offsets_mm");
+    point.push(("hand_offsets_mm".into(), json::parse(pair).unwrap()));
 }
 
 #[test]
-fn proposed_lying_pairs_stay_on_authored_bars_and_reach_both_stations() {
+fn actual_lying_pairs_stay_on_authored_bars_and_reach_both_stations() {
     use replica::pose::Vec3;
     for (kind, ends) in [
         ("rack_upright", [("grip_low", 319), ("grip_high", 2307)]),
@@ -111,14 +113,7 @@ fn proposed_lying_pairs_stay_on_authored_bars_and_reach_both_stations() {
         ),
         ("rack_upright_6m", [("grip_foot", 300), ("grip_top", 5965)]),
     ] {
-        let mut entry = entry_of(kind);
-        for (name, y) in ends {
-            // Proposed data only: production entries belong to the primary writer.
-            let point = point_mut(&mut entry, name);
-            point.iter_mut().find(|(k, _)| k == "at_mm").unwrap().1 =
-                json::parse(&format!("[0,{y},0]")).unwrap();
-            with_pair(&mut entry, name, "[[-100,0,0],[100,0,0]]");
-        }
+        let entry = entry_of(kind);
         let load = Load::of(&entry).unwrap();
         let names = grips::grips_of(&entry).unwrap();
         for load in [load, load.reversed().unwrap()] {
@@ -129,6 +124,19 @@ fn proposed_lying_pairs_stay_on_authored_bars_and_reach_both_stations() {
             let [b, f] = load.places();
             assert!(b <= -load.half_length - END_CLEAR);
             assert!(f >= load.half_length + END_CLEAR);
+            assert_eq!(
+                load.check_lift(
+                    load.crew as usize,
+                    [f + GRIP_REACH, 0],
+                    [b, 0],
+                    [0, 0],
+                    Some([1_000_000, 0]),
+                    &names
+                )
+                .unwrap_err()
+                .name,
+                "carry-grip-out-of-reach",
+            );
             for (hold, station) in holds.iter().zip([f, b]) {
                 let y = ends.iter().find(|(name, _)| *name == hold.grip).unwrap().1 * 1000;
                 let expected = [Vec3::new(-100_000, y, 0), Vec3::new(100_000, y, 0)];
@@ -171,11 +179,17 @@ fn proposed_lying_pairs_stay_on_authored_bars_and_reach_both_stations() {
                         });
                     assert!(on_bar, "{kind}: {point:?} is not on an authored bar");
                     let p = held.1.rotate(point).unwrap().plus(held.0).unwrap();
-                    let distance2 = i128::from(p.x - station).pow(2) + i128::from(p.z).pow(2);
-                    assert!(
-                        distance2 <= i128::from(GRIP_REACH).pow(2),
-                        "{kind}: {distance2}"
-                    );
+                    for yaw in [0, 37_000, 90_000, 180_000] {
+                        let turn = replica::pose::Quat::from_yaw_mdeg(yaw).unwrap();
+                        let hand = turn.rotate(p).unwrap();
+                        let feet = turn.rotate(Vec3::new(station, 0, 0)).unwrap();
+                        let distance2 =
+                            i128::from(hand.x - feet.x).pow(2) + i128::from(hand.z - feet.z).pow(2);
+                        assert!(
+                            distance2 <= i128::from(GRIP_REACH).pow(2),
+                            "{kind}, yaw {yaw}: {distance2}"
+                        );
+                    }
                 }
             }
         }
@@ -209,7 +223,11 @@ fn malformed_present_hand_pairs_are_refused() {
 #[test]
 fn authored_lying_pair_does_not_change_standing_or_unmodified_contacts() {
     use replica::pose::{Quat, Vec3};
-    let original = entry_of("rack_upright");
+    let mut original = entry_of("rack_upright");
+    // Keep this omitted-field control independent of the current entry revision.
+    for name in ["grip_low", "grip_high"] {
+        point_mut(&mut original, name).retain(|(key, _)| key != "hand_offsets_mm");
+    }
     let load = Load::of(&original).unwrap();
     let mut changed = original.clone();
     with_pair(&mut changed, "grip_low", "[[-100,0,0],[100,0,0]]");
@@ -231,5 +249,63 @@ fn authored_lying_pair_does_not_change_standing_or_unmodified_contacts() {
     assert_eq!(
         old[1].hands,
         [Vec3::new(0, 219_000, 0), Vec3::new(0, 419_000, 0)]
+    );
+}
+
+#[test]
+fn actual_frame_pairs_leave_standing_contacts_unchanged() {
+    use replica::pose::{Quat, Vec3};
+    for (kind, ends) in [
+        ("rack_upright", ["grip_low", "grip_high"]),
+        ("rack_upright_12ft", ["grip_low", "grip_high"]),
+        ("rack_upright_6m", ["grip_foot", "grip_top"]),
+    ] {
+        let entry = entry_of(kind);
+        let mut before = entry.clone();
+        for name in ends {
+            point_mut(&mut before, name).retain(|(key, _)| key != "hand_offsets_mm");
+        }
+        if kind == "rack_upright_6m" {
+            point_mut(&mut before, "grip_top")
+                .iter_mut()
+                .find(|(key, _)| key == "at_mm")
+                .unwrap()
+                .1 = json::parse("[0,5796,0]").unwrap();
+        }
+        let load = Load::of(&entry).unwrap();
+        let old = grips::grips_of(&before).unwrap();
+        let new = grips::grips_of(&entry).unwrap();
+        let front = Id::new(Scope([1; 16]), 1).unwrap();
+        let back = Id::new(Scope([1; 16]), 2).unwrap();
+        for yaw in [0, 90_000, 180_000] {
+            let held = (Vec3::ZERO, Quat::from_yaw_mdeg(yaw).unwrap());
+            let old = grips::assign(&old, &load, held, front, back, &[]).unwrap();
+            let new = grips::assign(&new, &load, held, front, back, &[]).unwrap();
+            assert_eq!(
+                old.iter().map(|h| h.hands).collect::<Vec<_>>(),
+                new.iter().map(|h| h.hands).collect::<Vec<_>>(),
+                "{kind}, yaw {yaw}"
+            );
+        }
+    }
+}
+
+#[test]
+fn actual_six_metre_top_pair_matches_its_existing_crossbar() {
+    use replica::pose::Vec3;
+    let entry = entry_of("rack_upright_6m");
+    let load = Load::of(&entry).unwrap();
+    let names = grips::grips_of(&entry).unwrap();
+    let front = Id::new(Scope([1; 16]), 1).unwrap();
+    let back = Id::new(Scope([1; 16]), 2).unwrap();
+    let holds = grips::assign(&names, &load, load.held().unwrap(), front, back, &[]).unwrap();
+    assert_eq!(holds[0].grip, "grip_top");
+    assert_eq!(holds[0].at, Vec3::new(0, 5_965_000, 0));
+    assert_eq!(
+        holds[0].hands,
+        [
+            Vec3::new(-100_000, 5_965_000, 0),
+            Vec3::new(100_000, 5_965_000, 0)
+        ]
     );
 }
