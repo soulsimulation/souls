@@ -835,6 +835,18 @@ pub fn admitted_from(
     (to, end_turn): (Vec3, Quat),
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
 ) -> Option<Vec3> {
+    admitted_clear_from(carriers, ends, from, (to, end_turn), walkable, &|_| true)
+}
+
+/// The same search when the final part also cuts the ground beneath its own carriers.
+fn admitted_clear_from(
+    carriers: &[Carrier],
+    ends: [Id; 2],
+    from: (Vec3, Quat),
+    (to, end_turn): (Vec3, Quat),
+    walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
+    clear: &dyn Fn(Vec3) -> bool,
+) -> Option<Vec3> {
     // Moving the whole crew keeps every carrier's reach where the set-in starts: one out of reach there is not helped.
     if out_of_reach(carriers, from).is_err() {
         return None;
@@ -871,6 +883,16 @@ pub fn admitted_from(
         // there, judged with its feet that much further off its grip, so a walk that ends a few centimetres off still
         // reaches.
         let walks = ways_turning(&moved, ends, at, to, (from.1, end_turn), walkable).ok()?;
+        if moved.iter().any(|c| {
+            !clear(
+                walks
+                    .iter()
+                    .find(|w| w.body == c.body)
+                    .map_or(c.feet, |w| w.to),
+            )
+        }) {
+            return None;
+        }
         let standing: Vec<Carrier> = moved
             .iter()
             .filter(|c| !walks.iter().any(|w| w.body == c.body))
@@ -2468,6 +2490,19 @@ impl Assembly {
             .filter(|c| !off.iter().any(|o| o.body == c.body))
             .copied()
             .collect();
+        let clear = |at| {
+            sim::ground::scene::cut_at(
+                tree,
+                ground,
+                part,
+                Frame { node: to, slot },
+                place,
+                seat_turn,
+                sim::ground::HUMAN_RADIUS,
+                at,
+            )
+            .is_ok_and(|inside| !inside)
+        };
         let straight = match far_off {
             Some(r) => Err(r),
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
@@ -2488,7 +2523,8 @@ impl Assembly {
                     // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
                     // carries the crew there and asks again): the feed's is for a part with no such place.
                     if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach")
-                        && let Some(p) = admitted_from(&judged, ends, from, end, walkable)
+                        && let Some(p) =
+                            admitted_clear_from(&judged, ends, from, end, walkable, &clear)
                     {
                         self.approaches.insert(activity, (p, from.1));
                         r.detail = format!(
@@ -2524,7 +2560,7 @@ impl Assembly {
             (Err(mut r), None)
                 if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
             {
-                if let Some(p) = admitted_from(&judged, ends, from, end, walkable) {
+                if let Some(p) = admitted_clear_from(&judged, ends, from, end, walkable, &clear) {
                     self.approaches.insert(activity, (p, from.1));
                     r.detail = format!(
                         "{}; {ADMITTED_AT} x={} z={} mm",
@@ -4382,81 +4418,112 @@ mod tests {
 
     #[test]
     fn a_beam_approach_keeps_its_carriers_outside_the_final_part_cut() {
-        let entry = replica::rules::json::parse(include_str!(
-            "../../../../content/kinds/construction/deck_beam.json"
-        ))
-        .unwrap();
-        let load = Load::of(&entry).unwrap();
-        let grips = grips::grips_of(&entry).unwrap();
-        let id = |n| Id::new(replica::ids::Scope([0x61; 16]), n).unwrap();
-        let stand = match entry
-            .get("state")
-            .unwrap()
-            .get("member_stand_mm")
-            .unwrap()
-            .get("default")
-            .unwrap()
-        {
-            replica::rules::json::Value::Int(n) => i64::try_from(*n).unwrap() * 1000,
-            _ => panic!("authored station"),
-        };
-        let stood = |n, z| Stood {
-            body: id(n),
-            feet: Vec3::new(5_000_000, 0, z),
-            reach: 2_060_000,
-        };
-        let crew = Crew {
-            grips: &grips,
-            load: &load,
-            front: stood(1, stand),
-            back: stood(2, -stand),
-            sides: &[],
-        };
-        let carriers = crew.carriers(load.held().unwrap()).unwrap();
-        let turn = Quat::from_yaw_mdeg(-90_000).unwrap();
-        let from = (Vec3::new(5_000_000, load.carried, 0), turn);
-        let to = (Vec3::new(0, 500_000, 0), turn);
-        let ends = [id(1), id(2)];
-        let open = |_: Id, _: Vec3, _: Vec3| true;
-        // The real beam's authored bounds, using the same ground cut as final Put admission.
-        let bounds = entry.get("geometry").unwrap().get("bounds_mm").unwrap();
-        let replica::rules::json::Value::Arr(bounds) = bounds else {
-            panic!("bounds");
-        };
-        let dimension = |i: usize| {
-            let replica::rules::json::Value::Int(n) = bounds[i] else {
-                panic!("dimension");
+        for angle in [0, 37_000, 90_000] {
+            let rotation = Quat::from_yaw_mdeg(angle).unwrap();
+            let entry = replica::rules::json::parse(include_str!(
+                "../../../../content/kinds/construction/deck_beam.json"
+            ))
+            .unwrap();
+            let load = Load::of(&entry).unwrap();
+            let grips = grips::grips_of(&entry).unwrap();
+            let id = |n| Id::new(replica::ids::Scope([0x61; 16]), n).unwrap();
+            let stand = match entry
+                .get("state")
+                .unwrap()
+                .get("member_stand_mm")
+                .unwrap()
+                .get("default")
+                .unwrap()
+            {
+                replica::rules::json::Value::Int(n) => i64::try_from(*n).unwrap() * 1000,
+                _ => panic!("authored station"),
             };
-            i64::try_from(n).unwrap() * 1000 / 2
-        };
-        let (x, z) = (dimension(0), dimension(2));
-        let ring = [[-x, -z], [x, -z], [x, z], [-x, z]];
-        let cut = |p: Vec3| sim::ground::cut_round(&ring, [p.x, p.z], sim::ground::HUMAN_RADIUS);
-        let clear_at = |at: Vec3| {
-            let moved: Vec<_> = carriers
-                .iter()
+            let stood = |n, z| Stood {
+                body: id(n),
+                feet: Vec3::new(5_000_000, 0, z),
+                reach: 2_060_000,
+            };
+            let crew = Crew {
+                grips: &grips,
+                load: &load,
+                front: stood(1, stand),
+                back: stood(2, -stand),
+                sides: &[],
+            };
+            let carriers: Vec<_> = crew
+                .carriers(load.held().unwrap())
+                .unwrap()
+                .into_iter()
                 .map(|c| Carrier {
-                    feet: Vec3::new(c.feet.x + at.x - from.0.x, c.feet.y, c.feet.z + at.z),
-                    ..*c
+                    feet: rotation.rotate(c.feet).unwrap(),
+                    ..c
                 })
                 .collect();
-            let walks = ways_turning(&moved, ends, at, to.0, (turn, turn), &open).unwrap();
-            moved.iter().all(|c| {
-                !cut(walks
+            let turn = rotation
+                .then(Quat::from_yaw_mdeg(-90_000).unwrap())
+                .unwrap();
+            let from = (
+                rotation
+                    .rotate(Vec3::new(5_000_000, load.carried, 0))
+                    .unwrap(),
+                turn,
+            );
+            let to = (Vec3::new(0, 500_000, 0), turn);
+            let ends = [id(1), id(2)];
+            let open = |_: Id, _: Vec3, _: Vec3| true;
+            // The real beam's authored bounds, using the same ground cut as final Put admission.
+            let bounds = entry.get("geometry").unwrap().get("bounds_mm").unwrap();
+            let replica::rules::json::Value::Arr(bounds) = bounds else {
+                panic!("bounds");
+            };
+            let dimension = |i: usize| {
+                let replica::rules::json::Value::Int(n) = bounds[i] else {
+                    panic!("dimension");
+                };
+                i64::try_from(n).unwrap() * 1000 / 2
+            };
+            let (x, z) = (dimension(0), dimension(2));
+            let ring = [[-x, -z], [x, -z], [x, z], [-x, z]].map(|[x, z]| {
+                let p = rotation.rotate(Vec3::new(x, 0, z)).unwrap();
+                [p.x, p.z]
+            });
+            let cut =
+                |p: Vec3| sim::ground::cut_round(&ring, [p.x, p.z], sim::ground::HUMAN_RADIUS);
+            let clear_at = |at: Vec3| {
+                let moved: Vec<_> = carriers
                     .iter()
-                    .find(|w| w.body == c.body)
-                    .map_or(c.feet, |w| w.to))
-            })
-        };
-        assert!(
-            clear_at(Vec3::new(400_000, load.carried, 0)),
-            "a nearer existing station is both reachable and clear of the final cut"
-        );
-        let offered = admitted_from(&carriers, ends, from, to, &open).expect("an approach");
-        assert!(
-            clear_at(offered),
-            "the offered approach must not walk its carriers into the final beam cut: {offered:?}"
-        );
+                    .map(|c| Carrier {
+                        feet: Vec3::new(
+                            c.feet.x + at.x - from.0.x,
+                            c.feet.y,
+                            c.feet.z + at.z - from.0.z,
+                        ),
+                        ..*c
+                    })
+                    .collect();
+                let walks = ways_turning(&moved, ends, at, to.0, (turn, turn), &open).unwrap();
+                moved.iter().all(|c| {
+                    !cut(walks
+                        .iter()
+                        .find(|w| w.body == c.body)
+                        .map_or(c.feet, |w| w.to))
+                })
+            };
+            assert!(
+                clear_at(
+                    rotation
+                        .rotate(Vec3::new(400_000, load.carried, 0))
+                        .unwrap()
+                ),
+                "a nearer existing station is both reachable and clear of the final cut"
+            );
+            let offered = admitted_clear_from(&carriers, ends, from, to, &open, &|p| !cut(p))
+                .expect("an approach");
+            assert!(
+                clear_at(offered),
+                "the offered approach must not walk its carriers into the final beam cut: {offered:?}"
+            );
+        }
     }
 
     #[test]
