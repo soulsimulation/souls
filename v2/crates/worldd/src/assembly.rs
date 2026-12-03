@@ -165,6 +165,8 @@ fn dist(a: Vec3, b: Vec3) -> i64 {
 pub enum Step {
     /// A generic carry lift, admitted through the same canonical and ground-map transaction.
     GenericLift,
+    /// The final generic lower transfer; intermediate motion remains on its existing track.
+    GenericLanding,
     Taken,
     Seated,
     /// A lone holder's frame laid down beside its bay (0.135 A2's third review).
@@ -3068,8 +3070,11 @@ impl Assembly {
                     self.stopped.push((activity, s));
                 }
             }
-            (Step::Taken, true) | (Step::Laid, _) | (Step::Retired, _) | (Step::GenericLift, _) => {
-            }
+            (Step::Taken, true)
+            | (Step::Laid, _)
+            | (Step::Retired, _)
+            | (Step::GenericLift, _)
+            | (Step::GenericLanding, _) => {}
         }
     }
 

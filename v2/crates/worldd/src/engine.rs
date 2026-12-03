@@ -410,6 +410,8 @@ pub struct Engine {
     carries: BTreeMap<Id, Carry>,
     carry_commits: BTreeMap<Id, (Carry, Option<(Id, Id)>)>,
     carry_ready: Vec<crate::assembly::Ready>,
+    carry_landings: BTreeMap<Id, Carry>,
+    carry_refused: BTreeMap<Id, Carry>,
     due: DueList,
     moves: Moves,
     mint: Minter,
@@ -1237,6 +1239,8 @@ impl Engine {
             carries: BTreeMap::new(),
             carry_commits: BTreeMap::new(),
             carry_ready: Vec::new(),
+            carry_landings: BTreeMap::new(),
+            carry_refused: BTreeMap::new(),
             due: DueList::new(),
             moves: Moves::new(),
             mint: Minter::new(scope),
@@ -1304,6 +1308,7 @@ impl Engine {
     /// Whether act `id` waits for its way (a lift, [`WayAsk`]): it is answered when the way comes back.
     pub fn waits(&self, id: Id) -> bool {
         self.waiting.contains_key(&id)
+            || self.landing_pending(id)
             || self
                 .carry_commits
                 .values()
@@ -2420,7 +2425,18 @@ impl Engine {
                     self.hold(activity, a);
                     return Ok(());
                 }
-                if self.carry_commits.contains_key(&activity) {
+                if a.verb == Verb::SetDown
+                    && let Some(mut carry) = self.carry_refused.remove(&activity)
+                {
+                    if let Some(h) = carry.hoist.as_mut() {
+                        h.by = Some((a.id, a.soul));
+                    }
+                    self.prepare_landing(&tree, activity, carry, now)?;
+                    return Ok(());
+                }
+                if self.carry_commits.contains_key(&activity)
+                    || self.carry_landings.contains_key(&activity)
+                {
                     self.hold(activity, a);
                     return Ok(());
                 }
@@ -3332,6 +3348,18 @@ impl Engine {
             // #5067: each load on its way down, one sample a tick; at its track's end it rests, out of the crew's slot,
             // and the carry is over.
             for a in lower {
+                if self
+                    .carries
+                    .get(&a)
+                    .and_then(|c| c.hoist)
+                    .is_some_and(|h| now >= h.t1)
+                {
+                    let carry = self.carries.remove(&a).unwrap();
+                    if let Err(error) = self.prepare_landing(tr, a, carry, now) {
+                        eprintln!("worldd: a final landing was not prepared: {error}");
+                    }
+                    continue;
+                }
                 let Some(carry) = self.carries.get_mut(&a) else {
                     continue;
                 };
@@ -5418,7 +5446,10 @@ impl Engine {
                 return false;
             }
         }
-        if r.step == crate::assembly::Step::GenericLift {
+        if matches!(
+            r.step,
+            crate::assembly::Step::GenericLift | crate::assembly::Step::GenericLanding
+        ) {
             self.carry_ready.push(r);
             return true;
         }
@@ -5543,6 +5574,70 @@ impl Engine {
         Some(l.held_at(at, turn).unwrap_or(Load { turn, ..*l }))
     }
 
+    /// A final landing awaiting its physical commit or durable refusal marker.
+    pub fn landing_pending(&self, intent: Id) -> bool {
+        self.carry_landings
+            .values()
+            .any(|c| c.hoist.and_then(|h| h.by).is_some_and(|by| by.0 == intent))
+    }
+
+    fn prepare_landing(
+        &mut self,
+        live: &Tree,
+        activity: Id,
+        mut carry: Carry,
+        now: Micros,
+    ) -> R<()> {
+        let h = carry
+            .hoist
+            .ok_or_else(|| refusal("carry.landing-state", "missing lowering track"))?;
+        let mut candidate = live.frozen();
+        let mint = &mut self.mint;
+        let result = carry.lower(&mut candidate, now.max(h.t1), || {
+            mint.mint()
+                .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
+        });
+        let mut effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
+        carry.hoist = Some(h);
+        if !matches!(result, Ok(true)) {
+            self.carries.insert(activity, carry);
+            return result.and_then(|_| {
+                Err(refusal(
+                    "carry.landing-state",
+                    "lowering has not reached its final sample",
+                ))
+            });
+        }
+        let word = h.by.map_or((now, Actor::World, Cause::World), |(i, s)| {
+            (now, Actor::Soul(s), Cause::Intent(i))
+        });
+        for e in &mut effects {
+            e.envelope.actor = word.1;
+            e.envelope.cause = word.2;
+        }
+        let start = self.activities.stream.len();
+        self.activities.next = candidate.next();
+        self.activities.carry_track(
+            &mut candidate,
+            activity,
+            carry.board,
+            "souls:released",
+            (h.t0, now),
+            None,
+            word,
+        )?;
+        let_go(&mut self.activities, &mut candidate, activity, word);
+        effects.extend(self.activities.stream.drain(start..));
+        self.carry_ready.push(crate::assembly::Ready {
+            by: h.by,
+            activity,
+            step: crate::assembly::Step::GenericLanding,
+            effects,
+        });
+        self.carry_landings.insert(activity, carry);
+        Ok(())
+    }
+
     /// The takes and seatings to commit through the walkers' maps (0.135 A2, `crate::answers`), and the seatings
     /// refused when their track ended (the intent, its Soul and why).
     pub fn assembled(&mut self) -> (Vec<crate::assembly::Ready>, Vec<(Id, Id, Refusal)>) {
@@ -5566,6 +5661,22 @@ impl Engine {
         now: Micros,
         live: &Tree,
     ) {
+        if r.step == crate::assembly::Step::GenericLanding {
+            self.retried.remove(&r.activity);
+            let Some(carry) = self.carry_landings.remove(&r.activity) else {
+                return;
+            };
+            self.answering.remove(&r.activity);
+            if written {
+                self.landed.insert(r.activity);
+                self.unhold(r.activity);
+            } else if r.by.is_some() {
+                self.carry_refused.insert(r.activity, carry);
+            } else {
+                self.carries.insert(r.activity, carry);
+            }
+            return;
+        }
         if r.step == crate::assembly::Step::GenericLift {
             self.retried.remove(&r.activity);
             let Some((mut carry, by)) = self.carry_commits.remove(&r.activity) else {
