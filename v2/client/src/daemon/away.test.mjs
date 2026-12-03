@@ -43,7 +43,7 @@ test('presence revokes a turn; the durable off barrier is consulted without mode
   f.a.presence({ do: 'release', sessionId: 'owner' });
   assert.throws(() => f.a.authorize({ turnId: 't1', generation: 'g1' }), { code: 'away-claim-missing' });
   f.off();
-  assert.throws(() => f.a.authorize(null, true), { code: 'away-disabled' });
+  assert.equal(f.a.authorize(null, true), true, 'off stops unattended turns, not the owner\'s reflexes or scheduled acts');
   assert.equal(f.a.authorize(null), true, 'direct owner commands remain available');
 });
 
@@ -98,14 +98,18 @@ test('owner off releases a persisted claim before delivering; with away off the 
   assert.equal(f.wakes.held.length, 0);
 });
 
-test('owner presence stops only unattended turns: reflexes and scheduled acts still run with mode null or enabled', () => {
-  for (const mode of [null, { enabled: true, generation: 'g1' }]) {
+test('owner presence and away off stop only unattended turns: reflexes and scheduled acts run in every mode', () => {
+  // The last mode is what the daemon's barrier reads from an unreadable away file.
+  for (const mode of [null, { enabled: true, generation: 'g1' }, { enabled: false, generation: 'g1' }, { enabled: false, generation: null }]) {
     const f = fixture({}, mode);
     f.a.presence({ do: 'claim', sessionId: 'owner' });
     assert.equal(f.a.present(), true);
     assert.equal(f.a.authorize(null, true), true, `automatic sends run with presence held, mode ${JSON.stringify(mode)}`);
     assert.equal(f.a.authorize(null), true, 'direct owner commands run');
   }
+  const viaOp = fixture({}, null);
+  viaOp.a.op({ do: 'mode', enabled: false, generation: 'g1' });
+  assert.equal(viaOp.a.authorize(null, true), true, 'off through the mode operation keeps automatic sends');
   const f = fixture(); queued(f);
   claim(f, f.a.snapshot().pending.map(w => w.wakeId));
   f.a.presence({ do: 'claim', sessionId: 'owner' });

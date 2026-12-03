@@ -70,18 +70,17 @@ export class Away {
     }
     if (changed) this.commit();
   }
+  // Away off and owner presence stop only unattended turns; a send with no authority (the owner's own command,
+  // reflex or scheduled act) always passes. `automatic` is kept for the callers' record; it grants nothing.
   authorize(authority, automatic = false) {
     this.refresh();
-    if (!authority && !automatic) return true;
+    if (!authority) return true;
     const mode = this.mode();
     if (mode && !mode.enabled) fail('away-disabled');
-    // Owner presence stops only unattended turns; the owner's reflexes and scheduled acts (automatic) keep running.
-    if (authority) {
-      if (this.present()) fail('away-owner-present');
-      if (!mode || mode.generation !== authority.generation) fail('away-generation');
-      const c = this.data.claims[authority.turnId];
-      if (!c || c.generation !== authority.generation) fail('away-claim-missing');
-    }
+    if (this.present()) fail('away-owner-present');
+    if (!mode || mode.generation !== authority.generation) fail('away-generation');
+    const c = this.data.claims[authority.turnId];
+    if (!c || c.generation !== authority.generation) fail('away-claim-missing');
     return true;
   }
   presence(req) {

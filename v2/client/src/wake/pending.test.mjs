@@ -193,7 +193,7 @@ test('away claims survive restart, readers cannot steal them, and owner return r
   assert.equal((await ask({ op: 'pending', list: true, away })).code, 'away-claim-missing');
 });
 
-test('missed-only work survives repeated snapshots and a restart; off blocks autonomous acts but keeps intentions', async () => {
+test('missed-only work survives repeated snapshots and a restart; off keeps intentions and the owner\'s scheduled acts', async () => {
   const memory = join(soulDirOf(home, SOUL), 'memory'); mkdirSync(memory, { recursive: true });
   const file = join(memory, 'schedule.md'), at = new Date(Date.now() - 10_000).toISOString();
   writeFileSync(file, `- s90 · ${at} · wake check the missed dinner · missed tell\n`);
@@ -209,8 +209,8 @@ test('missed-only work survives repeated snapshots and a restart; off blocks aut
   writeFileSync(join(area, 'state.json'), JSON.stringify({ enabled: false, generation: 'off-generation' }));
   const before = sent();
   writeFileSync(file, `- s91 · ${new Date(Date.now() + 500).toISOString()} · act r2:switch_on:${LAMP}\n`);
-  await sleep(1800);
-  assert.equal(sent(), before, 'off file alone blocks the scheduled act, without mode IPC');
+  await waitFor(() => sent() > before);
+  assert.ok(sent() > before, 'the off file stops unattended turns only: the owner\'s scheduled act still goes');
   assert.match(readFileSync(file, 'utf8'), /s91/, 'owner intention stays on disk');
   const direct = await ask({ op: 'act', verb: 'r2:switch_off', target: LAMP });
   assert.equal(direct.ok, true, JSON.stringify(direct));
